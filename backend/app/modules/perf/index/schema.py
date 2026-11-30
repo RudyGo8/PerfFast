@@ -1,0 +1,266 @@
+"""绩效业务 · 指标域 Schema。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.base_schema import BaseSchema
+from app.core.validator import DateTimeStr
+
+from .constants import PENDING_STATUS_MAP
+
+
+class IndexOutSchema(BaseSchema):
+    """指标库列表/详情响应。
+
+    不继承 `UserBySchema`：查询走显式 `select`，不带 `created_by` 关系，
+    异步上下文里访问关系会触发隐式惰性加载（MissingGreenlet）。
+    """
+
+    name: str = Field(description="指标名称")
+    index_type: str = Field(description="指标类型")
+    category: str = Field(description="指标分类")
+    depts: str | None = Field(default=None, description="适用范围原文（顿号分隔）")
+    depts_truncated: bool = Field(default=False, description="适用范围内是否为截断文本")
+    dept_ids: list[int] = Field(default_factory=list, description="可解析的考核部门ID")
+    dept_names: list[str] = Field(default_factory=list, description="可解析的考核部门名称")
+    definition: str | None = Field(default=None, description="指标定义")
+    target_ref: str | None = Field(default=None, description="目标参考")
+    history: str | None = Field(default=None, description="历史沿革")
+    status: int = Field(default=0, description="状态(0:启用 1:停用)")
+    sort_order: int = Field(default=0, description="排序")
+    creator_name: str | None = Field(default=None, description="创建人姓名快照")
+
+    @classmethod
+    def from_model(cls, row: Any, dept_pairs: list[tuple[int, str]] | None = None) -> IndexOutSchema:
+        """由 ORM 行与部门对组装响应对象。"""
+        out = cls.model_validate(row)
+        pairs = dept_pairs or []
+        out.dept_ids = [dept_id for dept_id, _ in pairs]
+        out.dept_names = [name for _, name in pairs]
+        return out
+
+
+class IndexQueryParam(BaseModel):
+    """指标库查询条件。"""
+
+    name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
+    index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    category: str | None = Field(default=None, max_length=100, description="指标分类")
+    status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
+    dept_id: int | None = Field(default=None, ge=1, description="适用范围部门ID")
+
+
+class IndexCreateSchema(BaseModel):
+    """指标新增申请。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=500, description="指标名称")
+    index_type: str = Field(..., min_length=1, max_length=50, description="指标类型")
+    category: str = Field(..., min_length=1, max_length=100, description="指标分类")
+    dept_ids: list[int] = Field(default_factory=list, description="适用范围部门ID")
+    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+    target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
+    history: str | None = Field(default=None, max_length=5000, description="历史沿革")
+    status: int = Field(default=0, ge=0, le=1, description="状态(0:启用 1:停用)")
+
+
+class IndexUpdateSchema(BaseModel):
+    """指标修改申请（未提交字段保持不变）。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=500, description="指标名称")
+    index_type: str | None = Field(default=None, min_length=1, max_length=50, description="指标类型")
+    category: str | None = Field(default=None, min_length=1, max_length=100, description="指标分类")
+    dept_ids: list[int] | None = Field(default=None, description="适用范围部门ID")
+    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+    target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
+    history: str | None = Field(default=None, max_length=5000, description="历史沿革")
+    status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
+
+
+class IndexMetaItem(BaseModel):
+    """类型/分类计数。"""
+
+    label: str = Field(description="名称")
+    count: int = Field(default=0, description="数量")
+
+
+class IndexDeptOption(BaseModel):
+    """部门下拉选项。"""
+
+    value: int = Field(description="部门ID")
+    label: str = Field(description="部门名称")
+
+
+class IndexMetaOutSchema(BaseModel):
+    """指标库筛选项与表单选项。"""
+
+    types: list[IndexMetaItem] = Field(default_factory=list, description="指标类型及数量")
+    categories: list[IndexMetaItem] = Field(default_factory=list, description="指标分类及数量")
+    depts: list[IndexDeptOption] = Field(default_factory=list, description="考核部门选项")
+
+
+class IndexChangeOutSchema(BaseSchema):
+    """指标变更审批单响应。"""
+
+    change_type: str = Field(description="变更类型（create/update/delete）")
+    index_id: int | None = Field(default=None, description="指标ID")
+    index_name: str | None = Field(default=None, description="指标名称快照")
+    before_data: dict[str, Any] | None = Field(default=None, description="变更前数据")
+    after_data: dict[str, Any] | None = Field(default=None, description="变更后数据")
+    status: str = Field(description="审批状态")
+    current_round: int = Field(default=1, description="当前审批轮次")
+    total_rounds: int = Field(default=3, description="总审批轮次")
+    is_pending_inclusion: bool = Field(default=False, description="是否待确认指标收录")
+    ops_approver_id: int | None = Field(default=None, description="总裁办运营审批人ID")
+    ops_approver_name: str | None = Field(default=None, description="总裁办运营审批人姓名")
+    ops_approved_at: DateTimeStr | None = Field(default=None, description="总裁办运营审批时间")
+    ops_reject_reason: str | None = Field(default=None, description="总裁办运营驳回原因")
+    emt_approver_id: int | None = Field(default=None, description="EMT审批人ID")
+    emt_approver_name: str | None = Field(default=None, description="EMT审批人姓名")
+    emt_approved_at: DateTimeStr | None = Field(default=None, description="EMT审批时间")
+    emt_reject_reason: str | None = Field(default=None, description="EMT驳回原因")
+    coo_approver_id: int | None = Field(default=None, description="COO审批人ID")
+    coo_approver_name: str | None = Field(default=None, description="COO审批人姓名")
+    coo_approved_at: DateTimeStr | None = Field(default=None, description="COO审批时间")
+    coo_reject_reason: str | None = Field(default=None, description="COO驳回原因")
+    applied_at: DateTimeStr | None = Field(default=None, description="申请提交时间")
+    applicant_id: int | None = Field(default=None, description="申请人ID")
+    applicant_name: str | None = Field(default=None, description="申请人姓名快照")
+
+
+class IndexChangeQueryParam(BaseModel):
+    """指标变更审批查询条件。"""
+
+    index_name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
+    change_type: str | None = Field(default=None, max_length=20, description="变更类型")
+    status: str | None = Field(default=None, max_length=30, description="审批状态")
+    is_pending_inclusion: bool | None = Field(default=None, description="是否待确认指标收录")
+    applicant_name: str | None = Field(default=None, max_length=100, description="申请人（模糊匹配）")
+
+
+class IndexApproveSchema(BaseModel):
+    """审批通过参数。"""
+
+    id: int = Field(..., ge=1, description="审批单ID")
+    round: int | None = Field(default=None, ge=1, le=3, description="前端看到的审批轮次（可选，用于并发校验）")
+
+
+class IndexRejectSchema(BaseModel):
+    """审批驳回参数。"""
+
+    id: int = Field(..., ge=1, description="审批单ID")
+    round: int | None = Field(default=None, ge=1, le=3, description="前端看到的审批轮次（可选，用于并发校验）")
+    reason: str = Field(..., min_length=1, max_length=1000, description="驳回原因")
+
+
+class PendingIndexOutSchema(BaseSchema):
+    """待确认指标（候选池）响应。"""
+
+    index_name: str = Field(description="指标名称")
+    index_type: str = Field(description="指标类型")
+    measurement_dimension: str | None = Field(default=None, description="计量维度")
+    annual_target_value: str | None = Field(default=None, description="年度目标值")
+    weight: str | None = Field(default=None, description="权重")
+    cap_score: str | None = Field(default=None, description="封顶分")
+    source_contract_name: str | None = Field(default=None, description="来源合约")
+    source_dept_name: str | None = Field(default=None, description="来源部门")
+    creator_name: str | None = Field(default=None, description="创建人姓名")
+    status: str = Field(description="状态（pending/in_approval/approved/rejected）")
+
+    @classmethod
+    def from_model(cls, row: Any) -> PendingIndexOutSchema:
+        """由 `biz_index_change` 候选行组装候选池响应（字段散落在 after_data JSON）。"""
+        after: dict[str, Any] = row.after_data or {}
+        return cls(
+            id=row.id,
+            uuid=row.uuid,
+            created_time=row.created_time,
+            updated_time=row.updated_time,
+            is_deleted=row.is_deleted,
+            deleted_time=row.deleted_time,
+            index_name=row.index_name or str(after.get("name") or ""),
+            index_type=str(after.get("indexType") or ""),
+            measurement_dimension=after.get("measurementDimension"),
+            annual_target_value=after.get("annualTargetValue"),
+            weight=after.get("weight"),
+            cap_score=after.get("capScore"),
+            source_contract_name=after.get("sourceContractName"),
+            source_dept_name=after.get("sourceDeptName"),
+            creator_name=after.get("creatorName") or row.applicant_name,
+            status=PENDING_STATUS_MAP.get(row.status, row.status),
+        )
+
+
+class PendingIndexQueryParam(BaseModel):
+    """待确认指标查询条件。"""
+
+    index_name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
+    index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    status: str | None = Field(default=None, max_length=30, description="状态（pending/in_approval/approved/rejected）")
+    source: str | None = Field(default=None, max_length=500, description="来源合约/部门（模糊匹配）")
+
+
+class PendingIndexCreateSchema(BaseModel):
+    """新建待确认指标。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    index_name: str = Field(..., min_length=1, max_length=500, description="指标名称")
+    index_type: str = Field(..., min_length=1, max_length=50, description="指标类型")
+    measurement_dimension: str | None = Field(default=None, max_length=200, description="计量维度")
+    annual_target_value: str | None = Field(default=None, max_length=200, description="年度目标值")
+    weight: str | None = Field(default=None, max_length=50, description="权重")
+    cap_score: str | None = Field(default=None, max_length=50, description="封顶分")
+    source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
+    source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+
+
+class PendingIndexUpdateSchema(BaseModel):
+    """修改待确认指标（仅待收录/已驳回状态可改）。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    index_name: str | None = Field(default=None, min_length=1, max_length=500, description="指标名称")
+    index_type: str | None = Field(default=None, min_length=1, max_length=50, description="指标类型")
+    measurement_dimension: str | None = Field(default=None, max_length=200, description="计量维度")
+    annual_target_value: str | None = Field(default=None, max_length=200, description="年度目标值")
+    weight: str | None = Field(default=None, max_length=50, description="权重")
+    cap_score: str | None = Field(default=None, max_length=50, description="封顶分")
+    source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
+    source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+
+
+class PendingIndexSubmitSchema(BaseModel):
+    """发起收录审批：补充分类与定义。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    id: int = Field(..., ge=1, description="候选ID")
+    category: str = Field(..., min_length=1, max_length=100, description="指标分类")
+    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+
+
+__all__ = [
+    "IndexApproveSchema",
+    "IndexChangeOutSchema",
+    "IndexChangeQueryParam",
+    "IndexCreateSchema",
+    "IndexDeptOption",
+    "IndexMetaItem",
+    "IndexMetaOutSchema",
+    "IndexOutSchema",
+    "IndexQueryParam",
+    "IndexRejectSchema",
+    "IndexUpdateSchema",
+    "PendingIndexCreateSchema",
+    "PendingIndexOutSchema",
+    "PendingIndexQueryParam",
+    "PendingIndexSubmitSchema",
+    "PendingIndexUpdateSchema",
+]

@@ -1,0 +1,113 @@
+"""业务数据范围解析器。
+
+与 FastStack 自带的 `core/permission.py` **刻意独立**：后者按「创建人所在部门」过滤，
+而绩效业务的数据归属是业务表上的 `dept_id`（合约属于哪个部门、指标由哪个部门承接），
+两者语义不同，混用会直接导致越权或漏数据。
+
+唯一入口是 `resolve_scope_dept_ids`，返回三态：
+- `None`：不限制（全局可见）
+- `[]`  ：无任何可访问部门
+- `[...]`：限定在这些部门内
+"""
+
+from typing import Final
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.base_schema import AuthSchema
+from app.modules.perf.constants import (
+    FULL_SCOPE_ROLES,
+    ROLE_DEPT_HEAD,
+    ROLE_EDITOR,
+)
+from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel
+
+
+class ScopeDeniedError(PermissionError):
+    """无数据权限。"""
+
+
+async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
+    """取当前用户的业务角色码集合（仅 `sys_user_roles` 中已授权的）。"""
+    if not auth.user or not auth.user.id:
+        return set()
+    stmt = (
+        select(RoleModel.code)
+        .join(RoleModel.users)
+        .where(UserModel.id == auth.user.id, RoleModel.status == 0)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return {str(code) for code in rows if code}
+
+
+async def resolve_scope_dept_ids(
+    auth: AuthSchema,
+    db: AsyncSession,
+    module: str | None = None,
+) -> list[int] | None:
+    """解析当前用户可访问的部门 ID 集合。
+
+    参数:
+    - module: 编制授权的模块码；传入时只统计该模块的授权部门，不传则统计全部授权。
+
+    返回:
+    - None 表示不限制；空列表表示无权限；否则为部门 ID 列表。
+    """
+    if not auth.user or not auth.user.id:
+        return []
+    if auth.user.is_superuser:
+        return None
+
+    role_codes = await get_user_role_codes(auth, db)
+    if role_codes & FULL_SCOPE_ROLES:
+        return None
+
+    ids: set[int] = set()
+
+    # 部门负责人：biz_dept_profile.head_id 指向本人
+    if ROLE_DEPT_HEAD in role_codes:
+        stmt = select(DeptProfileModel.dept_id).where(DeptProfileModel.head_id == auth.user.id)
+        ids.update((await db.execute(stmt)).scalars().all())
+
+    # 编制人：biz_editor_auth 中授予本人且启用的部门
+    if ROLE_EDITOR in role_codes:
+        stmt = select(EditorAuthModel.dept_id).where(
+            EditorAuthModel.user_id == auth.user.id,
+            EditorAuthModel.status == 0,
+        )
+        if module:
+            stmt = stmt.where(EditorAuthModel.module == module)
+        ids.update((await db.execute(stmt)).scalars().all())
+
+    return sorted(ids)
+
+
+async def assert_dept_readable(auth: AuthSchema, db: AsyncSession, dept_id: int | None, module: str | None = None) -> None:
+    """校验指定部门是否在当前用户的数据范围内，否则抛 `ScopeDeniedError`。
+
+    记录不存在与无权限返回同一错误，避免泄露资源存在性。
+    """
+    scope = await resolve_scope_dept_ids(auth, db, module)
+    if scope is None:
+        return
+    if dept_id is None or dept_id not in scope:
+        raise ScopeDeniedError("无权访问该数据")
+
+
+def apply_dept_scope(query, column, scope: list[int] | None):
+    """把部门范围套用到查询上；`scope is None` 时不加条件。"""
+    if scope is None:
+        return query
+    return query.where(column.in_(scope))
+
+
+__all__: Final = [
+    "ScopeDeniedError",
+    "apply_dept_scope",
+    "assert_dept_readable",
+    "get_user_role_codes",
+    "resolve_scope_dept_ids",
+]

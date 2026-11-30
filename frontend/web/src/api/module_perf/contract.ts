@@ -1,0 +1,352 @@
+import { request } from "@utils";
+
+const API_PATH = "/perf/contract";
+
+/**
+ * 合约域后端就绪开关。
+ *
+ * P3 已交付：`app/modules/perf/contract/` 的 16 个接口已在 `routers.py` 的 `/perf` 域注册，
+ * 页面按真实数据流运行（加载中 → 空态 / 失败重试 / 正常渲染），不使用 Mock 数据。
+ */
+export const PERF_CONTRACT_API_READY: boolean = true;
+
+/** 合约审批状态（7 态，与后端 `contract_service.STATUS_*` 一一对应） */
+export type ContractApprovalStatus =
+  | "draft"
+  | "pending_review"
+  | "pending_emt"
+  | "pending_coo"
+  | "pending_ceo"
+  | "ceo_approved"
+  | "rejected";
+
+/** 签约状态，与审批状态相互独立 */
+export type ContractSignStatus = "unsigned" | "sign_initiated" | "party_b_signed" | "both_signed";
+
+/** 合约目标来源，决定目标矩阵的锁定字段（4 来源 × 7 字段） */
+export type ContractTargetSource = "strategy" | "library" | "ai" | "manual";
+
+/** 审批/签约流水的节点与动作 */
+export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign";
+export type ContractApprovalAction =
+  | "submit"
+  | "resubmit"
+  | "approve"
+  | "reject"
+  | "sign_b"
+  | "sign_a";
+
+/** 合约目标行 */
+export interface PerfContractTargetItem extends BaseType {
+  contract_id?: number;
+  seq?: number;
+  source?: ContractTargetSource;
+  /** 二级策略名称（全部来源可编辑） */
+  strategy_name?: string | null;
+  index_name?: string | null;
+  index_type?: string | null;
+  measure_dimension?: string | null;
+  annual_target?: string | null;
+  /** 权重与赋分上限保留 string：null/空串 = 未填，禁止转 number（看板 §6.3 陷阱 1） */
+  weight?: string | null;
+  cap_score?: string | null;
+  /** 上游来源主键：新增 strategy/library 行时必填 */
+  strategy_level2_id?: string | null;
+  index_library_id?: string | null;
+  improvement_note?: string | null;
+}
+
+/** 目标整表保存的行入参（新增行不带 id） */
+export interface PerfContractTargetFormItem {
+  id?: number;
+  source: ContractTargetSource;
+  strategy_name?: string;
+  index_name?: string;
+  index_type?: string;
+  measure_dimension?: string;
+  annual_target?: string;
+  weight?: string;
+  cap_score?: string;
+  improvement_note?: string;
+  strategy_level2_id?: string;
+  index_library_id?: string;
+}
+
+/** 审批流水（详情时间轴） */
+export interface PerfContractApprovalRecord extends BaseType {
+  round?: number;
+  node?: ContractApprovalNode;
+  action?: ContractApprovalAction;
+  operator_id?: number | null;
+  operator_name?: string;
+  comment?: string | null;
+  adjustments?: Array<Record<string, unknown>> | null;
+  operated_time?: string | null;
+}
+
+/** 合约列表/详情公共字段 */
+export interface PerfContractItem extends BaseType {
+  period_id?: number;
+  period_code?: string | null;
+  period_name?: string | null;
+  dept_id?: number;
+  dept_name?: string;
+  dept_type?: string;
+  owner_name?: string;
+  approval_status?: ContractApprovalStatus;
+  sign_status?: ContractSignStatus;
+  submit_count?: number;
+  reject_reason?: string | null;
+  emt_id?: number | null;
+  emt_name?: string;
+  party_a_id?: number | null;
+  party_a_name?: string;
+  party_b_id?: number | null;
+  party_b_name?: string;
+  submitted_time?: string | null;
+  party_b_signed_time?: string | null;
+  party_a_signed_time?: string | null;
+  signed_time?: string | null;
+  target_count?: number;
+  weight_total?: string | null;
+  cap_score_total?: string | null;
+}
+
+export interface PerfContractDetail extends PerfContractItem {
+  targets?: PerfContractTargetItem[];
+  approval_records?: PerfContractApprovalRecord[];
+}
+
+export interface PerfContractPeriodOption {
+  id: number;
+  period_code: string;
+  name: string;
+  is_current?: boolean;
+}
+
+export interface PerfContractDeptOption {
+  dept_id: number;
+  dept_name: string;
+  dept_type?: string;
+  party_a_id?: number | null;
+  party_a_name?: string;
+  party_b_id?: number | null;
+  party_b_name?: string;
+}
+
+export interface PerfContractOptions {
+  periods: PerfContractPeriodOption[];
+  depts: PerfContractDeptOption[];
+}
+
+/** 目标制定页整表 */
+export interface PerfContractTargetSheet {
+  contract?: PerfContractDetail | null;
+  targets: PerfContractTargetItem[];
+  dept?: PerfContractDeptOption | null;
+  period?: PerfContractPeriodOption | null;
+}
+
+/** 合约统计卡片 */
+export interface PerfContractStats {
+  total: number;
+  submitted: number;
+  in_approval: number;
+  approved: number;
+  signed: number;
+  rejected: number;
+}
+
+/** 战略承接可选指标（二级策略） */
+export interface PerfContractStrategyOption {
+  id: number;
+  strategy_name: string;
+  index_name: string;
+  measure_dimension?: string | null;
+}
+
+/** 指标库可选指标 */
+export interface PerfContractLibraryOption {
+  id: number;
+  name: string;
+  index_type: string;
+  category?: string;
+  definition?: string | null;
+  target_ref?: string | null;
+  dept_names?: string[];
+}
+
+export interface PerfContractFilter {
+  period_id?: number;
+  period_code?: string;
+  dept_id?: number;
+  approval_status?: ContractApprovalStatus | string;
+  sign_status?: ContractSignStatus | string;
+  keyword?: string;
+}
+
+export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
+
+export interface PerfContractPendingSignQuery extends PageQuery {
+  tab?: "all" | "pending_b" | "pending_a";
+  period_id?: number;
+  keyword?: string;
+}
+
+export interface PerfContractTargetSheetQuery {
+  contract_id?: number;
+  dept_id?: number;
+  period_id?: number;
+}
+
+/** 目标矩阵整表保存：提交完整目标集合，后端按来源校验锁定字段与权重合计 */
+export interface PerfContractTargetPayload {
+  contract_id?: number;
+  dept_id: number;
+  period_id: number;
+  targets: PerfContractTargetFormItem[];
+}
+
+/** 初审目标调整项（增量） */
+export interface PerfContractTargetAdjustment {
+  target_id: number;
+  weight_delta?: string;
+  cap_score_delta?: string;
+  improvement_note?: string;
+}
+
+export interface PerfContractApprovePayload {
+  contract_id: number;
+  comment?: string;
+  adjustments?: PerfContractTargetAdjustment[];
+}
+
+const PerfContractAPI = {
+  listContract(query: PerfContractQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/list`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  myContract(query: PerfContractQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/my`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  pendingApproval(query: PerfContractQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/pending-approval`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  pendingSign(query: PerfContractPendingSignQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/pending-sign`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  summaryContract(query: PerfContractQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/summary`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  statsContract(query: PerfContractFilter = {}) {
+    return request<ApiResponse<PerfContractStats>>({
+      url: `${API_PATH}/stats`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  contractOptions() {
+    return request<ApiResponse<PerfContractOptions>>({
+      url: `${API_PATH}/options`,
+      method: "get",
+    });
+  },
+
+  targetSheet(query: PerfContractTargetSheetQuery) {
+    return request<ApiResponse<PerfContractTargetSheet>>({
+      url: `${API_PATH}/target/sheet`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  detailContract(id: number) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/detail/${id}`,
+      method: "get",
+    });
+  },
+
+  strategyOptions(deptId: number) {
+    return request<ApiResponse<PerfContractStrategyOption[]>>({
+      url: `${API_PATH}/target/strategy-options`,
+      method: "get",
+      params: { dept_id: deptId },
+    });
+  },
+
+  libraryOptions(query: { dept_id?: number; index_type?: string; keyword?: string }) {
+    return request<ApiResponse<PerfContractLibraryOption[]>>({
+      url: `${API_PATH}/target/library-options`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  saveTarget(body: PerfContractTargetPayload) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/target/save`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  submitTarget(body: { contract_id: number; comment?: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/target/submit`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  approveContract(body: PerfContractApprovePayload) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/approve`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  rejectContract(body: { contract_id: number; comment: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/reject`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  signContract(body: { contract_id: number; party: "a" | "b" }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/sign`,
+      method: "post",
+      data: body,
+    });
+  },
+};
+
+export default PerfContractAPI;

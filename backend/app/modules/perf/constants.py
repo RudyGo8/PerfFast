@@ -1,0 +1,264 @@
+"""绩效业务公共常量。
+
+所有枚举取值与旧系统一一对应，**不要自行改名或归一**——旧数据、权限配置、
+前端路由名与这些取值强耦合，改名会导致迁移对不上。
+"""
+
+from typing import Final
+
+# ==================== 角色码 ====================
+# 来源：shared/api.interface.ts:1  RoleCode
+ROLE_DEPT_HEAD: Final = "dept_head"
+ROLE_EDITOR: Final = "editor"
+ROLE_EMT: Final = "emt"
+ROLE_COO: Final = "coo"
+ROLE_CEO: Final = "ceo"
+ROLE_PRESIDENT_OFFICE_OPS: Final = "president_office_ops"
+ROLE_SYSTEM_ADMIN: Final = "system_admin"
+ROLE_DATA_PROVIDER: Final = "data_provider"
+
+ALL_ROLES: Final = (
+    ROLE_DEPT_HEAD,
+    ROLE_EDITOR,
+    ROLE_EMT,
+    ROLE_COO,
+    ROLE_CEO,
+    ROLE_PRESIDENT_OFFICE_OPS,
+    ROLE_SYSTEM_ADMIN,
+    ROLE_DATA_PROVIDER,
+)
+
+# 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
+FULL_SCOPE_ROLES: Final = frozenset({ROLE_SYSTEM_ADMIN, ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
+
+# ==================== 数据范围 ====================
+# 来源：shared/api.interface.ts  DataScopeType
+SCOPE_ALL: Final = "all"
+SCOPE_NONE: Final = "none"
+SCOPE_SELF_DEPT: Final = "self_dept"
+SCOPE_SELF_AND_AUTHORIZED_DEPT: Final = "self_and_authorized_dept"
+SCOPE_SUBORDINATE_DEPT: Final = "subordinate_dept"
+SCOPE_SELF_SUBMITTED: Final = "self_submitted"
+SCOPE_SELF_AND_AUTHORIZED_SUBMITTED: Final = "self_and_authorized_submitted"
+SCOPE_SUBORDINATE_SUBMITTED: Final = "subordinate_submitted"
+SCOPE_SELF_RESPONSIBLE: Final = "self_responsible"
+SCOPE_SELF_RESPONSIBLE_OR_DEPT: Final = "self_responsible_or_dept"
+SCOPE_SELF_RESPONSIBLE_OR_AUTHORIZED_DEPT: Final = "self_responsible_or_authorized_dept"
+
+# ==================== 字段权限 ====================
+LEVEL_HIDDEN: Final = "hidden"
+LEVEL_READ: Final = "read"
+LEVEL_EDIT: Final = "edit"
+
+# 权重越大权限越宽；同级合并取最大值
+LEVEL_WEIGHT: Final = {LEVEL_HIDDEN: 0, LEVEL_READ: 1, LEVEL_EDIT: 2}
+
+TARGET_TYPE_USER: Final = "user"
+TARGET_TYPE_ROLE: Final = "role"
+
+# 字段权限业务对象编码（旧系统硬编码于 permission.service.ts:271-334）
+OBJECT_CONTRACT_TARGET: Final = "contract_target"
+OBJECT_SELF_EVALUATION: Final = "self_evaluation"
+OBJECT_SCORE_REVIEW: Final = "score_review"
+OBJECT_DATA_COLLECTION: Final = "data_collection"
+OBJECT_PERF_SUMMARY: Final = "perf_summary"
+
+# ==================== 编制授权模块码 ====================
+# 旧数据里出现过 `target_setting`，后端判定实际用的是 `contract`，迁移时归一到后者。
+MODULE_CONTRACT: Final = "contract"
+MODULE_SELF_EVALUATION: Final = "self_evaluation"
+MODULE_DATA_COLLECTION: Final = "data_collection"
+
+ALL_EDITOR_MODULES: Final = (MODULE_CONTRACT, MODULE_SELF_EVALUATION, MODULE_DATA_COLLECTION)
+
+# 旧模块码 → 新模块码
+LEGACY_MODULE_ALIAS: Final = {"target_setting": MODULE_CONTRACT}
+
+# ==================== 审批 ====================
+APPROVAL_PENDING: Final = "pending"
+APPROVAL_APPROVED: Final = "approved"
+APPROVAL_REJECTED: Final = "rejected"
+APPROVAL_WITHDRAWN: Final = "withdrawn"
+
+NODE_PENDING: Final = "pending"
+NODE_APPROVED: Final = "approved"
+NODE_REJECTED: Final = "rejected"
+NODE_SKIPPED: Final = "skipped"
+
+ACTION_SUBMIT: Final = "submit"
+ACTION_RESUBMIT: Final = "resubmit"
+ACTION_APPROVE: Final = "approve"
+ACTION_REJECT: Final = "reject"
+ACTION_WITHDRAW: Final = "withdraw"
+ACTION_ADMIN_BYPASS: Final = "admin_bypass"
+
+RESUBMIT_ALLOW: Final = "allow"
+RESUBMIT_DENY: Final = "deny"
+
+# 节点编码（合约 4 级 + 指标变更 3 级共用词表）
+NODE_REVIEW: Final = "review"
+NODE_EMT: Final = "emt"
+NODE_COO: Final = "coo"
+NODE_CEO: Final = "ceo"
+NODE_OPS: Final = "ops"
+
+# ==================== 排期状态 ====================
+SCHEDULE_NOT_STARTED: Final = "not_started"
+SCHEDULE_IN_PROGRESS: Final = "in_progress"
+SCHEDULE_COMPLETED: Final = "completed"
+SCHEDULE_OVERDUE: Final = "overdue"
+
+# ==================== 业务审计 ====================
+# 模块码。旧系统 `audit_logs.operation_module` 存的是页面名（contracts/user-management/…），
+# 新系统统一为业务域码，旧值由 ETL 按 LEGACY_AUDIT_MODULE_ALIAS 归一。
+AUDIT_MODULE_CONTRACT: Final = "contract"
+AUDIT_MODULE_REVIEW: Final = "review"
+AUDIT_MODULE_SUMMARY: Final = "summary"
+AUDIT_MODULE_INDEX: Final = "index"
+AUDIT_MODULE_DEMAND: Final = "demand"
+AUDIT_MODULE_ORG: Final = "org"
+AUDIT_MODULE_PERMISSION: Final = "permission"
+AUDIT_MODULE_AUTH: Final = "auth"
+AUDIT_MODULE_SYSTEM: Final = "system"
+
+ALL_AUDIT_MODULES: Final = (
+    AUDIT_MODULE_CONTRACT,
+    AUDIT_MODULE_REVIEW,
+    AUDIT_MODULE_SUMMARY,
+    AUDIT_MODULE_INDEX,
+    AUDIT_MODULE_DEMAND,
+    AUDIT_MODULE_ORG,
+    AUDIT_MODULE_PERMISSION,
+    AUDIT_MODULE_AUTH,
+    AUDIT_MODULE_SYSTEM,
+)
+
+# 审批实例的业务类型 → 审计模块码（approval 写入审计时使用）
+AUDIT_MODULE_BY_BIZ_TYPE: Final = {
+    "contract": AUDIT_MODULE_CONTRACT,
+    "index_change": AUDIT_MODULE_INDEX,
+    "review": AUDIT_MODULE_REVIEW,
+}
+
+# 操作类型（旧系统 8 项筛选口径，见前端审计中心筛选项）
+AUDIT_TYPE_CREATE: Final = "create"
+AUDIT_TYPE_UPDATE: Final = "update"
+AUDIT_TYPE_DELETE: Final = "delete"
+AUDIT_TYPE_SUBMIT: Final = "submit"
+AUDIT_TYPE_APPROVE: Final = "approve"
+AUDIT_TYPE_REJECT: Final = "reject"
+AUDIT_TYPE_SIGN: Final = "sign"
+AUDIT_TYPE_SWITCH_IDENTITY: Final = "switch_identity"
+
+ALL_AUDIT_TYPES: Final = (
+    AUDIT_TYPE_CREATE,
+    AUDIT_TYPE_UPDATE,
+    AUDIT_TYPE_DELETE,
+    AUDIT_TYPE_SUBMIT,
+    AUDIT_TYPE_APPROVE,
+    AUDIT_TYPE_REJECT,
+    AUDIT_TYPE_SIGN,
+    AUDIT_TYPE_SWITCH_IDENTITY,
+)
+
+# 旧 operation_module → 新模块码
+LEGACY_AUDIT_MODULE_ALIAS: Final = {
+    "contracts": AUDIT_MODULE_CONTRACT,
+    "user-management": AUDIT_MODULE_PERMISSION,
+    "editor-auth": AUDIT_MODULE_PERMISSION,
+    "data-collection": AUDIT_MODULE_DEMAND,
+    "index-library": AUDIT_MODULE_INDEX,
+    "index-change-approval": AUDIT_MODULE_INDEX,
+    "org": AUDIT_MODULE_ORG,
+}
+
+# 旧 operation_type → 新操作类型（节点级审批动作收口到 approve/reject）
+LEGACY_AUDIT_TYPE_ALIAS: Final = {
+    "review_approve": AUDIT_TYPE_APPROVE,
+    "emt_approve": AUDIT_TYPE_APPROVE,
+    "coo_approve": AUDIT_TYPE_APPROVE,
+    "ceo_approve": AUDIT_TYPE_APPROVE,
+    "ops_approve": AUDIT_TYPE_APPROVE,
+    "admin_bypass": AUDIT_TYPE_APPROVE,
+    "emt_reject": AUDIT_TYPE_REJECT,
+    "coo_reject": AUDIT_TYPE_REJECT,
+    "ceo_reject": AUDIT_TYPE_REJECT,
+    "ops_reject": AUDIT_TYPE_REJECT,
+    "resubmit": AUDIT_TYPE_SUBMIT,
+    "sign_contract": AUDIT_TYPE_SIGN,
+    "switch_test_identity": AUDIT_TYPE_SWITCH_IDENTITY,
+}
+
+AUDIT_RESULT_SUCCESS: Final = "success"
+AUDIT_RESULT_FAILED: Final = "failed"
+
+# ==================== 数据需求（数据合集） ====================
+# 状态码来自旧库 `data_demands.status` 实际取值，**不要改名**（12 行存量数据直接落库）。
+DEMAND_PENDING_TAKEOVER: Final = "pending_takeover"
+DEMAND_UPDATING: Final = "updating"
+DEMAND_COMPLETED: Final = "completed"
+DEMAND_OVERDUE: Final = "overdue"
+
+ALL_DEMAND_STATUSES: Final = (DEMAND_PENDING_TAKEOVER, DEMAND_UPDATING, DEMAND_COMPLETED, DEMAND_OVERDUE)
+
+# 状态流转白名单。旧系统前端可任意改状态（服务层不校验），新系统按业务语义收口：
+# 待承接 → 更新中/已逾期；更新中 → 已完成/已逾期；已逾期 → 更新中/已完成；已完成 → 更新中（退回补充）。
+DEMAND_STATUS_TRANSITIONS: Final = {
+    DEMAND_PENDING_TAKEOVER: (DEMAND_UPDATING, DEMAND_OVERDUE),
+    DEMAND_UPDATING: (DEMAND_COMPLETED, DEMAND_OVERDUE),
+    DEMAND_OVERDUE: (DEMAND_UPDATING, DEMAND_COMPLETED),
+    DEMAND_COMPLETED: (DEMAND_UPDATING,),
+}
+
+# ==================== 战略管理 ====================
+# 来源：妙搭 `summary.service.ts:94-115`、`strategy-tracking.service.ts`。
+# 进度档位与百分比映射、风险严重度排序**逐字复刻**，不要自行调整。
+STRATEGY_LEVEL_STRATEGY: Final = "strategy"
+STRATEGY_LEVEL_L1: Final = "level1"
+STRATEGY_LEVEL_L2: Final = "level2"
+
+PROGRESS_GRADE_PERCENT: Final = {
+    "not_started": 0,
+    "planning": 15,
+    "mid_execution": 35,
+    "steady_progress": 60,
+    "final_stage": 85,
+    "completed": 100,
+    "exceeded": 110,
+}
+
+# 旧数据里还有 ahead / severe_delay / paused，读取时按此表归一；写入只接受标准 6 档。
+RISK_SEVERITY_ORDER: Final = {
+    "closed": 0,
+    "normal": 1,
+    "ahead": 2,
+    "attention": 3,
+    "risk": 4,
+    "warning": 5,
+    "severe": 6,
+    "severe_delay": 6,
+    "paused": 6,
+}
+
+RISK_STATUS_ALIAS: Final = {"ahead": "normal", "severe_delay": "severe", "paused": "severe"}
+
+ALL_PROGRESS_GRADES: Final = tuple(PROGRESS_GRADE_PERCENT)
+ALL_STRATEGY_RISK_STATUSES: Final = ("normal", "attention", "warning", "risk", "severe", "closed")
+
+# 季度跟踪口径：旧库 quarter 取值为 q1-q4 + year（"全年"），period 为文本（如 2026年度）。
+# 不做大小写/别名归一以外的格式约束——旧前端传 "Q1"/"full_year"，服务层统一转小写。
+TRACKING_QUARTERS: Final = ("q1", "q2", "q3", "q4", "year")
+TRACKING_QUARTER_ALIAS: Final = {"full_year": "year", "all": "year", "annual": "year"}
+# 季度序号用于取"最新一条跟踪"：q1 < q2 < q3 < q4 < year（全年汇总视为最新）
+TRACKING_QUARTER_RANK: Final = {"q1": 1, "q2": 2, "q3": 3, "q4": 4, "year": 5}
+
+# 战略支撑度（G1）：分数上限来自旧前端 StrategySupportPage.tsx 的表单约束。
+SUPPORT_SCORE_LIMITS: Final = {
+    "delivery_quality": 30,
+    "delivery_timeliness": 30,
+    "collaboration_smoothness": 20,
+    "business_contract_cooperation": 20,
+}
+SUPPORT_BONUS_MAX: Final = 999
+# 计入绩效 = 求和得分 × 3%（旧前端 `total * 0.03`，逐字复刻）
+SUPPORT_PERFORMANCE_RATE: Final = 0.03

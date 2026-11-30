@@ -1,0 +1,203 @@
+"""经营合约 · 路由。
+
+路径前缀由 `app/api/v1/routers.py` 的域前缀 `/perf` 拼接，本文件只声明 `/contract` 段。
+权限码统一三段式 `module_perf:contract:<操作>`，与 `backend/sql/sys_menu.json` 的按钮节点一致。
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Path, Query, Security
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.common.response import ResponseSchema, SuccessResponse
+from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
+from app.core.dependencies import AuthPermission, db_getter
+from app.core.router_class import OperationLogRoute
+
+from .contract_schema import (
+    ContractApproveSchema,
+    ContractDetailOutSchema,
+    ContractLibraryOptionSchema,
+    ContractLibraryQueryParam,
+    ContractOptionsOutSchema,
+    ContractOutSchema,
+    ContractPendingSignQueryParam,
+    ContractQueryParam,
+    ContractRejectSchema,
+    ContractSignSchema,
+    ContractStatsOutSchema,
+    ContractStrategyOptionSchema,
+    ContractSubmitSchema,
+    ContractTargetSaveSchema,
+    ContractTargetSheetOutSchema,
+    ContractTargetSheetQueryParam,
+)
+from .contract_service import ContractService
+
+ContractRouter = APIRouter(route_class=OperationLogRoute, prefix="/contract", tags=["经营合约"])
+
+
+@ContractRouter.get("/list", summary="查询合约列表", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_contract_list_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).page(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询合约列表成功")
+
+
+@ContractRouter.get("/my", summary="查询我的合约", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_my_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).my(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询我的合约成功")
+
+
+@ContractRouter.get("/pending-approval", summary="查询待审批合约", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_pending_approval_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).pending_approval(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询待审批合约成功")
+
+
+@ContractRouter.get("/pending-sign", summary="查询待签约合约", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_pending_sign_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractPendingSignQueryParam, Query(description="待签约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).pending_sign(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询待签约合约成功")
+
+
+@ContractRouter.get("/summary", summary="查询合约总表", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_contract_summary_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).page(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询合约总表成功")
+
+
+@ContractRouter.get("/stats", summary="查询合约统计卡片", response_model=ResponseSchema[ContractStatsOutSchema])
+async def get_contract_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).stats(search=search)
+    return SuccessResponse(data=result, msg="查询合约统计成功")
+
+
+@ContractRouter.get("/options", summary="查询目标制定页选项", response_model=ResponseSchema[ContractOptionsOutSchema])
+async def get_contract_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result = await ContractService(auth, db).options()
+    return SuccessResponse(data=result, msg="查询合约选项成功")
+
+
+@ContractRouter.get("/target/sheet", summary="查询目标矩阵整表", response_model=ResponseSchema[ContractTargetSheetOutSchema])
+async def get_contract_target_sheet_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractTargetSheetQueryParam, Query(description="目标矩阵查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).target_sheet(contract_id=search.contract_id, dept_id=search.dept_id, period_id=search.period_id)
+    return SuccessResponse(data=result, msg="查询目标矩阵成功")
+
+
+@ContractRouter.get("/target/strategy-options", summary="查询部门战略承接指标", response_model=ResponseSchema[list[ContractStrategyOptionSchema]])
+async def get_contract_strategy_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    dept_id: Annotated[int, Query(description="考核部门ID", ge=1)],
+) -> JSONResponse:
+    result = await ContractService(auth, db).strategy_options(dept_id=dept_id)
+    return SuccessResponse(data=result, msg="查询战略承接指标成功")
+
+
+@ContractRouter.get("/target/library-options", summary="查询可选指标库指标", response_model=ResponseSchema[list[ContractLibraryOptionSchema]])
+async def get_contract_library_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractLibraryQueryParam, Query(description="指标库查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).library_options(dept_id=search.dept_id, index_type=search.index_type, keyword=search.keyword)
+    return SuccessResponse(data=result, msg="查询指标库选项成功")
+
+
+@ContractRouter.get("/detail/{id}", summary="查询合约详情", response_model=ResponseSchema[ContractDetailOutSchema])
+async def get_contract_detail_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="合约ID", ge=1)],
+) -> JSONResponse:
+    result = await ContractService(auth, db).detail(id=id)
+    return SuccessResponse(data=result, msg="查询合约详情成功")
+
+
+@ContractRouter.post("/target/save", summary="保存合约目标", response_model=ResponseSchema[ContractDetailOutSchema])
+async def save_contract_targets_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractTargetSaveSchema, Body(description="目标矩阵保存参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).save_targets(data=data)
+    return SuccessResponse(data=result, msg="保存合约目标成功")
+
+
+@ContractRouter.post("/target/submit", summary="提交合约审批", response_model=ResponseSchema[ContractDetailOutSchema])
+async def submit_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:submit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractSubmitSchema, Body(description="提交参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).submit(data=data)
+    return SuccessResponse(data=result, msg="提交合约审批成功")
+
+
+@ContractRouter.post("/approve", summary="审批通过", response_model=ResponseSchema[ContractDetailOutSchema])
+async def approve_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractApproveSchema, Body(description="审批通过参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).approve(data=data)
+    return SuccessResponse(data=result, msg="合约审批通过成功")
+
+
+@ContractRouter.post("/reject", summary="审批驳回", response_model=ResponseSchema[ContractDetailOutSchema])
+async def reject_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractRejectSchema, Body(description="驳回参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).reject(data=data)
+    return SuccessResponse(data=result, msg="合约驳回成功")
+
+
+@ContractRouter.post("/sign", summary="签署合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def sign_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:sign"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractSignSchema, Body(description="签署参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).sign(data=data)
+    return SuccessResponse(data=result, msg="合约签署成功")
+

@@ -1,0 +1,323 @@
+"""经营合约 · Schema。
+
+两类字段刻意保持字符串：
+- `weight` / `cap_score`：空串表示「未填」，转 number 会丢掉这一语义（看板 §6.3 陷阱 1），
+  因此入参收字符串、出参把 Numeric 格式化成最短字符串；
+- `annual_target`：旧数据是自由文本（如 `100%`、`≥90分`），不当数字解析。
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.common.enums import RET
+from app.core.base_schema import BaseSchema
+from app.core.exceptions import CustomException
+from app.core.validator import DateTimeStr
+
+ContractTargetSource = Literal["strategy", "library", "ai", "manual"]
+ContractApprovalStatus = Literal["draft", "pending_review", "pending_emt", "pending_coo", "pending_ceo", "ceo_approved", "rejected"]
+ContractSignStatus = Literal["unsigned", "sign_initiated", "party_b_signed", "both_signed"]
+
+
+def decimal_to_str(value: Decimal | None) -> str | None:
+    """把库里的 Numeric 输出为最短字符串：`25.00 → "25"`、`12.50 → "12.5"`、`None → None`。"""
+    if value is None:
+        return None
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def parse_decimal(value: Any, label: str) -> Decimal | None:
+    """把前端字符串解析成 Decimal；空串/None 表示未填。非法值直接抛参数错误。"""
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, (int, float)):
+        return Decimal(str(value))
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except InvalidOperation as exc:
+        raise CustomException(msg=f"{label}必须是数字", code=RET.PARAMERR.code) from exc
+
+
+class _DecimalStrMixin(BaseModel):
+    """Numeric → 字符串的统一序列化入口。"""
+
+    @field_validator("weight", "cap_score", mode="before", check_fields=False)
+    @classmethod
+    def serialize_decimal(cls, value: Any) -> Any:
+        if isinstance(value, Decimal):
+            return decimal_to_str(value)
+        return value
+
+
+class ContractTargetInSchema(BaseModel):
+    """目标行入参：`id` 为空表示新增（仅允许 manual 来源）。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    id: int | None = Field(default=None, ge=1, description="已有目标ID（不传表示新增）")
+    source: ContractTargetSource = Field(default="manual", description="来源（strategy/library/ai/manual）")
+    strategy_name: str | None = Field(default=None, max_length=200, description="二级策略名称")
+    index_name: str | None = Field(default=None, max_length=500, description="指标名称")
+    index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    measure_dimension: str | None = Field(default=None, description="衡量维度")
+    annual_target: str | None = Field(default=None, max_length=200, description="年度目标值")
+    weight: str | None = Field(default=None, description="权重（%），空串=未填")
+    cap_score: str | None = Field(default=None, description="赋分上限（目标页只读，后端忽略该入参）")
+    improvement_note: str | None = Field(default=None, description="改进说明")
+    strategy_level2_id: str | None = Field(default=None, max_length=64, description="二级战略ID（新增 strategy 行时必填）")
+    index_library_id: str | None = Field(default=None, max_length=64, description="指标库ID（新增 library 行时必填）")
+
+    @field_validator("weight", "cap_score", mode="before")
+    @classmethod
+    def normalize_decimal_field(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, (Decimal, int, float)):
+            return str(value)
+        text = str(value).strip()
+        return text or None
+
+
+class ContractStrategyOptionSchema(BaseModel):
+    """战略承接选项（部门对应的二级策略）。"""
+
+    id: int
+    strategy_name: str = Field(default="", description="所属一级策略名称")
+    index_name: str = Field(description="二级策略名称（带入后作为指标名称）")
+    measure_dimension: str | None = Field(default=None, description="衡量维度")
+
+
+class ContractLibraryOptionSchema(BaseModel):
+    """指标库选项。"""
+
+    id: int
+    name: str
+    index_type: str
+    category: str = ""
+    definition: str | None = None
+    target_ref: str | None = None
+    dept_names: list[str] = Field(default_factory=list, description="适用范围部门名称")
+
+
+class ContractLibraryQueryParam(BaseModel):
+    """指标库选项查询条件。"""
+
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID（用于默认过滤）")
+    index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    keyword: str | None = Field(default=None, max_length=100, description="指标名称关键字")
+
+
+class ContractTargetSaveSchema(BaseModel):
+    """整表保存目标（前端提交完整目标集合，后端按来源校验锁定字段与权重合计）。"""
+
+    contract_id: int | None = Field(default=None, ge=1, description="合约ID（为空表示新建草稿）")
+    dept_id: int = Field(..., ge=1, description="考核部门ID")
+    period_id: int = Field(..., ge=1, description="考核周期ID")
+    targets: list[ContractTargetInSchema] = Field(..., min_length=1, description="目标行（至少 1 条）")
+
+
+class ContractTargetAdjustmentSchema(BaseModel):
+    """初审调整项：在目标当前值上叠加增量。"""
+
+    target_id: int = Field(..., ge=1, description="目标ID")
+    weight_delta: str | None = Field(default=None, description="权重增量（可为负）")
+    cap_score_delta: str | None = Field(default=None, description="赋分上限增量（可为负）")
+    improvement_note: str | None = Field(default=None, description="改进说明")
+
+    @field_validator("weight_delta", "cap_score_delta", mode="before")
+    @classmethod
+    def normalize_delta(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+
+class ContractSubmitSchema(BaseModel):
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    comment: str | None = Field(default=None, max_length=1000, description="提交说明")
+
+
+class ContractApproveSchema(BaseModel):
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    comment: str | None = Field(default=None, max_length=1000, description="审批意见")
+    adjustments: list[ContractTargetAdjustmentSchema] | None = Field(default=None, description="初审目标调整（仅初审节点）")
+
+
+class ContractRejectSchema(BaseModel):
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因")
+
+
+class ContractSignSchema(BaseModel):
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    party: Literal["a", "b"] = Field(..., description="签署方（a=甲方/EMT，b=乙方/部门负责人）")
+
+
+class ContractTargetOutSchema(_DecimalStrMixin, BaseSchema):
+    """目标行出参。"""
+
+    contract_id: int = Field(default=0, description="合约ID")
+    seq: int = Field(default=0, description="行序号")
+    source: ContractTargetSource = Field(default="manual", description="来源")
+    strategy_name: str | None = Field(default=None, description="二级策略名称")
+    index_name: str | None = Field(default=None, description="指标名称")
+    index_type: str | None = Field(default=None, description="指标类型")
+    measure_dimension: str | None = Field(default=None, description="衡量维度")
+    annual_target: str | None = Field(default=None, description="年度目标值")
+    weight: str | None = Field(default=None, description="权重（%），null=未填")
+    cap_score: str | None = Field(default=None, description="赋分上限")
+    strategy_level2_id: str | None = Field(default=None, description="旧系统二级战略ID")
+    index_library_id: str | None = Field(default=None, description="指标库ID")
+    improvement_note: str | None = Field(default=None, description="改进说明")
+
+
+class ContractApprovalOutSchema(BaseSchema):
+    """审批/签约流水出参。"""
+
+    contract_id: int = Field(default=0, description="合约ID")
+    round: int = Field(default=1, description="审批轮次")
+    node: str = Field(default="submit", description="节点")
+    action: str = Field(default="submit", description="动作")
+    operator_id: int | None = Field(default=None, description="操作人ID")
+    operator_name: str = Field(default="", description="操作人姓名快照")
+    comment: str | None = Field(default=None, description="审批意见")
+    adjustments: list[dict[str, Any]] | None = Field(default=None, description="初审目标调整明细")
+    operated_time: DateTimeStr | None = Field(default=None, description="操作时间")
+
+
+class ContractOutSchema(BaseSchema):
+    """合约列表/详情公共字段。"""
+
+    period_id: int = Field(default=0, description="考核周期ID")
+    period_code: str | None = Field(default=None, description="周期编码")
+    period_name: str | None = Field(default=None, description="周期名称")
+    dept_id: int = Field(default=0, description="考核部门ID")
+    dept_name: str = Field(default="", description="部门名称快照")
+    dept_type: str = Field(default="", description="部门类型快照")
+    owner_name: str = Field(default="", description="部门负责人（乙方）")
+    approval_status: ContractApprovalStatus = Field(default="draft", description="审批状态")
+    sign_status: ContractSignStatus = Field(default="unsigned", description="签约状态")
+    submit_count: int = Field(default=0, description="提交轮次")
+    reject_reason: str | None = Field(default=None, description="最近驳回原因")
+    emt_id: int | None = Field(default=None, description="分管EMT ID")
+    emt_name: str = Field(default="", description="分管EMT姓名")
+    party_a_id: int | None = Field(default=None, description="甲方ID")
+    party_a_name: str = Field(default="", description="甲方姓名")
+    party_b_id: int | None = Field(default=None, description="乙方ID")
+    party_b_name: str = Field(default="", description="乙方姓名")
+    submitted_time: DateTimeStr | None = Field(default=None, description="最近提交时间")
+    party_b_signed_time: DateTimeStr | None = Field(default=None, description="乙方签署时间")
+    party_a_signed_time: DateTimeStr | None = Field(default=None, description="甲方签署时间")
+    signed_time: DateTimeStr | None = Field(default=None, description="双方签署完成时间")
+    target_count: int = Field(default=0, description="目标条数")
+    weight_total: str | None = Field(default=None, description="权重合计")
+    cap_score_total: str | None = Field(default=None, description="赋分上限合计")
+
+    @field_validator("approval_status", mode="before")
+    @classmethod
+    def normalize_approval_status(cls, value: Any) -> Any:
+        """旧库可能存在 `submitted` / `review_approved` 等历史状态，未知值回落到 draft，避免详情整体 500。"""
+        allowed = {"draft", "pending_review", "pending_emt", "pending_coo", "pending_ceo", "ceo_approved", "rejected"}
+        return value if value in allowed else "draft"
+
+    @field_validator("sign_status", mode="before")
+    @classmethod
+    def normalize_sign_status(cls, value: Any) -> Any:
+        allowed = {"unsigned", "sign_initiated", "party_b_signed", "both_signed"}
+        return value if value in allowed else "unsigned"
+
+
+class ContractDetailOutSchema(ContractOutSchema):
+    """合约详情：主体 + 目标 + 审批流水。"""
+
+    targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标明细")
+    approval_records: list[ContractApprovalOutSchema] = Field(default_factory=list, description="审批流水（时间轴）")
+
+
+class ContractPeriodOptionSchema(BaseModel):
+    """周期下拉项。"""
+
+    id: int
+    period_code: str
+    name: str
+    is_current: bool = False
+
+
+class ContractDeptOptionSchema(BaseModel):
+    """部门下拉项：带负责人/甲方快照，目标页创建合约时用。"""
+
+    dept_id: int
+    dept_name: str
+    dept_type: str = ""
+    party_a_id: int | None = None
+    party_a_name: str = ""
+    party_b_id: int | None = None
+    party_b_name: str = ""
+
+
+class ContractOptionsOutSchema(BaseModel):
+    """目标制定页的基础选项。"""
+
+    periods: list[ContractPeriodOptionSchema] = Field(default_factory=list, description="周期选项")
+    depts: list[ContractDeptOptionSchema] = Field(default_factory=list, description="当前用户可写的考核部门")
+
+
+class ContractTargetSheetOutSchema(BaseModel):
+    """目标制定页整表数据：合约（可为空）+ 目标 + 部门/周期信息。"""
+
+    contract: ContractDetailOutSchema | None = Field(default=None, description="合约（该部门本期未制定时为空）")
+    targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标行")
+    dept: ContractDeptOptionSchema | None = Field(default=None, description="部门信息")
+    period: ContractPeriodOptionSchema | None = Field(default=None, description="周期信息")
+
+
+class ContractStatsOutSchema(BaseModel):
+    """合约统计卡片。"""
+
+    total: int = 0
+    submitted: int = 0
+    in_approval: int = 0
+    approved: int = 0
+    signed: int = 0
+    rejected: int = 0
+
+
+class ContractQueryParam(BaseModel):
+    """合约列表查询条件。"""
+
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+    period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    approval_status: str | None = Field(default=None, max_length=100, description="审批状态（逗号分隔多选）")
+    sign_status: str | None = Field(default=None, max_length=100, description="签约状态（逗号分隔多选）")
+    keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+
+
+class ContractPendingSignQueryParam(BaseModel):
+    """待签约列表查询条件。"""
+
+    tab: Literal["all", "pending_b", "pending_a"] = Field(default="all", description="签约阶段页签")
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+    period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+
+
+class ContractTargetSheetQueryParam(BaseModel):
+    """目标制定页查询条件：给合约ID，或给部门+周期。"""
+
+    contract_id: int | None = Field(default=None, ge=1, description="合约ID")
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")

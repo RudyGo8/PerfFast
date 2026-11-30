@@ -1,0 +1,157 @@
+"""绩效业务 · 指标库与指标变更模型。
+
+对应旧系统三张表：
+- `index_library`            → `biz_index_library` + `biz_index_library_dept`（`depts` 顿号文本拆 M:N）
+- `index_change_approvals`   → `biz_index_change`（`before_data` / `after_data` 继续用 JSONB）
+- `pending_index_library`    → **不建表**（旧表 0 行，语义由 `biz_index_change` 的
+  `is_pending_inclusion=True` + 状态机表达；收录审批通过后落指标库）
+
+指标变更审批沿用旧系统的三轮字段（总裁办运营 → 分管 EMT → COO），不接
+`app/modules/perf/approval` 的通用审批引擎：旧表本身就是审批单据，字段一一对应；
+通用引擎留给 P3 的合约四级审批，避免同一业务两套流程状态。
+"""
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.base_model import JSONType, ModelMixin, UserMixin
+
+
+class IndexLibraryModel(ModelMixin, UserMixin):
+    """指标库。
+
+    `depts` 保留旧系统原文（顿号分隔），用于展示和审计；可精确解析的行同时写
+    `biz_index_library_dept`。旧数据里 6 行是「… 等N个部门」截断文本，`depts_truncated=True`
+    标记后不再硬猜部门，只保留原文。
+    """
+
+    __tablename__: str = "biz_index_library"
+    __table_args__ = {"comment": "指标库表"}
+
+    name: Mapped[str] = mapped_column(String(500), nullable=False, index=True, comment="指标名称")
+    index_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="指标类型（4 类标准类型）")
+    category: Mapped[str] = mapped_column(String(100), nullable=False, index=True, comment="指标分类")
+    depts: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="适用范围原文（顿号分隔，可能为截断文本）")
+    depts_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="适用范围是否为「等N个部门」截断文本")
+    definition: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="指标定义")
+    target_ref: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="目标参考")
+    history: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="历史沿革")
+    status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="状态（0:启用 1:停用）")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="排序")
+    creator_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="创建人ID（旧数据 creator_open_id 全为空）",
+    )
+    creator_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="创建人姓名快照")
+
+
+class IndexLibraryDeptModel(ModelMixin):
+    """指标适用范围（指标 × 考核部门 M:N）。
+
+    只落能精确解析且能在 `sys_dept` 匹配到的部门；未匹配名称保留在
+    `biz_index_library.depts` 原文里，不伪造部门主数据。
+    """
+
+    __tablename__: str = "biz_index_library_dept"
+    __table_args__ = (
+        UniqueConstraint("index_id", "dept_id", name="uq_biz_index_library_dept"),
+        {"comment": "指标适用范围表"},
+    )
+
+    index_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_index_library.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="指标ID",
+    )
+    dept_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="考核部门ID",
+    )
+
+
+class IndexChangeModel(ModelMixin, UserMixin):
+    """指标变更审批单（新增 / 修改 / 删除 / 待确认指标收录）。
+
+    状态机：
+    - `pending`：待确认指标库候选，尚未提交审批（仅 `is_pending_inclusion=True`）
+    - `pending_ops` / `pending_emt` / `pending_coo`：三轮审批中
+    - `approved` / `rejected`：终态
+
+    `is_pending_inclusion=True` 的行即旧 `pending_index_library` 的语义载体：
+    候选期 `pending`，提交后转审批态，通过后写 `index_id` 并落指标库。
+    """
+
+    __tablename__: str = "biz_index_change"
+    __table_args__ = {"comment": "指标变更审批表"}
+
+    change_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True, comment="变更类型（create/update/delete）")
+    index_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_index_library.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="指标ID（新增申请与候选为空）",
+    )
+    index_name: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, index=True, comment="指标名称快照")
+    before_data: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更前数据（JSONB）")
+    after_data: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更后数据（JSONB）")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", index=True, comment="审批状态")
+    current_round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前审批轮次")
+    total_rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=3, comment="总审批轮次（变更 3 轮 / 收录 1 轮）")
+    is_pending_inclusion: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True, comment="是否待确认指标收录（替代旧 pending_index_library 表）")
+
+    ops_approver_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        comment="总裁办运营审批人ID",
+    )
+    ops_approver_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="总裁办运营审批人姓名快照")
+    ops_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="总裁办运营审批时间")
+    ops_reject_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="总裁办运营驳回原因")
+
+    emt_approver_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        comment="EMT审批人ID",
+    )
+    emt_approver_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="EMT审批人姓名快照")
+    emt_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="EMT审批时间")
+    emt_reject_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="EMT驳回原因")
+
+    coo_approver_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        comment="COO审批人ID",
+    )
+    coo_approver_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="COO审批人姓名快照")
+    coo_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="COO审批时间")
+    coo_reject_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="COO驳回原因")
+
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="申请提交时间")
+    applicant_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="申请人ID",
+    )
+    applicant_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="申请人姓名快照")
