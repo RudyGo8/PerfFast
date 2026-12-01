@@ -22,7 +22,7 @@
           <div
             class="h-4.5 flex items-center justify-center rounded border border-g-300 dark:bg-g-200/50! bg-box! px-1.5 text-g-500"
           >
-            <FaSvgIcon icon="fluent:arrow-enter-left-20-filled" />
+            <FaSvgIcon icon="ri:corner-down-left-line" />
           </div>
         </template>
       </ElInput>
@@ -40,7 +40,7 @@
               @mouseenter="highlightOnHover(index)"
             >
               {{ formatMenuTitle(item.meta.title) }}
-              <FaSvgIcon v-show="isHighlighted(index)" icon="fluent:arrow-enter-left-20-filled" />
+              <FaSvgIcon v-show="isHighlighted(index)" icon="ri:corner-down-left-line" />
             </div>
           </div>
         </div>
@@ -78,7 +78,7 @@
         >
           <div class="flex items-center justify-center">
             <FaSvgIcon
-              icon="fluent:arrow-enter-left-20-filled"
+              icon="ri:corner-down-left-line"
               class="mr-2 box-border h-5 w-5.5 rounded border border-g-400 px-1 text-g-500 shadow-[0_2px_0_var(--default-border-dashed)]"
             />
             <span class="mr-3.5 text-xs text-g-700">{{ $t("search.selectKeydown") }}</span>
@@ -97,7 +97,7 @@
           <div class="flex items-center">
             <i
               class="mr-2 box-border h-5 rounded border border-g-400 px-1 text-g-500 shadow-[0_2px_0_var(--default-border-dashed)] w-8! flex items-center justify-center"
-              ><p class="text-[10px] font-medium">ESC</p></i
+              ><p class="text-(length:--font-size-caption) font-medium">ESC</p></i
             >
             <span class="mr-3.5 text-xs text-g-700">{{ $t("search.exitKeydown") }}</span>
           </div>

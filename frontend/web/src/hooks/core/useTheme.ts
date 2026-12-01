@@ -32,6 +32,7 @@
  */
 
 import { SystemThemeEnum } from "@/enums/appEnum";
+import { ThemeMode } from "@/enums";
 import type { SystemThemeTypes } from "@/types/store";
 import { useSettingsStore } from "@stores";
 import AppConfig from "@/config";
@@ -147,6 +148,14 @@ export function initializeTheme() {
     if (currentTheme) {
       el.setAttribute("class", currentTheme.className);
     }
+
+    // 旧浏览器缓存可能保留脚手架色；只替换品牌色，不清理布局等个人设置。
+    if (!AppConfig.systemMainColor.includes(settingStore.systemThemeColor!)) {
+      settingStore.systemThemeColor = AppConfig.systemMainColor[0]!;
+    }
+    // 同步兼容字段，避免持久化状态的旧 watcher 在下一帧覆盖主色或深浅模式。
+    settingStore.themeColor = settingStore.systemThemeColor!;
+    settingStore.theme = actualTheme === SystemThemeEnum.DARK ? ThemeMode.DARK : ThemeMode.LIGHT;
 
     // 设置主题颜色
     setElementThemeColor(settingStore.systemThemeColor!);

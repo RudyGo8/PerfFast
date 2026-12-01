@@ -15,7 +15,7 @@
     >
       <template #reference>
         <div
-          class="fa-user-menu__avatar-ref mr-5 max-sm:mr-4 cursor-pointer flex size-8.5 max-sm:w-6.5 max-sm:h-6.5 shrink-0 items-center justify-center"
+          class="fa-user-menu__avatar-ref mr-5 max-sm:mr-4 cursor-pointer flex size-11 shrink-0 items-center justify-center"
         >
           <img
             v-if="userAvatar"
@@ -99,10 +99,13 @@ const userStore = useUserStore();
 
 const { info: userInfo } = storeToRefs(userStore);
 const userMenuPopover = ref();
+/** 后端默认头像地址固定，加时间戳避免浏览器命中旧品牌缓存 */
+const defaultAvatarUrl = "/api/v1/static/image/avatar.png";
+const refreshedDefaultAvatarUrl = `${defaultAvatarUrl}?v=${Date.now()}`;
 
 const userAvatar = computed(() => {
   const a = (userInfo.value as { avatar?: string })?.avatar?.trim();
-  return a || "";
+  return a === defaultAvatarUrl ? refreshedDefaultAvatarUrl : a || "";
 });
 
 const displayName = computed(

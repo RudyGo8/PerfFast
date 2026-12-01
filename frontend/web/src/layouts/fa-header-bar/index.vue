@@ -29,6 +29,7 @@
 
         <FaLogo
           v-if="showAppLogo"
+          compact
           class="hidden! pl-3.5 overflow-hidden align-[-0.15em] fill-current"
           :src="headerLogoSrc"
           @click="toHome"

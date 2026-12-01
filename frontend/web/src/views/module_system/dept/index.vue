@@ -398,7 +398,7 @@ const opCtx = {
 const { columnChecks, columns } = useTableColumns<DeptTable>(
   resolveStatusColumns(() => [
     { type: "selection", width: 48, fixed: "left" },
-    { type: "globalIndex", width: 56, label: "序号" },
+    { type: "globalIndex", width: 56, label: "序号", align: "right" },
     { prop: "name", label: "部门名称", minWidth: 120, showOverflowTooltip: true },
     { prop: "code", label: "部门编码", minWidth: 120, showOverflowTooltip: true },
     {
@@ -410,7 +410,7 @@ const { columnChecks, columns } = useTableColumns<DeptTable>(
         1: { type: "danger", text: "停用" },
       },
     },
-    { prop: "order", label: "排序", width: 88, showOverflowTooltip: true },
+    { prop: "order", label: "排序", width: 88, align: "right", showOverflowTooltip: true },
     { prop: "description", label: "描述", minWidth: 100, showOverflowTooltip: true },
     {
       prop: "created_time",

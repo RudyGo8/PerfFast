@@ -314,7 +314,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
   /* 下拉选择框元素配置 */
   .w-e-select-list ul li {
     margin-top: 5px;
-    font-size: 15px !important;
+    font-size: var(--font-size-body) !important;
     border-radius: $box-radius;
   }
 

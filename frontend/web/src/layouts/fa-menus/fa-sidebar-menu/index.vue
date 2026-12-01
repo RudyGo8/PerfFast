@@ -11,7 +11,13 @@
       class="dual-menu-left"
       :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
     >
-      <FaLogo v-if="showAppLogo" class="logo" :src="sidebarLogoSrc" @click="navigateToHome" />
+      <FaLogo
+        v-if="showAppLogo"
+        class="logo"
+        compact
+        :src="sidebarLogoSrc"
+        @click="navigateToHome"
+      />
 
       <ElScrollbar :style="{ height: 'calc(100% - 135px)' }">
         <ul>
@@ -75,7 +81,13 @@
           background: getMenuTheme.background,
         }"
       >
-        <FaLogo v-if="!isDualMenu" class="logo" :src="sidebarLogoSrc" />
+        <FaLogo
+          v-if="!isDualMenu"
+          class="logo"
+          :compact="!menuOpen"
+          :dark="getMenuTheme.theme === MenuThemeEnum.DARK"
+          :src="sidebarLogoSrc"
+        />
 
         <p
           :class="{ 'is-dual-menu-name': isDualMenu }"
@@ -127,7 +139,7 @@
 <script setup lang="ts">
 import AppConfig from "@/config";
 import { useConfigStore, useSettingsStore, useMenuStore } from "@stores";
-import { MenuWidth, MenuTypeEnum } from "@/enums/appEnum";
+import { MenuWidth, MenuTypeEnum, MenuThemeEnum } from "@/enums/appEnum";
 import { isIframe, handleMenuJump, formatMenuTitle } from "@utils";
 import SidebarSubmenu from "./widgets/FaSidebarSubmenu.vue";
 import { useCommon } from "@/hooks/core/useCommon";
@@ -418,7 +430,7 @@ watch(menuOpen, (isMenuOpen: boolean) => {
             text-overflow: ellipsis;
             -webkit-line-clamp: 1;
             line-clamp: 1;
-            font-size: 12px;
+            font-size: var(--font-size-caption);
             -webkit-box-orient: vertical;
           }
 
@@ -510,21 +522,21 @@ watch(menuOpen, (isMenuOpen: boolean) => {
     cursor: pointer;
 
     .logo {
-      margin-left: 22px;
+      margin-left: 8px;
     }
 
     p {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 58px;
       box-sizing: border-box;
-      margin-left: 10px;
-      font-size: 18px;
+      flex: 1;
+      min-width: 0;
+      margin: 0 10px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 15px;
+      white-space: nowrap;
 
       &.is-dual-menu-name {
-        left: 25px;
-        margin: auto;
+        margin: 0 20px;
       }
     }
   }
@@ -619,7 +631,7 @@ watch(menuOpen, (isMenuOpen: boolean) => {
 /* 菜单样式变量 */
 $menu-height: 42px;
 $menu-icon-size: 20px;
-$menu-font-size: 14px;
+$menu-font-size: var(--font-size-body);
 $hover-bg-color: var(--el-color-primary-light-9);
 $popup-menu-height: 40px;
 $popup-menu-padding: 8px;
@@ -724,6 +736,10 @@ $popup-menu-radius: 6px;
       .logo {
         margin: 0 auto;
       }
+
+      p {
+        display: none;
+      }
     }
   }
 
@@ -770,7 +786,7 @@ $popup-menu-radius: 6px;
   /* ---------------------- Design theme menu ---------------------- */
   .el-menu-design {
     @include theme-menu-base;
-    @include menu-active(var(--theme-color), var(--el-color-primary-light-9));
+    @include menu-active(var(--brand-orange), var(--el-color-primary-light-9));
     @include menu-hover($hover-bg-color);
 
     .el-sub-menu__icon-arrow {

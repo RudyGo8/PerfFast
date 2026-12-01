@@ -285,7 +285,7 @@ const {
     },
     columnsFactory: resolveStatusColumns<PositionTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "name", label: "岗位名称", minWidth: 100, showOverflowTooltip: true },
       {
         prop: "status",
@@ -296,7 +296,7 @@ const {
           1: { type: "danger", text: "停用" },
         },
       },
-      { prop: "order", label: "岗位排序", width: 100, showOverflowTooltip: true },
+      { prop: "order", label: "岗位排序", width: 100, align: "right", showOverflowTooltip: true },
       { prop: "description", label: "描述", minWidth: 120, showOverflowTooltip: true },
       {
         prop: "created_time",

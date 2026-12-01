@@ -294,7 +294,7 @@ const {
     apiParams: { page_no: 1, page_size: 10 },
     columnsFactory: (): ColumnOption<OperationLogTable>[] => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "request_path", label: "请求路径", minWidth: 200, showOverflowTooltip: true },
       {
         prop: "request_method",
@@ -310,6 +310,7 @@ const {
         prop: "response_code",
         label: "状态码",
         minWidth: 100,
+        align: "right",
         formatter: (row: OperationLogTable) =>
           h(FaStatusTag, {
             type: getStatusCodeType(row.response_code),
@@ -323,7 +324,7 @@ const {
         showOverflowTooltip: true,
         formatter: (row: OperationLogTable) => row.request_ip ?? "-",
       },
-      { prop: "process_time", label: "处理时间", minWidth: 120 },
+      { prop: "process_time", label: "处理时间", minWidth: 120, align: "right" },
       { prop: "description", label: "描述", minWidth: 120, showOverflowTooltip: true },
       {
         prop: "created_time",
@@ -568,7 +569,7 @@ const {
     apiParams: { page_no: 1, page_size: 10 },
     columnsFactory: resolveStatusColumns<LoginLogTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       {
         prop: "status",
         label: "登录状态",

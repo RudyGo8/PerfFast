@@ -223,7 +223,7 @@ function generateMeteors(count: number): Meteor[] {
 
   &__title {
     margin: 0 0 0.5rem;
-    font-size: 1.5rem;
+    font-size: var(--font-size-h1);
     font-weight: 600;
   }
 
@@ -231,7 +231,7 @@ function generateMeteors(count: number): Meteor[] {
     position: relative;
     z-index: 10;
     margin: 0 0 1.5rem;
-    font-size: 0.9rem;
+    font-size: var(--font-size-body);
     opacity: 0.9;
   }
 

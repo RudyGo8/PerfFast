@@ -2,7 +2,7 @@
 <template>
   <ElPopover
     ref="popoverRef"
-    :width="700"
+    :width="enabledApplications.length ? 700 : 220"
     :offset="0"
     :show-arrow="false"
     trigger="hover"
@@ -19,8 +19,8 @@
       </div>
     </template>
 
-    <div class="grid grid-cols-[2fr_0.8fr]">
-      <div>
+    <div :class="enabledApplications.length ? 'grid grid-cols-[2fr_0.8fr]' : ''">
+      <div v-if="enabledApplications.length">
         <div class="grid grid-cols-2 gap-1.5">
           <!-- 应用列表 -->
           <div
@@ -46,7 +46,9 @@
         </div>
       </div>
 
-      <div class="border-l border-(--default-border) pl-6 pt-2">
+      <div
+        :class="enabledApplications.length ? 'border-l border-(--default-border) pl-6 pt-2' : 'p-2'"
+      >
         <h3 class="mb-2.5 text-base font-medium text-g-800">快速链接</h3>
         <ul>
           <li

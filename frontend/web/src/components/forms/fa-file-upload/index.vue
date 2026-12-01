@@ -140,7 +140,7 @@ const doUpload = async (file: File) => {
 .fa-file-upload .file-tip {
   margin-top: 4px;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.5;
   color: var(--el-text-color-secondary);
 }
 </style>

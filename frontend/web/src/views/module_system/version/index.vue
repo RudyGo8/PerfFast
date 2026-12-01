@@ -232,7 +232,7 @@ const {
     apiFn: VersionAPI.getVersionList,
     apiParams: { page_no: 1, page_size: 10, status: undefined },
     columnsFactory: resolveStatusColumns((): ColumnOption<VersionTable>[] => [
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "version", label: "版本号", minWidth: 80, showOverflowTooltip: true },
       { prop: "title", label: "标题", minWidth: 160, showOverflowTooltip: true },
       {
@@ -246,7 +246,7 @@ const {
         },
       },
       { prop: "date", label: "发布日期", width: 120, showOverflowTooltip: true },
-      { prop: "sort", label: "排序", width: 80 },
+      { prop: "sort", label: "排序", width: 80, align: "right" },
       {
         prop: "created_time",
         label: "创建时间",

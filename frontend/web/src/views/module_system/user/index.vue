@@ -102,7 +102,7 @@
         >
           <!-- 头像 → 自定义渲染 -->
           <template #avatar="{ row }">
-            <ElAvatar v-if="row?.avatar" :src="row?.avatar as string" size="small" />
+            <ElAvatar v-if="row?.avatar" :src="row?.avatar as string" :size="40" />
             <ElAvatar v-else icon="UserFilled" size="small" />
           </template>
           <!-- 性别 → 三种状态 Tag -->
@@ -597,7 +597,7 @@ const {
     },
     columnsFactory: resolveStatusColumns<UserInfo>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       {
         prop: "avatar",
         label: "头像",
@@ -607,7 +607,7 @@ const {
           h(
             ElAvatar,
             {
-              size: 28,
+              size: 40,
               src: row.avatar || undefined,
             },
             () => (!row.avatar ? h(UserFilled) : undefined)
@@ -628,6 +628,7 @@ const {
         prop: "dept",
         label: "部门",
         minWidth: 100,
+        showOverflowTooltip: true,
         formatter: (row: UserInfo) => row.dept_name ?? "—",
       },
       {

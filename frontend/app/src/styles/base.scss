@@ -26,33 +26,10 @@
   background: var(--wot-filled-content);
 }
 
-/* 用户信息卡（index/work/mine 共用）：品牌渐变跟随主题色 + 极光装饰圆环 */
+/* 中性信息卡保留白色文案，以橙色边线提供品牌识别。 */
 .user-info-card {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, var(--wot-primary-6), var(--wot-primary-4));
-  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.18);
-
-  /* 右上角装饰圆环 */
-  &::before {
-    content: '';
-    position: absolute;
-    right: -60rpx;
-    top: -70rpx;
-    width: 220rpx;
-    height: 220rpx;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.12);
-  }
-
-  &::after {
-    content: '';
-    position: absolute;
-    right: 60rpx;
-    bottom: -90rpx;
-    width: 160rpx;
-    height: 160rpx;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-  }
+  background: #222222;
+  border-left: 6rpx solid #DE491D;
 }

@@ -556,7 +556,7 @@ const {
     },
     columnsFactory: resolveStatusColumns<RoleTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "name", label: "角色名称", minWidth: 120, showOverflowTooltip: true },
       { prop: "code", label: "角色编码", minWidth: 130, showOverflowTooltip: true },
       {
@@ -575,7 +575,7 @@ const {
         minWidth: 200,
         formatter: (row: RoleTable) => deptsCell(row),
       },
-      { prop: "order", label: "排序", width: 80, showOverflowTooltip: true },
+      { prop: "order", label: "排序", width: 80, align: "right", showOverflowTooltip: true },
       {
         prop: "status",
         label: "状态",

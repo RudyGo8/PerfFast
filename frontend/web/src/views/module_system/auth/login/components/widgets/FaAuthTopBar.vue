@@ -9,7 +9,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="auth-top-bar__site-title">{{ siteTitle }}</h1>
           <ElTooltip :content="displayVersion" placement="bottom">
-            <div class="logo-version-badge shrink-0">
+            <div class="logo-version-badge shrink-0 max-sm:hidden">
               <span class="logo-version-pill">{{ displayVersion }}</span>
             </div>
           </ElTooltip>
@@ -20,7 +20,10 @@
     <div
       class="auth-top-bar-actions-panel pointer-events-auto flex shrink-0 items-center justify-center gap-1.5 px-2 py-1.5 max-sm:mr-1"
     >
-      <div class="color-picker-expandable relative flex items-center max-sm:hidden!">
+      <div
+        v-if="mainColors.length > 1"
+        class="color-picker-expandable relative flex items-center max-sm:hidden!"
+      >
         <div
           class="color-dots absolute right-0 rounded-full flex items-center gap-2 rounded-5 px-2.5 py-2 pr-9 pl-2.5 opacity-0"
         >
@@ -207,7 +210,7 @@ const changeThemeColor = (color: string) => {
   text-overflow: ellipsis;
   font-size: clamp(1rem, 2.2vw, 1.25rem);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -216,7 +219,7 @@ const changeThemeColor = (color: string) => {
 .logo-version-pill {
   display: inline-block;
   padding: 0.28rem 0.6rem;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;

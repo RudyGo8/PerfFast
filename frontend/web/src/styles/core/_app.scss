@@ -183,7 +183,7 @@
   height: 18px;
   padding: 0 5px;
   margin: auto;
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   line-height: 17px;
   color: #fff;
   text-align: center;
@@ -267,13 +267,13 @@
 
   .fa-empty-state__title {
     margin-bottom: 8px;
-    font-size: 15px;
-    font-weight: 500;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-medium);
     color: var(--fa-gray-600);
   }
 
   .fa-empty-state__desc {
-    font-size: 13px;
+    font-size: var(--font-size-data);
     color: var(--fa-gray-500);
   }
 }
@@ -315,14 +315,14 @@
 
   .fa-error-state__title {
     margin-bottom: 8px;
-    font-size: 15px;
-    font-weight: 500;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-medium);
     color: var(--fa-gray-700);
   }
 
   .fa-error-state__desc {
     margin-bottom: 20px;
-    font-size: 13px;
+    font-size: var(--font-size-data);
     color: var(--fa-gray-500);
   }
 
@@ -360,8 +360,8 @@
 .form-section__title {
   padding-bottom: 8px;
   margin-bottom: 16px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
   color: var(--fa-gray-800);
   border-bottom: 1px solid var(--fa-gray-200);
 }

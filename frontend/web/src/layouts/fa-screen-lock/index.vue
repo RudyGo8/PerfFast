@@ -532,12 +532,12 @@ onUnmounted(() => {
 
     &-name {
       margin: 10px 0;
-      font-size: 14px;
+      font-size: var(--font-size-body);
       color: var(--top-header-text-color);
 
       @media (width <= 640px) {
         margin: 8px 0;
-        font-size: 12px;
+        font-size: var(--font-size-caption);
       }
     }
   }
@@ -572,11 +572,11 @@ onUnmounted(() => {
     transform: translateX(-50%);
 
     @media (width >= 640px) {
-      font-size: 0.875rem;
+      font-size: var(--font-size-body);
     }
 
     @media (width >= 1280px) {
-      font-size: 1.25rem;
+      font-size: var(--font-size-h2);
     }
   }
 
@@ -590,7 +590,7 @@ onUnmounted(() => {
       padding: 1rem;
       margin-bottom: 2rem;
       font-size: 220px;
-      font-weight: 700;
+      font-weight: var(--font-weight-bold);
       color: var(--el-text-color-primary);
       background-color: var(--el-bg-color-overlay);
       border-radius: 16px;
@@ -604,7 +604,7 @@ onUnmounted(() => {
       padding: 1rem;
       margin-bottom: 2rem;
       font-size: 220px;
-      font-weight: 700;
+      font-weight: var(--font-weight-bold);
       color: var(--el-text-color-primary);
       background-color: var(--el-bg-color-overlay);
       border-radius: 16px;
@@ -657,12 +657,12 @@ onUnmounted(() => {
 
   .username {
     margin: 0.625rem 0;
-    font-size: 0.875rem;
+    font-size: var(--font-size-body);
     color: var(--el-text-color-primary);
 
     @media (width <= 640px) {
       margin: 0.5rem 0;
-      font-size: 0.75rem;
+      font-size: var(--font-size-caption);
     }
   }
 
@@ -673,7 +673,7 @@ onUnmounted(() => {
   .error-message {
     display: inline-block;
     margin-top: 0.625rem;
-    font-size: 0.875rem;
+    font-size: var(--font-size-body);
     color: var(--el-color-danger);
   }
 

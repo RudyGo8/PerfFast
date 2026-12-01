@@ -16,14 +16,26 @@
 <script setup lang="ts">
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from "echarts/core";
+import type {
+  EChartsOption,
+  XAXisComponentOption,
+  YAXisComponentOption,
+  TooltipComponentOption,
+} from "echarts";
 // 引入柱状、折线和饼图常用图表
 import { BarChart, LineChart, PieChart, RadarChart } from "echarts/charts";
 // 引入标题，提示框，直角坐标系，数据集，内置数据转换器组件，
-import { GridComponent, TooltipComponent, LegendComponent } from "echarts/components";
+import {
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkAreaComponent,
+  MarkLineComponent,
+} from "echarts/components";
 // 引入 Canvas 渲染器，注意引入 CanvasRenderer 或者 SVGRenderer 是必须的一步
 import { CanvasRenderer } from "echarts/renderers";
 
-import { useResizeObserver } from "@vueuse/core";
+import { ref, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount } from "vue";
 
 defineOptions({ name: "FaECharts" });
 
@@ -37,53 +49,208 @@ echarts.use([
   GridComponent,
   TooltipComponent,
   LegendComponent,
+  MarkAreaComponent,
+  MarkLineComponent,
 ]);
 
 interface Props {
   options: echarts.EChartsCoreOption;
   width?: string;
   height?: string;
+  notMerge?: boolean;
+  replaceMerge?: string[];
+  /** 让图表文字与坐标轴继承所在页面的字体及明暗主题。 */
+  inheritTheme?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   width: "100%",
   height: "100%",
+  notMerge: false,
+  inheritTheme: false,
 });
 
 const chartRef = ref<HTMLDivElement | null>(null);
 let chartInstance: echarts.ECharts | null = null;
+let observer: ResizeObserver | undefined;
+let themeObserver: MutationObserver | undefined;
+let active = false;
+let dirty = true;
+let appliedTheme = "";
+const themeKey = () =>
+  props.inheritTheme
+    ? `${document.documentElement.className}|${document.documentElement.getAttribute("style") || ""}`
+    : "";
+let observedWidth = 0;
+let observedHeight = 0;
 
-// 初始化图表
-const initChart = () => {
-  if (chartRef.value) {
-    chartInstance = echarts.init(chartRef.value);
-    if (props.options) {
-      chartInstance.setOption(props.options);
-    }
+function themedOptions() {
+  let options = props.options as EChartsOption;
+  // 单绘图区、底部横向图例共用紧凑布局；侧边图例和多绘图区保留专用配置。
+  if (
+    options.grid &&
+    !Array.isArray(options.grid) &&
+    options.xAxis &&
+    options.yAxis &&
+    options.legend &&
+    !Array.isArray(options.legend) &&
+    options.legend.bottom != null &&
+    options.legend.orient !== "vertical"
+  ) {
+    options = {
+      ...options,
+      grid: {
+        left: 58,
+        right: 22,
+        top: 26,
+        containLabel: false,
+        ...options.grid,
+        bottom: 58,
+        outerBoundsMode: options.grid.outerBoundsMode ?? "auto",
+      },
+      legend: {
+        ...options.legend,
+        bottom: 0,
+        padding: 5,
+        type: "scroll",
+        itemGap: 10,
+        itemWidth: 14,
+        itemHeight: 7,
+      },
+    };
   }
-};
+  if (!props.inheritTheme || !chartRef.value) return options;
+  const style = getComputedStyle(chartRef.value);
+  const muted = style.getPropertyValue("--el-text-color-secondary").trim() || "#6b6b6b";
+  const border = style.getPropertyValue("--el-border-color-lighter").trim() || "#e3e3e3";
+  const text = {
+    fontFamily: style.fontFamily,
+    fontSize: 12,
+    fontWeight: 400,
+    color: style.getPropertyValue("--el-text-color-primary").trim() || "#202020",
+  };
+  const axisTheme = (axis: XAXisComponentOption | YAXisComponentOption) => ({
+    ...axis,
+    axisLabel: {
+      ...axis.axisLabel,
+      ...text,
+      color: muted,
+      margin: axis.type === "category" ? 12 : 8,
+    },
+    axisTick: { ...axis.axisTick, show: false },
+    nameTextStyle: { ...axis.nameTextStyle, ...text, color: muted },
+    axisLine: { ...axis.axisLine, lineStyle: { ...axis.axisLine?.lineStyle, color: border } },
+    splitLine: {
+      ...axis.splitLine,
+      lineStyle: { ...axis.splitLine?.lineStyle, color: border, type: "dashed" as const },
+    },
+  });
+  const axes = (
+    value:
+      | XAXisComponentOption
+      | YAXisComponentOption
+      | (XAXisComponentOption | YAXisComponentOption)[]
+  ) => (Array.isArray(value) ? value.map(axisTheme) : axisTheme(value));
+  const tooltipTheme = (tooltip: TooltipComponentOption) => ({
+    ...tooltip,
+    backgroundColor: style.getPropertyValue("--el-bg-color").trim() || "#fff",
+    borderColor: border,
+    textStyle: { ...tooltip.textStyle, ...text },
+  });
+  return {
+    ...options,
+    textStyle: { ...options.textStyle, ...text },
+    ...(options.xAxis ? { xAxis: axes(options.xAxis) } : {}),
+    ...(options.yAxis ? { yAxis: axes(options.yAxis) } : {}),
+    ...(options.legend
+      ? {
+          legend: Array.isArray(options.legend)
+            ? options.legend.map((legend) => ({
+                ...legend,
+                textStyle: { ...legend.textStyle, ...text, color: muted },
+              }))
+            : {
+                ...options.legend,
+                textStyle: { ...options.legend.textStyle, ...text, color: muted },
+              },
+        }
+      : {}),
+    ...(options.tooltip
+      ? {
+          tooltip: Array.isArray(options.tooltip)
+            ? options.tooltip.map(tooltipTheme)
+            : tooltipTheme(options.tooltip),
+        }
+      : {}),
+  };
+}
 
-// 监听尺寸变化，自动调整
-useResizeObserver(chartRef, () => {
+function render() {
+  if (!active || !chartRef.value || (!dirty && chartInstance)) return;
+  if (!chartInstance) chartInstance = echarts.init(chartRef.value);
+  const options = themedOptions();
+  if (props.replaceMerge)
+    chartInstance.setOption(options, {
+      notMerge: props.notMerge,
+      replaceMerge: props.replaceMerge,
+    });
+  else chartInstance.setOption(options, props.notMerge);
+  dirty = false;
+  appliedTheme = themeKey();
+}
+
+function activate() {
+  if (active || !chartRef.value) return;
+  active = true;
+  if (themeKey() !== appliedTheme) dirty = true;
+  render();
   chartInstance?.resize();
-});
+  observedWidth = chartRef.value.clientWidth;
+  observedHeight = chartRef.value.clientHeight;
+  if (typeof ResizeObserver !== "undefined") {
+    observer ??= new ResizeObserver((entries) => {
+      if (!active || !entries[0]) return;
+      const width = Math.round(entries[0].contentRect.width);
+      const height = Math.round(entries[0].contentRect.height);
+      if (width === observedWidth && height === observedHeight) return;
+      observedWidth = width;
+      observedHeight = height;
+      chartInstance?.resize();
+    });
+    observer.observe(chartRef.value);
+  }
+  if (props.inheritTheme && typeof MutationObserver !== "undefined") {
+    themeObserver ??= new MutationObserver(() => {
+      dirty = true;
+      render();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"],
+    });
+  }
+}
 
-// 监听 options 变化，更新图表
 watch(
-  () => props.options,
-  (newOptions) => {
-    if (chartInstance && newOptions) {
-      chartInstance.setOption(newOptions);
-    }
+  () => [props.options, props.inheritTheme, props.notMerge, props.replaceMerge],
+  () => {
+    dirty = true;
+    render();
   },
   { deep: true }
 );
-
-onMounted(() => {
-  nextTick(() => initChart());
+onMounted(activate);
+onActivated(activate);
+onDeactivated(() => {
+  active = false;
+  observer?.disconnect();
+  themeObserver?.disconnect();
 });
-
 onBeforeUnmount(() => {
+  active = false;
+  observer?.disconnect();
+  themeObserver?.disconnect();
   chartInstance?.dispose();
+  chartInstance = null;
 });
 </script>

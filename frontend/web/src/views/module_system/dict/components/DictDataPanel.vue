@@ -348,10 +348,10 @@ const {
       dict_type_id: props.dictTypeId,
     },
     columnsFactory: resolveStatusColumns<DictDataTable>(() => [
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "dict_label", label: "标签", minWidth: 150, showOverflowTooltip: true },
       { prop: "dict_value", label: "值", minWidth: 100, showOverflowTooltip: true },
-      { prop: "dict_sort", label: "排序", width: 72 },
+      { prop: "dict_sort", label: "排序", width: 72, align: "right" },
       {
         prop: "is_default",
         label: "是否默认",

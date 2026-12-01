@@ -17,6 +17,9 @@
 
 /* ==================== Tailwind Theme Configuration ==================== */
 @theme {
+  /* 品牌字体栈（定义见 core/_brand.scss） */
+  --font-sans: var(--brand-font);
+
   /* Box Color (Light: white / Dark: black) */
   --color-box: var(--default-box-color);
 
@@ -52,14 +55,21 @@
   --color-g-800: var(--fa-gray-800);
   --color-g-900: var(--fa-gray-900);
 
-  /* Font Size Configuration */
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-base: 13px;
-  --font-size-lg: 15px;
-  --font-size-xl: 18px;
-  --font-size-2xl: 22px;
-  --font-size-3xl: 28px;
+  /* Tailwind v4 使用 --text-* 生成字号工具类，与六级语义 Token 保持一致（见 core/_brand.scss）。 */
+  --text-xs: var(--font-size-caption);
+  --text-xs--line-height: var(--line-height-caption);
+  --text-sm: var(--font-size-data);
+  --text-sm--line-height: var(--line-height-data);
+  --text-base: var(--font-size-body);
+  --text-base--line-height: var(--line-height-body);
+  --text-lg: var(--font-size-h3);
+  --text-lg--line-height: var(--line-height-title);
+  --text-xl: var(--font-size-h2);
+  --text-xl--line-height: var(--line-height-title);
+  --text-2xl: var(--font-size-h1);
+  --text-2xl--line-height: var(--line-height-h1);
+  --text-3xl: var(--font-size-h1);
+  --text-3xl--line-height: var(--line-height-h1);
 }
 
 /* ==================== Custom Border Radius Utilities ==================== */
@@ -391,7 +401,7 @@
   /* 迷你图表标签文字（6 处使用） */
   .mc-hd {
     margin-bottom: 2px;
-    font-size: 10px;
+    font-size: var(--font-size-caption);
     opacity: 0.35;
   }
 
@@ -406,7 +416,7 @@
   /* 迷你图表单位（4 处使用） */
   .mc-unit {
     margin-left: 2px;
-    font-size: 9px;
+    font-size: var(--font-size-caption);
     font-weight: 400;
     opacity: 0.4;
   }

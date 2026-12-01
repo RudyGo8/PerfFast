@@ -856,7 +856,7 @@ const opCtx = {
 const { columnChecks, columns } = useTableColumns<MenuTable>(
   resolveStatusColumns(() => [
     { type: "selection", width: 48, fixed: "left" },
-    { type: "globalIndex", width: 56, label: "序号" },
+    { type: "globalIndex", width: 56, label: "序号", align: "right" },
     // ─── 基础信息 ───
     {
       prop: "name",
@@ -906,7 +906,7 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
         1: { type: "danger", text: "停用" },
       },
     },
-    { prop: "order", label: "排序", width: 72 },
+    { prop: "order", label: "排序", width: 72, align: "right" },
     // ─── 路由配置 ───
     { prop: "route_name", label: "路由名称", minWidth: 100, showOverflowTooltip: true },
     { prop: "route_path", label: "路由路径", minWidth: 140, showOverflowTooltip: true },

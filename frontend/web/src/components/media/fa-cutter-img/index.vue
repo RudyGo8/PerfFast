@@ -391,7 +391,7 @@ function triggerCrop() {
 
   .title {
     padding-bottom: 10px;
-    font-size: 18px;
+    font-size: var(--font-size-h2);
     font-weight: 500;
   }
 

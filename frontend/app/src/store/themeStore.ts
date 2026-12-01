@@ -9,16 +9,6 @@ function buildThemeVars(color: ThemeColorOption) {
   }
 }
 
-/** 主题色 → 原生导航栏背景色（与水滴渐变顶部色 --drop-base-a 一致，消除导航栏与页面背景的白色断层） */
-const THEME_NAV_BG: Record<string, string> = {
-  blue: '#E3F1FF',
-  orange: '#FFF4E7',
-  green: '#EAF9F1',
-  pink: '#FFF0F7',
-  purple: '#F3EEFF',
-  red: '#FFF0F1',
-}
-
 /**
  * 主题状态管理
  * 支持手动切换主题、主题色选择、跟随系统主题等完整功能
@@ -69,11 +59,11 @@ export const useThemeStore = defineStore('theme', {
     },
 
     /**
-     * 设置导航栏颜色：亮色跟随主题色渐变顶部色；暗色用 --wot-filled-content 对应色（coolgrey-9 #272B3B），
+     * 设置导航栏颜色：与页面中性背景保持一致，
      * 与暗色页面背景一致，避免纯黑与深灰蓝断层
      */
     setNavigationBarColor() {
-      const bg = this.theme === 'light' ? (THEME_NAV_BG[this.currentThemeColor.value] ?? '#E3F1FF') : '#272B3B'
+      const bg = this.theme === 'light' ? '#F5F5F5' : '#222222'
       uni.setNavigationBarColor({
         frontColor: this.theme === 'light' ? '#000000' : '#ffffff',
         backgroundColor: bg,

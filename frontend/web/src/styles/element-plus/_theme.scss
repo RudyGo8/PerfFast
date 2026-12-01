@@ -30,7 +30,7 @@
  *   以及 $button / $messagebox / $popover 等组件样式偏好。
  * - primary 由运行时 setElementThemeColor() 动态写入 :root
  *   （因为用户在设置面板里可切换 themeColorPresets）
- * - SCSS 注入的 primary 退化为默认值 #4080ff，与 themeColorPresets 首项保持一致。
+ * - SCSS 注入的 primary 使用 VI 能量橙 #de491d，与系统主色首项保持一致。
  */
 
 @use "../core/fa-tokens.scss" as *;

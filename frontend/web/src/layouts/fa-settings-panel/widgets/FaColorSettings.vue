@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div v-if="configOptions.mainColors.length > 1">
     <FaSectionTitle :title="$t('setting.color.title')" class="mt-10" />
     <div class="-mr-4">
       <div class="flex flex-wrap">

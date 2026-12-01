@@ -9,6 +9,7 @@ import AuthAPI from '@/api/module_system/auth'
 import { useI18nNavTitle } from '@/composables/useI18nNavTitle'
 import { REMEMBER_ME_KEY } from '@/constants'
 import { useConfigStore } from '@/store/configStore'
+import { useThemeStore } from '@/store/themeStore'
 import { useUserStore } from '@/store/userStore'
 import { Storage } from '@/utils/storage'
 
@@ -20,6 +21,7 @@ const loginFormRef = ref()
 const sliderCaptchaRef = ref<SlideVerifyInstance>()
 const loading = ref(false)
 const userStore = useUserStore()
+const themeStore = useThemeStore()
 const configStore = useConfigStore()
 const redirect = ref('/pages/index/index')
 
@@ -27,7 +29,7 @@ const redirect = ref('/pages/index/index')
 const BASE_PATH = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`
 
 /** 品牌区参数（来自后端系统参数，带默认值兜底；web 端消费方式：configData?.[key]?.config_value） */
-const brandLogo = computed(() => configStore.configData?.logo_url?.config_value?.trim() || `${BASE_PATH}static/logo.png`)
+const brandLogo = computed(() => configStore.configData?.logo_url?.config_value?.trim() || `${BASE_PATH}static/brand/magene-${themeStore.isDark ? 'white' : 'orange'}.png`)
 const brandTitle = computed(() => configStore.configData?.sys_name?.config_value?.trim() || 'PerfFast')
 const brandSubtitle = computed(() => configStore.configData?.login_title?.config_value?.trim() || t('login.brandSubtitle'))
 
@@ -378,7 +380,7 @@ async function handleOAuth(provider: OAuthProvider) {
   /* #endif */
   padding: 40rpx 64rpx 0;
   padding-bottom: calc(32rpx + env(safe-area-inset-bottom));
-  /* 接入全局水滴渐变（--drop-bg 由 App.vue 按主题色定义，暗色回退纯色由下方规则接管） */
+  /* 与全局品牌中性背景保持一致。 */
   background: var(--drop-bg, #F9F9F9);
   overflow: hidden;
   box-sizing: border-box;
@@ -400,19 +402,14 @@ async function handleOAuth(provider: OAuthProvider) {
   flex-shrink: 0;
 
   .brand-logo {
-    width: 104rpx;
+    width: 260rpx;
     height: 104rpx;
   }
 
   .brand-title {
     font-size: var(--font-3xl, 48rpx);
     font-weight: 700;
-    /* 亮色下使用主题色渐变文字，品牌识别度更高（background-clip 不生效时回退主题主色） */
-    background: linear-gradient(135deg, var(--wot-primary-5, #4480FF) 0%, var(--wot-primary-7, #164ED1) 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: var(--wot-primary-6, #1C64FD);
+    color: #0F3E4D;
 
     /* 暗黑模式下使用纯白，提升品牌标题醒目度 */
     .wot-theme-dark & {

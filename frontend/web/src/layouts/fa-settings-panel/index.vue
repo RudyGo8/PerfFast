@@ -113,7 +113,7 @@ onUnmounted(() => {
 
         .name {
           margin-top: 6px;
-          font-size: 14px;
+          font-size: var(--font-size-body);
           text-align: center;
         }
       }

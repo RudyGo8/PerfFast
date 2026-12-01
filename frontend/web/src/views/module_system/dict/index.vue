@@ -318,12 +318,13 @@ const {
       page_size: 10,
     },
     columnsFactory: resolveStatusColumns<DictTable>(() => [
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "dict_name", label: "字典名称", minWidth: 100, showOverflowTooltip: true },
       {
         prop: "dict_type",
         label: "字典类型",
         minWidth: 120,
+        showOverflowTooltip: true,
         formatter: (row: DictTable) =>
           h(FaStatusTag, { type: "primary", label: row.dict_type ?? "" }),
       },

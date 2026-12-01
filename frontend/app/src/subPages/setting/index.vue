@@ -175,7 +175,12 @@ function handleNavigate(url: string) {
             {{ t('setting.followSystem') }}
           </wd-button>
         </wd-cell>
-        <wd-cell :title="t('setting.themeColor')" is-link @click="openThemeColorPicker">
+        <wd-cell
+          v-if="themeColorOptions.length > 1"
+          :title="t('setting.themeColor')"
+          is-link
+          @click="openThemeColorPicker"
+        >
           <view class="flex items-center justify-end gap-2">
             <view
               class="h-4 w-4 rounded-full"

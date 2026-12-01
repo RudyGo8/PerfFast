@@ -88,7 +88,7 @@ html.dark .el-card {
 
 // -------------------------------- 修改 el-size=default 组件默认高度 start --------------------------------
 // 修改 el-button 高度
-.el-button--default {
+.el-button--default:not(.is-link) {
   height: var(--el-component-custom-height) !important;
 }
 
@@ -141,8 +141,8 @@ html.dark .el-card {
 
 .el-dialog__header {
   .el-dialog__title {
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-semibold);
   }
 }
 
@@ -193,8 +193,8 @@ html.dark .el-card {
   border-bottom: 1px solid var(--fa-gray-200);
 
   .el-drawer__title {
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-semibold);
   }
 }
 
@@ -214,7 +214,7 @@ html.dark .el-card {
     0 9px 28px 8px rgb(0 0 0 / 5%) !important;
 
   p {
-    font-size: 13px;
+    font-size: var(--font-size-data);
   }
 
   // 成功/警告/错误等消息再加一点左边界标识色
@@ -303,7 +303,7 @@ html.dark .el-card {
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
 
   &.el-button--default {
-    &:not(.is-circle) {
+    &:not(.is-circle, .is-link) {
       padding: 8px 16px !important;
     }
   }
@@ -347,7 +347,7 @@ html.dark .el-card {
 
 // 修改el-tag样式
 .el-tag {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   border-radius: 4px !important;
   transition: all 0s !important;
 
@@ -358,14 +358,14 @@ html.dark .el-card {
   &.el-tag--small {
     height: 22px !important;
     padding: 0 6px !important;
-    font-size: 11px !important;
+    font-size: var(--font-size-caption) !important;
     line-height: 22px !important;
   }
 
   &.el-tag--large {
     height: 32px !important;
     padding: 0 12px !important;
-    font-size: 14px !important;
+    font-size: var(--font-size-body) !important;
     line-height: 32px !important;
   }
 }
@@ -375,7 +375,7 @@ html.dark .el-card {
     height: 17px !important;
 
     .el-checkbox__label {
-      font-weight: 400 !important;
+      font-weight: var(--font-weight-regular) !important;
     }
   }
 }
@@ -458,7 +458,7 @@ html.dark .el-card {
 }
 
 .el-message-box__title {
-  font-weight: 600 !important;
+  font-weight: var(--font-weight-semibold) !important;
 }
 
 .el-table__column-filter-trigger i {
@@ -552,7 +552,7 @@ html.dark .el-card {
 
       &.is-selected {
         margin-bottom: 4px !important;
-        font-weight: 400 !important;
+        font-weight: var(--font-weight-regular) !important;
         color: var(--fa-gray-900) !important;
         background-color: var(--fa-el-active-color) !important;
       }
@@ -639,7 +639,30 @@ html.dark .el-card {
 }
 
 // ── ElTable 表格样式优化 ──
+// 表格密度 Token：标准 / 紧凑两档，字号统一为 Data 层（13px）。
+:root {
+  --table-font-size: var(--font-size-data);
+  --table-header-font-weight: var(--font-weight-semibold);
+  --table-cell-padding-y: 10px;
+  --table-compact-cell-padding-y: 6px;
+  --table-row-height: 44px;
+  --table-compact-row-height: 36px;
+}
+
 .el-table {
+  // EP 组件样式在打包顺序上晚于本文件，字号/行高必须 !important 才能稳定落在 Data 层。
+  font-size: var(--table-font-size) !important;
+
+  th.el-table__cell {
+    font-size: var(--table-font-size) !important;
+    font-weight: var(--table-header-font-weight);
+  }
+
+  // 数值列（右对齐）统一等宽数字，避免行间抖动
+  .el-table__cell.is-right .cell {
+    font-variant-numeric: tabular-nums;
+  }
+
   // 表格行圆角 + 悬停高亮
   .el-table__body tr.el-table__row {
     transition: background-color 0.2s ease;
@@ -668,15 +691,40 @@ html.dark .el-card {
   // 表头样式
   .el-table__header-wrapper {
     th.el-table__cell {
-      font-weight: 600;
+      font-weight: var(--font-weight-semibold);
       color: var(--fa-gray-700);
       background-color: var(--fa-gray-100);
     }
   }
 
-  // 单元格垂直居中
+  // 单元格垂直居中；EP 会为每个表格挂 --default/--small 尺寸类，需同级选择器覆盖
   .el-table__cell {
-    padding: 8px 0 !important;
+    padding: var(--table-cell-padding-y) 0;
+  }
+
+  &.el-table--default .el-table__cell {
+    padding: var(--table-cell-padding-y) 0;
+  }
+
+  &.el-table--small {
+    .el-table__cell {
+      padding: var(--table-compact-cell-padding-y) 0;
+    }
+  }
+
+  // height 是表格单元格的最小高度，多行内容仍可自然撑开；打印沿用原版式。
+  @media screen {
+    .el-table__cell {
+      height: var(--table-row-height);
+    }
+
+    .cell {
+      line-height: var(--line-height-data) !important;
+    }
+
+    &.el-table--small .el-table__cell {
+      height: var(--table-compact-row-height);
+    }
   }
 
   // 空状态卡片样式
@@ -690,7 +738,7 @@ html.dark .el-card {
 
       .el-empty__description {
         p {
-          font-size: 13px;
+          font-size: var(--font-size-data);
           color: var(--fa-gray-500);
         }
       }
@@ -753,7 +801,7 @@ html.dark .el-card {
 
 // ── ElCollapse 折叠面板优化 ──
 .el-collapse-item__header {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   transition: color 0.2s ease;
 
   &:hover {
@@ -763,7 +811,7 @@ html.dark .el-card {
 
 // ── ElStep 步骤条优化 ──
 .el-step__title {
-  font-size: 13px !important;
+  font-size: var(--font-size-data) !important;
 }
 
 .el-step__head.is-finish {
@@ -777,7 +825,7 @@ html.dark .el-card {
 }
 
 .el-divider__text {
-  font-size: 12px !important;
+  font-size: var(--font-size-caption) !important;
   color: var(--fa-gray-500) !important;
 }
 
@@ -805,23 +853,23 @@ html.dark .el-card {
 
 // ── ElDescriptions 描述列表优化 ──
 .el-descriptions__title {
-  font-size: 15px !important;
-  font-weight: 600 !important;
+  font-size: var(--font-size-h3) !important;
+  font-weight: var(--font-weight-semibold) !important;
 }
 
 .el-descriptions__label {
-  font-weight: 500 !important;
+  font-weight: var(--font-weight-medium) !important;
   color: var(--fa-gray-600) !important;
 }
 
 // ── ElResult 结果页优化 ──
 .el-result__title {
-  font-size: 18px !important;
-  font-weight: 600 !important;
+  font-size: var(--font-size-h2) !important;
+  font-weight: var(--font-weight-semibold) !important;
 }
 
 .el-result__sub-title {
-  font-size: 13px !important;
+  font-size: var(--font-size-data) !important;
   color: var(--fa-gray-500) !important;
 }
 
@@ -838,8 +886,8 @@ html.dark .el-card {
 }
 
 .core-overlay-drawer__title {
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-medium);
   color: var(--el-text-color-primary);
 }
 
