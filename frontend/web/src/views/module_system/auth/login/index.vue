@@ -52,19 +52,15 @@
                           :rules="rules"
                           :captcha-state="captchaState"
                           :code-loading="codeLoading"
-                          :demo-account-key="demoAccountKey"
-                          :accounts="accounts"
                           :form-key="formKey"
                           :is-dark="isDark"
                           :loading="loading"
                           @submit="handleSubmit"
-                          @setup-account="setupAccount"
                           @get-captcha="getCaptcha"
                           @open-mobile="openMobileLogin"
                           @open-qr="openQrLogin"
                           @forget="setAuthPanel('forget')"
                           @register="setAuthPanel('register')"
-                          @oauth="handleOAuthLogin"
                           @slider-pass="handleSliderPass"
                           @request-puzzle="handlePuzzleRequest"
                         />
@@ -140,18 +136,13 @@
 
 <script setup lang="ts">
 import type { LocationQuery, RouteLocationRaw } from "vue-router";
-import AuthAPI, {
-  type CaptchaInfo,
-  type LoginFormData,
-  type OAuthProvider,
-} from "@/api/module_system/auth";
+import AuthAPI, { type CaptchaInfo, type LoginFormData } from "@/api/module_system/auth";
 
 import UserAPI, { type ForgetPasswordForm, type RegisterForm } from "@/api/module_system/user";
 import { useConfigStore, useAppStore, useSettingsStore, useUserStore } from "@stores";
-import { Auth, HttpError, startOAuthLogin } from "@utils";
+import { Auth, HttpError } from "@utils";
 import { ElMessage, ElNotification } from "element-plus";
 import type { FormRules } from "element-plus";
-import type { Account, AccountKey } from "./types";
 import { useLoginPanelAlign } from "./components/composables/useLoginPanelAlign";
 import type FaLoginAccountForm from "./components/forms/FaLoginAccountForm.vue";
 import type FaLoginRegisterPanel from "./components/panels/FaLoginRegisterPanel.vue";
@@ -230,10 +221,6 @@ function backToAccountLogin() {
   });
 }
 
-function handleOAuthLogin(provider: OAuthProvider) {
-  startOAuthLogin(provider);
-}
-
 async function tryConsumeOAuthCallback() {
   const q = route.query;
   const oauthError = q.oauth_error as string | undefined;
@@ -291,31 +278,6 @@ watch(authPanel, (panel) => {
   isClickPass.value = false;
 });
 
-const accounts = computed<Account[]>(() => [
-  {
-    key: "super",
-    label: t("login.roles.super"),
-    username: "super",
-    password: "123456",
-    roles: ["R_SUPER"],
-  },
-  {
-    key: "admin",
-    label: t("login.roles.admin"),
-    username: "admin",
-    password: "123456",
-    roles: ["R_ADMIN"],
-  },
-  {
-    key: "user",
-    label: t("login.roles.user"),
-    username: "user",
-    password: "123456",
-    roles: ["R_USER"],
-  },
-]);
-
-const demoAccountKey = ref<AccountKey>("super");
 const userStore = useUserStore();
 const router = useRouter();
 const route = useRoute();
@@ -438,13 +400,6 @@ const rules = computed<FormRules>(() => {
   return base;
 });
 
-function setupAccount(key: AccountKey) {
-  const selected = accounts.value.find((a: Account) => a.key === key);
-  demoAccountKey.value = key;
-  loginForm.username = selected?.username ?? "";
-  loginForm.password = selected?.password ?? "";
-}
-
 async function getCaptcha() {
   try {
     codeLoading.value = true;
@@ -504,7 +459,6 @@ function resolveRedirectTarget(query: LocationQuery): RouteLocationRaw {
 }
 
 onMounted(async () => {
-  setupAccount("super");
   await configStore.getConfig(true);
   await tryConsumeOAuthCallback();
   if (userStore.isLogin) {

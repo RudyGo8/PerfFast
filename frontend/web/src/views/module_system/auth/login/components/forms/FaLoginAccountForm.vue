@@ -1,4 +1,4 @@
-<!-- 账号密码登录表单（含快捷账号、验证码、滑块） -->
+<!-- 账号密码登录表单（含验证码、滑块） -->
 <template>
   <div>
     <ElForm
@@ -10,24 +10,6 @@
       :validate-on-rule-change="false"
       @keyup.enter="$emit('submit')"
     >
-      <ElFormItem>
-        <ElSelect
-          :model-value="demoAccountKey"
-          class="custom-height w-full"
-          :placeholder="$t('login.quickSelectAccount')"
-          @update:model-value="$emit('setupAccount', $event as AccountKey)"
-        >
-          <ElOption
-            v-for="account in accounts"
-            :key="account.key"
-            :label="account.label"
-            :value="account.key"
-          >
-            <span>{{ account.label }}</span>
-          </ElOption>
-        </ElSelect>
-      </ElFormItem>
-
       <ElFormItem prop="username">
         <ElInput
           class="custom-height"
@@ -132,8 +114,6 @@
       </div>
     </ElForm>
 
-    <FaLoginThirdPartySection @oauth="$emit('oauth', $event)" />
-
     <FaLoginAuthLinkRow
       :hint="$t('login.noAccount')"
       :link-text="$t('login.register')"
@@ -146,7 +126,6 @@
 import { Lock, User } from "@element-plus/icons-vue";
 import type { CaptchaInfo, LoginFormData } from "@/api/module_system/auth";
 import type { FormRules } from "element-plus";
-import type { Account, AccountKey } from "@views/module_system/auth/login/types";
 
 const loginForm = defineModel<LoginFormData>("loginForm", { required: true });
 
@@ -156,8 +135,6 @@ interface Props {
   rules: FormRules;
   captchaState: CaptchaInfo;
   codeLoading: boolean;
-  demoAccountKey: AccountKey;
-  accounts: Account[];
   formKey: number | string;
   isDark: boolean;
   loading: boolean;
@@ -170,13 +147,11 @@ const isClickPass = defineModel<boolean>("isClickPass", { required: true });
 
 interface Emits {
   submit: [];
-  setupAccount: [key: AccountKey];
   getCaptcha: [];
   openMobile: [];
   openQr: [];
   forget: [];
   register: [];
-  oauth: [provider: "wechat" | "qq" | "github" | "gitee"];
   sliderPass: [position: number];
   requestPuzzle: [];
 }
