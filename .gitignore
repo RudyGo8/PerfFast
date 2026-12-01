@@ -53,6 +53,7 @@ backend/env/.env.test
 
 /.env
 docker/.env
+docker/.env.test
 volumes/
 docker/volumes/
 docker/nginx/ssl/*

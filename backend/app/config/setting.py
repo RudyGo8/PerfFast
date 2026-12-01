@@ -104,6 +104,8 @@ class Settings(BaseSettings):
     DATABASE_USER: str = "postgres"
     DATABASE_PASSWORD: str = ""
     DATABASE_NAME: str = "perf_fast"
+    # 公司库 pg_hba 要求 SSL 时置 True（异步驱动用 ssl、同步驱动用 sslmode，键名不同故分开拼装）
+    DATABASE_SSL: bool = False
 
     # 向量检索：仅选择 postgres 时可用，关闭时不建表、不依赖 pgvector 扩展
     VECTOR_STORE_ENABLE: bool = False
@@ -398,6 +400,7 @@ class Settings(BaseSettings):
                 host=self.DATABASE_HOST,
                 port=self.DATABASE_PORT,
                 database=self.DATABASE_NAME,
+                query={"ssl": "require"} if self.DATABASE_SSL else None,
             )
         else:
             name = self.DATABASE_NAME if self.DATABASE_NAME.endswith(".db") else f"{self.DATABASE_NAME}.db"
@@ -427,6 +430,7 @@ class Settings(BaseSettings):
                 host=self.DATABASE_HOST,
                 port=self.DATABASE_PORT,
                 database=self.DATABASE_NAME,
+                query={"sslmode": "require"} if self.DATABASE_SSL else None,
             )
         else:
             name = self.DATABASE_NAME if self.DATABASE_NAME.endswith(".db") else f"{self.DATABASE_NAME}.db"

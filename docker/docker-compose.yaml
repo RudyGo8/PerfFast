@@ -1,157 +1,56 @@
 # ============================================
-# PerfFast 生产全栈 Compose
+# PerfFast Test 部署（贴 SopFast 模式）
+#
+# 只运行 backend + nginx；PostgreSQL / Redis 使用公司实例，
+# 在 .env 里配置地址与凭据，本文件不启动数据库容器。
+#
 # 使用方式:
 #   cp .env.example .env && 编辑 .env
 #   ../deploy.sh             （推荐，会做前置检查）
 #   或 docker compose --env-file .env up -d
-# 数据统一落在 DATA_DIR（默认 ./volumes/prod），与仓库和发布文件隔离
+#
+# 业务数据在公司 PostgreSQL；本机磁盘只放上传文件与日志（DATA_DIR）。
 # ============================================
 
+name: perffast-test
+
 services:
-  # ==================== 数据库服务 ====================
-  postgres:
-    container_name: perf-fast-postgres
-    image: pgvector/pgvector:pg18
-    restart: unless-stopped
-    environment:
-      TZ: "Asia/Shanghai"
-      POSTGRES_USER: "${DATABASE_USER:?错误: 请设置 DATABASE_USER 环境变量}"
-      POSTGRES_PASSWORD: "${DATABASE_PASSWORD:?错误: 请设置 DATABASE_PASSWORD 环境变量}"
-      POSTGRES_DB: "${DATABASE_NAME:-perf_fast}"
-    ports:
-      - "127.0.0.1:${DATABASE_PORT:-5432}:5432"
-    volumes:
-      # PostgreSQL 18 的 PGDATA 位于 /var/lib/postgresql/18/docker，挂载父目录
-      - "${DATA_DIR:-./volumes/prod}/postgres:/var/lib/postgresql"
-      - /etc/localtime:/etc/localtime:ro
-    networks:
-      - app_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 10s
-      timeout: 10s
-      retries: 12
-      start_period: 20s
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-        reservations:
-          memory: 256m
-
-  # MySQL 兼容栈：仅存量 MySQL 项目需要时启用
-  mysql:
-    profiles: ["legacy-mysql"]
-    container_name: perf-fast-mysql
-    image: mysql:8.0
-    restart: unless-stopped
-    environment:
-      TZ: "Asia/Shanghai"
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?错误: 请设置 MYSQL_ROOT_PASSWORD 环境变量}"
-      MYSQL_DATABASE: "${MYSQL_DATABASE:-perf_fast}"
-    ports:
-      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
-    volumes:
-      - "${DATA_DIR:-./volumes/prod}/mysql:/var/lib/mysql"
-      - /etc/localtime:/etc/localtime:ro
-    networks:
-      - app_network
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD || exit 1"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-
-  # ==================== Redis 服务 ====================
-  redis:
-    container_name: perf-fast-redis
-    image: redis:7-alpine
-    restart: unless-stopped
-    environment:
-      TZ: "Asia/Shanghai"
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - "${DATA_DIR:-./volumes/prod}/redis:/data"
-      - ./redis/conf/redis.conf:/usr/local/etc/redis/redis.conf:ro
-    command: >
-      redis-server /usr/local/etc/redis/redis.conf
-      --requirepass ${REDIS_PASSWORD:?错误: 请设置 REDIS_PASSWORD 环境变量}
-    networks:
-      - app_network
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-        reservations:
-          memory: 128m
-
   # ==================== 后端服务 ====================
   backend:
-    container_name: perf-fast-backend
+    container_name: perffast-test-backend
     build:
       context: ../
       dockerfile: ./docker/backend/Dockerfile
       args:
         DEPLOY_ENV: "${DEPLOY_ENV:-prod}"
-    image: "perf-fast-backend:${BACKEND_IMAGE_TAG:-0.1.0}"
+    image: "perffast-backend:${BACKEND_IMAGE_TAG:-0.1.0}"
     restart: unless-stopped
+    # 数据库、Redis、SECRET_KEY 等敏感配置放独立环境文件，不入库、不进镜像
+    env_file:
+      - ${PERFFAST_ENV_FILE:-./.env.test}
     environment:
       TZ: "Asia/Shanghai"
-      # 运行环境，对应 backend/env/.env.{dev,prod}
       ENVIRONMENT: "${DEPLOY_ENV:-prod}"
       DATABASE_TYPE: "postgres"
-      DATABASE_HOST: "postgres"
-      DATABASE_PORT: "5432"
-      DATABASE_USER: "${DATABASE_USER}"
-      DATABASE_PASSWORD: "${DATABASE_PASSWORD}"
-      DATABASE_NAME: "${DATABASE_NAME:-perf_fast}"
-      # 向量检索：需要 pgvector 时在 .env 里设为 true
-      VECTOR_STORE_ENABLE: "${VECTOR_STORE_ENABLE:-false}"
-      REDIS_HOST: "redis"
-      REDIS_PORT: "6379"
-      REDIS_PASSWORD: "${REDIS_PASSWORD}"
-      REDIS_DB_NAME: "1"
-      REDIS_ENABLE: "true"
+      # 信任反向代理（nginx）传来的 X-Forwarded-Proto/For：prod 的
+      # HTTPSRedirectMiddleware 依据该头判断，缺失会造成 301 循环
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-*}"
       LOGGER_LEVEL: "${LOGGER_LEVEL:-INFO}"
-      # 信任反向代理（nginx）传来的 X-Forwarded-Proto/For：否则 prod 的
-      # HTTPSRedirectMiddleware 会把 https 请求误判为 http 造成 301 循环
-      FORWARDED_ALLOW_IPS: "*"
     ports:
+      # 只绑定回环，对外入口为 nginx
       - "127.0.0.1:${BACKEND_PORT:-8001}:8001"
     volumes:
       # 用户上传文件持久化（种子节点 host=static/upload），必须挂载
-      - "${DATA_DIR:-./volumes/prod}/uploads:/home/static/upload"
-      - "${DATA_DIR:-./volumes/prod}/logs:/home/logs"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - "${DATA_DIR:?错误: 请设置 DATA_DIR 环境变量}/uploads:/home/static/upload"
+      - "${DATA_DIR:?错误: 请设置 DATA_DIR 环境变量}/logs:/home/logs"
     networks:
       - app_network
     healthcheck:
+      # 健康检查同时覆盖数据库与 Redis：外部依赖不可用时容器不会被判定为健康
       test:
         [
           "CMD-SHELL",
-          "python -c 'import urllib.request; req = urllib.request.Request(\"http://localhost:8001/api/v1/monitor/health/check\", headers={\"X-Forwarded-Proto\": \"https\"}); urllib.request.urlopen(req, timeout=5)' || exit 1",
+          "python -c 'import json, sys, urllib.request; req = urllib.request.Request(\"http://localhost:8001/api/v1/monitor/health/check\", headers={\"X-Forwarded-Proto\": \"https\"}); data = json.load(urllib.request.urlopen(req, timeout=5)).get(\"data\", {}); sys.exit(data.get(\"db_status\") != 1 or data.get(\"redis_status\") != 1)'",
         ]
       interval: 15s
       timeout: 10s
@@ -172,20 +71,18 @@ services:
 
   # ==================== Nginx 服务 ====================
   nginx:
-    container_name: perf-fast-nginx
+    container_name: perffast-test-nginx
     image: nginx:1.25-alpine
     restart: unless-stopped
     environment:
       TZ: "Asia/Shanghai"
     ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+      - "${HTTP_PORT:-5181}:80"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/web:/usr/share/nginx/html/web:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
-      - ./nginx/app:/usr/share/nginx/html/app:ro
-      - ./nginx/docs:/usr/share/nginx/html/docs:ro
+      # Test 用 HTTP 直出配置；将来上域名 + 证书时改回 ./nginx/nginx.conf
+      - "${NGINX_CONFIG_FILE:-./nginx/nginx.test.conf}:/etc/nginx/nginx.conf:ro"
+      # 前端构建产物：目录下需存在 dist/
+      - "${WEB_DIST_DIR:-./nginx/web}:/usr/share/nginx/html/web:ro"
     depends_on:
       backend:
         condition: service_started
