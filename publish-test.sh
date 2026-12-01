@@ -1,99 +1,185 @@
 #!/usr/bin/env bash
-# ============================================================
-# PerfFast Test 发布：构建 Web 与后端镜像 → 打包 → 上传 →（可选）激活
-#
-# 用法:
-#   ./publish-test.sh            构建并上传到 /opt/perffast/incoming/<提交号>/
-#   ./publish-test.sh --deploy   上传后立即激活
-#
-# 环境变量:
-#   PERFFAST_SSH_HOST     默认 ecs-user@172.16.36.41
-#   PERFFAST_SSH_KEY      默认 ~/.ssh/sopfast_t41
-#   PERFFAST_REMOTE_BASE  默认 /opt/perffast
-#
-# 发布包内容（不含源码、不含凭据、不含业务数据）:
-#   docker-compose.yaml  nginx.test.conf  backend-image.tar.gz  web.tar.gz
-#   MANIFEST  SHA256SUMS
-# ============================================================
+# 整体解析后再执行，运行期间编辑脚本不会改变本轮后续命令。
+{
 set -euo pipefail
 umask 022
 
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$1"; }
+fail() { printf '[ERROR] %s\n' "$1" >&2; exit 1; }
+
+if (( $# > 1 )); then
+    echo '不接受额外参数，见 --help' >&2
+    exit 2
+fi
 case ${1:-} in
     --help|-h)
-        echo "用法: $0 [--deploy]"
-        echo "  默认只构建上传；--deploy 上传后立即在服务器激活"
+        echo '用法：./publish-test.sh [--deploy]（默认仅上传；--deploy 上传后激活）'
+        echo 'PERFFAST_RELEASE_TEST_SCOPE=core|full（默认 core）'
+        echo 'PERFFAST_SSH_HOST、PERFFAST_SSH_KEY、PERFFAST_REMOTE_BASE 可覆盖部署连接配置'
         exit 0 ;;
     --deploy) mode=deploy ;;
     "") mode=upload ;;
-    *) echo "不接受位置参数，见 --help" >&2; exit 2 ;;
+    *) echo '不接受该参数，见 --help' >&2; exit 2 ;;
 esac
 
-cd "$(dirname "$0")"
-
-HOST="${PERFFAST_SSH_HOST:-ecs-user@172.16.36.41}"
-KEY="${PERFFAST_SSH_KEY:-$HOME/.ssh/sopfast_t41}"
-REMOTE_BASE="${PERFFAST_REMOTE_BASE:-/opt/perffast}"
-SSH_OPTS=(-i "$KEY" -o BatchMode=yes -o ConnectTimeout=10)
-SSH=(ssh "${SSH_OPTS[@]}" "$HOST")
-RSYNC=(rsync -az --delete -e "ssh ${SSH_OPTS[*]}")
-
-log()  { printf '\033[0;34m[%s] %s\033[0m\n' "$(date '+%H:%M:%S')" "$1"; }
-fail() { printf '\033[0;31m[ERROR] %s\033[0m\n' "$1" >&2; exit 1; }
-
-# ==================== 1. 前置校验 ====================
-for tool in git docker pnpm rsync sha256sum; do
-    command -v "$tool" >/dev/null || fail "缺少工具: $tool"
+cd "$(dirname "${BASH_SOURCE[0]}")"
+test_scope="${PERFFAST_RELEASE_TEST_SCOPE:-core}"
+[[ "$test_scope" == core || "$test_scope" == full ]] || fail 'PERFFAST_RELEASE_TEST_SCOPE 只接受 core 或 full'
+host="${PERFFAST_SSH_HOST:-ecs-user@172.16.36.41}"
+key="${PERFFAST_SSH_KEY:-$HOME/.ssh/sopfast_t41}"
+remote_base="${PERFFAST_REMOTE_BASE:-/opt/perffast}"
+[[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]] || fail 'SSH 主机须为别名或 user@host'
+[[ "$remote_base" =~ ^/[a-zA-Z0-9_/-]+$ && "$remote_base" != / && "$remote_base" != *//* && "$remote_base" != */ ]] \
+    || fail '远端目录须为独立绝对路径，且不含尾部斜杠'
+for tool in git uv pnpm docker ssh rsync flock timeout tar gzip sha256sum; do
+    command -v "$tool" >/dev/null || fail "缺少工具：$tool"
 done
-[[ -f "$KEY" ]] || fail "缺少 SSH 私钥: $KEY"
-[[ "$(git branch --show-current)" == main ]] || fail "请在 main 分支发布"
-[[ -z "$(git status --porcelain --untracked-files=no)" ]] || fail "工作区存在未提交修改"
+[[ -f "$key" ]] || fail "缺少 SSH 私钥：$key"
+[[ "$(git branch --show-current)" == main ]] || fail '请先切换到 main'
+[[ -z "$(git status --porcelain)" ]] || fail '工作区存在未提交文件或修改'
 git fetch origin main --quiet
-REVISION="$(git rev-parse HEAD)"
-if [[ "${PERFFAST_ALLOW_UNPUSHED:-0}" != 1 ]]; then
-    [[ "$REVISION" == "$(git rev-parse origin/main)" ]] || fail "本地 main 与 origin/main 不一致（本地联调可设 PERFFAST_ALLOW_UNPUSHED=1）"
-fi
-VERSION="$(cat VERSION)"
-log "待发布提交 $REVISION（v$VERSION）"
+revision="$(git rev-parse HEAD)"
+[[ "$revision" == "$(git rev-parse refs/remotes/origin/main)" ]] || fail '本地 main 与 origin/main 不一致'
+version="$(git show "$revision:VERSION")"
 
-# ==================== 2. 构建 ====================
-log "构建 Web ..."
-[[ -f frontend/web/.env.production ]] \
-    || fail "缺少 frontend/web/.env.production（cp frontend/web/.env.production.example frontend/web/.env.production）"
-( cd frontend/web && pnpm build >/tmp/perffast_web_build.log 2>&1 ) \
-    || { tail -20 /tmp/perffast_web_build.log >&2; fail "Web 构建失败"; }
+mkdir -p .release
+exec 9>.release/.publish.lock
+flock -n 9 || fail '已有本地发布任务正在运行'
 
-log "构建后端镜像 ..."
-docker build -f docker/backend/Dockerfile -t "perffast-backend:$REVISION" . \
-    || fail "镜像构建失败"
+assert_source() {
+    [[ "$(git branch --show-current)" == main && "$(git rev-parse HEAD)" == "$revision" && -z "$(git status --porcelain)" ]] \
+        || fail '发布期间源码或分支已变化，请重新执行'
+}
 
-# ==================== 3. 打包 ====================
-STAGE=".release/$REVISION"
-rm -rf "$STAGE"; mkdir -p "$STAGE"
-cp docker/docker-compose.yaml "$STAGE/docker-compose.yaml"
-cp docker/nginx/nginx.test.conf "$STAGE/nginx.test.conf"
-tar -czf "$STAGE/web.tar.gz" -C frontend/web/dist .
-docker save "perffast-backend:$REVISION" | gzip -1 > "$STAGE/backend-image.tar.gz"
+log "检查提交 $revision（v$version），测试范围 $test_scope"
+(
+    # conftest 使用临时 SQLite 和模拟 Redis，清除调用环境的连接覆盖。
+    while IFS= read -r variable; do
+        case "$variable" in DATABASE_*|REDIS_*|AI_INTEGRATION_PG) unset "$variable" ;; esac
+    done < <(compgen -e)
+    export ENVIRONMENT=dev DEBUG=false LOGGER_LEVEL=WARNING
+    cd backend
+    tests=()
+    if [[ "$test_scope" == core ]]; then
+        tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py)
+    fi
+    timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
+    # 仓库仍有存量格式告警，发布检查阻止语法和未定义名称错误。
+    uv run --group dev --extra sqlite python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
+)
+pnpm --dir frontend/web test
+assert_source
 
-cat > "$STAGE/MANIFEST" <<EOF
-commit=$REVISION
-version=$VERSION
-image=perffast-backend:$REVISION
-built_at=$(date '+%Y-%m-%dT%H:%M:%S%z')
-EOF
-( cd "$STAGE" && sha256sum docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz > SHA256SUMS )
-log "发布包已生成：$(du -sh "$STAGE" | cut -f1)"
+files=(docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh)
+release=".release/$revision"
+temporary=
+cleanup() {
+    if [[ -n "$temporary" ]]; then rm -rf -- "$temporary"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# ==================== 4. 上传 ====================
-"${SSH[@]}" "mkdir -p '$REMOTE_BASE/incoming/$REVISION' '$REMOTE_BASE/releases'"
-"${RSYNC[@]}" "$STAGE/" "$HOST:$REMOTE_BASE/incoming/$REVISION/"
-"${RSYNC[@]}" docker/activate.sh "$HOST:$REMOTE_BASE/activate.sh"
-"${SSH[@]}" "chmod +x '$REMOTE_BASE/activate.sh'"
-log "已上传到 $HOST:$REMOTE_BASE/incoming/$REVISION"
-
-# ==================== 5. 激活（可选） ====================
-if [[ "$mode" == deploy ]]; then
-    log "开始激活 ..."
-    "${SSH[@]}" "'$REMOTE_BASE/activate.sh' '$REVISION'"
+if [[ ! -e "$release" && ! -L "$release" ]]; then
+    [[ -f frontend/web/.env.production ]] || fail '缺少 frontend/web/.env.production'
+    temporary="$(mktemp -d ".release/.build-$revision.XXXXXX")"
+    log '构建 Web'
+    pnpm --dir frontend/web build
+    assert_source
+    log '构建后端镜像'
+    # 只使用提交里的文件，排除开发环境配置、运行数据与本地依赖。
+    git archive "$revision" | docker build -f docker/backend/Dockerfile -t "perffast-backend:$revision" -
+    cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
+    tar -czf "$temporary/web.tar.gz" -C frontend/web/dist .
+    docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz"
+    printf 'commit=%s\nversion=%s\nimage=perffast-backend:%s\nbuilt_at=%s\n' \
+        "$revision" "$version" "$revision" "$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$temporary/MANIFEST"
+    ( cd "$temporary" && sha256sum "${files[@]}" > SHA256SUMS )
+    assert_source
+    mv -T -- "$temporary" "$release"
+    temporary=
 else
-    log "仅上传。激活：ssh $HOST '$REMOTE_BASE/activate.sh $REVISION'"
+    log "复用本地发布包 $revision"
 fi
+[[ -d "$release" && ! -L "$release" ]] || fail '发布目录异常'
+for file in "${files[@]}" SHA256SUMS; do
+    [[ -f "$release/$file" && ! -L "$release/$file" ]] || fail "发布包缺少普通文件 $file"
+done
+grep -Fxq "commit=$revision" "$release/MANIFEST" || fail 'MANIFEST 与提交不一致'
+( cd "$release" && sha256sum "${files[@]}" | cmp -s - SHA256SUMS ) || fail '本地发布包校验失败'
+digest="$(sha256sum "$release/SHA256SUMS")"
+digest="${digest%% *}"
+
+ssh_options=(-i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+ssh_remote=(ssh "${ssh_options[@]}" "$host")
+# rsync 的 -e 接收命令字符串，按其规则为密钥路径加引号。
+ssh_transport="ssh -i '${key//\'/\'\'}' -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+remote_state() {
+    "${ssh_remote[@]}" bash -s -- "$remote_base" "$revision" "$digest" "$1" <<'REMOTE'
+set -euo pipefail
+base=$1
+revision=$2
+digest=$3
+action=$4
+incoming="$base/incoming"
+staged="$incoming/.upload-$revision-$digest"
+accepted="$incoming/$revision"
+mkdir -p -- "$incoming" "$base/releases"
+[[ "$(realpath "$base")" == "$base" && ! -L "$incoming" && ! -L "$base/releases" && ! -L "$base/.publish-$revision.lock" ]] \
+    || { echo '远端发布路径异常' >&2; exit 1; }
+exec 8>>"$base/.publish-$revision.lock"
+flock 8
+verify() (
+    cd "$1"
+    for file in docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh SHA256SUMS; do
+        [[ -f "$file" && ! -L "$file" ]] || exit 1
+    done
+    printf '%s  SHA256SUMS\n' "$digest" | sha256sum --check --status
+    sha256sum --strict --check --quiet SHA256SUMS
+)
+if [[ -e "$accepted" || -L "$accepted" ]]; then
+    [[ -d "$accepted" && ! -L "$accepted" ]] && verify "$accepted" \
+        || { echo '远端已有同提交的不同产物，停止覆盖' >&2; exit 1; }
+elif [[ "$action" == prepare ]]; then
+    mkdir -p -- "$staged"
+    [[ -d "$staged" && ! -L "$staged" ]] || exit 1
+    echo UPLOAD
+    exit 0
+else
+    [[ -d "$staged" && ! -L "$staged" ]] && verify "$staged" \
+        || { echo '远端上传文件校验失败' >&2; exit 1; }
+    mv -T -- "$staged" "$accepted"
+fi
+
+if [[ "$action" == accept ]]; then
+    script="$(mktemp "$base/.activate.XXXXXX")"
+    trap 'rm -f -- "$script"' EXIT
+    install -m 755 "$accepted/activate.sh" "$script"
+    mv -Tf -- "$script" "$base/activate.sh"
+fi
+echo READY
+REMOTE
+}
+
+log '检查服务器发布包'
+state="$(remote_state prepare)"
+if [[ "$state" == UPLOAD ]]; then
+    log '上传发布包'
+    sources=()
+    for file in "${files[@]}" SHA256SUMS; do sources+=("$release/$file"); done
+    rsync -az --partial --delay-updates -e "$ssh_transport" \
+        --rsync-path="flock '$remote_base/.publish-$revision.lock' rsync" \
+        "${sources[@]}" "$host:$remote_base/incoming/.upload-$revision-$digest/"
+elif [[ "$state" != READY ]]; then
+    fail "远端返回未知状态：$state"
+fi
+[[ "$(remote_state accept)" == READY ]] || fail '服务器未确认发布包'
+log "服务器已校验并接收 $revision"
+
+if [[ "$mode" == deploy ]]; then
+    log "激活 $revision"
+    "${ssh_remote[@]}" "PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
+else
+    log "仅上传完成。激活命令：PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
+fi
+}

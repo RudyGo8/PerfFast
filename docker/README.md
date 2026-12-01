@@ -67,9 +67,14 @@ chmod 600 docker/.env.test      # 含凭据，限制读取权限
 ./publish-test.sh --deploy   # 上传后立即激活
 ```
 
-脚本会校验分支为 `main` 且与 `origin/main` 一致、工作区干净，然后构建 Web 与镜像，
-打包成 `docker-compose.yaml` / `nginx.test.conf` / `web.tar.gz` / `backend-image.tar.gz` /
-`MANIFEST` / `SHA256SUMS` 上传到服务器。本地联调可设 `PERFFAST_ALLOW_UNPUSHED=1` 跳过远端一致性校验。
+脚本要求工作区干净，且 `main` 与 `origin/main` 一致。发布前默认运行核心后端测试、
+后端语法和未定义名称检查，以及全部前端测试。设置 `PERFFAST_RELEASE_TEST_SCOPE=full`
+可运行全部后端测试。发布机需要包含目标主机已核验的 SSH 主机密钥。
+
+通过检查后，脚本构建 Web 和后端镜像。同一提交可复用通过校验的本地产物。上传使用
+rsync 保留断点，服务器校验通过后才将产物移入 `incoming/<提交号>/`。
+发布包包括 Compose、Nginx 配置、Web 与镜像归档、激活脚本和校验清单。
+同一提交如果已有不同内容的发布包，脚本会报错。
 
 ### 激活与回退（服务器）
 

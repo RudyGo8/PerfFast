@@ -13,7 +13,7 @@ BASE="${PERFFAST_REMOTE_BASE:-/opt/perffast}"
 ENV_FILE="$BASE/env.test"
 PROJECT=perffast-test
 resolve() { command -v "$1" >/dev/null || { echo "缺少工具: $1" >&2; exit 1; }; }
-for tool in docker sha256sum tar readlink; do resolve "$tool"; done
+for tool in docker sha256sum tar readlink flock; do resolve "$tool"; done
 
 log()  { printf '\033[0;34m[%s] %s\033[0m\n' "$(date '+%H:%M:%S')" "$1"; }
 fail() { printf '\033[0;31m[ERROR] %s\033[0m\n' "$1" >&2; exit 1; }
@@ -61,7 +61,6 @@ prune() {
 }
 
 case ${1:-} in
-    prune) prune; exit 0 ;;
     list)
         echo "== incoming =="; ls -1 "$BASE/incoming" 2>/dev/null || true
         echo "== releases =="; ls -1 "$BASE/releases" 2>/dev/null || true
@@ -71,6 +70,14 @@ case ${1:-} in
     ""|-h|--help)
         sed -n '2,10p' "$0"; exit 2 ;;
 esac
+
+[[ "${1:-}" == prune || "${1:-}" =~ ^[a-f0-9]{40}$ ]] || fail '请输入完整的 Git 提交号'
+exec 9>>"$BASE/.activate.lock"
+flock -n 9 || fail '已有版本激活或清理任务正在运行'
+if [[ "$1" == prune ]]; then
+    prune
+    exit 0
+fi
 
 REVISION="$1"
 INCOMING="$BASE/incoming/$REVISION"
