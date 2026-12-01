@@ -32,3 +32,12 @@ typer==0.26.7                          # CLI 入口（main.py）
 ua-parser==1.0.2                       # UA 解析
 uvicorn==0.49.0                        # ASGI 服务器
 websockets>=16.0,<17.0                 # WebSocket
+# ── LangGraph Agent Harness 与向量检索（与 pyproject 保持一致，缺失会导致启动失败）──
+langchain==1.5.0                       # Agent 编排
+langchain-core==1.8.1                  # Agent/工具/中间件基础类型
+langchain-openai==1.8.0                # OpenAI 兼容模型接入
+langgraph==1.2.22                      # 工作流与人工中断
+langgraph-checkpoint-postgres==3.2.1   # 持久任务 Checkpoint
+langchain-mcp-adapters==0.3.2          # MCP 工具接入
+psycopg-pool==3.3.3                    # Checkpoint 连接池
+pgvector==0.5.1                        # 向量类型（app.modules.ai.rag 启动即导入）

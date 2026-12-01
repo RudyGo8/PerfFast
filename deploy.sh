@@ -101,7 +101,8 @@ start_service() {
     dc up -d --force-recreate || { log "容器启动失败" "ERROR"; exit 1; }
     log "⏳ 等待后端就绪（含数据库与 Redis 探活）..."
     for i in $(seq 1 60); do
-        if dc ps backend --format '{{.Status}}' 2>/dev/null | grep -q "healthy"; then
+        # 注意必须匹配 "(healthy)"：状态串 "unhealthy" 也包含 healthy 子串
+        if dc ps backend --format '{{.Status}}' 2>/dev/null | grep -q "(healthy)"; then
             log "✅ 后端已就绪" "SUCCESS"; break
         fi
         sleep 2
