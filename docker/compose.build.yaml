@@ -1,0 +1,14 @@
+# ============================================
+# 构建覆盖文件：只给「在源码目录里手工构建」用
+#
+#   docker compose -f docker-compose.yaml -f compose.build.yaml build backend
+#
+# 服务器上的发布流程不加载本文件：镜像由构建机 publish-test.sh 产出并传入，
+# 服务器只按 BACKEND_IMAGE_TAG 运行既有镜像。
+# ============================================
+
+services:
+  backend:
+    build:
+      context: ../
+      dockerfile: ./docker/backend/Dockerfile

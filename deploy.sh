@@ -93,7 +93,10 @@ check_code() {
 
 build_image() {
     export DOCKER_BUILDKIT=1
-    dc build || { log "镜像构建失败" "ERROR"; exit 1; }
+    # 运行用 compose 只声明镜像；构建参数在覆盖文件里
+    ( cd "${DOCKER_DIR}" && docker compose --env-file "${ENV_FILE}" \
+        -f docker-compose.yaml -f compose.build.yaml build backend ) \
+        || { log "镜像构建失败" "ERROR"; exit 1; }
     log "✅ 镜像构建完成" "SUCCESS"
 }
 

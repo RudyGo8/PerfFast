@@ -18,12 +18,8 @@ services:
   # ==================== 后端服务 ====================
   backend:
     container_name: perffast-test-backend
-    build:
-      context: ../
-      dockerfile: ./docker/backend/Dockerfile
-      args:
-        DEPLOY_ENV: "${DEPLOY_ENV:-prod}"
-    image: "perffast-backend:${BACKEND_IMAGE_TAG:-0.1.0}"
+    # 镜像由构建机 publish-test.sh 构建并以提交号为标签；服务器不构建
+    image: "perffast-backend:${BACKEND_IMAGE_TAG:?错误: 请设置 BACKEND_IMAGE_TAG（发布包提交号）}"
     restart: unless-stopped
     # 数据库、Redis、SECRET_KEY 等敏感配置放独立环境文件，不入库、不进镜像
     env_file:

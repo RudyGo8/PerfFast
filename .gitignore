@@ -79,3 +79,6 @@ frontend/web/test-results/
 # 禁止入库；如需共享请走内部文档平台，切勿提交到 Git。
 docs/business/
 miaoda-db-backup-*.tar.gz
+
+# 发布暂存目录
+.release/
