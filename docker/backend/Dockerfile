@@ -10,6 +10,10 @@ ENV TZ Asia/Shanghai
 # 设置容器内工作目录
 WORKDIR /home
 
+# 业务代码只复制 backend/，但版本号唯一来源在仓库根 VERSION；
+# 容器内 BASE_DIR=/home，path_conf.VERSION_FILE 解析为 /VERSION
+COPY ./VERSION /VERSION
+
 # 先复制依赖清单并安装（利用 layer 缓存：代码变更时不重装依赖）
 # requirements.txt 通过 -r requirements/*.txt 引用子文件，目录必须一起复制
 COPY ./backend/requirements.txt ./

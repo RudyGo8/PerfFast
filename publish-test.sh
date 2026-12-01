@@ -57,6 +57,8 @@ log "待发布提交 $REVISION（v$VERSION）"
 
 # ==================== 2. 构建 ====================
 log "构建 Web ..."
+[[ -f frontend/web/.env.production ]] \
+    || fail "缺少 frontend/web/.env.production（cp frontend/web/.env.production.example frontend/web/.env.production）"
 ( cd frontend/web && pnpm build >/tmp/perffast_web_build.log 2>&1 ) \
     || { tail -20 /tmp/perffast_web_build.log >&2; fail "Web 构建失败"; }
 

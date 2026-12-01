@@ -34,6 +34,9 @@ export default ({ mode }: { mode: string }) => {
   return defineConfig({
     define: {
       __APP_INFO__: JSON.stringify(__APP_INFO__),
+      // 版本号唯一来源是仓库根 VERSION，与后端共用；define 优先级高于 .env，
+      // 因此 .env 不再配置 VITE_VERSION（与 SopFast 一致）
+      "import.meta.env.VITE_VERSION": JSON.stringify(version),
     },
     base: env.VITE_BASE_URL,
     server: {
