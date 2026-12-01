@@ -58,33 +58,47 @@ chmod 600 docker/.env.test      # 含凭据，限制读取权限
 
 ## 部署方式
 
-### 方式一：部署脚本（推荐）
+发布按提交号打包，服务器只负责激活，不构建、不留源码。
+
+### 发布（构建机）
 
 ```bash
-./deploy.sh
+./publish-test.sh            # 构建 Web 与镜像，上传到 incoming/<提交号>/
+./publish-test.sh --deploy   # 上传后立即激活
 ```
 
-脚本流程：加载环境变量 → 创建数据目录 → **检查数据库/Redis 连通性** → 校验代码与前段产物 → 构建镜像 → 重建容器 → 等待后端健康（含 DB/Redis 探活）→ 验证 → 清理构建缓存。代码需提前上传到服务器，脚本不会拉取代码。
+脚本会校验分支为 `main` 且与 `origin/main` 一致、工作区干净，然后构建 Web 与镜像，
+打包成 `docker-compose.yaml` / `nginx.test.conf` / `web.tar.gz` / `backend-image.tar.gz` /
+`MANIFEST` / `SHA256SUMS` 上传到服务器。本地联调可设 `PERFFAST_ALLOW_UNPUSHED=1` 跳过远端一致性校验。
 
-| 命令 | 说明 |
-|------|------|
-| `./deploy.sh` | 完整部署 |
-| `./deploy.sh start` / `stop` / `restart` | 启停与重启 |
-| `./deploy.sh logs` | 查看日志 |
-| `./deploy.sh verify` | 验证状态 |
-| `./deploy.sh clean` | 清理构建缓存 |
-
-环境文件路径可用 `PERFFAST_ENV_FILE` 覆盖，默认 `docker/.env.test`。
-
-### 方式二：手动操作
+### 激活与回退（服务器）
 
 ```bash
-cd docker
-docker compose --env-file .env.test up -d
-docker compose --env-file .env.test ps
-docker compose --env-file .env.test logs -f backend
-docker compose --env-file .env.test down
+/opt/perffast/activate.sh <提交号>   # 激活；健康检查失败自动回滚上一版
+/opt/perffast/activate.sh list       # 查看发布包、当前版本与激活记录
+/opt/perffast/activate.sh prune      # 只保留最近 2 个成功激活的版本
 ```
+
+激活流程：校验清单 → 装载镜像 → 解包 Web → 停旧容器 → 起新容器 → 等待后端健康（含 DB/Redis）
+→ 切换 `current` 软链 → 记录激活。任一步失败都会保留原版本，不切换 `current`。
+
+回退就是重新激活保留的旧提交号。
+
+### 服务器目录
+
+```
+/opt/perffast/
+├── env.test                  # 运行配置与密钥（不随发布包覆盖）
+├── incoming/<提交号>/         # 待激活的发布包
+├── releases/<提交号>/         # 已解包的版本：compose、nginx、web/、MANIFEST
+├── releases/ACTIVATIONS      # 激活记录（时间 + 提交号）
+├── current -> releases/<提交号>
+└── data/test/                # 上传文件与日志
+```
+
+### 手工构建（应急）
+
+`deploy.sh` 保留为源码目录下的应急操作（构建 + 启停 + 日志），正式发布请用上面的流程。
 
 ## 访问信息
 

@@ -90,9 +90,10 @@ log "装载镜像 ..."
 docker load -i "$INCOMING/backend-image.tar.gz" >/dev/null
 docker image inspect "perffast-backend:$REVISION" >/dev/null 2>&1 || fail "镜像未装载成功"
 
-rm -rf "$RELEASE"; mkdir -p "$RELEASE/web"
+rm -rf "$RELEASE"; mkdir -p "$RELEASE/web/dist"
 cp "$INCOMING"/{docker-compose.yaml,nginx.test.conf,MANIFEST,SHA256SUMS} "$RELEASE"/
-tar -xzf "$INCOMING/web.tar.gz" -C "$RELEASE/web"
+# nginx.test.conf 的 root 指向 <挂载目录>/dist，故解包到 web/dist
+tar -xzf "$INCOMING/web.tar.gz" -C "$RELEASE/web/dist"
 mkdir -p "$BASE/data/test/uploads" "$BASE/data/test/logs"
 
 # ==================== 3. 停旧起新 ====================
@@ -120,4 +121,5 @@ echo "$(date '+%Y-%m-%dT%H:%M:%S%z') $REVISION" >> "$BASE/releases/ACTIVATIONS"
 log "已激活 $REVISION"
 
 prune
+HTTP_PORT="$(awk -F= '/^HTTP_PORT=/{gsub(/ /,"",$2); print $2}' "$ENV_FILE")"
 log "完成。入口 http://$(hostname -I | awk '{print $1}'):${HTTP_PORT:-5181}"
