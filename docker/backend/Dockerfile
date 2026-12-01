@@ -11,7 +11,9 @@ ENV TZ Asia/Shanghai
 WORKDIR /home
 
 # 先复制依赖清单并安装（利用 layer 缓存：代码变更时不重装依赖）
-COPY ./backend/requirements.txt .
+# requirements.txt 通过 -r requirements/*.txt 引用子文件，目录必须一起复制
+COPY ./backend/requirements.txt ./
+COPY ./backend/requirements/ ./requirements/
 
 # 安装依赖
 RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
