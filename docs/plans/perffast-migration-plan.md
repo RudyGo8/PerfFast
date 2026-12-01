@@ -353,13 +353,13 @@ grep -c pgEnum server/database/schema.ts  → 0
 
 ### 5.4 修复过程中发现的基座缺陷
 
-**pgvector 引导缺陷（P1，未修复，属基座级改动）**
+**pgvector 引导缺陷（P1，已修复）**
 
 `VECTOR_STORE_ENABLE=False` 时 `initialize.py:62-75` 会跳过扩展创建，但 `core/database.py` 的 `create_tables()` 仍对 `MappedBase.metadata` 执行全量 `create_all`，其中包含 `ai_vector_*` 三张表 → **全新数据库 + 默认配置无法启动**，报 `type "vector" does not exist`。
 
 基座自身不受影响只是因为它的 `faststack` 库历史上已装过 `vector` 扩展，属"幸存者偏差"。
 
-本次处置：把 `.env.dev` 的 `VECTOR_STORE_ENABLE` 改为 `True`，让应用自己建扩展，**不改代码**。`.env.example` 仍保持 `False`，因此该缺陷对任何新建环境依然存在，建议在新环境初始化前手工执行 `CREATE EXTENSION IF NOT EXISTS vector;`。
+2026-11-30 代码修复：`ai_vector_*` 三张表的 `__table_args__` 声明 `info={"requires_extension": "vector"}`，由 `app/core/base_model.py:is_active_table` 统一裁决——`VECTOR_STORE_ENABLE=False` 时 `create_tables()` 不建这三张表，alembic autogenerate 的 `include_name`/`include_object` 两侧也同步排除（既不生成 `create_table`，也不会把存量向量表误判为多余而 `DROP`）。`.env.dev` 保持 `VECTOR_STORE_ENABLE=False` 即可启动；需要 RAG 时再置 `True`（dev compose 已用 pgvector 镜像），启动会自动建扩展与向量表，开关关闭后存量向量表保留不动。
 
 **其他**：`deploy.sh` 曾被误删（已从内层基准恢复）；`npm run dev` 启动时提示 `@iconify/iconify` 无法解析（基座既有告警，不影响启动）。
 
@@ -871,7 +871,7 @@ Fan-out 之前由主 Agent 固定，子任务不得改动：
 | R8 | 周期硬编码 `IsIn(['26H1','26H2'])` | P1 | 跨年度需改代码 | `biz_period` 表驱动 |
 | R9 | 加权分分母写死 100 | P1 | 权重合计≠100 时分数失真 | 归一化 + 权重校验 |
 | R10 | 仓库嵌套 42MB `perf-fast/` + git remote 指向基座 | ~~P1~~ **已解决** | 提交推错仓库、真相源混乱 | §5.1 已修复：嵌套目录删除、Git 重建为无远程独立仓库 |
-| R16 | **pgvector 引导缺陷**：`VECTOR_STORE_ENABLE=False` 时跳过建扩展但仍 `create_all` 向量表，全新库无法启动 | P1 | 任何新环境初始化失败 | 新环境先执行 `CREATE EXTENSION IF NOT EXISTS vector;`；dev 已置 `VECTOR_STORE_ENABLE=True`。代码修复属基座级，待确认 |
+| R16 | **pgvector 引导缺陷**：`VECTOR_STORE_ENABLE=False` 时跳过建扩展但仍 `create_all` 向量表，全新库无法启动 | ~~P1~~ **已解决** | 任何新环境初始化失败 | `is_active_table` 在 `create_all` 与 autogenerate 两侧排除未启用扩展表；新环境无需手工建扩展 |
 | R11 | `feishu_departments`(280) 与 `org_departments`(32) 仅 23 条名称匹配 | P2 | 组织树挂错父节点 | 两表并存 + 人工补 9 条 |
 | R12 | `index_library.depts` 6 条截断为"等N个部门" | P2 | 指标适用部门无法 100% 还原 | 保留原文标记待人工确认 |
 | R13 | RAG `tenant_id` 取自请求体 | P1 | 跨租户读取 | 服务端注入 |

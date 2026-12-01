@@ -1,6 +1,6 @@
 """P2 数据迁移：妙搭经营合约 → PerfFast。
 
-迁移范围（只读源库 `miaoda_perf`，只写目标库 `perf_fast`）：
+迁移范围（只读源库镜像 `audit_miaoda_src`，目标库由 `--target-url` 指定，默认读 env/.env.dev）：
 1. `contracts`                      → `biz_contract`（uuid 存旧合约 id 作迁移键）
 2. `contracts.targets_detail` JSONB → `biz_contract_target`（**不读 `targets` 表**：两行全是孤儿，
    `contract_id` 指向不存在的 `6509b812…`，见迁移方案 §7.4 #1）
@@ -10,14 +10,18 @@
 旧数据缺失 id 时用 `target_<合约id>_<序号>` 兜底。迁移脚本只清理自己写入的目标行
 （uuid 以 `target_` 开头），不会删除业务侧后来新增的目标。
 
+执行顺序：必须在 `etl_p1_org` 之后（依赖已迁移的部门/周期/部门属性）。
+
 用法：
     cd backend && uv run python -m scripts.etl_p2_contract --dry-run   # 默认，只统计不写库
     cd backend && uv run python -m scripts.etl_p2_contract --apply     # 写库，可重复执行
+    # 目标库默认取 env/.env.dev；隔离库用 --target-url 或 PERFFAST_TARGET_URL 覆盖
 """
 
 import argparse
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,7 +32,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.core.database import async_db_session
+from app.core.database import async_db_session, create_async_engine_and_session
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel, ContractTargetModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
@@ -38,7 +42,11 @@ from app.modules.system.position.model import PositionModel  # noqa: F401  UserM
 from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel.roles 关系映射依赖
 from app.modules.system.user.model import UserModel, UserRolesModel  # noqa: F401  UserModel 关系映射依赖
 
-DEFAULT_SOURCE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5435/miaoda_perf"
+# 源库镜像由妙搭 JSONL 重建（29 张表），默认指向 audit_miaoda_src；可用 --source-url / MIAODA_SOURCE_URL 覆盖。
+DEFAULT_SOURCE_URL = os.getenv(
+    "MIAODA_SOURCE_URL",
+    "postgresql+asyncpg://postgres:123456@127.0.0.1:5436/audit_miaoda_src",
+)
 TARGET_SOURCES = frozenset({"strategy", "library", "ai", "manual"})
 MIGRATED_TARGET_PREFIX = "target_"
 MIGRATED_APPROVAL_PREFIX = "approval_"
@@ -223,7 +231,8 @@ def target_values(item: dict[str, Any], *, contract_id: int, seq: int) -> dict[s
         "cap_score": parse_decimal(item.get("capScore")),
         "strategy_level2_id": str(item["strategyLevel2Id"]) if item.get("strategyLevel2Id") else None,
         "index_library_id": str(item["indexLibraryId"]) if item.get("indexLibraryId") else None,
-        "improvement_note": item.get("improvementNote") or None,
+        # 旧 JSONB 的 improvementNote 就是初审对单条指标的意见，落到四列意见的初审列
+        "review_opinion": item.get("improvementNote") or None,
     }
 
 
@@ -328,8 +337,10 @@ async def verify(db: AsyncSession, expected: dict[int, int], errors: list[str]) 
             errors.append(f"合约 {contract_id} 目标行数不一致：期望 {count}，实际 {migrated}")
 
 
-async def run(source_url: str, apply: bool) -> int:
+async def run(source_url: str, apply: bool, target_url: str | None = None) -> int:
+    target_engine, target_session = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     print(f"源库：{source_url}")
+    print(f"目标库：{target_url or 'app.config.settings（env/.env.dev）'}")
     print(f"模式：{'APPLY（写目标库）' if apply else 'DRY-RUN（只统计，不写库）'}")
     source_rows = await load_source(source_url)
     print(f"源 contracts 行数：{len(source_rows)}；targets_detail 目标总数：{sum(len(target_items(row)) for row in source_rows)}")
@@ -340,7 +351,7 @@ async def run(source_url: str, apply: bool) -> int:
     errors: list[str] = []
     expected: dict[int, int] = {}
 
-    async with async_db_session() as session, session.begin():
+    async with target_session() as session, session.begin():
         depts, profiles, users, periods = await load_target_maps(session)
         for row in source_rows:
             contracts.read += 1
@@ -385,11 +396,13 @@ async def run(source_url: str, apply: bool) -> int:
     print(targets.line("biz_contract_target"))
     print(approvals.line("biz_contract_approval"))
     if apply and not errors:
-        async with async_db_session() as session:
+        async with target_session() as session:
             await verify(session, expected, errors)
             total = await session.scalar(select(func.count()).select_from(ContractModel).where(ContractModel.is_deleted.is_(False)))
             total_targets = await session.scalar(select(func.count()).select_from(ContractTargetModel).where(ContractTargetModel.is_deleted.is_(False)))
             print(f"  目标库现状：biz_contract {total} 行 / biz_contract_target {total_targets} 行")
+    if target_engine is not None:
+        await target_engine.dispose()
     if errors:
         ERROR_LOG.write_text("\n".join(errors) + "\n", encoding="utf-8")
         print(f"\n存在 {len(errors)} 条异常（明细见 {ERROR_LOG}）：")
@@ -406,8 +419,13 @@ def main() -> None:
     group.add_argument("--dry-run", action="store_true", help="只统计不写库（默认）")
     group.add_argument("--apply", action="store_true", help="写目标库；幂等，可重复执行")
     parser.add_argument("--source-url", default=DEFAULT_SOURCE_URL, help="源库 SQLAlchemy 异步连接串（只读）")
+    parser.add_argument(
+        "--target-url",
+        default=os.getenv("PERFFAST_TARGET_URL"),
+        help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
+    )
     args = parser.parse_args()
-    sys.exit(asyncio.run(run(source_url=args.source_url, apply=args.apply)))
+    sys.exit(asyncio.run(run(source_url=args.source_url, apply=args.apply, target_url=args.target_url)))
 
 
 if __name__ == "__main__":

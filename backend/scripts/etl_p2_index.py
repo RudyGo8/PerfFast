@@ -13,9 +13,13 @@
 幂等：以目标表 `uuid`（= 源表 id）为业务键 upsert；重复执行只累加「跳过」。
 源库只读：连接设置 `read_only=True`，仅执行 SELECT。
 
+执行顺序：必须在 `etl_p1_org` 之后（部门/用户外键依赖已迁移数据）。测试数据默认排除，
+显式 `--include-demo` 才迁移。
+
 用法：
     cd backend && uv run python -m scripts.etl_p2_index --dry-run
     cd backend && uv run python -m scripts.etl_p2_index --apply
+    # 目标库默认取 env/.env.dev；隔离库用 --target-url 或 PERFFAST_TARGET_URL 覆盖
 """
 
 import argparse
@@ -32,15 +36,16 @@ from psycopg.rows import dict_row
 from sqlalchemy import func, select
 
 from app.config.setting import settings
-from app.core.database import async_db_session, async_engine
+from app.core.database import async_db_session, create_async_engine_and_session
 from app.modules.perf.index.model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
 from scripts.etl_p1_org import Stat, Writer
 
+# 源库镜像由妙搭 JSONL 重建（29 张表），默认指向 audit_miaoda_src；可用 --source-dsn / MIAODA_SOURCE_DSN 覆盖。
 DEFAULT_SOURCE_DSN = os.getenv(
     "MIAODA_SOURCE_DSN",
-    "postgresql://postgres:postgres@127.0.0.1:5435/miaoda_perf",
+    "postgresql://postgres:123456@127.0.0.1:5436/audit_miaoda_src",
 )
 ERROR_LOG = Path(__file__).resolve().with_name("etl_p2_index.errors.log")
 
@@ -270,17 +275,18 @@ def write_error_log(errors: list[str], apply: bool) -> None:
     ERROR_LOG.write_text("\n".join([header, *errors]) + "\n", encoding="utf-8")
 
 
-async def run(apply: bool, source_dsn: str, include_demo: bool) -> int:
+async def run(apply: bool, source_dsn: str, include_demo: bool, target_url: str | None = None) -> int:
+    target_engine, target_session = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     source = load_source(source_dsn)
     print(f"源库：{source_dsn}（只读）")
-    print(f"目标库：{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
-    print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}")
+    print(f"目标库：{target_url or f'{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
+    print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}；{'包含' if include_demo else '排除'}测试行")
 
     stats = {table: Stat(table) for table in STAT_TABLES}
     dept_stats = DeptStats()
     errors: list[str] = []
 
-    async with async_db_session() as session:
+    async with target_session() as session:
         existing = await load_existing(session)
         writer = Writer(session, apply)
 
@@ -329,7 +335,8 @@ async def run(apply: bool, source_dsn: str, include_demo: bool) -> int:
         if dept_stats.unmatched_names:
             print("  说明：以上名称不在 32 个考核部门主数据内，按方案 Q8 保留原文，不硬猜、不造部门。")
 
-    await async_engine.dispose()
+    if target_engine is not None:
+        await target_engine.dispose()
     write_error_log(errors, apply)
     if errors:
         print(f"\n异常明细：{ERROR_LOG}（{len(errors)} 条）")
@@ -346,9 +353,14 @@ def main() -> None:
     mode.add_argument("--dry-run", action="store_true", help="只统计不写库（默认）")
     mode.add_argument("--apply", action="store_true", help="写入目标库")
     parser.add_argument("--source-dsn", default=DEFAULT_SOURCE_DSN, help="源库 DSN（只读连接）")
-    parser.add_argument("--include-demo", action="store_true", help="包含 §7.8 标记的测试数据（仅测试库）")
+    parser.add_argument("--include-demo", action="store_true", help="包含 §7.8 标记的测试数据（默认排除，仅测试库）")
+    parser.add_argument(
+        "--target-url",
+        default=os.getenv("PERFFAST_TARGET_URL"),
+        help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
+    )
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(run(apply=args.apply, source_dsn=args.source_dsn, include_demo=args.include_demo)))
+    raise SystemExit(asyncio.run(run(apply=args.apply, source_dsn=args.source_dsn, include_demo=args.include_demo, target_url=args.target_url)))
 
 
 if __name__ == "__main__":

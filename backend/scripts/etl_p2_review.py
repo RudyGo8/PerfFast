@@ -1,6 +1,6 @@
 """P2 数据迁移：妙搭经营合约评价 → PerfFast。
 
-迁移范围（源库只读 `miaoda_perf`，目标库只写评价域表）：
+迁移范围（源库镜像 `audit_miaoda_src` 只读，目标库由 `--target-url` 指定，默认读 env/.env.dev）：
 1. `self_evaluations` → `biz_self_eval`（指标快照取自 `targets`，`uuid` 存旧自评 id 作迁移键）
 2. `score_reviews`     → `biz_score_review`（`indicator_details` JSONB 规范化为 snake_case）
 3. `cross_reviews`     → `biz_cross_review`（旧模板无法匹配部门时 `dept_id` 为空，保留名称快照）
@@ -13,14 +13,18 @@
 - 以 `ModelMixin.uuid = 源主键` 为业务键 upsert，可重复执行；不删除业务侧后来新增的记录。
 - 测试部门（名称含「测试」）默认跳过。
 
+执行顺序：必须在 `etl_p1_org` 之后（P1 负责建出 26H1 当前周期；review 先跑会把 26H1 建成非当前周期）。
+
 用法：
     cd backend && uv run python -m scripts.etl_p2_review --dry-run
     cd backend && uv run python -m scripts.etl_p2_review --apply
+    # 目标库默认取 env/.env.dev；隔离库用 --target-url 或 PERFFAST_TARGET_URL 覆盖
 """
 
 import argparse
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -31,7 +35,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.core.database import async_db_session
+from app.core.database import async_db_session, create_async_engine_and_session
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.review.model import (
     CrossReviewModel,
@@ -47,7 +51,11 @@ from app.modules.system.position.model import PositionModel  # noqa: F401  UserM
 from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel.roles 关系映射依赖
 from app.modules.system.user.model import UserModel, UserRolesModel  # noqa: F401  UserModel 关系映射依赖
 
-DEFAULT_SOURCE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5435/miaoda_perf"
+# 源库镜像由妙搭 JSONL 重建（29 张表），默认指向 audit_miaoda_src；可用 --source-url / MIAODA_SOURCE_URL 覆盖。
+DEFAULT_SOURCE_URL = os.getenv(
+    "MIAODA_SOURCE_URL",
+    "postgresql+asyncpg://postgres:123456@127.0.0.1:5436/audit_miaoda_src",
+)
 ERROR_LOG = Path(__file__).resolve().with_name("etl_p2_review.errors.log")
 DEMO_TEXTS = ("自动化测试提交", "E2E测试提交", "测试校准E2E")
 
@@ -268,6 +276,24 @@ async def load_target_maps(session: AsyncSession) -> dict[str, Any]:
         for row in (await session.execute(select(SelfEvalModel).where(SelfEvalModel.is_deleted.is_(False)))).scalars().all()
     }
     return {"depts": depts, "periods": periods, "users": users, "self_evals": self_evals}
+
+
+async def ensure_period_ready(session: AsyncSession, apply: bool) -> None:
+    """执行顺序防呆：评价迁移必须晚于 P1，否则 26H1 会以 is_current=False 落库。"""
+    has_current = bool(
+        await session.scalar(
+            select(func.count())
+            .select_from(PeriodModel)
+            .where(PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False))
+        )
+        or 0
+    )
+    if has_current:
+        return
+    message = "目标库没有当前考核周期（is_current=true）：请先执行 scripts.etl_p1_org --apply 生成 biz_period，再跑评价迁移"
+    if apply:
+        raise SystemExit(message)
+    print(f"  ! {message}（dry-run 继续，未写库）")
 
 
 async def ensure_periods(session: AsyncSession, source: dict[str, list[dict]], maps: dict[str, Any], apply: bool) -> int:
@@ -626,8 +652,10 @@ async def verify(session: AsyncSession, expected: dict[str, int], include_demo: 
     return ok
 
 
-async def run(source_url: str, apply: bool, include_demo: bool) -> int:
+async def run(source_url: str, apply: bool, include_demo: bool, target_url: str | None = None) -> int:
+    target_engine, target_session = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     print(f"源库：{source_url}")
+    print(f"目标库：{target_url or 'app.config.settings（env/.env.dev）'}")
     print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}；{'包含' if include_demo else '排除'}测试行")
     source = await load_source(source_url)
     expected = count_source(source, include_demo)
@@ -639,7 +667,8 @@ async def run(source_url: str, apply: bool, include_demo: bool) -> int:
         "biz_perf_summary": Stat("biz_perf_summary"),
     }
 
-    async with async_db_session() as session:
+    async with target_session() as session:
+        await ensure_period_ready(session, apply)
         maps = await load_target_maps(session)
         created_periods = await ensure_periods(session, source, maps, apply)
         await migrate_self_evaluations(session, source, maps, apply, stats["biz_self_eval"], include_demo)
@@ -664,15 +693,22 @@ async def run(source_url: str, apply: bool, include_demo: bool) -> int:
             print(f"\n异常 {len(errors)} 条（明细见 {ERROR_LOG}）")
             for message in errors:
                 print(f"  - {message}")
-            return 1
-        ERROR_LOG.unlink(missing_ok=True)
-        print("\n异常明细：无")
+        else:
+            ERROR_LOG.unlink(missing_ok=True)
+            print("\n异常明细：无")
 
-        if apply:
+        if errors:
+            exit_code = 1
+        elif apply:
             ok = await verify(session, expected, include_demo)
-            return 0 if ok else 1
-        print("\n(dry-run 未写库，跳过目标库行数核对)")
-        return 0
+            exit_code = 0 if ok else 1
+        else:
+            print("\n(dry-run 未写库，跳过目标库行数核对)")
+            exit_code = 0
+
+    if target_engine is not None:
+        await target_engine.dispose()
+    return exit_code
 
 
 def main() -> None:
@@ -682,8 +718,17 @@ def main() -> None:
     mode.add_argument("--apply", action="store_true", help="写目标库；幂等，可重复执行")
     parser.add_argument("--include-demo", action="store_true", help="连同方案 §7.8 点名的测试行一起迁移（仅测试库）")
     parser.add_argument("--source-url", default=DEFAULT_SOURCE_URL, help="源库 SQLAlchemy 异步连接串（只读）")
+    parser.add_argument(
+        "--target-url",
+        default=os.getenv("PERFFAST_TARGET_URL"),
+        help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
+    )
     args = parser.parse_args()
-    sys.exit(asyncio.run(run(source_url=args.source_url, apply=args.apply, include_demo=args.include_demo)))
+    sys.exit(
+        asyncio.run(
+            run(source_url=args.source_url, apply=args.apply, include_demo=args.include_demo, target_url=args.target_url)
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -1,13 +1,13 @@
 [
- {"role_id": 3, "menu_id": 106},
- {"role_id": 3, "menu_id": 107},
- {"role_id": 3, "menu_id": 108},
- {"role_id": 3, "menu_id": 109},
- {"role_id": 3, "menu_id": 110},
- {"role_id": 3, "menu_id": 111},
- {"role_id": 3, "menu_id": 112},
- {"role_id": 3, "menu_id": 113},
- {"role_id": 3, "menu_id": 114},
- {"role_id": 3, "menu_id": 115},
- {"role_id": 3, "menu_id": 116}
+ {"role_code": "USER", "permission": "module_system:role:detail"},
+ {"role_code": "USER", "permission": "module_system:role:query"},
+ {"role_code": "USER", "permission": "module_system:role:permission"},
+ {"role_code": "USER", "permission": "module_system:user:create"},
+ {"role_code": "USER", "permission": "module_system:user:update"},
+ {"role_code": "USER", "permission": "module_system:user:delete"},
+ {"role_code": "USER", "permission": "module_system:user:patch"},
+ {"role_code": "USER", "permission": "module_system:user:export"},
+ {"role_code": "USER", "permission": "module_system:user:import"},
+ {"role_code": "USER", "permission": "module_system:user:download"},
+ {"role_code": "USER", "permission": "module_system:user:detail"}
 ]

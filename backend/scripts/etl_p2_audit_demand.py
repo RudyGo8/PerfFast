@@ -4,8 +4,8 @@
 1. `audit_logs`   57 行 → `biz_audit_log`
 2. `data_demands` 12 行 → `biz_data_demand`
 
-与 `etl_p1_org.py` 的差异：**直接从源库 `miaoda_perf` SELECT 取数**（任务要求真实取数），
-不再读 `/tmp/miaoda-audit/data/*.jsonl` 导出。源库只做 SELECT，不做任何写入。
+与 `etl_p1_org.py` 的差异：**直接从源库镜像 `audit_miaoda_src` SELECT 取数**（任务要求真实取数），
+不再读 `/tmp/audit/miaoda/data/*.jsonl` 导出。源库只做 SELECT，不做任何写入。
 
 映射口径：
 - `audit_logs.operator_open_id` → `sys_user.username`（P1 已把 open_id 落成 username）；
@@ -17,14 +17,17 @@
   `owner_user_id`（open_id）→ `sys_user.id`。
 
 幂等：以 `ModelMixin.uuid` = 源行 UUID 作业务键判重，重复执行只累加"跳过"。
-模板数据（`--exclude-demo` 时才排除）：妙搭 `audit_logs` 中 28 行 `switch_test_identity`
-（测试账号切换身份的留痕，方案 §7.8 列为生产库排除项；默认全量迁移以保证行数基线 57）。
+模板数据：妙搭 `audit_logs` 中 28 行 `switch_test_identity`（测试账号切换身份的留痕，方案 §7.8
+列为生产库排除项）**默认排除**；只有显式 `--include-demo` 才全量迁移（目标 57 行）。
 
-用法：cd backend && uv run python -m scripts.etl_p2_audit_demand [--dry-run | --apply] [--exclude-demo]
+执行顺序：必须在 `etl_p1_org` 之后（operator/provider/owner 依赖 sys_user / sys_dept / biz_period）。
+
+用法：cd backend && uv run python -m scripts.etl_p2_audit_demand [--dry-run | --apply] [--include-demo] [--target-url URL]
 """
 
 import argparse
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +37,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.config.setting import settings
-from app.core.database import async_db_session, async_engine
+from app.core.database import async_db_session, create_async_engine_and_session
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.constants import (
     ALL_AUDIT_MODULES,
@@ -55,7 +58,11 @@ from app.modules.system.role.model import RoleModel  # noqa: F401  UserModel 关
 from app.modules.system.user.model import UserModel
 
 ERROR_LOG = Path(__file__).resolve().with_name("etl_p2_audit_demand.errors.log")
-DEFAULT_SOURCE_DSN = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5435/miaoda_perf"
+# 源库镜像由妙搭 JSONL 重建（29 张表），默认指向 audit_miaoda_src；可用 --source-dsn / MIAODA_SOURCE_DSN 覆盖。
+DEFAULT_SOURCE_DSN = os.getenv(
+    "MIAODA_SOURCE_DSN",
+    "postgresql+asyncpg://postgres:123456@127.0.0.1:5436/audit_miaoda_src",
+)
 
 STAT_TABLES = ("biz_audit_log", "biz_data_demand")
 
@@ -149,13 +156,13 @@ async def load_existing(session) -> dict:
 
 
 async def migrate_audit_logs(
-    rows: list[dict], existing: dict, writer: Writer, stats: dict[str, Stat], errors: list[str], exclude_demo: bool
+    rows: list[dict], existing: dict, writer: Writer, stats: dict[str, Stat], errors: list[str], include_demo: bool
 ) -> None:
     """biz_audit_log：uuid=源行 UUID；operator 走 username→id，查不到只留姓名快照。"""
     for row in rows:
         stat = stats["biz_audit_log"]
         stat.read += 1
-        if exclude_demo and row["operation_type"] in DEMO_AUDIT_TYPES:
+        if not include_demo and row["operation_type"] in DEMO_AUDIT_TYPES:
             stat.skipped += 1
             continue
         if row["id"] in existing["audit_uuid"]:
@@ -265,7 +272,7 @@ async def migrate_data_demands(
 
 
 async def print_summary(
-    session, stats: dict[str, Stat], apply: bool, exclude_demo: bool, source_audit_uuids: list[str], source_demand_uuids: list[str]
+    session, stats: dict[str, Stat], apply: bool, include_demo: bool, source_audit_uuids: list[str], source_demand_uuids: list[str]
 ) -> bool:
     """逐表行数比对（源库基准 57 / 12）。
 
@@ -326,8 +333,8 @@ async def print_summary(
     if apply:
         print(f"  biz_audit_log 中 operator_id 为空的行 = {audit_no_operator}（测试账号/非 ou_ 身份，姓名快照仍在）")
         print(f"  biz_data_demand 中 provider_dept_id 为空 = {demand_no_dept}，owner_id 为空 = {demand_no_owner}")
-    if exclude_demo:
-        print("  ! 本次使用 --exclude-demo：已按方案 §7.8 排除 28 行 switch_test_identity")
+    if not include_demo:
+        print("  默认已按方案 §7.8 排除测试数据（switch_test_identity）；如需全量用 --include-demo")
     return ok
 
 
@@ -339,10 +346,11 @@ def write_error_log(errors: list[str], apply: bool) -> None:
     ERROR_LOG.write_text("\n".join([header, *errors]) + "\n", encoding="utf-8")
 
 
-async def run(apply: bool, exclude_demo: bool, source_dsn: str) -> int:
+async def run(apply: bool, include_demo: bool, source_dsn: str, target_url: str | None = None) -> int:
+    target_engine, target_session = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     print(f"源库：{source_dsn}")
-    print(f"目标库：{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
-    print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}")
+    print(f"目标库：{target_url or f'{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
+    print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}；{'包含' if include_demo else '排除'}测试行")
 
     source = create_async_engine(source_dsn, echo=False)
     stats = {table: Stat(table) for table in STAT_TABLES}
@@ -351,12 +359,12 @@ async def run(apply: bool, exclude_demo: bool, source_dsn: str) -> int:
         source_data = await fetch_source(source)
         print(f"源数据：audit_logs {len(source_data['audit_logs'])} 行 / data_demands {len(source_data['data_demands'])} 行")
 
-        async with async_db_session() as session:
+        async with target_session() as session:
             existing = await load_existing(session)
             writer = Writer(session, apply)
 
             print("[1/2] audit_logs → biz_audit_log")
-            await migrate_audit_logs(source_data["audit_logs"], existing, writer, stats, errors, exclude_demo)
+            await migrate_audit_logs(source_data["audit_logs"], existing, writer, stats, errors, include_demo)
             print("[2/2] data_demands → biz_data_demand")
             await migrate_data_demands(
                 source_data["data_demands"], source_data["dept_names"], existing, writer, stats, errors
@@ -374,17 +382,18 @@ async def run(apply: bool, exclude_demo: bool, source_dsn: str) -> int:
                 session,
                 stats,
                 apply,
-                exclude_demo,
+                include_demo,
                 [
                     row["id"]
                     for row in source_data["audit_logs"]
-                    if not (exclude_demo and row["operation_type"] in DEMO_AUDIT_TYPES)
+                    if include_demo or row["operation_type"] not in DEMO_AUDIT_TYPES
                 ],
                 [row["id"] for row in source_data["data_demands"]],
             )
     finally:
         await source.dispose()
-        await async_engine.dispose()
+        if target_engine is not None:
+            await target_engine.dispose()
 
     write_error_log(errors, apply)
     print(f"\n异常明细：{ERROR_LOG}（{len(errors)} 条）" if errors else "\n异常明细：无，未生成 etl_p2_audit_demand.errors.log")
@@ -399,9 +408,18 @@ def main() -> None:
     mode.add_argument("--dry-run", action="store_true", help="只统计不写库（默认）")
     mode.add_argument("--apply", action="store_true", help="写入目标库")
     parser.add_argument("--source-dsn", default=DEFAULT_SOURCE_DSN, help="源库 DSN（只读）")
-    parser.add_argument("--exclude-demo", action="store_true", help="排除测试身份切换审计（方案 §7.8，生产库用）")
+    parser.add_argument("--include-demo", action="store_true", help="连同方案 §7.8 点名的测试审计一起迁移（默认排除，仅测试库用）")
+    parser.add_argument(
+        "--target-url",
+        default=os.getenv("PERFFAST_TARGET_URL"),
+        help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
+    )
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(run(apply=args.apply, exclude_demo=args.exclude_demo, source_dsn=args.source_dsn)))
+    raise SystemExit(
+        asyncio.run(
+            run(apply=args.apply, include_demo=args.include_demo, source_dsn=args.source_dsn, target_url=args.target_url)
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -78,18 +78,18 @@ class UserForgetPasswordSchema(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    username: str = Field(..., min_length=3, max_length=32, description="用户名")
+    username: str = Field(..., min_length=3, max_length=64, description="用户名")
 
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str):
-        """校验账号：字母开头，3-32 位"""
+        """校验账号：字母开头，3-64 位"""
         v = value.strip()
         if not v:
             raise ValueError("账号不能为空")
 
-        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$", v):
-            raise ValueError("账号需以字母开头，3-32 位，仅允许字母、数字、_ . -")
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,63}$", v):
+            raise ValueError("账号需以字母开头，3-64 位，仅允许字母、数字、_ . -")
         return v
 
 
@@ -129,7 +129,7 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     """新增用户
     """
 
-    username: str | None = Field(default=None, min_length=3, max_length=32, description="用户名")
+    username: str | None = Field(default=None, min_length=3, max_length=64, description="用户名")
     password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
@@ -140,13 +140,13 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str | None):
-        """校验账号：字母开头，3-32 位"""
+        """校验账号：字母开头，3-64 位"""
         if not value:
             return value
         v = value.strip()
 
-        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$", v):
-            raise ValueError("账号需以字母开头，3-32 位，仅允许字母、数字、_ . -")
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,63}$", v):
+            raise ValueError("账号需以字母开头，3-64 位，仅允许字母、数字、_ . -")
         return v
 
     @field_validator("password")
@@ -159,7 +159,7 @@ class UserCreateSchema(CurrentUserUpdateSchema):
 class UserRegisterSchema(BaseModel):
     """用户注册"""
 
-    username: str = Field(..., min_length=3, max_length=32, description="用户名")
+    username: str = Field(..., min_length=3, max_length=64, description="用户名")
     password: str = Field(..., description=PASSWORD_FIELD_DESC)
     email: EmailStr | None = Field(default=None, description="邮箱")
     name: str | None = Field(default=None, max_length=32, description="名称")
@@ -167,13 +167,13 @@ class UserRegisterSchema(BaseModel):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str):
-        """校验账号：字母开头，3-32 位"""
+        """校验账号：字母开头，3-64 位"""
         v = value.strip()
         if not v:
             raise ValueError("账号不能为空")
 
-        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$", v):
-            raise ValueError("账号需以字母开头，3-32 位，仅允许字母、数字、_ . -")
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,63}$", v):
+            raise ValueError("账号需以字母开头，3-64 位，仅允许字母、数字、_ . -")
         return v
 
     @field_validator("password")
@@ -188,7 +188,7 @@ class UserUpdateSchema(CurrentUserUpdateSchema):
 
     model_config = ConfigDict(from_attributes=True)
 
-    username: str | None = Field(default=None, max_length=32, description="用户名")
+    username: str | None = Field(default=None, max_length=64, description="用户名")
     password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
@@ -205,13 +205,13 @@ class UserUpdateSchema(CurrentUserUpdateSchema):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str | None):
-        """校验账号：字母开头，3-32 位"""
+        """校验账号：字母开头，3-64 位"""
         if not value:
             return value
         v = value.strip()
 
-        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,31}$", v):
-            raise ValueError("账号需以字母开头，3-32 位，仅允许字母、数字、_ . -")
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,63}$", v):
+            raise ValueError("账号需以字母开头，3-64 位，仅允许字母、数字、_ . -")
         return v
 
 
@@ -221,7 +221,7 @@ class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
 
     id: int = Field(default=0, description="主键ID")
-    username: str | None = Field(default=None, max_length=32, description="用户名")
+    username: str | None = Field(default=None, max_length=64, description="用户名")
     name: str | None = Field(default=None, max_length=32, description="名称")
     mobile: str | None = Field(default=None, max_length=11, description="手机号")
     email: EmailStr | None = Field(default=None, description="邮箱")

@@ -2,7 +2,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config.setting import settings
-from app.core.base_model import MappedBase
+from app.core.base_model import MappedBase, is_active_table
 from app.core.logger import logger
 
 
@@ -93,12 +93,15 @@ async_engine, async_db_session = create_async_engine_and_session()
 async def create_tables() -> None:
     """创建数据库表（根据 ORM metadata）。
 
+    仅创建当前配置下生效的表：依赖未启用扩展的表（如 pgvector 向量表）直接跳过。
+
     返回:
     - None
     """
     try:
+        tables = [table for table in MappedBase.metadata.sorted_tables if is_active_table(table)]
         async with async_engine.begin() as conn:
-            await conn.run_sync(MappedBase.metadata.create_all)
+            await conn.run_sync(lambda sync_conn: MappedBase.metadata.create_all(sync_conn, tables=tables))
     except Exception as e:
         logger.error(f"❌ 数据库表结构初始化失败: {e}")
         raise

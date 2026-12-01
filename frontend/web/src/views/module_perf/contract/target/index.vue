@@ -1,7 +1,9 @@
 <!--
   经营合约目标制定（P3 核心页）：
 
-  - 行 = 指标，列 = 二级策略 / 指标名称 / 类型 / 衡量维度 / 年度目标值 / 权重 / 赋分上限；
+  - 行 = 指标，列 = 二级策略 / 指标名称 / 类型 / 衡量维度 / 年度目标值 / 权重 / 赋分上限 /
+    初审意见 / 分管EMT意见 / COO意见 / CEO意见；四列意见由审批页各节点写入，本页只读，
+    用于审批人逐条反馈后被考核人可查（需求「二次修改 4」「三次修改 2」）；
   - 4 种来源（strategy / library / ai / manual）逐格锁定，见 `LOCK_RULES`：
     strategy 整行锁定且不可删除；library / ai 锁定指标名称、类型、衡量维度；manual 全可编；
     `cap_score` 在所有来源下都只读（初审通过增量调整，不在本页编辑）；
@@ -347,6 +349,16 @@
           </template>
         </ElTableColumn>
         <ElTableColumn
+          v-for="opinion in OPINION_COLUMNS"
+          :key="opinion.field"
+          :label="t(opinion.labelKey)"
+          min-width="160"
+        >
+          <template #default="{ row }">
+            <span class="text-sm whitespace-normal">{{ row[opinion.field] || "—" }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
           :label="t('module_perf.contractTarget.col.source')"
           width="110"
           align="center"
@@ -683,6 +695,14 @@ const MATRIX_FIELDS = [
   { key: "capScore", labelKey: "module_perf.contractTarget.col.capScore" },
 ] as const;
 
+/** 四列审批意见：本页只读展示，由审批页各节点写入对应列 */
+const OPINION_COLUMNS = [
+  { field: "review_opinion", labelKey: "module_perf.contractTarget.col.reviewOpinion" },
+  { field: "emt_opinion", labelKey: "module_perf.contractTarget.col.emtOpinion" },
+  { field: "coo_opinion", labelKey: "module_perf.contractTarget.col.cooOpinion" },
+  { field: "ceo_opinion", labelKey: "module_perf.contractTarget.col.ceoOpinion" },
+] as const;
+
 type MatrixFieldKey = (typeof MATRIX_FIELDS)[number]["key"];
 type LockState = "edit" | "locked" | "readonly" | "fixed";
 
@@ -873,7 +893,6 @@ function newRow(source: ContractTargetSource, extra: Partial<TargetRow> = {}): T
     annual_target: "",
     weight: "",
     cap_score: "100",
-    improvement_note: "",
     ...extra,
   };
 }
@@ -1081,7 +1100,6 @@ function buildTargetsPayload(): PerfContractTargetFormItem[] {
     annual_target: row.annual_target ?? "",
     weight: row.weight === null || row.weight === undefined ? "" : String(row.weight),
     cap_score: row.cap_score === null || row.cap_score === undefined ? "" : String(row.cap_score),
-    improvement_note: row.improvement_note ?? "",
     strategy_level2_id: row.strategy_level2_id ?? undefined,
     index_library_id: row.index_library_id ?? undefined,
   }));

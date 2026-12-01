@@ -22,6 +22,11 @@ ContractTargetSource = Literal["strategy", "library", "ai", "manual"]
 ContractApprovalStatus = Literal["draft", "pending_review", "pending_emt", "pending_coo", "pending_ceo", "ceo_approved", "rejected"]
 ContractSignStatus = Literal["unsigned", "sign_initiated", "party_b_signed", "both_signed"]
 
+# 逐条审批意见的最大长度，与整体审批意见（`comment`）保持一致
+OPINION_MAX_LENGTH = 1000
+# 四列意见的字段名，顺序固定为审批链顺序（初审 → 分管EMT → COO → CEO）
+OPINION_FIELDS: tuple[str, ...] = ("review_opinion", "emt_opinion", "coo_opinion", "ceo_opinion")
+
 
 def decimal_to_str(value: Decimal | None) -> str | None:
     """把库里的 Numeric 输出为最短字符串：`25.00 → "25"`、`12.50 → "12.5"`、`None → None`。"""
@@ -75,7 +80,6 @@ class ContractTargetInSchema(BaseModel):
     annual_target: str | None = Field(default=None, max_length=200, description="年度目标值")
     weight: str | None = Field(default=None, description="权重（%），空串=未填")
     cap_score: str | None = Field(default=None, description="赋分上限（目标页只读，后端忽略该入参）")
-    improvement_note: str | None = Field(default=None, description="改进说明")
     strategy_level2_id: str | None = Field(default=None, max_length=64, description="二级战略ID（新增 strategy 行时必填）")
     index_library_id: str | None = Field(default=None, max_length=64, description="指标库ID（新增 library 行时必填）")
 
@@ -129,12 +133,11 @@ class ContractTargetSaveSchema(BaseModel):
 
 
 class ContractTargetAdjustmentSchema(BaseModel):
-    """初审调整项：在目标当前值上叠加增量。"""
+    """初审调整项：在目标当前值上叠加增量（逐条意见走 `ContractTargetOpinionSchema`）。"""
 
     target_id: int = Field(..., ge=1, description="目标ID")
     weight_delta: str | None = Field(default=None, description="权重增量（可为负）")
     cap_score_delta: str | None = Field(default=None, description="赋分上限增量（可为负）")
-    improvement_note: str | None = Field(default=None, description="改进说明")
 
     @field_validator("weight_delta", "cap_score_delta", mode="before")
     @classmethod
@@ -143,6 +146,24 @@ class ContractTargetAdjustmentSchema(BaseModel):
             return None
         text = str(value).strip()
         return text or None
+
+
+class ContractTargetOpinionSchema(BaseModel):
+    """逐条审批意见（按 `target_id` 定位目标行）。
+
+    四列都可出现在入参里，但服务端只接受「当前节点」对应的那一列：
+    - 审核意见只属于填写它的节点，其他节点出现在入参中直接 403（防越权改写他人意见）；
+    - `null` / 不传 = 不改动该列；空串 = 清空该列；其余按原文写入；
+    - 同一 `target_id` 重复出现直接 400，避免同一次审批内互相覆盖。
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    target_id: int = Field(..., ge=1, description="目标ID")
+    review_opinion: str | None = Field(default=None, max_length=OPINION_MAX_LENGTH, description="初审意见（仅初审节点可写）")
+    emt_opinion: str | None = Field(default=None, max_length=OPINION_MAX_LENGTH, description="分管EMT意见（仅EMT节点可写）")
+    coo_opinion: str | None = Field(default=None, max_length=OPINION_MAX_LENGTH, description="COO意见（仅COO节点可写）")
+    ceo_opinion: str | None = Field(default=None, max_length=OPINION_MAX_LENGTH, description="CEO意见（仅CEO节点可写）")
 
 
 class ContractSubmitSchema(BaseModel):
@@ -154,6 +175,7 @@ class ContractApproveSchema(BaseModel):
     contract_id: int = Field(..., ge=1, description="合约ID")
     comment: str | None = Field(default=None, max_length=1000, description="审批意见")
     adjustments: list[ContractTargetAdjustmentSchema] | None = Field(default=None, description="初审目标调整（仅初审节点）")
+    opinions: list[ContractTargetOpinionSchema] | None = Field(default=None, description="当前节点的逐条意见（仅可写本节点列）")
 
 
 class ContractRejectSchema(BaseModel):
@@ -181,7 +203,10 @@ class ContractTargetOutSchema(_DecimalStrMixin, BaseSchema):
     cap_score: str | None = Field(default=None, description="赋分上限")
     strategy_level2_id: str | None = Field(default=None, description="旧系统二级战略ID")
     index_library_id: str | None = Field(default=None, description="指标库ID")
-    improvement_note: str | None = Field(default=None, description="改进说明")
+    review_opinion: str | None = Field(default=None, description="初审意见")
+    emt_opinion: str | None = Field(default=None, description="分管EMT意见")
+    coo_opinion: str | None = Field(default=None, description="COO意见")
+    ceo_opinion: str | None = Field(default=None, description="CEO意见")
 
 
 class ContractApprovalOutSchema(BaseSchema):

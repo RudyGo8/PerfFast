@@ -15,7 +15,7 @@ from app.modules.system.dept.model import DeptModel
 from app.modules.system.dict.model import DictDataModel, DictTypeModel
 from app.modules.system.menu.model import MenuModel
 from app.modules.system.params.model import ParamsModel
-from app.modules.system.role.model import RoleModel, RoleMenusModel
+from app.modules.system.role.model import RoleMenusModel, RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from app.modules.system.versions.model import VersionModel
 from app.modules.task.cronjob.node.model import NodeModel
@@ -200,6 +200,8 @@ class InitializeData:
                     objs = self.__create_objects_with_children(data, model)
                 elif table_name == "sys_dict_data":
                     objs = await self.__create_dict_data_objs(db, data)
+                elif table_name == "sys_role_menus":
+                    objs = await self.__create_role_menu_objs(db, data)
                 else:
                     objs = [model(**item) for item in data]
 
@@ -216,6 +218,32 @@ class InitializeData:
 
         if skipped:
             logger.info(f"⏭️  {len(skipped)} 张表已有数据，跳过初始化：{', '.join(skipped)}")
+
+    @staticmethod
+    async def __create_role_menu_objs(db: AsyncSession, data: list[dict]) -> list[RoleMenusModel]:
+        """角色菜单种子：按 `role_code` + `permission` 解析为库内 id。
+
+        早期种子用数字 `role_id`/`menu_id` 绑定，一旦库内角色集合与预期不同（例如先由 ETL
+        建了 8 个业务角色，编号 1..8 与内置 SUPER_ADMIN/ADMIN/USER 完全错位），数字就会指向
+        错误角色，把系统管理权限（用户删除、角色分配权限）误授给业务角色。改用业务键解析，
+        找不到即跳过，杜绝编号漂移带来的越权。
+        """
+        role_codes = {item.get("role_code") for item in data if item.get("role_code")}
+        permissions = {item.get("permission") for item in data if item.get("permission")}
+        role_map = dict((await db.execute(select(RoleModel.code, RoleModel.id).where(RoleModel.code.in_(role_codes)))).all())
+        menu_map = dict((await db.execute(select(MenuModel.permission, MenuModel.id).where(MenuModel.permission.in_(permissions)))).all())
+
+        objs: list[RoleMenusModel] = []
+        for item in data:
+            role_code = item.get("role_code")
+            permission = item.get("permission")
+            role_id = role_map.get(role_code)
+            menu_id = menu_map.get(permission)
+            if role_id is None or menu_id is None:
+                logger.warning(f"⚠️  角色菜单种子跳过：role_code={role_code} permission={permission}（库内不存在）")
+                continue
+            objs.append(RoleMenusModel(role_id=role_id, menu_id=menu_id))
+        return objs
 
     @staticmethod
     async def __create_dict_data_objs(db: AsyncSession, data: list[dict]) -> list[DictDataModel]:

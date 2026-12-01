@@ -181,6 +181,9 @@ class DataDemandService:
     async def change_status(self, id: int, data: DataDemandStatusSchema) -> DataDemandOutSchema:
         """状态流转：按白名单校验（待承接→更新中/已逾期，更新中→已完成/已逾期，已逾期→更新中/已完成，已完成→更新中）。"""
         row = await self._get_or_404(id=id)
+        # 状态与字段同口径鉴权：仅运营/管理员或承接负责人本人可改状态。
+        # 缺少这一步时，任何持有 demand:status 权限的账号都能改动任意一条数据需求的状态。
+        await self._assert_can_edit(row=row, fields=())
         allowed = DEMAND_STATUS_TRANSITIONS.get(row.status, ())
         if data.status not in allowed:
             raise CustomException(
@@ -296,6 +299,7 @@ class DataDemandService:
                 )
             return
         raise CustomException(msg="无权修改该数据需求", code=RET.FORBIDDEN.code)
+
     async def _is_admin_role(self) -> bool:
         """当前用户是否持有全量数据范围角色（运营/管理员等）。"""
         role_codes = await get_user_role_codes(self.auth, self.db)

@@ -15,19 +15,30 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import RET
 from app.core.base_schema import AuthSchema
+from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
     FULL_SCOPE_ROLES,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
+    ROLE_EMT,
 )
-from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel
+from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
 
 
-class ScopeDeniedError(PermissionError):
-    """无数据权限。"""
+class ScopeDeniedError(CustomException):
+    """无数据权限。
+
+    必须继承 `CustomException` 而不是内置 `PermissionError`：全局只注册了 CustomException
+    的处理器，裸 `PermissionError` 会落到兜底的 `Exception` 处理器并返回 500，把「越权」
+    误报成「服务器故障」。统一 403 且与「资源不存在」同文案，避免泄露存在性。
+    """
+
+    def __init__(self, msg: str = "无权访问该数据") -> None:
+        super().__init__(msg=msg, code=RET.FORBIDDEN.code)
 
 
 async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
@@ -70,6 +81,15 @@ async def resolve_scope_dept_ids(
     # 部门负责人：biz_dept_profile.head_id 指向本人
     if ROLE_DEPT_HEAD in role_codes:
         stmt = select(DeptProfileModel.dept_id).where(DeptProfileModel.head_id == auth.user.id)
+        ids.update((await db.execute(stmt)).scalars().all())
+
+    # 分管 EMT：管辖部门由角色授予表承载（旧 system 用 contracts.emt_open_id，但源库该列全空，
+    # 唯一有数据的是角色授予表）。按 role_id 精确过滤，避免把数据提供人的部门授予也算进可见范围。
+    if ROLE_EMT in role_codes:
+        stmt = select(UserRoleDeptModel.dept_id).where(
+            UserRoleDeptModel.user_id == auth.user.id,
+            UserRoleDeptModel.role_id.in_(select(RoleModel.id).where(RoleModel.code == ROLE_EMT)),
+        )
         ids.update((await db.execute(stmt)).scalars().all())
 
     # 编制人：biz_editor_auth 中授予本人且启用的部门

@@ -927,6 +927,11 @@ class ReviewService:
         ).first()
         if row is None:
             raise CustomException(msg="得分评审记录不存在", code=RET.NOT_FOUND.code)
+        # 详情按 ID 直连必须与列表同口径校验数据范围，否则任一 dept_head 可越权读取他部门明细。
+        # 无权限与不存在同一文案，避免泄露资源存在性。
+        scope = await self._scope_dept_ids()
+        if scope is not None and row[0].dept_id not in scope:
+            raise CustomException(msg="得分评审记录不存在", code=RET.NOT_FOUND.code)
         name_map = await self._reviewer_name_map([row])
         return self._score_review_out(row[0], row[1], name_map)
 
@@ -1053,11 +1058,28 @@ class ReviewService:
             if not self._admin_override(codes) and ROLE_COO not in codes:
                 raise CustomException(msg="仅 COO 可驳回此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "emt"
-            row.status = "pending_emt"
+            row.status = "rejected"
         else:
             raise CustomException(msg=f"当前阶段 {stage} 无法驳回", code=RET.PARAMERR.code)
         row.adjustment_reason = reason
         row.updated_id = self._user_id
+
+        # 需求（三次修改#5）：得分评审任一轮驳回后，被考核人要能回到【指标自评】重新编辑并重发。
+        # 否则自评停在 approved（不可编辑集合只有 draft/rejected），链路在得分评审处断死。
+        evals = (
+            await self.db.execute(
+                select(SelfEvalModel).where(
+                    SelfEvalModel.period_id == row.period_id,
+                    SelfEvalModel.dept_id == row.dept_id,
+                    SelfEvalModel.is_deleted.is_(False),
+                )
+            )
+        ).scalars().all()
+        for item in evals:
+            item.status = "rejected"
+            item.reject_reason = reason
+            item.updated_id = self._user_id
+
         await self.db.flush()
         await self._audit(
             AUDIT_TYPE_REJECT,
@@ -1684,12 +1706,15 @@ class SummaryService:
         row.updated_id = self._user_id
         await self.db.flush()
 
-        # 刷新同组排名与 PBC
+        # 刷新同组排名与 PBC。
+        # 已存档行是历史考核结果，必须冻结：既不参与重新分档，也不允许被改写名次。
+        # 否则一次校准就会悄悄改掉已归档部门的 rank/pbc，违反"考核结果不可逆"。
         group_rows = (
             await self.db.execute(
                 select(PerfSummaryModel).where(
                     PerfSummaryModel.period_id == row.period_id,
                     PerfSummaryModel.org_type == row.org_type,
+                    PerfSummaryModel.status != "archived",
                     PerfSummaryModel.is_deleted.is_(False),
                 )
             )

@@ -53,7 +53,11 @@ export interface PerfContractTargetItem extends BaseType {
   /** 上游来源主键：新增 strategy/library 行时必填 */
   strategy_level2_id?: string | null;
   index_library_id?: string | null;
-  improvement_note?: string | null;
+  /** 四列审批意见：由审批节点按当前节点写入，目标制定页只读 */
+  review_opinion?: string | null;
+  emt_opinion?: string | null;
+  coo_opinion?: string | null;
+  ceo_opinion?: string | null;
 }
 
 /** 目标整表保存的行入参（新增行不带 id） */
@@ -67,7 +71,6 @@ export interface PerfContractTargetFormItem {
   annual_target?: string;
   weight?: string;
   cap_score?: string;
-  improvement_note?: string;
   strategy_level2_id?: string;
   index_library_id?: string;
 }
@@ -212,13 +215,25 @@ export interface PerfContractTargetAdjustment {
   target_id: number;
   weight_delta?: string;
   cap_score_delta?: string;
-  improvement_note?: string;
+}
+
+/**
+ * 逐条审批意见：只能写当前节点对应的那一列，其余列由后端 403 拒绝。
+ * null / 不传 = 不改动，空串 = 清空。
+ */
+export interface PerfContractTargetOpinion {
+  target_id: number;
+  review_opinion?: string;
+  emt_opinion?: string;
+  coo_opinion?: string;
+  ceo_opinion?: string;
 }
 
 export interface PerfContractApprovePayload {
   contract_id: number;
   comment?: string;
   adjustments?: PerfContractTargetAdjustment[];
+  opinions?: PerfContractTargetOpinion[];
 }
 
 const PerfContractAPI = {

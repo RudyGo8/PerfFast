@@ -3,6 +3,8 @@
 
   - 左栏：待审批合约（4 个审批中状态），按周期/状态/关键字筛选，点击切换右栏；
   - 右栏：合约信息 + 目标明细 + 审批时间轴 + 审批动作；
+  - 审批动作区按目标逐条填写「当前节点」的意见列（初审/分管EMT/COO/CEO），其余三列只读，
+    方便审批人看到上一节点的意见；意见只由对应节点写入，后端拒绝越权改写他人列。
   - 初审节点（pending_review）支持按目标做权重/赋分上限增量调整，实时显示调整后权重合计；
     后端会在调整后再次校验合计必须 = 100（看板 §6.4 G6），不合法直接拒绝。
 -->
@@ -301,47 +303,68 @@
                 show-icon
                 :title="t('module_perf.contractApproval.adjustmentHint')"
               />
-              <ElTable
-                v-if="detail.approval_status === 'pending_review'"
-                :data="targets"
-                row-key="id"
-                border
-                size="small"
+              <ElAlert
                 class="mb-2"
-              >
+                type="info"
+                :closable="false"
+                show-icon
+                :title="t('module_perf.contractApproval.opinionHint')"
+              />
+              <ElTable :data="targets" row-key="id" border size="small" class="mb-2">
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.contractTarget.col.index')"
-                  min-width="180"
+                  min-width="160"
                   show-overflow-tooltip
                 />
-                <ElTableColumn :label="t('module_perf.contractTarget.col.weight')" width="110">
+                <ElTableColumn :label="t('module_perf.contractTarget.col.weight')" width="90">
                   <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.contractApproval.adjustWeight')" width="130">
-                  <template #default="{ row }">
-                    <ElInput
-                      v-model="adjustmentOf(row).weight_delta"
-                      size="small"
-                      placeholder="0"
-                    />
-                  </template>
-                </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.contractApproval.adjustCap')" width="130">
-                  <template #default="{ row }">
-                    <ElInput
-                      v-model="adjustmentOf(row).cap_score_delta"
-                      size="small"
-                      placeholder="0"
-                    />
-                  </template>
-                </ElTableColumn>
+                <template v-if="detail.approval_status === 'pending_review'">
+                  <ElTableColumn
+                    :label="t('module_perf.contractApproval.adjustWeight')"
+                    width="110"
+                  >
+                    <template #default="{ row }">
+                      <ElInput
+                        v-model="adjustmentOf(row).weight_delta"
+                        size="small"
+                        placeholder="0"
+                      />
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('module_perf.contractApproval.adjustCap')" width="110">
+                    <template #default="{ row }">
+                      <ElInput
+                        v-model="adjustmentOf(row).cap_score_delta"
+                        size="small"
+                        placeholder="0"
+                      />
+                    </template>
+                  </ElTableColumn>
+                </template>
+                <!-- 四列审批意见：当前节点输入，其余节点只读（展示上一节点已填意见） -->
                 <ElTableColumn
-                  :label="t('module_perf.contractApproval.adjustNote')"
-                  min-width="160"
+                  v-for="opinion in OPINION_COLUMNS"
+                  :key="opinion.field"
+                  :label="t(opinion.labelKey)"
+                  min-width="150"
                 >
                   <template #default="{ row }">
-                    <ElInput v-model="adjustmentOf(row).improvement_note" size="small" />
+                    <ElInput
+                      v-if="statusNode === opinion.node"
+                      v-model="opinionOf(row)[opinion.field]"
+                      size="small"
+                      maxlength="1000"
+                      :placeholder="
+                        t('module_perf.contractApproval.opinionPlaceholder', {
+                          node: nodeLabel(statusNode),
+                        })
+                      "
+                    />
+                    <span v-else class="text-xs whitespace-normal text-(--el-text-color-secondary)">
+                      {{ row[opinion.field] || "—" }}
+                    </span>
                   </template>
                 </ElTableColumn>
               </ElTable>
@@ -413,6 +436,7 @@ import PerfContractAPI, {
   type PerfContractItem,
   type PerfContractPeriodOption,
   type PerfContractTargetAdjustment,
+  type PerfContractTargetOpinion,
 } from "@/api/module_perf/contract";
 
 const { t } = useI18n();
@@ -472,6 +496,20 @@ const STATUS_NODE: Record<string, string> = {
   pending_ceo: "ceo",
 };
 
+type OpinionField = "review_opinion" | "emt_opinion" | "coo_opinion" | "ceo_opinion";
+
+/** 四列审批意见：节点 → 列。当前节点写自己那一列，其余只读（与后端 NODE_OPINION_FIELD 一致） */
+const OPINION_COLUMNS: Array<{ node: string; field: OpinionField; labelKey: string }> = [
+  {
+    node: "review",
+    field: "review_opinion",
+    labelKey: "module_perf.contractTarget.col.reviewOpinion",
+  },
+  { node: "emt", field: "emt_opinion", labelKey: "module_perf.contractTarget.col.emtOpinion" },
+  { node: "coo", field: "coo_opinion", labelKey: "module_perf.contractTarget.col.cooOpinion" },
+  { node: "ceo", field: "ceo_opinion", labelKey: "module_perf.contractTarget.col.ceoOpinion" },
+];
+
 const periods = ref<PerfContractPeriodOption[]>([]);
 const filterPeriodId = ref<number>();
 const filterStatus = ref<ContractApprovalStatus>();
@@ -487,9 +525,8 @@ const detail = ref<PerfContractDetail | null>(null);
 const detailLoading = ref(false);
 const comment = ref("");
 const acting = ref<"approve" | "reject" | "">("");
-const adjustments = reactive<
-  Record<number, { weight_delta: string; cap_score_delta: string; improvement_note: string }>
->({});
+const adjustments = reactive<Record<number, { weight_delta: string; cap_score_delta: string }>>({});
+const opinions = reactive<Record<number, Record<OpinionField, string>>>({});
 
 const targets = computed(() => detail.value?.targets ?? []);
 const records = computed<PerfContractApprovalRecord[]>(() => detail.value?.approval_records ?? []);
@@ -570,14 +607,9 @@ function chainTagType(nodeKey: string): "info" | "success" | "warning" {
   return nodeKey === `module_perf.contractApproval.chain.${currentNode.value}` ? "warning" : "info";
 }
 
-function adjustmentOf(row: { id?: number }): {
-  weight_delta: string;
-  cap_score_delta: string;
-  improvement_note: string;
-} {
+function adjustmentOf(row: { id?: number }): { weight_delta: string; cap_score_delta: string } {
   const key = row.id ?? 0;
-  if (!adjustments[key])
-    adjustments[key] = { weight_delta: "", cap_score_delta: "", improvement_note: "" };
+  if (!adjustments[key]) adjustments[key] = { weight_delta: "", cap_score_delta: "" };
   return adjustments[key];
 }
 
@@ -585,8 +617,20 @@ function resetAdjustments(): void {
   for (const key of Object.keys(adjustments)) delete adjustments[Number(key)];
   for (const target of targets.value) {
     if (!target.id) continue;
-    adjustments[target.id] = { weight_delta: "", cap_score_delta: "", improvement_note: "" };
+    adjustments[target.id] = { weight_delta: "", cap_score_delta: "" };
   }
+}
+
+function opinionOf(row: { id?: number }): Record<OpinionField, string> {
+  const key = row.id ?? 0;
+  if (!opinions[key]) {
+    opinions[key] = { review_opinion: "", emt_opinion: "", coo_opinion: "", ceo_opinion: "" };
+  }
+  return opinions[key];
+}
+
+function resetOpinions(): void {
+  for (const key of Object.keys(opinions)) delete opinions[Number(key)];
 }
 
 async function loadOptions(): Promise<void> {
@@ -638,6 +682,7 @@ async function selectContract(row: PerfContractItem): Promise<void> {
     const res = await PerfContractAPI.detailContract(row.id);
     detail.value = res.data.data ?? null;
     resetAdjustments();
+    resetOpinions();
   } catch {
     detail.value = null;
   } finally {
@@ -653,14 +698,28 @@ function buildAdjustments(): PerfContractTargetAdjustment[] {
     if (!item) continue;
     const hasDelta =
       (item.weight_delta ?? "").trim() !== "" || (item.cap_score_delta ?? "").trim() !== "";
-    const hasNote = (item.improvement_note ?? "").trim() !== "";
-    if (!hasDelta && !hasNote) continue;
+    if (!hasDelta) continue;
     result.push({
       target_id: target.id,
       weight_delta: item.weight_delta.trim() || undefined,
       cap_score_delta: item.cap_score_delta.trim() || undefined,
-      improvement_note: item.improvement_note.trim() || undefined,
     });
+  }
+  return result;
+}
+
+/** 只提交当前节点这一列的意见；空输入不提交（避免清空历史意见） */
+function buildOpinions(): PerfContractTargetOpinion[] {
+  const column = OPINION_COLUMNS.find((item) => item.node === statusNode.value);
+  if (!column) return [];
+  const result: PerfContractTargetOpinion[] = [];
+  for (const target of targets.value) {
+    if (!target.id) continue;
+    const text = (opinionOf(target)[column.field] ?? "").trim();
+    if (!text) continue;
+    const item: PerfContractTargetOpinion = { target_id: target.id };
+    item[column.field] = text;
+    result.push(item);
   }
   return result;
 }
@@ -691,11 +750,15 @@ async function handleApprove(): Promise<void> {
       comment: comment.value.trim() || undefined,
       adjustments:
         detail.value.approval_status === "pending_review" ? buildAdjustments() : undefined,
+      opinions: buildOpinions(),
     });
     detail.value = res.data.data;
     ElMessage.success(t("module_perf.contractApproval.approveSuccess"));
     await loadList(true);
-    if (detail.value) resetAdjustments();
+    if (detail.value) {
+      resetAdjustments();
+      resetOpinions();
+    }
   } catch (error: unknown) {
     ElMessage.error(resolveError(error, t("module_perf.contractApproval.actionFailed")));
   } finally {

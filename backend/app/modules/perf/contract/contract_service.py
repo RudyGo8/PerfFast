@@ -61,6 +61,7 @@ from app.modules.perf.strategy.model import StrategyL1Model, StrategyL2Model
 from app.modules.system.dept.model import DeptModel
 
 from .contract_schema import (
+    OPINION_FIELDS,
     ContractApprovalOutSchema,
     ContractApproveSchema,
     ContractDeptOptionSchema,
@@ -78,6 +79,7 @@ from .contract_schema import (
     ContractSubmitSchema,
     ContractTargetAdjustmentSchema,
     ContractTargetInSchema,
+    ContractTargetOpinionSchema,
     ContractTargetOutSchema,
     ContractTargetSaveSchema,
     ContractTargetSheetOutSchema,
@@ -124,6 +126,13 @@ NODE_LABEL: dict[str, str] = {
     NODE_EMT: "EMT 审批",
     NODE_COO: "COO 审批",
     NODE_CEO: "CEO 审批",
+}
+# 审批节点 → 该节点唯一可写的逐条意见列（其他列由服务端拒绝，防越权改写他人意见）
+NODE_OPINION_FIELD: dict[str, str] = {
+    NODE_REVIEW: "review_opinion",
+    NODE_EMT: "emt_opinion",
+    NODE_COO: "coo_opinion",
+    NODE_CEO: "ceo_opinion",
 }
 
 # ==================== 签约状态 ====================
@@ -404,6 +413,7 @@ class ContractService:
             raise CustomException(msg="当前状态不可审批", code=RET.CONFLICT.code)
         await self._assert_node_role(contract=contract, node=node)
 
+        await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
         adjustments = await self._apply_adjustments(contract=contract, node=node, items=data.adjustments or [])
         if node == NODE_REVIEW and not adjustments:
             targets = await self._targets(contract.id)
@@ -550,7 +560,6 @@ class ContractService:
         common: dict[str, Any] = {
             "contract_id": contract.id,
             "seq": seq,
-            "improvement_note": item.improvement_note,
             "cap_score": DEFAULT_CAP_SCORE,
             "created_id": self._user_id(),
             "updated_id": self._user_id(),
@@ -647,10 +656,12 @@ class ContractService:
             raise CustomException(msg="战略指标权重已锁定，不允许修改", code=RET.PARAMERR.code)
 
     def _assign_target(self, *, row: ContractTargetModel, item: ContractTargetInSchema, seq: int) -> None:
-        """按来源写入可编辑字段；`cap_score` 在目标页只读，一律保留库中值。"""
+        """按来源写入可编辑字段；`cap_score` 在目标页只读，一律保留库中值。
+
+        四列审批意见不属于目标制定页的编辑范围：只由审批节点写入，目标保存不得覆盖。
+        """
         row.seq = seq
         row.strategy_name = item.strategy_name
-        row.improvement_note = item.improvement_note
         row.updated_id = self._user_id()
         if row.source in (SOURCE_LIBRARY, SOURCE_AI, SOURCE_STRATEGY):
             if row.source != SOURCE_STRATEGY:
@@ -723,8 +734,6 @@ class ContractService:
                 raise CustomException(msg="权重调整后必须在 0 ~ 100 之间", code=RET.PARAMERR.code)
             target.weight = new_weight
             target.cap_score = (target.cap_score or DEFAULT_CAP_SCORE) + cap_delta
-            if item.improvement_note is not None:
-                target.improvement_note = item.improvement_note
             target.updated_id = self._user_id()
             applied.append(
                 {
@@ -732,11 +741,37 @@ class ContractService:
                     "index_name": target.index_name,
                     "weight_delta": decimal_to_str(weight_delta),
                     "cap_score_delta": decimal_to_str(cap_delta),
-                    "improvement_note": item.improvement_note,
                 }
             )
         self._check_weight_total([target.weight for target in targets], require_complete=True)
         return applied
+
+    async def _apply_opinions(self, *, contract: ContractModel, node: str, items: list[ContractTargetOpinionSchema]) -> None:
+        """写入当前节点的逐条意见（四列互不覆盖）。
+
+        - 只有当前节点对应的那一列可写，其余三列出现在入参里直接 403（越权改他人意见）；
+        - `null` / 不传 = 不改动该列，空串 = 清空该列，其余原文写入；
+        - 同一 `target_id` 重复出现直接 400，避免同一请求内互相覆盖。
+        """
+        if not items:
+            return
+        field = NODE_OPINION_FIELD[node]
+        targets = {target.id: target for target in await self._targets(contract.id)}
+        seen: set[int] = set()
+        for item in items:
+            if item.target_id in seen:
+                raise CustomException(msg=f"目标重复提交：{item.target_id}", code=RET.PARAMERR.code)
+            seen.add(item.target_id)
+            target = targets.get(item.target_id)
+            if target is None:
+                raise CustomException(msg=f"目标不存在：{item.target_id}", code=RET.PARAMERR.code)
+            forbidden = [name for name in OPINION_FIELDS if name != field and name in item.model_fields_set]
+            if forbidden:
+                raise CustomException(msg=f"仅可填写{NODE_LABEL[node]}的逐条意见，不可写入其他审批节点的意见", code=RET.FORBIDDEN.code)
+            if field not in item.model_fields_set:
+                continue
+            setattr(target, field, getattr(item, field) or None)
+            target.updated_id = self._user_id()
 
     # ==================== 状态流转（乐观并发） ====================
 

@@ -3,6 +3,50 @@
 > 本文件只记录**任务分解、责任分配、验收矩阵与进度**。总体设计与事实依据见 [perffast-migration-plan.md](perffast-migration-plan.md)，不在此重复。
 > 状态图例：`待开始` / `进行中` / `待验证` / `已完成` / `阻塞`
 
+## 状态校正（2026-11-30，依据 [perffast-conformance-audit.md](perffast-conformance-audit.md) 实测）
+
+本节修正此前与事实不符的状态标记。**以本节为准**，下方历史标记保留用于追溯，但不得再作为进度依据。
+
+| 原标记 | 事实 | 证据 |
+| --- | --- | --- |
+| P1-13 "数据范围解析器 + **8 角色种子** 已完成" | **8 个业务角色从未落库**，`sys_role` 仅 3 行（SUPER_ADMIN/ADMIN/USER）；`sys_role_menus` 11 行对 242 菜单 | `select count(*) from sys_role` |
+| P1-18 "飞书身份映射 `org/identity.py` 已完成" | **该文件不存在**；`sys_user` 无 `feishu_open_id` 列 | `ls backend/app/modules/perf/org/`、`information_schema.columns` |
+| P1-I2 "后端 lint/type 零错误" | `ruff check --no-fix` → **67 errors** | 命令输出 |
+| §1 P2–P7 全部"待开始" | 实际**代码已按 P2–P5 范围写完**（strategy/index/contract/review/summary 共 13k 行、29 前端页），状态应为"实现完成，待验证" | `app/modules/perf/**` |
+| §3.1 D10 "新建 `biz_strategy_support`" | 与《搭建需求》一次修改#4"**删除**战略执行支撑度"直接冲突，需业务裁决后定 | 需求 PDF 第 2 页 |
+| §12.4 验收目标 45 用户/32 部门/12 目标/30 汇总 | 实测 **3 / 1 / 0 / 0**，ETL 从未执行 | SQL |
+
+**新增/变更任务**（详见审计报告 §6 分阶段修复顺序）：
+- 阶段 A：8 角色播种、补 5 个缺失权限码（已完成，见下）、`feishu_open_id` 列、ETL 默认值修正。
+- 阶段 B：EMT 数据范围、合约 5 页范围拆分、评分详情越权、数据合集状态越权、重算取数口径。
+- 阶段 C：审批待办写入、四列意见、驳回回写自评、战略指标权重与目标值、待确认指标库打通。
+
+**本次已修复**（2026-11-30）：
+1. `org/scope.py`：`ScopeDeniedError` 改为继承 `CustomException`（403）。
+   **更正**：此前记为"影响全部 10 处调用点"有误——`scope.py:assert_dept_readable` 实际**无任何调用方**，合约模块用的是它自己的私有 `_assert_dept_readable`（`contract_service.py:794`，直接抛 CustomException 403）。故该修复属"让公共解析器可用"的预防性改动，**不改变当前 API 行为**；真正的 500→403 收益为零。可观测的越权响应实测为：合约详情 403、评分评审详情 404（统一"不存在"文案）。
+2. `review/service.py:get_score_review`：补部门数据范围校验 → 修复按 ID 越权读取他部门得分评审（IDOR）。
+3. `demand_service.py:change_status`：补身份/归属校验 → 修复任意有权限账号可改任意数据需求状态。
+4. `sql/sys_menu.json` + 线上 `sys_menu`：补 `schedule:query/add/edit`、`feishu:sync`、`role:query` 共 5 个按钮节点 → 非超管可被授予考核排期/同步/角色查询。
+5. **角色权限播种安全修复**：`sql/sys_role_menus.json` 原按数字 `role_id` 绑定，在迁移库中 `role_id=3` 是 `emt`，导致 EMT 凭空获得 `module_system:user:delete/import`、`role:permission` 等 11 项系统权限（横向提权）。已改为按 `role_code` + `permission` 绑定，并在 `initialize.py` 新增 `__create_role_menu_objs` 按业务键解析；迁移库中被误授的 11 行已删除。
+6. **`review/service.py:calibrate`**：重排名时补 `status != 'archived'` 过滤 → 不再改写已归档行的 rank/PBC（落实"禁止覆盖历史绩效结果"）。
+7. **ETL 六个脚本修复并跑通**（隔离库 `perf_fast_etl`，两遍幂等、83/83 外键零孤儿、汇总公式 29 行零偏差）：默认源库 `5435/miaoda_perf` → `5436/audit_miaoda_src`；P1 部门主键由行序 `D001…` 改为 `D-<源uuid>`；补回源时间戳；退出码纳入 `errors`；`--exclude-demo` 统一为生产安全默认；review 增加"无当前周期拒绝 apply"顺序守卫；新增 `--target-url` 使目标库可隔离；README 补齐 6 个脚本与执行顺序。
+
+**待验证**：迁移数据下的核心业务流程测试；EMT 数据范围（P0-1）待业务定数据源。
+
+**开发库现状（2026-11-30，已获业务方授权写入 `perf_fast`）**：
+`perf_fast` 已执行完整 ETL + 业务角色授权，当前 48 用户 / 11 角色 / 33 部门 / 2 合约 / 12 目标 / 161 指标库 / 29 绩效汇总 / 450 条角色菜单；`module_system:*` 误授 = 0。
+前端 `http://127.0.0.1:5180` 代理到 8001 → `perf_fast`，用 `super / 123456` 可登录并看到上述真实数据。
+隔离库 `perf_fast_etl`（8003）保留为回归测试环境。45 个迁移用户的密码为不可用哈希，需单独设置后才能按角色登录。
+
+8. **用户名校验与库结构不一致（阻断 45/46 个迁移用户登录）**：`sys_user.username` 列为 `varchar(64)`，而 `user/schema.py` 限 `max_length=32` 且正则 `{2,31}`，迁移来的 35 位 `ou_...` 账号读 `GET /system/user/current/info` 直接 400。已将四处 `username` 限制与正则统一放宽到 64，实测 EMT 账号由 400 转为 200。
+9. **指标变更审批第 2/3 轮无法执行**：`ROUND_ROLE` 要求第2轮=emt、第3轮=coo，但 `module_perf:index:approve` 仅授予 `president_office_ops` → 审批卡在第 2 轮（与妙搭"卡在分管EMT审批"同症）。已为 emt/coo 补授该权限并重放种子；实测 三轮链路 ops(初审) → emt(第2轮) → approved 全部通过，指标库 161→162。
+10. **业务角色授权种子**：新增 `sql/sys_role_menus_perf.json`（165 条按 `role_code`+`permission` 绑定）+ `scripts/seed_perf_role_menus.py`（幂等、默认 dry-run），隔离库写入 437 行，8 角色可正常访问各自页面，`module_system:*` 误授为 0。
+11. **P0-1 EMT 数据范围**：`org/scope.py:resolve_scope_dept_ids` 补 EMT 分支——按 `biz_user_role_dept` 且限定 `role_id=emt`，避免把数据提供人的部门授予也算进可见范围。实测：EMT 账号（管辖部门 2）在 `/perf/contract/list` 由 **0 条 → 1 条**（总裁办），并正确排除部门 3。
+12. **P0-7 得分评审驳回回写自评**：`reject_score_review` 在 EMT/COO 两阶段驳回时同步把该部门本期 `biz_self_eval` 置 `rejected` 并写入 `reject_reason`，恢复"回自评重新编辑并重发"的闭环（此前自评停在 `approved` 不可编辑，链路断死）。实测：驳回后 2 条自评由 `submitted → rejected` 并带原因；已还原基线。
+13. **P0-8 工作台待办聚合**：`dashboard_service` 原先只查通用引擎表 `biz_approval_*`（无任何写入方）导致待办恒 0；新增 `_load_business_todos` 直接聚合合约审批 / 指标变更 / 得分评审三类真实待办（按角色映射节点状态，EMT 仅本人分管合约）。实测：运营账号 `/perf/todos` 与工作台"待我审批"由 **0 → 2**。
+
+**演示账号（仅 `perf_fast`，口令 `Audit@12345`）**：`super`（超管）、`demo_ops`（总裁办运营）、`demo_emt`（分管EMT，管辖部门 2）。用于在 UI 上对比不同角色的可见范围。
+
 ## 0. 执行机制
 
 | 项 | 约定 |

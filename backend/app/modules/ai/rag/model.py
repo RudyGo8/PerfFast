@@ -21,7 +21,7 @@ class VectorCollectionModel(MappedBase):
     """向量集合的嵌入模型与维度登记，用于启动时兼容性校验。"""
 
     __tablename__: str = "ai_vector_collection"
-    __table_args__ = ({"comment": "RAG 向量集合配置表"},)
+    __table_args__ = ({"comment": "RAG 向量集合配置表", "info": {"requires_extension": "vector"}},)
 
     name: Mapped[str] = mapped_column(String(128), primary_key=True, comment="向量集合名称")
     embedding_model: Mapped[str] = mapped_column(String(255), nullable=False, comment="生成向量的嵌入模型标识")
@@ -34,7 +34,7 @@ class VectorParentChunkModel(MappedBase):
     __tablename__: str = "ai_vector_parent_chunk"
     __table_args__ = (
         Index("ix_ai_vector_parent_chunk_tenant", "tenant_id", "filename"),
-        {"comment": "RAG 文档父分块表"},
+        {"comment": "RAG 文档父分块表", "info": {"requires_extension": "vector"}},
     )
 
     chunk_id: Mapped[str] = mapped_column(String(512), primary_key=True, comment="分块唯一标识")
@@ -70,7 +70,7 @@ class VectorChunkModel(MappedBase):
             postgresql_ops={"dense_embedding": "vector_ip_ops"},
             postgresql_with={"m": 16, "ef_construction": 256},
         ),
-        {"comment": "RAG 向量叶子分块表"},
+        {"comment": "RAG 向量叶子分块表", "info": {"requires_extension": "vector"}},
     )
 
     chunk_id: Mapped[str] = mapped_column(String(512), primary_key=True, comment="分块唯一标识")

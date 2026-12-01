@@ -14,11 +14,14 @@
 - 只读源库：源连接仅执行 SELECT；目标写入全程单事务，`--apply` 任一步失败整体回滚。
 - 默认 `--dry-run`，只统计不写库。
 
-用法：cd backend && uv run python -m scripts.etl_p2_strategy [--dry-run | --apply]
+执行顺序：必须在 `etl_p1_org` 之后（owner/leader open_id 依赖已迁移的 sys_user）。
+
+用法：cd backend && uv run python -m scripts.etl_p2_strategy [--dry-run | --apply] [--source-url URL] [--target-url URL]
 """
 
 import argparse
 import asyncio
+import os
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -27,7 +30,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config.setting import settings
-from app.core.database import async_db_session, async_engine
+from app.core.database import async_db_session, create_async_engine_and_session
 from app.modules.perf.strategy.model import (
     StrategyL1Model,
     StrategyL1TrackingModel,
@@ -40,7 +43,11 @@ from app.modules.system.position.model import PositionModel  # noqa: F401  UserM
 from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel 关系映射依赖
 from app.modules.system.user.model import UserModel
 
-DEFAULT_SOURCE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5435/miaoda_perf"
+# 源库镜像由妙搭 JSONL 重建（29 张表），默认指向 audit_miaoda_src；可用 --source-url / MIAODA_SOURCE_URL 覆盖。
+DEFAULT_SOURCE_URL = os.getenv(
+    "MIAODA_SOURCE_URL",
+    "postgresql+asyncpg://postgres:123456@127.0.0.1:5436/audit_miaoda_src",
+)
 
 # 方案 §7.3 行数基准（只用于核对，不参与写入）
 EXPECTED = {
@@ -442,9 +449,10 @@ async def print_summary(
     return ok
 
 
-async def run(apply: bool, source_url: str) -> int:
+async def run(apply: bool, source_url: str, target_url: str | None = None) -> int:
+    target_engine, target_session = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     print(f"源库：{source_url}")
-    print(f"目标库：{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
+    print(f"目标库：{target_url or f'{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
     print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}")
 
     source = await load_source(source_url)
@@ -456,7 +464,7 @@ async def run(apply: bool, source_url: str) -> int:
     stats = {table: Stat(table) for table in TABLES}
     errors: list[str] = []
 
-    async with async_db_session() as session:
+    async with target_session() as session:
         existing = await load_existing(session)
         writer = Writer(session, apply)
 
@@ -497,7 +505,8 @@ async def run(apply: bool, source_url: str) -> int:
             apply,
         )
 
-    await async_engine.dispose()
+    if target_engine is not None:
+        await target_engine.dispose()
     if errors:
         print(f"\n异常明细（{len(errors)} 条）")
         for line in errors:
@@ -513,8 +522,13 @@ def main() -> None:
     mode.add_argument("--dry-run", action="store_true", help="只统计不写库（默认）")
     mode.add_argument("--apply", action="store_true", help="写入目标库")
     parser.add_argument("--source-url", default=DEFAULT_SOURCE_URL, help=f"源库连接串（默认 {DEFAULT_SOURCE_URL}）")
+    parser.add_argument(
+        "--target-url",
+        default=os.getenv("PERFFAST_TARGET_URL"),
+        help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
+    )
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(run(apply=args.apply, source_url=args.source_url)))
+    raise SystemExit(asyncio.run(run(apply=args.apply, source_url=args.source_url, target_url=args.target_url)))
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ from app.modules.perf.constants import (
     SCHEDULE_IN_PROGRESS,
 )
 from app.modules.perf.contract.model import ContractModel
+from app.modules.perf.index.model import IndexChangeModel
 from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel, ScheduleModel
 from app.modules.perf.review.model import ScoreReviewModel
@@ -87,6 +88,24 @@ TODO_PATH_BY_TYPE: Final[dict[str, str]] = {
     "review": "/review/score",
 }
 DEFAULT_TODO_PATH: Final = "/dashboard"
+
+# 业务模块待办：各业务模块自维护审批状态，未接入通用审批引擎（`biz_approval_*` 无写入方），
+# 因此工作台必须直接聚合业务表，否则「待我审批 / 我的待办」恒为 0。
+CONTRACT_TODO_STATUS_BY_ROLE: Final[dict[str, str]] = {
+    "president_office_ops": "pending_review",
+    "emt": "pending_emt",
+    "coo": "pending_coo",
+    "ceo": "pending_ceo",
+}
+INDEX_TODO_STATUS_BY_ROLE: Final[dict[str, str]] = {
+    "president_office_ops": "pending_ops",
+    "emt": "pending_emt",
+    "coo": "pending_coo",
+}
+SCORE_TODO_STATUS_BY_ROLE: Final[dict[str, str]] = {
+    "emt": "pending_emt",
+    "coo": "pending_coo",
+}
 
 
 def _derive_process_status(statuses: list[str]) -> ProcessStatus:
@@ -291,6 +310,81 @@ class DashboardService:
         return list((await db.execute(stmt)).scalars().all())
 
     async def _load_todos(self, db: AsyncSession, *, limit: int, role_codes: set[str]) -> tuple[int, list[TodoItemSchema]]:
+        """待办聚合：通用引擎待办 + 各业务模块待办。
+
+        业务模块（合约审批 / 指标变更 / 得分评审）都有自己的状态机，从不写 `biz_approval_*`，
+        所以只查引擎表会恒为 0。这里把两类来源合并，按剩余名额截断明细、总数相加。
+        """
+        user_id = self._require_user_id()
+        engine_total, engine_items = await self._load_engine_todos(db, limit=limit, role_codes=role_codes)
+        biz_total, biz_items = await self._load_business_todos(db, limit=limit, role_codes=role_codes, user_id=user_id)
+        items = [*engine_items, *biz_items][:limit]
+        return engine_total + biz_total, items
+
+    async def _load_business_todos(
+        self, db: AsyncSession, *, limit: int, role_codes: set[str], user_id: int
+    ) -> tuple[int, list[TodoItemSchema]]:
+        """业务模块待办明细与总数（合约审批 / 指标变更 / 得分评审）。"""
+        items: list[TodoItemSchema] = []
+        total = 0
+
+        contract_statuses = [status for role, status in CONTRACT_TODO_STATUS_BY_ROLE.items() if role in role_codes]
+        if contract_statuses:
+            conditions = [ContractModel.approval_status.in_(contract_statuses), ContractModel.is_deleted.is_(False)]
+            # EMT 只能看到自己分管的合约（与 contract_service._assert_node_role 口径一致）
+            if "emt" in role_codes:
+                conditions.append(or_(ContractModel.approval_status != "pending_emt", ContractModel.emt_id == user_id))
+            total += int((await db.execute(select(func.count()).select_from(ContractModel).where(*conditions))).scalar() or 0)
+            rows = (
+                await db.execute(
+                    select(ContractModel.id, ContractModel.dept_name).where(*conditions).order_by(ContractModel.id.asc()).limit(limit)
+                )
+            ).all()
+            items += [
+                TodoItemSchema(type="contract", title=f"{row.dept_name} 经营合约审批", biz_id=row.id, path=TODO_PATH_BY_TYPE["contract"], deadline=None)
+                for row in rows
+            ]
+
+        index_statuses = [status for role, status in INDEX_TODO_STATUS_BY_ROLE.items() if role in role_codes]
+        if index_statuses:
+            conditions = [IndexChangeModel.status.in_(index_statuses), IndexChangeModel.is_deleted.is_(False)]
+            total += int((await db.execute(select(func.count()).select_from(IndexChangeModel).where(*conditions))).scalar() or 0)
+            rows = (
+                await db.execute(
+                    select(IndexChangeModel.id, IndexChangeModel.index_name, IndexChangeModel.change_type)
+                    .where(*conditions)
+                    .order_by(IndexChangeModel.id.asc())
+                    .limit(limit)
+                )
+            ).all()
+            items += [
+                TodoItemSchema(
+                    type="index_change",
+                    title=f"指标{row.change_type}审批：{row.index_name or '未命名指标'}",
+                    biz_id=row.id,
+                    path=TODO_PATH_BY_TYPE["index_change"],
+                    deadline=None,
+                )
+                for row in rows
+            ]
+
+        score_statuses = [status for role, status in SCORE_TODO_STATUS_BY_ROLE.items() if role in role_codes]
+        if score_statuses:
+            conditions = [ScoreReviewModel.status.in_(score_statuses), ScoreReviewModel.is_deleted.is_(False)]
+            total += int((await db.execute(select(func.count()).select_from(ScoreReviewModel).where(*conditions))).scalar() or 0)
+            rows = (
+                await db.execute(
+                    select(ScoreReviewModel.id, ScoreReviewModel.dept_name).where(*conditions).order_by(ScoreReviewModel.id.asc()).limit(limit)
+                )
+            ).all()
+            items += [
+                TodoItemSchema(type="review", title=f"{row.dept_name} 得分评审", biz_id=row.id, path=TODO_PATH_BY_TYPE["review"], deadline=None)
+                for row in rows
+            ]
+
+        return total, items
+
+    async def _load_engine_todos(self, db: AsyncSession, *, limit: int, role_codes: set[str]) -> tuple[int, list[TodoItemSchema]]:
         """当前用户待处理审批节点。
 
         可见口径与审批引擎一致：指定审批人=本人，或节点审批角色命中本人角色。

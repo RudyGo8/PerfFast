@@ -115,7 +115,13 @@ class ContractTargetModel(ModelMixin, UserMixin):
     cap_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), default=None, nullable=True, comment="赋分上限")
     strategy_level2_id: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="旧系统二级战略ID（战略模块上线后回填，暂不建外键）")
     index_library_id: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="指标库ID（指标库模块上线后回填，暂不建外键）")
-    improvement_note: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="初审改进说明")
+    # 四列审批意见：每个审批节点对「这一条」指标的评审意见，只由对应节点写入，
+    # 目标制定页只读展示（需求「二次修改 4」「三次修改 2」）。原 `improvement_note`
+    # 只承载初审意见，已并入 `review_opinion` 并由迁移删除，避免第二事实来源。
+    review_opinion: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="初审意见")
+    emt_opinion: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="分管EMT意见")
+    coo_opinion: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="COO意见")
+    ceo_opinion: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="CEO意见")
 
 
 class ContractApprovalModel(ModelMixin, UserMixin):

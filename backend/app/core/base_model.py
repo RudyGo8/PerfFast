@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, MetaData, String
+from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, MetaData, String, Table
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column, relationship
 
+from app.config.setting import settings
 from app.utils.common_util import uuid4_str
 
 # 官方 autogenerate 最佳实践：约束显式命名（匿名 FK 在 MySQL 落库为 ibfk_1 这类自动名，
@@ -24,6 +25,18 @@ NAMING_CONVENTION: dict[str, str] = {
 # 各模块定义 JSON 列时统一使用 JSONType，而非直接硬编码 JSONB，避免破坏基类
 # 「兼容 SQLite、MySQL 和 PostgreSQL」的承诺。
 JSONType = JSONB().with_variant(JSON(), "sqlite", "mysql")
+
+
+def is_active_table(table: Table) -> bool:
+    """该模型表在当前配置下是否参与建表与迁移。
+
+    模型可用 ``__table_args__`` 的 ``info={"requires_extension": "vector"}`` 声明
+    依赖数据库扩展（如 pgvector）：对应开关关闭时整表跳过，避免全新环境因缺少
+    扩展而无法启动。
+    """
+    if table.info.get("requires_extension") == "vector":
+        return settings.VECTOR_STORE_ENABLE
+    return True
 
 
 class MappedBase(AsyncAttrs, DeclarativeBase):
