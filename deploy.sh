@@ -100,14 +100,19 @@ build_image() {
 start_service() {
     dc up -d --force-recreate || { log "容器启动失败" "ERROR"; exit 1; }
     log "⏳ 等待后端就绪（含数据库与 Redis 探活）..."
+    local ready=false
     for i in $(seq 1 60); do
         # 注意必须匹配 "(healthy)"：状态串 "unhealthy" 也包含 healthy 子串
         if dc ps backend --format '{{.Status}}' 2>/dev/null | grep -q "(healthy)"; then
-            log "✅ 后端已就绪" "SUCCESS"; break
+            ready=true; break
         fi
         sleep 2
     done
     dc ps
+    if [ "$ready" != true ]; then
+        log "❌ 后端在 120 秒内未通过健康检查，请查看: ./deploy.sh logs" "ERROR"
+        exit 1
+    fi
     log "✅ 服务启动完成" "SUCCESS"
 }
 
@@ -126,7 +131,8 @@ verify() {
     local ok=true
     for svc in backend nginx; do
         local st=$(dc ps "$svc" --format '{{.Status}}' 2>/dev/null || echo "not found")
-        if echo "$st" | grep -qE "Up|healthy"; then
+        # 必须匹配 (healthy)：状态串 "unhealthy" 也包含 healthy
+        if echo "$st" | grep -q "(healthy)"; then
             log "✅ $svc: $st" "SUCCESS"
         else
             log "❌ $svc: $st" "ERROR"; ok=false
