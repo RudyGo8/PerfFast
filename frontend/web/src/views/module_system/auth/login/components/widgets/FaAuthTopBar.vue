@@ -127,8 +127,6 @@ import { LoginPanelAlign } from "../composables/useLoginPanelAlign";
 
 defineOptions({ name: "AuthTopBar" });
 
-const DEFAULT_APP_VERSION = "3.0.0";
-
 interface Props {
   /** 登录区表单水平对齐；未传入时不展示布局切换 */
   panelAlign?: LoginPanelAlign | null;
@@ -184,8 +182,8 @@ const siteTitle = computed(
 );
 
 const displayVersion = computed(() => {
-  const raw = configStore.configData.version?.config_value?.trim();
-  const ver = raw || DEFAULT_APP_VERSION;
+  // Vite 从仓库根 VERSION 注入，所有页面共用同一版本来源。
+  const ver = __APP_INFO__.pkg.version.trim();
   return ver.startsWith("v") || ver.startsWith("V") ? ver : `v${ver}`;
 });
 

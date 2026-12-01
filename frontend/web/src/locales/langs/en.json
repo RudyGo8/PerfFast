@@ -339,8 +339,12 @@
   },
   "login": {
     "leftView": {
-      "title": "A backend system of beauty and efficiency",
-      "subTitle": "Provide secure, efficient, and scalable management solutions to help enterprises digitalize and grow their businesses."
+      "title": "AI-powered strategic performance platform",
+      "subTitle": "Connect strategy, goals, contracts and reviews for a complete cycle of intelligent business management.",
+      "eyebrow": "Performance Management",
+      "strategy": "Strategy alignment",
+      "goal": "Goal cascade",
+      "review": "Closed-loop review"
     },
     "title": "Welcome back",
     "subTitle": "Enter your username and password",

@@ -80,7 +80,7 @@ def _svg_data(svg: str) -> str:
 
 
 def _fallback_background() -> str:
-    return '<rect width="320" height="160" fill="#1b2140"/><circle cx="250" cy="50" r="70" fill="#4f6bff" opacity="0.3"/><circle cx="80" cy="120" r="60" fill="#6d5bff" opacity="0.28"/>'
+    return '<rect width="320" height="160" fill="#1b2140"/><circle cx="250" cy="50" r="70" fill="#de491d" opacity="0.3"/><circle cx="80" cy="120" r="60" fill="#0f3e4d" opacity="0.28"/>'
 
 
 def build_puzzle(key: str) -> dict:
@@ -105,7 +105,7 @@ def build_puzzle(key: str) -> dict:
     )
 
     piece_content = (
-        f'<image href="{LOGO_IMAGE}" x="4" y="4" width="{PIECE - 8}" height="{PIECE - 8}" preserveAspectRatio="xMidYMid meet"/>' if LOGO_IMAGE else '<rect width="48" height="48" fill="#4f6bff"/>'
+        f'<image href="{LOGO_IMAGE}" x="4" y="4" width="{PIECE - 8}" height="{PIECE - 8}" preserveAspectRatio="xMidYMid meet"/>' if LOGO_IMAGE else '<rect width="48" height="48" fill="#de491d"/>'
     )
     piece_svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{PIECE_WIDTH}" height="{PIECE}" '

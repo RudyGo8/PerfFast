@@ -114,7 +114,7 @@
   {
     "config_name": "登录页标题",
     "config_key": "login_title",
-    "config_value": "数据驱动绩效管理平台",
+    "config_value": "AI驱动战略绩效平台",
     "config_type": true,
     "status": 0,
     "description": "登录页左侧面板主标题文案"
@@ -122,7 +122,7 @@
   {
     "config_name": "登录页副标题",
     "config_key": "login_subtitle",
-    "config_value": "贯通目标、合约与评价数据，让考核更客观、决策更高效。",
+    "config_value": "贯通战略、目标、合约与评价，实现智能化经营管理闭环。",
     "config_type": true,
     "status": 0,
     "description": "登录页左侧面板副标题文案"

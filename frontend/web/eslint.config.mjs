@@ -55,6 +55,8 @@ export default [
         OptionType: "readonly",
         ApiResponse: "readonly",
         UploadFilePath: "readonly",
+        // Vite define 注入的构建信息（见 src/env.d.ts）
+        __APP_INFO__: "readonly",
         // unplugin-vue-components 自动注册的组件引用
         FaSearchBar: "readonly",
         FaSearchBarWithAudit: "readonly",
