@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, insert, select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Connection, delete, insert, select, text, update
+from sqlalchemy.orm import Session
 
 from app.common.enums import EnvironmentEnum
 from app.config.setting import settings
@@ -155,10 +155,15 @@ LINK = RoleMenusModel.__table__
 STATE_FIELDS = (*ROUTED_FIELDS, "id", "route_name", "parent_id", "permission", "type", "is_deleted")
 
 
-async def snapshot(db: AsyncSession) -> tuple[list[dict], dict[str, int], set[tuple[int, int]]]:
-    rows = (await db.execute(select(*(MENU.c[key] for key in STATE_FIELDS)).order_by(MENU.c.id))).mappings()
-    roles = await db.execute(select(ROLE.c.code, ROLE.c.id).where(ROLE.c.is_deleted.is_(False)))
-    links = await db.execute(select(LINK.c.role_id, LINK.c.menu_id))
+def snapshot(db: Session | Connection) -> tuple[list[dict], dict[str, int], set[tuple[int, int]]]:
+    """读取菜单/角色/授权快照。
+
+    同步实现：本脚本经 `AsyncSession.run_sync` 调用，Alembic 数据迁移直接用 `op.get_bind()`
+    调用，两条路径共用同一份读取口径，避免各自演化。
+    """
+    rows = db.execute(select(*(MENU.c[key] for key in STATE_FIELDS)).order_by(MENU.c.id)).mappings()
+    roles = db.execute(select(ROLE.c.code, ROLE.c.id).where(ROLE.c.is_deleted.is_(False)))
+    links = db.execute(select(LINK.c.role_id, LINK.c.menu_id))
     return [dict(row) for row in rows], dict(roles.tuples().all()), set(links.tuples().all())
 
 
@@ -180,13 +185,14 @@ def inverse_plan(journal: dict, rows: list[dict], grants: set[tuple[int, int]]) 
     }
 
 
-async def apply_plan(db: AsyncSession, plan: dict) -> None:
+def apply_plan(db: Session | Connection, plan: dict) -> None:
+    """落盘计划。同步实现，脚本与 Alembic 迁移共用（见 `snapshot`）。"""
     for change in plan["menus"]:
-        await db.execute(update(MENU).where(MENU.c.id == change["id"]).values(**change["after"]))
+        db.execute(update(MENU).where(MENU.c.id == change["id"]).values(**change["after"]))
     for role_id, menu_id in plan["remove"]:
-        await db.execute(delete(LINK).where(LINK.c.role_id == role_id, LINK.c.menu_id == menu_id))
+        db.execute(delete(LINK).where(LINK.c.role_id == role_id, LINK.c.menu_id == menu_id))
     if plan["add"]:
-        await db.execute(insert(LINK), [{"role_id": role_id, "menu_id": menu_id} for role_id, menu_id in plan["add"]])
+        db.execute(insert(LINK), [{"role_id": role_id, "menu_id": menu_id} for role_id, menu_id in plan["add"]])
 
 
 async def run(args: argparse.Namespace) -> None:
@@ -207,7 +213,7 @@ async def run(args: argparse.Namespace) -> None:
             "host": settings.DATABASE_HOST, "port": settings.DATABASE_PORT,
             "database": name, "schema": schema, "database_oid": oid,
         }
-        rows, roles, grants = await snapshot(db)
+        rows, roles, grants = await db.run_sync(snapshot)
         if args.rollback:
             journal = json.loads(args.rollback.read_text(encoding="utf-8"))
             if journal["version"] != 1 or journal["target"] != target:
@@ -229,7 +235,7 @@ async def run(args: argparse.Namespace) -> None:
                         },
                         file, ensure_ascii=False, indent=2,
                     )
-            await apply_plan(db, plan)
+            await db.run_sync(lambda session: apply_plan(session, plan))
 
 
 def main() -> None:
