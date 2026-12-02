@@ -15,7 +15,7 @@ import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { LineChartProps, LineDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaLineChart" });
 
-const props = withDefaults(defineProps<LineChartProps>(), {
+const props = withDefaults(defineProps<LineChartProps & { percentAxis?: boolean }>(), {
   // 基础配置
   height: useChartOps().chartHeight,
   loading: false,
@@ -208,8 +208,11 @@ const generateChartOptions = (isInitial = false): EChartsOption => {
     yAxis: {
       type: "value",
       min: 0,
-      max: maxValue.value,
-      axisLabel: getAxisLabelStyle(props.showAxisLabel),
+      max: props.percentAxis ? 100 : maxValue.value,
+      axisLabel: {
+        ...getAxisLabelStyle(props.showAxisLabel),
+        formatter: props.percentAxis ? "{value}%" : undefined,
+      },
       axisLine: getAxisLineStyle(props.showAxisLine),
       splitLine: getSplitLineStyle(props.showSplitLine),
     },
@@ -308,7 +311,7 @@ const checkIsEmpty = () => {
   // 检查单数据情况
   if (Array.isArray(props.data) && typeof props.data[0] === "number") {
     const singleData = props.data as number[];
-    return !singleData.length || singleData.every((val) => val === 0);
+    return !singleData.length || (!props.percentAxis && singleData.every((val) => val === 0));
   }
 
   // 检查多数据情况
@@ -316,7 +319,9 @@ const checkIsEmpty = () => {
     const multiData = props.data as LineDataItem[];
     return (
       !multiData.length ||
-      multiData.every((item) => !item.data?.length || item.data.every((val) => val === 0))
+      multiData.every(
+        (item) => !item.data?.length || (!props.percentAxis && item.data.every((val) => val === 0))
+      )
     );
   }
 

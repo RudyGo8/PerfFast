@@ -23,7 +23,7 @@
           @click="toHome"
           v-if="isTopMenu && showAppLogo"
         >
-          <FaLogo class="pl-4.5" :src="headerLogoSrc" />
+          <FaLogo class="pl-4.5" />
           <p v-if="width >= 1400" class="my-0 mx-2 ml-2 text-lg">{{ headerSystemName }}</p>
         </div>
 
@@ -31,7 +31,6 @@
           v-if="showAppLogo"
           compact
           class="hidden! pl-3.5 overflow-hidden align-[-0.15em] fill-current"
-          :src="headerLogoSrc"
           @click="toHome"
         />
 
@@ -194,7 +193,6 @@ import {
   useMenuStore,
   useUserStore,
   useNoticeStore,
-  useConfigStore,
   refreshAppCaches,
 } from "@stores";
 import AppConfig from "@/config";
@@ -217,20 +215,8 @@ const { width } = useWindowSize();
 const settingStore = useSettingsStore();
 const userStore = useUserStore();
 const menuStore = useMenuStore();
-const configStore = useConfigStore();
 const noticeStore = useNoticeStore();
-
-/** 租户配置：logo_url / name */
-const headerLogoSrc = computed(() => {
-  const raw = configStore.configData.logo_url?.config_value;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-});
-
-const headerSystemName = computed(() => {
-  const raw = configStore.configData.sys_name?.config_value;
-  if (typeof raw === "string" && raw.trim()) return raw.trim();
-  return AppConfig.systemInfo.name;
-});
+const headerSystemName = AppConfig.systemInfo.name;
 
 // 顶部栏功能配置
 const {

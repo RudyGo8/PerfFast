@@ -9,7 +9,7 @@
 import type { Router, RouteLocationNormalized } from "vue-router";
 import type { AppRouteRecord } from "@/types/router";
 import { ref } from "vue";
-import { useUserStore, useMenuStore, useWorktabStore } from "@/store";
+import { useUserStore, useMenuStore, useRecentVisitsStore, useWorktabStore } from "@/store";
 import { IframeRouteManager, ROUTE_PATH_LOGIN_ALT } from "./routes";
 import { router, HOME_PAGE_PATH } from "./index";
 import { setPageTitle, setWorktab } from "@utils/navigation";
@@ -317,7 +317,17 @@ export class RoutePermissionValidator {
  * - 关闭全局 loading
  */
 export function setupAfterEachGuard(router: Router): void {
-  router.afterEach((to) => {
+  router.afterEach((to, _from, failure) => {
+    const user = useUserStore().basicInfo;
+    const userId = user.id ?? user.user_id;
+    if (
+      !failure &&
+      userId != null &&
+      Auth.isLoggedIn() &&
+      to.matched.some((record) => record.components?.default)
+    ) {
+      useRecentVisitsStore().recordVisit(userId, to);
+    }
     setWorktab(to);
     setPageTitle(to);
     // 只重置主内容区（#app-content）：不能用 .el-scrollbar__wrap 这类第三方类名定位，

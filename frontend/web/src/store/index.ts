@@ -22,6 +22,7 @@ export * from "./modules/config.store";
 export * from "./modules/dict.store";
 export * from "./modules/menu.store";
 export * from "./modules/notice.store";
+export * from "./modules/recent-visits.store";
 export * from "./modules/setting.store";
 export * from "./modules/table.store";
 export * from "./modules/user.store";

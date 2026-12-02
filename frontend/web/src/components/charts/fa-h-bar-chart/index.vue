@@ -15,7 +15,7 @@ import { graphic, type EChartsOption } from "@/plugins/echarts";
 import type { BarChartProps, BarDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaHBarChart" });
 
-const props = withDefaults(defineProps<BarChartProps>(), {
+const props = withDefaults(defineProps<BarChartProps & { percentAxis?: boolean }>(), {
   // 基础配置
   height: useChartOps().chartHeight,
   loading: false,
@@ -130,7 +130,7 @@ const {
     // 检查单数据情况
     if (Array.isArray(props.data) && typeof props.data[0] === "number") {
       const singleData = props.data as number[];
-      return !singleData.length || singleData.every((val) => val === 0);
+      return !singleData.length || (!props.percentAxis && singleData.every((val) => val === 0));
     }
 
     // 检查多数据情况
@@ -157,7 +157,11 @@ const {
         type: "value",
         axisTick: getAxisTickStyle(),
         axisLine: getAxisLineStyle(props.showAxisLine),
-        axisLabel: getAxisLabelStyle(props.showAxisLabel),
+        max: props.percentAxis ? 100 : undefined,
+        axisLabel: {
+          ...getAxisLabelStyle(props.showAxisLabel),
+          formatter: props.percentAxis ? "{value}%" : undefined,
+        },
         splitLine: getSplitLineStyle(props.showSplitLine),
       },
       yAxis: {

@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf";
 
@@ -55,6 +56,37 @@ export interface PerfDashboardProcessStage {
   status: PerfDashboardProcessStatus;
 }
 
+export interface WorkbenchCount {
+  name: string;
+  value: number;
+}
+
+export interface WorkbenchAdminStats {
+  contract_status: WorkbenchCount[] | null;
+  target_types: WorkbenchCount[] | null;
+  dept_signing: { dept_id: number; name: string; signed: number; total: number }[] | null;
+  signed_by_day: WorkbenchCount[] | null;
+  score_status: WorkbenchCount[] | null;
+  pending_contract_approvals: number | null;
+  overdue_schedule: number | null;
+}
+
+export interface WorkbenchPersonalStats {
+  contracts: number | null;
+  pending_sign: number | null;
+  pending_evaluation: number | null;
+  attainment: WorkbenchCount[] | null;
+  attainment_history: WorkbenchCount[] | null;
+}
+
+export interface WorkbenchDetails {
+  audience: "admin" | "personal";
+  cycle: (PerfDashboardProcessStage & { deadline: string | null; available: boolean })[];
+  departments: string[];
+  admin: WorkbenchAdminStats | null;
+  personal: WorkbenchPersonalStats | null;
+}
+
 /** 工作台聚合数据 */
 export interface PerfDashboard {
   welcome: PerfDashboardWelcome;
@@ -62,22 +94,25 @@ export interface PerfDashboard {
   quick_links: PerfDashboardQuickLink[];
   todos: PerfDashboardTodos;
   process: PerfDashboardProcessStage[];
+  workbench?: WorkbenchDetails | null;
 }
 
 const PerfDashboardAPI = {
   getDashboard() {
     return request<ApiResponse<PerfDashboard>>({
       url: `${API_PATH}/dashboard`,
+      showErrorMessage: false,
       method: "get",
-    });
+    } as ExtendedRequestConfig);
   },
 
   getTodos(limit = 20) {
     return request<ApiResponse<PerfDashboardTodos>>({
       url: `${API_PATH}/todos`,
+      showErrorMessage: false,
       method: "get",
       params: { limit },
-    });
+    } as ExtendedRequestConfig);
   },
 };
 

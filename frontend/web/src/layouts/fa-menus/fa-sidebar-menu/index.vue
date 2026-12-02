@@ -11,13 +11,7 @@
       class="dual-menu-left"
       :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
     >
-      <FaLogo
-        v-if="showAppLogo"
-        class="logo"
-        compact
-        :src="sidebarLogoSrc"
-        @click="navigateToHome"
-      />
+      <FaLogo v-if="showAppLogo" class="logo" compact @click="navigateToHome" />
 
       <ElScrollbar :style="{ height: 'calc(100% - 135px)' }">
         <ul>
@@ -86,7 +80,6 @@
           class="logo"
           :compact="!menuOpen"
           :dark="getMenuTheme.theme === MenuThemeEnum.DARK"
-          :src="sidebarLogoSrc"
         />
 
         <p
@@ -138,7 +131,7 @@
 
 <script setup lang="ts">
 import AppConfig from "@/config";
-import { useConfigStore, useSettingsStore, useMenuStore } from "@stores";
+import { useSettingsStore, useMenuStore } from "@stores";
 import { MenuWidth, MenuTypeEnum, MenuThemeEnum } from "@/enums/appEnum";
 import { isIframe, handleMenuJump, formatMenuTitle } from "@utils";
 import SidebarSubmenu from "./widgets/FaSidebarSubmenu.vue";
@@ -155,18 +148,7 @@ const MENU_CLOSE_WIDTH = MenuWidth.CLOSE;
 const route = useRoute();
 const router = useRouter();
 const settingStore = useSettingsStore();
-const configStore = useConfigStore();
-/** 租户配置：logo_url / name */
-const sidebarLogoSrc = computed(() => {
-  const raw = configStore.configData.logo_url?.config_value;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-});
-
-const sidebarTitle = computed(() => {
-  const raw = configStore.configData.sys_name?.config_value;
-  if (typeof raw === "string" && raw.trim()) return raw.trim();
-  return AppConfig.systemInfo.name;
-});
+const sidebarTitle = AppConfig.systemInfo.name;
 
 const {
   getMenuOpenWidth,

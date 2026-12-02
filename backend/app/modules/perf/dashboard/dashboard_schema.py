@@ -5,6 +5,7 @@ P3/P4 业务表（合约、自评、评分等）尚未创建时返回 `value=Non
 禁止用 0 冒充真实业务数据。
 """
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -68,6 +69,49 @@ class ProcessStageSchema(BaseModel):
     status: ProcessStatus = Field(..., description="阶段状态：done/current/pending")
 
 
+class DashboardCycleStageSchema(ProcessStageSchema):
+    deadline: date | None = None
+    available: bool = True
+
+
+class CountByNameSchema(BaseModel):
+    name: str
+    value: int
+
+
+class DeptSigningSchema(BaseModel):
+    dept_id: int
+    name: str
+    signed: int
+    total: int
+
+
+class WorkbenchAdminSchema(BaseModel):
+    contract_status: list[CountByNameSchema] | None = None
+    target_types: list[CountByNameSchema] | None = None
+    dept_signing: list[DeptSigningSchema] | None = None
+    signed_by_day: list[CountByNameSchema] | None = None
+    score_status: list[CountByNameSchema] | None = None
+    pending_contract_approvals: int | None = None
+    overdue_schedule: int | None = None
+
+
+class WorkbenchPersonalSchema(BaseModel):
+    contracts: int | None = None
+    pending_sign: int | None = None
+    pending_evaluation: int | None = None
+    attainment: list[CountByNameSchema] | None = None
+    attainment_history: list[CountByNameSchema] | None = None
+
+
+class WorkbenchSchema(BaseModel):
+    audience: Literal["admin", "personal"]
+    cycle: list[DashboardCycleStageSchema] = Field(default_factory=list)
+    departments: list[str] = Field(default_factory=list)
+    admin: WorkbenchAdminSchema | None = None
+    personal: WorkbenchPersonalSchema | None = None
+
+
 class DashboardOutSchema(BaseModel):
     """工作台聚合响应。"""
 
@@ -76,3 +120,4 @@ class DashboardOutSchema(BaseModel):
     quick_links: list[QuickLinkSchema] = Field(default_factory=list, description="快捷入口（已按权限过滤）")
     todos: TodoListSchema = Field(..., description="待办清单")
     process: list[ProcessStageSchema] = Field(default_factory=list, description="绩效流程进度")
+    workbench: WorkbenchSchema | None = Field(default=None, description="当前周期工作台统计")
