@@ -10,7 +10,8 @@
  */
 import type { Router } from "vue-router";
 import type { AppRouteRecord } from "@/types/router";
-import { h } from "vue";
+import { h, type Component } from "vue";
+import LayoutComponent from "@/layouts/index.vue";
 import {
   IframeRouteManager,
   IframeView,
@@ -20,8 +21,8 @@ import {
 
 // ──────── ComponentLoader ────────
 
-/** 页面组件映射表（eager 加载：src/views 及 layouts 下所有 .vue 文件） */
-const pageComponents = import.meta.glob("/src/{views,layouts}/**/*.vue", { eager: true });
+/** 仅在导航到对应页面时加载组件。 */
+const pageComponents = import.meta.glob<Component>("/src/views/**/*.vue", { import: "default" });
 
 /**
  * 组件加载器
@@ -41,19 +42,19 @@ export class ComponentLoader {
     const lookupPaths = [`/src/views/${normalizedPath}`, `/src/views/${normalizedPath}.vue`];
     for (const p of lookupPaths) {
       const mod = pageComponents[p];
-      if (mod) return (mod as any).default || mod;
+      if (mod) return mod;
     }
     // 兼容末尾多余的 /index
     const fallbackPath = normalizedPath.endsWith("/index")
       ? normalizedPath.slice(0, -6)
       : `${normalizedPath}/index`;
     const mod = pageComponents[`/src/views/${fallbackPath}.vue`];
-    return mod ? (mod as any).default || mod : this.createErrorComponent(path);
+    return mod || this.createErrorComponent(path);
   }
 
   /** Layout 框架组件 */
   loadLayout(): any {
-    return (pageComponents["/src/layouts/index.vue"] as any)?.default;
+    return LayoutComponent;
   }
 
   /** IframeView 组件 */

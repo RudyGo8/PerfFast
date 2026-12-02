@@ -11,6 +11,7 @@ import AutoImport from "unplugin-auto-import/vite";
 import ElementPlus from "unplugin-element-plus/vite";
 import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 import tailwindcss from "@tailwindcss/vite";
+import { iconSubsetPlugin } from "./build/iconSubset";
 import vitePluginStart from "./build/vitePluginStart";
 import Icons from "unplugin-icons/vite";
 import IconsResolver from "unplugin-icons/resolver";
@@ -101,7 +102,7 @@ export default ({ mode }: { mode: string }) => {
             if (!id.includes("node_modules")) return;
             // 针对大型库进行单独拆分
             if (id.includes("echarts") || id.includes("zrender")) return "echarts";
-            if (id.includes("element-plus")) return "element-plus";
+            if (id.includes("element-plus")) return;
             if (id.includes("@wangeditor")) return "wangeditor";
             if (id.includes("codemirror")) return "codemirror";
             if (id.includes("exceljs")) return "exceljs";
@@ -109,7 +110,8 @@ export default ({ mode }: { mode: string }) => {
             if (id.includes("highlight.js") || id.includes("highlightjs")) return "highlight";
             if (id.includes("xgplayer")) return "xgplayer";
             if (id.includes("markdown-it")) return "markdown";
-            if (id.includes("@iconify-json")) return "iconify-icons";
+            const iconCollection = id.match(/@iconify-json\/([^/]+)\//)?.[1];
+            if (iconCollection) return `icons-${iconCollection}`;
             if (id.includes("xlsx")) return "xlsx";
             if (id.includes("crypto-js")) return "crypto";
             if (id.includes("dayjs")) return "dayjs";
@@ -169,6 +171,7 @@ export default ({ mode }: { mode: string }) => {
       },
     },
     plugins: [
+      iconSubsetPlugin(root),
       vue(),
       vitePluginStart(version),
       tailwindcss(),

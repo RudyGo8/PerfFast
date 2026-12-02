@@ -20,8 +20,6 @@ import Exception401 from "@views/exception/401/index.vue";
 import Exception403 from "@views/exception/403/index.vue";
 import Exception404 from "@views/exception/404/index.vue";
 import Exception500 from "@views/exception/500/index.vue";
-import DashboardHome from "@views/dashboard/home/index.vue";
-import FastlinkProfile from "@views/fastlink/current/profile.vue";
 
 // ──────── IframeRouteManager ────────
 
@@ -209,7 +207,7 @@ export const staticRoutes: AppRouteRecordRaw[] = [
       {
         path: "home",
         name: HOME_ROUTE_NAME,
-        component: DashboardHome,
+        component: () => import("@views/dashboard/home/index.vue"),
         meta: HOME_MENU_META,
       },
       // 隐藏的壳层路由：个人中心
@@ -222,7 +220,7 @@ export const staticRoutes: AppRouteRecordRaw[] = [
             path: "profile",
             name: "FastlinkProfile",
             meta: { title: $t("menus.system.userCenter"), icon: "ri:user-line", hidden: true },
-            component: FastlinkProfile,
+            component: () => import("@views/fastlink/current/profile.vue"),
           },
         ],
       },

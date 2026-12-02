@@ -1,10 +1,19 @@
 <!-- 图标组件 -->
 <template>
-  <Icon v-if="icon" :icon="icon" v-bind="bindAttrs" class="fa-svg-icon inline" />
+  <Icon v-if="iconData" :icon="iconData" v-bind="bindAttrs" class="fa-svg-icon inline" />
+  <RemoteIcon
+    v-else-if="icon && !hasLocalIconCollection(icon)"
+    :icon="icon"
+    v-bind="bindAttrs"
+    class="fa-svg-icon inline"
+  />
 </template>
 
 <script setup lang="ts">
-import { Icon } from "@iconify/vue";
+import { computed, shallowRef, useAttrs, watch } from "vue";
+import { Icon } from "@iconify/vue/offline";
+import { Icon as RemoteIcon } from "@iconify/vue";
+import { getLocalIcon, hasLocalIconCollection, loadLocalIcon } from "@/plugins/iconify";
 
 defineOptions({ name: "FaSvgIcon", inheritAttrs: false });
 
@@ -13,9 +22,27 @@ interface Props {
   icon?: string;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   icon: "",
 });
+
+const iconData = shallowRef(getLocalIcon(props.icon));
+watch(
+  () => props.icon,
+  (name, _, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    iconData.value = getLocalIcon(name);
+    if (name && !iconData.value && hasLocalIconCollection(name)) {
+      void loadLocalIcon(name).then((data) => {
+        if (current) iconData.value = data;
+      });
+    }
+  },
+  { immediate: true }
+);
 
 const attrs = useAttrs();
 

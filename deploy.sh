@@ -35,6 +35,11 @@ load_env() {
     else
         log "环境文件不存在: ${ENV_FILE}" "ERROR"; exit 1
     fi
+    # 发布闸门（对齐 SopFast）：DEBUG=true 会让 uvicorn 启用热重载，文件监视器空转吃满 CPU
+    [[ "${DEPLOY_ENV:-}" == prod && "${DEBUG:-}" == false ]] || {
+        log "要求 DEPLOY_ENV=prod、DEBUG=false（当前 DEPLOY_ENV=${DEPLOY_ENV:-未设置}、DEBUG=${DEBUG:-未设置}）" "ERROR"
+        exit 1
+    }
     log "✅ 环境变量已加载" "SUCCESS"
 }
 

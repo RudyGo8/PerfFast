@@ -1,7 +1,9 @@
 import type { App } from "vue";
 import { createTerminal } from "vue-web-terminal";
 
-/** vue-web-terminal：注册全局终端组件 */
+const terminal = createTerminal();
+
+/** 首次访问任务控制台时初始化终端。 */
 export function initTerminal(app: App<Element>): void {
-  app.use(createTerminal());
+  app.use(terminal);
 }

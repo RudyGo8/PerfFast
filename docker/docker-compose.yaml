@@ -32,6 +32,8 @@ services:
       # HTTPSRedirectMiddleware 依据该头判断，缺失会造成 301 循环
       FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-*}"
       LOGGER_LEVEL: "${LOGGER_LEVEL:-INFO}"
+      # 生产环境严禁打开：会启用 uvicorn 热重载，文件监视器空转吃满 CPU
+      DEBUG: "false"
     ports:
       # 只绑定回环，对外入口为 nginx
       - "127.0.0.1:${BACKEND_PORT:-8001}:8001"

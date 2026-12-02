@@ -401,7 +401,11 @@ import {
 } from "@element-plus/icons-vue";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import { Terminal, TerminalApi } from "vue-web-terminal";
+import { getCurrentInstance } from "vue";
+import { initTerminal } from "@/plugins/terminal";
 import type { ColumnOption } from "@/types/component";
+
+initTerminal(getCurrentInstance()!.appContext.app);
 
 const schedulerStatus = ref<SchedulerStatus>({
   status: "未知",

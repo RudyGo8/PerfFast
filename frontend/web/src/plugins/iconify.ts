@@ -1,37 +1,44 @@
-/**
- * 本地注册 Iconify 图标集，实现离线显示（不再从 CDN 加载）
- *
- * 优化策略：图标集改为异步加载，避免首屏阻塞
- * 通过 initIconifyAsync() 在 App.vue 中提前触发预加载
- */
-import { addCollection } from "@iconify/vue";
+/** 常用图标随代码提供，动态菜单的其他图标按需读取本地集合。 */
+import { addCollection, getIcon, type IconifyJSON } from "@iconify/vue";
+import subsets from "virtual:perffast-icons";
 
-// 缓存已加载的图标集
-const loadedCollections = new Set<string>();
+for (const collection of subsets) addCollection(collection);
 
-// 动态加载单个图标集
-async function loadCollection(
-  name: string,
-  loader: () => Promise<{ default: any }>
-): Promise<void> {
-  if (loadedCollections.has(name)) return;
-  try {
-    const { default: collection } = await loader();
-    addCollection(collection);
-    loadedCollections.add(name);
-  } catch (error) {
-    console.error(`[Iconify] 加载图标集 ${name} 失败:`, error);
-  }
+const loaders: Record<string, () => Promise<{ default: IconifyJSON }>> = {
+  ri: () => import("@iconify-json/ri/icons.json"),
+  ep: () => import("@iconify-json/ep/icons.json"),
+  "svg-spinners": () => import("@iconify-json/svg-spinners/icons.json"),
+  "line-md": () => import("@iconify-json/line-md/icons.json"),
+};
+const pending = new Map<string, Promise<void>>();
+
+export function getLocalIcon(name: string) {
+  return getIcon(name) ?? undefined;
 }
 
-/**
- * 异步加载完整图标集
- * 在 App.vue onMounted 中调用，利用空闲时间预加载
- */
-export async function initIconifyAsync(): Promise<void> {
-  await Promise.all([
-    loadCollection("ri", () => import("@iconify-json/ri/icons.json")),
-    loadCollection("svg-spinners", () => import("@iconify-json/svg-spinners/icons.json")),
-    loadCollection("line-md", () => import("@iconify-json/line-md/icons.json")),
-  ]);
+export function hasLocalIconCollection(name: string) {
+  return Object.hasOwn(loaders, name.split(":")[0] ?? "");
+}
+
+export async function loadLocalIcon(name: string) {
+  const existing = getLocalIcon(name);
+  if (existing) return existing;
+  const prefix = name.split(":")[0] ?? "";
+  const loader = hasLocalIconCollection(name) ? loaders[prefix] : undefined;
+  if (!loader) return;
+  let task = pending.get(prefix);
+  if (!task) {
+    task = loader().then(({ default: collection }) => {
+      addCollection(collection);
+    });
+    pending.set(prefix, task);
+  }
+  try {
+    await task;
+    return getLocalIcon(name);
+  } catch {
+    // 保留重试机会；只从本站构建产物读取，不回退外部图标 API。
+    pending.delete(prefix);
+    return undefined;
+  }
 }
