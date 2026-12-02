@@ -1643,7 +1643,9 @@
       "status": {
         "calculating": "计算中",
         "calibrated": "已校准",
-        "archived": "已存档"
+        "archived": "已存档",
+        "pendingEvaluation": "待评价",
+        "notEvaluated": "未评价"
       }
     },
     "crossReview": {

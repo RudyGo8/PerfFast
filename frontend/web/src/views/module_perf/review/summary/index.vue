@@ -132,28 +132,28 @@
               width="120"
               align="right"
             >
-              <template #default="{ row }">{{ formatScore(row.contract_final_score) }}</template>
+              <template #default="{ row }">{{ scoreCell(row, row.contract_final_score) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.goalScore')"
               width="100"
               align="right"
             >
-              <template #default="{ row }">{{ formatScore(row.goal_score) }}</template>
+              <template #default="{ row }">{{ scoreCell(row, row.goal_score) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.teamScore')"
               width="100"
               align="right"
             >
-              <template #default="{ row }">{{ formatScore(row.team_score) }}</template>
+              <template #default="{ row }">{{ scoreCell(row, row.team_score) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.aiScore')"
               width="100"
               align="right"
             >
-              <template #default="{ row }">{{ formatScore(row.ai_score) }}</template>
+              <template #default="{ row }">{{ scoreCell(row, row.ai_score) }}</template>
             </ElTableColumn>
           </ElTableColumn>
 
@@ -164,7 +164,7 @@
               align="right"
             >
               <template #default="{ row }"
-                ><b>{{ formatScore(row.comprehensive_score) }}</b></template
+                ><b>{{ scoreCell(row, row.comprehensive_score) }}</b></template
               >
             </ElTableColumn>
             <ElTableColumn
@@ -172,16 +172,14 @@
               width="120"
               align="right"
             >
-              <template #default="{ row }">{{
-                formatCoefficient(row.performance_leveling)
-              }}</template>
+              <template #default="{ row }">{{ coefCell(row, row.performance_leveling) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.accelerated')"
               width="110"
               align="right"
             >
-              <template #default="{ row }">{{ formatCoefficient(row.accelerated_score) }}</template>
+              <template #default="{ row }">{{ coefCell(row, row.accelerated_score) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.emtAdjust')"
@@ -190,7 +188,7 @@
             >
               <template #default="{ row }"
                 ><span :class="signedClass(row.emt_adjust)">{{
-                  signed(row.emt_adjust)
+                  signedCell(row, row.emt_adjust)
                 }}</span></template
               >
             </ElTableColumn>
@@ -201,7 +199,7 @@
             >
               <template #default="{ row }"
                 ><span :class="signedClass(row.team_adjust)">{{
-                  signed(row.team_adjust)
+                  signedCell(row, row.team_adjust)
                 }}</span></template
               >
             </ElTableColumn>
@@ -212,7 +210,7 @@
             >
               <template #default="{ row }"
                 ><span :class="signedClass(row.ai_adjust)">{{
-                  signed(row.ai_adjust)
+                  signedCell(row, row.ai_adjust)
                 }}</span></template
               >
             </ElTableColumn>
@@ -221,7 +219,7 @@
               width="130"
               align="right"
             >
-              <template #default="{ row }">{{ formatCoefficient(row.coo_capped_score) }}</template>
+              <template #default="{ row }">{{ coefCell(row, row.coo_capped_score) }}</template>
             </ElTableColumn>
             <ElTableColumn
               :label="t('module_perf.perfSummary.col.ceoAdjust')"
@@ -230,7 +228,7 @@
             >
               <template #default="{ row }"
                 ><span :class="signedClass(row.ceo_adjust)">{{
-                  signed(row.ceo_adjust)
+                  signedCell(row, row.ceo_adjust)
                 }}</span></template
               >
             </ElTableColumn>
@@ -244,7 +242,7 @@
             >
               <template #default="{ row }"
                 ><b class="text-(--el-color-primary)">{{
-                  formatCoefficient(row.final_score)
+                  coefCell(row, row.final_score)
                 }}</b></template
               >
             </ElTableColumn>
@@ -294,7 +292,7 @@
                 v-hasPerm="'module_perf:review:calibrate'"
                 link
                 type="primary"
-                :disabled="row.archived"
+                :disabled="row.archived || row.evaluated === false"
                 @click="openCalibrate(row)"
               >
                 {{ t("module_perf.perfSummary.calibrate") }}
@@ -392,6 +390,8 @@ const STATUS_KEYS: Record<string, string> = {
   calculating: "module_perf.perfSummary.status.calculating",
   calibrated: "module_perf.perfSummary.status.calibrated",
   archived: "module_perf.perfSummary.status.archived",
+  pending_evaluation: "module_perf.perfSummary.status.pendingEvaluation",
+  not_evaluated: "module_perf.perfSummary.status.notEvaluated",
 };
 
 const CALIBRATE_FIELDS = [
@@ -455,7 +455,10 @@ function pbcTagType(grade?: PbcGrade | string | null) {
 }
 
 function statusTagType(status?: string) {
-  return status === "archived" ? "success" : status === "calibrated" ? "primary" : "info";
+  if (status === "archived") return "success";
+  if (status === "calibrated") return "primary";
+  if (status === "pending_evaluation") return "warning";
+  return "info";
 }
 
 function formatScore(value?: number | string | null) {
@@ -476,6 +479,19 @@ function formatNumber(value?: number | string | null) {
 function signed(value?: number | string | null) {
   const num = Number(value ?? 0);
   return `${num >= 0 ? "+" : ""}${num.toFixed(2)}`;
+}
+
+// 未/待评价部门的分数无意义，统一显示「—」，避免把占位 0 误读为真实零分。
+function scoreCell(row: PerfSummaryItem, value?: number | string | null) {
+  return row.evaluated === false ? "—" : formatScore(value);
+}
+
+function coefCell(row: PerfSummaryItem, value?: number | string | null) {
+  return row.evaluated === false ? "—" : formatCoefficient(value);
+}
+
+function signedCell(row: PerfSummaryItem, value?: number | string | null) {
+  return row.evaluated === false ? "—" : signed(value);
 }
 
 function signedClass(value?: number | string | null) {

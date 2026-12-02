@@ -381,8 +381,9 @@ class SummaryItemSchema(BaseSchema):
     rank: int | None = Field(default=None, description="组内排名")
     adjustment_records: dict | None = Field(default=None, description="四组调整值与原因快照")
     special_note: str | None = Field(default=None, description="特殊说明")
-    status: str = Field(default="calculating", description="状态")
+    status: str = Field(default="calculating", description="状态（calculating/calibrated/archived/pending_evaluation/not_evaluated）")
     archived: bool = Field(default=False, description="是否已存档")
+    evaluated: bool = Field(default=False, description="是否已完成评价（仅 calibrated/archived 为真实得分；未/待评价分数无意义）")
 
 
 class SummaryPbcDistributionSchema(BaseModel):

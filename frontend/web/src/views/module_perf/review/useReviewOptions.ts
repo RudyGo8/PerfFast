@@ -2,7 +2,7 @@
  * 评价域周期 / 部门下拉选项（自评、初评、得分评审、述职、互评、汇总共用）。
  *
  * 数据来自 `/perf/review/options`：周期全量 + 当前用户可访问部门。
- * 默认周期优先 `26H1`（当前演示数据所在周期），否则取列表首个；默认部门取首个。
+ * 默认周期取后端标记的当前周期（`is_current`），无当前周期时回退列表首个；默认部门取首个。
  */
 import PerfReviewAPI, {
   type PerfReviewDeptOption,
@@ -30,7 +30,7 @@ export function useReviewOptions() {
 
   function defaultPeriodCode(): string {
     return (
-      periods.value.find((item) => item.period_code === "26H1")?.period_code ??
+      periods.value.find((item) => item.is_current)?.period_code ??
       periods.value[0]?.period_code ??
       ""
     );

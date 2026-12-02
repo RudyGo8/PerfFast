@@ -1,6 +1,7 @@
 """Role and department management tests against the ORM associations."""
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -10,6 +11,7 @@ from app.core.base_schema import AuthSchema, BatchSetAvailable, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel, FieldPermissionModel, UserRoleDeptModel
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.dept.schema import DeptCreateSchema, DeptUpdateSchema
 from app.modules.system.dept.service import DeptService
 from app.modules.system.menu.model import MenuModel
 from app.modules.system.role.model import RoleMenusModel, RoleModel
@@ -99,3 +101,19 @@ async def test_department_keeps_role_department_grant(db, super_auth):
     with pytest.raises(CustomException, match="部门.*引用"):
         await DeptService(super_auth, db).delete([2])
     assert not (await db.get(DeptModel, 2)).is_deleted
+
+
+async def test_department_reads_preserve_legacy_codes(db, super_auth):
+    code = "D-00000000-0000-0000-0000-000000000001"
+    db.add(DeptModel(id=2, name="历史部门", code=code))
+    await db.flush()
+    service = DeptService(super_auth, db)
+
+    assert (await service.detail(2)).code == code
+    assert (await service.tree())[0]["code"] == code
+
+
+@pytest.mark.parametrize("schema", [DeptCreateSchema, DeptUpdateSchema])
+def test_department_writes_still_require_valid_codes(schema):
+    with pytest.raises(ValidationError, match="编码需以字母开头"):
+        schema(name="测试部门", code="D-INVALID")

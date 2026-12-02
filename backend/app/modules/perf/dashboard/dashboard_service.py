@@ -12,7 +12,7 @@ gather 之后执行，避免按行循环查询（N+1）。
 - 待办 / 待我审批：`biz_approval_instance` + `biz_approval_node`，只取实例当前待处理节点；
 - 流程进度：`合约审批` 取 `biz_approval_instance`（该表无 period_id，反映全部合约审批的总体状态），
   其余阶段取 `biz_schedule` 当前周期任务状态；没有数据源的阶段一律标 `pending`，不臆造进度；
-- 合约数：`biz_contract` 当前周期内非草稿合约数（按角色部门范围过滤）；
+- 合约数：`biz_contract` 当前周期内全部合约数（含草稿，与合约总表同口径，按 MODULE_CONTRACT 范围过滤）；
 - 待评分：`biz_score_review` 当前周期内未 `finalized` 的记录数（同范围过滤）。
   两者都按真实表统计；当前周期无数据时返回 0 而不是假值（旧系统此处是硬编码 mock，见看板 §3.1 D9）。
 """
@@ -103,6 +103,10 @@ TODO_PATH_BY_TYPE: Final[dict[str, str]] = {
     "review": "/review/score",
 }
 DEFAULT_TODO_PATH: Final = "/dashboard"
+
+# 业务模块（合约 / 指标变更 / 得分评审）自维护状态机、从不写通用审批引擎，其待办只走业务表聚合。
+# 引擎查询排除这些类型，使引擎与业务两条路径按类型互斥，避免同一业务对象被重复计数。
+BUSINESS_TODO_TYPES: Final[frozenset[str]] = frozenset(TODO_PATH_BY_TYPE)
 
 # 业务模块待办：各业务模块自维护审批状态，未接入通用审批引擎（`biz_approval_*` 无写入方），
 # 因此工作台必须直接聚合业务表，否则「待我审批 / 我的待办」恒为 0。
@@ -459,10 +463,11 @@ class DashboardService:
         return (row.id, row.period_code, row.name) if row else (None, "", "")
 
     async def _load_contract_count(self, db: AsyncSession, period_id: int | None) -> int:
-        """当前周期内非草稿合约数（按角色部门范围过滤；无当前周期返回 0）。"""
+        """当前周期内全部合约数（含草稿），与合约总表 / 工作台经营合约数同口径：
+        按 `MODULE_CONTRACT` 数据范围过滤；无当前周期返回 0。"""
         if period_id is None:
             return 0
-        scope = await resolve_scope_dept_ids(self.auth, db)
+        scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT)
         if scope is not None and not scope:
             return 0
         stmt = (
@@ -471,7 +476,6 @@ class DashboardService:
             .where(
                 ContractModel.period_id == period_id,
                 ContractModel.is_deleted.is_(False),
-                ContractModel.approval_status != "draft",
             )
         )
         if scope is not None:
@@ -524,7 +528,8 @@ class DashboardService:
         """待办聚合：通用引擎待办 + 各业务模块待办。
 
         业务模块（合约审批 / 指标变更 / 得分评审）都有自己的状态机，从不写 `biz_approval_*`，
-        所以只查引擎表会恒为 0。这里把两类来源合并，按剩余名额截断明细、总数相加。
+        所以只查引擎表会恒为 0。引擎查询已排除 `BUSINESS_TODO_TYPES`，两条路径按类型互斥，
+        总数相加不会重复计数；明细按剩余名额截断。
         """
         user_id = self._require_user_id()
         engine_total, engine_items = await self._load_engine_todos(db, limit=limit, role_codes=role_codes)
@@ -602,6 +607,7 @@ class DashboardService:
             .where(
                 ApprovalInstanceModel.status == APPROVAL_PENDING,
                 ApprovalInstanceModel.is_deleted.is_(False),
+                ApprovalInstanceModel.biz_type.not_in(BUSINESS_TODO_TYPES),
                 ApprovalNodeModel.status == NODE_PENDING,
                 ApprovalNodeModel.is_deleted.is_(False),
                 matched,

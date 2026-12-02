@@ -1643,7 +1643,9 @@
       "status": {
         "calculating": "Calculating",
         "calibrated": "Calibrated",
-        "archived": "Archived"
+        "archived": "Archived",
+        "pendingEvaluation": "Pending evaluation",
+        "notEvaluated": "Not evaluated"
       }
     },
     "crossReview": {

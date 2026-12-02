@@ -1413,13 +1413,15 @@ class SummaryService:
         out = SummaryItemSchema.model_validate(row)
         out.period_code = period_code
         out.archived = row.status == "archived"
+        out.evaluated = row.status in ("calibrated", "archived")
         return out
 
     async def stats(self, search) -> SummaryStatsSchema:
         """PBC 分布 / 得分分布 / 组织类型雷达（复用列表数据，不另写聚合 SQL）。"""
         await self._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限查看绩效汇总")
         period = await self._get_period(search.period_code)
-        rows = await self._summary_rows(period.id, search.dept_type)
+        # 分布只统计已评价（calibrated/archived）部门；未/待评价部门不计入 PBC/得分/雷达，避免假分拉低均值。
+        rows = [row for row in await self._summary_rows(period.id, search.dept_type) if row.status in ("calibrated", "archived")]
         total = len(rows)
 
         grade_order = ["A", "B+", "B", "C"]
@@ -1492,8 +1494,12 @@ class SummaryService:
         ordered = sorted(group_rows, key=lambda row: to_decimal(row.final_score), reverse=True)
         return [(row, cls._pbc_grade(index, len(ordered)), index + 1) for index, row in enumerate(ordered)]
 
-    async def _latest_review_inputs(self, period_id: int, dept_id: int) -> tuple[Decimal | None, PresentationScoreModel | None]:
-        """取该部门本周期的得分评审与述职打分（真实数据源）。"""
+    async def _latest_review_inputs(self, period_id: int, dept_id: int) -> tuple[Decimal | None, PresentationScoreModel | None, bool]:
+        """取该部门本周期的得分评审与述职打分（真实数据源）。
+
+        只有 `finalized`（已完成）评审才提供真实合约得分；未完成评审视为「待评价」、
+        无评审视为「未评价」，两者都不参与重算计分。返回 (已完成评审分或 None, 述职打分, 是否存在评审)。
+        """
         score_row = (
             await self.db.execute(
                 select(ScoreReviewModel)
@@ -1514,7 +1520,8 @@ class SummaryService:
                 )
             )
         ).scalars().first()
-        return (score_row.final_score if score_row else None), presentation_row
+        finalized_score = score_row.final_score if score_row and score_row.status == "finalized" else None
+        return finalized_score, presentation_row, score_row is not None
 
     async def recalculate(self, period_code: str) -> dict[str, Any]:
         """按方案 §7.7 计算链重算整周期；已存档记录保持冻结。"""
@@ -1541,24 +1548,39 @@ class SummaryService:
         ).scalars().all()
         existing_by_dept = {row.dept_id: row for row in existing_rows}
 
-        # 1) 先用真实评价数据（或已存快照）组装综合分
+        # 1) 只把「已完成评审(finalized)」的部门计入真实得分；未评价/待评价部门不臆造分数、不参与排名与拉平。
         calcs: list[dict[str, Any]] = []
+        pending: list[dict[str, Any]] = []
         for dept, profile in depts:
             existing = existing_by_dept.get(dept.id)
             if existing is not None and existing.status == "archived":
                 continue
-            contract_score, presentation = await self._latest_review_inputs(period.id, dept.id)
-            contract = contract_score if contract_score is not None else (existing.contract_final_score if existing else ZERO)
-            goal = presentation.goal_trimmed_score if presentation else (existing.goal_score if existing else ZERO)
-            team = presentation.team_trimmed_score if presentation else (existing.team_score if existing else ZERO)
-            ai = presentation.ai_trimmed_score if presentation else (existing.ai_score if existing else ZERO)
-            comprehensive = quantize(contract * Decimal("0.6") + goal * Decimal("0.2") + team * Decimal("0.1") + ai * Decimal("0.1"))
+            contract_score, presentation, has_review = await self._latest_review_inputs(period.id, dept.id)
+            if contract_score is None:
+                # 无评审=未评价，有未完成评审=待评价；零分占位但不计分，前端按状态显示「—」。
+                pending.append(
+                    {
+                        "dept": dept,
+                        "profile": profile,
+                        "existing": existing,
+                        "contract": ZERO, "goal": ZERO, "team": ZERO, "ai": ZERO, "comprehensive": ZERO,
+                        "emt": ZERO, "team_adjust": ZERO, "ai_adjust": ZERO, "ceo": ZERO,
+                        "leveling": ZERO, "accelerated": ZERO, "coo_capped": ZERO, "final": ZERO,
+                        "pbc": None, "rank": None,
+                        "status": "pending_evaluation" if has_review else "not_evaluated",
+                    }
+                )
+                continue
+            goal = presentation.goal_trimmed_score if presentation else ZERO
+            team = presentation.team_trimmed_score if presentation else ZERO
+            ai = presentation.ai_trimmed_score if presentation else ZERO
+            comprehensive = quantize(contract_score * Decimal("0.6") + goal * Decimal("0.2") + team * Decimal("0.1") + ai * Decimal("0.1"))
             calcs.append(
                 {
                     "dept": dept,
                     "profile": profile,
                     "existing": existing,
-                    "contract": contract,
+                    "contract": contract_score,
                     "goal": goal,
                     "team": team,
                     "ai": ai,
@@ -1567,6 +1589,7 @@ class SummaryService:
                     "team_adjust": existing.team_adjust if existing else ZERO,
                     "ai_adjust": existing.ai_adjust if existing else ZERO,
                     "ceo": existing.ceo_adjust if existing else ZERO,
+                    "status": "calibrated",
                 }
             )
 
@@ -1594,8 +1617,8 @@ class SummaryService:
                 item["pbc"] = self._pbc_grade(index, len(ordered))
                 item["rank"] = index + 1
 
-        # 4) upsert
-        for calc in calcs:
+        # 4) upsert：已评价部门写真实计分；未/待评价部门写状态标记与零分（前端按状态显示「—」）。
+        for calc in [*calcs, *pending]:
             dept: DeptModel = calc["dept"]
             profile: DeptProfileModel = calc["profile"]
             existing: PerfSummaryModel | None = calc["existing"]
@@ -1619,7 +1642,7 @@ class SummaryService:
                 "final_score": calc["final"],
                 "pbc_grade": calc["pbc"],
                 "rank": calc["rank"],
-                "status": "calibrated",
+                "status": calc["status"],
                 "updated_id": self._user_id,
             }
             if existing is None:
@@ -1633,8 +1656,8 @@ class SummaryService:
             "period",
             period.id,
             period.period_code,
-            f"重新计算 {period.period_code} 绩效汇总，共 {len(calcs)} 个部门",
-            after_data={"period_code": period.period_code, "dept_count": len(calcs)},
+            f"重新计算 {period.period_code} 绩效汇总：{len(calcs)} 个已评价部门计分，{len(pending)} 个未/待评价部门不计分",
+            after_data={"period_code": period.period_code, "dept_count": len(calcs), "pending_count": len(pending)},
         )
         return {"period_code": period.period_code, "dept_count": len(calcs)}
 

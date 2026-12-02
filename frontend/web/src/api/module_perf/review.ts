@@ -307,6 +307,8 @@ export interface PerfSummaryItem extends BaseType {
   special_note?: string | null;
   status?: string;
   archived?: boolean;
+  /** 是否已完成评价：仅 true 时分数有意义；未/待评价显示「—」而非 0 */
+  evaluated?: boolean;
 }
 
 export interface PerfSummaryQuery extends PageQuery {

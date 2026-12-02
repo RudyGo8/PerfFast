@@ -4,8 +4,8 @@ from app.core.base_schema import BaseQueryParam, BaseSchema, UserByQueryParam, U
 from app.core.validator import validate_required_code
 
 
-class DeptCreateSchema(BaseModel):
-    """部门创建模型"""
+class DeptBaseSchema(BaseModel):
+    """部门请求与响应的公共字段。"""
 
     name: str = Field(..., min_length=1, max_length=64, description="部门名称")
     order: int = Field(default=1, ge=0, description="显示顺序")
@@ -13,6 +13,10 @@ class DeptCreateSchema(BaseModel):
     parent_id: int | None = Field(default=None, ge=1, description="父部门ID")
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
+
+
+class DeptCreateSchema(DeptBaseSchema):
+    """部门创建模型。"""
 
     @field_validator("name")
     @classmethod
@@ -33,8 +37,8 @@ class DeptUpdateSchema(DeptCreateSchema):
     """部门更新模型"""
 
 
-class DeptOutSchema(DeptCreateSchema, BaseSchema, UserBySchema):
-    """部门详情响应模型（不含 children，用于详情和更新）"""
+class DeptOutSchema(DeptBaseSchema, BaseSchema, UserBySchema):
+    """部门详情响应模型，保留存量部门编码。"""
 
     model_config = ConfigDict(from_attributes=True)
 
