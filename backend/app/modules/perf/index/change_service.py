@@ -28,6 +28,9 @@ from .constants import (
     CHANGE_CREATE,
     CHANGE_DELETE,
     CHANGE_UPDATE,
+    INDEX_CODE_DEFAULT_PREFIX,
+    INDEX_CODE_PREFIX,
+    INDEX_CODE_SEQ_WIDTH,
     ROUND_NAME,
     ROUND_ROLE,
     STATUS_APPROVED,
@@ -35,8 +38,9 @@ from .constants import (
     STATUS_PENDING_EMT,
     STATUS_PENDING_OPS,
     STATUS_REJECTED,
+    normalize_index_type,
 )
-from .model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel
+from .model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
 from .schema import IndexChangeOutSchema, IndexChangeQueryParam
 
 # 审批轮次写入的字段前缀
@@ -52,17 +56,21 @@ def _now() -> datetime:
 
 
 def index_snapshot(index: IndexLibraryModel, dept_ids: list[int]) -> dict[str, Any]:
-    """指标快照：变更单 before/after 的公共结构（键名沿用旧系统 camelCase）。"""
+    """指标快照：变更单 before/after 与版本记录的公共结构（键名沿用旧系统 camelCase）。"""
     return {
         "name": index.name,
-        "indexType": index.index_type,
+        "code": index.code,
+        "indexType": normalize_index_type(index.index_type),
+        "attribute": index.attribute,
         "category": index.category,
         "depts": index.depts,
         "deptIds": dept_ids,
+        "dataSourceId": index.source_dept_id,
         "definition": index.definition,
         "targetRef": index.target_ref,
         "history": index.history,
         "status": index.status,
+        "version": index.version,
     }
 
 
@@ -253,14 +261,22 @@ class IndexChangeService:
             obj.index_id = existing.id
             return
 
+        index_type = normalize_index_type(str(after.get("indexType") or ""))
+        source_dept_id, source_dept_name = await self._resolve_source_dept(after)
+        now = _now()
         index = IndexLibraryModel(
             name=name,
-            index_type=str(after.get("indexType") or ""),
+            code=await self._next_code(index_type),
+            index_type=index_type,
+            attribute=after.get("attribute"),
             category=str(after.get("category") or "未分类"),
+            source_dept_id=source_dept_id,
             definition=after.get("definition"),
             target_ref=after.get("targetRef"),
             history=after.get("history"),
             status=int(after.get("status") if after.get("status") is not None else 0),
+            version=1,
+            effective_at=now,
             sort_order=await self._next_sort_order(),
             creator_id=obj.applicant_id,
             creator_name=obj.applicant_name,
@@ -271,13 +287,13 @@ class IndexChangeService:
         await self.db.flush()
         await self._sync_depts(index, after.get("deptIds"))
         obj.index_id = index.id
+        await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name)
 
     async def _apply_update(self, obj: IndexChangeModel) -> None:
         index = await self._get_index_or_404(obj.index_id)
         after = obj.after_data or {}
         for field, column in (
             ("name", "name"),
-            ("indexType", "index_type"),
             ("category", "category"),
             ("definition", "definition"),
             ("targetRef", "target_ref"),
@@ -285,16 +301,38 @@ class IndexChangeService:
         ):
             if field in after:
                 setattr(index, column, after[field])
+        if "indexType" in after:
+            index.index_type = normalize_index_type(str(after["indexType"] or ""))
+        if "attribute" in after:
+            index.attribute = after["attribute"]
+        if "dataSourceId" in after:
+            source_dept_id, source_dept_name = await self._resolve_source_dept(after)
+            index.source_dept_id = source_dept_id
+        else:
+            source_dept_name = None
         if "status" in after and after["status"] is not None:
             index.status = int(after["status"])
         if "deptIds" in after:
             await self._sync_depts(index, after.get("deptIds"))
+        now = _now()
+        index.version += 1
+        if index.status == 1 and index.expired_at is None:
+            index.expired_at = now
+        elif index.status == 0:
+            index.expired_at = None
         index.updated_id = self.auth.user.id
+        await self.db.flush()
+        await self._write_version(index, obj, CHANGE_UPDATE, now, source_dept_name)
 
     async def _apply_delete(self, obj: IndexChangeModel) -> None:
         index = await self._get_index_or_404(obj.index_id)
+        now = _now()
         index.status = 1
+        index.expired_at = now
+        index.version += 1
         index.updated_id = self.auth.user.id
+        await self.db.flush()
+        await self._write_version(index, obj, CHANGE_DELETE, now)
 
     async def _apply_inclusion(self, obj: IndexChangeModel) -> None:
         """待确认指标收录：通过后落指标库并回填 index_id。"""
@@ -309,14 +347,22 @@ class IndexChangeService:
 
         source = after.get("sourceContractName") or after.get("sourceDeptName") or "未知"
         history = f"由待确认指标库收录，来源：{source}"
+        index_type = normalize_index_type(str(after.get("indexType") or ""))
+        source_dept_id, source_dept_name = await self._resolve_source_dept(after)
+        now = _now()
         index = IndexLibraryModel(
             name=name,
-            index_type=str(after.get("indexType") or ""),
+            code=await self._next_code(index_type),
+            index_type=index_type,
+            attribute=after.get("attribute"),
             category=str(after.get("category") or "未分类"),
+            source_dept_id=source_dept_id,
             definition=after.get("definition") or after.get("measurementDimension") or "",
             target_ref=after.get("annualTargetValue") or "",
             history=history,
             status=0,
+            version=1,
+            effective_at=now,
             sort_order=await self._next_sort_order(),
             creator_id=obj.applicant_id,
             creator_name=obj.applicant_name or after.get("creatorName"),
@@ -326,6 +372,81 @@ class IndexChangeService:
         self.db.add(index)
         await self.db.flush()
         obj.index_id = index.id
+        await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name)
+
+    async def _resolve_source_dept(self, after: dict[str, Any]) -> tuple[int | None, str | None]:
+        """取数源部门：审批期间部门可能被删除，落库前重新校验，失效则置空。"""
+        raw_id = after.get("dataSourceId")
+        if raw_id is None:
+            return None, None
+        try:
+            dept_id = int(raw_id)
+        except (TypeError, ValueError):
+            return None, None
+        name = await self.db.scalar(
+            select(DeptModel.name).where(DeptModel.id == dept_id, DeptModel.is_deleted.is_(False))  # noqa: E712
+        )
+        return (dept_id, name) if name else (None, None)
+
+    async def _write_version(
+        self,
+        index: IndexLibraryModel,
+        obj: IndexChangeModel,
+        change_type: str,
+        effective_from: datetime,
+        source_dept_name: str | None = None,
+    ) -> None:
+        """写版本快照：版本号取指标当前版本，调用前必须已把 `version` 推进到目标值。"""
+        dept_ids = list(
+            (
+                await self.db.scalars(
+                    select(IndexLibraryDeptModel.dept_id)
+                    .where(IndexLibraryDeptModel.index_id == index.id)
+                    .order_by(IndexLibraryDeptModel.dept_id)
+                )
+            ).all()
+        )
+        snapshot = index_snapshot(index, dept_ids)
+        if source_dept_name is None and index.source_dept_id is not None:
+            source_dept_name = await self.db.scalar(
+                select(DeptModel.name).where(DeptModel.id == index.source_dept_id)
+            )
+        snapshot["dataSourceName"] = source_dept_name
+        self.db.add(
+            IndexLibraryVersionModel(
+                index_id=index.id,
+                version=index.version,
+                change_id=obj.id,
+                change_type=change_type,
+                snapshot=snapshot,
+                effective_from=effective_from,
+            )
+        )
+        await self.db.flush()
+
+    async def _next_code(self, index_type: str) -> str:
+        """按指标类型生成短编号（如 `YW-0001`）。位数与母子指标规则待确认（M04-Q）。"""
+        prefix = INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
+        last_code = await self.db.scalar(
+            select(IndexLibraryModel.code)
+            .where(IndexLibraryModel.code.like(f"{prefix}-%"))
+            .order_by(IndexLibraryModel.code.desc())
+            .limit(1)
+        )
+        seq = 1
+        if last_code:
+            try:
+                seq = int(str(last_code).rsplit("-", 1)[-1]) + 1
+            except ValueError:
+                seq = 1
+        while True:
+            candidate = f"{prefix}-{seq:0{INDEX_CODE_SEQ_WIDTH}d}"
+            exists = await self.db.scalar(
+                select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.code == candidate)
+            )
+            if not exists:
+                return candidate
+            seq += 1
 
     async def _find_active_by_name(self, name: str) -> IndexLibraryModel | None:
         stmt = select(IndexLibraryModel).where(

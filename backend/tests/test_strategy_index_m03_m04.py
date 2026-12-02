@@ -1,0 +1,266 @@
+"""M03 战略管理 / M04 指标管理的关键链路回归。
+
+覆盖本分支新增的能力：
+- 战略三表维护（含二级策略承接部门多值与版本号）；
+- 季度跟踪服务端分页与批量保存；
+- 指标库编号/属性/取数源/版本历史/历史使用频次；
+- 指标新增→三轮审批→版本 1，修改→版本 2，废弃→停用并写失效时间。
+
+全部走 conftest 的临时 SQLite 库，不触碰开发库与生产库。
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from app.config.setting import settings
+
+BASE = "/api/v1"
+
+
+@pytest.fixture(autouse=True)
+def _disable_operation_log(monkeypatch):
+    """写接口的操作日志走 BackgroundTask，SQLite 下会与本请求事务争锁并拖慢用例。
+
+    本文件只验证 M03/M04 业务链路，操作日志落库不在验证范围，这里关闭日志写入。
+    """
+    monkeypatch.setattr(settings, "OPERATION_RECORD_METHOD", [])
+
+
+def _data(resp, expected_status: int = 200):
+    assert resp.status_code == expected_status, resp.text
+    body = resp.json()
+    assert body["code"] == 0, body
+    return body["data"]
+
+
+def _unique(prefix: str) -> str:
+    return f"{prefix}-{uuid4().hex[:8]}"
+
+
+def _create_dept(test_client, headers, name: str) -> int:
+    """建一个一级考核部门（`D-` 前缀才进入承接部门/取数源选项）。"""
+    payload = {"name": name, "code": f"DTEST{uuid4().hex[:10].upper()}", "order": 1, "status": 0}
+    return int(_data(test_client.post(f"{BASE}/perf/dept/create", json=payload, headers=headers))["id"])
+
+
+def _approve_all(test_client, headers, change_id: int, rounds: int = 3) -> dict:
+    result: dict = {}
+    for _ in range(rounds):
+        result = _data(
+            test_client.post(
+                f"{BASE}/perf/index/change/approve",
+                json={"id": change_id},
+                headers=headers,
+            )
+        )
+    assert result["status"] == "approved"
+    return result
+
+
+def _create_index(test_client, headers, name: str, index_type: str = "业务指标", **extra) -> int:
+    payload = {"name": name, "index_type": index_type, "category": "回归分类", **extra}
+    change = _data(test_client.post(f"{BASE}/perf/index/create", json=payload, headers=headers))
+    approved = _approve_all(test_client, headers, int(change["id"]))
+    return int(approved["index_id"])
+
+
+# ============================ M04 指标库 ============================
+
+
+def test_index_approval_generates_code_attribute_and_version_snapshot(test_client, auth_headers):
+    """新增审批通过 → 生成编号、落属性、写入版本 1 快照。"""
+    name = _unique("回归-指标")
+    index_id = _create_index(
+        test_client,
+        auth_headers,
+        name,
+        index_type="团队管理与个人成长指标",  # 旧全称应归一为 H2 简称
+        attribute="权重指标",
+    )
+
+    detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
+    assert detail["index_type"] == "团队管理指标"
+    assert detail["attribute"] == "权重指标"
+    assert detail["code"].startswith("TD-")
+    assert detail["version"] == 1
+    assert detail["usage_count"] == 0
+    assert detail["effective_at"]
+
+    versions = _data(test_client.get(f"{BASE}/perf/index/versions/{index_id}", headers=auth_headers))
+    assert [item["version"] for item in versions] == [1]
+    assert versions[0]["change_type"] == "create"
+    assert versions[0]["snapshot"]["code"] == detail["code"]
+
+
+def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers):
+    """修改审批通过 → 版本 +1，历史版本可追溯。"""
+    name = _unique("回归-指标")
+    index_id = _create_index(test_client, auth_headers, name)
+
+    change = _data(
+        test_client.put(
+            f"{BASE}/perf/index/update/{index_id}",
+            json={"attribute": "底限型", "definition": "回归用定义"},
+            headers=auth_headers,
+        )
+    )
+    _approve_all(test_client, auth_headers, int(change["id"]))
+
+    detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
+    assert detail["attribute"] == "底限型"
+    assert detail["version"] == 2
+
+    versions = _data(test_client.get(f"{BASE}/perf/index/versions/{index_id}", headers=auth_headers))
+    assert [item["version"] for item in versions] == [2, 1]
+    assert versions[0]["change_type"] == "update"
+    assert versions[0]["snapshot"]["attribute"] == "底限型"
+
+
+def test_index_delete_marks_expired_and_keeps_searchable(test_client, auth_headers):
+    """废弃审批通过 → 停用（可检索不可选）+ 写失效时间。"""
+    name = _unique("回归-指标")
+    index_id = _create_index(test_client, auth_headers, name)
+
+    count = _data(test_client.request("DELETE", f"{BASE}/perf/index/delete", json=[index_id], headers=auth_headers))["count"]
+    assert count == 1
+    change_id = int(_data(test_client.get(f"{BASE}/perf/index/change/list?index_name={name}", headers=auth_headers))["items"][0]["id"])
+    _approve_all(test_client, auth_headers, change_id)
+
+    detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
+    assert detail["status"] == 1
+    assert detail["expired_at"]
+    assert detail["version"] == 2
+
+    # 指标库仍可检索到（状态=1），但默认启用的选项不再返回
+    listing = _data(test_client.get(f"{BASE}/perf/index/list?name={name}&status=1", headers=auth_headers))
+    assert listing["total"] == 1
+
+
+def test_index_meta_exposes_attributes_and_canonical_types(test_client, auth_headers):
+    meta = _data(test_client.get(f"{BASE}/perf/index/meta", headers=auth_headers))
+    assert meta["attributes"] == ["底限型", "权重指标", "红黑榜"]
+    labels = [item["label"] for item in meta["types"]]
+    assert labels == ["战略指标", "财务指标", "业务指标", "团队管理指标"]
+
+
+# ============================ M03 战略管理 ============================
+
+
+def _create_strategy_chain(test_client, headers, dept_id: int) -> tuple[int, int, int]:
+    strategy = _data(
+        test_client.post(
+            f"{BASE}/perf/strategy",
+            json={"name": _unique("回归-战略"), "theme": "回归主题", "status": "active"},
+            headers=headers,
+        ),
+    )
+    l1 = _data(
+        test_client.post(
+            f"{BASE}/perf/strategy/l1",
+            json={"strategy_id": strategy["id"], "name": _unique("回归-一级策略"), "overall_progress": "steady_progress"},
+            headers=headers,
+        ),
+    )
+    l2 = _data(
+        test_client.post(
+            f"{BASE}/perf/strategy/l2",
+            json={
+                "level1_id": l1["id"],
+                "name": _unique("回归-二级策略"),
+                "annual_target": "≥100",
+                "host_dept_ids": [dept_id],
+                "contract_dept_ids": [dept_id],
+            },
+            headers=headers,
+        ),
+    )
+    return int(strategy["id"]), int(l1["id"]), int(l2["id"])
+
+
+def test_strategy_three_levels_carry_departments_and_version(test_client, auth_headers):
+    dept_id = _create_dept(test_client, auth_headers, _unique("回归部门"))
+    strategy_id, l1_id, l2_id = _create_strategy_chain(test_client, auth_headers, dept_id)
+
+    tree = _data(test_client.get(f"{BASE}/perf/strategy/tree?level=full", headers=auth_headers))
+    node = next(item for item in tree if item["id"] == strategy_id)
+    l1_node = next(item for item in node["children"] if item["id"] == l1_id)
+    l2_node = next(item for item in l1_node["children"] if item["id"] == l2_id)
+    assert l2_node["version"] == 1
+    assert {ref["relation"] for ref in l2_node["depts"]} == {"host", "contract"}
+    assert l2_node["dept_id"] == dept_id
+    assert l2_node["uuid"]
+
+    # 合约模块的稳定引用契约：uuid + version + 签约部门
+    options = _data(test_client.get(f"{BASE}/perf/strategy/options?dept_id={dept_id}", headers=auth_headers))
+    option = next(item for item in options if item["id"] == l2_id)
+    assert option["uuid"] == l2_node["uuid"]
+    assert option["version"] == 1
+
+    # 修改内容 → 版本 +1
+    updated = _data(
+        test_client.put(
+            f"{BASE}/perf/strategy/l2/{l2_id}",
+            json={"name": l2_node["name"] + "-改"},
+            headers=auth_headers,
+        )
+    )
+    assert updated["version"] == 2
+
+
+def test_strategy_delete_requires_empty_children(test_client, auth_headers):
+    dept_id = _create_dept(test_client, auth_headers, _unique("回归部门"))
+    strategy_id, l1_id, l2_id = _create_strategy_chain(test_client, auth_headers, dept_id)
+
+    assert test_client.delete(f"{BASE}/perf/strategy/{strategy_id}", headers=auth_headers).status_code == 409
+    assert test_client.delete(f"{BASE}/perf/strategy/l1/{l1_id}", headers=auth_headers).status_code == 409
+
+    _data(test_client.delete(f"{BASE}/perf/strategy/l2/{l2_id}", headers=auth_headers))
+    _data(test_client.delete(f"{BASE}/perf/strategy/l1/{l1_id}", headers=auth_headers))
+    _data(test_client.delete(f"{BASE}/perf/strategy/{strategy_id}", headers=auth_headers))
+
+    tree = _data(test_client.get(f"{BASE}/perf/strategy/tree", headers=auth_headers))
+    assert all(item["id"] != strategy_id for item in tree)
+
+
+def test_tracking_page_paginates_and_batch_save_is_idempotent(test_client, auth_headers):
+    dept_id = _create_dept(test_client, auth_headers, _unique("回归部门"))
+    _, l1_id, _ = _create_strategy_chain(test_client, auth_headers, dept_id)
+
+    period = "2099年度"
+    item = {
+        "strategy_l1_id": l1_id,
+        "period": period,
+        "quarter": "q1",
+        "quarterly_target": "目标",
+        "quarterly_actual": "达成",
+        "progress_grade": "steady_progress",
+        "progress_percent": 60,
+        "risk_status": "normal",
+        "dept_id": dept_id,
+    }
+    saved = _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
+    assert saved["saved_count"] == 1
+    # 重复保存同一键 → 更新而不是新增
+    _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
+
+    page = _data(
+        test_client.get(
+            f"{BASE}/perf/strategy/tracking?period={period}&quarter=q1&dept_id={dept_id}&page_no=1&page_size=1",
+            headers=auth_headers,
+        )
+    )
+    assert page["total"] == 1
+    assert len(page["items"]) == 1
+    row = page["items"][0]
+    assert row["recorded"] is True
+    assert row["quarterly_actual"] == "达成"
+
+    dup = test_client.post(
+        f"{BASE}/perf/strategy/tracking/save",
+        json={"items": [item, item]},
+        headers=auth_headers,
+    )
+    assert dup.status_code == 422

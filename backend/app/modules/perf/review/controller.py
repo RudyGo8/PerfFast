@@ -36,10 +36,14 @@ from .schema import (
     SelfEvalListOutSchema,
     SelfEvalQueryParam,
     SummaryCalibrateSchema,
+    SummaryCeoReviewSchema,
+    SummaryCooReviewSchema,
     SummaryItemSchema,
     SummaryPeriodSchema,
     SummaryQueryParam,
     SummaryRecalculateOutSchema,
+    SummaryRuleConfigSchema,
+    SummaryRuleOutSchema,
     SummaryStatsSchema,
 )
 from .service import ReviewService, SummaryService
@@ -304,6 +308,47 @@ async def calibrate_summary_controller(
 ) -> JSONResponse:
     result = await SummaryService(auth, db).calibrate(id=id, data=data)
     return SuccessResponse(data=result, msg="校准绩效汇总成功")
+
+
+@SummaryRouter.get("/rule", summary="查询绩效计算规则", response_model=ResponseSchema[SummaryRuleOutSchema | None])
+async def get_summary_rule_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码；为空取全局默认规则")] = None,
+) -> JSONResponse:
+    """拉平/加速/封顶/综合权重/PBC 分档口径（业务未确认，按要求走配置，不写死在代码里）。"""
+    result = await SummaryService(auth, db).get_rule(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询绩效计算规则成功")
+
+
+@SummaryRouter.put("/rule", summary="保存绩效计算规则", response_model=ResponseSchema[SummaryRuleOutSchema])
+async def save_summary_rule_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:recalculate"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[SummaryRuleConfigSchema, Body(description="计算规则")],
+) -> JSONResponse:
+    result = await SummaryService(auth, db).save_rule(data=data)
+    return SuccessResponse(data=result, msg="保存绩效计算规则成功")
+
+
+@SummaryRouter.post("/coo-review", summary="COO 核定", response_model=ResponseSchema[dict])
+async def coo_review_summary_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:calibrate"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[SummaryCooReviewSchema, Body(description="COO 核定参数")],
+) -> JSONResponse:
+    result = await SummaryService(auth, db).coo_review(period_code=data.period_code, remark=data.remark)
+    return SuccessResponse(data=result, msg="COO 核定成功")
+
+
+@SummaryRouter.post("/ceo-review", summary="CEO 最终核定", response_model=ResponseSchema[dict])
+async def ceo_review_summary_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:archive"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[SummaryCeoReviewSchema, Body(description="CEO 核定参数")],
+) -> JSONResponse:
+    result = await SummaryService(auth, db).ceo_review(data=data)
+    return SuccessResponse(data=result, msg="CEO 核定成功")
 
 
 @SummaryRouter.post("/archive", summary="存档绩效汇总", response_model=ResponseSchema[dict])

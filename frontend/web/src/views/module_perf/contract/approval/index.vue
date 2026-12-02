@@ -320,6 +320,11 @@
                 <ElTableColumn :label="t('module_perf.contractTarget.col.weight')" width="90">
                   <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
                 </ElTableColumn>
+                <ElTableColumn :label="t('module_perf.contractTarget.col.capScore')" width="90">
+                  <template #default="{ row }">{{
+                    row.cap_score ? `${row.cap_score}分` : "100分"
+                  }}</template>
+                </ElTableColumn>
                 <template v-if="detail.approval_status === 'pending_review'">
                   <ElTableColumn
                     :label="t('module_perf.contractApproval.adjustWeight')"

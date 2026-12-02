@@ -338,6 +338,7 @@ function buildPayload(): PerfSelfEvalPayload {
     dept_id: Number(deptId.value),
     items: groups.value.flatMap((group) =>
       group.items.map((item: PerfSelfEvalItem) => ({
+        contract_target_id: item.contract_target_id ?? null,
         index_name: item.index_name ?? "",
         progress_grade: (item.progress_grade ?? "not_started") as ProgressGrade,
         completion_description: item.completion_description ?? "",

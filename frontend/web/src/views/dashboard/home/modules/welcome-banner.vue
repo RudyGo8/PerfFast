@@ -8,6 +8,9 @@
         <div class="flex items-center flex-wrap gap-3">
           <ElTag :type="roleTagType" size="small" effect="plain">{{ roleText }}</ElTag>
           <span v-if="deptName" class="text-sm opacity-90">{{ deptName }}</span>
+          <span v-if="periodText" class="text-sm opacity-90">
+            {{ periodLabel }}：{{ periodText }}
+          </span>
           <ElPopover v-if="canShowIdentity" placement="bottom-start" :width="260" trigger="click">
             <template #reference>
               <ElButton size="small" plain>{{ t("workbench.identity") }}</ElButton>
@@ -15,12 +18,15 @@
             <div class="identity-fields">
               <strong>{{ t("workbench.role") }}</strong>
               <span>{{ roleText }}</span>
+              <template v-if="periodText">
+                <strong>{{ periodLabel }}</strong>
+                <span>{{ periodText }}</span>
+              </template>
               <template v-if="departments.length">
                 <strong>{{ t("workbench.department") }}</strong>
                 <span>{{ departments.join(" · ") }}</span>
               </template>
-              <ElButton size="small" disabled>{{ t("workbench.switchIdentity") }}</ElButton>
-              <p>{{ t("workbench.identityUnavailable") }}</p>
+              <p>可在右上角头像菜单中切换当前生效身份。</p>
             </div>
           </ElPopover>
         </div>
@@ -50,7 +56,7 @@ const props = withDefaults(
   defineProps<{ compact?: boolean; info?: PerfDashboardWelcome; departments?: string[] }>(),
   { compact: false, departments: () => [] }
 );
-const { t } = useI18n();
+const { t, te } = useI18n();
 const userStore = useUserStore();
 const basicInfo = computed(() => userStore.basicInfo);
 
@@ -65,6 +71,8 @@ const roles = computed(() => {
   return [...new Set(values?.filter((value): value is string => !!value) ?? [])];
 });
 const deptName = computed(() => props.info?.dept_name || basicInfo.value?.dept_name);
+const periodLabel = computed(() => (te("workbench.period") ? t("workbench.period") : "考核周期"));
+const periodText = computed(() => props.info?.period_name || props.info?.period_code || "");
 const roleText = computed(() => {
   if (basicInfo.value?.is_superuser) return t("home.superAdmin");
   return roles.value.join(" · ") || t("workbench.noRole");

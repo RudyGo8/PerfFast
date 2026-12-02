@@ -48,6 +48,9 @@ class MappingIssue(BaseModel):
 class MappingResult(BaseModel):
     rows: list[MappingRow]
     grants: list[GrantView]
+    # 该周期是否已有确认过的人员映射。已确认但责任字段全空时 grants 为空，
+    # 不能据此判断"未确认"，否则范围解析会回落到全局授予，形成跨周期越权。
+    confirmed: bool = False
 
 
 class MappingPreview(MappingResult):

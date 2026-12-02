@@ -89,6 +89,94 @@
         @pagination:current-change="handleCurrentChange"
       />
     </ElCard>
+
+    <ElDialog
+      v-model="detailVisible"
+      :title="t('module_perf.myContract.detailTitle')"
+      width="980px"
+    >
+      <div v-if="detail" class="flex flex-col gap-3">
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div class="min-w-0">
+            <div class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.contractSummary.col.dept") }}
+            </div>
+            <div class="truncate text-sm">{{ detail.dept_name || "—" }}</div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.contractSummary.col.period") }}
+            </div>
+            <div class="truncate text-sm">{{ detail.period_code || "—" }}</div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.myContract.signStatus") }}
+            </div>
+            <div class="truncate text-sm">
+              {{ t(SIGN_META[detail.sign_status ?? "unsigned"].labelKey) }}
+            </div>
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.contractSummary.col.owner") }}
+            </div>
+            <div class="truncate text-sm">{{ detail.owner_name || "—" }}</div>
+          </div>
+        </div>
+        <div>
+          <b class="text-sm">{{ t("module_perf.myContract.targetsTitle") }}</b>
+          <ElTable :data="detail.targets ?? []" row-key="uuid" border size="small" class="mt-2">
+            <ElTableColumn
+              type="index"
+              width="48"
+              :label="t('module_perf.contractTarget.col.seq')"
+            />
+            <ElTableColumn
+              prop="index_name"
+              :label="t('module_perf.contractTarget.col.index')"
+              min-width="180"
+              show-overflow-tooltip
+            />
+            <ElTableColumn
+              prop="index_type"
+              :label="t('module_perf.contractTarget.col.type')"
+              width="120"
+            />
+            <ElTableColumn
+              prop="annual_target"
+              :label="t('module_perf.contractTarget.col.target')"
+              min-width="120"
+              show-overflow-tooltip
+            />
+            <ElTableColumn
+              prop="weight"
+              :label="t('module_perf.contractTarget.col.weight')"
+              width="90"
+            >
+              <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
+            </ElTableColumn>
+            <ElTableColumn
+              prop="cap_score"
+              :label="t('module_perf.contractTarget.col.capScore')"
+              width="100"
+            >
+              <template #default="{ row }">{{
+                row.cap_score ? `${row.cap_score}分` : "—"
+              }}</template>
+            </ElTableColumn>
+            <template #empty>
+              <ElEmpty :image-size="50" :description="t('module_perf.myContract.noTargets')" />
+            </template>
+          </ElTable>
+        </div>
+      </div>
+      <template #footer>
+        <ElButton type="primary" @click="detailVisible = false">{{
+          t("module_perf.myContract.close")
+        }}</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -105,11 +193,13 @@ import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
   type ContractApprovalStatus,
   type ContractSignStatus,
+  type PerfContractDetail,
   type PerfContractFilter,
   type PerfContractItem,
   type PerfContractPeriodOption,
   type PerfContractStats,
 } from "@/api/module_perf/contract";
+import { renderTableOperationCell, type TableOperationAction } from "@utils";
 
 const { t } = useI18n();
 
@@ -157,6 +247,32 @@ const stats = ref<PerfContractStats>({
   rejected: 0,
 });
 const exporting = ref(false);
+const detailVisible = ref(false);
+const detail = ref<PerfContractDetail | null>(null);
+
+function rowActions(row: PerfContractItem): TableOperationAction[] {
+  return [
+    {
+      key: "detail",
+      label: t("module_perf.myContract.viewDetail"),
+      artType: "view",
+      perm: "module_perf:contract:query",
+      run: () => void openDetail(row),
+    },
+  ];
+}
+
+async function openDetail(row: PerfContractItem): Promise<void> {
+  if (!row.id) return;
+  try {
+    const res = await PerfContractAPI.detailContract(row.id);
+    detail.value = res.data.data ?? null;
+    detailVisible.value = true;
+  } catch (error: unknown) {
+    const response = (error as { response?: { data?: { msg?: string } } })?.response;
+    ElMessage.error(response?.data?.msg || t("module_perf.pageState.errorDesc"));
+  }
+}
 
 const statCards = computed(() => [
   {
@@ -280,6 +396,17 @@ const {
         label: t("module_perf.contractSummary.col.updatedAt"),
         minWidth: 170,
         formatter: (row: PerfContractItem) => row.updated_time ?? "—",
+      },
+      {
+        prop: "operation",
+        label: t("module_perf.pendingSign.operation"),
+        width: 100,
+        align: "center",
+        fixed: "right",
+        formatter: (row: PerfContractItem) =>
+          renderTableOperationCell(rowActions(row), {
+            wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
+          }),
       },
     ],
   },

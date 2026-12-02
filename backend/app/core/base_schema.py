@@ -210,3 +210,8 @@ class AuthSchema(BaseModel):
     user: CoreUserSchema = Field(default_factory=CoreUserSchema, description="用户信息", exclude=True)
     permissions: list[str] = Field(default_factory=list, description="用户权限标识列表")
     menu_ids: list[int] = Field(default_factory=list, description="角色授权的菜单ID列表")
+    # 当前生效的绩效身份：{"kind": "dept"|"role"|"admin", "role_code": str, "dept_id": int|None}。
+    # 只做透传，解析与校验在 `perf/org/scope.py`；None 表示未切换身份（沿用角色聚合，向后兼容）。
+    identity: dict[str, Any] | None = Field(default=None, description="当前生效的绩效身份")
+    # 会话编号（Redis key 后缀），身份切换等会话级操作需要回写会话
+    session_id: str | None = Field(default=None, description="会话编号")

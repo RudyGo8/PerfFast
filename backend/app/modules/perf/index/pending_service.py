@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.system.dept.model import DeptModel
 
 from .change_service import create_change_record
 from .constants import (
@@ -161,6 +162,9 @@ class PendingIndexService:
         after = dict(obj.after_data or {})
         after["category"] = data.category
         after["definition"] = data.definition
+        after["attribute"] = data.attribute
+        after["dataSourceId"] = data.source_dept_id
+        after["dataSourceName"] = await self._dept_name(data.source_dept_id)
         after["isPendingIndexInclusion"] = True
         obj.after_data = after
         obj.status = STATUS_PENDING_OPS
@@ -201,6 +205,17 @@ class PendingIndexService:
             if source_field in patch:
                 after[target_field] = patch[source_field]
         return after
+
+    async def _dept_name(self, dept_id: int | None) -> str | None:
+        """取数源部门名称；部门不存在时直接拒绝，避免审批通过后落库失败。"""
+        if dept_id is None:
+            return None
+        name = await self.db.scalar(
+            select(DeptModel.name).where(DeptModel.id == dept_id, DeptModel.is_deleted.is_(False))  # noqa: E712
+        )
+        if name is None:
+            raise CustomException(msg=f"取数源部门不存在: {dept_id}", code=RET.PARAMERR.code)
+        return name
 
     @staticmethod
     def _clear_approvals(obj: IndexChangeModel) -> None:

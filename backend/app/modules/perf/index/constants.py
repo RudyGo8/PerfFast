@@ -2,14 +2,45 @@
 
 from typing import Final
 
-# 旧系统固定 4 类标准指标类型（`index-library.service.ts:INDEX_TYPES`）。
-# 数据里目前只出现 3 类，表单仍应允许选择「战略指标」。
+# 4 类标准指标类型（导航P1：指标类型是指标库锁定字段）。
+# H2 起「团队管理与个人成长指标」简称「团队管理指标」；旧库仍存旧名，
+# 读取时归一为简称、写入只落简称，查询时两种写法都命中（见 INDEX_TYPE_ALIAS）。
 INDEX_TYPES: Final = (
     "战略指标",
-    "团队管理与个人成长指标",
     "财务指标",
     "业务指标",
+    "团队管理指标",
 )
+INDEX_TYPE_LEGACY: Final = "团队管理与个人成长指标"
+INDEX_TYPE_ALIAS: Final = {INDEX_TYPE_LEGACY: "团队管理指标"}
+
+# 3 类指标属性（导航P1：指标库不锁定，录入时选填）。
+INDEX_ATTRIBUTES: Final = ("底限型", "权重指标", "红黑榜")
+
+# 指标编号前缀：按指标类型编号，审批通过入指标库时生成（导航P2「提交时自动生成」）。
+# 具体编号位数/母指标子指标层级规则尚未确认（M04-Q），这里用 4 位流水号。
+INDEX_CODE_PREFIX: Final = {
+    "战略指标": "ZL",
+    "财务指标": "CW",
+    "业务指标": "YW",
+    "团队管理指标": "TD",
+}
+INDEX_CODE_DEFAULT_PREFIX: Final = "QT"
+INDEX_CODE_SEQ_WIDTH: Final = 4
+
+
+def normalize_index_type(value: str | None) -> str:
+    """指标类型归一：旧名 → 简称；未知值原样返回（迁移数据不丢原文）。"""
+    if not value:
+        return ""
+    return INDEX_TYPE_ALIAS.get(value.strip(), value.strip())
+
+
+def index_type_filter_values(value: str) -> tuple[str, ...]:
+    """类型筛选要同时命中简称与旧名。"""
+    normalized = normalize_index_type(value)
+    legacy = [old for old, new in INDEX_TYPE_ALIAS.items() if new == normalized]
+    return tuple(dict.fromkeys([normalized, *legacy]))
 
 CHANGE_CREATE: Final = "create"
 CHANGE_UPDATE: Final = "update"

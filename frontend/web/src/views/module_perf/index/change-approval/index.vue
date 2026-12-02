@@ -220,6 +220,7 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
+import { useIndexFieldLabels } from "../components/index-labels";
 import { renderTableOperationCell, resolveStatusColumns, type TableOperationAction } from "@utils";
 import {
   ElButton,
@@ -238,6 +239,7 @@ import {
 } from "element-plus";
 
 const { t } = useI18n();
+const labels = useIndexFieldLabels();
 const { hasAuth } = useAuth();
 
 type TabName = "all" | "create" | "update" | "delete" | "inclusion";
@@ -514,25 +516,28 @@ async function handleReject() {
 }
 
 // ── 展示映射 ──
-const CHANGE_FIELDS: { key: string; labelKey: string }[] = [
-  { key: "name", labelKey: "module_perf.index.common.name" },
-  { key: "indexType", labelKey: "module_perf.index.common.indexType" },
-  { key: "category", labelKey: "module_perf.index.common.category" },
-  { key: "depts", labelKey: "module_perf.index.common.depts" },
-  { key: "definition", labelKey: "module_perf.index.common.definition" },
-  { key: "targetRef", labelKey: "module_perf.index.common.targetRef" },
-  { key: "history", labelKey: "module_perf.index.common.history" },
-  { key: "status", labelKey: "module_perf.index.common.status" },
-];
+const CHANGE_FIELDS = computed<{ key: string; label: string }[]>(() => [
+  { key: "name", label: t("module_perf.index.common.name") },
+  { key: "code", label: labels.value.code },
+  { key: "indexType", label: t("module_perf.index.common.indexType") },
+  { key: "attribute", label: labels.value.attribute },
+  { key: "category", label: t("module_perf.index.common.category") },
+  { key: "depts", label: t("module_perf.index.common.depts") },
+  { key: "dataSourceName", label: labels.value.sourceDept },
+  { key: "definition", label: t("module_perf.index.common.definition") },
+  { key: "targetRef", label: t("module_perf.index.common.targetRef") },
+  { key: "history", label: t("module_perf.index.common.history") },
+  { key: "status", label: t("module_perf.index.common.status") },
+]);
 
 const diffRows = computed(() => {
   const before = detailItem.value?.before_data ?? {};
   const after = detailItem.value?.after_data ?? {};
-  return CHANGE_FIELDS.map((field) => {
+  return CHANGE_FIELDS.value.map((field) => {
     const beforeValue = formatFieldValue(field.key, before[field.key]);
     const afterValue = formatFieldValue(field.key, after[field.key]);
     return {
-      field: t(field.labelKey),
+      field: field.label,
       before: beforeValue,
       after: afterValue,
       changed: beforeValue !== afterValue,

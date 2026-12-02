@@ -16,6 +16,9 @@
         {{ t("orgMapping.filter") }}
         <ElInput v-model.trim="keyword" clearable />
       </label>
+      <ElTag v-if="period" :type="confirmed ? 'success' : 'info'">
+        {{ confirmed ? "已确认" : "未确认" }}
+      </ElTag>
       <template v-if="tab === 'mapping' && canWrite && period">
         <ElUpload
           accept=".xlsx"
@@ -167,6 +170,7 @@ const period = ref<number>();
 const periods = ref<MappingPeriod[]>([]);
 const rows = ref<MappingRow[]>([]);
 const grants = ref<MappingGrant[]>([]);
+const confirmed = ref(false);
 const draft = ref<MappingRow[]>();
 const preview = ref<MappingPreview>();
 const previewDialog = ref(false);
@@ -248,6 +252,7 @@ async function loadPeriod() {
   const version = ++requestVersion;
   rows.value = [];
   grants.value = [];
+  confirmed.value = false;
   writeAllowed.value = false;
   failed.value = false;
   if (!id) return;
@@ -257,6 +262,7 @@ async function loadPeriod() {
     if (version !== requestVersion) return;
     rows.value = response.data.data.rows;
     grants.value = response.data.data.grants;
+    confirmed.value = Boolean(response.data.data.confirmed);
     writeAllowed.value = response.data.data.can_write !== false;
   } catch {
     if (version === requestVersion) failed.value = true;

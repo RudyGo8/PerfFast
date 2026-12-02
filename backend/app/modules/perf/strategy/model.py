@@ -103,6 +103,10 @@ class StrategyL2Model(ModelMixin, UserMixin):
 
     `dept_id` 全空、`dept_name` 脏文本，二者都**不是**查询条件（方案 §7.4 #3）；
     树筛选按展示名称模糊匹配，`dept_id` 留给人工补录后逐步回填。
+
+    承接关系以 `biz_strategy_l2_dept` 为准（承接部门 / 对应签订经营合约部门，均可多选）；
+    `dept_id` / `dept_name` 只保留「主承接部门」快照，供合约模块现有查询继续可用。
+    `version` 在策略内容或承接部门变更时 +1，合约模块按 `uuid + version` 冻结引用。
     """
 
     __tablename__: str = "biz_strategy_l2"
@@ -131,8 +135,40 @@ class StrategyL2Model(ModelMixin, UserMixin):
     )
     dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="承接部门名称展示快照（脏文本，不参与查询）")
     measurement_dimension: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="衡量维度")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="策略版本（内容/承接部门变更 +1）")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="排序")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active", index=True, comment="状态（active/inactive）")
+
+
+class StrategyL2DeptModel(ModelMixin):
+    """二级策略承接部门（多值）。
+
+    `relation` 区分两类部门（来源：XLSX·二级策略·H/I 列）：
+    - `host`：承接部门；
+    - `contract`：对应签订经营合约部门（决定二级策略同步到哪些部门的合约）。
+    """
+
+    __tablename__: str = "biz_strategy_l2_dept_map"
+    __table_args__ = (
+        UniqueConstraint("strategy_l2_id", "dept_id", "relation", name="uq_biz_strategy_l2_dept_map"),
+        {"comment": "二级策略承接部门表"},
+    )
+
+    strategy_l2_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_strategy_l2.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="二级策略ID",
+    )
+    dept_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="部门ID",
+    )
+    relation: Mapped[str] = mapped_column(String(20), nullable=False, default="host", index=True, comment="关系（host承接部门/contract签约部门）")
 
 
 class StrategyL1TrackingModel(ModelMixin, UserMixin):

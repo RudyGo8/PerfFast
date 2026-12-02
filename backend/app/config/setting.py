@@ -22,7 +22,21 @@ class Settings(BaseSettings):
     )
 
     # Role codes managed by the application's business-identity service.
-    BUSINESS_ROLE_CODES: tuple[str, ...] = ("dept_head", "editor", "emt", "coo", "ceo", "president_office_ops", "system_admin", "data_provider", "hrbp", "contract_party_a")
+    BUSINESS_ROLE_CODES: tuple[str, ...] = (
+        "dept_head",
+        "editor",
+        "emt",
+        "coo",
+        "ceo",
+        "president_office_ops",
+        "system_admin",
+        "data_provider",
+        "hrbp",
+        "contract_party_a",
+        "index_collab",
+        "finance",
+        "strategy_admin",
+    )
 
     # ================================================= #
     # ******************* 项目环境 ****************** #
@@ -89,9 +103,11 @@ class Settings(BaseSettings):
     # ================================================= #
     DATABASE_ECHO: bool | Literal["debug"] = False  # 是否显示SQL日志
     ECHO_POOL: bool | Literal["debug"] = False  # 是否显示连接池日志
-    POOL_SIZE: int = 10  # 连接池大小
-    MAX_OVERFLOW: int = 20  # 最大溢出连接数
-    POOL_TIMEOUT: int = 30  # 连接超时时间(秒)
+    # 连接池按「单 worker」估算：工作台单请求顺序查询只占 1 条连接，20 并发用户约占 20 条；
+    # 15 + 10 = 25 条留出后台任务余量。POOL_TIMEOUT 调短到 10s，池满时快速失败而不是挂 30s。
+    POOL_SIZE: int = 15  # 连接池大小
+    MAX_OVERFLOW: int = 10  # 最大溢出连接数
+    POOL_TIMEOUT: int = 10  # 连接超时时间(秒)
     POOL_RECYCLE: int = 1800  # 连接回收时间(秒)
     POOL_USE_LIFO: bool = True  # 是否使用LIFO连接池
     POOL_PRE_PING: bool = True  # 是否开启连接预检

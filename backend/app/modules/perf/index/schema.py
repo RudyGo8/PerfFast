@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.validator import DateTimeStr
 
-from .constants import PENDING_STATUS_MAP
+from .constants import INDEX_ATTRIBUTES, INDEX_TYPES, PENDING_STATUS_MAP, normalize_index_type
 
 
 class IndexOutSchema(BaseSchema):
@@ -20,26 +20,44 @@ class IndexOutSchema(BaseSchema):
     """
 
     name: str = Field(description="指标名称")
+    code: str | None = Field(default=None, description="指标编号（按类型自动生成）")
     index_type: str = Field(description="指标类型")
+    attribute: str | None = Field(default=None, description="指标属性（底限型/权重指标/红黑榜）")
     category: str = Field(description="指标分类")
-    depts: str | None = Field(default=None, description="适用范围原文（顿号分隔）")
-    depts_truncated: bool = Field(default=False, description="适用范围内是否为截断文本")
+    depts: str | None = Field(default=None, description="推荐应用组织原文（顿号分隔）")
+    depts_truncated: bool = Field(default=False, description="推荐应用组织是否为截断文本")
     dept_ids: list[int] = Field(default_factory=list, description="可解析的考核部门ID")
     dept_names: list[str] = Field(default_factory=list, description="可解析的考核部门名称")
-    definition: str | None = Field(default=None, description="指标定义")
+    source_dept_id: int | None = Field(default=None, description="取数源部门ID")
+    source_dept_name: str | None = Field(default=None, description="取数源部门名称")
+    definition: str | None = Field(default=None, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, description="目标参考")
     history: str | None = Field(default=None, description="历史沿革")
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
+    version: int = Field(default=1, description="当前版本号")
+    usage_count: int = Field(default=0, description="历史使用频次（已签约经营合约引用次数）")
+    effective_at: DateTimeStr | None = Field(default=None, description="生效时间")
+    expired_at: DateTimeStr | None = Field(default=None, description="失效时间")
     sort_order: int = Field(default=0, description="排序")
     creator_name: str | None = Field(default=None, description="创建人姓名快照")
 
     @classmethod
-    def from_model(cls, row: Any, dept_pairs: list[tuple[int, str]] | None = None) -> IndexOutSchema:
-        """由 ORM 行与部门对组装响应对象。"""
+    def from_model(
+        cls,
+        row: Any,
+        dept_pairs: list[tuple[int, str]] | None = None,
+        *,
+        source_dept_name: str | None = None,
+        usage_count: int = 0,
+    ) -> IndexOutSchema:
+        """由 ORM 行与批量查询结果组装响应对象。"""
         out = cls.model_validate(row)
         pairs = dept_pairs or []
         out.dept_ids = [dept_id for dept_id, _ in pairs]
         out.dept_names = [name for _, name in pairs]
+        out.index_type = normalize_index_type(out.index_type)
+        out.source_dept_name = source_dept_name
+        out.usage_count = usage_count
         return out
 
 
@@ -47,37 +65,66 @@ class IndexQueryParam(BaseModel):
     """指标库查询条件。"""
 
     name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
+    code: str | None = Field(default=None, max_length=50, description="指标编号（模糊匹配）")
     index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    attribute: str | None = Field(default=None, max_length=20, description="指标属性")
     category: str | None = Field(default=None, max_length=100, description="指标分类")
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
-    dept_id: int | None = Field(default=None, ge=1, description="适用范围部门ID")
+    dept_id: int | None = Field(default=None, ge=1, description="推荐应用组织部门ID")
 
 
-class IndexCreateSchema(BaseModel):
+class _IndexTypeValidated(BaseModel):
+    """指标类型/属性取值校验（H2 简称与旧全称都接受，统一落简称）。"""
+
+    @field_validator("index_type", check_fields=False)
+    @classmethod
+    def validate_index_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_index_type(value)
+        if normalized not in INDEX_TYPES:
+            raise ValueError(f"指标类型无效：{value!r}，仅支持 {'/'.join(INDEX_TYPES)}")
+        return normalized
+
+    @field_validator("attribute", check_fields=False)
+    @classmethod
+    def validate_attribute(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if value not in INDEX_ATTRIBUTES:
+            raise ValueError(f"指标属性无效：{value!r}，仅支持 {'/'.join(INDEX_ATTRIBUTES)}")
+        return value
+
+
+class IndexCreateSchema(_IndexTypeValidated):
     """指标新增申请。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str = Field(..., min_length=1, max_length=500, description="指标名称")
     index_type: str = Field(..., min_length=1, max_length=50, description="指标类型")
+    attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
     category: str = Field(..., min_length=1, max_length=100, description="指标分类")
-    dept_ids: list[int] = Field(default_factory=list, description="适用范围部门ID")
-    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+    dept_ids: list[int] = Field(default_factory=list, description="推荐应用组织部门ID")
+    source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
+    definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启用 1:停用)")
 
 
-class IndexUpdateSchema(BaseModel):
+class IndexUpdateSchema(_IndexTypeValidated):
     """指标修改申请（未提交字段保持不变）。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str | None = Field(default=None, min_length=1, max_length=500, description="指标名称")
     index_type: str | None = Field(default=None, min_length=1, max_length=50, description="指标类型")
+    attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
     category: str | None = Field(default=None, min_length=1, max_length=100, description="指标分类")
-    dept_ids: list[int] | None = Field(default=None, description="适用范围部门ID")
-    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+    dept_ids: list[int] | None = Field(default=None, description="推荐应用组织部门ID")
+    source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
+    definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
@@ -101,8 +148,20 @@ class IndexMetaOutSchema(BaseModel):
     """指标库筛选项与表单选项。"""
 
     types: list[IndexMetaItem] = Field(default_factory=list, description="指标类型及数量")
+    attributes: list[str] = Field(default_factory=list, description="指标属性选项")
     categories: list[IndexMetaItem] = Field(default_factory=list, description="指标分类及数量")
-    depts: list[IndexDeptOption] = Field(default_factory=list, description="考核部门选项")
+    depts: list[IndexDeptOption] = Field(default_factory=list, description="考核部门选项（推荐应用组织/取数源共用）")
+
+
+class IndexVersionOutSchema(BaseSchema):
+    """指标版本快照响应。"""
+
+    index_id: int = Field(description="指标ID")
+    version: int = Field(description="版本号")
+    change_id: int | None = Field(default=None, description="来源审批单ID")
+    change_type: str = Field(description="变更类型（create/update/delete）")
+    snapshot: dict[str, Any] = Field(default_factory=dict, description="版本快照")
+    effective_from: DateTimeStr | None = Field(default=None, description="版本生效时间")
 
 
 class IndexChangeOutSchema(BaseSchema):
@@ -164,6 +223,8 @@ class PendingIndexOutSchema(BaseSchema):
 
     index_name: str = Field(description="指标名称")
     index_type: str = Field(description="指标类型")
+    attribute: str | None = Field(default=None, description="指标属性")
+    data_source_name: str | None = Field(default=None, description="取数源部门")
     measurement_dimension: str | None = Field(default=None, description="计量维度")
     annual_target_value: str | None = Field(default=None, description="年度目标值")
     weight: str | None = Field(default=None, description="权重")
@@ -185,7 +246,9 @@ class PendingIndexOutSchema(BaseSchema):
             is_deleted=row.is_deleted,
             deleted_time=row.deleted_time,
             index_name=row.index_name or str(after.get("name") or ""),
-            index_type=str(after.get("indexType") or ""),
+            index_type=normalize_index_type(str(after.get("indexType") or "")),
+            attribute=after.get("attribute"),
+            data_source_name=after.get("dataSourceName"),
             measurement_dimension=after.get("measurementDimension"),
             annual_target_value=after.get("annualTargetValue"),
             weight=after.get("weight"),
@@ -243,7 +306,16 @@ class PendingIndexSubmitSchema(BaseModel):
 
     id: int = Field(..., ge=1, description="候选ID")
     category: str = Field(..., min_length=1, max_length=100, description="指标分类")
+    attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
+    source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
     definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+
+    @field_validator("attribute")
+    @classmethod
+    def validate_attribute(cls, value: str | None) -> str | None:
+        if value is not None and value not in INDEX_ATTRIBUTES:
+            raise ValueError(f"指标属性无效：{value!r}，仅支持 {'/'.join(INDEX_ATTRIBUTES)}")
+        return value
 
 
 __all__ = [
@@ -258,6 +330,7 @@ __all__ = [
     "IndexQueryParam",
     "IndexRejectSchema",
     "IndexUpdateSchema",
+    "IndexVersionOutSchema",
     "PendingIndexCreateSchema",
     "PendingIndexOutSchema",
     "PendingIndexQueryParam",

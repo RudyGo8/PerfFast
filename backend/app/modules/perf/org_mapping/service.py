@@ -136,7 +136,17 @@ class OrgMappingService:
         await self._period(period_id)
         scope = await resolve_scope_dept_ids(self.auth, self.db)
         mappings, grants = await self._current(period_id, scope=scope)
-        return MappingResult(rows=[MappingRow.model_validate(row.source) for row in mappings], grants=grants)
+        return MappingResult(
+            rows=[MappingRow.model_validate(row.source) for row in mappings],
+            grants=grants,
+            confirmed=await self._confirmed(period_id),
+        )
+
+    async def _confirmed(self, period_id: int) -> bool:
+        """该周期是否已确认过人员映射（按确认行判断，不看授权行是否为空）。"""
+        return await self.db.scalar(
+            select(PeriodOrgMappingModel.period_id).where(PeriodOrgMappingModel.period_id == period_id).limit(1)
+        ) is not None
 
     async def _current(self, period_id: int, scope: list[int] | None = None):
         mapping_query = select(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id).order_by(PeriodOrgMappingModel.row_number)
@@ -291,6 +301,7 @@ class OrgMappingService:
                 issues=issues,
                 can_confirm=can_confirm,
                 preview_token=token,
+                confirmed=bool(current_rows),
             ),
             resolved,
             role_ids,
@@ -312,7 +323,7 @@ class OrgMappingService:
             await self.db.execute(delete(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id))
             self.db.add_all([PeriodOrgMappingModel(period_id=period_id, row_number=index, dept_id=plan.departments[index], source=row.model_dump()) for index, row in enumerate(rows, start=1)])
         elif not (preview.added or preview.removed):
-            return MappingResult(rows=rows, grants=preview.grants)
+            return MappingResult(rows=rows, grants=preview.grants, confirmed=bool(existing))
 
         # Only mutate mapping-owned records for this cycle. Leave existing workflows and manual grants intact.
         for grant in preview.removed:
@@ -336,4 +347,4 @@ class OrgMappingService:
             before_data={"rows": len(existing), "removed_grants": len(preview.removed)},
             after_data={"rows": len(rows), "added_grants": len(preview.added)},
         )
-        return MappingResult(rows=rows, grants=preview.grants)
+        return MappingResult(rows=rows, grants=preview.grants, confirmed=True)

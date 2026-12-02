@@ -194,16 +194,21 @@ async def _authenticate(
         raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
     user = CoreUserSchema.model_validate(user_obj)
 
+    # 当前生效身份由会话承载，切换身份后按钮/菜单按该角色裁剪（管理员与业务角色并存时防串权）
+    identity = user_info.get("identity") if isinstance(user_info.get("identity"), dict) else None
+
     # 实时从数据库刷新权限和菜单ID，确保管理员修改权限后立即生效
     if user_obj.is_superuser:
         permissions, menu_ids = [], []
     else:
-        permissions, menu_ids = LoginService._collect_permissions(user_obj)
+        permissions, menu_ids = LoginService._collect_permissions(user_obj, identity_role_code=(identity or {}).get("role_code"))
 
     return AuthSchema(
         user=user,
         permissions=permissions,
         menu_ids=menu_ids,
+        identity=identity,
+        session_id=session_id,
     )
 
 

@@ -286,6 +286,17 @@ const {
         formatter: (row: PerfDemandItem) => row.provider_dept_name || "—",
       },
       {
+        prop: "applied_depts",
+        label: t("module_perf.demand.appliedDepts"),
+        minWidth: 160,
+        showOverflowTooltip: true,
+        formatter: (row: PerfDemandItem) =>
+          (row.applied_depts ?? [])
+            .map((item) => item.dept_name)
+            .filter(Boolean)
+            .join("、") || "—",
+      },
+      {
         prop: "owner_name",
         label: t("module_perf.demand.owner"),
         width: 110,
@@ -337,6 +348,7 @@ const initialFormData: PerfDemandForm = {
   demand_content: "",
   demand_description: "",
   category: "",
+  applied_dept_ids: [],
   provider_dept_id: undefined,
   owner_id: undefined,
   deadline: null,
@@ -433,6 +445,19 @@ const formItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "applied_dept_ids",
+    label: t("module_perf.demand.appliedDepts"),
+    type: "select",
+    span: 12,
+    props: {
+      multiple: true,
+      collapseTags: true,
+      filterable: true,
+      clearable: true,
+      options: deptOptions.value,
+    },
+  },
+  {
     key: "owner_id",
     label: t("module_perf.demand.owner"),
     type: "select",
@@ -508,7 +533,13 @@ async function handleAdd() {
 }
 
 async function handleEdit(row: PerfDemandItem) {
-  await handleOpenDialog("update", Number(row.id), { ...row });
+  await handleOpenDialog("update", Number(row.id), {
+    ...row,
+    // 接口存的是 [{dept_id, dept_name}] 快照，表单编辑需要回填部门 ID 列表
+    applied_dept_ids: (row.applied_depts ?? [])
+      .map((item) => Number(item.dept_id))
+      .filter((id) => Number.isFinite(id) && id > 0),
+  });
 }
 
 async function loadOptions() {

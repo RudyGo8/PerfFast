@@ -19,8 +19,16 @@ from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 
 from .change_service import create_change_record, index_snapshot
-from .constants import CHANGE_CREATE, CHANGE_DELETE, CHANGE_UPDATE, INDEX_TYPES
-from .model import IndexLibraryDeptModel, IndexLibraryModel
+from .constants import (
+    CHANGE_CREATE,
+    CHANGE_DELETE,
+    CHANGE_UPDATE,
+    INDEX_ATTRIBUTES,
+    INDEX_TYPES,
+    index_type_filter_values,
+    normalize_index_type,
+)
+from .model import IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
 from .schema import (
     IndexChangeOutSchema,
     IndexCreateSchema,
@@ -30,6 +38,7 @@ from .schema import (
     IndexOutSchema,
     IndexQueryParam,
     IndexUpdateSchema,
+    IndexVersionOutSchema,
 )
 
 
@@ -50,8 +59,13 @@ class IndexLibraryService:
         if search:
             if search.name:
                 conditions.append(IndexLibraryModel.name.ilike(f"%{search.name}%"))
+            if search.code:
+                conditions.append(IndexLibraryModel.code.ilike(f"%{search.code}%"))
             if search.index_type:
-                conditions.append(IndexLibraryModel.index_type == search.index_type)
+                # 简称与旧全称都命中（旧库仍存「团队管理与个人成长指标」）
+                conditions.append(IndexLibraryModel.index_type.in_(index_type_filter_values(search.index_type)))
+            if search.attribute:
+                conditions.append(IndexLibraryModel.attribute == search.attribute)
             if search.category:
                 conditions.append(IndexLibraryModel.category == search.category)
             if search.status is not None:
@@ -62,31 +76,99 @@ class IndexLibraryService:
         total = (await self.db.execute(select(func.count()).select_from(IndexLibraryModel).where(*conditions))).scalar() or 0
         stmt = select(IndexLibraryModel).where(*conditions).order_by(IndexLibraryModel.sort_order.asc(), IndexLibraryModel.name.asc()).offset((page_no - 1) * page_size).limit(page_size)
         rows = (await self.db.execute(stmt)).scalars().all()
-        dept_map = await self._dept_pairs_by_index([row.id for row in rows])
         return PageResultSchema[IndexOutSchema](
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[IndexOutSchema.from_model(row, dept_map.get(row.id)) for row in rows],
+            items=await self._to_out_list(rows),
         )
 
     async def detail(self, id: int) -> IndexOutSchema:
         row = await self._get_or_404(id)
-        dept_map = await self._dept_pairs_by_index([id])
-        return IndexOutSchema.from_model(row, dept_map.get(id))
+        items = await self._to_out_list([row])
+        return items[0]
+
+    async def versions(self, id: int) -> list[IndexVersionOutSchema]:
+        """指标版本历史（新版本在前），供指标详情抽屉与合约引用核对。"""
+        await self._get_or_404(id)
+        rows = (
+            await self.db.execute(
+                select(IndexLibraryVersionModel)
+                .where(
+                    IndexLibraryVersionModel.index_id == id,
+                    IndexLibraryVersionModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(IndexLibraryVersionModel.version.desc())
+            )
+        ).scalars().all()
+        return [IndexVersionOutSchema.model_validate(row) for row in rows]
+
+    async def _to_out_list(self, rows: list[IndexLibraryModel]) -> list[IndexOutSchema]:
+        """批量补部门/取数源/使用频次，列表与详情共用，避免逐行查询。"""
+        ids = [row.id for row in rows]
+        dept_map = await self._dept_pairs_by_index(ids)
+        source_names = await self._dept_name_map({row.source_dept_id for row in rows if row.source_dept_id})
+        usage = await self._usage_counts(rows)
+        return [
+            IndexOutSchema.from_model(
+                row,
+                dept_map.get(row.id),
+                source_dept_name=source_names.get(row.source_dept_id) if row.source_dept_id else None,
+                usage_count=usage.get(row.id, 0),
+            )
+            for row in rows
+        ]
+
+    async def _usage_counts(self, rows: list[IndexLibraryModel]) -> dict[int, int]:
+        """历史使用频次 = 已签约经营合约引用该指标的次数（导航P2「按合约定义使用次数抓取」）。"""
+        if not rows:
+            return {}
+        # 跨模块只读统计：合约目标既可能存指标自增 ID，也可能存稳定 UUID，两者都计入。
+        from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+
+        refs: dict[str, int] = {}
+        for row in rows:
+            refs[str(row.id)] = row.id
+            if row.uuid:
+                refs[row.uuid] = row.id
+        counted = (
+            await self.db.execute(
+                select(
+                    ContractTargetModel.index_library_id,
+                    func.count(func.distinct(ContractTargetModel.contract_id)),
+                )
+                .join(ContractModel, ContractModel.id == ContractTargetModel.contract_id)
+                .where(
+                    ContractTargetModel.index_library_id.in_(list(refs)),
+                    ContractTargetModel.is_deleted.is_(False),  # noqa: E712
+                    ContractModel.is_deleted.is_(False),  # noqa: E712
+                    # 与 contract_service.SIGN_BOTH 一致：仅双方签署完成的合约计入使用次数
+                    ContractModel.sign_status == "both_signed",
+                )
+                .group_by(ContractTargetModel.index_library_id)
+            )
+        ).all()
+        result: dict[int, int] = {}
+        for ref, count in counted:
+            index_id = refs.get(str(ref))
+            if index_id is not None:
+                result[index_id] = result.get(index_id, 0) + int(count)
+        return result
 
     async def meta(self) -> IndexMetaOutSchema:
         """筛选/表单选项：4 类标准类型 + 库内分类 + 考核部门。"""
-        type_counts = dict(
-            (
-                await self.db.execute(
-                    select(IndexLibraryModel.index_type, func.count())
-                    .where(IndexLibraryModel.is_deleted.is_(False), IndexLibraryModel.status == 0)  # noqa: E712
-                    .group_by(IndexLibraryModel.index_type)
-                )
-            ).all()
-        )
+        raw_type_counts = (
+            await self.db.execute(
+                select(IndexLibraryModel.index_type, func.count())
+                .where(IndexLibraryModel.is_deleted.is_(False), IndexLibraryModel.status == 0)  # noqa: E712
+                .group_by(IndexLibraryModel.index_type)
+            )
+        ).all()
+        type_counts: dict[str, int] = {}
+        for raw_name, count in raw_type_counts:
+            label = normalize_index_type(raw_name)
+            type_counts[label] = type_counts.get(label, 0) + int(count)
         category_rows = (
             await self.db.execute(
                 select(IndexLibraryModel.category, func.count())
@@ -102,13 +184,13 @@ class IndexLibraryService:
                 .where(
                     DeptModel.is_deleted.is_(False),  # noqa: E712
                     DeptModel.status == 0,
-                    DeptModel.code.like("D%"),
                 )
                 .order_by(DeptModel.id)
             )
         ).all()
         return IndexMetaOutSchema(
             types=[IndexMetaItem(label=name, count=int(type_counts.get(name, 0))) for name in INDEX_TYPES],
+            attributes=list(INDEX_ATTRIBUTES),
             categories=[IndexMetaItem(label=category, count=int(count)) for category, count in category_rows],
             depts=[IndexDeptOption(value=dept_id, label=name) for dept_id, name in dept_rows],
         )
@@ -117,12 +199,16 @@ class IndexLibraryService:
         """新增指标申请：提交后进入三轮审批，不直接写指标库。"""
         await self._validate_depts(data.dept_ids)
         dept_names = await self._dept_names(data.dept_ids)
+        source_dept_name = await self._dept_name_or_404(data.source_dept_id)
         after: dict[str, Any] = {
             "name": data.name,
             "indexType": data.index_type,
+            "attribute": data.attribute,
             "category": data.category,
             "depts": "、".join(dept_names) if dept_names else None,
             "deptIds": data.dept_ids,
+            "dataSourceId": data.source_dept_id,
+            "dataSourceName": source_dept_name,
             "definition": data.definition,
             "targetRef": data.target_ref,
             "history": data.history,
@@ -150,6 +236,7 @@ class IndexLibraryService:
         field_map = {
             "name": "name",
             "index_type": "indexType",
+            "attribute": "attribute",
             "category": "category",
             "definition": "definition",
             "target_ref": "targetRef",
@@ -164,6 +251,9 @@ class IndexLibraryService:
             dept_names = await self._dept_names(data.dept_ids)
             after["deptIds"] = data.dept_ids
             after["depts"] = "、".join(dept_names) if dept_names else None
+        if "source_dept_id" in payload:
+            after["dataSourceId"] = data.source_dept_id
+            after["dataSourceName"] = await self._dept_name_or_404(data.source_dept_id)
 
         obj = await create_change_record(
             self.db,
@@ -234,6 +324,33 @@ class IndexLibraryService:
             return []
         rows = (await self.db.execute(select(DeptModel.name).where(DeptModel.id.in_(sorted(set(dept_ids)))).order_by(DeptModel.id))).scalars().all()
         return list(rows)
+
+    async def _dept_name_map(self, dept_ids: set[int]) -> dict[int, str]:
+        if not dept_ids:
+            return {}
+        rows = (
+            await self.db.execute(
+                select(DeptModel.id, DeptModel.name)
+                .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
+                .where(
+                    DeptModel.id.in_(sorted(dept_ids)),
+                    DeptModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).all()
+        result: dict[int, str] = {}
+        for dept_id, name in rows:
+            result[dept_id] = name
+        return result
+
+    async def _dept_name_or_404(self, dept_id: int | None) -> str | None:
+        """校验取数源部门存在并返回名称；未选时返回 None。"""
+        if dept_id is None:
+            return None
+        name = (await self._dept_name_map({dept_id})).get(dept_id)
+        if name is None:
+            raise CustomException(msg=f"取数源部门不存在: {dept_id}", code=RET.PARAMERR.code)
+        return name
 
     async def _dept_ids(self, index_id: int) -> list[int]:
         rows = (await self.db.execute(select(IndexLibraryDeptModel.dept_id).where(IndexLibraryDeptModel.index_id == index_id).order_by(IndexLibraryDeptModel.dept_id))).scalars().all()

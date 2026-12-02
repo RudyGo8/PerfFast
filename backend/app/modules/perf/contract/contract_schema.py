@@ -72,6 +72,7 @@ class ContractTargetInSchema(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     id: int | None = Field(default=None, ge=1, description="已有目标ID（不传表示新增）")
+    uuid: str | None = Field(default=None, max_length=64, description="已有目标UUID（稳定明细ID；与 id 二选一定位已有行）")
     source: ContractTargetSource = Field(default="manual", description="来源（strategy/library/ai/manual）")
     strategy_name: str | None = Field(default=None, max_length=200, description="二级策略名称")
     index_name: str | None = Field(default=None, max_length=500, description="指标名称")
@@ -98,15 +99,19 @@ class ContractStrategyOptionSchema(BaseModel):
     """战略承接选项（部门对应的二级策略）。"""
 
     id: int
+    uuid: str | None = Field(default=None, description="二级策略UUID（稳定引用）")
     strategy_name: str = Field(default="", description="所属一级策略名称")
     index_name: str = Field(description="二级策略名称（带入后作为指标名称）")
     measure_dimension: str | None = Field(default=None, description="衡量维度")
+    annual_target: str | None = Field(default=None, description="年度目标值（随战略带入，只读）")
 
 
 class ContractLibraryOptionSchema(BaseModel):
     """指标库选项。"""
 
     id: int
+    uuid: str | None = Field(default=None, description="指标库条目UUID（稳定引用）")
+    version: str | None = Field(default=None, description="指标库条目版本（最近更新时间）")
     name: str
     index_type: str
     category: str = ""
@@ -119,6 +124,7 @@ class ContractLibraryQueryParam(BaseModel):
     """指标库选项查询条件。"""
 
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID（用于默认过滤）")
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID（用于按周期解析部门范围）")
     index_type: str | None = Field(default=None, max_length=50, description="指标类型")
     keyword: str | None = Field(default=None, max_length=100, description="指标名称关键字")
 
@@ -179,8 +185,10 @@ class ContractApproveSchema(BaseModel):
 
 
 class ContractRejectSchema(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     contract_id: int = Field(..., ge=1, description="合约ID")
-    comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因")
+    comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因（必填）")
 
 
 class ContractSignSchema(BaseModel):
@@ -201,8 +209,11 @@ class ContractTargetOutSchema(_DecimalStrMixin, BaseSchema):
     annual_target: str | None = Field(default=None, description="年度目标值")
     weight: str | None = Field(default=None, description="权重（%），null=未填")
     cap_score: str | None = Field(default=None, description="赋分上限")
+    excess_score: str | None = Field(default=None, description="超额赋分值 = 权重 ×（赋分上限 − 100）/ 100")
     strategy_level2_id: str | None = Field(default=None, description="旧系统二级战略ID")
     index_library_id: str | None = Field(default=None, description="指标库ID")
+    index_library_uuid: str | None = Field(default=None, description="指标库条目UUID（稳定引用）")
+    index_snapshot: dict[str, Any] | None = Field(default=None, description="指标库引用版本快照")
     review_opinion: str | None = Field(default=None, description="初审意见")
     emt_opinion: str | None = Field(default=None, description="分管EMT意见")
     coo_opinion: str | None = Field(default=None, description="COO意见")
@@ -250,6 +261,7 @@ class ContractOutSchema(BaseSchema):
     target_count: int = Field(default=0, description="目标条数")
     weight_total: str | None = Field(default=None, description="权重合计")
     cap_score_total: str | None = Field(default=None, description="赋分上限合计")
+    team_weight_total: str | None = Field(default=None, description="团队管理指标权重合计（须 ≤ 10%）")
 
     @field_validator("approval_status", mode="before")
     @classmethod
@@ -346,3 +358,57 @@ class ContractTargetSheetQueryParam(BaseModel):
     contract_id: int | None = Field(default=None, ge=1, description="合约ID")
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+
+
+class ContractSignedQueryParam(BaseModel):
+    """已签约合约快照查询条件（评价模块按部门 + 周期取数）。"""
+
+    dept_id: int = Field(..., ge=1, description="考核部门ID")
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+    period_code: str | None = Field(default=None, max_length=20, description="周期编码（与 period_id 二选一）")
+
+
+class ContractSignedTargetOutSchema(BaseModel):
+    """已签约指标明细契约：以目标 uuid 为稳定主键，冻结后再取数。"""
+
+    uuid: str = Field(..., description="目标明细稳定UUID（跨模块引用键）")
+    seq: int = Field(default=0, description="行序号")
+    source: ContractTargetSource = Field(default="manual", description="来源")
+    strategy_name: str | None = Field(default=None, description="二级策略名称")
+    index_name: str | None = Field(default=None, description="指标名称")
+    index_type: str | None = Field(default=None, description="指标类型")
+    measure_dimension: str | None = Field(default=None, description="衡量维度")
+    annual_target: str | None = Field(default=None, description="年度目标值")
+    weight: str | None = Field(default=None, description="权重（%）")
+    cap_score: str | None = Field(default=None, description="赋分上限")
+    excess_score: str | None = Field(default=None, description="超额赋分值")
+    strategy_level2_id: str | None = Field(default=None, description="二级战略ID")
+    index_library_uuid: str | None = Field(default=None, description="指标库条目UUID")
+    index_snapshot: dict[str, Any] | None = Field(default=None, description="指标库引用版本快照")
+
+    @field_validator("weight", "cap_score", "excess_score", mode="before")
+    @classmethod
+    def serialize_decimal(cls, value: Any) -> Any:
+        if isinstance(value, Decimal):
+            return decimal_to_str(value)
+        return value
+
+
+class ContractSignedOutSchema(BaseModel):
+    """已签约合约快照（双方签署完成后冻结，供评价模块取数）。"""
+
+    contract_id: int
+    contract_uuid: str | None = None
+    period_id: int
+    period_code: str | None = None
+    dept_id: int
+    dept_name: str = ""
+    dept_type: str = ""
+    owner_name: str = ""
+    party_a_id: int | None = None
+    party_a_name: str = ""
+    party_b_id: int | None = None
+    party_b_name: str = ""
+    signed_time: DateTimeStr | None = None
+    frozen_time: DateTimeStr | None = Field(default=None, description="冻结时间（= 双方签署完成时间）")
+    targets: list[ContractSignedTargetOutSchema] = Field(default_factory=list, description="冻结指标明细")

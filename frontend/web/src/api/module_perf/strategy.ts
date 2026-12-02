@@ -42,6 +42,13 @@ export interface PerfTrackingBrief {
   risk_status: PerfStrategyRiskStatus;
 }
 
+/** 二级策略承接部门（承接部门 / 对应签订经营合约部门） */
+export interface PerfStrategyDeptRef {
+  dept_id: number;
+  dept_name: string;
+  relation: "host" | "contract";
+}
+
 /** 二级策略（承接层，旧库没有进度/风险字段） */
 export interface PerfStrategyL2 extends BaseType {
   level1_id: number;
@@ -53,7 +60,9 @@ export interface PerfStrategyL2 extends BaseType {
   q4_target?: string | null;
   dept_id?: number | null;
   dept_name?: string | null;
+  depts?: PerfStrategyDeptRef[];
   measurement_dimension?: string | null;
+  version?: number;
   sort_order?: number;
   status?: string;
 }
@@ -192,6 +201,68 @@ export interface PerfStrategySupportSave {
   non_self_strategy_bonus: number;
 }
 
+/** 承接部门下拉选项 */
+export interface PerfStrategyDeptOption {
+  value: number;
+  label: string;
+}
+
+/** 合约模块引用的稳定二级策略契约（uuid + version） */
+export interface PerfStrategyContractOption {
+  id: number;
+  uuid: string;
+  name: string;
+  level1_id: number;
+  level1_name: string;
+  annual_target?: string | null;
+  measurement_dimension?: string | null;
+  version: number;
+  dept_names: string[];
+}
+
+/** 战略主题新建/修改 */
+export interface PerfStrategySave {
+  name?: string;
+  theme?: string | null;
+  overview?: string | null;
+  leader_id?: number | null;
+  sort_order?: number;
+  status?: "active" | "inactive";
+}
+
+/** 一级策略新建/修改 */
+export interface PerfStrategyL1Save {
+  strategy_id?: number;
+  name?: string;
+  annual_target?: string | null;
+  q1_target?: string | null;
+  q2_target?: string | null;
+  q3_target?: string | null;
+  q4_target?: string | null;
+  overall_progress?: PerfStrategyProgressGrade;
+  risk_status?: PerfStrategyRiskStatus;
+  owner_id?: number | null;
+  leader_id?: number | null;
+  sort_order?: number;
+  status?: "active" | "inactive";
+}
+
+/** 二级策略新建/修改（承接部门全量替换） */
+export interface PerfStrategyL2Save {
+  level1_id?: number;
+  name?: string;
+  annual_target?: string | null;
+  q1_target?: string | null;
+  q2_target?: string | null;
+  q3_target?: string | null;
+  q4_target?: string | null;
+  measurement_dimension?: string | null;
+  host_dept_ids?: number[];
+  contract_dept_ids?: number[];
+  sort_order?: number;
+  status?: "active" | "inactive";
+}
+
 const PerfStrategyAPI = {
   /** 战略三级树（仪表盘与地图共用） */
   getTree(query: PerfStrategyTreeQuery = {}) {
@@ -242,6 +313,92 @@ const PerfStrategyAPI = {
       url: `${API_PATH}/support/list`,
       method: "get",
       params: query,
+    });
+  },
+
+  /** 承接部门选项（一级考核部门） */
+  getDeptOptions() {
+    return request<ApiResponse<PerfStrategyDeptOption[]>>({
+      url: `${API_PATH}/dept-options`,
+      method: "get",
+    });
+  },
+
+  /** 部门可承接的二级策略（合约引用契约） */
+  getContractOptions(deptId: number) {
+    return request<ApiResponse<PerfStrategyContractOption[]>>({
+      url: `${API_PATH}/options`,
+      method: "get",
+      params: { dept_id: deptId },
+    });
+  },
+
+  createStrategy(body: PerfStrategySave) {
+    return request<ApiResponse<PerfStrategyNode>>({
+      url: API_PATH,
+      method: "post",
+      data: body,
+    });
+  },
+
+  updateStrategy(id: number, body: PerfStrategySave) {
+    return request<ApiResponse<PerfStrategyNode>>({
+      url: `${API_PATH}/${id}`,
+      method: "put",
+      data: body,
+    });
+  },
+
+  deleteStrategy(id: number) {
+    return request<ApiResponse<{ deleted: number }>>({
+      url: `${API_PATH}/${id}`,
+      method: "delete",
+    });
+  },
+
+  createL1(body: PerfStrategyL1Save) {
+    return request<ApiResponse<PerfStrategyL1>>({
+      url: `${API_PATH}/l1`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  updateL1(id: number, body: PerfStrategyL1Save) {
+    return request<ApiResponse<PerfStrategyL1>>({
+      url: `${API_PATH}/l1/${id}`,
+      method: "put",
+      data: body,
+    });
+  },
+
+  deleteL1(id: number) {
+    return request<ApiResponse<{ deleted: number }>>({
+      url: `${API_PATH}/l1/${id}`,
+      method: "delete",
+    });
+  },
+
+  createL2(body: PerfStrategyL2Save) {
+    return request<ApiResponse<PerfStrategyL2>>({
+      url: `${API_PATH}/l2`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  updateL2(id: number, body: PerfStrategyL2Save) {
+    return request<ApiResponse<PerfStrategyL2>>({
+      url: `${API_PATH}/l2/${id}`,
+      method: "put",
+      data: body,
+    });
+  },
+
+  deleteL2(id: number) {
+    return request<ApiResponse<{ deleted: number }>>({
+      url: `${API_PATH}/l2/${id}`,
+      method: "delete",
     });
   },
 

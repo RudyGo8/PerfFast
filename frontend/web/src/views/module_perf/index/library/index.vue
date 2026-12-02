@@ -61,7 +61,7 @@
           <FaTableV2
             :columns="v2Columns"
             :data="data"
-            :width="2130"
+            :width="2560"
             :height="tableHeight"
             row-key="id"
           />
@@ -92,11 +92,13 @@ defineOptions({
 
 import { useWindowSize } from "@vueuse/core";
 import PerfIndexAPI, {
+  type PerfIndexAttribute,
   type PerfIndexItem,
   type PerfIndexMeta,
   type PerfIndexStatus,
 } from "@/api/module_perf/index";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
+import { useIndexFieldLabels } from "../components/index-labels";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
@@ -106,14 +108,16 @@ import { ElButton, ElMessage, ElResult, ElTag } from "element-plus";
 import { h } from "vue";
 
 const { t } = useI18n();
+const labels = useIndexFieldLabels();
 const { height: windowHeight } = useWindowSize();
 const tableHeight = computed(() => `${Math.max(320, windowHeight.value - 470)}px`);
 
-const meta = ref<PerfIndexMeta>({ types: [], categories: [], depts: [] });
+const meta = ref<PerfIndexMeta>({ types: [], attributes: [], categories: [], depts: [] });
 
 interface LibrarySearchForm {
   name?: string;
   index_type?: string;
+  attribute?: PerfIndexAttribute;
   category?: string;
   status?: PerfIndexStatus;
   dept_id?: number;
@@ -123,6 +127,7 @@ function emptySearchForm(): LibrarySearchForm {
   return {
     name: undefined,
     index_type: undefined,
+    attribute: undefined,
     category: undefined,
     status: undefined,
     dept_id: undefined,
@@ -150,6 +155,9 @@ const statusOptions = computed(() => [
   { label: t("module_perf.index.common.enabled"), value: 0 },
   { label: t("module_perf.index.common.disabled"), value: 1 },
 ]);
+const attributeOptions = computed(() =>
+  meta.value.attributes.map((item) => ({ label: item, value: item }))
+);
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
@@ -167,6 +175,17 @@ const searchItems = computed<SearchFormItem[]>(() => [
     props: {
       placeholder: t("module_perf.index.common.all"),
       options: typeOptions.value,
+      clearable: true,
+    },
+    span: 4,
+  },
+  {
+    label: labels.value.attribute,
+    key: "attribute",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.index.common.all"),
+      options: attributeOptions.value,
       clearable: true,
     },
     span: 4,
@@ -239,6 +258,7 @@ async function handleSearchBarSearch(params: LibrarySearchForm) {
   replaceSearchParams({
     name: params.name,
     index_type: params.index_type,
+    attribute: params.attribute,
     category: params.category,
     status: params.status,
     dept_id: params.dept_id,
@@ -277,12 +297,16 @@ async function openDetail(row: PerfIndexItem) {
 // ElTableV2 列：宽度合计与 :width 保持一致
 const v2Columns = computed<any[]>(() => [
   { key: "name", dataKey: "name", title: t("module_perf.index.common.name"), width: 220 },
+  { key: "code", dataKey: "code", title: labels.value.code, width: 120 },
   {
     key: "index_type",
     dataKey: "index_type",
     title: t("module_perf.index.common.indexType"),
     width: 160,
   },
+  { key: "attribute", dataKey: "attribute", title: labels.value.attribute, width: 110 },
+  { key: "usage_count", dataKey: "usage_count", title: labels.value.usageCount, width: 120 },
+  { key: "version", dataKey: "version", title: labels.value.version, width: 80 },
   {
     key: "category",
     dataKey: "category",
