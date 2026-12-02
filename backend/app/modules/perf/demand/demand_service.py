@@ -143,10 +143,11 @@ class DataDemandService:
         row = await self._get_or_404(id=id)
         payload = data.model_dump(exclude_unset=True)
         changed = {field: value for field, value in payload.items() if not _same(getattr(row, field), value)}
+        # 鉴权必须先于「无变更」早退：否则提交与当前值相同的入参即可拿回任意一条记录，
+        # 把无-op 更新变成越权读通道。
+        await self._assert_can_edit(row=row, fields=changed.keys())
         if not changed:
             return await self._to_out(id=id)
-
-        await self._assert_can_edit(row=row, fields=changed.keys())
 
         # before 快照必须在任何字段变更（含部门/负责人姓名快照解析）之前取
         before = self._snapshot(row)

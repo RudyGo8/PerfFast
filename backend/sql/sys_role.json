@@ -24,6 +24,54 @@
         "description": "仅能查看和操作自己的数据"
     },
     {
+        "name": "编制人",
+        "code": "editor",
+        "status": 0,
+        "order": 20,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "COO",
+        "code": "coo",
+        "status": 0,
+        "order": 40,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "CEO",
+        "code": "ceo",
+        "status": 0,
+        "order": 50,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "总裁办运营",
+        "code": "president_office_ops",
+        "status": 0,
+        "order": 60,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "系统管理员",
+        "code": "system_admin",
+        "status": 0,
+        "order": 70,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "数据提供方",
+        "code": "data_provider",
+        "status": 0,
+        "order": 80,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
         "name": "人力BP",
         "code": "hrbp",
         "status": 0,

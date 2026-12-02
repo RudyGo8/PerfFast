@@ -31,7 +31,6 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
-    FULL_SCOPE_ROLES,
     ROLE_CEO,
     ROLE_COO,
     ROLE_DATA_PROVIDER,
@@ -42,7 +41,7 @@ from app.modules.perf.constants import (
     ROLE_SYSTEM_ADMIN,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
-from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
+from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
@@ -318,23 +317,15 @@ class ReviewService:
         """管理员/总裁办运营可跨阶段操作（妙搭 `system_admin || president_office_ops`）。"""
         return bool(self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes or ROLE_PRESIDENT_OFFICE_OPS in codes
 
-    async def _scope_dept_ids(self, module: str | None = None) -> list[int] | None:
+    async def _scope_dept_ids(self, module: str | None = None, period_id: int | None = None) -> list[int] | None:
         """当前用户可访问的部门集合（None=全部）。
 
-        在 `org/scope.py` 的基础上补一层 `biz_user_role_dept`：EMT/COO 等角色的"分管部门"
-        只存在于角色授予表，旧 scope 解析器只认部门负责人与编制授权，直接复用会漏掉 EMT 的管辖范围。
+        统一走 `org/scope.py`，本服务不再另拼部门集合：此前这里额外并入本人在
+        `biz_user_role_dept` 的**全部**行且不分角色，会把 data_provider 等按「本人负责」
+        取数的角色的部门授予放大成评审可见范围，也绕开了周期映射。EMT 的管辖范围
+        解析器已按 role_id 精确覆盖，无需在此补。
         """
-        if not self.auth.user or not self.auth.user.id:
-            return []
-        if self.auth.user.is_superuser:
-            return None
-        codes = await self._role_codes()
-        if codes & FULL_SCOPE_ROLES:
-            return None
-        ids = set(await resolve_scope_dept_ids(self.auth, self.db, module) or [])
-        stmt = select(UserRoleDeptModel.dept_id).where(UserRoleDeptModel.user_id == self.auth.user.id)
-        ids.update((await self.db.execute(stmt)).scalars().all())
-        return sorted(ids)
+        return await resolve_scope_dept_ids(self.auth, self.db, module, period_id)
 
     async def _assert_self_eval_write(self, dept_id: int) -> None:
         """自评写权限：部门负责人 / 编制人（模块 self_evaluation）/ 运营 / 管理员。"""

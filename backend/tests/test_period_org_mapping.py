@@ -10,6 +10,7 @@ from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
+from app.modules.perf.org.scope import ScopeDeniedError, assert_dept_readable, resolve_scope_dept_ids
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.perf.org_mapping.schema import MappingRow
 from app.modules.perf.org_mapping.service import SHEET_NAME, OrgMappingService, read_mapping_workbook
@@ -117,6 +118,57 @@ async def test_cycle_grants_are_isolated_and_sync_is_idempotent(mapping_db):
     assert {grant.dept_id for grant in result.grants} == {1}
     with pytest.raises(CustomException, match="无权"):
         await allowed.preview(2, rows)
+
+
+async def test_confirmed_mapping_drives_dept_scope_per_period(mapping_db):
+    """映射确认后必须真正决定数据范围，且旧授予不得漏进已确认的周期。"""
+    mapping_db.add(UserRolesModel(user_id=2, role_id=2))  # RBAC 平面：本人持有 emt 角色
+    await mapping_db.flush()
+    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
+    head, manager = AuthSchema(user=CoreUserSchema(id=1)), AuthSchema(user=CoreUserSchema(id=2))
+
+    # 未确认映射的周期回落到全局授予，保持存量行为
+    assert await resolve_scope_dept_ids(head, mapping_db, period_id=2) == [1]
+    assert await resolve_scope_dept_ids(manager, mapping_db, period_id=2) == []
+
+    first = [mapping_row()]  # 组甲：负责人=本人1，EMT=本人2
+    preview = await service.preview(1, first)
+    await service.confirm(1, first, preview.preview_token)
+    second = [mapping_row(department="组乙")]  # 组乙：同样的责任人
+    preview = await service.preview(2, second)
+    await service.confirm(2, second, preview.preview_token)
+
+    assert await resolve_scope_dept_ids(manager, mapping_db, period_id=1) == [1]
+    assert await resolve_scope_dept_ids(manager, mapping_db, period_id=2) == [2]
+
+    # 本人1 的全局 head_id 仍指向组甲；周期2 已确认映射只给组乙，旧授予不得叠加进来
+    assert await resolve_scope_dept_ids(head, mapping_db) == [1]
+    assert await resolve_scope_dept_ids(head, mapping_db, period_id=2) == [2]
+    with pytest.raises(ScopeDeniedError):
+        await assert_dept_readable(head, mapping_db, 1, period_id=2)
+    await assert_dept_readable(head, mapping_db, 2, period_id=2)
+
+
+async def test_period_mapping_grants_reach_hrbp_and_party_a(mapping_db):
+    """人力BP 与签约甲方此前在解析器里没有分支，映射授予等于空转。"""
+    mapping_db.add_all([UserRolesModel(user_id=2, role_id=4), UserRolesModel(user_id=3, role_id=3)])
+    await mapping_db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    service = OrgMappingService(auth, mapping_db)
+    rows = [
+        MappingRow.model_validate(
+            {
+                "type": "业务", "system": "运营", "department": "组甲", "bp": "业务主管",
+                "dept_head": "", "dept_head_employee_no": "", "emt": "", "contract_party_a": "业务主管",
+                "identities": {"hrbp": "ou_verified", "contract_party_a": "ou_verified"},
+            }
+        )
+    ]
+    preview = await service.preview(1, rows)
+    assert {(grant.role_code, grant.user_id) for grant in preview.added} == {("hrbp", 2), ("contract_party_a", 2)}
+    await service.confirm(1, rows, preview.preview_token)
+
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=2)), mapping_db, period_id=1) == [1]
 
 
 async def test_unmatched_edit_keeps_existing_grant_until_explicit_removal(mapping_db):

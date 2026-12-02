@@ -35,6 +35,11 @@ ALL_ROLES: Final = (
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
 FULL_SCOPE_ROLES: Final = frozenset({ROLE_SYSTEM_ADMIN, ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
 
+# 由人员映射表按周期确认的责任角色，取值必须与 `org_mapping.schema.RoleCode` 一致。
+# 某周期一旦有确认过的映射授权，这四个角色在该周期的部门范围以映射为准（全局授予不参与），
+# 否则责任人换岗后仍能用旧授予访问新周期数据。编制人不在其中：它按模块授权，与周期无关。
+PERIOD_MAPPED_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EMT, ROLE_HRBP, ROLE_CONTRACT_PARTY_A})
+
 # ==================== 数据范围 ====================
 # 来源：shared/api.interface.ts  DataScopeType
 SCOPE_ALL: Final = "all"

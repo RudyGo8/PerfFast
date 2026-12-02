@@ -11,7 +11,8 @@
   "index:approve 按要求只授予 president_office_ops；但 app/modules/perf/index/constants.py 的 ROUND_ROLE 要求第 2 轮 emt、第 3 轮 coo 具备审批角色，且接口由 AuthPermission(['module_perf:index:approve']) 把门 → 当前 EMT/COO 无法完成 2/3 轮审批（403）。需业务裁决：是否给 emt/coo 补 index:approve。",
   "index:add/edit/delete 授予 dept_head/editor/president_office_ops（指标管理页可见角色中可能发起变更的最小集）；矩阵未标注动作级权限，若 emt/coo/ceo/data_provider 也可发起指标变更，需补。",
   "review:save 授予 dept_head/editor/ops（服务层 _assert_self_eval_write 允许）；review:submit/launch 仅授予 dept_head/ops（服务层 _assert_dept_head 只允许被考核人本人/运营）。矩阵未说明编制人是否可代提交，若需要则要改服务层而非种子。",
-  "module_perf:feishu:query/sync 不在 27 页矩阵内，按运营职责最小授予 president_office_ops。"
+  "module_perf:feishu:query/sync 不在 27 页矩阵内，按运营职责最小授予 president_office_ops。",
+  "hrbp 与 contract_party_a 不在 27 页矩阵内（由人员映射表新引入），此前零授权导致这两个角色登录后全量 403。现按最小职责授予：甲方给合约查看/签署，签约身份仍由 contract_service.sign 的 contract.party_a_id == 本人 把门，授角色本身签不了他人合约；人力BP 只给只读（合约/评价/工作台/周期），因为服务层没有任何写路径识别 hrbp，给写权限只会扩大攻击面而不产生功能。两者的页面级职责仍需业务确认。"
  ],
  "grants": [
   {
@@ -101,6 +102,22 @@
   {
    "role_code": "ceo",
    "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:contract:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:contract:sign"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:period:query"
   },
   {
    "role_code": "coo",
@@ -481,6 +498,22 @@
   {
    "role_code": "emt",
    "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:contract:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:period:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:review:query"
   },
   {
    "role_code": "president_office_ops",

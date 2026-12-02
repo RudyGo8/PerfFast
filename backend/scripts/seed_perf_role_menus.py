@@ -6,6 +6,9 @@
 
 幂等：已存在的 `(role_id, menu_id)` 跳过；只增不删，不覆盖手工授予。
 
+启动时 `app/scripts/initialize.py` 会用同一份解析逻辑补齐授权，但只针对**零授权的角色**，
+以免把管理员手工收回的权限重新授予。本脚本按 pair 增量补齐，用于给已有授权的角色补新增权限码。
+
 用法（默认 dry-run，只打印将要写入的行）：
     cd backend
     DATABASE_NAME=perf_fast_etl uv run python -m scripts.seed_perf_role_menus
@@ -17,7 +20,6 @@
 import argparse
 import asyncio
 import json
-from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +28,8 @@ from sqlalchemy import select
 from app.config.setting import settings
 from app.core.base_model import MappedBase
 from app.core.database import async_db_session
-from app.modules.system.menu.model import MenuModel
 from app.modules.system.role.model import RoleMenusModel, RoleModel
+from app.scripts.initialize import InitializeData
 from app.utils.import_util import ImportUtil
 
 # 导入全部模型：RoleModel 的关系映射引用 DeptModel/UserModel，缺一即 configure_mappers 失败
@@ -49,61 +51,13 @@ async def run(apply: bool) -> int:
     grants = load_grants()
 
     async with async_db_session() as db:
-        role_map = dict((await db.execute(select(RoleModel.code, RoleModel.id))).all())
-        menu_rows = (await db.execute(select(MenuModel.id, MenuModel.permission, MenuModel.parent_id))).all()
+        granted_menus_by_role, unknown = await InitializeData.resolve_role_menu_grants(db, grants)
+        code_by_id = dict((await db.execute(select(RoleModel.id, RoleModel.code))).all())
+        existing = {(row[0], row[1]) for row in (await db.execute(select(RoleMenusModel.role_id, RoleMenusModel.menu_id))).all()}
 
-    menu_parent = {row[0]: row[2] for row in menu_rows}
-    menus_by_permission: dict[str, set[int]] = defaultdict(set)
-    for menu_id, permission, _parent_id in menu_rows:
-        if permission:
-            menus_by_permission[permission].add(menu_id)
-
-    unknown_roles: set[str] = set()
-    unknown_permissions: set[str] = set()
-    granted_menus_by_role: dict[int, set[int]] = defaultdict(set)
-    permission_count_by_role: Counter[str] = Counter()
-
-    def resolve_permission(permission: str) -> set[int]:
-        if permission.endswith(":*"):
-            prefix = permission[:-1]
-            return {menu_id for perm, ids in menus_by_permission.items() if perm.startswith(prefix) for menu_id in ids}
-        return menus_by_permission.get(permission, set())
-
-    for item in grants:
-        role_code = str(item.get("role_code") or "")
-        permission = str(item.get("permission") or "")
-        role_id = role_map.get(role_code)
-        if role_id is None:
-            unknown_roles.add(role_code)
-            continue
-        if not permission:
-            unknown_permissions.add(role_code)
-            continue
-        menu_ids = resolve_permission(permission)
-        if not menu_ids:
-            unknown_permissions.add(permission)
-            continue
-        granted_menus_by_role[role_id].update(menu_ids)
-        permission_count_by_role[role_code] += len(menu_ids)
-
-    if unknown_roles or unknown_permissions:
-        print(f"❌ 未解析的角色码：{sorted(unknown_roles)}")
-        print(f"❌ 未解析的权限码：{sorted(unknown_permissions)}")
+    if unknown:
+        print(f"❌ 未解析的角色码或权限码：{sorted(unknown)}")
         return 1
-
-    # 补齐父级目录：前端菜单树需要父节点才能挂上页面
-    for menu_ids in granted_menus_by_role.values():
-        for menu_id in list(menu_ids):
-            parent_id = menu_parent.get(menu_id)
-            while parent_id is not None:
-                menu_ids.add(parent_id)
-                parent_id = menu_parent.get(parent_id)
-
-    async with async_db_session() as db:
-        existing = {
-            (row[0], row[1])
-            for row in (await db.execute(select(RoleMenusModel.role_id, RoleMenusModel.menu_id))).all()
-        }
 
     pending = [
         (role_id, menu_id)
@@ -112,13 +66,10 @@ async def run(apply: bool) -> int:
         if (role_id, menu_id) not in existing
     ]
 
-    code_by_id = {role_id: code for code, role_id in role_map.items()}
     print(f"目标库：{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
     for role_id in sorted(granted_menus_by_role):
-        code = code_by_id[role_id]
         print(
-            f"  {code:<22} 权限节点 {permission_count_by_role[code]:>3}，"
-            f"菜单行（含父级）{len(granted_menus_by_role[role_id]):>3}，"
+            f"  {code_by_id[role_id]:<22} 菜单行（含父级）{len(granted_menus_by_role[role_id]):>3}，"
             f"待新增 {sum(1 for role, _ in pending if role == role_id):>3}"
         )
     print(f"合计待新增 {len(pending)} 行（库内已存在的 (role_id, menu_id) 自动跳过）")

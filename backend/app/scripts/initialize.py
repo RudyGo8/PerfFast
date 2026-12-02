@@ -184,6 +184,11 @@ class InitializeData:
         for model in self.prepare_init_models:
             table_name = model.__tablename__
 
+            # 角色授权按角色粒度补齐，存量库也要生效，故先于「整表有数据就跳过」判定
+            if table_name == "sys_role_menus":
+                await self.sync_role_menus(db)
+                continue
+
             data = self.__load_json(table_name)
             if not data:
                 logger.info(f"⏭️  跳过 {table_name} 表，无初始化数据")
@@ -200,8 +205,6 @@ class InitializeData:
                     objs = self.__create_objects_with_children(data, model)
                 elif table_name == "sys_dict_data":
                     objs = await self.__create_dict_data_objs(db, data)
-                elif table_name == "sys_role_menus":
-                    objs = await self.__create_role_menu_objs(db, data)
                 else:
                     objs = [model(**item) for item in data]
 
@@ -220,30 +223,87 @@ class InitializeData:
             logger.info(f"⏭️  {len(skipped)} 张表已有数据，跳过初始化：{', '.join(skipped)}")
 
     @staticmethod
-    async def __create_role_menu_objs(db: AsyncSession, data: list[dict]) -> list[RoleMenusModel]:
-        """角色菜单种子：按 `role_code` + `permission` 解析为库内 id。
+    async def resolve_role_menu_grants(db: AsyncSession, grants: list[dict]) -> tuple[dict[int, set[int]], set[str]]:
+        """把 `role_code` + `permission` 授予解析为 `{role_id: {menu_id}}`，并补齐父级目录。
 
         早期种子用数字 `role_id`/`menu_id` 绑定，一旦库内角色集合与预期不同（例如先由 ETL
         建了 8 个业务角色，编号 1..8 与内置 SUPER_ADMIN/ADMIN/USER 完全错位），数字就会指向
         错误角色，把系统管理权限（用户删除、角色分配权限）误授给业务角色。改用业务键解析，
         找不到即跳过，杜绝编号漂移带来的越权。
-        """
-        role_codes = {item.get("role_code") for item in data if item.get("role_code")}
-        permissions = {item.get("permission") for item in data if item.get("permission")}
-        role_map = dict((await db.execute(select(RoleModel.code, RoleModel.id).where(RoleModel.code.in_(role_codes)))).all())
-        menu_map = dict((await db.execute(select(MenuModel.permission, MenuModel.id).where(MenuModel.permission.in_(permissions)))).all())
 
-        objs: list[RoleMenusModel] = []
-        for item in data:
-            role_code = item.get("role_code")
-            permission = item.get("permission")
+        `permission` 支持 `前缀:*` 通配；父级目录必须一并授予，否则前端菜单树挂不上页面。
+        返回 `(授予集合, 未解析的角色码或权限码)`，由调用方决定告警还是报错。
+        """
+        role_map = dict((await db.execute(select(RoleModel.code, RoleModel.id))).all())
+        menu_rows = (await db.execute(select(MenuModel.id, MenuModel.permission, MenuModel.parent_id))).all()
+        menu_parent = {row[0]: row[2] for row in menu_rows}
+        menus_by_permission: dict[str, set[int]] = {}
+        for menu_id, permission, _parent_id in menu_rows:
+            if permission:
+                menus_by_permission.setdefault(permission, set()).add(menu_id)
+
+        def resolve_permission(permission: str) -> set[int]:
+            if permission.endswith(":*"):
+                prefix = permission[:-1]
+                return {menu_id for perm, ids in menus_by_permission.items() if perm.startswith(prefix) for menu_id in ids}
+            return menus_by_permission.get(permission, set())
+
+        granted: dict[int, set[int]] = {}
+        unknown: set[str] = set()
+        for item in grants:
+            role_code = str(item.get("role_code") or "")
+            permission = str(item.get("permission") or "")
             role_id = role_map.get(role_code)
-            menu_id = menu_map.get(permission)
-            if role_id is None or menu_id is None:
-                logger.warning(f"⚠️  角色菜单种子跳过：role_code={role_code} permission={permission}（库内不存在）")
+            if role_id is None:
+                unknown.add(role_code)
                 continue
-            objs.append(RoleMenusModel(role_id=role_id, menu_id=menu_id))
-        return objs
+            menu_ids = resolve_permission(permission)
+            if not menu_ids:
+                unknown.add(permission or role_code)
+                continue
+            granted.setdefault(role_id, set()).update(menu_ids)
+
+        for menu_ids in granted.values():
+            for menu_id in list(menu_ids):
+                parent_id = menu_parent.get(menu_id)
+                while parent_id is not None:
+                    menu_ids.add(parent_id)
+                    parent_id = menu_parent.get(parent_id)
+        return granted, unknown
+
+    @staticmethod
+    async def sync_role_menus(db: AsyncSession) -> None:
+        """按业务键补齐角色菜单授权，对存量库同样生效。
+
+        与整表「有数据就跳过」不同，这里按**角色**判定：只给一条授权都没有的角色播种。
+        已有授权的角色一律不动——否则管理员手工收回的权限会在每次启动被重新授予。
+        """
+        grants = list(InitializeData.__load_json("sys_role_menus"))
+        perf_seed = SCRIPT_DIR / "sys_role_menus_perf.json"
+        if perf_seed.exists():
+            payload = json.loads(perf_seed.read_text(encoding="utf-8"))
+            grants.extend(payload.get("grants", []) if isinstance(payload, dict) else payload)
+        if not grants:
+            return
+
+        granted, unknown = await InitializeData.resolve_role_menu_grants(db, grants)
+        for key in sorted(unknown):
+            logger.warning(f"⚠️  角色菜单种子跳过：{key}（库内不存在对应角色或权限）")
+
+        existing = (await db.execute(select(RoleMenusModel.role_id, RoleMenusModel.menu_id))).all()
+        configured_roles = {row[0] for row in existing}
+        known_pairs = {(row[0], row[1]) for row in existing}
+        pending = [
+            RoleMenusModel(role_id=role_id, menu_id=menu_id)
+            for role_id, menu_ids in sorted(granted.items())
+            if role_id not in configured_roles
+            for menu_id in sorted(menu_ids)
+            if (role_id, menu_id) not in known_pairs
+        ]
+        if pending:
+            db.add_all(pending)
+            await db.flush()
+            logger.info(f"✅ 已向 sys_role_menus 补齐 {len(pending)} 行授权（仅覆盖此前零授权的角色）")
 
     @staticmethod
     async def __create_dict_data_objs(db: AsyncSession, data: list[dict]) -> list[DictDataModel]:

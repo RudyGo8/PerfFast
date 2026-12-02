@@ -316,7 +316,7 @@ class ContractService:
             dept_id, period_id = contract.dept_id, contract.period_id
         if dept_id is None or period_id is None:
             raise CustomException(msg="请选择考核部门与考核周期", code=RET.PARAMERR.code)
-        await self._assert_dept_readable(dept_id)
+        await self._assert_dept_readable(dept_id, period_id)
 
         dept = await self._get_dept(dept_id)
         period = await self._get_period(period_id)
@@ -347,7 +347,7 @@ class ContractService:
         """
         dept = await self._get_dept(data.dept_id)
         period = await self._get_period(data.period_id)
-        await self._assert_dept_writable(dept.id)
+        await self._assert_dept_writable(dept.id, period.id)
 
         contract = await self._find_contract(dept_id=dept.id, period_id=period.id)
         if data.contract_id is not None and (contract is None or contract.id != data.contract_id):
@@ -369,7 +369,7 @@ class ContractService:
     async def submit(self, data: ContractSubmitSchema) -> ContractDetailOutSchema:
         """提交审批：`draft` / `rejected` → `pending_review`，驳回后重提轮次 +1。"""
         contract = await self._get_contract(data.contract_id)
-        await self._assert_dept_writable(contract.dept_id)
+        await self._assert_dept_writable(contract.dept_id, contract.period_id)
         if contract.approval_status not in EDITABLE_STATUSES:
             raise CustomException(msg="仅草稿或已驳回状态的合约可提交", code=RET.CONFLICT.code)
 
@@ -818,32 +818,36 @@ class ContractService:
 
     # ==================== 数据范围与权限 ====================
 
-    async def _scope(self) -> list[int] | None:
-        return await resolve_scope_dept_ids(self.auth, self.db, MODULE_CONTRACT)
+    async def _scope(self, period_id: int | None = None) -> list[int] | None:
+        return await resolve_scope_dept_ids(self.auth, self.db, MODULE_CONTRACT, period_id)
 
     async def _is_admin(self) -> bool:
         if self.auth.user.is_superuser:
             return True
         return ROLE_SYSTEM_ADMIN in await get_user_role_codes(self.auth, self.db)
 
-    async def _assert_dept_readable(self, dept_id: int) -> None:
-        scope = await self._scope()
+    async def _assert_dept_readable(self, dept_id: int, period_id: int | None = None) -> None:
+        scope = await self._scope(period_id)
         if scope is None or dept_id in scope:
             return
         raise CustomException(msg="无权访问该部门数据", code=RET.FORBIDDEN.code)
 
-    async def _assert_dept_writable(self, dept_id: int) -> None:
-        scope = await self._scope()
+    async def _assert_dept_writable(self, dept_id: int, period_id: int | None = None) -> None:
+        scope = await self._scope(period_id)
         if scope is None or dept_id in scope:
             return
         raise CustomException(msg="无权操作该部门合约", code=RET.FORBIDDEN.code)
 
     async def _assert_visible(self, contract: ContractModel) -> None:
-        """记录级校验：部门在范围内，或本人是甲方/乙方。"""
+        """记录级校验：部门在范围内，或本人是甲方/乙方。
+
+        部门范围按**合约所属周期**解析：责任人换岗后不得凭旧周期的授予读写新周期合约。
+        甲方/乙方是合约上的身份快照，与周期无关，故仍直接放行。
+        """
         user_id = self._user_id()
         if user_id in (contract.party_a_id, contract.party_b_id):
             return
-        await self._assert_dept_readable(contract.dept_id)
+        await self._assert_dept_readable(contract.dept_id, contract.period_id)
 
     @staticmethod
     def _scope_condition(scope: list[int] | None):
