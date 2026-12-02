@@ -115,7 +115,8 @@ if [[ ! -e "$release" && ! -L "$release" ]]; then
     release_step '构建 Web' pnpm --dir frontend/web build
     assert_source
     # 只使用提交里的文件，排除开发环境配置、运行数据与本地依赖。
-    build_backend() { git archive "$revision" | docker build -f docker/backend/Dockerfile -t "perffast-backend:$revision" -; }
+    # --network=host：本机 BuildKit 构建容器直连外网会断流（实测 200kB/s 后超时），走宿主网络才正常。
+    build_backend() { git archive "$revision" | docker build --network=host -f docker/backend/Dockerfile -t "perffast-backend:$revision" -; }
     release_step '构建后端镜像' build_backend
     pack_release() {
         cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
