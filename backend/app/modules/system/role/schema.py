@@ -1,11 +1,15 @@
+from typing import Literal
+
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    computed_field,
     field_validator,
     model_validator,
 )
 
+from app.config.setting import settings
 from app.core.base_schema import BaseQueryParam, BaseSchema, UserByQueryParam, UserBySchema
 from app.core.validator import (
     role_permission_request_validator,
@@ -83,6 +87,12 @@ class RoleOutSchema(RoleCreateSchema, BaseSchema, UserBySchema):
 
     menus: list[MenuOutSchema] = Field(default_factory=list, description="角色菜单列表")
     depts: list[DeptOutSchema] = Field(default_factory=list, description="角色部门列表")
+
+    @computed_field
+    @property
+    def category(self) -> Literal["system", "business"]:
+        return "business" if self.code in settings.BUSINESS_ROLE_CODES else "system"
+
 
 
 class RoleQueryParam(BaseQueryParam, UserByQueryParam):

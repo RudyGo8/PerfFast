@@ -1,8 +1,11 @@
 import re
+from typing import Annotated
+from unicodedata import normalize
 from urllib.parse import urlparse
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     EmailStr,
     Field,
@@ -20,6 +23,15 @@ PASSWORD_FIELD_DESC = (
     f"密码（{settings.PASSWORD_MIN_LENGTH}-{settings.PASSWORD_MAX_LENGTH} 位，"
     "需包含字母、数字、符号中的至少两类）"
 )
+
+
+def _normalize_employee_number(value: object) -> object:
+    if isinstance(value, str):
+        return normalize("NFKC", value).strip() or None
+    return value
+
+
+EmployeeNumber = Annotated[str | None, BeforeValidator(_normalize_employee_number)]
 
 
 class CurrentUserUpdateSchema(BaseModel):
@@ -130,6 +142,7 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     """
 
     username: str | None = Field(default=None, min_length=3, max_length=64, description="用户名")
+    employee_no: EmployeeNumber = Field(default=None, max_length=64, description="工号")
     password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
@@ -189,12 +202,13 @@ class UserUpdateSchema(CurrentUserUpdateSchema):
     model_config = ConfigDict(from_attributes=True)
 
     username: str | None = Field(default=None, max_length=64, description="用户名")
+    employee_no: EmployeeNumber = Field(default=None, max_length=64, description="工号")
     password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
     dept_id: int | None = Field(default=None, description="部门ID")
-    role_ids: list[int] | None = Field(default=[], description="角色ID列表")
-    position_ids: list[int] | None = Field(default=[], description="岗位ID列表")
+    role_ids: list[int] | None = Field(default=None, description="系统角色ID列表；省略时保持，空数组时清空")
+    position_ids: list[int] | None = Field(default=None, description="岗位ID列表")
 
     @field_validator("password")
     @classmethod
@@ -222,6 +236,7 @@ class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
 
     id: int = Field(default=0, description="主键ID")
     username: str | None = Field(default=None, max_length=64, description="用户名")
+    employee_no: EmployeeNumber = Field(default=None, max_length=64, description="工号")
     name: str | None = Field(default=None, max_length=32, description="名称")
     mobile: str | None = Field(default=None, max_length=11, description="手机号")
     email: EmailStr | None = Field(default=None, description="邮箱")
@@ -231,6 +246,7 @@ class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
     description: str | None = Field(default=None, max_length=255, description="备注")
     dept_id: int | None = Field(default=None, description="部门ID")
     role_ids: list[int] | None = Field(default=[], description="角色ID列表")
+    system_role_ids: list[int] = Field(default_factory=list, description="系统角色ID列表")
     position_ids: list[int] | None = Field(default=[], description="岗位ID列表")
     dept_name: str | None = Field(default=None, description="部门名称")
     is_superuser: bool = Field(default=False, description="是否超管")

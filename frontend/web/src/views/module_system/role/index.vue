@@ -74,7 +74,8 @@
           max-height="70vh"
         >
           <template #data_scope="{ row }">
-            <FaStatusTag v-if="row?.data_scope === 1" type="primary" label="仅本人数据权限" />
+            <FaStatusTag v-if="row?.category === 'business'" type="info" label="由业务身份解析" />
+            <FaStatusTag v-else-if="row?.data_scope === 1" type="primary" label="仅本人数据权限" />
             <FaStatusTag
               v-else-if="row?.data_scope === 2"
               type="warning"
@@ -204,6 +205,21 @@ function buildRoleReplaceParams(p: RoleSearchForm): Record<string, unknown> {
   };
 }
 
+/** 系统角色 / 绩效角色：绩效角色编码由业务身份模块固定，不能在角色管理中删除或改码 */
+const FIXED_SYSTEM_ROLE_CODES = new Set(["SUPER_ADMIN", "ADMIN", "USER"]);
+const PROTECTED_ROLE_STATUS_CODES = new Set(["SUPER_ADMIN", "ADMIN", "system_admin"]);
+
+function isFixedRole(role: { category?: RoleTable["category"]; code: string }) {
+  return role.category === "business" || FIXED_SYSTEM_ROLE_CODES.has(role.code);
+}
+
+function roleTypeCell(row: RoleTable) {
+  return h(StatusTag, {
+    type: row.category === "business" ? "warning" : "info",
+    label: row.category === "business" ? "绩效角色" : "系统角色",
+  });
+}
+
 function deptsCell(row: RoleTable) {
   const list = row.depts;
   if (!list?.length) {
@@ -234,7 +250,7 @@ function buildRoleRowActions(
     onDelete: (id: number, name: string) => void;
   }
 ): TableOperationAction[] {
-  const isSys = row.id === 1;
+  const isSys = row.code === "SUPER_ADMIN";
   const warnSys = () => ElMessage.warning("系统默认角色，不可操作");
 
   const all: TableOperationAction[] = [
@@ -282,10 +298,14 @@ function buildRoleRowActions(
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:role:delete",
-      disabled: isSys,
+      disabled: isSys || isFixedRole(row),
       run: () => {
         if (isSys) {
           warnSys();
+          return;
+        }
+        if (isFixedRole(row)) {
+          ElMessage.warning("固定角色编码不能删除");
           return;
         }
         ctx.onDelete(row.id!, row.name ?? "");
@@ -406,7 +426,7 @@ const formData = ref<RoleForm>({
   description: undefined,
 });
 
-const CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{1,15}$/;
+const CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{1,63}$/;
 
 const rules = reactive({
   name: [{ required: true, message: "请输入角色名称", trigger: "blur" }],
@@ -414,7 +434,7 @@ const rules = reactive({
     { required: true, message: "请输入角色编码", trigger: "blur" },
     {
       pattern: CODE_PATTERN,
-      message: "字母开头，2-16位字母/数字/下划线",
+      message: "字母开头，2–64 位字母、数字或下划线",
       trigger: "blur",
     },
   ],
@@ -499,8 +519,9 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
     type: "input",
     span: 24,
     props: {
-      placeholder: "字母开头，2-16位字母/数字/下划线",
-      maxlength: 16,
+      placeholder: "字母开头，2–64 位字母、数字或下划线",
+      maxlength: 64,
+      disabled: Boolean(formData.value.id && isFixedRole(formData.value)),
       showWordLimit: true,
     },
   },
@@ -510,6 +531,7 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
     type: "radiogroup",
     span: 24,
     props: {
+      disabled: PROTECTED_ROLE_STATUS_CODES.has(formData.value.code),
       options: [
         { label: "启用", value: 0 },
         { label: "停用", value: 1 },
@@ -560,14 +582,23 @@ const {
       { prop: "name", label: "角色名称", minWidth: 120, showOverflowTooltip: true },
       { prop: "code", label: "角色编码", minWidth: 130, showOverflowTooltip: true },
       {
+        prop: "role_type",
+        label: "角色类型",
+        width: 100,
+        formatter: (row: RoleTable) => roleTypeCell(row),
+      },
+      {
         prop: "data_scope",
         label: "数据权限",
         minWidth: 160,
-        status: {
-          1: { type: "primary", text: "仅本人数据权限" },
-          2: { type: "warning", text: "本部门及以下数据权限" },
-          3: { type: "success", text: "全部数据权限" },
-        },
+        formatter: (row: RoleTable) =>
+          row.category === "business"
+            ? "由业务身份解析"
+            : ({
+                1: "仅本人数据权限",
+                2: "本部门及以下数据权限",
+                3: "全部数据权限",
+              }[row.data_scope as 1 | 2 | 3] ?? "—"),
       },
       {
         prop: "depts",
@@ -653,6 +684,10 @@ async function onResetSearch() {
 async function handleBatchDelete() {
   const ids = selectedIds.value;
   if (ids.length === 0) return;
+  if (selectedRows.value.some(isFixedRole)) {
+    ElMessage.warning("固定角色不能删除");
+    return;
+  }
   try {
     await confirmBatchDelete(
       ids.length,
@@ -675,6 +710,13 @@ async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
     ElMessage.warning("请先选择要操作的数据");
+    return;
+  }
+  if (
+    value === "disable" &&
+    selectedRows.value.some((role) => PROTECTED_ROLE_STATUS_CODES.has(role.code))
+  ) {
+    ElMessage.warning("管理员角色不能停用");
     return;
   }
   try {

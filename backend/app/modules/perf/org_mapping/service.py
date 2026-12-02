@@ -1,0 +1,339 @@
+"""核对并同步明确考核周期的组织责任映射。"""
+
+import hmac
+import json
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+from pydantic import ValidationError
+from sqlalchemy import delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.common.enums import RET
+from app.config.setting import settings
+from app.core.base_schema import AuthSchema
+from app.core.exceptions import CustomException
+from app.modules.perf.audit.audit_service import record_audit_log
+from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE
+from app.modules.perf.org.scope import resolve_scope_dept_ids
+from app.modules.perf.period.model import PeriodModel
+from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel
+
+from .model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from .schema import (
+    MAX_ROWS,
+    GrantView,
+    MappingIssue,
+    MappingPreview,
+    MappingResult,
+    MappingRow,
+    PeriodOption,
+    RoleCode,
+)
+
+SHEET_NAME = "26年下半年-人员（部门）映射表"
+HEADERS = ("类型", "体系", "部门", "所属BP", "部门负责人", "部门负责人.工号", "分管EMT(负责人)", "签约甲方")
+SOURCE_FIELDS = ("type", "system", "department", "bp", "dept_head", "dept_head_employee_no", "emt", "contract_party_a")
+RESPONSIBILITIES: dict[RoleCode, str] = {"hrbp": "bp", "dept_head": "dept_head", "emt": "emt", "contract_party_a": "contract_party_a"}
+EDIT_PERMISSIONS = {"module_perf:dept:edit", "module_perf:user:assign"}
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+MAX_WORKBOOK_SIZE = 64 * 1024 * 1024
+FEISHU_OPEN_ID = re.compile(r"ou_[A-Za-z0-9_-]{1,61}\Z")
+
+
+def normalized(value: str | None) -> str:
+    return unicodedata.normalize("NFKC", value or "").strip()
+
+
+def cell_text(cell) -> str:
+    value = cell.value
+    if isinstance(value, int) and re.fullmatch(r"0{1,64}", cell.number_format or ""):
+        return str(value).zfill(len(cell.number_format))
+    return "" if value is None else str(value)
+
+
+def read_mapping_workbook(raw: bytes) -> list[MappingRow]:
+    if len(raw) > MAX_UPLOAD_SIZE:
+        raise CustomException(msg="工作簿超过上传大小限制", code=RET.PARAMERR.code)
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            if sum(entry.file_size for entry in archive.infolist()) > MAX_WORKBOOK_SIZE:
+                raise CustomException(msg="工作簿超过解压大小限制", code=RET.PARAMERR.code)
+        workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True, keep_links=False)
+    except (BadZipFile, InvalidFileException, OSError, KeyError, ValueError):
+        raise CustomException(msg="无法读取 Excel 工作簿", code=RET.PARAMERR.code) from None
+
+    try:
+        if SHEET_NAME not in workbook:
+            raise CustomException(msg=f"工作簿缺少命名表页「{SHEET_NAME}」", code=RET.PARAMERR.code)
+        sheet = workbook[SHEET_NAME]
+        # Some producers declare a 1×1 worksheet despite containing all source columns.
+        sheet.reset_dimensions()
+        cells = sheet.iter_rows(max_col=len(HEADERS))
+        header = next(cells, ())
+        if tuple(cell_text(cell) for cell in header) != HEADERS:
+            raise CustomException(msg="映射表的八列标题或顺序与模板不符", code=RET.PARAMERR.code)
+        rows = []
+        for row_number, row in enumerate(cells, start=1):
+            if row_number > MAX_ROWS:
+                raise CustomException(msg=f"映射表不能超过 {MAX_ROWS} 行", code=RET.PARAMERR.code)
+            values = [cell_text(cell) for cell in row]
+            if any(values):
+                rows.append(MappingRow.model_validate(dict(zip(SOURCE_FIELDS, values, strict=True))))
+        if not rows:
+            raise CustomException(msg="映射表没有人员记录", code=RET.PARAMERR.code)
+        return rows
+    except (ValueError, ValidationError, OSError, BadZipFile):
+        raise CustomException(msg="人员映射表包含无效内容", code=RET.PARAMERR.code) from None
+    finally:
+        workbook.close()
+
+
+@dataclass(frozen=True)
+class PlannedMapping:
+    preview: MappingPreview
+    departments: dict[int, int]
+    role_ids: dict[str, int]
+
+
+class OrgMappingService:
+    def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
+        self.auth = auth
+        self.db = db
+
+    async def periods(self) -> list[PeriodOption]:
+        periods = await self.db.scalars(
+            select(PeriodModel).where(PeriodModel.is_deleted.is_(False)).order_by(PeriodModel.is_current.desc(), PeriodModel.start_date.desc(), PeriodModel.period_code.desc())
+        )
+        return [PeriodOption(id=period.id, period_code=period.period_code, name=period.name) for period in periods]
+
+    async def _period(self, period_id: int, lock: bool = False) -> PeriodModel:
+        statement = select(PeriodModel).where(PeriodModel.id == period_id, PeriodModel.is_deleted.is_(False))
+        if lock:
+            statement = statement.with_for_update()
+        period = await self.db.scalar(statement)
+        if period is None:
+            raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
+        return period
+
+    async def _require_editor(self) -> None:
+        if self.auth.user.is_superuser:
+            return
+        scope = await resolve_scope_dept_ids(self.auth, self.db)
+        if not EDIT_PERMISSIONS.issubset(self.auth.permissions) or scope is not None:
+            raise CustomException(msg="当前用户无权同步完整周期人员映射", code=RET.FORBIDDEN.code)
+
+    async def detail(self, period_id: int) -> MappingResult:
+        await self._period(period_id)
+        scope = await resolve_scope_dept_ids(self.auth, self.db)
+        mappings, grants = await self._current(period_id, scope=scope)
+        return MappingResult(rows=[MappingRow.model_validate(row.source) for row in mappings], grants=grants)
+
+    async def _current(self, period_id: int, scope: list[int] | None = None):
+        mapping_query = select(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id).order_by(PeriodOrgMappingModel.row_number)
+        grant_query = (
+            select(PeriodRoleGrantModel.dept_id, DeptModel.name, PeriodRoleGrantModel.user_id, UserModel.name, RoleModel.code)
+            .join(DeptModel, DeptModel.id == PeriodRoleGrantModel.dept_id)
+            .join(UserModel, UserModel.id == PeriodRoleGrantModel.user_id)
+            .join(RoleModel, RoleModel.id == PeriodRoleGrantModel.role_id)
+            .where(PeriodRoleGrantModel.period_id == period_id)
+            .order_by(PeriodRoleGrantModel.dept_id, RoleModel.code)
+        )
+        if scope is not None:
+            mapping_query = mapping_query.where(PeriodOrgMappingModel.dept_id.in_(scope))
+            grant_query = grant_query.where(PeriodRoleGrantModel.dept_id.in_(scope))
+        mappings = (await self.db.scalars(mapping_query)).all()
+        grants = [
+            GrantView(dept_id=dept_id, department=department, user_id=user_id, user_name=user_name, role_code=code)
+            for dept_id, department, user_id, user_name, code in await self.db.execute(grant_query)
+        ]
+        return mappings, grants
+
+    async def preview(self, period_id: int, rows: list[MappingRow]) -> MappingPreview:
+        await self._require_editor()
+        await self._period(period_id)
+        return (await self._plan(period_id, rows)).preview
+
+    async def _plan(self, period_id: int, rows: list[MappingRow], lock: bool = False) -> PlannedMapping:
+        current_rows, current_grants = await self._current(period_id)
+        previous = {(grant.dept_id, grant.role_code): grant for grant in current_grants}
+        role_query = (
+            select(RoleModel)
+            .where(
+                RoleModel.code.in_(RESPONSIBILITIES),
+                RoleModel.is_deleted.is_(False),
+                RoleModel.status == 0,
+            )
+            .order_by(RoleModel.id)
+        )
+        # Match only authorized identity metadata, never a display-name-only hit.
+        identities = {normalized(key) for row in rows for key in row.identities.values() if key}
+        employee_numbers = {normalized(row.dept_head_employee_no) for row in rows if row.dept_head_employee_no}
+        employee_numbers.update(value for value in identities if not FEISHU_OPEN_ID.fullmatch(value))
+        feishu_open_ids = {value for value in identities if FEISHU_OPEN_ID.fullmatch(value)}
+        user_query = (
+            select(UserModel)
+            .where(
+                UserModel.is_deleted.is_(False),
+                UserModel.status == 0,
+                or_(
+                    UserModel.employee_no.in_(employee_numbers),
+                    UserModel.feishu_open_id.in_(feishu_open_ids),
+                    UserModel.id.in_([grant.user_id for grant in current_grants]),
+                ),
+            )
+            .order_by(UserModel.id)
+        )
+        dept_query = select(DeptModel).where(DeptModel.is_deleted.is_(False), DeptModel.status == 0).order_by(DeptModel.id)
+        role_ids = {role.code: role.id for role in await self.db.scalars(role_query.with_for_update(read=True) if lock else role_query)}
+        users = (await self.db.scalars(user_query.with_for_update(read=True) if lock else user_query)).all()
+        departments = (await self.db.scalars(dept_query.with_for_update(read=True) if lock else dept_query)).all()
+
+        by_employee: dict[str, list[UserModel]] = defaultdict(list)
+        by_feishu: dict[str, list[UserModel]] = defaultdict(list)
+        by_department: dict[str, list[DeptModel]] = defaultdict(list)
+        eligible_user_ids = {user.id for user in users}
+        for user in users:
+            if user.employee_no:
+                by_employee[normalized(user.employee_no)].append(user)
+            if user.feishu_open_id:
+                by_feishu[normalized(user.feishu_open_id)].append(user)
+        for department in departments:
+            by_department[normalized(department.name)].append(department)
+
+        duplicates = Counter(normalized(row.department) for row in rows)
+        issues: list[MappingIssue] = []
+        desired: dict[tuple[int, RoleCode], GrantView] = {}
+        resolved: dict[int, int] = {}
+        for number, row in enumerate(rows, start=1):
+            department_key = normalized(row.department)
+            dept_matches = by_department[department_key] if department_key else []
+            if len(dept_matches) != 1 or duplicates[department_key] > 1:
+                issues.append(
+                    MappingIssue(
+                        row=number,
+                        field="department",
+                        code="department_conflict" if dept_matches else "department_unmatched",
+                        message="部门缺失、重名、重复或未匹配到唯一启用部门，请先核对部门名称。",
+                    )
+                )
+                continue
+            department = dept_matches[0]
+            resolved[number] = department.id
+            for role_code, field in RESPONSIBILITIES.items():
+                source_name = normalized(getattr(row, field))
+                identity = normalized(row.identities.get(role_code))
+                employee = normalized(row.dept_head_employee_no) if role_code == "dept_head" else ""
+                if not any((source_name, identity, employee)):
+                    continue
+                key = (department.id, role_code)
+                matches = [by_employee[employee]] if employee else []
+                if identity:
+                    matches.append((by_feishu if FEISHU_OPEN_ID.fullmatch(identity) else by_employee)[identity])
+                candidates = {match[0].id: match[0] for match in matches if len(match) == 1}
+                user = next(iter(candidates.values())) if len(candidates) == 1 else None
+                if role_code not in role_ids or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
+                    issues.append(
+                        MappingIssue(
+                            row=number,
+                            field=field,
+                            code="identity_unresolved",
+                            message="姓名、工号或已核验飞书身份未能唯一一致匹配，未新增授权。如存在仍有效的旧授权，将暂时保留。",
+                        )
+                    )
+                    existing = previous.get(key)
+                    if existing and existing.user_id in eligible_user_ids and role_code in role_ids:
+                        desired[key] = existing
+                    continue
+                desired[key] = GrantView(
+                    dept_id=department.id,
+                    department=department.name,
+                    user_id=user.id,
+                    user_name=user.name,
+                    role_code=role_code,
+                )
+
+        def grant_keys(values: Iterable[GrantView]):
+            return {(grant.dept_id, grant.role_code, grant.user_id): grant for grant in values}
+
+        old = grant_keys(current_grants)
+        new = grant_keys(desired.values())
+        added = [new[key] for key in sorted(new.keys() - old.keys())]
+        removed = [old[key] for key in sorted(old.keys() - new.keys())]
+        grant_list = [new[key] for key in sorted(new)]
+        can_confirm = len(rows) == len(resolved)
+        payload = {
+            "operator": self.auth.user.id,
+            "period": period_id,
+            "rows": [row.model_dump() for row in rows],
+            "dept_ids": resolved,
+            "prior_rows": [row.source for row in current_rows],
+            "prior_grants": sorted(old),
+            "grants": sorted(new),
+            "issues": [issue.model_dump() for issue in issues],
+        }
+        token = hmac.new(settings.SECRET_KEY.encode(), json.dumps(payload, ensure_ascii=False, sort_keys=True).encode(), "sha256").hexdigest()
+        return PlannedMapping(
+            MappingPreview(
+                rows=rows,
+                grants=grant_list,
+                added=added,
+                removed=removed,
+                issues=issues,
+                can_confirm=can_confirm,
+                preview_token=token,
+            ),
+            resolved,
+            role_ids,
+        )
+
+    async def confirm(self, period_id: int, rows: list[MappingRow], preview_token: str) -> MappingResult:
+        await self._require_editor()
+        period = await self._period(period_id, lock=True)
+        if period.status != 0:
+            raise CustomException(msg="已停用的考核周期不能修改映射", code=RET.FORBIDDEN.code)
+        plan = await self._plan(period_id, rows, lock=True)
+        preview = plan.preview
+        if not hmac.compare_digest(preview.preview_token, preview_token):
+            raise CustomException(msg="映射或授权已变化，请重新预览", code=RET.CONFLICT.code)
+        if not preview.can_confirm:
+            raise CustomException(msg="部门存在未匹配或冲突，请修正后重新预览", code=RET.CONFLICT.code)
+        existing, _ = await self._current(period_id)
+        if [row.source for row in existing] != [row.model_dump() for row in rows] or any(row.dept_id != plan.departments[row.row_number] for row in existing):
+            await self.db.execute(delete(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id))
+            self.db.add_all([PeriodOrgMappingModel(period_id=period_id, row_number=index, dept_id=plan.departments[index], source=row.model_dump()) for index, row in enumerate(rows, start=1)])
+        elif not (preview.added or preview.removed):
+            return MappingResult(rows=rows, grants=preview.grants)
+
+        # Only mutate mapping-owned records for this cycle. Leave existing workflows and manual grants intact.
+        for grant in preview.removed:
+            await self.db.execute(
+                delete(PeriodRoleGrantModel).where(
+                    PeriodRoleGrantModel.period_id == period_id,
+                    PeriodRoleGrantModel.dept_id == grant.dept_id,
+                    PeriodRoleGrantModel.role_id == select(RoleModel.id).where(RoleModel.code == grant.role_code).scalar_subquery(),
+                )
+            )
+        self.db.add_all([PeriodRoleGrantModel(period_id=period_id, dept_id=grant.dept_id, role_id=plan.role_ids[grant.role_code], user_id=grant.user_id) for grant in preview.added])
+        await record_audit_log(
+            self.db,
+            operator_id=self.auth.user.id,
+            operator_name=self.auth.user.name or "",
+            operation_module=AUDIT_MODULE_PERMISSION,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="period_org_mapping",
+            target_id=period_id,
+            change_summary="确认周期人员部门映射",
+            before_data={"rows": len(existing), "removed_grants": len(preview.removed)},
+            after_data={"rows": len(rows), "added_grants": len(preview.added)},
+        )
+        return MappingResult(rows=rows, grants=preview.grants)

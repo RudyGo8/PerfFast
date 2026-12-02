@@ -89,6 +89,8 @@ ROLE_NAMES = {
     "president_office_ops": "总裁办运营",
     "system_admin": "系统管理员",
     "data_provider": "数据提供方",
+    "hrbp": "人力BP",
+    "contract_party_a": "签约甲方",
 }
 
 STAT_TABLES = (
@@ -293,6 +295,7 @@ async def migrate_users(rows: list[dict], dept_by_uuid: dict[str, int], existing
         created, updated = source_times(row)
         user = UserModel(
             username=open_id,
+            feishu_open_id=open_id if open_id.startswith("ou_") else None,
             name=row["name"],
             password=password,
             status=status,

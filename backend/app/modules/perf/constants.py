@@ -16,6 +16,8 @@ ROLE_CEO: Final = "ceo"
 ROLE_PRESIDENT_OFFICE_OPS: Final = "president_office_ops"
 ROLE_SYSTEM_ADMIN: Final = "system_admin"
 ROLE_DATA_PROVIDER: Final = "data_provider"
+ROLE_HRBP: Final = "hrbp"
+ROLE_CONTRACT_PARTY_A: Final = "contract_party_a"
 
 ALL_ROLES: Final = (
     ROLE_DEPT_HEAD,
@@ -26,6 +28,8 @@ ALL_ROLES: Final = (
     ROLE_PRESIDENT_OFFICE_OPS,
     ROLE_SYSTEM_ADMIN,
     ROLE_DATA_PROVIDER,
+    ROLE_HRBP,
+    ROLE_CONTRACT_PARTY_A,
 )
 
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。

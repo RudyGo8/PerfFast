@@ -68,6 +68,8 @@ class UserModel(ModelMixin, UserMixin):
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, comment="用户名/登录账号")
     password: Mapped[str] = mapped_column(String(255), nullable=False, comment="密码哈希")
     name: Mapped[str] = mapped_column(String(32), nullable=False, comment="昵称")
+    employee_no: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, comment="人员工号（保留前导零）")
+    feishu_open_id: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, comment="管理员核验的飞书 Open ID")
     mobile: Mapped[str | None] = mapped_column(String(11), nullable=True, index=True, comment="手机号")
     email: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True, comment="邮箱")
     gender: Mapped[str | None] = mapped_column(String(1), default="2", nullable=True, comment="性别(0:男 1:女 2:未知)")
@@ -79,6 +81,7 @@ class UserModel(ModelMixin, UserMixin):
     wx_login: Mapped[str | None] = mapped_column(String(32), nullable=True, comment="微信登录")
     qq_login: Mapped[str | None] = mapped_column(String(32), nullable=True, comment="QQ登录")
     status: Mapped[int] = mapped_column(Integer, default=0, nullable=False, comment="状态(0:启动 1:停用)")
+    auth_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False, comment="账号会话版本")
     description: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="备注")
 
     dept_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True, index=True, comment="部门ID")

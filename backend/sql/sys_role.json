@@ -22,5 +22,37 @@
         "order": 3,
         "data_scope": 1,
         "description": "仅能查看和操作自己的数据"
+    },
+    {
+        "name": "人力BP",
+        "code": "hrbp",
+        "status": 0,
+        "order": 90,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "部门负责人",
+        "code": "dept_head",
+        "status": 0,
+        "order": 91,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "分管EMT",
+        "code": "emt",
+        "status": 0,
+        "order": 92,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "签约甲方",
+        "code": "contract_party_a",
+        "status": 0,
+        "order": 93,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
     }
 ]

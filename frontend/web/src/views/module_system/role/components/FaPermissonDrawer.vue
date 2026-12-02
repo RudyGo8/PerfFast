@@ -7,7 +7,10 @@
     destroy-on-close
     @close="handleCancel"
   >
-    <div class="drawer-perm-content flex flex-col flex-1 overflow-hidden">
+    <ElAlert v-if="loadFailed" title="角色权限加载失败" type="error" :closable="false">
+      <ElButton link type="primary" :disabled="loading" @click="init">重试</ElButton>
+    </ElAlert>
+    <div v-else class="drawer-perm-content flex flex-col flex-1 overflow-hidden">
       <ElContainer class="h-full min-h-0 flex-1">
         <!-- 数据权限 -->
         <ElAside>
@@ -31,9 +34,12 @@
               </div>
             </div>
             <div class="mt-3">
-              <ElForm ref="dataFormRef" :model="permissionState">
+              <p v-if="businessRole" class="text-sm text-(--el-text-color-secondary)">
+                绩效数据范围由业务角色和部门授权解析。
+              </p>
+              <ElForm v-else :model="permissionState">
                 <ElFormItem prop="data_scope">
-                  <ElSelect v-model="permissionState.data_scope">
+                  <ElSelect v-model="permissionState.data_scope" :disabled="!ready || loading">
                     <ElOption :key="1" label="仅本人数据权限" :value="1" />
                     <ElOption :key="2" label="本部门及以下数据权限" :value="2" />
                     <ElOption :key="3" label="全部数据权限" :value="3" />
@@ -75,7 +81,14 @@
     <template #footer>
       <div class="dialog-footer">
         <ElButton @click="handleCancel">取 消</ElButton>
-        <ElButton type="primary" :loading="loading" @click.stop="handleDrawerSave">确 定</ElButton>
+        <ElButton
+          type="primary"
+          :loading="loading"
+          :disabled="!ready"
+          @click.stop="handleDrawerSave"
+        >
+          确定
+        </ElButton>
       </div>
     </template>
   </FaDrawer>
@@ -83,11 +96,10 @@
 
 <script setup lang="ts">
 import { QuestionFilled } from "@element-plus/icons-vue";
-import RoleAPI, { permissionDataType } from "@/api/module_system/role";
-import MenuAPI, { MenuTable } from "@/api/module_system/menu";
+import RoleAPI, { type permissionDataType } from "@/api/module_system/role";
+import MenuAPI, { type MenuTable } from "@/api/module_system/menu";
 import { DeviceEnum } from "@/enums/settings/device.enum";
 import { useUserStore, useAppStore } from "@stores";
-import { ElMessage } from "element-plus";
 import type FaMenuTreeTable from "@/components/navigation/fa-menu-tree-table/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 
@@ -115,6 +127,9 @@ const drawerVisible = computed({
 });
 
 const loading = ref(false);
+const loadFailed = ref(false);
+const ready = ref(false);
+const businessRole = ref(false);
 const rawMenuTree = ref<MenuTable[]>([]);
 const menuCheckedIds = ref<number[]>([]);
 const menuTreeTableRef = ref<InstanceType<typeof FaMenuTreeTable>>();
@@ -128,23 +143,27 @@ const permissionState = ref<permissionDataType>({
 
 const init = async () => {
   loading.value = true;
+  loadFailed.value = false;
+  ready.value = false;
   try {
-    const menuResponse = await MenuAPI.listMenu();
-    rawMenuTree.value = menuResponse.data.data || [];
-
-    const roleResponse = await RoleAPI.detailRole(props.roleId);
-    const savedMenuIds = roleResponse.data.data.menus?.map((menu) => menu.id) || [];
-
+    const [menuResponse, roleResponse] = await Promise.all([
+      MenuAPI.listMenu(),
+      RoleAPI.detailRole(props.roleId),
+    ]);
+    const role = roleResponse.data.data;
+    const savedMenuIds = role.menus?.map((menu) => menu.id) ?? [];
+    rawMenuTree.value = menuResponse.data.data ?? [];
+    businessRole.value = role.category === "business";
     permissionState.value = {
       role_ids: [props.roleId],
       menu_ids: savedMenuIds,
-      data_scope: roleResponse.data.data.data_scope || 1,
+      data_scope: role.data_scope ?? 1,
       dept_ids: [],
     };
-
     menuCheckedIds.value = savedMenuIds;
+    ready.value = true;
   } catch {
-    // 已由全局拦截器提示
+    loadFailed.value = true;
   } finally {
     loading.value = false;
   }
@@ -155,14 +174,12 @@ function handleCancel() {
 }
 
 async function handleDrawerSave() {
+  const tree = menuTreeTableRef.value;
+  if (!ready.value || loading.value || !tree) return;
   try {
-    if (props.roleId === 1) {
-      ElMessage.warning("系统默认角色，不可操作");
-      return;
-    }
     loading.value = true;
 
-    const checkedIds = menuTreeTableRef.value?.getCheckedIds() ?? [];
+    const checkedIds = tree.getCheckedIds();
     const menu_ids = expandMenuIdsWithAncestors(checkedIds, rawMenuTree.value);
 
     const submitData: permissionDataType = {
@@ -175,7 +192,7 @@ async function handleDrawerSave() {
     await RoleAPI.setPermission(submitData);
 
     const userStore = useUserStore();
-    await userStore.getUserInfo();
+    await userStore.refreshPermissions();
 
     drawerVisible.value = false;
     emit("saved");

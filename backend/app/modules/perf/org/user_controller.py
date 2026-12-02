@@ -85,7 +85,7 @@ async def set_perf_user_status_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[BatchSetAvailable, Body(description="用户ID列表与目标状态")],
 ) -> JSONResponse:
-    """批量启停；停用时同事务删除该用户的业务角色授予。"""
+    """批量启停；保留业务角色授予，旧会话失效。"""
     await PerfUserService(auth, db).set_status(data=data)
     return SuccessResponse(msg="批量修改用户状态成功")
 

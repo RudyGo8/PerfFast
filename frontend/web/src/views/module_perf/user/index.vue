@@ -321,19 +321,19 @@ const grantFormRef = ref<InstanceType<typeof FaForm> | null>(null);
 const grantFormRenderKey = ref(0);
 const { dialogVisible: grantDialog } = useCrudDialog();
 
-function grantKey(roleId: number) {
-  return `role_${roleId}`;
+function grantKey(roleCode: PerfRoleCode) {
+  return `role_${roleCode}`;
 }
 
 const grantRows = computed(() =>
-  roles.value.filter((role) => role.id != null).map((role) => ({ key: grantKey(Number(role.id)) }))
+  roles.value.filter((role) => role.code).map((role) => ({ key: grantKey(role.code!) }))
 );
 
 const grantFormItems = computed<FormItem[]>(() =>
   roles.value
-    .filter((role) => role.id != null)
+    .filter((role) => role.code)
     .map((role) => ({
-      key: grantKey(Number(role.id)),
+      key: grantKey(role.code!),
       label: role.name ?? String(role.code ?? ""),
       span: 24,
     }))
@@ -346,9 +346,9 @@ function resetGrantDefaults() {
   Object.keys(grantInitialForm).forEach((key) => delete grantInitialForm[key]);
   grantInitialForm.id = undefined;
   roles.value
-    .filter((role) => role.id != null)
+    .filter((role) => role.code)
     .forEach((role) => {
-      grantInitialForm[grantKey(Number(role.id))] = { checked: false, dept_ids: [] };
+      grantInitialForm[grantKey(role.code!)] = { checked: false, dept_ids: [] };
     });
 }
 
@@ -369,10 +369,10 @@ const {
     const grants = res.data.data ?? [];
     const form: Record<string, any> = { id };
     roles.value
-      .filter((role) => role.id != null)
+      .filter((role) => role.code)
       .forEach((role) => {
-        const grant = grants.find((item) => Number(item.role_id) === Number(role.id));
-        form[grantKey(Number(role.id))] = {
+        const grant = grants.find((item) => item.role_code === role.code);
+        form[grantKey(role.code!)] = {
           checked: Boolean(grant),
           dept_ids: grant?.dept_ids ?? [],
         };
@@ -380,14 +380,15 @@ const {
     return { data: { data: form } };
   },
   updateApi: (id, form) =>
-    PerfUserAPI.updateUserRoles(Number(id), {
-      roles: roles.value
-        .filter((role) => role.id != null && form[grantKey(Number(role.id))]?.checked)
+    PerfUserAPI.updateUserRoles(
+      Number(id),
+      roles.value
+        .filter((role) => role.code && form[grantKey(role.code!)]?.checked)
         .map((role) => ({
-          role_id: Number(role.id),
-          dept_ids: (form[grantKey(Number(role.id))]?.dept_ids ?? []) as number[],
-        })),
-    }),
+          role_code: role.code!,
+          dept_ids: (form[grantKey(role.code!)]?.dept_ids ?? []) as number[],
+        }))
+    ),
   titles: { update: t("module_perf.user.grantTitle") },
   onUpdateSuccess: async () => {
     ElMessage.success(t("module_perf.user.grantSuccess"));

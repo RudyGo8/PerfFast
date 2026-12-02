@@ -48,7 +48,7 @@ async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
     stmt = (
         select(RoleModel.code)
         .join(RoleModel.users)
-        .where(UserModel.id == auth.user.id, RoleModel.status == 0)
+        .where(UserModel.id == auth.user.id, UserModel.status == 0, UserModel.is_deleted.is_(False), RoleModel.status == 0, RoleModel.is_deleted.is_(False))
     )
     rows = (await db.execute(stmt)).scalars().all()
     return {str(code) for code in rows if code}

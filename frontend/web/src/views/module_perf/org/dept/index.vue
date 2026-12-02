@@ -1,7 +1,17 @@
 <!-- 组织架构：左侧考核部门树 + 右侧部门详情与子部门列表 -->
 <template>
   <div class="fa-full-height">
-    <ElSplitter :style="'height: 100%'">
+    <ElTabs v-if="!embedded" v-model="activeTab">
+      <ElTabPane :label="t('orgMapping.mappingTab')" name="mapping" />
+      <ElTabPane :label="t('orgMapping.baseTab')" name="base" />
+      <ElTabPane :label="t('orgMapping.grantsTab')" name="grants" />
+    </ElTabs>
+    <PersonnelMappingPanel
+      v-if="!embedded && activeTab !== 'base'"
+      :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
+      :writable="canWriteMapping"
+    />
+    <ElSplitter v-show="embedded || activeTab === 'base'" :style="'height: 100%'">
       <ElSplitterPanel size="280px" :min="220" :max="420">
         <div class="h-full pr-2">
           <ElCard class="tree-card fa-card-xs flex flex-col h-full mt-0" shadow="hover">
@@ -135,7 +145,7 @@
 
 <script setup lang="ts">
 defineOptions({
-  name: "ModulePerfOrgDept",
+  name: "ModulePerfOrg",
   inheritAttrs: false,
 });
 
@@ -165,8 +175,16 @@ import {
 } from "@utils";
 import { ElMessage } from "element-plus";
 import DeptTree from "../components/DeptTree.vue";
+import PersonnelMappingPanel from "../components/PersonnelMappingPanel.vue";
+import { useAuth } from "@/hooks/core/useAuth";
 
+defineProps<{ embedded?: boolean }>();
 const { t } = useI18n();
+const { hasAuth } = useAuth();
+const canWriteMapping = computed(
+  () => hasAuth("module_perf:dept:edit") && hasAuth("module_perf:user:assign")
+);
+const activeTab = ref("mapping");
 
 const STATUS_OPTIONS = [
   { label: "启用", value: 0 },

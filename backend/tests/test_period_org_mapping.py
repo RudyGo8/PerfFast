@@ -1,0 +1,141 @@
+from io import BytesIO
+
+import pytest
+from openpyxl import Workbook
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import app.api.v1.routers  # noqa: F401
+from app.core.base_model import MappedBase
+from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.exceptions import CustomException
+from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+from app.modules.perf.org_mapping.schema import MappingRow
+from app.modules.perf.org_mapping.service import SHEET_NAME, OrgMappingService, read_mapping_workbook
+from app.modules.perf.period.model import PeriodModel
+from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleMenusModel, RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
+
+
+def test_mapping_workbook_keeps_all_eight_fields():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = SHEET_NAME
+    sheet.append(["类型", "体系", "部门", "所属BP", "部门负责人", "部门负责人.工号", "分管EMT(负责人)", "签约甲方"])
+    sheet.append(["业务", "运营", "组甲", "人力乙", "负责人甲", 42, "EMT乙", "甲方丙"])
+    sheet.cell(2, 6).number_format = "00000"
+    output = BytesIO()
+    workbook.save(output)
+    assert read_mapping_workbook(output.getvalue()) == [
+        MappingRow(
+            type="业务",
+            system="运营",
+            department="组甲",
+            bp="人力乙",
+            dept_head="负责人甲",
+            dept_head_employee_no="00042",
+            emt="EMT乙",
+            contract_party_a="甲方丙",
+        )
+    ]
+
+
+@pytest.fixture
+async def mapping_db():
+    engine = create_async_engine("sqlite+aiosqlite://")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(MappedBase.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db, db.begin():
+            db.add_all(
+                [
+                    DeptModel(id=1, name="组甲", code="team_a"),
+                    DeptModel(id=2, name="组乙", code="team_b"),
+                    PeriodModel(id=1, name="上半年", period_code="26H1"),
+                    PeriodModel(id=2, name="下半年", period_code="26H2"),
+                    RoleModel(id=1, name="负责人", code="dept_head"),
+                    RoleModel(id=2, name="EMT", code="emt"),
+                    RoleModel(id=3, name="甲方", code="contract_party_a"),
+                    RoleModel(id=4, name="BP", code="hrbp"),
+                    UserModel(id=1, name="负责人", username="head_local", employee_no="00042", password="unused"),
+                    UserModel(id=2, name="业务主管", username="manager_local", feishu_open_id="ou_verified", password="unused"),
+                    UserModel(id=3, name="甲方", username="ou_unverified", password="unused"),
+                    UserRolesModel(user_id=1, role_id=1),
+                    UserRoleDeptModel(user_id=1, role_id=1, dept_id=1),
+                    DeptProfileModel(dept_id=1, head_id=1),
+                ]
+            )
+            await db.flush()
+            yield db
+    finally:
+        await engine.dispose()
+
+
+def mapping_row(department="组甲", **fields):
+    return MappingRow.model_validate(
+        {
+            "type": "业务",
+            "system": "运营",
+            "department": department,
+            "bp": "",
+            "dept_head": "负责人",
+            "dept_head_employee_no": "00042",
+            "emt": "业务主管",
+            "contract_party_a": "甲方",
+            "identities": {"emt": "ou_verified", "contract_party_a": "ou_unverified"},
+        }
+        | fields
+    )
+
+
+async def test_cycle_grants_are_isolated_and_sync_is_idempotent(mapping_db):
+    auth = AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    service = OrgMappingService(auth, mapping_db)
+    rows = [mapping_row(), mapping_row(department="组乙")]
+    preview = await service.preview(2, rows)
+    assert preview.can_confirm
+    assert {issue.field for issue in preview.issues} == {"contract_party_a"}
+    assert {(grant.role_code, grant.user_id) for grant in preview.added} == {("dept_head", 1), ("emt", 2)}
+    await service.confirm(2, rows, preview.preview_token)
+    assert (await service.detail(1)).rows == []
+    assert set((await mapping_db.execute(select(UserRolesModel.user_id, UserRolesModel.role_id))).all()) == {(1, 1)}
+    assert (await mapping_db.scalar(select(UserRoleDeptModel.dept_id))) == 1
+    assert (await mapping_db.scalar(select(func.count()).select_from(RoleMenusModel))) == 0
+
+    with pytest.raises(CustomException, match="重新预览"):
+        await service.confirm(2, rows, preview.preview_token)
+    repeated = await service.preview(2, rows)
+    assert repeated.added == repeated.removed == []
+    await service.confirm(2, rows, repeated.preview_token)
+    assert (await mapping_db.scalar(select(func.count()).select_from(PeriodRoleGrantModel))) == 4
+
+    allowed = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1), permissions=["module_perf:dept:query"]), mapping_db)
+    result = await allowed.detail(2)
+    assert [row.department for row in result.rows] == ["组甲"]
+    assert {grant.dept_id for grant in result.grants} == {1}
+    with pytest.raises(CustomException, match="无权"):
+        await allowed.preview(2, rows)
+
+
+async def test_unmatched_edit_keeps_existing_grant_until_explicit_removal(mapping_db):
+    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
+    existing = [mapping_row()]
+    first = await service.preview(2, existing)
+    await service.confirm(2, existing, first.preview_token)
+    unresolved = [mapping_row(emt="其他名字", identities={})]
+    second = await service.preview(2, unresolved)
+    assert second.can_confirm and second.removed == []
+    await service.confirm(2, unresolved, second.preview_token)
+
+    duplicate = await service.preview(2, [mapping_row(), mapping_row()])
+    assert not duplicate.can_confirm
+    with pytest.raises(CustomException, match="部门存在"):
+        await service.confirm(2, duplicate.rows, duplicate.preview_token)
+
+    removal = [mapping_row(emt="", identities={})]
+    third = await service.preview(2, removal)
+    assert [(grant.role_code, grant.user_id) for grant in third.removed] == [("emt", 2)]
+    await service.confirm(2, removal, third.preview_token)
+    assert [grant.role_code for grant in (await service.detail(2)).grants] == ["dept_head"]

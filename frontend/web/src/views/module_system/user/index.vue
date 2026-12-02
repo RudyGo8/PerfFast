@@ -111,9 +111,24 @@
             <FaStatusTag v-else-if="row?.gender === '1'" type="warning" label="女" />
             <FaStatusTag v-else type="info" label="未知" />
           </template>
-          <!-- 角色 → 根据 IDs 从选项解析名称 -->
+          <!-- 角色 → 仅系统角色，绩效业务身份单独展示 -->
           <template #roles="{ row }">
-            {{ resolveLabels((row as UserInfo).role_ids, roleOptions) }}
+            {{ resolveLabels((row as UserInfo).system_role_ids, systemRoleOptions) }}
+          </template>
+          <!-- 业务身份 → 绩效角色与部门范围 -->
+          <template #business="{ row }">
+            <template v-if="(row as UserInfo).id && businessGrantLabels.length">
+              <ElTag
+                v-for="label in businessGrantLabels"
+                :key="label"
+                type="warning"
+                size="small"
+                class="mr-1"
+              >
+                {{ label }}
+              </ElTag>
+            </template>
+            <span v-else>—</span>
           </template>
           <!-- 岗位 → 根据 IDs 从选项解析名称 -->
           <template #positions="{ row }">
@@ -122,55 +137,159 @@
         </FaDescriptions>
       </template>
       <template v-else>
-        <FaForm
-          :key="userFormRenderKey"
-          ref="dataFormRef"
-          v-model="formData"
-          :items="userDialogFormItems"
-          :rules="rules"
-          label-suffix=":"
-          :label-width="100"
-          label-position="right"
-          :span="24"
-          :gutter="16"
-          :show-reset="false"
-          :show-submit="false"
-          class="crud-dialog-art-form"
+        <ElTabs v-model="formTab" class="user-grant-tabs">
+          <ElAlert
+            v-if="formTab === 'basic' && (deptLoadFailed || positionsLoadFailed)"
+            title="部门或岗位选项加载失败"
+            type="warning"
+            :closable="false"
+          >
+            <ElButton link type="primary" @click="loadBasicOptions">重试</ElButton>
+          </ElAlert>
+          <ElTabPane label="基本信息" name="basic">
+            <p v-if="dialogVisible.type === 'create'" class="user-grant-hint">
+              创建账号后可单独配置系统角色和业务身份。
+            </p>
+            <FaForm
+              :key="userFormRenderKey"
+              ref="dataFormRef"
+              v-model="formData"
+              :items="userBasicFormItems"
+              :rules="rules"
+              label-suffix=":"
+              :label-width="100"
+              label-position="right"
+              :span="24"
+              :gutter="16"
+              :show-reset="false"
+              :show-submit="false"
+              class="crud-dialog-art-form"
+            >
+              <template #dept_id>
+                <ElTreeSelect
+                  v-model="formData.dept_id"
+                  placeholder="请选择上级部门"
+                  :data="deptOptions"
+                  :disabled="!deptOptions"
+                  :props="{ children: 'children', label: 'label', disabled: 'disabled' }"
+                  filterable
+                  check-strictly
+                  :render-after-expand="false"
+                />
+              </template>
+              <template #position_ids>
+                <ElSelect
+                  v-model="formData.position_ids"
+                  multiple
+                  placeholder="请选择岗位"
+                  :disabled="!positionOptions"
+                  filterable
+                >
+                  <ElOption
+                    v-for="item in positionOptions"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
+                </ElSelect>
+              </template>
+            </FaForm>
+          </ElTabPane>
+
+          <ElTabPane
+            v-if="canViewSystemRoles"
+            label="系统角色"
+            name="roles"
+            :disabled="!formData.id"
+          >
+            <ElAlert v-if="roleLoadFailed" title="系统角色加载失败" type="error" :closable="false">
+              <ElButton link type="primary" @click="loadSystemRoles">重试</ElButton>
+            </ElAlert>
+            <div v-else class="user-grant-panel">
+              <ElSelect
+                v-model="formData.role_ids"
+                class="w-full"
+                multiple
+                placeholder="请选择系统角色"
+                filterable
+                :loading="rolesLoading"
+                :disabled="!canUpdateUser || !systemRolesReady"
+              >
+                <ElOption
+                  v-for="item in systemRoleOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </ElSelect>
+            </div>
+          </ElTabPane>
+
+          <ElTabPane
+            v-if="canViewBusinessIdentity"
+            label="业务身份"
+            name="business"
+            :disabled="!formData.id"
+          >
+            <ElSkeleton v-if="businessLoading" :rows="4" animated />
+            <ElAlert
+              v-else-if="businessLoadFailed"
+              title="业务身份加载失败"
+              type="error"
+              :closable="false"
+            >
+              <ElButton link type="primary" @click="loadBusinessContext(formData.id)"
+                >重试</ElButton
+              >
+            </ElAlert>
+            <div v-else class="user-grant-panel">
+              <ElAlert
+                v-if="businessDeptLoadFailed"
+                title="授权部门选项加载失败，当前仅可查看"
+                type="warning"
+                :closable="false"
+              >
+                <ElButton link type="primary" @click="loadBusinessDepartments">重试</ElButton>
+              </ElAlert>
+              <div v-for="role in businessRoleRows" :key="role.code" class="user-grant-row">
+                <ElCheckbox
+                  v-model="role.checked"
+                  :disabled="!canEditBusinessGrants || (!role.active && !role.checked)"
+                >
+                  {{ role.name }}{{ role.active ? "" : "（已停用）" }}
+                </ElCheckbox>
+                <ElTreeSelect
+                  v-model="role.dept_ids"
+                  class="flex-1 min-w-0"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  clearable
+                  filterable
+                  :data="businessDeptOptions"
+                  :props="{ children: 'children', label: 'label' }"
+                  :render-after-expand="false"
+                  :disabled="!canEditBusinessGrants || !role.checked || !role.active"
+                  placeholder="部门范围（留空表示全局）"
+                />
+              </div>
+            </div>
+          </ElTabPane>
+        </ElTabs>
+      </template>
+      <template #footer>
+        <ElButton @click="handleCloseDialog">{{
+          dialogVisible.type === "detail" ? "关闭" : "取消"
+        }}</ElButton>
+        <ElButton
+          v-if="dialogVisible.type !== 'detail'"
+          type="primary"
+          :loading="submitLoading"
+          :disabled="!canSaveTab"
+          @click="handleSubmit"
         >
-          <template #dept_id>
-            <ElTreeSelect
-              v-model="formData.dept_id"
-              placeholder="请选择上级部门"
-              :data="deptOptions"
-              :props="{ children: 'children', label: 'label', disabled: 'disabled' }"
-              filterable
-              check-strictly
-              :render-after-expand="false"
-            />
-          </template>
-          <template #role_ids>
-            <ElSelect v-model="formData.role_ids" multiple placeholder="请选择角色" filterable>
-              <ElOption
-                v-for="item in roleOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-                :disabled="item.disabled"
-              />
-            </ElSelect>
-          </template>
-          <template #position_ids>
-            <ElSelect v-model="formData.position_ids" multiple placeholder="请选择岗位" filterable>
-              <ElOption
-                v-for="item in positionOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-                :disabled="item.disabled"
-              />
-            </ElSelect>
-          </template>
-        </FaForm>
+          {{ saveTabLabel }}
+        </ElButton>
       </template>
     </FaDrawer>
 
@@ -220,7 +339,12 @@ import {
 } from "@utils";
 import PositionAPI from "@/api/module_system/position";
 import DeptAPI from "@/api/module_system/dept";
-import RoleAPI from "@/api/module_system/role";
+import RoleAPI, { type RoleOption } from "@/api/module_system/role";
+import PerfDeptAPI from "@/api/module_perf/dept";
+import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
+import PerfUserAPI from "@/api/module_perf/user";
+import type { PerfRoleCode } from "@/api/module_perf/types";
+import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import type { DescriptionsItem } from "@/components/display/fa-descriptions/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
@@ -345,12 +469,20 @@ const moreLoading = ref(false);
 const deptFilterId = ref<string | number | undefined>(undefined);
 
 const appStore = useAppStore();
-const drawerSize = computed(() => (appStore.device === DeviceEnum.DESKTOP ? "450px" : "90%"));
+const drawerSize = computed(() => (appStore.device === DeviceEnum.DESKTOP ? "580px" : "90%"));
 const deptOptions = ref<OptionType[]>();
-const roleOptions = ref<Array<{ value: number; label: string; disabled?: boolean }>>();
-const positionOptions = ref<Array<{ value: number; label: string; disabled?: boolean }>>();
+const roleOptions = ref<RoleOption[]>([]);
+const positionOptions = ref<OptionType[]>();
 const { importVisible, exportVisible, openImport, openExport } = useImportExport();
 const detailFormData = ref<UserInfo>({});
+
+const { hasAuth } = useAuth();
+const canUpdateUser = computed(() => hasAuth("module_system:user:update"));
+const canViewSystemRoles = computed(() => hasAuth("module_system:role:query"));
+const canViewBusinessIdentity = computed(
+  () => hasAuth("module_perf:user:query") && hasAuth("module_perf:role:query")
+);
+const canAssignBusinessIdentity = computed(() => hasAuth("module_perf:user:assign"));
 
 interface OptionItem {
   value: number;
@@ -358,9 +490,28 @@ interface OptionItem {
   disabled?: boolean;
 }
 
+const originalSystemRoleIds = ref<number[]>();
+const rolesLoading = ref(false);
+const roleLoadFailed = ref(false);
+const systemRolesReady = computed(
+  () =>
+    canViewSystemRoles.value &&
+    originalSystemRoleIds.value !== undefined &&
+    !rolesLoading.value &&
+    !roleLoadFailed.value
+);
+const systemRoleOptions = computed(() => {
+  const options: OptionItem[] = roleOptions.value.filter((option) => option.category === "system");
+  const activeIds = new Set(options.map((option) => option.value));
+  for (const id of originalSystemRoleIds.value ?? []) {
+    if (!activeIds.has(id)) options.push({ value: id, label: `角色 #${id}（不可选）` });
+  }
+  return options;
+});
+
 function resolveLabels(
   ids: (number | undefined)[] | undefined,
-  options: OptionItem[] | undefined
+  options: Pick<OptionType, "value" | "label">[] | undefined
 ): string {
   if (!ids || !Array.isArray(ids) || !options) return "";
   return ids
@@ -374,10 +525,12 @@ const userDetailItems: DescriptionsItem[] = [
   { label: "编号", prop: "id" },
   { label: "头像", prop: "avatar", slot: "avatar" }, // 自定义插槽渲染
   { label: "账号", prop: "username" },
+  { label: "工号", prop: "employee_no" },
   { label: "用户名", prop: "name" },
   { label: "性别", prop: "gender", slot: "gender" }, // 三种状态 Tag
   { label: "部门", prop: "dept_name" },
-  { label: "角色", prop: "roles", slot: "roles" }, // 数组 join 渲染
+  { label: "系统角色", prop: "roles", slot: "roles" }, // 数组 join 渲染
+  { label: "业务身份", prop: "business", slot: "business" }, // 绩效角色 + 部门范围
   { label: "岗位", prop: "positions", slot: "positions" }, // 数组 join 渲染
   { label: "邮箱", prop: "email" },
   { label: "手机号", prop: "mobile" },
@@ -403,13 +556,20 @@ const userDetailItems: DescriptionsItem[] = [
   { label: "描述", prop: "description", span: 4 },
 ];
 
-// 用户新增/编辑表单配置 —— 三个复杂字段（部门树、角色多选、岗位多选）用插槽渲染
-const userDialogFormItems = computed<FormItem[]>(() => [
+// 基本信息页签表单配置 —— 部门树、岗位多选用插槽渲染；系统角色与业务身份各自独立页签
+const userBasicFormItems = computed<FormItem[]>(() => [
   {
     key: "username",
     label: "账号",
     type: "input",
     props: { placeholder: "请输入账号", disabled: !!formData.value.id },
+  },
+  {
+    key: "employee_no",
+    label: "工号",
+    type: "input",
+    hidden: !userStore.basicInfo.is_superuser && !formData.value.employee_no,
+    props: { maxlength: 64, disabled: !userStore.basicInfo.is_superuser, clearable: true },
   },
   { key: "name", label: "用户名", type: "input", props: { placeholder: "请输入用户名" } },
   {
@@ -438,7 +598,6 @@ const userDialogFormItems = computed<FormItem[]>(() => [
     props: { placeholder: "请输入邮箱", maxlength: 50 },
   },
   { key: "dept_id", label: "部门", type: "input" /* 实际渲染由 #dept_id 插槽接管 */ },
-  { key: "role_ids", label: "角色", type: "input" /* 实际渲染由 #role_ids 插槽接管 */ },
   { key: "position_ids", label: "岗位", type: "input" /* 实际渲染由 #position_ids 插槽接管 */ },
   {
     key: "password",
@@ -447,7 +606,6 @@ const userDialogFormItems = computed<FormItem[]>(() => [
     hidden: !!formData.value.id,
     props: { placeholder: "请输入密码", type: "password", showPassword: true, clearable: true },
   },
-  { key: "is_superuser", label: "是否超管", type: "switch" },
   {
     key: "status",
     label: "状态",
@@ -716,6 +874,7 @@ const userExportContentConfig = computed(() => ({
 const formData = ref<UserForm>({
   id: undefined,
   username: undefined,
+  employee_no: undefined,
   name: undefined,
   dept_id: undefined,
   dept_name: undefined,
@@ -766,13 +925,13 @@ const rules = reactive({
       trigger: "blur",
     },
   ],
-  is_superuser: [{ required: true, message: "请选择是否超管", trigger: "blur" }],
   status: [{ required: true, message: "请选择状态", trigger: "blur" }],
 });
 
 const initialFormData: UserForm = {
   id: undefined,
   username: undefined,
+  employee_no: undefined,
   name: undefined,
   dept_id: undefined,
   dept_name: undefined,
@@ -788,6 +947,149 @@ const initialFormData: UserForm = {
   status: 0,
   description: undefined,
 };
+
+// ─── 业务身份（绩效角色 + 部门范围）───
+type BusinessRoleRow = {
+  code: PerfRoleCode;
+  name: string;
+  checked: boolean;
+  active: boolean;
+  dept_ids: number[];
+};
+
+const formTab = ref<"basic" | "roles" | "business">("basic");
+const businessRoleRows = ref<BusinessRoleRow[]>([]);
+const businessGrantsSnapshot = ref("");
+const businessLoading = ref(false);
+const businessLoadFailed = ref(false);
+const businessDeptOptions = ref<OptionType[]>();
+const businessDeptLoadFailed = ref(false);
+const deptLoadFailed = ref(false);
+const positionsLoadFailed = ref(false);
+const basicAccountSnapshot =
+  ref<Pick<UserForm, "dept_id" | "employee_no" | "position_ids" | "status">>();
+let drawerRequest = 0;
+
+const canEditBusinessGrants = computed(
+  () => canAssignBusinessIdentity.value && businessDeptOptions.value !== undefined
+);
+const canSaveTab = computed(() => {
+  if (formTab.value === "roles") {
+    return canUpdateUser.value && systemRolesReady.value;
+  }
+  if (formTab.value === "business") {
+    return (
+      canEditBusinessGrants.value &&
+      !businessLoading.value &&
+      !businessLoadFailed.value &&
+      businessGrantsSnapshot.value !== JSON.stringify(buildBusinessGrantsPayload())
+    );
+  }
+  return dialogVisible.type === "create"
+    ? hasAuth("module_system:user:create")
+    : canUpdateUser.value;
+});
+const saveTabLabel = computed(() => {
+  if (dialogVisible.type === "create") return "创建用户";
+  if (formTab.value === "roles") return "保存系统角色";
+  if (formTab.value === "business") return "保存业务身份";
+  return "保存基本信息";
+});
+
+/** 业务身份接口只提交人工选择的业务角色与部门。 */
+function buildBusinessGrantsPayload() {
+  return businessRoleRows.value
+    .filter((row) => row.checked)
+    .map((row) => ({ role_code: row.code, dept_ids: row.dept_ids }));
+}
+
+const businessGrantLabels = computed(() =>
+  businessRoleRows.value.filter((row) => row.checked).map((row) => row.name)
+);
+
+async function loadBusinessContext(userId?: number) {
+  if (!canViewBusinessIdentity.value || !userId) return;
+  const request = drawerRequest;
+  businessLoading.value = true;
+  businessLoadFailed.value = false;
+  try {
+    const [rolesResponse, grantsResponse] = await Promise.all([
+      PerfRoleAPI.listRole(),
+      PerfUserAPI.getUserRoles(userId),
+    ]);
+    if (request !== drawerRequest) return;
+    const roles = rolesResponse.data.data ?? [];
+    const grants = grantsResponse.data.data ?? [];
+    const roleByCode = new Map(roles.map((role) => [role.code, role]));
+    if (grants.some((grant) => !roleByCode.has(grant.role_code))) {
+      businessLoadFailed.value = true;
+      return;
+    }
+    businessRoleRows.value = roles
+      .filter((role): role is PerfRoleItem & { code: PerfRoleCode } => Boolean(role.code))
+      .map((role) => {
+        const grant = grants.find((item) => item.role_code === role.code);
+        return {
+          code: role.code,
+          name: role.name ?? role.code,
+          checked: Boolean(grant),
+          active: role.status !== 1,
+          dept_ids: grant?.dept_ids ?? [],
+        };
+      });
+    businessGrantsSnapshot.value = JSON.stringify(buildBusinessGrantsPayload());
+  } catch {
+    if (request === drawerRequest) businessLoadFailed.value = true;
+  } finally {
+    if (request === drawerRequest) businessLoading.value = false;
+  }
+}
+
+async function loadBusinessDepartments() {
+  if (!canAssignBusinessIdentity.value || !hasAuth("module_perf:dept:query")) return;
+  const request = drawerRequest;
+  businessDeptLoadFailed.value = false;
+  try {
+    const response = await PerfDeptAPI.treeDept();
+    if (request === drawerRequest) businessDeptOptions.value = formatTree(response.data.data ?? []);
+  } catch {
+    if (request === drawerRequest) businessDeptLoadFailed.value = true;
+  }
+}
+
+async function loadSystemRoles() {
+  if (!canViewSystemRoles.value) return;
+  const request = drawerRequest;
+  rolesLoading.value = true;
+  roleLoadFailed.value = false;
+  try {
+    const response = await RoleAPI.getRoleOptions();
+    if (request === drawerRequest) roleOptions.value = response.data.data ?? [];
+  } catch {
+    if (request === drawerRequest) roleLoadFailed.value = true;
+  } finally {
+    if (request === drawerRequest) rolesLoading.value = false;
+  }
+}
+
+async function loadBasicOptions() {
+  const request = drawerRequest;
+  deptLoadFailed.value = false;
+  positionsLoadFailed.value = false;
+  const [depts, positions] = await Promise.allSettled([
+    hasAuth("module_system:dept:query") ? DeptAPI.listDept({}) : undefined,
+    hasAuth("module_system:position:query") ? PositionAPI.getPositionOptions() : undefined,
+  ]);
+  if (request !== drawerRequest) return;
+  if (depts.status === "fulfilled" && depts.value) {
+    deptOptions.value = formatTree(depts.value.data.data ?? []);
+  }
+  if (positions.status === "fulfilled" && positions.value) {
+    positionOptions.value = positions.value.data.data ?? [];
+  }
+  deptLoadFailed.value = depts.status === "rejected";
+  positionsLoadFailed.value = positions.status === "rejected";
+}
 
 async function handleSearchBarSearch(params: UserSearchForm) {
   await searchBarRef.value?.validate?.();
@@ -834,9 +1136,24 @@ async function resetForm() {
     dataFormRef.value.clearValidate();
   }
   Object.assign(formData.value, initialFormData);
+  businessRoleRows.value = [];
+  businessGrantsSnapshot.value = "";
+  businessDeptOptions.value = undefined;
+  businessLoading.value = false;
+  businessLoadFailed.value = false;
+  businessDeptLoadFailed.value = false;
+  originalSystemRoleIds.value = undefined;
+  roleOptions.value = [];
+  rolesLoading.value = false;
+  roleLoadFailed.value = false;
+  basicAccountSnapshot.value = undefined;
+  deptOptions.value = undefined;
+  positionOptions.value = undefined;
+  formTab.value = "basic";
 }
 
 async function handleCloseDialog() {
+  drawerRequest++;
   dialogVisible.visible = false;
   await resetForm();
 }
@@ -851,61 +1168,119 @@ async function handleAdd() {
 }
 
 async function handleOpenDialog(type: "create" | "update" | "detail", id?: number) {
+  const request = ++drawerRequest;
+  await resetForm();
   dialogVisible.type = type;
   if (id) {
-    const response = await UserAPI.detailUser(id);
+    const response = await UserAPI.detailUser(id).catch(() => undefined);
+    if (!response || request !== drawerRequest) return;
+    const user = response.data.data;
+    originalSystemRoleIds.value = user.system_role_ids;
+
     if (type === "detail") {
       dialogVisible.title = "用户详情";
-      Object.assign(detailFormData.value, response.data.data ?? {});
-    } else if (type === "update") {
+      detailFormData.value = user;
+    } else {
       dialogVisible.title = "修改用户";
-      Object.assign(formData.value, response.data.data);
-      formData.value.role_ids = (response.data.data.role_ids ?? []) as number[];
-      formData.value.position_ids = (response.data.data.position_ids ?? []) as number[];
+      Object.assign(formData.value, user);
+      formData.value.role_ids = user.system_role_ids ? [...user.system_role_ids] : undefined;
+      formData.value.position_ids =
+        user.position_ids?.filter((item): item is number => item != null) ?? [];
+      captureBasicAccountSnapshot();
     }
   } else {
     dialogVisible.title = "新增用户";
-    Object.assign(formData.value, initialFormData);
-    formData.value.id = undefined;
-    userFormRenderKey.value += 1;
   }
+  userFormRenderKey.value += 1;
   dialogVisible.visible = true;
-  await nextTick();
-  if (dataFormRef.value) {
-    dataFormRef.value.clearValidate();
-  }
 
-  const deptResponse = await DeptAPI.listDept({});
-  deptOptions.value = formatTree(deptResponse.data.data);
-
-  const [roleRes, positionRes] = await Promise.all([
-    RoleAPI.getRoleOptions(),
-    PositionAPI.getPositionOptions(),
+  await Promise.all([
+    loadBasicOptions(),
+    loadSystemRoles(),
+    loadBusinessContext(id),
+    type === "update" ? loadBusinessDepartments() : undefined,
   ]);
-  roleOptions.value = (roleRes.data.data ?? []) as typeof roleOptions.value;
-  positionOptions.value = (positionRes.data.data ?? []) as typeof positionOptions.value;
+}
+
+function captureBasicAccountSnapshot() {
+  const { dept_id, employee_no, position_ids, status } = formData.value;
+  basicAccountSnapshot.value = {
+    dept_id,
+    employee_no,
+    position_ids: [...(position_ids ?? [])],
+    status,
+  };
+}
+
+function buildBasicUserPayload(creating: boolean): UserForm {
+  const {
+    username,
+    password,
+    employee_no,
+    name,
+    gender,
+    mobile,
+    email,
+    dept_id,
+    position_ids,
+    status,
+    description,
+  } = formData.value;
+  const previous = basicAccountSnapshot.value;
+  const positionsChanged =
+    JSON.stringify(position_ids ?? []) !== JSON.stringify(previous?.position_ids ?? []);
+  return {
+    ...(creating ? { username, password } : {}),
+    ...(userStore.basicInfo.is_superuser && (creating || employee_no !== previous?.employee_no)
+      ? { employee_no: employee_no || null }
+      : {}),
+    name,
+    gender,
+    mobile,
+    email,
+    ...(deptOptions.value && (creating || dept_id !== previous?.dept_id) ? { dept_id } : {}),
+    ...(positionOptions.value && (creating || positionsChanged) ? { position_ids } : {}),
+    ...(creating || status !== previous?.status ? { status } : {}),
+    description,
+  };
 }
 
 async function handleSubmit() {
-  const form = dataFormRef.value;
-  if (!form) return;
-  const valid = await (form.validate as () => Promise<boolean>)().catch(() => false);
-  if (!valid) return;
-  submitLoading.value = true;
+  if (dialogVisible.type === "detail") {
+    await handleCloseDialog();
+    return;
+  }
+  if (!canSaveTab.value || submitLoading.value) return;
+  const tab = formTab.value;
   const id = formData.value.id;
+  const creating = dialogVisible.type === "create";
+  const label = saveTabLabel.value;
+  submitLoading.value = true;
   try {
-    if (id) {
-      await UserAPI.updateUser(id, formData.value);
-      await refreshUpdate();
-    } else {
-      await UserAPI.createUser(formData.value);
-      await refreshCreate();
+    if (tab === "basic") {
+      const valid = await dataFormRef.value?.validate()?.catch(() => false);
+      if (!valid) return;
+      if (creating) {
+        await UserAPI.createUser(buildBasicUserPayload(true));
+        await handleCloseDialog();
+        await refreshCreate();
+        return;
+      }
+      if (!id) return;
+      await UserAPI.updateUser(id, buildBasicUserPayload(false));
+      captureBasicAccountSnapshot();
+      if (id === userStore.basicInfo.id) await userStore.getUserInfo();
+    } else if (tab === "roles" && id) {
+      const roleIds = formData.value.role_ids ?? [];
+      await UserAPI.updateUser(id, { role_ids: roleIds });
+      originalSystemRoleIds.value = [...roleIds];
+    } else if (tab === "business" && id) {
+      const grants = buildBusinessGrantsPayload();
+      await PerfUserAPI.updateUserRoles(id, grants);
+      businessGrantsSnapshot.value = JSON.stringify(grants);
     }
-    dialogVisible.visible = false;
-    await resetForm();
-    if (id === userStore.basicInfo.id) {
-      await userStore.getUserInfo();
-    }
+    ElMessage.success(label + "成功");
+    await refreshUpdate();
   } catch (error: unknown) {
     if (import.meta.env.DEV) console.error(error);
   } finally {
@@ -958,6 +1333,25 @@ async function handleMoreClick(value: "enable" | "disable") {
 </script>
 
 <style lang="scss" scoped>
+.user-grant-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.user-grant-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.user-grant-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
 /* 左侧部门树内容区：card body 纵向 flex + 滚动条占满剩余高度（布局在 index，内边距在 DeptTree） */
 .tree-card :deep(.el-card__body) {
   display: flex;

@@ -1,0 +1,105 @@
+"""Authorization invariants shared by both account management entry points."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from test_role_dept_safety import db, super_auth  # noqa: F401, F811
+
+from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.exceptions import CustomException
+from app.modules.system.auth.service import LoginService
+from app.modules.system.user.schema import UserUpdateSchema
+from app.modules.system.user.service import UserService
+
+
+@pytest.mark.asyncio
+async def test_user_details_do_not_replace_roles(monkeypatch):
+    crud = AsyncMock()
+    monkeypatch.setattr("app.modules.system.user.service.UserCRUD", lambda *_: crud)
+    service = UserService(AuthSchema(), AsyncMock())
+    service._lock_users = AsyncMock(return_value=[SimpleNamespace(id=32, status=0)])
+    service.detail = AsyncMock()
+    service._set_user_roles = AsyncMock()
+    service._set_user_positions = AsyncMock()
+
+    await service.update(32, UserUpdateSchema(name="New name"))
+
+    service._set_user_roles.assert_not_awaited()
+    service._set_user_positions.assert_not_awaited()
+
+
+def test_session_remains_revoked_after_reactivation():
+    user = SimpleNamespace(status=0, auth_revision=1)
+    assert not LoginService.session_is_active(user, {})
+    assert not LoginService.session_is_active(user, {"auth_revision": 0})
+    assert LoginService.session_is_active(user, {"auth_revision": 1})
+    user.status = 1
+    assert not LoginService.session_is_active(user, {"auth_revision": 1})
+
+
+@pytest.mark.asyncio
+async def test_system_and_business_grants_survive_each_other_and_account_disable(db, super_auth):  # noqa: F811
+    from sqlalchemy import select
+
+    from app.core.base_schema import BatchSetAvailable
+    from app.modules.perf.org.model import UserRoleDeptModel
+    from app.modules.perf.org.user_schema import UserRoleGrantSaveSchema
+    from app.modules.perf.org.user_service import PerfUserService
+    from app.modules.system.dept.model import DeptModel
+    from app.modules.system.role.model import RoleModel
+    from app.modules.system.user.model import UserModel, UserRolesModel
+
+    db.add_all([
+        UserModel(id=1, username="root_test", name="Root", password="unused", is_superuser=True),
+        UserModel(id=32, username="employee", name="Old name", password="unused", dept_id=8),
+        DeptModel(id=8, name="Dept", code="D8"),
+        RoleModel(id=1, name="System role", code="USER"),
+        RoleModel(id=2, name="Editor", code="editor"),
+        RoleModel(id=3, name="Department head", code="dept_head"),
+    ])
+    await db.flush()
+    db.add_all([UserRolesModel(user_id=32, role_id=1), UserRolesModel(user_id=32, role_id=2),
+                UserRoleDeptModel(user_id=32, role_id=2, dept_id=8)])
+    await db.flush()
+    native = UserService(super_auth, db)
+    perf = PerfUserService(super_auth, db)
+
+    async def role_ids():
+        return set(await db.scalars(select(UserRolesModel.role_id).where(UserRolesModel.user_id == 32)))
+
+    detail = await native.update(32, UserUpdateSchema(name="Renamed", employee_no=" ００１２ "))
+    assert detail.system_role_ids == [1]
+    assert detail.employee_no == "0012"
+    assert detail.username == "employee"
+    with pytest.raises(CustomException, match="工号已关联其他账号"):
+        await native._validate_employee_number_change("0012")
+    ordinary = UserService(AuthSchema(user=CoreUserSchema(id=32)), db)
+    with pytest.raises(CustomException, match="仅超级管理员"):
+        await ordinary._validate_employee_number_change("9999", user_id=32)
+    assert await role_ids() == {1, 2}
+    await native.update(32, UserUpdateSchema(role_ids=[]))
+    assert await role_ids() == {2}
+    assert (await perf.get_role_grants(32))[0].dept_ids == [8]
+
+    await native.update(32, UserUpdateSchema(role_ids=[1]))
+    await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="dept_head", dept_ids=[8])])
+    assert await role_ids() == {1, 3}
+    assert (await perf.get_role_grants(32))[0].dept_ids == [8]
+
+    await perf.set_status(BatchSetAvailable(ids=[32], status=1))
+    row = await db.get(UserModel, 32)
+    assert row.status == 1 and row.auth_revision == 1
+    assert await role_ids() == {1, 3}
+    assert (await perf.get_role_grants(32))[0].dept_ids == [8]
+    await native.set_available(BatchSetAvailable(ids=[32], status=0))
+    assert row.status == 0 and row.auth_revision == 2
+
+
+def test_user_legacy_grants_cannot_become_enabled_permissions():
+    leaf = SimpleNamespace(id=1, status=0, is_deleted=False, permission="module_system:user:update")
+    user = SimpleNamespace(
+        is_superuser=False,
+        roles=[SimpleNamespace(code="USER", status=0, is_deleted=False, menus=[leaf])],
+    )
+    assert LoginService._collect_permissions(user) == ([], [])

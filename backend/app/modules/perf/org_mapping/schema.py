@@ -1,0 +1,64 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+RoleCode = Literal["hrbp", "dept_head", "emt", "contract_party_a"]
+CellText = Annotated[str, Field(max_length=255)]
+IdentityKey = Annotated[str, Field(max_length=64)]
+MAX_ROWS = 1000
+
+
+class MappingRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: CellText
+    system: CellText
+    department: CellText
+    bp: CellText
+    dept_head: CellText
+    dept_head_employee_no: CellText
+    emt: CellText
+    contract_party_a: CellText
+    identities: dict[RoleCode, IdentityKey] = Field(default_factory=dict)
+
+
+class MappingRequest(BaseModel):
+    rows: list[MappingRow] = Field(max_length=MAX_ROWS)
+
+
+class MappingConfirmation(MappingRequest):
+    preview_token: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class GrantView(BaseModel):
+    dept_id: int
+    department: str
+    user_id: int
+    user_name: str
+    role_code: RoleCode
+
+
+class MappingIssue(BaseModel):
+    row: int
+    field: str
+    code: str
+    message: str
+
+
+class MappingResult(BaseModel):
+    rows: list[MappingRow]
+    grants: list[GrantView]
+
+
+class MappingPreview(MappingResult):
+    added: list[GrantView]
+    removed: list[GrantView]
+    issues: list[MappingIssue]
+    preview_token: str
+    can_confirm: bool
+
+
+class PeriodOption(BaseModel):
+    id: int
+    period_code: str
+    name: str

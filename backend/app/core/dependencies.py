@@ -6,8 +6,8 @@ from typing import Any
 from fastapi import Depends, Request, WebSocket
 from redis.asyncio.client import Redis
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
@@ -188,13 +188,16 @@ async def _authenticate(
     if not user_obj:
         raise CustomException(msg="用户不存在", code=RET.UNAUTHORIZED.code)
 
+    from app.modules.system.auth.service import LoginService
+
+    if not LoginService.session_is_active(user_obj, user_info):
+        raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
     user = CoreUserSchema.model_validate(user_obj)
 
     # 实时从数据库刷新权限和菜单ID，确保管理员修改权限后立即生效
     if user_obj.is_superuser:
         permissions, menu_ids = [], []
     else:
-        from app.modules.system.auth.service import LoginService  # 延迟导入避免循环依赖
         permissions, menu_ids = LoginService._collect_permissions(user_obj)
 
     return AuthSchema(

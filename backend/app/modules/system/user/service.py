@@ -2,8 +2,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from fastapi import UploadFile
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.common.enums import RET
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
@@ -12,13 +15,14 @@ from app.modules.system.dept.crud import DeptCRUD
 from app.modules.system.menu.crud import MenuCRUD
 from app.modules.system.menu.schema import MenuOutSchema, MenuTreeOutSchema
 from app.modules.system.position.crud import PositionCRUD
-from app.modules.system.role.crud import RoleCRUD
+from app.modules.system.role.model import RoleModel
+from app.modules.system.role.service import SYSTEM_ADMIN_ROLE_CODES, RoleService, lock_admin_roles
 from app.utils.common_util import search_to_dict, traversal_to_tree
 from app.utils.excel_util import ExcelUtil
 from app.utils.password_util import PwdUtil
 
 from .crud import UserCRUD
-from .model import UserModel
+from .model import UserModel, UserRolesModel
 from .schema import (
     CurrentUserOutSchema,
     CurrentUserUpdateSchema,
@@ -52,6 +56,7 @@ class UserService:
         if user.dept:
             result.dept_name = user.dept.name
         result.role_ids = [r.id for r in user.roles]
+        result.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
         result.position_ids = [p.id for p in user.positions]
         return result
 
@@ -66,6 +71,7 @@ class UserService:
             if user.dept:
                 item.dept_name = user.dept.name
             item.role_ids = [r.id for r in user.roles]
+            item.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
             item.position_ids = [p.id for p in user.positions]
         return result
 
@@ -90,6 +96,7 @@ class UserService:
             if user.dept:
                 item.dept_name = user.dept.name
             item.role_ids = [r.id for r in user.roles]
+            item.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
             item.position_ids = [p.id for p in user.positions]
             items.append(item)
         page_result.items = items
@@ -104,12 +111,15 @@ class UserService:
         if data.dept_id and not await DeptCRUD(self.auth, self.db).get(id=data.dept_id):
             raise CustomException(msg="该数据不存在")
 
+        if data.employee_no is not None:
+            await self._validate_employee_number_change(data.employee_no)
         if data.password:
             data.password = await PwdUtil.ahash_password(password=data.password)
 
         create_data = data.model_dump(exclude_none=True, exclude={"role_ids", "position_ids"})
         new_user = await UserCRUD(self.auth, self.db).create(data=create_data)
-        await self._set_user_roles(user_ids=[new_user.id], role_ids=data.role_ids or [])
+        if data.role_ids:
+            await self._set_user_roles(user_ids=[new_user.id], role_ids=data.role_ids)
         await self._set_user_positions(user_ids=[new_user.id], position_ids=data.position_ids or [])
         return await self.detail(id=new_user.id)
 
@@ -135,37 +145,91 @@ class UserService:
             if dept.status == 1:
                 raise CustomException(msg="部门已被禁用")
 
-        update_data = data.model_dump(exclude_unset=True, exclude_none=True, exclude={"role_ids", "position_ids"})
+        user = (await self._lock_users([id]))[0]
+        update_data = data.model_dump(exclude_unset=True, exclude_none=True, exclude={"role_ids", "position_ids", "status", "password"})
+        if "employee_no" in data.model_fields_set:
+            if data.employee_no != user.employee_no:
+                await self._validate_employee_number_change(data.employee_no, user_id=id)
+            update_data["employee_no"] = data.employee_no
+        if data.password:
+            update_data["password"] = await PwdUtil.ahash_password(data.password)
+            user.auth_revision += 1
         await UserCRUD(self.auth, self.db).update(id=id, data=update_data)
-        await self._set_user_roles(user_ids=[id], role_ids=data.role_ids or [], clear_when_empty=True)
-        await self._set_user_positions(user_ids=[id], position_ids=data.position_ids or [], clear_when_empty=True)
+        if data.role_ids is not None:
+            await self._set_user_roles(user_ids=[id], role_ids=data.role_ids)
+        if data.position_ids is not None:
+            await self._set_user_positions(user_ids=[id], position_ids=data.position_ids, clear_when_empty=True)
+        if data.status is not None and data.status != user.status:
+            await self._apply_status([user], data.status)
 
         return await self.detail(id=id)
+
+    async def _validate_employee_number_change(self, employee_no: str | None, user_id: int | None = None) -> None:
+        if not self.auth.user.is_superuser:
+            raise CustomException(msg="仅超级管理员可修改工号", code=RET.FORBIDDEN.code)
+        if employee_no is None:
+            return
+
+        existing = await self.db.scalar(select(UserModel.id).where(UserModel.employee_no == employee_no))
+        if existing is not None and existing != user_id:
+            raise CustomException(msg="工号已关联其他账号", code=RET.CONFLICT.code)
 
     async def delete(self, ids: list[int]) -> None:
         if not ids:
             raise CustomException(msg="删除失败，删除对象不能为空")
-        users = await UserCRUD(self.auth, self.db).get_list(search={"id": ("in", ids)}, preload=["roles", "positions"])
-        user_map = {u.id: u for u in users}
-        errors: list[str] = []
-        for uid in ids:
-            user = user_map.get(uid)
-            if not user:
-                errors.append(f"用户[{uid}]不存在")
-                continue
-            if user.is_superuser:
-                errors.append(f"用户[{uid}]是超级管理员，不能删除")
-                continue
-            if self.auth.user.id == uid:
-                errors.append("不能删除当前登陆用户")
-                continue
-        if errors:
-            raise CustomException(msg="; ".join(errors))
-
-        # 先解除角色/岗位关联，再删除用户
-        await UserCRUD(self.auth, self.db).set_user_roles(user_objs=users, role_objs=[])
-        await UserCRUD(self.auth, self.db).set_user_positions(user_objs=users, position_objs=[])
+        users = await self._lock_users(ids)
+        if any(user.id == self.auth.user.id for user in users):
+            raise CustomException(msg="不能删除当前登录用户", code=RET.FORBIDDEN.code)
+        await self._protect_last_admin(users)
+        # Soft deletion keeps both authorization relations available for historical audits.
         await UserCRUD(self.auth, self.db).delete(ids=ids)
+
+    async def _lock_users(self, user_ids: list[int], *, target_in_scope: bool = True, business: bool = False) -> Sequence[UserModel]:
+        """Serialize account mutations across system roles, business grants, and status changes."""
+        if not user_ids:
+            raise CustomException(msg="用户ID列表不能为空")
+        if target_in_scope:
+            await self._load_users(user_ids, preload=[])
+        await lock_admin_roles(self.db)
+        users = (await self.db.scalars(
+            select(UserModel)
+            .where(UserModel.id.in_(user_ids), UserModel.is_deleted.is_(False))
+            .options(selectinload(UserModel.roles).selectinload(RoleModel.menus))
+            .order_by(UserModel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )).all()
+        if len(users) != len(set(user_ids)):
+            raise CustomException(msg="用户不存在", code=RET.NOT_FOUND.code)
+        for user in users:
+            if user.is_superuser and (not self.auth.user.is_superuser or user.id != self.auth.user.id):
+                raise CustomException(msg="不能修改超级管理员账号", code=RET.FORBIDDEN.code)
+            roles = [role for role in user.roles if not business or role.code not in settings.BUSINESS_ROLE_CODES]
+            await RoleService(self.auth, self.db).assert_delegation(roles)
+            if business and not self.auth.user.is_superuser and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in user.roles):
+                raise CustomException(msg="不能修改系统管理账号", code=RET.FORBIDDEN.code)
+        return users
+
+    async def _protect_last_admin(self, users: Sequence[UserModel]) -> None:
+        affected = [
+            user.id for user in users if user.status == 0
+            and (user.is_superuser or any(role.code in SYSTEM_ADMIN_ROLE_CODES and role.status == 0 and not role.is_deleted for role in user.roles))
+        ]
+        if not affected:
+            return
+        active_admin_role = exists(
+            select(UserRolesModel.user_id)
+            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+            .where(UserRolesModel.user_id == UserModel.id, RoleModel.code.in_(SYSTEM_ADMIN_ROLE_CODES), RoleModel.status == 0, RoleModel.is_deleted.is_(False))
+        )
+        other = await self.db.scalar(
+            select(UserModel.id).where(
+                UserModel.id.not_in(affected), UserModel.status == 0, UserModel.is_deleted.is_(False),
+                UserModel.is_superuser.is_(True) | active_admin_role,
+            ).limit(1)
+        )
+        if other is None:
+            raise CustomException(msg="必须保留最后一个有效系统管理账号", code=RET.FORBIDDEN.code)
 
     async def _load_users(self, user_ids: list[int], preload: list[str]) -> Sequence[UserModel]:
         """加载用户并校验存在性。"""
@@ -177,21 +241,28 @@ class UserService:
             raise CustomException(msg=f"用户不存在: {missing}")
         return users
 
-    async def _set_user_roles(self, user_ids: list[int], role_ids: list[int], clear_when_empty: bool = False) -> None:
-        """替换用户角色关联：service 校验角色存在性与启用状态，CRUD 仅负责持久化。"""
-        if not role_ids:
-            if clear_when_empty:
-                users = await self._load_users(user_ids, preload=["roles"])
-                await UserCRUD(self.auth, self.db).set_user_roles(user_objs=users, role_objs=[])
-            return
-        users = await self._load_users(user_ids, preload=["roles"])
-        roles = await RoleCRUD(self.auth, self.db).get_list(search={"id": ("in", role_ids)})
-        missing = set(role_ids) - {r.id for r in roles}
-        if missing:
-            raise CustomException(msg=f"角色不存在: {sorted(missing)}")
-        if any(role.status != 0 for role in roles):
-            raise CustomException(msg="部分角色已被禁用")
-        await UserCRUD(self.auth, self.db).set_user_roles(user_objs=users, role_objs=roles)
+    async def _set_user_roles(self, user_ids: list[int], role_ids: list[int]) -> None:
+        users = await self._lock_users(user_ids)
+        if any(user.is_superuser or user.id == self.auth.user.id for user in users):
+            raise CustomException(msg="不能修改自己的角色或超级管理员的角色", code=RET.FORBIDDEN.code)
+        roles = (await self.db.scalars(
+            select(RoleModel).where(RoleModel.id.in_(role_ids), RoleModel.is_deleted.is_(False))
+            .options(selectinload(RoleModel.menus))
+        )).all()
+        if len(roles) != len(set(role_ids)):
+            raise CustomException(msg="部分角色不存在", code=RET.FORBIDDEN.code)
+        inactive_ids = {role.id for role in roles if role.status != 0}
+        if any(not inactive_ids.issubset({role.id for role in user.roles}) for user in users):
+            raise CustomException(msg="不能新增停用角色", code=RET.FORBIDDEN.code)
+        if any(role.code in settings.BUSINESS_ROLE_CODES for role in roles):
+            raise CustomException(msg="绩效角色须通过业务身份授权入口配置", code=RET.FORBIDDEN.code)
+        await RoleService(self.auth, self.db).assert_delegation(roles)
+        for user in users:
+            business_roles = [role for role in user.roles if role.code in settings.BUSINESS_ROLE_CODES]
+            if not any(role.code in SYSTEM_ADMIN_ROLE_CODES and role.status == 0 and not role.is_deleted for role in [*roles, *business_roles]):
+                await self._protect_last_admin([user])
+            user.roles = [*roles, *business_roles]
+        await self.db.flush()
 
     async def _set_user_positions(self, user_ids: list[int], position_ids: list[int], clear_when_empty: bool = False) -> None:
         """替换用户岗位关联：service 校验岗位存在性与启用状态，CRUD 仅负责持久化。"""
@@ -271,12 +342,21 @@ class UserService:
         await UserCRUD(self.auth, self.db).update(id=user_id, data=user_update_data)
         return await self.detail(id=user_id)
 
-    async def set_available(self, data: BatchSetAvailable) -> None:
-        users = await UserCRUD(self.auth, self.db).get_list(search={"id": ("in", data.ids)})
-        for user in users:
-            if user.is_superuser:
-                raise CustomException(msg="超级管理员状态不能修改")
-        await UserCRUD(self.auth, self.db).set(ids=data.ids, status=data.status)
+    async def set_available(self, data: BatchSetAvailable, *, target_in_scope: bool = True) -> None:
+        users = await self._lock_users(data.ids, target_in_scope=target_in_scope)
+        await self._apply_status(users, data.status)
+
+    async def _apply_status(self, users: Sequence[UserModel], status: int) -> None:
+        changed = [user for user in users if user.status != status]
+        if any(user.is_superuser or user.id == self.auth.user.id for user in changed):
+            raise CustomException(msg="不能启停当前账号或超级管理员", code=RET.FORBIDDEN.code)
+        if status == 1:
+            await self._protect_last_admin(changed)
+        for user in changed:
+            user.status = status
+            user.auth_revision += 1
+            user.updated_id = self.auth.user.id
+        await self.db.flush()
 
     async def change_password(self, data: UserChangePasswordSchema) -> UserOutSchema:
         user_id = self.auth.user.id
@@ -292,11 +372,12 @@ class UserService:
         return await self.detail(id=user_id)
 
     async def reset_password(self, data: ResetPasswordSchema) -> UserOutSchema:
-        user = await UserCRUD(self.auth, self.db).get_or_404(id=data.id)
+        user = (await self._lock_users([data.id]))[0]
         if user.is_superuser:
             raise CustomException(msg="超级管理员密码不能重置")
 
         new_password_hash = await PwdUtil.ahash_password(password=data.password)
+        user.auth_revision += 1
         await UserCRUD(self.auth, self.db).change_password(id=data.id, password_hash=new_password_hash)
         return await self.detail(id=data.id)
 
@@ -453,8 +534,8 @@ class UserService:
                 if exists_user.is_superuser:
                     return 0, f"第{row_num}行: 超级管理员不允许修改"
                 if update_support:
-                    user_update_data = UserUpdateSchema(**user_data)
-                    await UserCRUD(self.auth, self.db).update(id=exists_user.id, data=user_update_data)
+                    user_update_data = UserUpdateSchema(**{key: value for key, value in user_data.items() if key != "password"})
+                    await self.update(id=exists_user.id, data=user_update_data)
                     return 1, None
                 else:
                     return 0, f"第{row_num}行: 用户 {user_data['username']} 已存在"
@@ -463,7 +544,6 @@ class UserService:
                 new_user = await UserCRUD(self.auth, self.db).create(
                     data=user_create_schema.model_dump(exclude_none=True, exclude={"role_ids", "position_ids"})  # type: ignore[arg-type]
                 )
-                await self._set_user_roles(user_ids=[new_user.id], role_ids=user_create_schema.role_ids or [])
                 await self._set_user_positions(user_ids=[new_user.id], position_ids=user_create_schema.position_ids or [])
                 return 1, None
 

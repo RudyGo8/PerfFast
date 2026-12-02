@@ -26,16 +26,12 @@ export interface PerfUserQuery extends PageQuery {
 
 /** 单个角色的授予结果（含部门作用域） */
 export interface PerfUserRoleGrant {
-  role_id?: number;
-  role_code?: PerfRoleCode;
-  role_name?: string;
-  dept_ids?: number[];
+  role_code: PerfRoleCode;
+  dept_ids: number[];
 }
 
-/** 角色授予全量替换入参 */
-export interface PerfUserRolePayload {
-  roles: Array<{ role_id: number; dept_ids: number[] }>;
-}
+/** 角色授予全量替换入参（后端按 role_code 解析业务角色） */
+export type PerfUserRolePayload = PerfUserRoleGrant[];
 
 export interface PerfUserStatusPayload {
   ids: number[];

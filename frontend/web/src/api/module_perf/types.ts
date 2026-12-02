@@ -2,16 +2,24 @@
  * 绩效业务公共枚举（与 backend/app/modules/perf/constants.py 一一对应，不要改名）。
  */
 
-/** 业务角色码（8 个固定角色） */
-export type PerfRoleCode =
-  | "dept_head"
-  | "editor"
-  | "emt"
-  | "coo"
-  | "ceo"
-  | "president_office_ops"
-  | "system_admin"
-  | "data_provider";
+/** 业务角色码 */
+export const PERF_ROLE_CODES = [
+  "hrbp",
+  "dept_head",
+  "editor",
+  "emt",
+  "contract_party_a",
+  "coo",
+  "ceo",
+  "president_office_ops",
+  "system_admin",
+  "data_provider",
+] as const;
+
+export type PerfRoleCode = (typeof PERF_ROLE_CODES)[number];
+
+/** 系统角色下拉选项中需要排除的绩效角色编码 */
+export const PERF_ROLE_CODE_SET: ReadonlySet<string> = new Set(PERF_ROLE_CODES);
 
 /** 字段权限级别，权重 hidden(0) < read(1) < edit(2) */
 export type FieldPermissionLevel = "hidden" | "read" | "edit";

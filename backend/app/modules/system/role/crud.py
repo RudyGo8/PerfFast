@@ -1,8 +1,10 @@
 from collections.abc import Sequence
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config.setting import settings
 from app.core.base_crud import CRUDBase
 from app.core.base_schema import AuthSchema
 
@@ -15,6 +17,12 @@ class RoleCRUD(CRUDBase[RoleModel, RoleCreateSchema, RoleUpdateSchema]):
 
     def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
         super().__init__(model=RoleModel, auth=auth, db=db)
+
+    async def get_for_update(self, ids: list[int], preload: list[str]) -> Sequence[RoleModel]:
+        """锁定当前调用者可管理的角色并刷新已加载的授权关系。"""
+        conditions = await self._build_conditions(id=("in", ids))
+        statement = select(RoleModel).where(*conditions).options(*self._loader_options(preload)).order_by(RoleModel.id).with_for_update(of=RoleModel).execution_options(populate_existing=True)
+        return (await self.db.scalars(statement)).all()
 
     async def set_role_menus_crud(self, role_objs: Sequence[RoleModel], menu_objs: Sequence[Any]) -> None:
         """替换角色的菜单关联（纯数据操作；存在性校验与编排由 Service 完成）
@@ -42,6 +50,14 @@ class RoleCRUD(CRUDBase[RoleModel, RoleCreateSchema, RoleUpdateSchema]):
         await self.db.flush()
 
     async def get_options(self) -> list[dict[str, Any]]:
-        """获取角色下拉选项，返回 [{value, label}]（自动按状态过滤）"""
+        """获取已启用的角色选项和授权类别。"""
         items = await self.get_list(search={"status": 0})
-        return [{"value": item.id, "label": item.name} for item in items]
+        return [
+            {
+                "value": item.id,
+                "label": item.name,
+                "code": item.code,
+                "category": "business" if item.code in settings.BUSINESS_ROLE_CODES else "system",
+            }
+            for item in items
+        ]

@@ -31,7 +31,7 @@ export const useAuth = () => {
 
     const perms = Array.isArray(auth) ? auth : [auth];
 
-    // 核心检查：superuser / ROLE_ROOT / 通配符 / prems
+    // 核心检查：superuser / prems
     if (perms.some((p) => checkPerm(p))) return true;
 
     // 后端模式：当前路由 meta 短标识

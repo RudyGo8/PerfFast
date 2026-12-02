@@ -1,0 +1,101 @@
+"""Role and department management tests against the ORM associations."""
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
+from app.core.base_model import MappedBase
+from app.core.base_schema import AuthSchema, BatchSetAvailable, CoreUserSchema
+from app.core.exceptions import CustomException
+from app.modules.perf.org.model import DeptProfileModel, FieldPermissionModel, UserRoleDeptModel
+from app.modules.system.dept.model import DeptModel
+from app.modules.system.dept.service import DeptService
+from app.modules.system.menu.model import MenuModel
+from app.modules.system.role.model import RoleMenusModel, RoleModel
+from app.modules.system.role.schema import RolePermissionSettingSchema, RoleUpdateSchema
+from app.modules.system.role.service import RoleService
+from app.modules.system.user.model import UserModel, UserRolesModel
+
+
+@pytest.fixture
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite://")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(MappedBase.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session, session.begin():
+            yield session
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def super_auth():
+    return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+
+
+async def test_fixed_business_role_cannot_be_renamed(db, super_auth):
+    db.add(RoleModel(id=2, name="分管 EMT", code="emt"))
+    await db.flush()
+    with pytest.raises(CustomException, match="角色编码"):
+        await RoleService(super_auth, db).update(2, RoleUpdateSchema(name="分管 EMT", code="other"))
+    assert (await db.get(RoleModel, 2)).code == "emt"
+
+
+async def test_cannot_delete_role_referenced_by_field_permission(db, super_auth):
+    db.add(RoleModel(id=2, name="校对", code="proofreader"))
+    db.add(FieldPermissionModel(object_code="contract", field_code="score", target_type="role", target_value="proofreader"))
+    await db.flush()
+    with pytest.raises(CustomException, match="角色.*引用"):
+        await RoleService(super_auth, db).delete([2])
+    assert not (await db.get(RoleModel, 2)).is_deleted
+
+
+async def test_last_admin_role_cannot_be_disabled(db, super_auth):
+    db.add(RoleModel(id=2, name="管理员", code="ADMIN"))
+    await db.flush()
+    with pytest.raises(CustomException, match="管理员角色"):
+        await RoleService(super_auth, db).set_available(BatchSetAvailable(ids=[2], status=1))
+    assert (await db.get(RoleModel, 2)).status == 0
+
+
+async def test_non_superuser_cannot_delegate_unheld_menu_or_scope(db):
+    db.add_all(
+        [
+            UserModel(id=1, username="operator", name="操作员", password="unused"),
+            RoleModel(id=1, name="角色管理员", code="role_manager", data_scope=1),
+            RoleModel(id=2, name="目标", code="destination", created_id=1),
+            MenuModel(id=1, name="角色授权", permission="module_system:role:permission"),
+            MenuModel(id=2, name="菜单修改", permission="module_system:menu:update"),
+        ]
+    )
+    await db.flush()
+    db.add(UserRolesModel(user_id=1, role_id=1))
+    db.add(RoleMenusModel(role_id=1, menu_id=1))
+    await db.flush()
+    service = RoleService(AuthSchema(user=CoreUserSchema(id=1), permissions=["module_system:role:permission"], menu_ids=[1]), db)
+
+    with pytest.raises(CustomException, match="授权范围"):
+        await service.set_permission(RolePermissionSettingSchema(role_ids=[2], menu_ids=[2], data_scope=1))
+    with pytest.raises(CustomException, match="数据范围"):
+        await service.set_permission(RolePermissionSettingSchema(role_ids=[2], menu_ids=[1], data_scope=3))
+    assert list(await db.scalars(select(RoleMenusModel.menu_id).where(RoleMenusModel.role_id == 2))) == []
+
+
+async def test_department_keeps_historical_business_profile(db, super_auth):
+    db.add(DeptModel(id=2, name="被考核部门", code="D2"))
+    db.add(DeptProfileModel(dept_id=2, is_deleted=True))
+    await db.flush()
+    with pytest.raises(CustomException, match="部门.*引用"):
+        await DeptService(super_auth, db).delete([2])
+    assert not (await db.get(DeptModel, 2)).is_deleted
+
+
+async def test_department_keeps_role_department_grant(db, super_auth):
+    db.add(DeptModel(id=2, name="授权部门", code="D2"))
+    db.add(UserRoleDeptModel(user_id=1, role_id=2, dept_id=2))
+    await db.flush()
+    with pytest.raises(CustomException, match="部门.*引用"):
+        await DeptService(super_auth, db).delete([2])
+    assert not (await db.get(DeptModel, 2)).is_deleted

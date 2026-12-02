@@ -166,6 +166,7 @@ export interface searchSelectDataType {
 
 export interface UserInfo extends BaseType {
   username?: string;
+  employee_no?: string | null;
   name?: string;
   avatar?: string;
   email?: string;
@@ -179,6 +180,7 @@ export interface UserInfo extends BaseType {
   roles?: roleSelectorType[];
   role_names?: roleSelectorType["name"][];
   role_ids?: roleSelectorType["id"][];
+  system_role_ids?: number[];
   positions?: positionSelectorType[];
   position_names?: positionSelectorType["name"][];
   position_ids?: positionSelectorType["id"][];
@@ -253,6 +255,7 @@ export interface ResetPasswordForm {
 
 export interface UserForm extends BaseFormType {
   username?: string;
+  employee_no?: string | null;
   name?: string;
   dept_id?: number;
   dept_name?: string;

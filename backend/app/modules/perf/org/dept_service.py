@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import and_, asc, desc, func, select, update
@@ -11,6 +10,7 @@ from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel, FeishuDeptModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.dept.service import DeptService as SystemDeptService
 from app.modules.system.user.model import UserModel
 from app.utils.common_util import get_child_id_map, get_child_recursion, traversal_to_tree
 
@@ -160,41 +160,11 @@ class DeptService:
         return await self._to_out(dept_id=id)
 
     async def delete(self, ids: list[int]) -> None:
-        """逻辑删除部门
-
-        删除前置校验：存在子部门或关联用户时拒绝，避免产生孤儿节点与失效的用户部门归属。
-        """
-        if not ids:
-            raise CustomException(msg="删除失败，删除对象不能为空")
-
-        dept_ids = list(set(ids))
-        exist_ids = (
-            await self.db.scalars(select(DeptModel.id).where(DeptModel.id.in_(dept_ids), DeptModel.is_deleted == False))  # noqa: E712
-        ).all()
-        if len(exist_ids) != len(dept_ids):
-            raise CustomException(msg="删除失败，部门不存在", code=RET.NOT_FOUND.code)
-
-        child_count = await self.db.scalar(
-            select(func.count(DeptModel.id)).where(DeptModel.parent_id.in_(dept_ids), DeptModel.is_deleted == False)  # noqa: E712
-        )
-        if child_count:
-            raise CustomException(msg="删除失败，存在子部门，请先删除或移动子部门")
-
-        user_count = await self.db.scalar(
-            select(func.count(UserModel.id)).where(UserModel.dept_id.in_(dept_ids), UserModel.is_deleted == False)  # noqa: E712
-        )
-        if user_count:
-            raise CustomException(msg="删除失败，部门下存在关联用户，请先调整用户所属部门")
-
-        now = datetime.now(UTC)
-        deleted_id = self.auth.user.id
-        await self.db.execute(update(DeptModel).where(DeptModel.id.in_(dept_ids)).values(is_deleted=True, deleted_time=now, deleted_id=deleted_id))
-        await self.db.execute(
-            update(DeptProfileModel)
-            .where(DeptProfileModel.dept_id.in_(dept_ids), DeptProfileModel.is_deleted == False)  # noqa: E712
-            .values(is_deleted=True, deleted_time=now, deleted_id=deleted_id)
-        )
-        await self.db.flush()
+        """旧入口继续使用业务数据范围，并共享基础部门引用保护。"""
+        scope = await resolve_scope_dept_ids(self.auth, self.db)
+        if scope is not None and not set(ids).issubset(scope):
+            raise CustomException(msg="无权删除该部门", code=RET.FORBIDDEN.code)
+        await SystemDeptService(self.auth, self.db).delete(ids, enforce_system_scope=False)
 
     async def set_available(self, data: BatchSetAvailable) -> None:
         """批量启停部门（仅更新选中节点，不级联子部门）"""

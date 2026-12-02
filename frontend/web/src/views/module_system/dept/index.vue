@@ -1,60 +1,78 @@
-<!-- 部门配置：FA + 树形表格（对齐 system/menu 模版） -->
+<!-- 组织架构：基础部门管理与绩效责任人（部门画像）统一入口 -->
 <template>
   <div class="fa-full-height">
-    <FaSearchBar
-      v-show="showSearchBar"
-      ref="searchBarRef"
-      v-model="searchForm"
-      :items="deptSearchItems"
-      :rules="searchBarRules"
-      :is-expand="false"
-      :show-expand="true"
-      :show-reset="true"
-      :show-search="true"
-      :disabled-search="false"
-      :default-expanded="false"
-      include-audit
-      @search="handleSearchBarSearch"
-      @reset="onResetSearch"
+    <ElTabs v-model="activeTab" class="fa-tabs-fill">
+      <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.mappingTab')" name="mapping" />
+      <ElTabPane :label="t('orgMapping.baseTab')" name="base" lazy>
+        <FaSearchBar
+          v-show="showSearchBar"
+          ref="searchBarRef"
+          v-model="searchForm"
+          :items="deptSearchItems"
+          :rules="searchBarRules"
+          :is-expand="false"
+          :show-expand="true"
+          :show-reset="true"
+          :show-search="true"
+          :disabled-search="false"
+          :default-expanded="false"
+          include-audit
+          @search="handleSearchBarSearch"
+          @reset="onResetSearch"
+        />
+
+        <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+          <FaTableHeader
+            v-model:columns="columnChecks"
+            v-model:showSearchBar="showSearchBar"
+            :loading="loading"
+            @refresh="loadDeptData"
+          >
+            <template #left>
+              <div class="inline-flex flex-wrap items-center gap-2">
+                <FaTableHeaderLeft
+                  :remove-ids="selectedIds"
+                  :perm-create="['module_system:dept:create']"
+                  :perm-delete="['module_system:dept:delete']"
+                  :perm-patch="['module_system:dept:patch']"
+                  :delete-loading="batchDeleting"
+                  :create-loading="createLoading"
+                  :more-loading="moreLoading"
+                  @add="handleAdd"
+                  @delete="handleBatchDelete"
+                  @more="handleMoreClick"
+                />
+                <ElButton @click="toggleExpand" v-ripple>{{
+                  isExpanded ? "收起" : "展开"
+                }}</ElButton>
+              </div>
+            </template>
+          </FaTableHeader>
+
+          <FaTable
+            ref="tableRef"
+            row-key="id"
+            :loading="loading"
+            :columns="columns"
+            :data="tableData"
+            :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
+            :default-expand-all="false"
+            @selection-change="onTableSelectionChange"
+          />
+        </ElCard>
+      </ElTabPane>
+
+      <ElTabPane v-if="canViewPerfDept" label="绩效责任人" name="perf" lazy>
+        <PerfDeptPage embedded />
+      </ElTabPane>
+      <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.grantsTab')" name="grants" />
+    </ElTabs>
+
+    <PersonnelMappingPanel
+      v-if="canViewPerfDept && ['mapping', 'grants'].includes(activeTab)"
+      :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
+      :writable="canWriteMapping"
     />
-
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
-      <FaTableHeader
-        v-model:columns="columnChecks"
-        v-model:showSearchBar="showSearchBar"
-        :loading="loading"
-        @refresh="loadDeptData"
-      >
-        <template #left>
-          <div class="inline-flex flex-wrap items-center gap-2">
-            <FaTableHeaderLeft
-              :remove-ids="selectedIds"
-              :perm-create="['module_system:dept:create']"
-              :perm-delete="['module_system:dept:delete']"
-              :perm-patch="['module_system:dept:patch']"
-              :delete-loading="batchDeleting"
-              :create-loading="createLoading"
-              :more-loading="moreLoading"
-              @add="handleAdd"
-              @delete="handleBatchDelete"
-              @more="handleMoreClick"
-            />
-            <ElButton @click="toggleExpand" v-ripple>{{ isExpanded ? "收起" : "展开" }}</ElButton>
-          </div>
-        </template>
-      </FaTableHeader>
-
-      <FaTable
-        ref="tableRef"
-        row-key="id"
-        :loading="loading"
-        :columns="columns"
-        :data="tableData"
-        :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
-        :default-expand-all="false"
-        @selection-change="onTableSelectionChange"
-      />
-    </ElCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -120,6 +138,10 @@ import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import { ElMessage } from "element-plus";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
+import { useAuth } from "@/hooks/core/useAuth";
+import PerfDeptPage from "@/views/module_perf/org/dept/index.vue";
+import PersonnelMappingPanel from "@/views/module_perf/org/components/PersonnelMappingPanel.vue";
+import { useI18n } from "vue-i18n";
 
 defineOptions({
   name: "Dept",
@@ -127,6 +149,14 @@ defineOptions({
 });
 
 const userStore = useUserStore();
+const { hasAuth } = useAuth();
+// 绩效责任人页签复用绩效部门页面，服务层与授权边界保持不变
+const canViewPerfDept = computed(() => hasAuth("module_perf:dept:query"));
+const { t } = useI18n();
+const canWriteMapping = computed(
+  () => hasAuth("module_perf:dept:edit") && hasAuth("module_perf:user:assign")
+);
+const activeTab = ref(canViewPerfDept.value ? "mapping" : "base");
 
 type DeptSearchForm = {
   name?: string;

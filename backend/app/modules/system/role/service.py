@@ -1,17 +1,25 @@
 from collections.abc import Sequence
 from typing import Any
 
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import RET
+from app.config.setting import settings
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.system.dept.crud import DeptCRUD
+from app.modules.perf.approval.model import ApprovalNodeModel
+from app.modules.perf.constants import ALL_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
+from app.modules.perf.org.model import FieldPermissionModel, UserRoleDeptModel
+from app.modules.perf.period.model import ScheduleModel
 from app.modules.system.menu.crud import MenuCRUD
+from app.modules.system.menu.model import MenuModel
+from app.modules.system.user.model import UserRolesModel
 from app.utils.common_util import search_to_dict
 from app.utils.excel_util import ExcelUtil
 
 from .crud import RoleCRUD
-from .model import RoleModel
+from .model import RoleMenusModel, RoleModel
 from .schema import (
     RoleCreateSchema,
     RoleOutSchema,
@@ -21,6 +29,14 @@ from .schema import (
 )
 
 _ROLE_PRELOAD = ["menus", "depts"]
+SYSTEM_ADMIN_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", ROLE_SYSTEM_ADMIN})
+_FIXED_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", "USER", *ALL_ROLES})
+_RESERVED_ROLE_CODES = frozenset(code.casefold() for code in _FIXED_ROLE_CODES)
+
+
+async def lock_admin_roles(db: AsyncSession) -> None:
+    """串行化可能改变管理账号可用性的操作。调用方必须先锁角色，再锁用户。"""
+    await db.execute(select(RoleModel.id).where(RoleModel.code.in_(SYSTEM_ADMIN_ROLE_CODES)).order_by(RoleModel.id).with_for_update())
 
 
 class RoleService:
@@ -104,6 +120,9 @@ class RoleService:
         返回:
         - RoleOutSchema: 新创建的角色响应模型
         """
+        await lock_admin_roles(self.db)
+        self._check_new_code(data.code)
+        await self._check_data_scope(data.data_scope)
         role = await RoleCRUD(self.auth, self.db).get(name=data.name)
         if role:
             raise CustomException(msg="创建失败，该数据已存在")
@@ -124,7 +143,21 @@ class RoleService:
         返回:
         - RoleOutSchema: 更新后的角色响应模型
         """
-        _ = await RoleCRUD(self.auth, self.db).get_or_404(id=id, msg="更新失败，该数据不存在")
+        role = (await self._load_roles([id]))[0]
+        await self.assert_delegation([role])
+        if role.code != data.code:
+            if role.code.casefold() in _RESERVED_ROLE_CODES or await self._has_code_references([role.code]):
+                raise CustomException(msg="固定或已被业务引用的角色编码不能修改", code=RET.CONFLICT.code)
+            self._check_new_code(data.code)
+
+        effective_status = data.status if "status" in data.model_fields_set else role.status
+        self._check_status([role], effective_status)
+        if "data_scope" in data.model_fields_set:
+            if data.data_scope is None:
+                raise CustomException(msg="数据范围不能为空", code=RET.PARAMERR.code)
+            self._check_business_data_scope([role], data.data_scope)
+            if role.code not in settings.BUSINESS_ROLE_CODES:
+                await self._check_data_scope(data.data_scope)
         exist_role = await RoleCRUD(self.auth, self.db).get(name=data.name)
         if exist_role and exist_role.id != id:
             raise CustomException(msg="更新失败，名称已存在")
@@ -146,67 +179,137 @@ class RoleService:
         if not ids:
             raise CustomException(msg="删除失败，删除对象不能为空")
 
-        # 批量校验角色存在性
-        roles = await RoleCRUD(self.auth, self.db).get_list(search={"id": ("in", ids)})
-        if len(roles) != len(ids):
-            raise CustomException(msg="删除失败，部分ID不存在")
+        roles = await self._load_roles(ids)
+        await self.assert_delegation(roles)
+        if any(role.code.casefold() in _RESERVED_ROLE_CODES for role in roles):
+            raise CustomException(msg="固定角色不能删除", code=RET.CONFLICT.code)
+        references = select(
+            or_(
+                select(UserRolesModel.role_id).where(UserRolesModel.role_id.in_(ids)).exists(),
+                select(UserRoleDeptModel.role_id).where(UserRoleDeptModel.role_id.in_(ids)).exists(),
+            )
+        )
+        if await self.db.scalar(references) or await self._has_code_references([role.code for role in roles]):
+            raise CustomException(msg="角色仍被用户或绩效业务引用，不能删除", code=RET.CONFLICT.code)
 
         await RoleCRUD(self.auth, self.db).delete(ids=ids)
 
     async def set_permission(self, data: RolePermissionSettingSchema) -> None:
-        """设置角色权限（菜单 + 数据权限范围）
-
-        存在性校验与跨模块编排在 service 层完成，CRUD 仅做替换持久化。
-        """
-        await self._set_role_menus(role_ids=data.role_ids, menu_ids=data.menu_ids)
-
-        # 设置数据权限范围（自定义部门关联已废弃，直接清空）
-        await RoleCRUD(self.auth, self.db).set(ids=data.role_ids, data_scope=data.data_scope)
-        await self._set_role_depts(role_ids=data.role_ids, dept_ids=[])
-
-    async def _load_roles(self, role_ids: list[int], preload: list[str]) -> Sequence[RoleModel]:
-        """加载角色并校验存在性。"""
-        if not role_ids:
-            raise CustomException(msg="角色ID列表不能为空")
-        roles = await RoleCRUD(self.auth, self.db).get_list(search={"id": ("in", role_ids)}, preload=preload)
-        if len(roles) != len(set(role_ids)):
-            missing = sorted(set(role_ids) - {r.id for r in roles})
-            raise CustomException(msg=f"角色不存在: {missing}")
-        return roles
-
-    async def _set_role_menus(self, role_ids: list[int], menu_ids: list[int]) -> None:
-        """替换角色菜单关联：service 校验存在性，CRUD 只负责持久化。"""
-        roles = await self._load_roles(role_ids, preload=["menus"])
-        menus = [] if not menu_ids else await MenuCRUD(self.auth, self.db).get_list(search={"id": ("in", menu_ids)})
-        if menu_ids and len(menus) != len(set(menu_ids)):
-            missing = sorted(set(menu_ids) - {m.id for m in menus})
+        """在同一个事务内校验并替换同类别角色权限。"""
+        roles = await self._load_roles(data.role_ids)
+        if len({role.code in settings.BUSINESS_ROLE_CODES for role in roles}) > 1:
+            raise CustomException(msg="系统角色与绩效角色需要分别授权", code=RET.PARAMERR.code)
+        if data.dept_ids:
+            raise CustomException(msg="部门业务授权请在绩效身份中设置", code=RET.PARAMERR.code)
+        self._check_business_data_scope(roles, data.data_scope)
+        menus = [] if not data.menu_ids else await MenuCRUD(self.auth, self.db).get_list(search={"id": ("in", data.menu_ids)})
+        if len(menus) != len(set(data.menu_ids)):
+            missing = sorted(set(data.menu_ids) - {menu.id for menu in menus})
             raise CustomException(msg=f"菜单不存在: {missing}")
-        await RoleCRUD(self.auth, self.db).set_role_menus_crud(role_objs=roles, menu_objs=menus)
+        await self.assert_delegation(roles, incoming_menu_ids=set(data.menu_ids))
+        if roles[0].code not in settings.BUSINESS_ROLE_CODES:
+            await self._check_data_scope(data.data_scope)
 
-    async def _set_role_depts(self, role_ids: list[int], dept_ids: list[int]) -> None:
-        """替换角色部门关联：service 校验存在性，CRUD 只负责持久化。"""
-        roles = await self._load_roles(role_ids, preload=["depts"])
-        depts = [] if not dept_ids else await DeptCRUD(self.auth, self.db).get_list(search={"id": ("in", dept_ids)})
-        if dept_ids and len(depts) != len(set(dept_ids)):
-            missing = sorted(set(dept_ids) - {d.id for d in depts})
-            raise CustomException(msg=f"部门不存在: {missing}")
-        await RoleCRUD(self.auth, self.db).set_role_depts_crud(role_objs=roles, dept_objs=depts)
+        crud = RoleCRUD(self.auth, self.db)
+        await crud.set_role_menus_crud(role_objs=roles, menu_objs=menus)
+        if roles[0].code not in settings.BUSINESS_ROLE_CODES:
+            await crud.set(ids=data.role_ids, data_scope=data.data_scope)
+            await crud.set_role_depts_crud(role_objs=roles, dept_objs=[])
 
     async def set_available(self, data: BatchSetAvailable) -> None:
-        """设置角色可用状态
-
-        参数:
-        - data (BatchSetAvailable): 批量设置可用状态模型
-
-        返回:
-        - None
-        """
-        roles = await RoleCRUD(self.auth, self.db).get_list(search={"id": ("in", data.ids)})
-        role_map = {r.id: r for r in roles}
-        for rid in data.ids:
-            if rid not in role_map:
-                raise CustomException(msg="该数据不存在")
+        roles = await self._load_roles(data.ids)
+        await self.assert_delegation(roles)
+        self._check_status(roles, data.status)
         await RoleCRUD(self.auth, self.db).set(ids=data.ids, status=data.status)
+
+    async def assert_delegation(self, roles: Sequence[RoleModel], incoming_menu_ids: set[int] | None = None) -> None:
+        """验证调用者对目标角色及现有、拟授菜单的授权资格，roles 须加载 menus。"""
+        if self.auth.user.is_superuser:
+            return
+
+        if any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in roles):
+            raise CustomException(msg="仅超级管理员可以管理管理员角色", code=RET.FORBIDDEN.code)
+        held_menus = await self.db.scalars(
+            select(MenuModel.id)
+            .join(RoleMenusModel, RoleMenusModel.menu_id == MenuModel.id)
+            .join(RoleModel, RoleModel.id == RoleMenusModel.role_id)
+            .join(UserRolesModel, UserRolesModel.role_id == RoleModel.id)
+            .where(
+                UserRolesModel.user_id == self.auth.user.id,
+                RoleModel.is_deleted.is_(False),
+                RoleModel.status == 0,
+                MenuModel.is_deleted.is_(False),
+                MenuModel.status == 0,
+            )
+        )
+        permitted_ids = set(held_menus) & set(self.auth.menu_ids)
+        existing_ids = {menu.id for role in roles for menu in role.menus if not menu.is_deleted}
+        if (existing_ids | (incoming_menu_ids or set())) - permitted_ids:
+            raise CustomException(msg="目标角色菜单超出当前账号的授权范围", code=RET.FORBIDDEN.code)
+        await self._check_data_scope(max((role.data_scope for role in roles if role.code not in settings.BUSINESS_ROLE_CODES), default=1))
+
+    async def _load_roles(self, role_ids: list[int]) -> Sequence[RoleModel]:
+        if not role_ids:
+            raise CustomException(msg="角色ID列表不能为空")
+        await lock_admin_roles(self.db)
+        roles = await RoleCRUD(self.auth, self.db).get_for_update(ids=role_ids, preload=_ROLE_PRELOAD)
+        missing = sorted(set(role_ids) - {role.id for role in roles})
+        if missing:
+            raise CustomException(msg=f"角色不存在: {missing}", code=RET.NOT_FOUND.code)
+        return roles
+
+    async def _check_data_scope(self, data_scope: int | None) -> None:
+        if self.auth.user.is_superuser or data_scope in (None, 1):
+            return
+        scope = await self.db.scalar(
+            select(func.max(RoleModel.data_scope))
+            .join(UserRolesModel, UserRolesModel.role_id == RoleModel.id)
+            .where(
+                UserRolesModel.user_id == self.auth.user.id,
+                RoleModel.is_deleted.is_(False),
+                RoleModel.status == 0,
+                RoleModel.code.not_in(settings.BUSINESS_ROLE_CODES),
+            )
+        )
+        if data_scope > (scope or 1):
+            raise CustomException(msg="角色数据范围超出当前账号的授权范围", code=RET.FORBIDDEN.code)
+
+    @staticmethod
+    def _check_new_code(code: str) -> None:
+        if code.casefold() in _RESERVED_ROLE_CODES:
+            raise CustomException(msg="不能使用系统或绩效内置角色编码", code=RET.CONFLICT.code)
+
+    @staticmethod
+    def _check_business_data_scope(roles: Sequence[RoleModel], scope: int) -> None:
+        if any(role.code in settings.BUSINESS_ROLE_CODES and role.data_scope != scope for role in roles):
+            raise CustomException(msg="绩效角色的数据范围由绩效部门授权决定", code=RET.FORBIDDEN.code)
+
+    def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
+        for role in roles:
+            if role.status == status:
+                continue
+            if status != 0 and role.code in SYSTEM_ADMIN_ROLE_CODES:
+                raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
+            if role.code in settings.BUSINESS_ROLE_CODES and not self.auth.user.is_superuser:
+                raise CustomException(msg="仅超级管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
+
+    async def _has_code_references(self, codes: list[str]) -> bool:
+        return bool(
+            await self.db.scalar(
+                select(
+                    or_(
+                        select(FieldPermissionModel.id)
+                        .where(
+                            FieldPermissionModel.target_type == TARGET_TYPE_ROLE,
+                            FieldPermissionModel.target_value.in_(codes),
+                        )
+                        .exists(),
+                        select(ApprovalNodeModel.id).where(ApprovalNodeModel.approver_role.in_(codes)).exists(),
+                        select(ScheduleModel.id).where(ScheduleModel.owner_role.in_(codes)).exists(),
+                    )
+                )
+            )
+        )
 
     @staticmethod
     async def export_list(role_list: list[dict[str, Any]]) -> bytes:

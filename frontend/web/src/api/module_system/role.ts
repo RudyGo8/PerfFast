@@ -68,7 +68,7 @@ const RoleAPI = {
   },
 
   getRoleOptions() {
-    return request<ApiResponse<OptionType[]>>({
+    return request<ApiResponse<RoleOption[]>>({
       url: `${API_PATH}/options`,
       method: "get",
     });
@@ -83,7 +83,17 @@ export interface TablePageQuery extends PageQuery, UserByQueryParams {
   status?: number;
 }
 
+export type RoleCategory = "system" | "business";
+
+export interface RoleOption {
+  value: number;
+  label: string;
+  code: string;
+  category: RoleCategory;
+}
+
 export interface RoleTable extends BaseType {
+  category: RoleCategory;
   name: string;
   order?: number;
   code: string;
@@ -95,6 +105,7 @@ export interface RoleTable extends BaseType {
 }
 
 export interface RoleForm extends BaseFormType {
+  category?: RoleCategory;
   name?: string;
   order?: number;
   code: string;

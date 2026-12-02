@@ -1,7 +1,18 @@
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import RET
 from app.core.base_schema import AuthSchema, BatchSetAvailable
 from app.core.exceptions import CustomException
+from app.modules.perf.contract.model import ContractModel
+from app.modules.perf.demand.model import DataDemandModel
+from app.modules.perf.index.model import IndexLibraryDeptModel
+from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from app.modules.perf.review.model import CrossReviewModel, PerfSummaryModel, PresentationScoreModel, ScoreReviewModel, SelfEvalModel
+from app.modules.perf.strategy.model import StrategyL1TrackingModel, StrategyL2Model, StrategySupportModel
+from app.modules.system.role.model import RoleDeptsModel
+from app.modules.system.user.model import UserModel
 from app.utils.common_util import (
     get_child_id_map,
     get_child_recursion,
@@ -12,6 +23,7 @@ from app.utils.common_util import (
 )
 
 from .crud import DeptCRUD
+from .model import DeptModel
 from .schema import (
     DeptCreateSchema,
     DeptOutSchema,
@@ -71,21 +83,51 @@ class DeptService:
         await DeptCRUD(self.auth, self.db).update(id=id, data=data)
         return await self.detail(id=id)
 
-    async def delete(self, ids: list[int]) -> None:
+    async def delete(self, ids: list[int], *, enforce_system_scope: bool = True) -> None:
         if not ids:
             raise CustomException(msg="删除失败，删除对象不能为空")
 
-        # 获取所有部门列表，用于构建树形关系
-        all_depts = await DeptCRUD(self.auth, self.db).get_list()
+        requested_ids = set(ids)
+        locked_ids = await self.db.scalars(select(DeptModel.id).where(DeptModel.id.in_(requested_ids), DeptModel.is_deleted.is_(False)).order_by(DeptModel.id).with_for_update())
+        if set(locked_ids) != requested_ids:
+            raise CustomException(msg="删除失败，部分部门不存在", code=RET.NOT_FOUND.code)
+        dept_crud = DeptCRUD(self.auth, self.db)
+        # 绩效兼容入口已单独校验业务部门范围，通用接口继续校验系统数据权限。
+        if enforce_system_scope:
+            allowed_depts = await dept_crud.get_list(search={"id": ("in", requested_ids)}, load_columns=[DeptModel.id])
+            if {dept.id for dept in allowed_depts} != requested_ids:
+                raise CustomException(msg="删除失败，部分部门不在数据权限范围内", code=RET.FORBIDDEN.code)
+        has_children = select(DeptModel.id).where(DeptModel.parent_id.in_(requested_ids), DeptModel.is_deleted.is_(False)).exists()
+        if await self.db.scalar(select(has_children)):
+            raise CustomException(msg="存在子部门，不允许删除父部门", code=RET.CONFLICT.code)
+        if await self._has_department_references(requested_ids):
+            raise CustomException(msg="部门仍被用户、授权或绩效历史数据引用，不能删除", code=RET.CONFLICT.code)
 
-        # 构建子部门ID映射
-        child_id_map = get_child_id_map(model_list=all_depts)
+        await dept_crud.delete(ids=ids)
 
-        for pid in ids:
-            if child_id_map.get(pid):
-                raise CustomException(msg="存在子部门，不允许删除父部门")
-
-        await DeptCRUD(self.auth, self.db).delete(ids=ids)
+    async def _has_department_references(self, ids: set[int]) -> bool:
+        # 历史数据仍需关联原部门，查询刻意包含已经软删除的业务记录。
+        department_columns = (
+            UserModel.dept_id,
+            RoleDeptsModel.dept_id,
+            DeptProfileModel.dept_id,
+            UserRoleDeptModel.dept_id,
+            PeriodOrgMappingModel.dept_id,
+            PeriodRoleGrantModel.dept_id,
+            EditorAuthModel.dept_id,
+            ContractModel.dept_id,
+            IndexLibraryDeptModel.dept_id,
+            SelfEvalModel.dept_id,
+            CrossReviewModel.dept_id,
+            ScoreReviewModel.dept_id,
+            PresentationScoreModel.dept_id,
+            PerfSummaryModel.dept_id,
+            StrategyL1TrackingModel.dept_id,
+            StrategyL2Model.dept_id,
+            StrategySupportModel.dept_id,
+            DataDemandModel.provider_dept_id,
+        )
+        return bool(await self.db.scalar(select(or_(*(select(column).where(column.in_(ids)).exists() for column in department_columns)))))
 
     async def set_available(self, data: BatchSetAvailable) -> None:
         dept_list = await DeptCRUD(self.auth, self.db).get_list()

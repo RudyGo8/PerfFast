@@ -1,5 +1,5 @@
 {
- "description": "PerfFast 业务角色 → 菜单/权限授予（按 role_code + permission 绑定，禁止数字 id）。由 backend/scripts/seed_perf_role_menus.py 解析并 upsert 到 sys_role_menus。",
+ "description": "PerfFast 业务角色 → 菜单/权限授予（按 role_code + permission 绑定，禁止数字 id）。由 backend/scripts/seed_perf_role_menus.py 解析并 upsert 到 sys_role_menus。统一系统管理目录由现有绩效菜单自动补齐，业务角色授权范围保持独立。",
  "source": "docs/plans/perffast-conformance-audit.md §2.3 权威权限矩阵（27 页 × 8 角色）+ app/modules/perf 服务层角色校验",
  "known_limitations": [
   "合约 5 个页面（目标制定/审批/待签约/我的合约/合约总表）共用 module_perf:contract:query：菜单权限无法表达页面级可见性，授予任一角色会同时点亮 5 个菜单；数据范围由 app/modules/perf/org/scope.py 收窄（且当前无 EMT 分支，见 P0-1）。",

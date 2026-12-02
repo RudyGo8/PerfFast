@@ -10,7 +10,7 @@ from fastapi import Request
 from redis.asyncio.client import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.enums import EnvironmentEnum, RedisInitKeyConfig
+from app.common.enums import RET, EnvironmentEnum, RedisInitKeyConfig
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema, JWTOutSchema, JWTPayloadSchema
 from app.core.database import async_db_session
@@ -146,10 +146,16 @@ class LoginService:
         menu_ids: list[int] = []
         if not user.is_superuser and hasattr(user, "roles"):
             for role in user.roles:
-                if role and role.status == 0:
+                if role and role.status == 0 and not role.is_deleted:
                     if hasattr(role, "menus"):
                         for menu in role.menus:
-                            if menu and menu.status == 0:
+                            if (
+                                menu and menu.status == 0 and not menu.is_deleted
+                                and not (
+                                    role.code == "USER" and menu.permission
+                                    and menu.permission.startswith(("module_system:user:", "module_system:role:"))
+                                )
+                            ):
                                 menu_ids.append(menu.id)
                                 if menu.permission:
                                     permissions.append(menu.permission)
@@ -332,6 +338,7 @@ class LoginService:
             "user_id": user.id,
             "is_superuser": user.is_superuser,
             "user_status": user.status,
+            "auth_revision": user.auth_revision,
             "name": user.name,
             "user_name": user.username,
             "dept_id": user.dept_id,
@@ -348,6 +355,11 @@ class LoginService:
             "login_time": user.last_login,
             "login_type": login_type,
         }
+
+    @staticmethod
+    def session_is_active(user: UserModel, session: dict[str, Any]) -> bool:
+        # Legacy sessions predate account revocation and carry implicit revision 0.
+        return user.status == 0 and session.get("auth_revision", 0) == user.auth_revision
 
     @classmethod
     async def create_token(
@@ -468,7 +480,8 @@ class LoginService:
             logger.warning(f"检测到疑似 refresh token 重放，已撤销会话: {session_id}")
             raise CustomException(msg="刷新凭证已失效，请重新登录")
 
-        user_id = json.loads(session_info).get("user_id")
+        account_session = json.loads(session_info)
+        user_id = account_session.get("user_id")
 
         if not session_id or not user_id:
             raise CustomException(msg="非法凭证,无法获取会话编号或用户ID")
@@ -477,8 +490,8 @@ class LoginService:
         user = await UserCRUD(auth, db).get(id=user_id)
         if not user:
             raise CustomException(msg="刷新token失败，用户不存在")
-        if user.status == 1:
-            raise CustomException(msg="用户已被停用")
+        if not cls.session_is_active(user, account_session):
+            raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
 
         access_expires = timedelta(seconds=settings.ACCESS_TOKEN_EXPIRE_SECONDS)
         refresh_expires = timedelta(seconds=settings.REFRESH_TOKEN_EXPIRE_SECONDS)
