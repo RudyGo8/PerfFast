@@ -4,7 +4,7 @@
     <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <b>{{ t("module_perf.feishu.title") }}</b>
+          <h3>{{ t("module_perf.feishu.title") }}</h3>
           <div class="flex items-center gap-2">
             <ElButton :icon="Refresh" :loading="treeLoading" @click="loadAll">
               {{ t("module_perf.feishu.refresh") }}

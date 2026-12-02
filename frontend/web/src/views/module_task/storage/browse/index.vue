@@ -544,9 +544,7 @@
     >
       <template #header>
         <div class="flex items-center justify-between">
-          <span class="text-[13px] font-medium text-(--el-text-color-primary)"
-            >上传队列（{{ uploadingCount }}）</span
-          >
+          <span>上传队列（{{ uploadingCount }}）</span>
           <el-button link type="primary" size="small" @click="uploadingList = []">清空</el-button>
         </div>
       </template>

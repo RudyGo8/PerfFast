@@ -5,7 +5,7 @@
         v-if="items.length && todos && todos.total > todos.items.length"
         link
         type="primary"
-        @click="viewAll()"
+        @click="viewAll"
       >
         {{ t("workbench.viewAll") }}
       </ElButton>
@@ -25,7 +25,7 @@
     <ElDrawer v-model="showAll" :title="title" size="min(540px, 100vw)">
       <ElSkeleton v-if="loading" :rows="5" animated />
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
-        <ElButton link type="primary" @click="viewAll(true)">{{ t("workbench.retry") }}</ElButton>
+        <ElButton link type="primary" @click="viewAll">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <template v-else-if="allTodos">
         <p>
@@ -61,7 +61,6 @@ const showAll = ref(false);
 const loading = ref(false);
 const failed = ref(false);
 const allTodos = ref<PerfDashboardTodos>();
-let loadedAt = 0;
 const visibleItems = (todos?: PerfDashboardTodos) =>
   todos?.items.filter((item) => pageByPath(item.path)) ?? [];
 const items = computed(() => visibleItems(props.todos));
@@ -74,17 +73,14 @@ function openTodo(item: PerfDashboardTodoItem) {
   void openPage(page);
 }
 
-async function viewAll(force = false) {
+async function viewAll() {
   showAll.value = true;
   if (loading.value) return;
-  // 抽屉打开即复用 60s 内结果，避免每次点「查看全部」都重复请求。
-  if (!force && allTodos.value && Date.now() - loadedAt < 60_000) return;
   loading.value = true;
   failed.value = false;
   try {
     const response = await PerfDashboardAPI.getTodos(100);
     allTodos.value = response.data.data;
-    loadedAt = Date.now();
   } catch {
     failed.value = true;
   } finally {

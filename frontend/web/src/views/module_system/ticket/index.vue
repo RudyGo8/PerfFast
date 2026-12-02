@@ -331,7 +331,7 @@
               <ElTag :type="typeTag(formData.ticket_type!)" size="small" effect="plain">
                 {{ typeLabel(formData.ticket_type!) }}
               </ElTag>
-              <span class="text-base font-semibold text-(--el-text-color-primary)">{{
+              <span class="text-lg font-semibold text-(--el-text-color-primary)">{{
                 formData.title
               }}</span>
             </div>

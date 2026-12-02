@@ -21,7 +21,7 @@
               <div class="flex gap-2.5">
                 <div class="w-2.5 bg-(--el-color-primary)"></div>
                 <div>
-                  <span class="text-[16px]">数据授权</span>
+                  <span class="text-lg font-semibold">数据授权</span>
                   <ElTooltip placement="right">
                     <template #content>
                       <span>授权用户可操作的数据范围</span>
@@ -55,7 +55,7 @@
           <div class="flex gap-2.5">
             <div class="w-2.5 bg-(--el-color-primary)"></div>
             <div>
-              <span class="text-[16px]">菜单授权</span>
+              <span class="text-lg font-semibold">菜单授权</span>
               <ElTooltip placement="right">
                 <template #content>
                   <span>勾选菜单和对应的功能按钮权限</span>

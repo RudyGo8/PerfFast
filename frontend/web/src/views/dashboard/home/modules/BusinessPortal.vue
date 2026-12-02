@@ -73,41 +73,6 @@
     </div>
 
     <template v-if="data">
-      <div class="portal-columns">
-        <WorkbenchSection :title="t('workbench.myContracts')" icon="ri:file-list-3-line">
-          <template #action>
-            <ElButton v-if="myContracts" link type="primary" @click="openPage(myContracts)">
-              {{ t("workbench.viewDetails") }}
-            </ElButton>
-          </template>
-          <ul v-if="contractItems.length" class="workbench-list">
-            <li v-for="item in contractItems" :key="item.id">
-              <FaSvgIcon icon="ri:file-text-line" aria-hidden="true" />
-              <span class="contract-copy">
-                <strong>{{ item.dept_name }}</strong>
-                <small
-                  >{{ approvalText(item.approval_status) }} ·
-                  {{ signText(item.sign_status) }}</small
-                >
-              </span>
-              <time v-if="contractDate(item)" :datetime="contractDate(item)">
-                {{ contractDate(item) }}
-              </time>
-            </li>
-          </ul>
-          <p v-else class="workbench-empty">
-            {{
-              t(
-                personal?.contract_items == null ? "workbench.sourceUnavailable" : "workbench.noData"
-              )
-            }}
-          </p>
-        </WorkbenchSection>
-        <WorkbenchSection :title="t('module_perf.period.scheduleTitle')" icon="ri:calendar-line">
-          <WorkbenchSchedule :items="personal?.upcoming_schedule" />
-        </WorkbenchSection>
-      </div>
-
       <WorkbenchSection :title="t('workbench.cycle')" icon="ri:git-commit-line">
         <WorkbenchCycle :stages="data.workbench?.cycle" />
       </WorkbenchSection>
@@ -150,10 +115,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRecentVisitsStore, useUserStore } from "@stores";
-import type {
-  PerfDashboard,
-  WorkbenchContractItem,
-} from "@/api/module_perf/dashboard";
+import type { PerfDashboard } from "@/api/module_perf/dashboard";
 import type { AppRouteRecord } from "@/types/router";
 import { checkPerm } from "@/utils/checkPerm";
 import { formatMenuTitle } from "@/utils/navigation";
@@ -161,7 +123,6 @@ import { useWorkbenchNavigation } from "../workbench";
 import WorkbenchCycle from "./WorkbenchCycle.vue";
 import WorkbenchMetrics from "./WorkbenchMetrics.vue";
 import WorkbenchRing from "./WorkbenchRing.vue";
-import WorkbenchSchedule from "./WorkbenchSchedule.vue";
 import WorkbenchSection from "./WorkbenchSection.vue";
 import WorkbenchTodos from "./WorkbenchTodos.vue";
 
@@ -259,13 +220,6 @@ const formatVisitTime = (time: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-
-const contractItems = computed(() => personal.value?.contract_items ?? []);
-const approvalText = (status: string) =>
-  t(`module_perf.contract.approvalStatus.${status}`, status);
-const signText = (status: string) => t(`module_perf.contract.signStatus.${status}`, status);
-const contractDate = (item: WorkbenchContractItem) =>
-  (item.signed_time ?? item.updated_time)?.slice(0, 10);
 
 const attainment = computed(() =>
   personal.value?.attainment?.map((row) => ({
@@ -491,29 +445,6 @@ const metrics = computed(() =>
 .recent-link,
 .shortcut-card {
   cursor: pointer;
-}
-
-.contract-copy {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-}
-
-.contract-copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.contract-copy small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
 }
 
 @media (width < 1350px) {

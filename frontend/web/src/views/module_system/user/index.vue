@@ -6,7 +6,7 @@
         <div class="user-dept-panel h-full pr-2">
           <ElCard class="tree-card fa-card-xs flex flex-col h-full mt-0" shadow="hover">
             <template #header>
-              <b>部门</b>
+              <h3>部门</h3>
             </template>
             <ElScrollbar class="dept-tree-scroll min-h-0 flex-1">
               <FaDeptTree
@@ -1347,8 +1347,8 @@ async function handleMoreClick(value: "enable" | "disable") {
 
 .user-grant-hint {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
   color: var(--el-text-color-secondary);
 }
 

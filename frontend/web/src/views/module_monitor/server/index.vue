@@ -7,7 +7,7 @@
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:cpu-line" class="text-lg" />
-              <span class="font-medium">CPU使用情况</span>
+              <h3>CPU使用情况</h3>
             </div>
           </template>
           <div class="flex items-center flex-col gap-4">
@@ -50,7 +50,7 @@
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:ram-line" class="text-lg" />
-              <span class="font-medium">内存使用情况</span>
+              <h3>内存使用情况</h3>
             </div>
           </template>
           <div class="flex items-center flex-col gap-4">
@@ -95,7 +95,7 @@
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:server-line" class="text-lg" />
-              <span class="font-medium">服务器基本信息</span>
+              <h3>服务器基本信息</h3>
             </div>
           </template>
           <ElDescriptions :column="1" size="small" border>
@@ -121,7 +121,7 @@
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:code-s-slash-line" class="text-lg" />
-              <span class="font-medium">Python运行环境</span>
+              <h3>Python运行环境</h3>
             </div>
           </template>
           <ElDescriptions :column="2" size="small" border>
@@ -155,7 +155,7 @@
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:hard-drive-2-line" class="text-lg" />
-              <span class="font-medium">磁盘使用情况</span>
+              <h3>磁盘使用情况</h3>
             </div>
           </template>
           <ElTable :data="server.disks" stripe>

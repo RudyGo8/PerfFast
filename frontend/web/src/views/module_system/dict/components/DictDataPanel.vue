@@ -30,8 +30,8 @@
       <ElCard class="fa-table-card" :style="{ 'margin-top': '0' }">
         <template #header>
           <div class="flex items-center">
-            <span class="text-base font-medium">字典数据【{{ dictLabel }}】</span>
-            <span class="text-gray-400 ml-1">({{ dictType }})</span>
+            <h3>字典数据【{{ dictLabel }}】</h3>
+            <span class="text-sm font-normal text-gray-400 ml-1">({{ dictType }})</span>
           </div>
         </template>
 
@@ -661,8 +661,8 @@ async function handleStatusChange(id: number, newStatus: number) {
   justify-content: center;
   min-width: 120px;
   padding: 4px 10px;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
   text-align: center;
   border: 1px solid transparent;
   border-radius: 4px;

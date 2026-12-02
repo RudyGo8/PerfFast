@@ -10,7 +10,7 @@
                 <template #header>
                   <div class="flex items-center gap-2">
                     <FaSvgIcon icon="ri:database-2-line" class="text-lg" />
-                    <span class="font-medium">Redis监控信息</span>
+                    <h3>Redis监控信息</h3>
                   </div>
                 </template>
                 <ElDescriptions :column="descColumns" border>
@@ -66,7 +66,7 @@
                 <template #header>
                   <div class="flex items-center gap-2">
                     <FaSvgIcon icon="ri:bar-chart-2-line" class="text-lg" />
-                    <span class="font-medium">命令统计</span>
+                    <h3>命令统计</h3>
                   </div>
                 </template>
                 <div ref="commandstats" class="flex flex-1 items-center justify-center min-h-75" />
@@ -77,7 +77,7 @@
                 <template #header>
                   <div class="flex items-center gap-2">
                     <FaSvgIcon icon="ri:pie-chart-2-line" class="text-lg" />
-                    <span class="font-medium">内存信息</span>
+                    <h3>内存信息</h3>
                   </div>
                 </template>
                 <div ref="usedmemory" class="flex flex-1 items-center justify-center min-h-75" />
@@ -101,7 +101,7 @@
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:list-unordered" class="text-lg" />
-                  <span class="font-medium">缓存列表</span>
+                  <h3>缓存列表</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:query']"
@@ -164,7 +164,7 @@
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:key-2-line" class="text-lg" />
-                  <span class="font-medium">键名列表</span>
+                  <h3>键名列表</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:query']"
@@ -230,7 +230,7 @@
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:file-text-line" class="text-lg" />
-                  <span class="font-medium">缓存内容</span>
+                  <h3>缓存内容</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:delete']"

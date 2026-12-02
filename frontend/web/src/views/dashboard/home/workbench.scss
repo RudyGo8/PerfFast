@@ -102,16 +102,15 @@
   }
 }
 
-.workbench-analysis {
+.workbench-analysis,
+.workbench-admin-bottom {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
-.workbench-two-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.workbench-admin-bottom {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
 }
 
 .workbench-chart {
@@ -340,7 +339,7 @@
   }
 
   .workbench-analysis,
-  .workbench-two-columns,
+  .workbench-admin-bottom,
   .portal-columns {
     grid-template-columns: minmax(0, 1fr);
   }

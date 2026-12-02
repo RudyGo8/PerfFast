@@ -81,7 +81,7 @@
         >
           <template #header>
             <div class="flex items-baseline justify-between gap-3">
-              <span class="font-medium">基础信息</span>
+              <span>基础信息</span>
               <span class="text-[12px] text-(--el-text-color-secondary) whitespace-nowrap"
                 >切换步骤会先保存当前页</span
               >

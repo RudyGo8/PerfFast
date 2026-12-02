@@ -280,6 +280,72 @@ class StrategyTreeQueryParam(BaseModel):
     dept_name: str | None = Field(default=None, max_length=200, description="二级策略承接部门名称（模糊匹配）")
 
 
+DashboardState = Literal["normal", "attention", "warning", "risk", "severe", "closed", "not_reported"]
+DashboardNodeLevel = Literal["theme", "l1", "l2"]
+
+
+class StrategyDashboardQuery(StrategyTreeQueryParam):
+    period: str | None = Field(default=None, max_length=50)
+    quarter: TrackedQuarter | None = None
+    state: DashboardState | Literal["at_risk", "no_owner"] | None = None
+    include_options: bool = False
+
+
+class StrategyDashboardRow(BaseModel):
+    id: int
+    level: DashboardNodeLevel
+    name: str
+    owner_name: str | None = None
+    dept_name: str | None = None
+    child_count: int = 0
+    progress_percent: int | None = None
+    state: DashboardState | None = None
+    summary: str | None = None
+
+
+class StrategyDashboardTheme(BaseModel):
+    id: int
+    name: str
+    total: int
+    reported: int
+    completed: int
+
+
+class StrategyDashboardTrend(BaseModel):
+    quarter: TrackedQuarter
+    reported: int = 0
+    completed: int = 0
+
+
+class StrategyDashboardOptions(BaseModel):
+    periods: list[str]
+    strategy_owners: list[str]
+    level1_owners: list[str]
+    depts: list[str]
+
+
+class StrategyDashboardOut(BaseModel):
+    period: str | None
+    quarter: TrackedQuarter
+    stats: StrategyStatsOutSchema
+    states: dict[DashboardState, int]
+    unassigned: int
+    themes: list[StrategyDashboardTheme]
+    trend: list[StrategyDashboardTrend]
+    roots: list[StrategyDashboardRow]
+    options: StrategyDashboardOptions | None = None
+
+
+class StrategyDashboardDetail(StrategyDashboardRow):
+    annual_target: str | None = None
+    quarterly_target: str | None = None
+    quarterly_actual: str | None = None
+    risk_description: str | None = None
+    milestone_note: str | None = None
+    measurement_dimension: str | None = None
+    progress_grade: str | None = None
+
+
 class StrategyTrackingOutSchema(BaseSchema):
     """季度跟踪列表的一行：`recorded=false` 表示该策略本季尚未填报。"""
 

@@ -263,7 +263,91 @@ export interface PerfStrategyL2Save {
   status?: "active" | "inactive";
 }
 
+export type StrategyDashboardState = PerfStrategyRiskStatus | "not_reported";
+export type StrategyDashboardFilterState = StrategyDashboardState | "at_risk" | "no_owner";
+export type StrategyDashboardNodeLevel = "theme" | "l1" | "l2";
+
+export interface StrategyDashboardQuery extends PerfStrategyTreeQuery {
+  period?: string;
+  quarter?: PerfTrackingQuarter;
+  state?: StrategyDashboardFilterState;
+  include_options?: boolean;
+}
+
+export interface StrategyDashboardRow {
+  id: number;
+  level: StrategyDashboardNodeLevel;
+  name: string;
+  owner_name: string | null;
+  dept_name: string | null;
+  child_count: number;
+  progress_percent: number | null;
+  state: StrategyDashboardState | null;
+  summary: string | null;
+}
+
+export interface StrategyDashboardDetail extends StrategyDashboardRow {
+  annual_target: string | null;
+  quarterly_target: string | null;
+  quarterly_actual: string | null;
+  risk_description: string | null;
+  milestone_note: string | null;
+  measurement_dimension: string | null;
+  progress_grade: PerfStrategyProgressGrade | null;
+}
+
+export interface StrategyDashboardOptions {
+  periods: string[];
+  strategy_owners: string[];
+  level1_owners: string[];
+  depts: string[];
+}
+
+export interface StrategyDashboard {
+  period: string | null;
+  quarter: PerfTrackingQuarter;
+  stats: PerfStrategyStats;
+  states: Partial<Record<StrategyDashboardState, number>>;
+  unassigned: number;
+  themes: { id: number; name: string; total: number; reported: number; completed: number }[];
+  trend: { quarter: PerfTrackingQuarter; reported: number; completed: number }[];
+  roots: StrategyDashboardRow[];
+  options: StrategyDashboardOptions | null;
+}
+
 const PerfStrategyAPI = {
+  getDashboard(params: StrategyDashboardQuery) {
+    return request<ApiResponse<StrategyDashboard>>({
+      url: `${API_PATH}/dashboard`,
+      method: "get",
+      params,
+    });
+  },
+
+  getDashboardChildren(
+    level: StrategyDashboardNodeLevel,
+    id: number,
+    params: StrategyDashboardQuery
+  ) {
+    return request<ApiResponse<StrategyDashboardRow[]>>({
+      url: `${API_PATH}/dashboard/children/${level}/${id}`,
+      method: "get",
+      params,
+    });
+  },
+
+  getDashboardDetail(
+    level: StrategyDashboardNodeLevel,
+    id: number,
+    params: StrategyDashboardQuery
+  ) {
+    return request<ApiResponse<StrategyDashboardDetail>>({
+      url: `${API_PATH}/dashboard/detail/${level}/${id}`,
+      method: "get",
+      params,
+    });
+  },
+
   /** 战略三级树（仪表盘与地图共用） */
   getTree(query: PerfStrategyTreeQuery = {}) {
     return request<ApiResponse<PerfStrategyNode[]>>({

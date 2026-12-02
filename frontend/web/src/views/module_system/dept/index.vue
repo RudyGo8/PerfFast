@@ -1,7 +1,7 @@
 <!-- 组织架构：基础部门管理与绩效责任人（部门画像）统一入口 -->
 <template>
   <div class="fa-full-height">
-    <ElTabs v-model="activeTab" class="fa-tabs-fill">
+    <ElTabs v-model="activeTab" :class="{ 'fa-tabs-fill': !showMappingPanel }">
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.mappingTab')" name="mapping" />
       <ElTabPane :label="t('orgMapping.baseTab')" name="base" lazy>
         <FaSearchBar
@@ -69,7 +69,8 @@
     </ElTabs>
 
     <PersonnelMappingPanel
-      v-if="canViewPerfDept && ['mapping', 'grants'].includes(activeTab)"
+      v-if="showMappingPanel"
+      class="min-h-0 overflow-auto"
       :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
       :writable="canWriteMapping"
     />
@@ -157,6 +158,9 @@ const canWriteMapping = computed(
   () => hasAuth("module_perf:dept:edit") && hasAuth("module_perf:user:assign")
 );
 const activeTab = ref(canViewPerfDept.value ? "mapping" : "base");
+const showMappingPanel = computed(
+  () => canViewPerfDept.value && (activeTab.value === "mapping" || activeTab.value === "grants")
+);
 
 type DeptSearchForm = {
   name?: string;

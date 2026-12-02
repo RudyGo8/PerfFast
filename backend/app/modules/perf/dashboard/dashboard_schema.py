@@ -1,8 +1,8 @@
 """绩效工作台 · Schema。
 
-工作台一次返回欢迎区、待办与角色化工作台数据。管理员端（admin）与用户端（personal）共用
-`workbench` 容器，各区块字段为 `None` 表示「当前身份无该数据源权限」，空列表表示「有权限但
-当前周期无数据」——两者不能混用，前端据此显示「无权限」或「暂无数据」。
+工作台一次返回 5 个区块。KPI 的 `state` 用来区分「真实值 0」与「数据源未实现」：
+P3/P4 业务表（合约、自评、评分等）尚未创建时返回 `value=None, state="not_implemented"`，
+禁止用 0 冒充真实业务数据。
 """
 
 from datetime import date
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.validator import DateTimeStr
 
+KpiState = Literal["ok", "not_implemented"]
 ProcessStatus = Literal["done", "current", "pending"]
 
 
@@ -23,6 +24,24 @@ class WelcomeSchema(BaseModel):
     dept_name: str = Field(default="", description="所属部门名称")
     period_code: str = Field(default="", description="当前考核周期编码")
     period_name: str = Field(default="", description="当前考核周期名称")
+
+
+class KpiItemSchema(BaseModel):
+    """KPI 卡片。"""
+
+    key: str = Field(..., description="指标标识")
+    label: str = Field(..., description="指标名称")
+    value: int | None = Field(default=None, description="指标值；数据源未实现时为 null")
+    unit: str = Field(default="", description="单位")
+    state: KpiState = Field(default="ok", description="数据状态：ok=真实值，not_implemented=数据源未实现")
+
+
+class QuickLinkSchema(BaseModel):
+    """快捷入口。"""
+
+    title: str = Field(..., description="入口名称")
+    path: str = Field(..., description="前端路由路径")
+    perm: str = Field(..., description="访问该入口所需的权限标识")
 
 
 class TodoItemSchema(BaseModel):
@@ -60,49 +79,21 @@ class CountByNameSchema(BaseModel):
     value: int
 
 
-class ScheduleItemSchema(BaseModel):
-    """近期考核排期。"""
-
-    id: int
-    phase: str = ""
-    task_name: str = ""
-    status: str = ""
-    start_date: date | None = None
-    end_date: date | None = None
-    owner_role: str | None = None
-
-
-class ContractItemSchema(BaseModel):
-    """用户端「我的合约」列表项。"""
-
-    id: int
-    dept_name: str = ""
-    approval_status: str = ""
-    sign_status: str = ""
-    signed_time: DateTimeStr | None = None
-    updated_time: DateTimeStr | None = None
-
-
-class WorkbenchSummarySchema(BaseModel):
-    """管理员端四张卡片的分母/分子；比率由前端计算，避免提前四舍五入。"""
-
-    assessment_departments: int | None = Field(default=None, description="考核部门数")
-    contract_targets: int | None = Field(default=None, description="本周期合约指标明细行数")
-    contracts: int | None = Field(default=None, description="本周期合约数")
-    signed_contracts: int | None = Field(default=None, description="已双签合约数")
-    completed_assessments: int | None = Field(default=None, description="已完成考核（绩效汇总已校准/归档）的部门数")
+class DeptSigningSchema(BaseModel):
+    dept_id: int
+    name: str
+    signed: int
+    total: int
 
 
 class WorkbenchAdminSchema(BaseModel):
-    summary: WorkbenchSummarySchema | None = None
-    dept_types: list[CountByNameSchema] | None = Field(default=None, description="考核组织类型分布")
-    target_types: list[CountByNameSchema] | None = Field(default=None, description="合约指标类型分布")
-    dept_systems: list[CountByNameSchema] | None = Field(default=None, description="体系部门分布")
-    signed_by_day: list[CountByNameSchema] | None = Field(default=None, description="按双签完成日累计的签订趋势")
-    upcoming_schedule: list[ScheduleItemSchema] | None = Field(default=None, description="近期排期（未完成任务，按开始日期排序）")
+    contract_status: list[CountByNameSchema] | None = None
+    target_types: list[CountByNameSchema] | None = None
+    dept_signing: list[DeptSigningSchema] | None = None
+    signed_by_day: list[CountByNameSchema] | None = None
+    score_status: list[CountByNameSchema] | None = None
     pending_contract_approvals: int | None = None
     overdue_schedule: int | None = None
-    rejected_reviews: int | None = None
 
 
 class WorkbenchPersonalSchema(BaseModel):
@@ -111,8 +102,6 @@ class WorkbenchPersonalSchema(BaseModel):
     pending_evaluation: int | None = None
     attainment: list[CountByNameSchema] | None = None
     attainment_history: list[CountByNameSchema] | None = None
-    contract_items: list[ContractItemSchema] | None = Field(default=None, description="我的合约（按更新时间倒序，最多 5 条）")
-    upcoming_schedule: list[ScheduleItemSchema] | None = Field(default=None, description="与我角色相关的近期排期")
 
 
 class WorkbenchSchema(BaseModel):
@@ -127,5 +116,8 @@ class DashboardOutSchema(BaseModel):
     """工作台聚合响应。"""
 
     welcome: WelcomeSchema = Field(..., description="欢迎区")
+    kpis: list[KpiItemSchema] = Field(default_factory=list, description="KPI 卡片")
+    quick_links: list[QuickLinkSchema] = Field(default_factory=list, description="快捷入口（已按权限过滤）")
     todos: TodoListSchema = Field(..., description="待办清单")
-    workbench: WorkbenchSchema = Field(..., description="当前身份与周期的工作台数据")
+    process: list[ProcessStageSchema] = Field(default_factory=list, description="绩效流程进度")
+    workbench: WorkbenchSchema | None = Field(default=None, description="当前周期工作台统计")

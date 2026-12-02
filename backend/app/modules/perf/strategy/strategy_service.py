@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import Select, and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,8 +44,17 @@ from app.modules.perf.strategy.model import (
 from app.modules.perf.strategy.strategy_schema import (
     DEPT_RELATION_CONTRACT,
     DEPT_RELATION_HOST,
+    DashboardNodeLevel,
+    DashboardState,
     StrategyContractOptionSchema,
     StrategyCreateSchema,
+    StrategyDashboardDetail,
+    StrategyDashboardOptions,
+    StrategyDashboardOut,
+    StrategyDashboardQuery,
+    StrategyDashboardRow,
+    StrategyDashboardTheme,
+    StrategyDashboardTrend,
     StrategyDeptOptionSchema,
     StrategyDeptRefSchema,
     StrategyL1CreateSchema,
@@ -65,12 +74,17 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategyTrackingSaveSchema,
     StrategyTreeQueryParam,
     StrategyUpdateSchema,
+    TrackedQuarter,
     TrackingBriefOutSchema,
 )
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
 
 # 战略进度档位阈值（summary.service.ts:1130-1136，逐字复刻）
+DASHBOARD_QUARTERS: tuple[TrackedQuarter, ...] = ("q1", "q2", "q3", "q4")
+DASHBOARD_COMPLETE_GRADES = ("completed", "exceeded")
+DASHBOARD_RISK_STATES = ("attention", "warning", "risk")
+
 PROGRESS_GRADE_THRESHOLDS: tuple[tuple[int, str], ...] = (
     (110, "exceeded"),
     (100, "completed"),
@@ -156,24 +170,9 @@ class StrategyService:
         l2_rows: list[StrategyL2Model] = []
         if l1_rows:
             l2_stmt = select(StrategyL2Model).where(
-                StrategyL2Model.is_deleted.is_(False),
-                StrategyL2Model.status == "active",
                 StrategyL2Model.level1_id.in_([row.id for row in l1_rows]),
+                *self._active_l2_filters(query),
             )
-            if query.dept_name:
-                keyword = f"%{query.dept_name.strip()}%"
-                # 新数据按承接部门表匹配；旧数据 dept_name 是脏文本（含换行附注），保留包含匹配
-                mapped_ids = (
-                    select(StrategyL2DeptModel.strategy_l2_id)
-                    .join(DeptModel, DeptModel.id == StrategyL2DeptModel.dept_id)
-                    .where(
-                        StrategyL2DeptModel.is_deleted.is_(False),
-                        DeptModel.name.ilike(keyword),
-                    )
-                )
-                l2_stmt = l2_stmt.where(
-                    or_(StrategyL2Model.dept_name.ilike(keyword), StrategyL2Model.id.in_(mapped_ids))
-                )
             l2_rows = (await self.db.scalars(l2_stmt.order_by(StrategyL2Model.sort_order.asc(), StrategyL2Model.id.asc()))).all()
 
         if query.dept_name:
@@ -201,6 +200,256 @@ class StrategyService:
             )
             for row in strategies
         ]
+
+    async def dashboard(self, query: StrategyDashboardQuery) -> StrategyDashboardOut:
+        """总览只查询计数所需字段与根节点，执行状态筛选只作用于明细树。"""
+        period, quarter, periods = await self._dashboard_period(query)
+        themes = (await self.db.execute(
+            select(StrategyModel.id, StrategyModel.name, StrategyModel.leader_id, StrategyModel.leader_name)
+            .where(*self._dashboard_theme_filters(query))
+            .order_by(StrategyModel.sort_order, StrategyModel.id)
+        )).all()
+        strategies = (await self.db.execute(self._dashboard_l1(query, period, quarter))).all()
+        by_theme = defaultdict(list)
+        states: dict[DashboardState, int] = {}
+        owners = set()
+        for row in strategies:
+            by_theme[row.strategy_id].append(row)
+            state = self._dashboard_state(row.tracking_id, row.risk_status)
+            states[state] = states.get(state, 0) + 1
+            if row.owner_id or row.owner_name:
+                owners.add((row.owner_id, None if row.owner_id else row.owner_name))
+
+        roots, theme_totals = [], []
+        for theme in themes:
+            children = by_theme[theme.id]
+            if not children and (query.level1_owner or query.dept_name):
+                continue
+            if theme.leader_id or theme.leader_name:
+                owners.add((theme.leader_id, None if theme.leader_id else theme.leader_name))
+            theme_totals.append(StrategyDashboardTheme(
+                id=theme.id, name=theme.name, total=len(children),
+                reported=sum(row.tracking_id is not None for row in children),
+                completed=sum(row.progress_grade in DASHBOARD_COMPLETE_GRADES for row in children),
+            ))
+            visible_count = sum(self._dashboard_matches(row, query.state) for row in children)
+            if visible_count or query.state is None:
+                roots.append(StrategyDashboardRow(
+                    id=theme.id, level="theme", name=theme.name, owner_name=theme.leader_name,
+                    child_count=visible_count,
+                ))
+
+        return StrategyDashboardOut(
+            period=period, quarter=quarter,
+            stats=StrategyStatsOutSchema(
+                strategy_count=len(theme_totals), level1_count=len(strategies),
+                level2_count=sum(row.child_count for row in strategies), owner_count=len(owners),
+            ),
+            states=states,
+            unassigned=sum(not (row.owner_id or row.owner_name) for row in strategies),
+            themes=theme_totals,
+            trend=await self._dashboard_trend(period, [row.id for row in strategies]),
+            roots=roots,
+            options=await self._dashboard_options(periods) if query.include_options else None,
+        )
+
+    async def dashboard_children(
+        self, query: StrategyDashboardQuery, level: DashboardNodeLevel, id: int
+    ) -> list[StrategyDashboardRow]:
+        if level == "l2" or query.level == "strategy_only" or (level == "l1" and query.level != "full"):
+            return []
+        period, quarter, _ = await self._dashboard_period(query)
+        stmt = self._dashboard_l1(query, period, quarter, include_summary=level == "theme")
+        if level == "theme":
+            rows = (await self.db.execute(stmt.where(StrategyL1Model.strategy_id == id))).all()
+            return [
+                StrategyDashboardRow(
+                    id=row.id, level="l1", name=row.name, owner_name=row.owner_name,
+                    dept_name=row.dept_name, child_count=row.child_count,
+                    state=self._dashboard_state(row.tracking_id, row.risk_status),
+                    progress_percent=row.progress_percent,
+                    summary=row.quarterly_actual,
+                )
+                for row in rows if self._dashboard_matches(row, query.state)
+            ]
+
+        parent = (await self.db.execute(stmt.where(StrategyL1Model.id == id))).one_or_none()
+        if parent is None or not self._dashboard_matches(parent, query.state):
+            return []
+        rows = (await self.db.execute(
+            select(StrategyL2Model.id, StrategyL2Model.name, StrategyL2Model.dept_name)
+            .where(StrategyL2Model.level1_id == id, *self._active_l2_filters(query))
+            .order_by(StrategyL2Model.sort_order, StrategyL2Model.id)
+        )).all()
+        dept_map = await self._l2_dept_map([row.id for row in rows])
+        return [
+            StrategyDashboardRow(
+                id=row.id, level="l2", name=row.name,
+                dept_name="、".join(
+                    ref.dept_name for ref in dept_map.get(row.id, []) if ref.relation == DEPT_RELATION_HOST
+                ) or row.dept_name,
+            )
+            for row in rows
+        ]
+
+    async def dashboard_detail(
+        self, query: StrategyDashboardQuery, level: DashboardNodeLevel, id: int
+    ) -> StrategyDashboardDetail:
+        if level == "theme":
+            theme = await self._get_strategy_or_404(id)
+            return StrategyDashboardDetail(
+                id=id, level=level, name=theme.name, owner_name=theme.leader_name, summary=theme.overview,
+            )
+        period, quarter, _ = await self._dashboard_period(query)
+        target_name = f"{quarter}_target" if quarter != "year" else "annual_target"
+        if level == "l2":
+            row = await self._get_l2_or_404(id)
+            dept_refs = (await self._l2_dept_map([id])).get(id, [])
+            host_names = [dept.dept_name for dept in dept_refs if dept.relation == DEPT_RELATION_HOST]
+            return StrategyDashboardDetail(
+                id=id, level=level, name=row.name, annual_target=row.annual_target,
+                quarterly_target=getattr(row, target_name), dept_name="、".join(host_names) or row.dept_name,
+                measurement_dimension=row.measurement_dimension,
+            )
+
+        row = await self._get_l1_or_404(id)
+        tracking = await self.db.scalar(select(StrategyL1TrackingModel).where(
+            StrategyL1TrackingModel.strategy_l1_id == id,
+            StrategyL1TrackingModel.period == period,
+            StrategyL1TrackingModel.quarter == quarter,
+            StrategyL1TrackingModel.is_deleted.is_(False),
+        ))
+        return StrategyDashboardDetail(
+            id=id, level=level, name=row.name, owner_name=row.owner_name, annual_target=row.annual_target,
+            state=self._dashboard_state(tracking.id, tracking.risk_status) if tracking else "not_reported",
+            progress_percent=tracking.progress_percent if tracking else None,
+            progress_grade=tracking.progress_grade if tracking else None,
+            dept_name=tracking.dept_name if tracking else None,
+            quarterly_target=(tracking.quarterly_target if tracking else None) or getattr(row, target_name),
+            quarterly_actual=tracking.quarterly_actual if tracking else None,
+            risk_description=tracking.risk_description if tracking else None,
+            milestone_note=tracking.milestone_note if tracking else None,
+        )
+
+    async def _dashboard_period(self, query: StrategyDashboardQuery) -> tuple[str | None, TrackedQuarter, list[str]]:
+        if query.period and query.quarter and not query.include_options:
+            return query.period, query.quarter, []
+        tracking = StrategyL1TrackingModel
+        stmt = select(tracking.period, tracking.quarter).where(tracking.is_deleted.is_(False)).distinct()
+        if query.period and not query.include_options:
+            stmt = stmt.where(tracking.period == query.period)
+        rows = (await self.db.execute(stmt.order_by(tracking.period.desc()))).all()
+        periods = list(dict.fromkeys(row.period for row in rows))
+        period = query.period or next(iter(periods), None)
+        quarters = {row.quarter for row in rows if row.period == period}
+        quarter = query.quarter or next(
+            (item for item in reversed(DASHBOARD_QUARTERS) if item in quarters),
+            "year" if "year" in quarters else "q1",
+        )
+        return period, quarter, periods
+
+    @staticmethod
+    def _dashboard_theme_filters(query: StrategyDashboardQuery):
+        filters = [StrategyModel.is_deleted.is_(False), StrategyModel.status == "active"]
+        if query.strategy_owner:
+            filters.append(StrategyModel.leader_name.ilike(f"%{query.strategy_owner.strip()}%"))
+        return filters
+
+    @staticmethod
+    def _active_l2_filters(query: StrategyTreeQueryParam):
+        filters = [StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active"]
+        if query.dept_name:
+            keyword = f"%{query.dept_name.strip()}%"
+            mapped_ids = (
+                select(StrategyL2DeptModel.strategy_l2_id)
+                .join(DeptModel, DeptModel.id == StrategyL2DeptModel.dept_id)
+                .where(StrategyL2DeptModel.is_deleted.is_(False), DeptModel.name.ilike(keyword))
+            )
+            filters.append(or_(StrategyL2Model.dept_name.ilike(keyword), StrategyL2Model.id.in_(mapped_ids)))
+        return filters
+
+    def _dashboard_l1(self, query: StrategyDashboardQuery, period: str | None, quarter: str, *, include_summary=False):
+        l1, tracking = StrategyL1Model, StrategyL1TrackingModel
+        counts = (
+            select(StrategyL2Model.level1_id, func.count().label("size"))
+            .where(*self._active_l2_filters(query))
+            .group_by(StrategyL2Model.level1_id)
+            .subquery()
+        )
+        stmt = (
+            select(
+                l1.id, l1.strategy_id, l1.name, l1.owner_id, l1.owner_name,
+                tracking.id.label("tracking_id"), tracking.risk_status, tracking.progress_percent,
+                tracking.progress_grade, tracking.dept_name,
+                func.coalesce(counts.c.size, 0).label("child_count"),
+            )
+            .join(StrategyModel, StrategyModel.id == l1.strategy_id)
+            .outerjoin(counts, counts.c.level1_id == l1.id)
+            .outerjoin(tracking, and_(
+                tracking.strategy_l1_id == l1.id, tracking.period == period,
+                tracking.quarter == quarter, tracking.is_deleted.is_(False),
+            ))
+            .where(l1.is_deleted.is_(False), l1.status == "active", *self._dashboard_theme_filters(query))
+            .order_by(l1.sort_order, l1.id)
+        )
+        if query.level1_owner:
+            stmt = stmt.where(l1.owner_name.ilike(f"%{query.level1_owner.strip()}%"))
+        if query.dept_name:
+            stmt = stmt.where(counts.c.size.is_not(None))
+        if include_summary:
+            stmt = stmt.add_columns(func.substr(tracking.quarterly_actual, 1, 240).label("quarterly_actual"))
+        return stmt
+
+    @staticmethod
+    def _dashboard_state(tracking_id: int | None, risk_status: str | None) -> DashboardState:
+        if tracking_id is None:
+            return "not_reported"
+        return cast(DashboardState, normalize_risk_status(risk_status))
+
+    def _dashboard_matches(self, row, state: str | None) -> bool:
+        if state is None:
+            return True
+        if state == "no_owner":
+            return not (row.owner_id or row.owner_name)
+        actual = self._dashboard_state(row.tracking_id, row.risk_status)
+        return actual in DASHBOARD_RISK_STATES if state == "at_risk" else actual == state
+
+    async def _dashboard_trend(self, period: str | None, l1_ids: list[int]) -> list[StrategyDashboardTrend]:
+        tracking = StrategyL1TrackingModel
+        points = {quarter: StrategyDashboardTrend(quarter=quarter) for quarter in DASHBOARD_QUARTERS}
+        if period and l1_ids:
+            rows = (await self.db.execute(
+                select(
+                    tracking.quarter, func.count(),
+                    func.count().filter(tracking.progress_grade.in_(DASHBOARD_COMPLETE_GRADES)),
+                )
+                .where(
+                    tracking.is_deleted.is_(False), tracking.period == period,
+                    tracking.quarter.in_(DASHBOARD_QUARTERS), tracking.strategy_l1_id.in_(l1_ids),
+                )
+                .group_by(tracking.quarter)
+            )).all()
+            for quarter, reported, completed in rows:
+                points[quarter].reported = reported
+                points[quarter].completed = completed
+        return list(points.values())
+
+    async def _dashboard_options(self, periods: list[str]) -> StrategyDashboardOptions:
+        def names(model, column):
+            return select(column).where(
+                model.is_deleted.is_(False), model.status == "active", column.is_not(None), column != "",
+            )
+
+        leaders = await self.db.scalars(names(StrategyModel, StrategyModel.leader_name).distinct().order_by(StrategyModel.leader_name))
+        owners = await self.db.scalars(names(StrategyL1Model, StrategyL1Model.owner_name).distinct().order_by(StrategyL1Model.owner_name))
+        dept_names = names(StrategyL2Model, StrategyL2Model.dept_name).union(
+            select(DeptModel.name)
+            .join(StrategyL2DeptModel, StrategyL2DeptModel.dept_id == DeptModel.id)
+            .join(StrategyL2Model, StrategyL2Model.id == StrategyL2DeptModel.strategy_l2_id)
+            .where(StrategyL2DeptModel.is_deleted.is_(False), *self._active_l2_filters(StrategyDashboardQuery()))
+        )
+        depts = await self.db.scalars(dept_names.order_by(dept_names.selected_columns[0]))
+        return StrategyDashboardOptions(periods=periods, strategy_owners=list(leaders), level1_owners=list(owners), depts=list(depts))
 
     async def stats(self) -> StrategyStatsOutSchema:
         """统计卡片：三级数量 + 主将去重人数（人员列优先按 ID 去重，未解析的按姓名）。"""

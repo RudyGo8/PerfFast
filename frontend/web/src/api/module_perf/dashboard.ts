@@ -3,6 +3,9 @@ import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf";
 
+/** KPI 数据状态：ok=真实值；not_implemented=数据源未上线，value 为 null */
+export type PerfDashboardKpiState = "ok" | "not_implemented";
+
 /** 绩效流程阶段状态 */
 export type PerfDashboardProcessStatus = "done" | "current" | "pending";
 
@@ -13,6 +16,22 @@ export interface PerfDashboardWelcome {
   dept_name: string;
   period_code: string;
   period_name: string;
+}
+
+/** KPI 卡片 */
+export interface PerfDashboardKpi {
+  key: string;
+  label: string;
+  value: number | null;
+  unit: string;
+  state: PerfDashboardKpiState;
+}
+
+/** 快捷入口（后端已按权限过滤） */
+export interface PerfDashboardQuickLink {
+  title: string;
+  path: string;
+  perm: string;
 }
 
 /** 待办条目 */
@@ -30,51 +49,26 @@ export interface PerfDashboardTodos {
   items: PerfDashboardTodoItem[];
 }
 
+/** 绩效流程阶段 */
+export interface PerfDashboardProcessStage {
+  code: string;
+  name: string;
+  status: PerfDashboardProcessStatus;
+}
+
 export interface WorkbenchCount {
   name: string;
   value: number;
 }
 
-/** 近期排期 */
-export interface WorkbenchScheduleItem {
-  id: number;
-  phase: string;
-  task_name: string;
-  status: string;
-  start_date: string | null;
-  end_date: string | null;
-  owner_role: string | null;
-}
-
-/** 我的合约列表项 */
-export interface WorkbenchContractItem {
-  id: number;
-  dept_name: string;
-  approval_status: string;
-  sign_status: string;
-  signed_time: string | null;
-  updated_time: string | null;
-}
-
-/** 管理员端四张卡片的分子/分母；比率由前端计算 */
-export interface WorkbenchSummary {
-  assessment_departments: number | null;
-  contract_targets: number | null;
-  contracts: number | null;
-  signed_contracts: number | null;
-  completed_assessments: number | null;
-}
-
 export interface WorkbenchAdminStats {
-  summary: WorkbenchSummary | null;
-  dept_types: WorkbenchCount[] | null;
+  contract_status: WorkbenchCount[] | null;
   target_types: WorkbenchCount[] | null;
-  dept_systems: WorkbenchCount[] | null;
+  dept_signing: { dept_id: number; name: string; signed: number; total: number }[] | null;
   signed_by_day: WorkbenchCount[] | null;
-  upcoming_schedule: WorkbenchScheduleItem[] | null;
+  score_status: WorkbenchCount[] | null;
   pending_contract_approvals: number | null;
   overdue_schedule: number | null;
-  rejected_reviews: number | null;
 }
 
 export interface WorkbenchPersonalStats {
@@ -83,21 +77,11 @@ export interface WorkbenchPersonalStats {
   pending_evaluation: number | null;
   attainment: WorkbenchCount[] | null;
   attainment_history: WorkbenchCount[] | null;
-  contract_items: WorkbenchContractItem[] | null;
-  upcoming_schedule: WorkbenchScheduleItem[] | null;
-}
-
-export interface WorkbenchCycleStage {
-  code: string;
-  name: string;
-  status: PerfDashboardProcessStatus;
-  deadline: string | null;
-  available: boolean;
 }
 
 export interface WorkbenchDetails {
   audience: "admin" | "personal";
-  cycle: WorkbenchCycleStage[];
+  cycle: (PerfDashboardProcessStage & { deadline: string | null; available: boolean })[];
   departments: string[];
   admin: WorkbenchAdminStats | null;
   personal: WorkbenchPersonalStats | null;
@@ -106,8 +90,11 @@ export interface WorkbenchDetails {
 /** 工作台聚合数据 */
 export interface PerfDashboard {
   welcome: PerfDashboardWelcome;
+  kpis: PerfDashboardKpi[];
+  quick_links: PerfDashboardQuickLink[];
   todos: PerfDashboardTodos;
-  workbench: WorkbenchDetails;
+  process: PerfDashboardProcessStage[];
+  workbench?: WorkbenchDetails | null;
 }
 
 const PerfDashboardAPI = {

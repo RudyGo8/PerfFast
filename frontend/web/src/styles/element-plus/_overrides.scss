@@ -799,6 +799,24 @@ html.dark .el-card {
   }
 }
 
+// 卡片标题统一为 H3 层级：头部文字默认 16px / 600 / 1.4，新代码用语义 <h3>。
+// 按钮、标签自带字号字重，头部内的次要说明用显式 text-* / font-normal 降级，不受影响。
+.el-card__header {
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+
+  // 历史标记 <b> 只表达强调，字重跟随标题层级
+  b {
+    font-weight: inherit;
+  }
+
+  // Caption 字号在头部里是辅助说明，不跟着标题加粗
+  .text-xs {
+    font-weight: var(--font-weight-regular);
+  }
+}
+
 // ── ElCollapse 折叠面板优化 ──
 .el-collapse-item__header {
   font-weight: var(--font-weight-medium);

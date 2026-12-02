@@ -17,8 +17,13 @@ from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
 
 from .strategy_schema import (
+    DashboardNodeLevel,
     StrategyContractOptionSchema,
     StrategyCreateSchema,
+    StrategyDashboardDetail,
+    StrategyDashboardOut,
+    StrategyDashboardQuery,
+    StrategyDashboardRow,
     StrategyDeptOptionSchema,
     StrategyL1CreateSchema,
     StrategyL1OutSchema,
@@ -41,6 +46,37 @@ from .strategy_schema import (
 from .strategy_service import StrategyService
 
 PerfStrategyRouter = APIRouter(route_class=OperationLogRoute, prefix="/strategy", tags=["绩效·战略管理"])
+
+
+@PerfStrategyRouter.get("/dashboard", summary="查询战略执行总览", response_model=ResponseSchema[StrategyDashboardOut])
+async def get_strategy_dashboard(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[StrategyDashboardQuery, Query()],
+) -> JSONResponse:
+    return SuccessResponse(data=await StrategyService(auth, db).dashboard(search))
+
+
+@PerfStrategyRouter.get("/dashboard/children/{level}/{id}", summary="查询战略执行下级", response_model=ResponseSchema[list[StrategyDashboardRow]])
+async def get_strategy_dashboard_children(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[StrategyDashboardQuery, Query()],
+    level: DashboardNodeLevel,
+    id: Annotated[int, Path(ge=1)],
+) -> JSONResponse:
+    return SuccessResponse(data=await StrategyService(auth, db).dashboard_children(search, level, id))
+
+
+@PerfStrategyRouter.get("/dashboard/detail/{level}/{id}", summary="查询战略执行详情", response_model=ResponseSchema[StrategyDashboardDetail])
+async def get_strategy_dashboard_detail(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[StrategyDashboardQuery, Query()],
+    level: DashboardNodeLevel,
+    id: Annotated[int, Path(ge=1)],
+) -> JSONResponse:
+    return SuccessResponse(data=await StrategyService(auth, db).dashboard_detail(search, level, id))
 
 
 @PerfStrategyRouter.get("/tree", summary="查询战略三级树", response_model=ResponseSchema[list[StrategyOutSchema]])

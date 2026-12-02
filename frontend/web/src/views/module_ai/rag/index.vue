@@ -17,7 +17,12 @@
     <el-card shadow="never" class="knowledge-library">
       <template #header>
         <div class="flex items-center justify-between">
-          <span>向量知识库（文本入库后供检索，父子分块保留上下文）</span>
+          <div class="flex items-baseline gap-2 min-w-0">
+            <span>向量知识库</span>
+            <span class="text-xs font-normal text-(--el-text-color-secondary) truncate"
+              >文本入库后供检索，父子分块保留上下文</span
+            >
+          </div>
           <div class="flex gap-2">
             <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
             <el-upload
