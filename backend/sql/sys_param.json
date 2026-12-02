@@ -114,7 +114,7 @@
   {
     "config_name": "登录页标题",
     "config_key": "login_title",
-    "config_value": "AI驱动战略绩效平台",
+    "config_value": "AI驱动组织绩效平台",
     "config_type": true,
     "status": 0,
     "description": "登录页左侧面板主标题文案"
