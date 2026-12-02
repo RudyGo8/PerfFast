@@ -1,32 +1,34 @@
-# 使用 python:3.12-slim 镜像作为基础镜像
-FROM python:3.12-slim
-
-# 使用 LABEL 替代 MAINTAINER
+# 与 SopFast 同构：base / dependencies / backend 三段，依赖层与运行层分离。
+# 基础镜像按摘要固定，升级时显式更新摘要并验证（当前与 SopFast 同一摘要）。
+FROM python:3.12-slim@sha256:e695ab189fa2d082b1c61c69a6b888a5adeca61ceeccad107b1ed2a125721a9e AS base
 LABEL maintainer="948080782@qq.com"
-
-# 设置时区
-ENV TZ Asia/Shanghai
-
-# 设置容器内工作目录
+ENV TZ=Asia/Shanghai
 WORKDIR /home
+
+# 依赖层：只放清单文件，代码改动不会触发重装。
+# wheel 缓存挂在构建缓存里，不进镜像，重建时直接复用；UV_HTTP_TIMEOUT 应对镜像源抖动。
+FROM base AS dependencies
+COPY ./backend/pyproject.toml ./backend/uv.lock ./backend/README.md ./
+RUN --mount=type=cache,id=perffast-uv,target=/root/.cache/uv,sharing=locked \
+    pip install --no-cache-dir --timeout 60 --retries 10 uv==0.12.10 \
+        -i https://pypi.tuna.tsinghua.edu.cn/simple \
+        --extra-index-url https://mirrors.aliyun.com/pypi/simple/ \
+    && UV_HTTP_TIMEOUT=300 UV_LINK_MODE=copy \
+       uv sync --frozen --no-dev --no-install-project --extra all-db
+
+# 运行层：venv 单独成层，仅依赖变化时重建
+FROM base AS backend
+# 依赖层与运行层工作目录都是 /home，venv 内的绝对路径可直接复用
+COPY --link --from=dependencies /home/.venv/ /home/.venv/
+ENV PATH="/home/.venv/bin:${PATH}"
 
 # 业务代码只复制 backend/，但版本号唯一来源在仓库根 VERSION；
 # 容器内 BASE_DIR=/home，path_conf.VERSION_FILE 解析为 /VERSION
 COPY ./VERSION /VERSION
 
-# 先复制依赖清单并安装（利用 layer 缓存：代码变更时不重装依赖）
-# requirements.txt 通过 -r requirements/*.txt 引用子文件，目录必须一起复制
-COPY ./backend/requirements.txt ./
-COPY ./backend/requirements/ ./requirements/
-
-# 安装依赖
-RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-
-# 复制应用代码（backend/.venv、logs、缓存等由根 .dockerignore 排除）
+# 复制应用代码（backend/.venv、logs、缓存等不随构建上下文进入）
 COPY ./backend/ .
 
-# 暴露端口
 EXPOSE 8001
 
-# 运行应用
 CMD ["python", "main.py", "run", "--env=prod"]

@@ -12,9 +12,9 @@ __pycache__
 .mypy_cache
 .ruff_cache
 
-# 虚拟环境
-venv
-.venv
+# 虚拟环境（必须用 **/ 前缀，否则只匹配根目录，backend/.venv 会被打进镜像）
+**/venv
+**/.venv
 .env
 
 # 编辑器/IDE
