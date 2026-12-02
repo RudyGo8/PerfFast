@@ -27,6 +27,7 @@ from .schema import (
     IndexQueryParam,
     IndexRejectSchema,
     IndexUpdateSchema,
+    IndexVersionOutSchema,
     PendingIndexCreateSchema,
     PendingIndexOutSchema,
     PendingIndexQueryParam,
@@ -70,6 +71,16 @@ async def get_index_detail_controller(
 ) -> JSONResponse:
     result: IndexOutSchema = await IndexLibraryService(auth, db).detail(id=id)
     return SuccessResponse(data=result, msg="查询指标详情成功")
+
+
+@PerfIndexRouter.get("/versions/{id}", summary="查询指标版本历史", response_model=ResponseSchema[list[IndexVersionOutSchema]])
+async def get_index_versions_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="指标ID", ge=1)],
+) -> JSONResponse:
+    result: list[IndexVersionOutSchema] = await IndexLibraryService(auth, db).versions(id=id)
+    return SuccessResponse(data=result, msg="查询指标版本成功")
 
 
 @PerfIndexRouter.post("/create", status_code=status.HTTP_201_CREATED, summary="提交指标新增申请", response_model=ResponseSchema[IndexChangeOutSchema])

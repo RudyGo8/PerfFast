@@ -139,6 +139,7 @@ import PerfIndexAPI, {
   type PerfPendingIndexStatus,
   type PerfPendingSubmitForm,
 } from "@/api/module_perf/index";
+import { useIndexFieldLabels } from "../components/index-labels";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
@@ -151,8 +152,9 @@ import { renderTableOperationCell, resolveStatusColumns, type TableOperationActi
 import { ElAlert, ElMessage, ElResult } from "element-plus";
 
 const { t } = useI18n();
+const labels = useIndexFieldLabels();
 
-const meta = ref<PerfIndexMeta>({ types: [], categories: [], depts: [] });
+const meta = ref<PerfIndexMeta>({ types: [], attributes: [], categories: [], depts: [] });
 const typeOptions = computed(() =>
   meta.value.types.map((item) => ({ label: item.label, value: item.label }))
 );
@@ -541,7 +543,19 @@ const submitVisible = ref(false);
 const submitActionLoading = ref(false);
 const submitItem = ref<PerfPendingIndexItem | null>(null);
 const submitFormRef = ref<InstanceType<typeof FaForm> | null>(null);
-const submitForm = ref<PerfPendingSubmitForm>({ id: 0, category: "", definition: "" });
+const submitForm = ref<PerfPendingSubmitForm>({
+  id: 0,
+  category: "",
+  attribute: undefined,
+  source_dept_id: undefined,
+  definition: "",
+});
+const attributeOptions = computed(() =>
+  meta.value.attributes.map((item) => ({ label: item, value: item }))
+);
+const deptOptions = computed(() =>
+  meta.value.depts.map((item) => ({ label: item.label, value: item.value }))
+);
 
 const submitRules = reactive({
   category: [
@@ -564,6 +578,29 @@ const submitFormItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "attribute",
+    label: labels.value.attribute,
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: labels.value.attributePlaceholder,
+      options: attributeOptions.value,
+      clearable: true,
+    },
+  },
+  {
+    key: "source_dept_id",
+    label: labels.value.sourceDept,
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: labels.value.sourceDeptPlaceholder,
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
+    },
+  },
+  {
     key: "definition",
     label: t("module_perf.index.common.definition"),
     type: "textarea",
@@ -579,7 +616,13 @@ const submitFormItems = computed<FormItem[]>(() => [
 function openSubmit(row: PerfPendingIndexItem) {
   if (row.id == null) return;
   submitItem.value = row;
-  submitForm.value = { id: Number(row.id), category: "", definition: "" };
+  submitForm.value = {
+    id: Number(row.id),
+    category: "",
+    attribute: undefined,
+    source_dept_id: undefined,
+    definition: "",
+  };
   submitVisible.value = true;
 }
 
@@ -593,6 +636,8 @@ async function handleSubmitInclusion() {
     await PerfIndexAPI.submitPending({
       id: submitForm.value.id,
       category: submitForm.value.category.trim(),
+      attribute: submitForm.value.attribute,
+      source_dept_id: submitForm.value.source_dept_id,
       definition: submitForm.value.definition?.trim() || undefined,
     });
     submitVisible.value = false;

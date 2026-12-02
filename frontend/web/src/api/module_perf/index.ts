@@ -5,26 +5,39 @@ const API_PATH = "/perf/index";
 /** 指标状态：0 启用 / 1 停用 */
 export type PerfIndexStatus = 0 | 1;
 
+/** 指标属性（导航P1：指标库不锁定，录入时选填） */
+export type PerfIndexAttribute = "底限型" | "权重指标" | "红黑榜";
+
 /** 指标库条目（指标管理 / 指标库共用） */
 export interface PerfIndexItem extends BaseType {
   name: string;
+  code?: string | null;
   index_type: string;
+  attribute?: PerfIndexAttribute | null;
   category: string;
   depts?: string | null;
   depts_truncated?: boolean;
   dept_ids?: number[];
   dept_names?: string[];
+  source_dept_id?: number | null;
+  source_dept_name?: string | null;
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
   status: PerfIndexStatus;
+  version?: number;
+  usage_count?: number;
+  effective_at?: string | null;
+  expired_at?: string | null;
   sort_order?: number;
   creator_name?: string | null;
 }
 
 export interface PerfIndexQuery extends PageQuery {
   name?: string;
+  code?: string;
   index_type?: string;
+  attribute?: PerfIndexAttribute;
   category?: string;
   status?: PerfIndexStatus;
   dept_id?: number;
@@ -33,8 +46,10 @@ export interface PerfIndexQuery extends PageQuery {
 export interface PerfIndexForm extends BaseFormType {
   name?: string;
   index_type?: string;
+  attribute?: PerfIndexAttribute | null;
   category?: string;
   dept_ids?: number[];
+  source_dept_id?: number | null;
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
@@ -53,8 +68,19 @@ export interface PerfIndexDeptOption {
 
 export interface PerfIndexMeta {
   types: PerfIndexMetaItem[];
+  attributes: PerfIndexAttribute[];
   categories: PerfIndexMetaItem[];
   depts: PerfIndexDeptOption[];
+}
+
+/** 指标版本快照 */
+export interface PerfIndexVersion extends BaseType {
+  index_id: number;
+  version: number;
+  change_id?: number | null;
+  change_type: "create" | "update" | "delete";
+  snapshot: Record<string, any>;
+  effective_from?: string | null;
 }
 
 /** 指标变更类型 */
@@ -154,6 +180,8 @@ export interface PerfPendingIndexForm extends BaseFormType {
 export interface PerfPendingSubmitForm {
   id: number;
   category: string;
+  attribute?: PerfIndexAttribute;
+  source_dept_id?: number;
   definition?: string;
 }
 
@@ -177,6 +205,13 @@ const PerfIndexAPI = {
   getIndexDetail(id: number) {
     return request<ApiResponse<PerfIndexItem>>({
       url: `${API_PATH}/detail/${id}`,
+      method: "get",
+    });
+  },
+
+  getIndexVersions(id: number) {
+    return request<ApiResponse<PerfIndexVersion[]>>({
+      url: `${API_PATH}/versions/${id}`,
       method: "get",
     });
   },

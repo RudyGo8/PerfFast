@@ -12,6 +12,7 @@
 """
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -31,14 +32,27 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     __table_args__ = {"comment": "指标库表"}
 
     name: Mapped[str] = mapped_column(String(500), nullable=False, index=True, comment="指标名称")
+    code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, index=True, unique=True, comment="指标编号（按类型自动生成）")
     index_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="指标类型（4 类标准类型）")
+    attribute: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, index=True, comment="指标属性（底限型/权重指标/红黑榜，选填）")
     category: Mapped[str] = mapped_column(String(100), nullable=False, index=True, comment="指标分类")
-    depts: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="适用范围原文（顿号分隔，可能为截断文本）")
-    depts_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="适用范围是否为「等N个部门」截断文本")
-    definition: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="指标定义")
+    depts: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="推荐应用组织原文（顿号分隔，可能为截断文本）")
+    depts_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="推荐应用组织是否为「等N个部门」截断文本")
+    source_dept_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="取数源（一级部门ID）",
+    )
+    definition: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="指标定义&计算公式")
     target_ref: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="目标参考")
     history: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="历史沿革")
-    status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="状态（0:启用 1:停用）")
+    status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="状态（0:启用 1:停用/废弃）")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前版本号（审批通过的内容变更 +1）")
+    effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="生效时间")
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="失效时间")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="排序")
     creator_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -78,6 +92,40 @@ class IndexLibraryDeptModel(ModelMixin):
         index=True,
         comment="考核部门ID",
     )
+
+
+class IndexLibraryVersionModel(ModelMixin):
+    """指标版本快照（每次审批通过的内容变更生成一行）。
+
+    合约模块按 `uuid`（稳定ID）+ `version` 冻结引用；指标库当前版本见
+    `biz_index_library.version`，历史明细从本表按版本倒序读取。
+    """
+
+    __tablename__: str = "biz_index_library_version"
+    __table_args__ = (
+        UniqueConstraint("index_id", "version", name="uq_biz_index_library_version"),
+        {"comment": "指标库版本表"},
+    )
+
+    index_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_index_library.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="指标ID",
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, comment="版本号")
+    change_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_index_change.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="来源审批单ID",
+    )
+    change_type: Mapped[str] = mapped_column(String(20), nullable=False, default="create", comment="变更类型（create/update/delete）")
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, comment="版本快照（含名称/类型/属性/推荐应用组织/取数源等）")
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="版本生效时间")
 
 
 class IndexChangeModel(ModelMixin, UserMixin):

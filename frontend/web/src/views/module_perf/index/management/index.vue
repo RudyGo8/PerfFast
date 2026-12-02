@@ -107,12 +107,14 @@ defineOptions({
 });
 
 import PerfIndexAPI, {
+  type PerfIndexAttribute,
   type PerfIndexForm,
   type PerfIndexItem,
   type PerfIndexMeta,
   type PerfIndexStatus,
 } from "@/api/module_perf/index";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
+import { useIndexFieldLabels } from "../components/index-labels";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
@@ -125,19 +127,27 @@ import { renderTableOperationCell, resolveStatusColumns, type TableOperationActi
 import { ElMessage, ElResult } from "element-plus";
 
 const { t } = useI18n();
+const labels = useIndexFieldLabels();
 
 interface IndexSearchForm {
   name?: string;
   index_type?: string;
+  attribute?: PerfIndexAttribute;
   category?: string;
   status?: PerfIndexStatus;
 }
 
 function emptySearchForm(): IndexSearchForm {
-  return { name: undefined, index_type: undefined, category: undefined, status: undefined };
+  return {
+    name: undefined,
+    index_type: undefined,
+    attribute: undefined,
+    category: undefined,
+    status: undefined,
+  };
 }
 
-const meta = ref<PerfIndexMeta>({ types: [], categories: [], depts: [] });
+const meta = ref<PerfIndexMeta>({ types: [], attributes: [], categories: [], depts: [] });
 
 const searchForm = ref<IndexSearchForm>(emptySearchForm());
 const showSearchBar = ref(true);
@@ -158,6 +168,10 @@ const deptOptions = computed(() =>
 );
 const categoryFormOptions = computed(() =>
   meta.value.categories.map((item) => ({ label: item.label, value: item.label }))
+);
+
+const attributeOptions = computed(() =>
+  meta.value.attributes.map((item) => ({ label: item, value: item }))
 );
 
 const statusOptions = computed(() => [
@@ -184,6 +198,17 @@ const searchItems = computed<SearchFormItem[]>(() => [
       clearable: true,
     },
     span: 5,
+  },
+  {
+    label: labels.value.attribute,
+    key: "attribute",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.index.common.all"),
+      options: attributeOptions.value,
+      clearable: true,
+    },
+    span: 4,
   },
   {
     label: t("module_perf.index.common.category"),
@@ -266,10 +291,28 @@ const {
         formatter: (row: PerfIndexItem) => row.name || "—",
       },
       {
+        prop: "code",
+        label: labels.value.code,
+        width: 120,
+        formatter: (row: PerfIndexItem) => row.code || "—",
+      },
+      {
         prop: "index_type",
         label: t("module_perf.index.common.indexType"),
         width: 160,
         showOverflowTooltip: true,
+      },
+      {
+        prop: "attribute",
+        label: labels.value.attribute,
+        width: 110,
+        formatter: (row: PerfIndexItem) => row.attribute || "—",
+      },
+      {
+        prop: "usage_count",
+        label: labels.value.usageCount,
+        width: 120,
+        formatter: (row: PerfIndexItem) => String(row.usage_count ?? 0),
       },
       {
         prop: "category",
@@ -334,6 +377,7 @@ async function handleSearchBarSearch(params: IndexSearchForm) {
   replaceSearchParams({
     name: params.name,
     index_type: params.index_type,
+    attribute: params.attribute,
     category: params.category,
     status: params.status,
   });
@@ -448,6 +492,17 @@ const formItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "attribute",
+    label: labels.value.attribute,
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: labels.value.attributePlaceholder,
+      options: attributeOptions.value,
+      clearable: true,
+    },
+  },
+  {
     key: "category",
     label: t("module_perf.index.common.category"),
     type: "select",
@@ -479,6 +534,18 @@ const formItems = computed<FormItem[]>(() => [
       filterable: true,
       collapseTags: true,
       collapseTagsTooltip: true,
+    },
+  },
+  {
+    key: "source_dept_id",
+    label: labels.value.sourceDept,
+    type: "select",
+    span: 24,
+    props: {
+      placeholder: labels.value.sourceDeptPlaceholder,
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
     },
   },
   {

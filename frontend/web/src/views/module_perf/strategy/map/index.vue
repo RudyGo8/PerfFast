@@ -334,9 +334,23 @@
               </div>
             </div>
           </template>
+
+          <div v-if="canEdit" class="mt-5 flex flex-wrap items-center gap-2">
+            <ElButton type="primary" :icon="Edit" @click="openEditNode">
+              {{ t("common.edit") }}
+            </ElButton>
+            <ElButton v-if="selected.level !== 'level2'" :icon="Plus" @click="openCreateChild">
+              {{ labels.createChild }}
+            </ElButton>
+            <ElButton type="danger" plain :icon="Delete" @click="handleDeleteNode">
+              {{ t("common.delete") }}
+            </ElButton>
+          </div>
         </template>
       </template>
     </ElDrawer>
+
+    <PerfStrategyNodeEditor ref="editorRef" :dept-options="deptOptions" @saved="handleNodeSaved" />
   </div>
 </template>
 
@@ -347,6 +361,7 @@ defineOptions({
 });
 
 import PerfStrategyAPI, {
+  type PerfStrategyDeptOption,
   type PerfStrategyL1,
   type PerfStrategyL2,
   type PerfStrategyNode,
@@ -357,15 +372,24 @@ import PerfStrategyAPI, {
 import {
   ArrowDown,
   ArrowRight,
+  Delete,
+  Edit,
   FullScreen,
+  Plus,
   Refresh,
   Search,
   ZoomIn,
   ZoomOut,
 } from "@element-plus/icons-vue";
-import { ElResult } from "element-plus";
+import { ElMessage, ElResult } from "element-plus";
+import { useAuth } from "@/hooks/core/useAuth";
+import PerfStrategyNodeEditor from "../components/strategy-node-editor.vue";
+import { useStrategyFieldLabels } from "../components/strategy-labels";
 
 const { t } = useI18n();
+const labels = useStrategyFieldLabels();
+const { hasAuth } = useAuth();
+const canEdit = computed(() => hasAuth("module_perf:strategy:edit"));
 
 type NodeLevel = "company" | "strategy" | "level1" | "level2";
 type RecordNode = PerfStrategyNode | PerfStrategyL1 | PerfStrategyL2;
@@ -442,6 +466,8 @@ const progressFilter = ref<PerfStrategyProgressGrade | "all">("all");
 const expanded = ref(new Set<string>());
 const selected = ref<LayoutNode>();
 const drawerVisible = ref(false);
+const editorRef = ref<InstanceType<typeof PerfStrategyNodeEditor> | null>(null);
+const deptOptions = ref<PerfStrategyDeptOption[]>([]);
 
 const scale = ref(1);
 const offset = ref({ x: 24, y: 24 });
@@ -449,6 +475,51 @@ const panning = ref(false);
 const canvasRef = ref<HTMLElement>();
 let panStart = { x: 0, y: 0 };
 let panOrigin = { x: 0, y: 0 };
+
+async function ensureDeptOptions() {
+  if (deptOptions.value.length) return;
+  const res = await PerfStrategyAPI.getDeptOptions();
+  deptOptions.value = res.data.data;
+}
+
+async function openEditNode() {
+  const node = selected.value;
+  if (!node || node.level === "company") return;
+  if (node.level === "level2") await ensureDeptOptions();
+  editorRef.value?.open({ level: node.level, mode: "edit", record: node.record });
+}
+
+async function openCreateChild() {
+  const node = selected.value;
+  if (!node || node.level === "company" || node.level === "level2") return;
+  if (node.level === "level1") await ensureDeptOptions();
+  editorRef.value?.open({
+    level: node.level === "strategy" ? "level1" : "level2",
+    mode: "create",
+    parentId: node.nodeId,
+  });
+}
+
+async function handleNodeSaved() {
+  drawerVisible.value = false;
+  await loadData();
+}
+
+async function handleDeleteNode() {
+  const node = selected.value;
+  if (!node || node.level === "company") return;
+  try {
+    await confirmAction(labels.value.deleteConfirm.replace("{name}", node.name));
+    if (node.level === "strategy") await PerfStrategyAPI.deleteStrategy(node.nodeId);
+    else if (node.level === "level1") await PerfStrategyAPI.deleteL1(node.nodeId);
+    else await PerfStrategyAPI.deleteL2(node.nodeId);
+    ElMessage.success(labels.value.deleteSuccess);
+    drawerVisible.value = false;
+    await loadData();
+  } catch {
+    // 用户取消或接口失败（拦截器已提示）
+  }
+}
 
 function quarterLabel(quarter: string) {
   return t(`module_perf.strategy.tracking.${quarter}`);
