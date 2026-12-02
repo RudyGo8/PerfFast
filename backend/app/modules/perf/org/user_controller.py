@@ -7,13 +7,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Security
 from fastapi.responses import JSONResponse
+from redis.asyncio.client import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema, PaginationQueryParam
-from app.core.dependencies import AuthPermission, db_getter
+from app.core.dependencies import AuthPermission, db_getter, get_current_user, redis_getter
 from app.core.router_class import OperationLogRoute
 
+from .identity_schema import IdentityListOutSchema, IdentitySwitchSchema
+from .identity_service import IdentityService
 from .user_schema import (
     PerfRoleOutSchema,
     PerfUserDetailOutSchema,
@@ -88,6 +91,40 @@ async def set_perf_user_status_controller(
     """批量启停；保留业务角色授予，旧会话失效。"""
     await PerfUserService(auth, db).set_status(data=data)
     return SuccessResponse(msg="批量修改用户状态成功")
+
+
+@PerfUserRouter.get("/identity/options", summary="查询可切换的绩效身份", response_model=ResponseSchema[IdentityListOutSchema])
+async def get_identity_options_controller(
+    auth: Annotated[AuthSchema, Security(get_current_user)],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_id: Annotated[int | None, Query(description="考核周期；传入时部门身份按该周期映射计算")] = None,
+) -> JSONResponse:
+    """当前用户的身份列表与生效身份；任何已登录用户都可查看自己的身份。"""
+    result: IdentityListOutSchema = await IdentityService(auth, db).list(period_id=period_id)
+    return SuccessResponse(data=result, msg="查询身份成功")
+
+
+@PerfUserRouter.post("/identity/switch", summary="切换绩效身份", response_model=ResponseSchema[IdentityListOutSchema])
+async def switch_identity_controller(
+    auth: Annotated[AuthSchema, Security(get_current_user)],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    redis: Annotated[Redis, Depends(redis_getter)],
+    data: Annotated[IdentitySwitchSchema, Body(description="目标身份键")],
+) -> JSONResponse:
+    """只能切换到本人当前拥有的身份；切换后数据范围与按钮权限即时收敛。"""
+    result: IdentityListOutSchema = await IdentityService(auth, db).switch(redis=redis, key=data.key)
+    return SuccessResponse(data=result, msg="切换身份成功")
+
+
+@PerfUserRouter.delete("/identity", summary="退出绩效身份", response_model=ResponseSchema[IdentityListOutSchema])
+async def reset_identity_controller(
+    auth: Annotated[AuthSchema, Security(get_current_user)],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    redis: Annotated[Redis, Depends(redis_getter)],
+) -> JSONResponse:
+    """清除身份，恢复角色聚合口径。"""
+    result: IdentityListOutSchema = await IdentityService(auth, db).reset(redis=redis)
+    return SuccessResponse(data=result, msg="已退出绩效身份")
 
 
 @PerfRoleRouter.get("/list", summary="查询业务角色", response_model=ResponseSchema[list[PerfRoleOutSchema]])

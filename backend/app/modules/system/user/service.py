@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import UploadFile
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.common.enums import RET
 from app.config.setting import settings
@@ -12,7 +12,7 @@ from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.system.dept.crud import DeptCRUD
-from app.modules.system.menu.crud import MenuCRUD
+from app.modules.system.menu.model import MenuModel
 from app.modules.system.menu.schema import MenuOutSchema, MenuTreeOutSchema
 from app.modules.system.position.crud import PositionCRUD
 from app.modules.system.role.model import RoleModel
@@ -38,9 +38,6 @@ from .schema import (
 
 # 用户管理列表/详情预加载
 _USER_PRELOAD = ["dept", "roles", "positions"]
-
-# 当前用户信息预加载：需完整嵌套关联
-_USER_CURRENT_PRELOAD = ["dept", "positions", "roles.menus", "roles.depts"]
 
 
 class UserService:
@@ -291,38 +288,62 @@ class UserService:
             menu_tree = [MenuTreeOutSchema(**item) for item in traversal_to_tree([menu.model_dump(mode="json") for menu in menus_raw])]
             return CurrentUserOutSchema(menus=menu_tree)
 
-        user = await UserCRUD(self.auth, self.db).get(id=user_id, preload=_USER_CURRENT_PRELOAD)
+        # 当前用户信息必须绕开 BaseCRUD 的数据权限过滤：`Permission` 按「创建人部门」裁剪，
+        # 业务角色用户（dept_head/emt/…）没有系统角色 data_scope，会被裁成「本人创建的数据」，
+        # 连自己的账号都查不到（登录后取用户信息 400）。这里按本人 ID 直取，不存在越权面。
+        user = (
+            await self.db.execute(
+                select(UserModel)
+                .options(
+                    joinedload(UserModel.dept),
+                    selectinload(UserModel.positions),
+                    selectinload(UserModel.roles).selectinload(RoleModel.menus),
+                    selectinload(UserModel.roles).selectinload(RoleModel.depts),
+                )
+                .where(UserModel.id == user_id, UserModel.is_deleted == False)  # noqa: E712
+            )
+        ).scalars().first()
         if user is None:
             raise CustomException(msg="该数据不存在")
         user_dict = CurrentUserOutSchema.model_validate(user)
         if user.dept:
             user_dict.dept_name = user.dept.name
         user_dict.is_superuser = user.is_superuser
+        # 切换身份后只回显该业务角色：前端 `prems` 会从 roles[].menus 汇总权限，
+        # 若把全部业务角色都返回，按钮级权限会绕过身份收敛。
+        identity_role = (self.auth.identity or {}).get("role_code")
+        if identity_role is not None and user_dict.roles:
+            user_dict.roles = [
+                role for role in user_dict.roles
+                if role.code not in settings.BUSINESS_ROLE_CODES or role.code == identity_role
+            ]
 
         menu_tree = [MenuTreeOutSchema(**item) for item in traversal_to_tree([menu.model_dump(mode="json") for menu in await self._load_menus()])]
         user_dict.menus = menu_tree
         return user_dict
 
     async def _load_menus(self) -> list[MenuOutSchema]:
-        """加载当前用户的菜单列表（不含树形转换）"""
-        _pc_only = {"scope": "web"}
-        if self.auth.user.is_superuser:
-            menu_all = await MenuCRUD(self.auth, self.db).get_list(
-                search={"type": ("in", [1, 2, 3, 4]), "status": 0, **_pc_only},
-                order_by=[{"order": "asc"}],
-            )
-            return [MenuOutSchema.model_validate(menu) for menu in menu_all]
-        else:
+        """加载当前用户的菜单列表（不含树形转换）。
+
+        直接查 `sys_menu`，不走 BaseCRUD：后者会叠加「创建人部门」数据权限，
+        业务角色用户（dept_head/emt/…）没有系统角色 data_scope，菜单会被裁成空。
+        可见范围已由 `auth.menu_ids`（角色授权菜单）限定，不需要再加创建人过滤。
+        """
+        conditions = [
+            MenuModel.type.in_([1, 2, 3, 4]),
+            MenuModel.status == 0,
+            MenuModel.scope == "web",
+            MenuModel.is_deleted == False,  # noqa: E712
+        ]
+        if not self.auth.user.is_superuser:
             menu_ids = set(self.auth.menu_ids)
             if not menu_ids:
                 return []
-            return [
-                MenuOutSchema.model_validate(menu)
-                for menu in await MenuCRUD(self.auth, self.db).get_list(
-                    search={"id": ("in", list(menu_ids)), "status": 0, **_pc_only},
-                    order_by=[{"order": "asc"}],
-                )
-            ]
+            conditions.append(MenuModel.id.in_(menu_ids))
+        menus = (
+            await self.db.execute(select(MenuModel).where(*conditions).order_by(MenuModel.order.asc()))
+        ).scalars().all()
+        return [MenuOutSchema.model_validate(menu) for menu in menus]
 
     async def update_current_info(self, data: CurrentUserUpdateSchema) -> UserOutSchema:
         user_id = self.auth.user.id

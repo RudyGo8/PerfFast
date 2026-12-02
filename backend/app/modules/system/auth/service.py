@@ -133,20 +133,27 @@ class LoginService:
     @staticmethod
     def _collect_permissions(
         user: UserModel,
+        identity_role_code: str | None = None,
     ) -> tuple[list[str], list[int]]:
         """收集用户角色下的权限和菜单 ID
 
         参数:
         - user (UserModel): 用户对象
+        - identity_role_code (str | None): 当前生效的绩效身份角色码。传入时只保留该业务角色的
+          菜单/权限，其余业务角色被裁剪；系统角色（USER/ADMIN 等）始终保留基础入口。
+          None 表示未切换身份，沿用全部角色的聚合结果（向后兼容）。
 
         返回:
         - tuple[list[str], list[int]]: (permissions, menu_ids)
         """
         permissions: list[str] = []
         menu_ids: list[int] = []
+        identity_scoped = identity_role_code is not None
         if not user.is_superuser and hasattr(user, "roles"):
             for role in user.roles:
                 if role and role.status == 0 and not role.is_deleted:
+                    if identity_scoped and role.code in settings.BUSINESS_ROLE_CODES and role.code != identity_role_code:
+                        continue
                     if hasattr(role, "menus"):
                         for menu in role.menus:
                             if (

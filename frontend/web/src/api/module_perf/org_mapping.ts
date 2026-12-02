@@ -38,6 +38,8 @@ export interface MappingResult {
   rows: MappingRow[];
   grants: MappingGrant[];
   can_write?: boolean;
+  /** 该周期是否已确认过人员映射；已确认但责任字段全空时 grants 为空 */
+  confirmed?: boolean;
 }
 
 export interface MappingPreview extends MappingResult {

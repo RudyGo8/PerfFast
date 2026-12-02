@@ -19,8 +19,7 @@
                 <strong>{{ t("workbench.department") }}</strong>
                 <span>{{ departments.join(" · ") }}</span>
               </template>
-              <ElButton size="small" disabled>{{ t("workbench.switchIdentity") }}</ElButton>
-              <p>{{ t("workbench.identityUnavailable") }}</p>
+              <p>可在右上角头像菜单中切换当前生效身份。</p>
             </div>
           </ElPopover>
         </div>

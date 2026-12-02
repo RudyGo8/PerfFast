@@ -55,6 +55,31 @@
               <span class="block mt-0.5 text-xs text-g-500 truncate">{{ displayEmail }}</span>
             </div>
           </div>
+          <div v-if="identities.length" class="identity-panel">
+            <div class="identity-panel__head">
+              <span>当前身份</span>
+              <span v-if="activeIdentityLabel" class="identity-panel__current">
+                {{ activeIdentityLabel }}
+              </span>
+            </div>
+            <ElSelect
+              v-model="identityKey"
+              size="small"
+              class="identity-panel__select"
+              :loading="identityLoading"
+              :disabled="identityLoading"
+              placeholder="按角色聚合（未切换）"
+              @change="handleIdentityChange"
+            >
+              <ElOption
+                v-for="item in identities"
+                :key="item.key"
+                :label="item.label"
+                :value="item.key"
+              />
+            </ElSelect>
+            <p v-if="identityHint" class="identity-panel__hint">{{ identityHint }}</p>
+          </div>
           <ul class="py-4 mt-3 border-t border-g-300/80">
             <li
               class="flex items-center p-2 mb-3 select-none rounded-md cursor-pointer last:mb-0 hover:bg-(--el-color-primary)/10"
@@ -87,9 +112,10 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useUserStore } from "@stores";
 import { mittBus } from "@utils";
+import PerfIdentityAPI, { type PerfIdentityItem } from "@/api/module_perf/identity";
 
 defineOptions({ name: "FaUserMenu" });
 
@@ -116,6 +142,81 @@ const displayName = computed(
 );
 
 const displayEmail = computed(() => (userInfo.value as { email?: string })?.email || "");
+
+// ─── 绩效身份切换 ───
+// 一个用户可能同时是多个部门的被考核人、多个职能角色：不切换时后端按全部角色聚合，
+// 切换后数据范围与按钮权限只按该身份生效（防止以部门负责人身份操作 EMT 审批）。
+const identities = ref<PerfIdentityItem[]>([]);
+const identityKey = ref<string>("");
+const identityLoading = ref(false);
+const identityStale = ref(false);
+
+const activeIdentityLabel = computed(
+  () => identities.value.find((item) => item.key === identityKey.value)?.label ?? ""
+);
+const identityHint = computed(() => {
+  if (identityStale.value) return "身份已失效，请重新选择";
+  if (!identityKey.value) return "未切换时按全部角色聚合显示";
+  return "";
+});
+
+async function loadIdentities(): Promise<void> {
+  try {
+    const response = await PerfIdentityAPI.options();
+    const data = response.data.data;
+    identities.value = data?.items ?? [];
+    identityKey.value = data?.active ?? "";
+    identityStale.value = Boolean(data?.stale);
+    await applyDefaultIdentity(data?.active, data?.default_key, identities.value);
+  } catch {
+    identities.value = [];
+  }
+}
+
+/**
+ * 管理员默认进入非管理者身份（搭建§五.1）：仅当存在管理员身份且从未切换过时自动落到默认身份；
+ * 纯业务多角色用户保持聚合口径，避免登录后看不到分管的全部部门。
+ */
+async function applyDefaultIdentity(
+  active: string | null | undefined,
+  defaultKey: string | null | undefined,
+  items: PerfIdentityItem[]
+): Promise<void> {
+  if (active || !defaultKey || items.length < 2) return;
+  if (!items.some((item) => item.kind === "admin")) return;
+  try {
+    const response = await PerfIdentityAPI.switch(defaultKey);
+    identities.value = response.data.data?.items ?? items;
+    identityKey.value = defaultKey;
+    // 首次进入即按非管理员身份加载，重载一次让菜单/按钮与数据范围一致
+    await userStore.getUserInfo();
+    window.location.reload();
+  } catch {
+    // 默认身份切换失败不阻塞页面，用户可手动选择
+  }
+}
+
+async function handleIdentityChange(value: string): Promise<void> {
+  identityLoading.value = true;
+  try {
+    const response = await PerfIdentityAPI.switch(value);
+    identities.value = response.data.data?.items ?? identities.value;
+    identityKey.value = response.data.data?.active ?? value;
+    identityStale.value = false;
+    await userStore.getUserInfo();
+    ElMessage.success("身份已切换，页面将按新身份重新加载");
+    // 菜单/按钮权限已变，整页重载保证路由与按钮状态一致
+    window.setTimeout(() => window.location.reload(), 300);
+  } catch {
+    // 失败时回滚选中项，避免显示与实际身份不一致
+    const response = await PerfIdentityAPI.options().catch(() => null);
+    identityKey.value = response?.data.data?.active ?? "";
+  } finally {
+    identityLoading.value = false;
+  }
+}
+
+onMounted(loadIdentities);
 
 function goPage(path: string): void {
   router.push(path);
@@ -173,5 +274,38 @@ function closeUserMenu(): void {
   background-color: var(--el-color-success);
   border-radius: 50%;
   box-shadow: 0 0 2px rgb(0 0 0 / 20%);
+}
+
+.identity-panel {
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.identity-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.identity-panel__current {
+  max-width: 60%;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity-panel__select {
+  width: 100%;
+}
+
+.identity-panel__hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 </style>

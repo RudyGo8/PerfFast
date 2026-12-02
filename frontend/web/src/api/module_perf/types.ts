@@ -14,6 +14,9 @@ export const PERF_ROLE_CODES = [
   "president_office_ops",
   "system_admin",
   "data_provider",
+  "index_collab",
+  "finance",
+  "strategy_admin",
 ] as const;
 
 export type PerfRoleCode = (typeof PERF_ROLE_CODES)[number];

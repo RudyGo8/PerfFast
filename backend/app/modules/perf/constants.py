@@ -18,7 +18,12 @@ ROLE_SYSTEM_ADMIN: Final = "system_admin"
 ROLE_DATA_PROVIDER: Final = "data_provider"
 ROLE_HRBP: Final = "hrbp"
 ROLE_CONTRACT_PARTY_A: Final = "contract_party_a"
+ROLE_INDEX_COLLAB: Final = "index_collab"
+ROLE_FINANCE: Final = "finance"
+ROLE_STRATEGY_ADMIN: Final = "strategy_admin"
 
+# 13 个业务角色（00-总体架构 §8.1）。新增角色必须先落 `sys_role` 种子并由管理员授权，
+# 否则登录后为零权限；代码侧只负责"认得出"，不负责自动授权。
 ALL_ROLES: Final = (
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
@@ -30,6 +35,9 @@ ALL_ROLES: Final = (
     ROLE_DATA_PROVIDER,
     ROLE_HRBP,
     ROLE_CONTRACT_PARTY_A,
+    ROLE_INDEX_COLLAB,
+    ROLE_FINANCE,
+    ROLE_STRATEGY_ADMIN,
 )
 
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
