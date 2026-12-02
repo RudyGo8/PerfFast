@@ -4,10 +4,10 @@
   - 行 = 指标，列 = 二级策略 / 指标名称 / 类型 / 衡量维度 / 年度目标值 / 权重 / 赋分上限 /
     初审意见 / 分管EMT意见 / COO意见 / CEO意见；四列意见由审批页各节点写入，本页只读，
     用于审批人逐条反馈后被考核人可查（需求「二次修改 4」「三次修改 2」）；
-  - 4 种来源（strategy / library / ai / manual）逐格锁定，见 `LOCK_RULES`：
-    strategy 整行锁定且不可删除；library / ai 锁定指标名称、类型、衡量维度；manual 全可编；
-    `cap_score` 在所有来源下都只读（初审通过增量调整，不在本页编辑）；
-  - 权重不变式：战略权重锁定（新增战略行权重 0）、其余合计 = 100 − 战略权重、合计 = 100 才可提交；
+  - 4 种来源（strategy / library / ai / manual）逐格锁定，见 `LOCK_MATRIX`：
+    strategy 不可删除，锁定指标名称/类型/衡量维度/年度目标值，权重可填；library / ai 锁定
+    指标名称、类型、衡量维度；manual 全可编；`cap_score` 在所有来源下都只读（初审增量调整）；
+  - 权重不变式：四类指标（含战略）合计 = 100 才可提交；团队管理指标合计 ≤ 10%（服务端校验）；
   - 三个追加通道：手工新增、指标库（真实 `biz_index_library`）、战略承接（真实 `biz_strategy_l2`）；
     AI 建议通道依赖 P6 AI 接入，按钮保持禁用并明示原因，不生成假数据。
 -->
@@ -209,15 +209,6 @@
             </tr>
           </tbody>
         </table>
-        <div
-          class="mt-1 flex flex-wrap items-center gap-2 text-xs text-(--el-text-color-secondary)"
-        >
-          <span
-            class="inline-block h-4 w-1 rounded-sm bg-(--el-color-warning)"
-            aria-hidden="true"
-          />
-          {{ t("module_perf.contractTarget.strategyRowStyle") }}
-        </div>
       </div>
 
       <ElTable
@@ -416,25 +407,6 @@
         class="mt-2 flex flex-col gap-1 rounded-md border border-(--el-border-color-lighter) p-3 text-xs"
       >
         <div class="flex items-center justify-between">
-          <span>{{ t("module_perf.contractTarget.footerStrategy") }}</span>
-          <span class="font-medium">{{ strategyWeightTotal }}%</span>
-        </div>
-        <div class="flex items-center justify-between">
-          <span>{{
-            t("module_perf.contractTarget.footerOthers", { expected: nonStrategyExpected })
-          }}</span>
-          <span
-            class="font-medium"
-            :class="
-              Math.abs(nonStrategyWeightTotal - nonStrategyExpected) > 0.01
-                ? 'text-(--el-color-danger)'
-                : 'text-(--el-color-success)'
-            "
-          >
-            {{ nonStrategyWeightTotal }}%
-          </span>
-        </div>
-        <div class="flex items-center justify-between">
           <span class="font-medium">{{ t("module_perf.contractTarget.footerTotal") }}</span>
           <span
             class="font-semibold"
@@ -447,7 +419,7 @@
           </span>
         </div>
         <div class="text-(--el-text-color-secondary)">
-          {{ t("module_perf.contractTarget.footerNote") }}
+          {{ t("module_perf.contractTarget.matrixHint") }}
         </div>
       </div>
     </ElCard>
@@ -562,13 +534,6 @@
       :title="t('module_perf.contractTarget.strategyTitle')"
       width="860px"
     >
-      <ElAlert
-        class="mb-3"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="t('module_perf.contractTarget.strategyAutoHint')"
-      />
       <ElTable
         v-loading="strategy.loading"
         :data="strategy.items"
@@ -594,6 +559,12 @@
           prop="measure_dimension"
           :label="t('module_perf.contractTarget.col.dimension')"
           min-width="240"
+          show-overflow-tooltip
+        />
+        <ElTableColumn
+          prop="annual_target"
+          :label="t('module_perf.contractTarget.col.target')"
+          min-width="200"
           show-overflow-tooltip
         />
         <template #empty>
@@ -656,7 +627,8 @@ import { useUserStore } from "@stores";
 const { t } = useI18n();
 const userStore = useUserStore();
 
-const TYPE_OPTIONS = ["战略指标", "业务指标", "财务指标", "团队管理与个人成长指标"] as const;
+/** 手工录入可选类型：战略指标只能由部门战略承接带入，不在下拉中提供 */
+const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"] as const;
 
 const STATUS_META: Record<
   ContractApprovalStatus,
@@ -763,7 +735,7 @@ const LOCK_MATRIX: Array<{
       type: "fixed",
       dimension: "readonly",
       target: "locked",
-      weight: "locked",
+      weight: "edit",
       capScore: "locked",
     },
   },
@@ -858,17 +830,6 @@ function round2(value: number): number {
 const weightTotal = computed(() =>
   round2(rows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
 );
-const strategyWeightTotal = computed(() =>
-  round2(
-    rows.value
-      .filter((row) => row.source === "strategy")
-      .reduce((sum, row) => sum + (weightOf(row) ?? 0), 0)
-  )
-);
-const nonStrategyWeightTotal = computed(() =>
-  round2(weightTotal.value - strategyWeightTotal.value)
-);
-const nonStrategyExpected = computed(() => round2(100 - strategyWeightTotal.value));
 const weightWarning = computed(() => Math.abs(weightTotal.value - 100) > 0.01);
 const weightTotalStr = computed(() =>
   Number.isInteger(weightTotal.value) ? String(weightTotal.value) : weightTotal.value.toFixed(2)
@@ -904,7 +865,7 @@ function resetFromSheet(
   contract.value = detail ?? null;
   rows.value = targets.map((target, index) => ({
     ...target,
-    row_key: target.id ? `row-${target.id}` : `tmp-${Date.now()}-${index}`,
+    row_key: target.uuid ? `row-${target.uuid}` : `tmp-${Date.now()}-${index}`,
     weight: target.weight ?? "",
     cap_score: target.cap_score ?? "",
   }));
@@ -958,20 +919,27 @@ async function loadSheet(): Promise<void> {
   }
 }
 
-/** 战略指标自动带入（复刻源系统：缺战略行时按部门战略承接补齐，权重锁定 0）。 */
+/** 战略指标按部门承接补齐（后端保存时同样按战略ID去重，前端只负责展示与权重填写）。 */
 async function mergeStrategyTargets(): Promise<void> {
   if (!editable.value || !deptId.value) return;
-  if (rows.value.some((row) => row.source === "strategy")) return;
   const key = `${deptId.value}-${periodId.value}`;
   if (strategyMergedKey.value === key) return;
   strategyMergedKey.value = key;
   try {
-    const res = await PerfContractAPI.strategyOptions(deptId.value);
+    const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
     const items = res.data.data ?? [];
-    if (!items.length) return;
-    rows.value = [...items.map((item) => toStrategyRow(item)), ...rows.value];
+    const existing = new Set(
+      rows.value
+        .filter((row) => row.source === "strategy")
+        .map((row) => row.strategy_level2_id)
+        .filter(Boolean)
+    );
+    const missing = items.filter((item) => !existing.has(String(item.id)));
+    if (!missing.length) return;
+    rows.value = [...missing.map((item) => toStrategyRow(item)), ...rows.value];
   } catch {
     // 战略承接不可用（无权限/模块异常）时不阻断目标编辑，只是不自动带入
+    strategyMergedKey.value = "";
   }
 }
 
@@ -981,8 +949,8 @@ function toStrategyRow(item: PerfContractStrategyOption): TargetRow {
     index_name: item.index_name,
     index_type: "战略指标",
     measure_dimension: item.measure_dimension ?? "",
-    annual_target: "",
-    weight: "0",
+    annual_target: item.annual_target ?? "",
+    weight: "",
     cap_score: "100",
     strategy_level2_id: String(item.id),
   });
@@ -1014,6 +982,7 @@ async function loadLibrary(): Promise<void> {
   try {
     const res = await PerfContractAPI.libraryOptions({
       dept_id: deptId.value,
+      period_id: periodId.value,
       index_type: library.indexType || undefined,
       keyword: library.keyword.trim() || undefined,
     });
@@ -1059,7 +1028,7 @@ async function openStrategy(): Promise<void> {
   strategy.selected = [];
   strategy.loading = true;
   try {
-    const res = await PerfContractAPI.strategyOptions(deptId.value!);
+    const res = await PerfContractAPI.strategyOptions(deptId.value!, periodId.value);
     strategy.items = res.data.data ?? [];
   } catch {
     strategy.items = [];
@@ -1092,6 +1061,7 @@ function confirmStrategy(): void {
 function buildTargetsPayload(): PerfContractTargetFormItem[] {
   return rows.value.map((row) => ({
     id: row.id || undefined,
+    uuid: row.uuid || undefined,
     source: row.source ?? "manual",
     strategy_name: row.strategy_name ?? "",
     index_name: row.index_name ?? "",

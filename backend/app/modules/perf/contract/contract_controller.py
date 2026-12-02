@@ -25,6 +25,8 @@ from .contract_schema import (
     ContractPendingSignQueryParam,
     ContractQueryParam,
     ContractRejectSchema,
+    ContractSignedOutSchema,
+    ContractSignedQueryParam,
     ContractSignSchema,
     ContractStatsOutSchema,
     ContractStrategyOptionSchema,
@@ -127,8 +129,9 @@ async def get_contract_strategy_options_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     dept_id: Annotated[int, Query(description="考核部门ID", ge=1)],
+    period_id: Annotated[int | None, Query(description="考核周期ID（按周期解析部门范围）", ge=1)] = None,
 ) -> JSONResponse:
-    result = await ContractService(auth, db).strategy_options(dept_id=dept_id)
+    result = await ContractService(auth, db).strategy_options(dept_id=dept_id, period_id=period_id)
     return SuccessResponse(data=result, msg="查询战略承接指标成功")
 
 
@@ -138,8 +141,18 @@ async def get_contract_library_options_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     search: Annotated[ContractLibraryQueryParam, Query(description="指标库查询条件")],
 ) -> JSONResponse:
-    result = await ContractService(auth, db).library_options(dept_id=search.dept_id, index_type=search.index_type, keyword=search.keyword)
+    result = await ContractService(auth, db).library_options(dept_id=search.dept_id, index_type=search.index_type, keyword=search.keyword, period_id=search.period_id)
     return SuccessResponse(data=result, msg="查询指标库选项成功")
+
+
+@ContractRouter.get("/signed-snapshot", summary="查询已签约合约与指标明细快照", response_model=ResponseSchema[ContractSignedOutSchema])
+async def get_contract_signed_snapshot_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractSignedQueryParam, Query(description="已签约合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).signed_snapshot(dept_id=search.dept_id, period_id=search.period_id, period_code=search.period_code)
+    return SuccessResponse(data=result, msg="查询已签约合约快照成功")
 
 
 @ContractRouter.get("/detail/{id}", summary="查询合约详情", response_model=ResponseSchema[ContractDetailOutSchema])
@@ -200,4 +213,3 @@ async def sign_contract_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).sign(data=data)
     return SuccessResponse(data=result, msg="合约签署成功")
-

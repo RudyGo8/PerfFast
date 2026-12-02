@@ -36,7 +36,7 @@ export type ContractApprovalAction =
   | "sign_b"
   | "sign_a";
 
-/** 合约目标行 */
+/** 合约目标行（`uuid` 为稳定明细ID，继承自 BaseType，保存/重提后保持不变） */
 export interface PerfContractTargetItem extends BaseType {
   contract_id?: number;
   seq?: number;
@@ -50,9 +50,14 @@ export interface PerfContractTargetItem extends BaseType {
   /** 权重与赋分上限保留 string：null/空串 = 未填，禁止转 number（看板 §6.3 陷阱 1） */
   weight?: string | null;
   cap_score?: string | null;
+  /** 超额赋分值 = 权重 ×（赋分上限 − 100）/ 100 */
+  excess_score?: string | null;
   /** 上游来源主键：新增 strategy/library 行时必填 */
   strategy_level2_id?: string | null;
   index_library_id?: string | null;
+  /** 指标库条目稳定 UUID 与引用版本快照（库条目后续变更不回写） */
+  index_library_uuid?: string | null;
+  index_snapshot?: Record<string, unknown> | null;
   /** 四列审批意见：由审批节点按当前节点写入，目标制定页只读 */
   review_opinion?: string | null;
   emt_opinion?: string | null;
@@ -60,9 +65,10 @@ export interface PerfContractTargetItem extends BaseType {
   ceo_opinion?: string | null;
 }
 
-/** 目标整表保存的行入参（新增行不带 id） */
+/** 目标整表保存的行入参（新增行不带 id；已有行也可只带 uuid 定位） */
 export interface PerfContractTargetFormItem {
   id?: number;
+  uuid?: string;
   source: ContractTargetSource;
   strategy_name?: string;
   index_name?: string;
@@ -113,6 +119,8 @@ export interface PerfContractItem extends BaseType {
   target_count?: number;
   weight_total?: string | null;
   cap_score_total?: string | null;
+  /** 团队管理指标权重合计（提交时须 ≤ 10%） */
+  team_weight_total?: string | null;
 }
 
 export interface PerfContractDetail extends PerfContractItem {
@@ -163,20 +171,60 @@ export interface PerfContractStats {
 /** 战略承接可选指标（二级策略） */
 export interface PerfContractStrategyOption {
   id: number;
+  uuid?: string | null;
   strategy_name: string;
   index_name: string;
   measure_dimension?: string | null;
+  annual_target?: string | null;
 }
 
 /** 指标库可选指标 */
 export interface PerfContractLibraryOption {
   id: number;
+  uuid?: string | null;
+  version?: string | null;
   name: string;
   index_type: string;
   category?: string;
   definition?: string | null;
   target_ref?: string | null;
   dept_names?: string[];
+}
+
+/** 已签约合约快照（评价模块取数数据契约） */
+export interface PerfContractSignedTarget {
+  uuid: string;
+  seq?: number;
+  source?: ContractTargetSource;
+  strategy_name?: string | null;
+  index_name?: string | null;
+  index_type?: string | null;
+  measure_dimension?: string | null;
+  annual_target?: string | null;
+  weight?: string | null;
+  cap_score?: string | null;
+  excess_score?: string | null;
+  strategy_level2_id?: string | null;
+  index_library_uuid?: string | null;
+  index_snapshot?: Record<string, unknown> | null;
+}
+
+export interface PerfContractSignedSnapshot {
+  contract_id: number;
+  contract_uuid?: string | null;
+  period_id: number;
+  period_code?: string | null;
+  dept_id: number;
+  dept_name: string;
+  dept_type?: string;
+  owner_name?: string;
+  party_a_id?: number | null;
+  party_a_name?: string;
+  party_b_id?: number | null;
+  party_b_name?: string;
+  signed_time?: string | null;
+  frozen_time?: string | null;
+  targets: PerfContractSignedTarget[];
 }
 
 export interface PerfContractFilter {
@@ -307,15 +355,28 @@ const PerfContractAPI = {
     });
   },
 
-  strategyOptions(deptId: number) {
-    return request<ApiResponse<PerfContractStrategyOption[]>>({
-      url: `${API_PATH}/target/strategy-options`,
+  signedSnapshot(query: { dept_id: number; period_id?: number; period_code?: string }) {
+    return request<ApiResponse<PerfContractSignedSnapshot>>({
+      url: `${API_PATH}/signed-snapshot`,
       method: "get",
-      params: { dept_id: deptId },
+      params: query,
     });
   },
 
-  libraryOptions(query: { dept_id?: number; index_type?: string; keyword?: string }) {
+  strategyOptions(deptId: number, periodId?: number) {
+    return request<ApiResponse<PerfContractStrategyOption[]>>({
+      url: `${API_PATH}/target/strategy-options`,
+      method: "get",
+      params: { dept_id: deptId, period_id: periodId },
+    });
+  },
+
+  libraryOptions(query: {
+    dept_id?: number;
+    period_id?: number;
+    index_type?: string;
+    keyword?: string;
+  }) {
     return request<ApiResponse<PerfContractLibraryOption[]>>({
       url: `${API_PATH}/target/library-options`,
       method: "get",
