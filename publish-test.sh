@@ -7,6 +7,29 @@ umask 022
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$1"; }
 fail() { printf '[ERROR] %s\n' "$1" >&2; exit 1; }
 
+# 步骤进度（与 SopFast 的 release-steps.sh 同形）：开始、完成/失败各打一行，带耗时。
+release_step() (
+    label="$1"
+    shift
+    started=$SECONDS
+    printf '[发布] 开始：%s\n' "$label" >&2
+    trap 'status=$?; printf "[发布] %s：%s，耗时 %ss\n" "$([[ $status == 0 ]] && echo 完成 || echo 失败)" "$label" "$((SECONDS - started))" >&2' EXIT
+    "$@"
+)
+
+# 并行跑两个互不依赖的步骤；任一失败也要等另一方收尾后再返回失败。
+release_pair() (
+    "$1" &
+    first_pid=$!
+    "$2" &
+    second_pid=$!
+    trap 'wait "$first_pid" "$second_pid" 2>/dev/null || true' EXIT
+    status=0
+    wait "$first_pid" || status=$?
+    wait "$second_pid" || status=$?
+    exit "$status"
+)
+
 if (( $# > 1 )); then
     echo '不接受额外参数，见 --help' >&2
     exit 2
@@ -51,8 +74,8 @@ assert_source() {
         || fail '发布期间源码或分支已变化，请重新执行'
 }
 
-log "检查提交 $revision（v$version），测试范围 $test_scope"
-(
+# 后端与前端测试互不依赖，并行跑；cd 与 unset 放在子 shell 内，不污染主流程。
+verify_backend() (
     # conftest 使用临时 SQLite 和模拟 Redis，清除调用环境的连接覆盖。
     while IFS= read -r variable; do
         case "$variable" in DATABASE_*|REDIS_*|AI_INTEGRATION_PG) unset "$variable" ;; esac
@@ -63,11 +86,17 @@ log "检查提交 $revision（v$version），测试范围 $test_scope"
     if [[ "$test_scope" == core ]]; then
         tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py)
     fi
-    timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
+    release_step 后端测试 timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
     # 仓库仍有存量格式告警，发布检查阻止语法和未定义名称错误。
-    uv run --group dev --extra sqlite python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
+    release_step 后端lint uv run --group dev --extra sqlite python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
 )
-pnpm --dir frontend/web test
+
+verify_frontend() (
+    release_step 前端测试 pnpm --dir frontend/web test
+)
+
+log "检查提交 $revision（v$version），测试范围 $test_scope"
+release_pair verify_backend verify_frontend
 assert_source
 
 files=(docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh)
@@ -83,15 +112,17 @@ trap 'exit 143' TERM
 if [[ ! -e "$release" && ! -L "$release" ]]; then
     [[ -f frontend/web/.env.production ]] || fail '缺少 frontend/web/.env.production'
     temporary="$(mktemp -d ".release/.build-$revision.XXXXXX")"
-    log '构建 Web'
-    pnpm --dir frontend/web build
+    release_step '构建 Web' pnpm --dir frontend/web build
     assert_source
-    log '构建后端镜像'
     # 只使用提交里的文件，排除开发环境配置、运行数据与本地依赖。
-    git archive "$revision" | docker build -f docker/backend/Dockerfile -t "perffast-backend:$revision" -
-    cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
-    tar -czf "$temporary/web.tar.gz" -C frontend/web/dist .
-    docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz"
+    build_backend() { git archive "$revision" | docker build -f docker/backend/Dockerfile -t "perffast-backend:$revision" -; }
+    release_step '构建后端镜像' build_backend
+    pack_release() {
+        cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
+        tar -czf "$temporary/web.tar.gz" -C frontend/web/dist .
+        docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz"
+    }
+    release_step '打包发布物' pack_release
     printf 'commit=%s\nversion=%s\nimage=perffast-backend:%s\nbuilt_at=%s\n' \
         "$revision" "$version" "$revision" "$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$temporary/MANIFEST"
     ( cd "$temporary" && sha256sum "${files[@]}" > SHA256SUMS )
@@ -161,24 +192,23 @@ echo READY
 REMOTE
 }
 
-log '检查服务器发布包'
-state="$(remote_state prepare)"
+state="$(release_step '检查服务器发布包' remote_state prepare)"
 if [[ "$state" == UPLOAD ]]; then
-    log '上传发布包'
     sources=()
     for file in "${files[@]}" SHA256SUMS; do sources+=("$release/$file"); done
-    rsync -az --partial --delay-updates -e "$ssh_transport" \
+    release_step '上传发布包' rsync -az --partial --delay-updates --info=progress2 --stats --human-readable \
+        -e "$ssh_transport" \
         --rsync-path="flock '$remote_base/.publish-$revision.lock' rsync" \
         "${sources[@]}" "$host:$remote_base/incoming/.upload-$revision-$digest/"
 elif [[ "$state" != READY ]]; then
     fail "远端返回未知状态：$state"
 fi
-[[ "$(remote_state accept)" == READY ]] || fail '服务器未确认发布包'
+[[ "$(release_step '服务器校验发布包' remote_state accept)" == READY ]] || fail '服务器未确认发布包'
 log "服务器已校验并接收 $revision"
 
 if [[ "$mode" == deploy ]]; then
-    log "激活 $revision"
-    "${ssh_remote[@]}" "PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
+    release_step "激活 $revision" \
+        "${ssh_remote[@]}" "PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
 else
     log "仅上传完成。激活命令：PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
 fi
