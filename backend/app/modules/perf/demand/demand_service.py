@@ -99,6 +99,7 @@ class DataDemandService:
         await self._ensure_period(period_id=data.period_id)
         provider_dept_name = await self._resolve_dept_name(dept_id=data.provider_dept_id)
         owner_name = await self._resolve_owner_name(owner_id=data.owner_id)
+        applied_depts = await self._resolve_applied_depts(dept_ids=data.applied_dept_ids)
 
         user_id = self.auth.user.id
         status = data.status or DEMAND_PENDING_TAKEOVER
@@ -108,6 +109,7 @@ class DataDemandService:
             demand_description=data.demand_description,
             category=data.category,
             supporting_indexes=data.supporting_indexes or [],
+            applied_depts=applied_depts,
             provider_dept_id=data.provider_dept_id,
             provider_dept_name=provider_dept_name,
             owner_id=data.owner_id,
@@ -142,7 +144,13 @@ class DataDemandService:
         """修改数据需求（承接负责人本人只能改填报段；无实际变更时不写审计）。"""
         row = await self._get_or_404(id=id)
         payload = data.model_dump(exclude_unset=True)
+        # 入参是部门 ID 列表，落库是 [{dept_id, dept_name}] 快照，先解析成列值再参与差异比较
+        applied_dept_ids = payload.pop("applied_dept_ids", None)
         changed = {field: value for field, value in payload.items() if not _same(getattr(row, field), value)}
+        if applied_dept_ids is not None:
+            applied_depts = await self._resolve_applied_depts(dept_ids=applied_dept_ids)
+            if not _same(row.applied_depts or [], applied_depts):
+                changed["applied_depts"] = applied_depts
         # 鉴权必须先于「无变更」早退：否则提交与当前值相同的入参即可拿回任意一条记录，
         # 把无-op 更新变成越权读通道。
         await self._assert_can_edit(row=row, fields=changed.keys())
@@ -273,6 +281,7 @@ class DataDemandService:
         result = DataDemandOutSchema.model_validate(demand)
         result.period_code = period_code
         result.supporting_indexes = demand.supporting_indexes or []
+        result.applied_depts = demand.applied_depts or []
         result.attachments = demand.attachments or []
         result.data_links = demand.data_links or []
         return result
@@ -323,6 +332,22 @@ class DataDemandService:
             raise CustomException(msg="所选承接部门不存在")
         return dept.name
 
+    async def _resolve_applied_depts(self, dept_ids: list[int] | None) -> list[dict[str, Any]]:
+        """把「涉及应用部门」ID 列表解析成 `[{dept_id, dept_name}]` 快照（去重保序）。"""
+        ids = list(dict.fromkeys(dept_ids or []))
+        if not ids:
+            return []
+        rows = (
+            await self.db.execute(
+                select(DeptModel.id, DeptModel.name).where(DeptModel.id.in_(ids), DeptModel.is_deleted == False)  # noqa: E712
+            )
+        ).all()
+        names = dict(rows)
+        missing = [dept_id for dept_id in ids if dept_id not in names]
+        if missing:
+            raise CustomException(msg=f"所选涉及应用部门不存在：{missing}")
+        return [{"dept_id": dept_id, "dept_name": names[dept_id]} for dept_id in ids]
+
     async def _resolve_owner_name(self, owner_id: int | None) -> str | None:
         """按用户 ID 取姓名快照；未指定返回 None。"""
         if owner_id is None:
@@ -341,6 +366,7 @@ class DataDemandService:
             "demand_description": row.demand_description,
             "category": row.category,
             "supporting_indexes": row.supporting_indexes or [],
+            "applied_depts": row.applied_depts or [],
             "provider_dept_id": row.provider_dept_id,
             "provider_dept_name": row.provider_dept_name,
             "owner_id": row.owner_id,

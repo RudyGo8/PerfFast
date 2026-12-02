@@ -60,10 +60,13 @@ export interface PerfSelfEvalItem extends BaseType {
   period_id?: number;
   dept_id?: number;
   dept_name?: string;
+  /** 合约指标明细稳定 ID（定位键） */
+  contract_target_id?: number | null;
   index_name?: string;
   index_category?: string;
   annual_target?: string;
   weight?: number;
+  cap_score?: number | null;
   sort_order?: number;
   progress_grade?: ProgressGrade;
   self_score?: number;
@@ -95,9 +98,10 @@ export interface PerfSelfEvalQuery {
   dept_id?: number;
 }
 
-/** 自评可写字段（指标快照由服务端按 index_name 定位，不接受前端改写） */
+/** 自评可写字段（指标快照由服务端按合约指标明细稳定 ID 定位，不接受前端改写） */
 export interface PerfSelfEvalSaveItem {
-  index_name: string;
+  contract_target_id?: number | null;
+  index_name?: string;
   progress_grade: ProgressGrade;
   completion_description: string;
   next_quarter_plan: string;
@@ -111,14 +115,17 @@ export interface PerfSelfEvalPayload {
 
 export interface PerfInitialReviewItem {
   self_eval_id: number;
+  contract_target_id?: number | null;
   index_name: string;
   index_category: string;
   weight: number;
+  cap_score?: number | null;
   progress_grade: ProgressGrade;
   self_score: number;
   completion_description: string;
   next_quarter_plan: string;
   review_score: number;
+  review_weighted_score?: number;
   review_note: string;
 }
 
@@ -129,21 +136,25 @@ export interface PerfInitialReviewGroup {
   period_code: string;
   submit_time?: string | null;
   items: PerfInitialReviewItem[];
-  /** 自评加权分 = Σ(档位分×权重)/Σ权重（与得分评审的 /100 不是同一套公式） */
+  /** 总分 = Σ(初审单项分×权重)/Σ权重（权重被去掉后同比还原回 100%） */
   weighted_score: number;
+  no_team_score?: number;
+  total_weight?: number;
 }
 
 export interface PerfInitialReviewPayload {
   dept_id: number;
   period_code: string;
-  scores: Array<{ index_name: string; review_score: number; review_note: string }>;
+  scores: Array<{ contract_target_id?: number | null; index_name?: string; review_score: number; review_note: string }>;
 }
 
 /** 得分评审指标明细 */
 export interface PerfScoreReviewIndicator {
+  target_id?: number | null;
   name: string;
   type: string;
   weight: number;
+  cap_score?: number | null;
   base_score: number;
   adjust_score: number;
   adjust_reason: string;
@@ -174,6 +185,8 @@ export interface PerfScoreReviewItem extends BaseType {
   adjustment_reason?: string | null;
   status?: ScoreReviewStatus;
   review_stage?: ScoreReviewStage;
+  total_score?: number;
+  no_team_score?: number;
   emt_adjust?: PerfScoreAdjustPair;
   team_adjust?: PerfScoreAdjustPair;
   ai_adjust?: PerfScoreAdjustPair;
@@ -288,21 +301,41 @@ export interface PerfSummaryItem extends BaseType {
   head_id?: number | null;
   head_name?: string;
   org_type?: string;
+  org_score_range?: string;
   contract_final_score?: number;
+  initial_rank?: number | null;
+  no_team_score?: number;
+  no_team_rank?: number | null;
   goal_score?: number;
   team_score?: number;
   ai_score?: number;
+  overall_avg_score?: number;
   comprehensive_score?: number;
-  performance_leveling?: number;
-  accelerated_score?: number;
+  performance_leveling?: number | null;
+  accelerated_score?: number | null;
   emt_adjust?: number;
   team_adjust?: number;
   ai_adjust?: number;
-  coo_capped_score?: number;
+  emt_calibrated_score?: number | null;
+  coo_total_score?: number | null;
+  coo_final_score?: number | null;
+  coo_final_adjusted?: number | null;
+  coo_capped_score?: number | null;
+  org_calibrated_score?: number | null;
+  org_direct_score?: number | null;
   ceo_adjust?: number;
-  final_score?: number;
+  final_score?: number | null;
   pbc_grade?: PbcGrade | null;
+  pbc_adjust?: PbcGrade | null;
   rank?: number | null;
+  goal_rank?: number | null;
+  team_rank?: number | null;
+  ai_rank?: number | null;
+  overall_avg_rank?: number | null;
+  coo_reviewer_name?: string | null;
+  coo_reviewed_at?: string | null;
+  ceo_reviewer_name?: string | null;
+  ceo_reviewed_at?: string | null;
   adjustment_records?: Record<string, { value?: string; reason?: string }> | null;
   special_note?: string | null;
   status?: string;
@@ -338,6 +371,41 @@ export interface PerfSummaryStats {
   pbc_distribution: PerfSummaryPbcDistribution[];
   score_distribution: PerfSummaryScoreDistribution[];
   radar_data: PerfSummaryRadar[];
+}
+
+export interface PerfSummaryRulePbcItem {
+  grade: PbcGrade;
+  ratio: number;
+}
+
+export interface PerfSummaryRule {
+  id?: number;
+  period_id?: number | null;
+  period_code?: string | null;
+  contract_weight: number;
+  goal_weight: number;
+  team_weight: number;
+  ai_weight: number;
+  leveling_mode: "manual" | "group_average_ratio";
+  acceleration: Record<string, number>;
+  caps: Record<string, number>;
+  pbc: PerfSummaryRulePbcItem[];
+  coo_final_mode: "manual" | "delta_from_contract";
+  remark?: string;
+}
+
+export interface PerfSummaryRecalculateResult {
+  period_code: string;
+  dept_count: number;
+  rule_configured: boolean;
+}
+
+export interface PerfSummaryCeoItem {
+  id: number;
+  ceo_adjust?: number;
+  ceo_adjust_reason?: string;
+  pbc_adjust?: PbcGrade | null;
+  special_note?: string;
 }
 
 export interface PerfSummaryCalibratePayload {
@@ -518,11 +586,43 @@ const PerfReviewAPI = {
     });
   },
 
+  getSummaryRule(periodCode?: string) {
+    return request<ApiResponse<PerfSummaryRule | null>>({
+      url: `${SUMMARY_PATH}/rule`,
+      method: "get",
+      params: { period_code: periodCode },
+    });
+  },
+
+  saveSummaryRule(body: PerfSummaryRule) {
+    return request<ApiResponse<PerfSummaryRule>>({
+      url: `${SUMMARY_PATH}/rule`,
+      method: "put",
+      data: body,
+    });
+  },
+
   recalculateSummary(periodCode: string) {
-    return request<ApiResponse<{ period_code: string; dept_count: number }>>({
+    return request<ApiResponse<PerfSummaryRecalculateResult>>({
       url: `${SUMMARY_PATH}/recalculate`,
       method: "post",
       data: { period_code: periodCode },
+    });
+  },
+
+  cooReviewSummary(periodCode: string, remark = "") {
+    return request<ApiResponse<{ coo_reviewed_count: number }>>({
+      url: `${SUMMARY_PATH}/coo-review`,
+      method: "post",
+      data: { period_code: periodCode, remark },
+    });
+  },
+
+  ceoReviewSummary(periodCode: string, items: PerfSummaryCeoItem[] = [], remark = "") {
+    return request<ApiResponse<{ ceo_reviewed_count: number }>>({
+      url: `${SUMMARY_PATH}/ceo-review`,
+      method: "post",
+      data: { period_code: periodCode, items, remark },
     });
   },
 

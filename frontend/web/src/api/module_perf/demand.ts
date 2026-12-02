@@ -40,6 +40,8 @@ export interface PerfDemandItem extends BaseType {
   demand_description?: string;
   category?: string;
   supporting_indexes?: PerfDemandIndexRef[];
+  /** 涉及应用部门 [{dept_id, dept_name}] */
+  applied_depts?: Array<{ dept_id?: number; dept_name?: string }>;
   provider_dept_id?: number | null;
   provider_dept_name?: string | null;
   owner_id?: number | null;
@@ -72,6 +74,7 @@ export interface PerfDemandForm extends BaseFormType {
   demand_description?: string;
   category?: string;
   supporting_indexes?: PerfDemandIndexRef[];
+  applied_dept_ids?: number[];
   provider_dept_id?: number | null;
   owner_id?: number | null;
   deadline?: string | null;

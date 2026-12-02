@@ -19,6 +19,7 @@ from app.modules.perf.constants import ALL_DEMAND_STATUSES
 IndexRef = dict[str, Any]
 AttachmentRef = dict[str, Any]
 DataLinkRef = dict[str, Any]
+DeptRef = dict[str, Any]
 
 
 def ensure_status(status: str | None) -> str | None:
@@ -41,6 +42,7 @@ class DataDemandOutSchema(BaseSchema):
     supporting_indexes: list[IndexRef] = Field(default_factory=list, description="支撑指标引用")
     provider_dept_id: int | None = Field(default=None, description="承接部门ID")
     provider_dept_name: str | None = Field(default=None, description="承接部门名称")
+    applied_depts: list[DeptRef] = Field(default_factory=list, description="涉及应用部门 [{dept_id, dept_name}]")
     owner_id: int | None = Field(default=None, description="承接负责人ID")
     owner_name: str | None = Field(default=None, description="承接负责人姓名")
     deadline: DateTimeStr | None = Field(default=None, description="填报截止时间")
@@ -81,6 +83,7 @@ class DataDemandCreateSchema(BaseModel):
     demand_description: str | None = Field(default=None, max_length=5000, description="需求说明")
     category: str | None = Field(default=None, max_length=100, description="需求分类")
     supporting_indexes: list[IndexRef] = Field(default_factory=list, description="支撑指标引用")
+    applied_dept_ids: list[int] = Field(default_factory=list, description="涉及应用部门ID列表")
     provider_dept_id: int | None = Field(default=None, description="承接部门ID")
     owner_id: int | None = Field(default=None, description="承接负责人ID")
     deadline: datetime | None = Field(default=None, description="填报截止时间")
@@ -104,6 +107,7 @@ class DataDemandUpdateSchema(BaseModel):
     demand_description: str | None = Field(default=None, max_length=5000, description="需求说明")
     category: str | None = Field(default=None, max_length=100, description="需求分类")
     supporting_indexes: list[IndexRef] | None = Field(default=None, description="支撑指标引用")
+    applied_dept_ids: list[int] | None = Field(default=None, description="涉及应用部门ID列表")
     provider_dept_id: int | None = Field(default=None, description="承接部门ID")
     owner_id: int | None = Field(default=None, description="承接负责人ID")
     deadline: datetime | None = Field(default=None, description="填报截止时间")

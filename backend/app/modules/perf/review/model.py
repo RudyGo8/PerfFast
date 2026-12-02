@@ -24,15 +24,27 @@ class SelfEvalModel(ModelMixin, UserMixin):
     旧表 `self_evaluations` 以 `target_id` 关联合约目标，但 `targets` 表在旧库已断链（方案 §7.4）。
     新表把指标快照直接落库：`index_name` / `index_category` / `annual_target` / `weight`。
     `legacy_target_uuid` 仅保留旧主键做迁移追溯，不参与业务查询。
-    G7 结论：旧自评页的「单项得分 / 加权得分 / 封顶分」三列在后端与 `targets` 表中均无字段，
-    前端不渲染这三列；本表也不再造字段。自评阶段只记录 7 档进度与文字说明。
+
+    定位键是 `contract_target_id`（合约指标明细的稳定 ID），不是指标名称：同一部门同期
+    可以存在同名指标（如多条「项目综合评价」），按名称定位会串行。跨模块不建外键（合约模块
+    与评价模块并行开发，合约重签也不应级联删除已发生的评价），但 ID 必须原样复用。
+    合约目标被删除时该列为空，历史行为只按名称快照展示，不再参与新增评价。
     """
 
     __tablename__: str = "biz_self_eval"
     __table_args__ = (
-        UniqueConstraint("period_id", "dept_id", "index_name", name="uq_biz_self_eval_period_dept_index"),
+        UniqueConstraint("period_id", "dept_id", "contract_target_id", name="uq_biz_self_eval_period_dept_target"),
         {"comment": "指标自评表"},
     )
+
+    contract_target_id: Mapped[int | None] = mapped_column(
+        Integer,
+        default=None,
+        nullable=True,
+        index=True,
+        comment="合约指标明细ID（稳定定位键，跨模块不建外键）",
+    )
+    cap_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), default=None, nullable=True, comment="赋分上限快照")
 
     period_id: Mapped[int] = mapped_column(
         Integer,
@@ -173,7 +185,9 @@ class ScoreReviewModel(ModelMixin, UserMixin):
         comment="COO 评审人ID",
     )
     coo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="COO 评审时间")
-    final_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="最终得分（0-100 分口径）")
+    total_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="总分（Σ 加权得分，权重按 100 归一）")
+    no_team_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="不含团队管理指标得分（剔除后同比还原权重）")
+    final_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="初审最终得分（0-100 分口径）")
     adjustment_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="驳回原因")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending_emt", index=True, comment="状态（pending_emt/pending_coo/finalized/rejected）")
     review_stage: Mapped[str] = mapped_column(String(20), nullable=False, default="emt", index=True, comment="当前阶段（emt/coo/finalized）")
@@ -284,26 +298,102 @@ class PerfSummaryModel(ModelMixin, UserMixin):
     )
     head_name: Mapped[str] = mapped_column(String(100), nullable=False, default="", comment="被考核人姓名快照")
     org_type: Mapped[str] = mapped_column(String(50), nullable=False, default="", index=True, comment="组织类型（PBC 分组依据）")
+    org_score_range: Mapped[str] = mapped_column(String(20), nullable=False, default="", comment="组织绩效赋分区间快照（如 0.8-1.3）")
     contract_final_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="经营合约初评最终分（0-100）")
+    initial_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="初评排序（全周期按初评最终分）")
+    no_team_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="去掉团队管理指标后的得分")
+    no_team_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="去掉团队指标排序")
     goal_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="目标达成得分（0-100）")
     team_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="团队建设得分（0-100）")
     ai_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="AI 建设得分（0-100）")
     comprehensive_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="综合得分（0-100）")
-    performance_leveling: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False, default=1, comment="绩效拉平系数（1.0~1.03）")
-    accelerated_score: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False, default=0, comment="绩效加速后系数")
-    emt_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="EMT 校准加减分")
-    team_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="团队建设加减分")
-    ai_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="AI 建设加减分")
-    coo_capped_score: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False, default=0, comment="COO 校准封顶后系数（1.0~1.15）")
-    ceo_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="CEO 加减分")
-    final_score: Mapped[Decimal] = mapped_column(Numeric(8, 4), nullable=False, default=0, comment="最终组织绩效系数（1.0~1.15）")
-    pbc_grade: Mapped[str | None] = mapped_column(String(2), default=None, nullable=True, index=True, comment="PBC 分档（A/B+/B/C）")
+    overall_avg_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="述职整体平均分")
+    performance_leveling: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="绩效拉平系数（口径待业务确认，未配置规则时为空）")
+    accelerated_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="①绩效加速后系数")
+    emt_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="②EMT 校准加减分")
+    team_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="③团队建设加减分")
+    ai_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="④AI 建设加减分")
+    emt_calibrated_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="②EMT 校准分数（系数口径）")
+    coo_total_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="COO 校准分值（=①+②+③+④）")
+    coo_final_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), default=None, nullable=True, comment="COO 校准绩效最终得分（含团队+AI红黑榜）")
+    coo_final_adjusted: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="COO 校准最终得分（含 AI 红黑榜调整）")
+    coo_capped_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="COO 校准封顶后系数")
+    org_calibrated_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="组织绩效（经营体单独校准）")
+    org_direct_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="组织绩效（直接结果）")
+    ceo_adjust: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="⑤CEO 加减分")
+    final_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), default=None, nullable=True, comment="最终组织绩效得分（系数口径）")
+    pbc_grade: Mapped[str | None] = mapped_column(String(2), default=None, nullable=True, index=True, comment="PBC 结果（A/B+/B/C）")
+    pbc_adjust: Mapped[str | None] = mapped_column(String(2), default=None, nullable=True, comment="PBC 调整（CEO 可调档）")
     rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="组内排名")
+    goal_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="目标达成排序")
+    team_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="组织与团队建设排序")
+    ai_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="AI 建设排序")
+    overall_avg_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="整体平均分排序")
+    coo_reviewer_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"), default=None, nullable=True, comment="COO 核定人ID"
+    )
+    coo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="COO 核定时间")
+    ceo_reviewer_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"), default=None, nullable=True, comment="CEO 核定人ID"
+    )
+    ceo_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="CEO 核定时间")
     adjustment_records: Mapped[dict | None] = mapped_column(
         JSONType,
         default=None,
         nullable=True,
         comment="四组调整值与原因快照 {emtAdjust,teamAdjust,aiAdjust,ceoAdjust,specialNote}",
     )
-    special_note: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="特殊说明")
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="calculating", index=True, comment="状态（calculating/calibrated/archived）")
+    special_note: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="特殊校准说明")
+    status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="calculating",
+        index=True,
+        comment="状态（not_evaluated/pending_evaluation/calculating/coo_reviewed/ceo_reviewed/calibrated/archived）",
+    )
+
+
+class PerfSummaryRuleModel(ModelMixin, UserMixin):
+    """绩效汇总计算规则（按周期配置；`period_id` 为空表示全局默认规则）。
+
+    业务口径现状（总体架构 §14 Q12/Q13）：绩效拉平、加速系数、封顶值、PBC 分档比例
+    均无正式文档公式，只有 H1 历史结果，且历史结果之间存在无法用单一公式解释的差异。
+    因此这些口径**不写死在代码里**：由本表按周期配置，未配置时汇总重算只落原始得分并标记
+    「待配置」，不臆造系数。权重为 `comprehensive = Σ(权重 × 得分)` 的百分数权重。
+    """
+
+    __tablename__: str = "biz_perf_summary_rule"
+    __table_args__ = (
+        UniqueConstraint("period_id", name="uq_biz_perf_summary_rule_period"),
+        {"comment": "绩效汇总计算规则表"},
+    )
+
+    period_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_period.id", ondelete="CASCADE", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="考核周期ID（为空表示全局默认规则）",
+    )
+    contract_weight: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=None, nullable=True, comment="经营合约得分权重（%）")
+    goal_weight: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=None, nullable=True, comment="述职-目标达成权重（%）")
+    team_weight: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=None, nullable=True, comment="述职-组织与团队建设权重（%）")
+    ai_weight: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=None, nullable=True, comment="述职-AI建设权重（%）")
+    leveling_mode: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="manual", comment="拉平口径（manual:人工填写 / group_average_ratio:综合分÷组均值）"
+    )
+    acceleration_json: Mapped[dict | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="加速系数 {组织类型: 系数}"
+    )
+    cap_json: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="封顶值 {组织类型: 系数上限}")
+    pbc_json: Mapped[list | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="PBC 分档 [{grade, ratio}]，ratio 为累计占比上界"
+    )
+    coo_final_mode: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="manual",
+        comment="COO 绩效最终得分口径（manual:人工填写 / delta_from_contract:初评分+(COO分值-加速后)×100）",
+    )
+    remark: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="规则说明/待确认备注")

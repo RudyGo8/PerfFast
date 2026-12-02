@@ -398,6 +398,7 @@ async function handleApprove() {
       dept_id: group.dept_id,
       period_code: group.period_code,
       scores: group.items.map((item) => ({
+        contract_target_id: item.contract_target_id ?? null,
         index_name: item.index_name,
         review_score: Number(item.review_score ?? 0),
         review_note: item.review_note ?? "",

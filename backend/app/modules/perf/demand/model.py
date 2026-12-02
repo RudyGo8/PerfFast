@@ -44,6 +44,12 @@ class DataDemandModel(ModelMixin, UserMixin):
         comment="承接部门ID",
     )
     provider_dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="承接部门名称快照")
+    applied_depts: Mapped[list | None] = mapped_column(
+        JSONType,
+        default=list,
+        nullable=True,
+        comment="涉及应用部门 [{dept_id, dept_name}]（旧表「涉及应用部门」多值列）",
+    )
     owner_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
