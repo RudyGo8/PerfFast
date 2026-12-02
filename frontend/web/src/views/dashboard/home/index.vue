@@ -6,17 +6,17 @@
       :departments="data?.workbench?.departments"
     />
     <template v-if="isAdmin">
-      <FaDashboardSkeleton v-if="loading" />
-      <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
-        <ElButton link type="primary" @click="load">{{ t("workbench.retry") }}</ElButton>
+      <FaDashboardSkeleton v-if="loading && !data" />
+      <ElAlert v-else-if="failed && !data" :title="t('workbench.loadFailed')" type="error" :closable="false">
+        <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <AdminWorkbench v-else-if="data" :data="data" />
       <p v-else class="workbench-section workbench-empty">{{ t("workbench.noAccess") }}</p>
     </template>
     <BusinessPortal v-else :data="data">
-      <FaDashboardSkeleton v-if="loading" />
-      <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
-        <ElButton link type="primary" @click="load">{{ t("workbench.retry") }}</ElButton>
+      <FaDashboardSkeleton v-if="loading && !data" />
+      <ElAlert v-else-if="failed && !data" :title="t('workbench.loadFailed')" type="error" :closable="false">
+        <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <p v-else-if="!data" class="workbench-section workbench-empty">
         {{ t("workbench.noAccess") }}
@@ -73,26 +73,34 @@ const isAdmin = computed(() =>
       )
 );
 
+// 工作台是 KeepAlive 页面：默认 60s 内返回不重复请求，避免每次切页都重新拉取全部区块。
+const CACHE_MS = 60_000;
+let loadedAt = 0;
 let requestId = 0;
-async function load() {
+async function load(force = false) {
+  if (!canView.value) {
+    data.value = undefined;
+    loadedAt = 0;
+    loading.value = false;
+    return;
+  }
+  if (!force && data.value && Date.now() - loadedAt < CACHE_MS) return;
   const current = ++requestId;
-  data.value = undefined;
   failed.value = false;
-  loading.value = canView.value;
-  if (!canView.value) return;
+  loading.value = true;
   try {
     const response = await PerfDashboardAPI.getDashboard();
-    if (current === requestId) {
-      data.value = response.data.data;
-      if (!data.value) failed.value = true;
-    }
+    if (current !== requestId) return;
+    data.value = response.data.data;
+    loadedAt = Date.now();
+    if (!data.value) failed.value = true;
   } catch {
     if (current === requestId) failed.value = true;
   } finally {
     if (current === requestId) loading.value = false;
   }
 }
-watch([ownerId, canView], load, { immediate: true });
+watch([ownerId, canView], () => void load(true), { immediate: true });
 
 let returnFromAnotherPage = false;
 onDeactivated(() => {
