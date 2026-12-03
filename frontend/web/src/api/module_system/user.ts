@@ -3,6 +3,11 @@ import { type MenuTable, type MenuForm } from "@/api/module_system/menu";
 
 const API_PATH = "/system/user";
 
+export interface OptionItem {
+  value: number;
+  label: string;
+}
+
 export const UserAPI = {
   getCurrentUserInfo(checkDataScope?: boolean) {
     return request<ApiResponse<UserInfo>>({
@@ -72,6 +77,22 @@ export const UserAPI = {
   detailUser(id: number) {
     return request<ApiResponse<UserInfo>>({
       url: `${API_PATH}/detail/${id}`,
+      method: "get",
+    });
+  },
+
+  /** 用户管理「角色」筛选选项：实际启用的标准角色 */
+  listRoleOptions() {
+    return request<ApiResponse<OptionItem[]>>({
+      url: `${API_PATH}/role/options`,
+      method: "get",
+    });
+  },
+
+  /** 用户管理「责任部门」筛选选项：当前考核周期人员映射中的实际考核部门 */
+  listResponsibleDeptOptions() {
+    return request<ApiResponse<OptionItem[]>>({
+      url: `${API_PATH}/responsible-dept/options`,
       method: "get",
     });
   },
@@ -153,11 +174,18 @@ export interface RegisterForm {
 export interface UserPageQuery extends PageQuery, UserByQueryParams {
   /** current=当前考核周期责任人员及系统账号（默认），all=全部保留账号 */
   roster_scope?: "current" | "all";
+  /** 关键词：姓名 / 账号 / 工号模糊匹配 */
+  keyword?: string;
   username?: string;
   name?: string;
+  employee_no?: string;
+  role_id?: number;
+  /** 所属部门（sys_user.dept_id） */
+  dept_id?: number;
+  /** 当前周期责任部门（周期映射授权），与 dept_id 分开查询 */
+  responsible_dept_id?: number;
   mobile?: string;
   email?: string;
-  dept_id?: number;
   status?: number;
 }
 
@@ -183,6 +211,8 @@ export interface UserInfo extends BaseType {
   role_names?: roleSelectorType["name"][];
   role_ids?: roleSelectorType["id"][];
   system_role_ids?: number[];
+  /** 系统角色（含管理员），用于「角色」列直接展示 */
+  system_roles?: { code: string; name: string }[];
   /** 有效业务角色（含当前周期责任角色） */
   business_roles?: { code: string; name: string }[];
   /** 当前周期责任部门（只读） */

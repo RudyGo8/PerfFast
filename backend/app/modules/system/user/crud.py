@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -21,7 +21,27 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
 
     async def _build_conditions(self, include_deleted: bool = False, **kwargs) -> list[ColumnElement]:
         roster_scope = kwargs.pop("roster_scope", None)
+        keyword = kwargs.pop("keyword", None)
+        role_id = kwargs.pop("role_id", None)
+        responsible_dept_id = kwargs.pop("responsible_dept_id", None)
         conditions = await super()._build_conditions(include_deleted=include_deleted, **kwargs)
+
+        if keyword:
+            like = f"%{keyword}%"
+            conditions.append(
+                or_(
+                    UserModel.username.like(like),
+                    UserModel.name.like(like),
+                    UserModel.employee_no.like(like),
+                )
+            )
+        if role_id is not None:
+            conditions.append(
+                UserModel.id.in_(select(UserRolesModel.user_id).where(UserRolesModel.role_id == role_id))
+            )
+        if responsible_dept_id is not None:
+            conditions.append(await self._responsible_dept_condition(responsible_dept_id))
+
         # 只有列表页显式要求当前周期名册时才加限制。登录、创建查重、详情、改密等
         # 通用查询不带该参数，任何名册过滤都会把映射外账号判成“不存在”。
         if roster_scope != "current":
@@ -47,6 +67,78 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
         )
         conditions.append(or_(UserModel.id.in_(roster), UserModel.id.in_(system_accounts)))
         return conditions
+
+    async def _responsible_dept_condition(self, dept_id: int) -> ColumnElement:
+        """责任部门按当前周期已确认的映射授权过滤，与列表展示的 responsible_depts 同口径。"""
+        from app.modules.perf.constants import PERIOD_MAPPED_ROLES
+        from app.modules.perf.org_mapping.crud import current_period, period_confirmed
+        from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+        from app.modules.system.dept.model import DeptModel
+        from app.modules.system.role.model import RoleModel
+
+        period = await current_period(self.db)
+        if period is None or not await period_confirmed(self.db, period.id):
+            return false()
+        granted_users = (
+            select(PeriodRoleGrantModel.user_id)
+            .join(RoleModel, RoleModel.id == PeriodRoleGrantModel.role_id)
+            .join(DeptModel, DeptModel.id == PeriodRoleGrantModel.dept_id)
+            .where(
+                PeriodRoleGrantModel.period_id == period.id,
+                PeriodRoleGrantModel.dept_id == dept_id,
+                RoleModel.duty_code.in_(PERIOD_MAPPED_ROLES),
+                RoleModel.status == 0,
+                RoleModel.is_deleted.is_(False),
+                DeptModel.status == 0,
+                DeptModel.is_deleted.is_(False),
+                UserModel.status == 0,
+                UserModel.is_deleted.is_(False),
+            )
+        )
+        return UserModel.id.in_(granted_users)
+
+    async def standard_role_options(self) -> list[dict[str, int | str]]:
+        """13 种标准角色中实际启用的部分（运行时角色表就是启用范围）。"""
+        from app.modules.perf.constants import ALL_ROLES, ROLE_SUPER_ADMIN
+        from app.modules.system.role.model import RoleModel
+
+        rows = (
+            await self.db.execute(
+                select(RoleModel.id, RoleModel.name)
+                .where(
+                    RoleModel.code.in_((*ALL_ROLES, ROLE_SUPER_ADMIN)),
+                    RoleModel.status == 0,
+                    RoleModel.is_deleted.is_(False),
+                )
+                .order_by(RoleModel.order, RoleModel.id)
+            )
+        ).all()
+        return [{"value": role_id, "label": name} for role_id, name in rows]
+
+    async def responsible_dept_options(self) -> list[dict[str, int | str]]:
+        """当前考核周期人员映射中的实际考核部门（不含已停用/已删除部门）。"""
+        from app.modules.perf.org_mapping.crud import current_period
+        from app.modules.perf.org_mapping.model import PeriodOrgMappingModel
+        from app.modules.system.dept.model import DeptModel
+
+        period = await current_period(self.db)
+        if period is None:
+            return []
+        period_depts = select(PeriodOrgMappingModel.dept_id).where(
+            PeriodOrgMappingModel.period_id == period.id
+        )
+        rows = (
+            await self.db.execute(
+                select(DeptModel.id, DeptModel.name)
+                .where(
+                    DeptModel.id.in_(period_depts),
+                    DeptModel.status == 0,
+                    DeptModel.is_deleted.is_(False),
+                )
+                .order_by(DeptModel.order, DeptModel.id)
+            )
+        ).all()
+        return [{"value": dept_id, "label": name} for dept_id, name in rows]
 
     async def create_obj_crud(self, data: UserCreateSchema) -> UserModel | None:
         """创建用户

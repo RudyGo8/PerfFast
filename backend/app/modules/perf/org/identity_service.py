@@ -227,7 +227,7 @@ class IdentityService:
         return items
 
     async def _admin_item(self) -> IdentityOutSchema | None:
-        """管理员身份只属于管理员账号（`is_superuser` 或 `SUPER_ADMIN` 角色），且不自动生效。"""
+        """管理员身份只属于管理员账号（`is_superuser` 或 `SUPER_ADMIN` 角色），仅在无业务身份时作为默认。"""
         if not await is_admin(self.auth, self.db):
             return None
         return IdentityOutSchema(
@@ -265,6 +265,13 @@ class IdentityService:
 
     @staticmethod
     def _default_key(items: list[IdentityOutSchema]) -> str | None:
-        """默认身份：优先被考核人，其次职能角色；管理员身份不自动生效（搭建§五.1）。"""
-        department_head = next((item.key for item in items if item.role_code == ROLE_DEPT_HEAD), None)
-        return department_head or next((item.key for item in items if item.kind != IDENTITY_KIND_ADMIN), None)
+        """默认身份：优先被考核人，其次职能角色；没有任何业务身份时才由管理员身份补位。
+
+        管理员身份只是兜底（搭建§五.1）：有业务身份的管理员仍默认进入业务身份，
+        需要全量数据时显式切换；纯管理员没有可切换项，不补位会一直拿不到业务入口。
+        """
+        business = next(
+            (item.key for item in items if item.role_code == ROLE_DEPT_HEAD),
+            None,
+        ) or next((item.key for item in items if item.kind != IDENTITY_KIND_ADMIN), None)
+        return business or next((item.key for item in items if item.kind == IDENTITY_KIND_ADMIN), None)

@@ -198,15 +198,28 @@ async def _authenticate(
     from app.modules.perf.org.scope import EffectiveIdentity
     from app.modules.system.role.service import is_admin_account
 
-    # 管理员身份不自动生效：与普通账号一样解析当前身份，由用户显式切换。
+    # 管理员身份只在没有业务身份时补位为默认；有业务身份的管理员仍需显式切换。
     auth = AuthSchema(user=user, session_id=session_id, is_admin=is_admin_account(user_obj))
 
     raw_identity = user_info.get("identity")
     service = IdentityService(auth, db)
-    if "identity" not in user_info:
-        raw_identity = await service._update_session_identity(
-            redis, await service.default_identity(), initialize=True,
-        )
+    missing_identity = "identity" not in user_info
+    # 管理员没有业务身份时旧会话里是 `{"kind": "none"}`；不在这里补算，管理员会一直
+    # 只有非业务入口（业务接口 403），直到重新登录。
+    unidentified_admin = (
+        auth.is_admin and isinstance(raw_identity, dict) and raw_identity.get("kind") == "none"
+    )
+    if missing_identity or unidentified_admin:
+        default_identity = await service.default_identity()
+        try:
+            raw_identity = await service._update_session_identity(
+                redis, default_identity, initialize=missing_identity,
+            )
+        except CustomException as exc:
+            # 并发请求可能已抢先写入同一会话；本次请求按解析出的默认身份继续
+            if exc.code != RET.CONFLICT.code:
+                raise
+            raw_identity = default_identity
     auth.identity = raw_identity if isinstance(raw_identity, dict) else {}
     identity = EffectiveIdentity.parse(auth.identity)
     active = identity and not (await service.list()).stale

@@ -36,7 +36,8 @@ async def db():
 
 @pytest.fixture
 def super_auth():
-    return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    # is_admin 是 Permission/数据范围判定入口（`AuthSchema.is_admin`），超管夹具必须同时置位
+    return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True), is_admin=True)
 
 
 async def test_fixed_business_role_cannot_be_renamed(db, super_auth):

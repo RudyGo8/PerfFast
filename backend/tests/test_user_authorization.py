@@ -150,6 +150,63 @@ async def test_roster_scope_uses_current_period_and_system_accounts(db, super_au
 
 
 @pytest.mark.asyncio
+async def test_user_list_filters_role_and_responsible_dept_separately(db, super_auth):  # noqa: F811
+    """角色、所属部门、责任部门是三条独立筛选：所属部门只看 sys_user.dept_id，责任部门只看周期映射。"""
+    from sqlalchemy import select
+
+    from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+    from app.modules.perf.period.model import PeriodModel
+    from app.modules.system.dept.model import DeptModel
+    from app.modules.system.role.model import RoleModel
+    from app.modules.system.user.crud import UserCRUD
+    from app.modules.system.user.model import UserModel, UserRolesModel
+
+    db.add_all([
+        UserModel(id=1, username="root", name="Root", password="unused", is_superuser=True),
+        UserModel(id=2, username="head_a", name="Head A", password="unused", dept_id=1, employee_no="00001"),
+        UserModel(id=3, username="head_b", name="Head B", password="unused", dept_id=2, employee_no="00002"),
+        PeriodModel(id=1, period_code="TEST-FILTER", name="测试周期", is_current=True),
+        RoleModel(id=1, name="管理员", code="SUPER_ADMIN"),
+        RoleModel(id=2, name="部门负责人", code="dept_head", duty_code="dept_head"),
+        RoleModel(id=3, name="总裁", code="ceo", duty_code="ceo", status=1),
+        DeptModel(id=1, name="部门一", code="D1"),
+        DeptModel(id=2, name="部门二", code="D2"),
+        UserRolesModel(user_id=1, role_id=1),
+        UserRolesModel(user_id=2, role_id=2),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=2, user_id=2),
+    ])
+    await db.flush()
+    crud = UserCRUD(super_auth, db)
+
+    async def visible_ids(**kwargs) -> set[int]:
+        conditions = await crud._build_conditions(**kwargs)
+        return set(await db.scalars(select(UserModel.id).where(*conditions)))
+
+    assert await visible_ids(role_id=1) == {1}
+    assert await visible_ids(role_id=2) == {2}
+    assert await visible_ids(employee_no="00002") == {3}
+    assert await visible_ids(dept_id=2) == {3}, "所属部门只按 sys_user.dept_id"
+    assert await visible_ids(responsible_dept_id=1) == {2}, "责任部门只按当前周期映射授权"
+    assert await visible_ids(responsible_dept_id=2) == set(), "未映射部门不得由所属部门兜底"
+    assert await visible_ids(dept_id=1, responsible_dept_id=2) == set(), "两个部门筛选独立组合"
+
+    # 关键词覆盖姓名、账号、工号三个字段，并与其它条件下拉组合
+    assert await visible_ids(keyword="00002") == {3}
+    assert await visible_ids(keyword="head_a") == {2}
+    assert await visible_ids(keyword="Head") == {2, 3}
+    assert await visible_ids(keyword="Head", responsible_dept_id=1) == {2}
+    assert await visible_ids(keyword="没人") == set()
+
+    # 筛选选项：角色只取启用的标准角色，责任部门只取当前周期映射里的部门
+    assert await crud.standard_role_options() == [
+        {"value": 1, "label": "管理员"},
+        {"value": 2, "label": "部门负责人"},
+    ]
+    assert await crud.responsible_dept_options() == [{"value": 1, "label": "部门一"}]
+
+
+@pytest.mark.asyncio
 async def test_disable_and_delete_user_keep_confirmed_period_grants(db, super_auth):  # noqa: F811
     """停用/删除账号不得删除已确认的周期映射与责任授权。"""
     from sqlalchemy import func, select

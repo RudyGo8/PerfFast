@@ -49,13 +49,20 @@ class UserService:
         self.auth = auth
         self.db = db
 
+    @staticmethod
+    def _fill_user_relations(item: UserOutSchema, user: UserModel) -> None:
+        """填充列表/详情共用的关联字段；系统角色含管理员，供「角色」列直接展示。"""
+        item.dept_name = user.dept.name if user.dept else None
+        item.role_ids = [r.id for r in user.roles]
+        system_roles = [r for r in user.roles if r.duty_code is None]
+        item.system_role_ids = [r.id for r in system_roles]
+        item.system_roles = [UserRoleBriefSchema(code=r.code, name=r.name or r.code) for r in system_roles]
+        item.position_ids = [p.id for p in user.positions]
+
     async def detail(self, id: int) -> UserOutSchema:
         user = await UserCRUD(self.auth, self.db).get_or_404(id=id, preload=_USER_PRELOAD)
         result = UserOutSchema.model_validate(user)
-        result.dept_name = user.dept.name if user.dept else None
-        result.role_ids = [r.id for r in user.roles]
-        result.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
-        result.position_ids = [p.id for p in user.positions]
+        self._fill_user_relations(result, user)
         await self._fill_effective_authorization([result])
         return result
 
@@ -67,10 +74,7 @@ class UserService:
         user_list = await UserCRUD(self.auth, self.db).get_list(search=search_to_dict(search), order_by=order_by, preload=_USER_PRELOAD)
         result = [UserOutSchema.model_validate(user) for user in user_list]
         for user, item in zip(user_list, result, strict=True):
-            item.dept_name = user.dept.name if user.dept else None
-            item.role_ids = [r.id for r in user.roles]
-            item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
-            item.position_ids = [p.id for p in user.positions]
+            self._fill_user_relations(item, user)
         await self._fill_effective_authorization(result)
         return result
 
@@ -92,14 +96,19 @@ class UserService:
         items: list[UserOutSchema] = []
         for user in page_result.items:
             item = UserOutSchema.model_validate(user)
-            item.dept_name = user.dept.name if user.dept else None
-            item.role_ids = [r.id for r in user.roles]
-            item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
-            item.position_ids = [p.id for p in user.positions]
+            self._fill_user_relations(item, user)
             items.append(item)
         await self._fill_effective_authorization(items)
         page_result.items = items
         return page_result  # type: ignore[return-value]
+
+    async def standard_role_options(self) -> list[dict[str, int | str]]:
+        """用户管理「角色」筛选选项：实际启用的标准角色。"""
+        return await UserCRUD(self.auth, self.db).standard_role_options()
+
+    async def responsible_dept_options(self) -> list[dict[str, int | str]]:
+        """用户管理「责任部门」筛选选项：当前考核周期人员映射中的实际考核部门。"""
+        return await UserCRUD(self.auth, self.db).responsible_dept_options()
 
     async def _fill_effective_authorization(self, items: list[UserOutSchema]) -> None:
         """填充有效业务角色与当前周期责任部门（只读，供列表和详情展示）。"""

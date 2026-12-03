@@ -1,99 +1,75 @@
-<!-- 用户管理：左部门树 + 右 Art 表格 -->
+<!-- 用户管理：搜索（角色/所属部门/责任部门分开筛选）+ 占满宽度的表格 -->
 <template>
-  <div class="fa-full-height user-manage-page">
-    <ElSplitter :style="'height: 100%'">
-      <ElSplitterPanel size="260px" :min="200" :max="400">
-        <div class="user-dept-panel h-full pr-2">
-          <ElCard class="tree-card fa-card-xs flex flex-col h-full mt-0" shadow="hover">
-            <template #header>
-              <h3>部门</h3>
-            </template>
-            <ElScrollbar class="dept-tree-scroll min-h-0 flex-1">
-              <FaDeptTree
-                v-model="deptFilterId"
-                class="dept-tree-inner"
-                @node-click="handleDeptNodeClick"
-              />
-            </ElScrollbar>
-          </ElCard>
-        </div>
-      </ElSplitterPanel>
+  <div class="fa-full-height">
+    <FaSearchBar
+      v-show="showSearchBar"
+      ref="searchBarRef"
+      v-model="searchForm"
+      :items="userSearchItems"
+      :rules="searchBarRules"
+      :span="4"
+      :is-expand="true"
+      :show-expand="false"
+      :show-reset="true"
+      :show-search="true"
+      :disabled-search="false"
+      @search="handleSearchBarSearch"
+      @reset="onResetSearch"
+    />
 
-      <ElSplitterPanel :min="400">
-        <div class="user-main-panel flex flex-col h-full min-w-0 min-h-0 pl-2">
-          <FaSearchBar
-            v-show="showSearchBar"
-            ref="searchBarRef"
-            v-model="searchForm"
-            :items="userSearchItems"
-            :rules="searchBarRules"
-            :is-expand="false"
-            :show-expand="true"
-            :show-reset="true"
-            :show-search="true"
-            :disabled-search="false"
-            :default-expanded="false"
-            include-audit
-            @search="handleSearchBarSearch"
-            @reset="onResetSearch"
-          />
-
-          <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
-            <FaTableHeader
-              v-model:columns="columnChecks"
-              v-model:showSearchBar="showSearchBar"
-              :loading="loading"
-              @refresh="refreshData"
-            >
-              <template #left>
-                <div class="inline-flex flex-wrap items-center gap-3">
-                  <FaTableHeaderLeft
-                    :remove-ids="selectedIds"
-                    :perm-create="['module_system:user:create']"
-                    :perm-import="['module_system:user:import']"
-                    :perm-export="['module_system:user:export']"
-                    :perm-delete="['module_system:user:delete']"
-                    :perm-patch="['module_system:user:patch']"
-                    :import-loading="uploadLoading"
-                    :delete-loading="batchDeleting"
-                    :create-loading="createLoading"
-                    :more-loading="moreLoading"
-                    @add="handleAdd"
-                    @import="openImport"
-                    @export="openExport"
-                    @delete="handleBatchDelete"
-                    @more="handleMoreClick"
-                  />
-                  <div class="inline-flex items-center gap-2">
-                    <ElSwitch
-                      v-model="rosterScope"
-                      active-value="current"
-                      inactive-value="all"
-                      @change="handleRosterScopeChange"
-                    />
-                    <span class="text-sm text-(--el-text-color-secondary)">
-                      {{ rosterScope === "current" ? "仅当前周期名册" : "全部账号" }}
-                    </span>
-                  </div>
-                </div>
-              </template>
-            </FaTableHeader>
-
-            <FaTable
-              ref="faTableRef"
-              row-key="id"
-              :loading="loading"
-              :data="data"
-              :columns="columns"
-              :pagination="pagination"
-              @selection-change="onTableSelectionChange"
-              @pagination:size-change="handleSizeChange"
-              @pagination:current-change="handleCurrentChange"
+    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+      <FaTableHeader
+        v-model:columns="columnChecks"
+        v-model:showSearchBar="showSearchBar"
+        :loading="loading"
+        @refresh="refreshData"
+      >
+        <template #left>
+          <div class="inline-flex flex-wrap items-center gap-3">
+            <FaTableHeaderLeft
+              :remove-ids="selectedIds"
+              :perm-create="['module_system:user:create']"
+              :perm-import="['module_system:user:import']"
+              :perm-export="['module_system:user:export']"
+              :perm-delete="['module_system:user:delete']"
+              :perm-patch="['module_system:user:patch']"
+              :import-loading="uploadLoading"
+              :delete-loading="batchDeleting"
+              :create-loading="createLoading"
+              :more-loading="moreLoading"
+              @add="handleAdd"
+              @import="openImport"
+              @export="openExport"
+              @delete="handleBatchDelete"
+              @more="handleMoreClick"
             />
-          </ElCard>
-        </div>
-      </ElSplitterPanel>
-    </ElSplitter>
+            <div class="inline-flex items-center gap-2">
+              <ElSwitch
+                v-model="rosterScope"
+                active-value="current"
+                inactive-value="all"
+                @change="handleRosterScopeChange"
+              />
+              <span class="text-sm text-(--el-text-color-secondary)">
+                {{ rosterScope === "current" ? "仅当前周期名册" : "全部账号" }}
+              </span>
+            </div>
+          </div>
+        </template>
+      </FaTableHeader>
+
+      <FaTable
+        ref="faTableRef"
+        row-key="id"
+        :loading="loading"
+        :data="data"
+        :columns="columns"
+        :pagination="pagination"
+        @selection-change="onTableSelectionChange"
+        @pagination:size-change="handleSizeChange"
+        @pagination:current-change="handleCurrentChange"
+      />
+    </ElCard>
 
     <FaDrawer
       v-model="dialogVisible.visible"
@@ -124,9 +100,9 @@
             <FaStatusTag v-else-if="row?.gender === '1'" type="warning" label="女" />
             <FaStatusTag v-else type="info" label="未知" />
           </template>
-          <!-- 角色 → 仅系统角色，绩效业务身份单独展示 -->
+          <!-- 角色 → 系统角色（后端回传名称，管理员显示「管理员」）；业务角色单独展示 -->
           <template #roles="{ row }">
-            {{ resolveLabels((row as UserInfo).system_role_ids, systemRoleOptions) }}
+            {{ (row as UserInfo).system_roles?.map((role) => role.name).join("、") || "—" }}
           </template>
           <!-- 业务角色 → 有效角色（含周期责任角色） -->
           <template #business="{ row }">
@@ -405,32 +381,25 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import type { IContentConfig, IObject } from "@/components/modal/types";
-import FaDeptTree from "./components/FaDeptTree.vue";
 import { ElButton, ElMessage, ElMessageBox, ElTag } from "element-plus";
 
 const userStore = useUserStore();
 
 type UserSearchForm = {
-  username?: string;
-  name?: string;
+  /** 关键词：姓名 / 账号 / 工号 */
+  keyword?: string;
+  role_id?: number;
+  /** 当前周期责任部门（周期映射授权） */
+  responsible_dept_id?: number;
   status?: number;
-  created_id?: number;
-  updated_id?: number;
-  created_time?: string[];
-  updated_time?: string[];
 };
 
 function buildUserReplaceParams(u: UserSearchForm): Record<string, unknown> {
   return {
-    username: u.username,
-    name: u.name,
+    keyword: u.keyword,
+    role_id: u.role_id,
+    responsible_dept_id: u.responsible_dept_id,
     status: u.status,
-    created_id: u.created_id,
-    updated_id: u.updated_id,
-    created_time:
-      Array.isArray(u.created_time) && u.created_time.length === 2 ? u.created_time : undefined,
-    updated_time:
-      Array.isArray(u.updated_time) && u.updated_time.length === 2 ? u.updated_time : undefined,
   };
 }
 
@@ -443,10 +412,6 @@ function fetchUserTableList(params: Record<string, unknown>) {
     page_size: 10,
     ...params,
     roster_scope: rosterScope.value,
-    dept_id:
-      deptFilterId.value !== undefined && deptFilterId.value !== null && deptFilterId.value !== ""
-        ? Number(deptFilterId.value)
-        : undefined,
   });
 }
 
@@ -517,13 +482,18 @@ function formatUserOperationCell(row: UserInfo, ctx: Parameters<typeof buildUser
   });
 }
 
-function businessRoleTags(row: UserInfo) {
-  const roles = row.business_roles ?? [];
-  if (!roles.length) return "—";
+/** 角色列 = 系统角色（含管理员）+ 有效业务角色，管理员账号不再显示为空 */
+function roleTags(row: UserInfo) {
+  const names = [row.system_roles ?? [], row.business_roles ?? []]
+    .flat()
+    .map((role) => role.name)
+    .filter((name): name is string => Boolean(name));
+  const unique = [...new Set(names)];
+  if (!unique.length) return "—";
   return h(
     "div",
     { class: "inline-flex flex-wrap justify-center gap-1" },
-    roles.map((role) => h(ElTag, { key: role.code, size: "small", type: "info" }, () => role.name))
+    unique.map((name) => h(ElTag, { key: name, size: "small", type: "info" }, () => name))
   );
 }
 
@@ -563,11 +533,13 @@ const submitLoading = ref(false);
 const uploadLoading = ref(false);
 const createLoading = ref(false);
 const moreLoading = ref(false);
-const deptFilterId = ref<string | number | undefined>(undefined);
 
 const appStore = useAppStore();
 const drawerSize = computed(() => (appStore.device === DeviceEnum.DESKTOP ? "580px" : "90%"));
+/** 所属部门选项（系统部门树） */
 const deptOptions = ref<OptionType[]>();
+/** 责任部门选项（考核部门树） */
+const businessDeptOptions = ref<OptionType[]>();
 const roleOptions = ref<RoleOption[]>([]);
 const positionOptions = ref<OptionType[]>();
 const { importVisible, exportVisible, openImport, openExport } = useImportExport();
@@ -730,13 +702,10 @@ const userBasicFormItems = computed<FormItem[]>(() => [
 ]);
 
 const searchForm = ref<UserSearchForm>({
-  username: undefined,
-  name: undefined,
+  keyword: undefined,
+  role_id: undefined,
+  responsible_dept_id: undefined,
   status: undefined,
-  created_id: undefined,
-  updated_id: undefined,
-  created_time: undefined,
-  updated_time: undefined,
 });
 
 const showSearchBar = ref(true);
@@ -748,33 +717,52 @@ const STATUS_OPTIONS = [
   { label: "停用", value: 1 },
 ] as const;
 
+/** 用户管理筛选选项（后端统一给出启用范围，页面不做二次过滤） */
+const roleFilterOptions = ref<OptionType[]>([]);
+const responsibleDeptOptions = ref<OptionType[]>([]);
+
 const userSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "账号",
-    key: "username",
+    label: "关键词",
+    key: "keyword",
     type: "input",
-    placeholder: "请输入账号",
-    clearable: true,
-    span: 6,
+    span: 5,
+    props: { placeholder: "姓名 / 账号 / 工号", clearable: true },
   },
   {
-    label: "用户名",
-    key: "name",
-    type: "input",
-    placeholder: "请输入用户名",
-    clearable: true,
-    span: 6,
+    label: "角色",
+    key: "role_id",
+    type: "select",
+    span: 5,
+    props: {
+      placeholder: "请选择角色",
+      options: roleFilterOptions.value,
+      clearable: true,
+      filterable: true,
+    },
+  },
+  {
+    label: "责任部门",
+    key: "responsible_dept_id",
+    type: "select",
+    span: 5,
+    props: {
+      placeholder: "请选择责任部门",
+      options: responsibleDeptOptions.value,
+      clearable: true,
+      filterable: true,
+    },
   },
   {
     label: "状态",
     key: "status",
     type: "select",
+    span: 5,
     props: {
       placeholder: "请选择状态",
       options: STATUS_OPTIONS,
       clearable: true,
     },
-    span: 6,
   },
 ]);
 
@@ -888,10 +876,10 @@ const {
         formatter: (row: UserInfo) => row.dept_name || "未设置",
       },
       {
-        prop: "business_roles",
-        label: "业务角色",
+        prop: "system_roles",
+        label: "角色",
         minWidth: 180,
-        formatter: (row: UserInfo) => businessRoleTags(row),
+        formatter: (row: UserInfo) => roleTags(row),
       },
       {
         prop: "responsible_depts",
@@ -939,13 +927,6 @@ const userCrudCols = toCrudCols(columns);
 
 const exportQueryParams = computed(() => {
   const sp = stripPaginationParams(searchParams);
-  if (
-    deptFilterId.value !== undefined &&
-    deptFilterId.value !== null &&
-    deptFilterId.value !== ""
-  ) {
-    (sp as Record<string, unknown>).dept_id = Number(deptFilterId.value);
-  }
   const q = cleanEmptyArrayParams(sp) as Record<string, unknown>;
   if (typeof q.status === "string") {
     const s = q.status;
@@ -1077,7 +1058,6 @@ const periodResponsibilities = ref<PerfUserPeriodResponsibility[]>([]);
 const businessGrantsSnapshot = ref("");
 const businessLoading = ref(false);
 const businessLoadFailed = ref(false);
-const businessDeptOptions = ref<OptionType[]>();
 const businessDeptLoadFailed = ref(false);
 const deptLoadFailed = ref(false);
 const positionsLoadFailed = ref(false);
@@ -1186,6 +1166,22 @@ async function loadSystemRoles() {
   }
 }
 
+/** 筛选选项：角色取启用的标准角色，责任部门取当前周期映射中的实际考核部门 */
+async function loadSearchOptions() {
+  const [roles, responsibleDepts] = await Promise.allSettled([
+    UserAPI.listRoleOptions(),
+    UserAPI.listResponsibleDeptOptions(),
+  ]);
+  if (roles.status === "fulfilled" && roles.value) {
+    roleFilterOptions.value = roles.value.data.data ?? [];
+  }
+  if (responsibleDepts.status === "fulfilled" && responsibleDepts.value) {
+    responsibleDeptOptions.value = responsibleDepts.value.data.data ?? [];
+  }
+}
+
+onMounted(loadSearchOptions);
+
 async function loadBasicOptions() {
   const request = drawerRequest;
   deptLoadFailed.value = false;
@@ -1213,20 +1209,12 @@ async function handleSearchBarSearch(params: UserSearchForm) {
 
 async function onResetSearch() {
   searchForm.value = {
-    username: undefined,
-    name: undefined,
+    keyword: undefined,
+    role_id: undefined,
+    responsible_dept_id: undefined,
     status: undefined,
-    created_id: undefined,
-    updated_id: undefined,
-    created_time: undefined,
-    updated_time: undefined,
   };
-  deptFilterId.value = undefined;
   await resetSearchParams();
-}
-
-async function handleDeptNodeClick() {
-  await getData();
 }
 
 async function handleImportUpload(formDataUpload: FormData) {
@@ -1253,7 +1241,6 @@ async function resetForm() {
   businessRoleRows.value = [];
   periodResponsibilities.value = [];
   businessGrantsSnapshot.value = "";
-  businessDeptOptions.value = undefined;
   businessLoading.value = false;
   businessLoadFailed.value = false;
   businessDeptLoadFailed.value = false;
@@ -1467,14 +1454,5 @@ async function handleMoreClick(value: "enable" | "disable") {
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
   color: var(--el-text-color-secondary);
-}
-
-/* 左侧部门树内容区：card body 纵向 flex + 滚动条占满剩余高度（布局在 index，内边距在 DeptTree） */
-.tree-card :deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0;
 }
 </style>

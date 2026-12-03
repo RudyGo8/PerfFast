@@ -1,30 +1,8 @@
 <!-- 角色管理：Art + useTable；操作列最多 3 个外露 +「更多」 -->
 <template>
   <div class="fa-full-height">
-    <FaSearchBar
-      v-show="showSearchBar"
-      ref="searchBarRef"
-      v-model="searchForm"
-      :items="roleSearchItems"
-      :rules="searchBarRules"
-      :is-expand="false"
-      :show-expand="true"
-      :show-reset="true"
-      :show-search="true"
-      :disabled-search="false"
-      :default-expanded="false"
-      include-audit
-      @search="handleSearchBarSearch"
-      @reset="onResetSearch"
-    />
-
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
-      <FaTableHeader
-        v-model:columns="columnChecks"
-        v-model:showSearchBar="showSearchBar"
-        :loading="loading"
-        @refresh="refreshData"
-      >
+    <ElCard class="fa-table-card">
+      <FaTableHeader v-model:columns="columnChecks" :loading="loading" @refresh="refreshData">
         <template #left>
           <FaTableHeaderLeft
             :remove-ids="selectedIds"
@@ -170,8 +148,6 @@ import RoleAPI, {
 } from "@/api/module_system/role";
 import { useUserStore } from "@stores";
 import type { IObject } from "@/components/modal/types";
-import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
-import type FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import StatusTag from "@/components/display/fa-status-tag/index.vue";
@@ -187,31 +163,9 @@ defineOptions({
 
 const { t } = useI18n();
 
-type RoleSearchForm = {
-  name?: string;
-  status?: number;
-  created_id?: number;
-  updated_id?: number;
-  created_time?: string[];
-  updated_time?: string[];
-};
-
 function normalizeRoleQuery(params: Record<string, unknown>): TablePageQuery {
   const p = cleanEmptyArrayParams({ ...params });
   return p as unknown as TablePageQuery;
-}
-
-function buildRoleReplaceParams(p: RoleSearchForm): Record<string, unknown> {
-  return {
-    name: p.name,
-    status: p.status,
-    created_id: p.created_id,
-    updated_id: p.updated_id,
-    created_time:
-      Array.isArray(p.created_time) && p.created_time.length === 2 ? p.created_time : undefined,
-    updated_time:
-      Array.isArray(p.updated_time) && p.updated_time.length === 2 ? p.updated_time : undefined,
-  };
 }
 
 /** 绩效角色编码用于业务身份解析，新增或删除角色时由后端检查授权与引用。 */
@@ -355,46 +309,6 @@ function formatRoleOperationCell(row: RoleTable, ctx: Parameters<typeof buildRol
     wrapperClass: "inline-flex flex-wrap items-center justify-end gap-1 role-table-actions",
   });
 }
-
-const searchForm = ref<RoleSearchForm>({
-  name: undefined,
-  status: undefined,
-  created_id: undefined,
-  updated_id: undefined,
-  created_time: undefined,
-  updated_time: undefined,
-});
-
-const showSearchBar = ref(true);
-const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
-const searchBarRules: Record<string, unknown> = {};
-
-const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
-] as const;
-
-const roleSearchItems = computed<SearchFormItem[]>(() => [
-  {
-    label: "角色名称",
-    key: "name",
-    type: "input",
-    placeholder: "请输入角色名称",
-    clearable: true,
-    span: 6,
-  },
-  {
-    label: "状态",
-    key: "status",
-    type: "select",
-    props: {
-      placeholder: "请选择状态",
-      options: STATUS_OPTIONS,
-      clearable: true,
-    },
-    span: 6,
-  },
-]);
 
 const faTableRef = ref<{ elTableRef?: { clearSelection: () => void } } | null>(null);
 
@@ -650,9 +564,6 @@ const {
   loading,
   pagination,
   searchParams,
-  getData,
-  replaceSearchParams,
-  resetSearchParams,
   handleSizeChange,
   handleCurrentChange,
   refreshData,
@@ -759,24 +670,6 @@ const roleExportContentConfig = computed(() => ({
 }));
 
 const { exportVisible, openExport } = useImportExport();
-
-async function handleSearchBarSearch(params: RoleSearchForm) {
-  await searchBarRef.value?.validate?.();
-  replaceSearchParams(buildRoleReplaceParams(params));
-  await getData();
-}
-
-async function onResetSearch() {
-  searchForm.value = {
-    name: undefined,
-    status: undefined,
-    created_id: undefined,
-    updated_id: undefined,
-    created_time: undefined,
-    updated_time: undefined,
-  };
-  await resetSearchParams();
-}
 
 async function handleBatchDelete() {
   const ids = selectedIds.value;

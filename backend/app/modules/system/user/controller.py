@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.response import ResponseSchema, StreamResponse, SuccessResponse
-from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema, PaginationQueryParam
+from app.core.base_schema import AuthSchema, BatchSetAvailable, OptionSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter, get_current_user
 from app.core.logger import logger
 from app.core.router_class import OperationLogRoute
@@ -106,6 +106,26 @@ async def get_user_list_controller(
         order_by=page.order_by,
     )
     return SuccessResponse(data=result_dict, msg="查询用户成功")
+
+
+@UserRouter.get("/role/options", summary="查询用户管理角色筛选选项", response_model=ResponseSchema[list[OptionSchema]])
+async def get_user_role_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_system:user:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    """实际启用的标准角色（13 种标准角色中启用的部分）。"""
+    result_list: list[OptionSchema] = await UserService(auth, db).standard_role_options()
+    return SuccessResponse(data=result_list, msg="查询角色选项成功")
+
+
+@UserRouter.get("/responsible-dept/options", summary="查询责任部门筛选选项", response_model=ResponseSchema[list[OptionSchema]])
+async def get_user_responsible_dept_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_system:user:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    """当前考核周期人员映射中的实际考核部门，与列表「责任部门」同口径。"""
+    result_list: list[OptionSchema] = await UserService(auth, db).responsible_dept_options()
+    return SuccessResponse(data=result_list, msg="查询责任部门选项成功")
 
 
 @UserRouter.get("/detail/{id}", summary="查询用户详情", response_model=ResponseSchema[UserOutSchema])

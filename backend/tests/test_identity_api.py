@@ -281,7 +281,8 @@ def test_mapping_repeat_and_unresolved_requests_are_transactional(
     assert len(detail.json()["data"]["rows"]) == len(detail.json()["data"]["grants"]) == 1
 
 
-def test_superuser_admin_identity_requires_explicit_selection(test_client: TestClient) -> None:
+def test_superuser_admin_identity_is_default_without_business_roles(test_client: TestClient) -> None:
+    """纯管理员没有可切换的业务身份，管理员身份必须直接生效，否则业务接口一直 403。"""
     asyncio.run(_seed_user(
         username="phase1_super_only", password=MULTI_PASSWORD,
         role_codes=[], with_head_profile=False, is_superuser=True,
@@ -291,10 +292,6 @@ def test_superuser_admin_identity_requires_explicit_selection(test_client: TestC
     assert options.status_code == 200, options.text
     data = options.json()["data"]
     assert [item["key"] for item in data["items"]] == ["admin:SUPER_ADMIN:0"]
-    assert data["active"] is None, "管理员身份不自动生效"
+    assert data["active"] == "admin:SUPER_ADMIN:0"
     assert test_client.get("/perf/dashboard", headers=headers).status_code == 200
-    assert test_client.get("/perf/user/list", headers=headers).status_code == 403
-
-    switch = test_client.post("/perf/user/identity/switch", headers=headers, json={"key": "admin:SUPER_ADMIN:0"})
-    assert switch.status_code == 200, switch.text
     assert test_client.get("/perf/user/list", headers=headers).status_code == 200

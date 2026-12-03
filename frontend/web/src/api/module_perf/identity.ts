@@ -22,7 +22,7 @@ export interface PerfIdentityList {
   items: PerfIdentityItem[];
   /** 当前生效身份键；null 表示未激活业务身份 */
   active: string | null;
-  /** 建议默认身份（管理员默认非管理员身份） */
+  /** 服务端默认身份（无业务身份时为管理员身份） */
   default_key: string | null;
   /** 会话里的身份已失效，需要重新选择 */
   stale: boolean;

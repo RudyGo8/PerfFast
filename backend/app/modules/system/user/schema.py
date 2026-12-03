@@ -262,6 +262,7 @@ class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
     dept_id: int | None = Field(default=None, description="部门ID")
     role_ids: list[int] | None = Field(default=[], description="角色ID列表")
     system_role_ids: list[int] = Field(default_factory=list, description="系统角色ID列表")
+    system_roles: list[UserRoleBriefSchema] = Field(default_factory=list, description="系统角色（含管理员）")
     position_ids: list[int] | None = Field(default=[], description="岗位ID列表")
     dept_name: str | None = Field(default=None, description="所属部门名称；空表示未设置")
     is_superuser: bool = Field(default=False, description="是否超管")
@@ -296,8 +297,14 @@ class UserQueryParam(BaseQueryParam, UserByQueryParam):
         default=None,
         description="名册范围：current=当前考核周期责任人员及系统账号（默认），all=全部保留账号",
     )
+    keyword: str | None = Field(None, description="关键词（姓名/账号/工号模糊匹配）")
     username: str | None = Field(None, description="用户名", json_schema_extra={"q": "like"})
     name: str | None = Field(None, description="名称", json_schema_extra={"q": "like"})
+    employee_no: str | None = Field(None, description="工号", json_schema_extra={"q": "like"})
+    role_id: int | None = Field(None, description="角色ID（按已绑定角色筛选）")
+    responsible_dept_id: int | None = Field(
+        None, description="当前周期责任部门ID（与所属部门 dept_id 分开，不混用）"
+    )
     mobile: str | None = Field(None, description="手机号", pattern=r"^1[3-9]\d{9}$", json_schema_extra={"q": "eq"})
     email: str | None = Field(
         None,
@@ -305,5 +312,5 @@ class UserQueryParam(BaseQueryParam, UserByQueryParam):
         pattern=r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$",
         json_schema_extra={"q": "eq"},
     )
-    dept_id: int | None = Field(None, description="部门ID", json_schema_extra={"q": "eq"})
+    dept_id: int | None = Field(None, description="所属部门ID（sys_user.dept_id）", json_schema_extra={"q": "eq"})
     status: int | None = Field(None, description="是否可用", json_schema_extra={"q": "eq"})
