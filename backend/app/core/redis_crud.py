@@ -28,7 +28,7 @@ async def redis_connect(app: FastAPI, status: bool) -> Redis | None:
                 encoding="utf-8",
                 decode_responses=True,
                 health_check_interval=settings.REDIS_HEALTH_CHECK_INTERVAL,
-                max_connections=settings.POOL_SIZE,
+                max_connections=settings.REDIS_POOL_SIZE,
                 socket_timeout=settings.POOL_TIMEOUT,
             )
             app.state.redis = rd

@@ -17,13 +17,18 @@
 周期隔离：`biz_period_org_mapping` 有该周期的人员映射行，即视为该周期已确认映射，
 四个责任角色的部门范围**只**取映射授予；本人无行就是空范围，绝不回落到全局授予。
 映射已确认但全员责任字段为空时同样给出空范围（空授权不等于未确认）。
+
+请求级复用：角色码、周期授权、角色部门授予与最终范围都缓存在请求会话的 `info` 上，
+同一请求内多次解析只查一次库；缓存不跨请求，权限变更在下一个请求立即生效。
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.common.enums import RET
 from app.config.setting import settings
@@ -111,15 +116,56 @@ def _identity_present(auth: AuthSchema) -> bool:
     return getattr(auth, "identity", None) is not None
 
 
+_SCOPE_CACHE_KEY: Final = "perf_scope_cache"
+
+
+def _scope_cache(db: AsyncSession) -> dict[tuple[Any, ...], Any]:
+    """请求级缓存：挂在请求会话的 `info` 上，随会话销毁。
+
+    同一个 HTTP 请求内，角色码 / 周期授权 / 部门授予 / 最终范围会被多处重复解析
+    （工作台一次请求就要解析 4~5 遍）。缓存键包含用户与身份指纹，因此不会跨用户、
+    跨身份复用；也不跨请求，下一次请求必然重新查库，权限变更即时生效。
+    """
+    cache = db.info.get(_SCOPE_CACHE_KEY)
+    if cache is None:
+        cache = {}
+        db.info[_SCOPE_CACHE_KEY] = cache
+    return cache
+
+
+@event.listens_for(Session, "after_flush")
+def _invalidate_scope_cache(session: Session, flush_context: object) -> None:
+    """同一请求内先写后读必须看到最新授予：任何 flush 之后丢弃请求级范围缓存。"""
+    session.info.pop(_SCOPE_CACHE_KEY, None)
+
+
+def _identity_cache_key(auth: AuthSchema) -> tuple[str, ...]:
+    """身份指纹：区分「未切换」「结构非法」「具体身份」三种状态，避免互相命中。"""
+    raw = getattr(auth, "identity", None)
+    if raw is None:
+        return ("none",)
+    identity = EffectiveIdentity.parse(raw)
+    if identity is None:
+        return ("invalid",)
+    return (identity.kind, identity.role_code, str(identity.dept_id))
+
+
 async def _all_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
     """用户被授予的全部角色码（不做身份裁剪）。"""
     if not auth.user or not auth.user.id:
         return set()
+    cache = _scope_cache(db)
+    key = ("role_codes", auth.user.id)
+    cached = cache.get(key)
+    if cached is not None:
+        return set(cached)
     stmt = (
         select(RoleModel.code).join(RoleModel.users).where(UserModel.id == auth.user.id, UserModel.status == 0, UserModel.is_deleted.is_(False), RoleModel.status == 0, RoleModel.is_deleted.is_(False))
     )
     rows = (await db.execute(stmt)).scalars().all()
-    return {str(code) for code in rows if code}
+    codes = frozenset(str(code) for code in rows if code)
+    cache[key] = codes
+    return set(codes)
 
 
 async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
@@ -147,61 +193,97 @@ async def _period_grants(db: AsyncSession, period_id: int) -> tuple[bool, dict[i
     第一个值以 `biz_period_org_mapping` 是否存在该周期行为准，而不是以授权行是否为空为准——
     映射确认后若所有责任字段为空，授权集合本来就该是空的，此时回落到全局授予会直接造成跨周期越权。
     """
+    cache = _scope_cache(db)
+    key = ("period_grants", period_id)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
     confirmed = await db.scalar(select(PeriodOrgMappingModel.period_id).where(PeriodOrgMappingModel.period_id == period_id).limit(1))
     if confirmed is None:
-        return False, {}
-    rows = (
-        await db.execute(
-            select(PeriodRoleGrantModel.user_id, RoleModel.code, PeriodRoleGrantModel.dept_id)
-            .join(RoleModel, RoleModel.id == PeriodRoleGrantModel.role_id)
-            .where(
-                PeriodRoleGrantModel.period_id == period_id,
-                RoleModel.code.in_(PERIOD_MAPPED_ROLES),
-                RoleModel.status == 0,
-                RoleModel.is_deleted.is_(False),
+        result: tuple[bool, dict[int, dict[str, set[int]]]] = (False, {})
+    else:
+        rows = (
+            await db.execute(
+                select(PeriodRoleGrantModel.user_id, RoleModel.code, PeriodRoleGrantModel.dept_id)
+                .join(RoleModel, RoleModel.id == PeriodRoleGrantModel.role_id)
+                .where(
+                    PeriodRoleGrantModel.period_id == period_id,
+                    RoleModel.code.in_(PERIOD_MAPPED_ROLES),
+                    RoleModel.status == 0,
+                    RoleModel.is_deleted.is_(False),
+                )
             )
-        )
-    ).all()
-    grants: dict[int, dict[str, set[int]]] = {}
-    for user_id, role_code, dept_id in rows:
-        grants.setdefault(user_id, {}).setdefault(str(role_code), set()).add(dept_id)
-    return True, grants
+        ).all()
+        grants: dict[int, dict[str, set[int]]] = {}
+        for user_id, role_code, dept_id in rows:
+            grants.setdefault(user_id, {}).setdefault(str(role_code), set()).add(dept_id)
+        result = (True, grants)
+    cache[key] = result
+    return result
 
 
-async def _role_dept_scope(
+async def role_dept_grants_map(
     auth: AuthSchema,
     db: AsyncSession,
-    role_code: str,
-    *,
-    mapped_active: bool,
-    mapped: dict[str, set[int]],
-    module: str | None,
-) -> set[int]:
-    """单个业务角色的部门授予（已按周期映射归一）。"""
-    if role_code not in DEPT_GRANTED_ROLES:
-        return set()
-    if role_code in PERIOD_MAPPED_ROLES and mapped_active:
-        return set(mapped.get(role_code, set()))
+    role_codes: Iterable[str],
+    module: str | None = None,
+    period_id: int | None = None,
+) -> dict[str, set[int]]:
+    """批量解析多个业务角色的部门授予，每类来源最多一条查询。
 
-    if role_code == ROLE_DEPT_HEAD:
-        stmt = select(DeptProfileModel.dept_id).where(DeptProfileModel.head_id == auth.user.id)
-        return set((await db.execute(stmt)).scalars().all())
+    与逐个角色调用 `role_dept_grants` 结果一致：周期映射优先；部门负责人取
+    `biz_dept_profile.head_id`；编制人取 `biz_editor_auth`（按模块）；其余角色取
+    `biz_user_role_dept`。返回的字典覆盖所有请求的角色（无授予则为空集合）。
+    """
+    if not auth.user or not auth.user.id:
+        return {}
+    codes = {code for code in role_codes if code in DEPT_GRANTED_ROLES}
+    if not codes:
+        return {}
+    cache = _scope_cache(db)
+    key = ("grants", auth.user.id, frozenset(codes), module or "", period_id or 0)
+    cached = cache.get(key)
+    if cached is not None:
+        return {code: set(dept_ids) for code, dept_ids in cached.items()}
 
-    if role_code == ROLE_EDITOR:
-        # 编制人按模块授权，不随周期映射变化
+    mapped_active, grants_by_user = (False, {})
+    if period_id is not None:
+        mapped_active, grants_by_user = await _period_grants(db, period_id)
+    mapped = grants_by_user.get(auth.user.id, {})
+
+    result: dict[str, set[int]] = {code: set() for code in codes}
+    direct: list[str] = []
+    for code in codes:
+        if code in PERIOD_MAPPED_ROLES and mapped_active:
+            result[code] = set(mapped.get(code, set()))
+        else:
+            direct.append(code)
+
+    if ROLE_DEPT_HEAD in direct:
+        rows = await db.execute(select(DeptProfileModel.dept_id).where(DeptProfileModel.head_id == auth.user.id))
+        result[ROLE_DEPT_HEAD] = set(rows.scalars().all())
+    if ROLE_EDITOR in direct:
         stmt = select(EditorAuthModel.dept_id).where(
             EditorAuthModel.user_id == auth.user.id,
             EditorAuthModel.status == 0,
         )
         if module:
             stmt = stmt.where(EditorAuthModel.module == module)
-        return set((await db.execute(stmt)).scalars().all())
+        result[ROLE_EDITOR] = set((await db.execute(stmt)).scalars().all())
+    others = [code for code in direct if code not in (ROLE_DEPT_HEAD, ROLE_EDITOR)]
+    if others:
+        rows = (
+            await db.execute(
+                select(RoleModel.code, UserRoleDeptModel.dept_id)
+                .join(RoleModel, RoleModel.id == UserRoleDeptModel.role_id)
+                .where(UserRoleDeptModel.user_id == auth.user.id, RoleModel.code.in_(others))
+            )
+        ).all()
+        for role_code, dept_id in rows:
+            result.setdefault(str(role_code), set()).add(dept_id)
 
-    stmt = select(UserRoleDeptModel.dept_id).where(
-        UserRoleDeptModel.user_id == auth.user.id,
-        UserRoleDeptModel.role_id.in_(select(RoleModel.id).where(RoleModel.code == role_code)),
-    )
-    return set((await db.execute(stmt)).scalars().all())
+    cache[key] = {code: frozenset(dept_ids) for code, dept_ids in result.items()}
+    return {code: set(dept_ids) for code, dept_ids in result.items()}
 
 
 async def role_dept_grants(
@@ -212,19 +294,7 @@ async def role_dept_grants(
     period_id: int | None = None,
 ) -> set[int]:
     """单个业务角色在指定周期/模块下的部门授予（身份列表与范围解析共用同一口径）。"""
-    if not auth.user or not auth.user.id:
-        return set()
-    mapped_active, grants_by_user = (False, {})
-    if period_id is not None:
-        mapped_active, grants_by_user = await _period_grants(db, period_id)
-    return await _role_dept_scope(
-        auth,
-        db,
-        role_code,
-        mapped_active=mapped_active,
-        mapped=grants_by_user.get(auth.user.id, {}),
-        module=module,
-    )
+    return (await role_dept_grants_map(auth, db, (role_code,), module, period_id)).get(role_code, set())
 
 
 async def _identity_scope(
@@ -276,39 +346,34 @@ async def resolve_effective_scope(
     if not auth.user or not auth.user.id:
         return EffectiveScope(frozenset(), [], False, None)
 
+    cache = _scope_cache(db)
+    # 同一个 user_id 可能以不同 AuthSchema 出现（超管标记不同），缓存键必须带上超管标记
+    cache_key = ("scope", auth.user.id, bool(auth.user.is_superuser), _identity_cache_key(auth), module or "", period_id or 0)
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     role_codes = await _all_role_codes(auth, db)
 
     if _identity_present(auth):
         identity = EffectiveIdentity.parse(auth.identity)
         if identity is None:
-            return EffectiveScope(frozenset(role_codes), [], False, None)
-        return await _identity_scope(auth, db, role_codes, identity, module, period_id)
+            result = EffectiveScope(frozenset(role_codes), [], False, None)
+        else:
+            result = await _identity_scope(auth, db, role_codes, identity, module, period_id)
+    elif auth.user.is_superuser:
+        result = EffectiveScope(frozenset(role_codes), None, True, None)
+    elif role_codes & FULL_SCOPE_ROLES:
+        result = EffectiveScope(frozenset(role_codes), None, ROLE_SYSTEM_ADMIN in role_codes, None)
+    else:
+        grants = await role_dept_grants_map(auth, db, role_codes, module, period_id)
+        ids: set[int] = set()
+        for dept_ids in grants.values():
+            ids.update(dept_ids)
+        result = EffectiveScope(frozenset(role_codes), sorted(ids), False, None)
 
-    if auth.user.is_superuser:
-        return EffectiveScope(frozenset(role_codes), None, True, None)
-
-    if role_codes & FULL_SCOPE_ROLES:
-        return EffectiveScope(frozenset(role_codes), None, ROLE_SYSTEM_ADMIN in role_codes, None)
-
-    mapped_active, grants_by_user = (False, {})
-    if period_id is not None:
-        mapped_active, grants_by_user = await _period_grants(db, period_id)
-    mapped = grants_by_user.get(auth.user.id, {})
-
-    ids: set[int] = set()
-    for role_code in role_codes:
-        ids.update(
-            await _role_dept_scope(
-                auth,
-                db,
-                role_code,
-                mapped_active=mapped_active,
-                mapped=mapped,
-                module=module,
-            )
-        )
-
-    return EffectiveScope(frozenset(role_codes), sorted(ids), False, None)
+    cache[cache_key] = result
+    return result
 
 
 async def resolve_scope_dept_ids(
@@ -360,4 +425,5 @@ __all__: Final = [
     "resolve_effective_scope",
     "resolve_scope_dept_ids",
     "role_dept_grants",
+    "role_dept_grants_map",
 ]

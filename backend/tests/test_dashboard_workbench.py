@@ -75,9 +75,10 @@ async def test_contract_count_includes_drafts(db, super_auth):
     )
     await db.flush()
 
-    count = await DashboardService(super_auth, db)._load_contract_count(db, 1)
+    count, pending = await DashboardService(super_auth, db)._load_counts(db, 1)
 
     assert count == 2
+    assert pending == 0
 
 
 async def test_engine_todos_exclude_business_owned_types(db, super_auth):

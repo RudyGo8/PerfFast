@@ -1726,32 +1726,13 @@ class SummaryService:
         )
         return self._rule_out(rule, period_code)
 
-    async def _latest_review_inputs(self, period_id: int, dept_id: int) -> tuple[ScoreReviewModel | None, PresentationScoreModel | None, bool]:
-        """取该部门本周期的得分评审与述职打分（真实数据源）。
+    @staticmethod
+    def _latest_review_inputs(score_row: ScoreReviewModel | None, presentation_row: PresentationScoreModel | None) -> tuple[ScoreReviewModel | None, PresentationScoreModel | None, bool]:
+        """由批量预加载的评审/述职行得出单部门输入（真实数据源）。
 
         只有 `finalized`（已完成）评审才提供真实合约得分；未完成评审视为「待评价」、
         无评审视为「未评价」，两者都不参与重算计分。
         """
-        score_row = (
-            await self.db.execute(
-                select(ScoreReviewModel)
-                .where(
-                    ScoreReviewModel.period_id == period_id,
-                    ScoreReviewModel.dept_id == dept_id,
-                    ScoreReviewModel.is_deleted.is_(False),
-                )
-                .order_by(ScoreReviewModel.updated_time.desc())
-            )
-        ).scalars().first()
-        presentation_row = (
-            await self.db.execute(
-                select(PresentationScoreModel).where(
-                    PresentationScoreModel.period_id == period_id,
-                    PresentationScoreModel.dept_id == dept_id,
-                    PresentationScoreModel.is_deleted.is_(False),
-                )
-            )
-        ).scalars().first()
         finalized = score_row if score_row is not None and score_row.status == "finalized" else None
         return finalized, presentation_row, score_row is not None
 
@@ -1798,6 +1779,30 @@ class SummaryService:
         ).scalars().all()
         existing_by_dept = {row.dept_id: row for row in existing_rows}
 
+        # 评审与述职按周期一次性取回，部门循环里只做字典查找：
+        # 原先每个部门各查两次，N 个部门就是 2N 次往返。评分行按 updated_time 倒序
+        # （同刻按 id 倒序）取首条，与旧口径「最新一条评审」一致；述职同样取该部门首条。
+        score_rows = (
+            await self.db.execute(
+                select(ScoreReviewModel)
+                .where(ScoreReviewModel.period_id == period.id, ScoreReviewModel.is_deleted.is_(False))
+                .order_by(ScoreReviewModel.updated_time.desc(), ScoreReviewModel.id.desc())
+            )
+        ).scalars().all()
+        score_by_dept: dict[int, ScoreReviewModel] = {}
+        for row in score_rows:
+            score_by_dept.setdefault(row.dept_id, row)
+        presentation_rows = (
+            await self.db.execute(
+                select(PresentationScoreModel)
+                .where(PresentationScoreModel.period_id == period.id, PresentationScoreModel.is_deleted.is_(False))
+                .order_by(PresentationScoreModel.id.asc())
+            )
+        ).scalars().all()
+        presentation_by_dept: dict[int, PresentationScoreModel] = {}
+        for row in presentation_rows:
+            presentation_by_dept.setdefault(row.dept_id, row)
+
         # 1) 只把「已完成评审(finalized)」的部门计入真实得分；未评价/待评价部门不臆造分数、不参与排名。
         calcs: list[dict[str, Any]] = []
         pending: list[dict[str, Any]] = []
@@ -1807,7 +1812,7 @@ class SummaryService:
             # 历史结果与「本期重算」是两件事，不能被一次重算清零（考核结果不可逆）。
             if existing is not None and existing.status in ("archived", "calibrated"):
                 continue
-            score_row, presentation, has_review = await self._latest_review_inputs(period.id, dept.id)
+            score_row, presentation, has_review = self._latest_review_inputs(score_by_dept.get(dept.id), presentation_by_dept.get(dept.id))
             if score_row is None:
                 # 有评审但未完成 = 待评价；完全没有评审 = 未评价
                 pending.append({"dept": dept, "profile": profile, "existing": existing, "status": "pending_evaluation" if has_review else "not_evaluated"})

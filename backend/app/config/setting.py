@@ -104,13 +104,16 @@ class Settings(BaseSettings):
     DATABASE_ECHO: bool | Literal["debug"] = False  # 是否显示SQL日志
     ECHO_POOL: bool | Literal["debug"] = False  # 是否显示连接池日志
     # 连接池按「单 worker」估算：工作台单请求顺序查询只占 1 条连接，20 并发用户约占 20 条；
-    # 15 + 10 = 25 条留出后台任务余量。POOL_TIMEOUT 调短到 10s，池满时快速失败而不是挂 30s。
-    POOL_SIZE: int = 15  # 连接池大小
+    # 20 + 10 = 30 条留出后台任务余量。POOL_TIMEOUT 调短到 10s，池满时快速失败而不是挂 30s。
+    POOL_SIZE: int = 20  # 连接池大小
     MAX_OVERFLOW: int = 10  # 最大溢出连接数
     POOL_TIMEOUT: int = 10  # 连接超时时间(秒)
     POOL_RECYCLE: int = 1800  # 连接回收时间(秒)
     POOL_USE_LIFO: bool = True  # 是否使用LIFO连接池
     POOL_PRE_PING: bool = True  # 是否开启连接预检
+    # Redis 连接池与会话/参数缓存共用，按并发请求数估算；与数据库池解耦，
+    # 避免为了让 20 并发请求拿到 Redis 连接而被迫放大数据库连接数。
+    REDIS_POOL_SIZE: int = 30  # Redis 连接池大小
     AUTOCOMMIT: bool = False  # 是否自动提交（映射 SQLAlchemy sessionmaker(autocommit=...)）
     AUTOFLUSH: bool = False  # 是否自动刷新（映射 SQLAlchemy sessionmaker(autoflush=...)）
     AUTOFETCH: bool | None = None  # AUTOFLUSH 别名（优先级高于 AUTOFLUSH，兼容旧环境变量名）

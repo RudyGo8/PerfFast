@@ -1,12 +1,14 @@
 """绩效工作台 · 业务聚合。
 
-工作台一次返回欢迎区、KPI、快捷入口、待办与流程进度 5 个区块。查询全部集中在本文件：
-`get_dashboard` 内用 `asyncio.gather` 并发执行互不依赖的查询，待办查询依赖角色码，放在
-gather 之后执行，避免按行循环查询（N+1）。
+工作台一次返回欢迎区、KPI、快捷入口、待办与流程进度 5 个区块。查询全部集中在本文件，
+统一在请求会话（`self.db`）上顺序执行：`AsyncSession` 不支持并发执行，而每个 `gather`
+分支各开独立会话会让单个工作台请求同时占用十余条数据库连接，并发时先耗尽连接池、
+再互相等待。顺序执行把这些连接压回一条，单条查询仍是毫秒级，总延迟反而更稳。
 
-并发说明：SQLAlchemy `AsyncSession` 不支持同一会话并发执行，gather 中除角色码查询外的
-只读查询各自使用独立会话（同一 engine），请求会话只承担角色码查询与待办查询，避免共享
-连接导致的并发状态错误。
+治理点：
+- 角色码、部门范围、周期授权在同一请求内被多处复用，由 `scope` 的请求级缓存命中；
+- 合约数与待评分用一条语句的两个标量子查询取回；
+- 业务待办（合约 / 指标变更 / 得分评审）用 `count() over()` 一条语句同时取总数与明细。
 
 数据源：
 - 待办 / 待我审批：`biz_approval_instance` + `biz_approval_node`，只取实例当前待处理节点；
@@ -17,11 +19,10 @@ gather 之后执行，避免按行循环查询（N+1）。
   两者都按真实表统计；当前周期无数据时返回 0 而不是假值（旧系统此处是硬编码 mock，见看板 §3.1 D9）。
 """
 
-import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import Any, Final
+from typing import Final
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Row, and_, func, or_, select
@@ -183,29 +184,17 @@ class DashboardService:
         """组装工作台 5 个区块（KPI / 快捷入口 / 待办 / 流程进度 / 欢迎区）。"""
         self._require_user_id()
 
-        # 角色码是待办查询的入参，与部门、周期、排期、合约审批状态一起先并发取回；待办紧随其后执行。
-        # 除角色码查询外，其余查询各自使用独立会话，避免同一 AsyncSession 并发执行。
-        read_bind = self.db.bind
-        role_codes, dept_name, (period_id, period_code, period_name), schedule_rows, contract_approval_statuses = await asyncio.gather(
-            get_user_role_codes(self.auth, self.db),
-            self._fetch(read_bind, self._load_dept_name, self.auth.user.dept_id),
-            self._fetch(read_bind, self._load_current_period),
-            self._fetch(read_bind, self._load_schedule_statuses),
-            self._fetch(read_bind, self._load_contract_approval_statuses),
-        )
-        (
-            role_names,
-            (todo_total, todo_items),
-            contract_count,
-            pending_score_count,
-            workbench,
-        ) = await asyncio.gather(
-            self._fetch(read_bind, self._load_role_names, role_codes),
-            self._load_todos(self.db, limit=DASHBOARD_TODO_LIMIT, role_codes=role_codes),
-            self._fetch(read_bind, self._load_contract_count, period_id),
-            self._fetch(read_bind, self._load_pending_score_count, period_id),
-            self._fetch(read_bind, self._load_workbench, period_id, period_code, role_codes),
-        )
+        # 全部只读查询都落在请求会话上顺序执行：同一 AsyncSession 不支持并发，
+        # 而按查询各开一条会话会让单个请求占用十余条连接，20 并发时直接打满连接池。
+        role_codes = await get_user_role_codes(self.auth, self.db)
+        dept_name = await self._load_dept_name(self.db, self.auth.user.dept_id)
+        period_id, period_code, period_name = await self._load_current_period(self.db)
+        schedule_rows = await self._load_schedule_statuses(self.db)
+        contract_approval_statuses = await self._load_contract_approval_statuses(self.db)
+        role_names = await self._load_role_names(self.db, role_codes)
+        todo_total, todo_items = await self._load_todos(self.db, limit=DASHBOARD_TODO_LIMIT, role_codes=role_codes)
+        contract_count, pending_score_count = await self._load_counts(self.db, period_id)
+        workbench = await self._load_workbench(self.db, period_id, period_code, role_codes)
 
         # 当前只有审批待办一种类型，待我审批与我的待办取同一总数；
         # 后续接入自评、签约等待办后，我的待办按全部类型汇总，待我审批只保留审批子集。
@@ -423,11 +412,6 @@ class DashboardService:
         total, items = await self._load_todos(self.db, limit=limit, role_codes=role_codes)
         return TodoListSchema(total=total, items=items)
 
-    async def _fetch(self, bind: Any, operation: Callable[..., Awaitable[Any]], *args: Any) -> Any:
-        """在独立会话中执行只读查询（同一 AsyncSession 不支持并发 execute）。"""
-        async with AsyncSession(bind=bind) as session:
-            return await operation(session, *args)
-
     def _require_user_id(self) -> int:
         """取当前登录人 ID，未登录直接抛 401 业务异常。"""
         user = self.auth.user
@@ -462,45 +446,32 @@ class DashboardService:
         row = (await db.execute(stmt)).first()
         return (row.id, row.period_code, row.name) if row else (None, "", "")
 
-    async def _load_contract_count(self, db: AsyncSession, period_id: int | None) -> int:
-        """当前周期内全部合约数（含草稿），与合约总表 / 工作台经营合约数同口径：
-        按 `MODULE_CONTRACT` 数据范围过滤；无当前周期返回 0。"""
-        if period_id is None:
-            return 0
-        scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT)
-        if scope is not None and not scope:
-            return 0
-        stmt = (
-            select(func.count())
-            .select_from(ContractModel)
-            .where(
-                ContractModel.period_id == period_id,
-                ContractModel.is_deleted.is_(False),
-            )
-        )
-        if scope is not None:
-            stmt = stmt.where(ContractModel.dept_id.in_(scope))
-        return int(await db.scalar(stmt) or 0)
+    async def _load_counts(self, db: AsyncSession, period_id: int | None) -> tuple[int, int]:
+        """当前周期合约数与待评分数，一条语句两个标量子查询取回。
 
-    async def _load_pending_score_count(self, db: AsyncSession, period_id: int | None) -> int:
-        """当前周期内未 finalized 的得分评审数（按角色部门范围过滤；无当前周期返回 0）。"""
+        口径与各自列表一致：合约数按 `MODULE_CONTRACT` 范围过滤（含草稿）；
+        待评分取未 finalized 的得分评审（按角色部门范围过滤）。无当前周期返回 (0, 0)；
+        空范围由 `in_([])` 直接渲染成 FALSE，不再单独短路。
+        """
         if period_id is None:
-            return 0
-        scope = await resolve_scope_dept_ids(self.auth, db)
-        if scope is not None and not scope:
-            return 0
-        stmt = (
-            select(func.count())
-            .select_from(ScoreReviewModel)
-            .where(
-                ScoreReviewModel.period_id == period_id,
-                ScoreReviewModel.is_deleted.is_(False),
-                ScoreReviewModel.status != "finalized",
-            )
+            return 0, 0
+        contract_scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT)
+        review_scope = await resolve_scope_dept_ids(self.auth, db)
+        contract_stmt = select(func.count()).select_from(ContractModel).where(
+            ContractModel.period_id == period_id,
+            ContractModel.is_deleted.is_(False),
         )
-        if scope is not None:
-            stmt = stmt.where(ScoreReviewModel.dept_id.in_(scope))
-        return int(await db.scalar(stmt) or 0)
+        if contract_scope is not None:
+            contract_stmt = contract_stmt.where(ContractModel.dept_id.in_(contract_scope))
+        review_stmt = select(func.count()).select_from(ScoreReviewModel).where(
+            ScoreReviewModel.period_id == period_id,
+            ScoreReviewModel.is_deleted.is_(False),
+            ScoreReviewModel.status != "finalized",
+        )
+        if review_scope is not None:
+            review_stmt = review_stmt.where(ScoreReviewModel.dept_id.in_(review_scope))
+        row = (await db.execute(select(contract_stmt.scalar_subquery(), review_stmt.scalar_subquery()))).one()
+        return int(row[0] or 0), int(row[1] or 0)
 
     async def _load_schedule_statuses(self, db: AsyncSession) -> list[tuple[str, str]]:
         """取当前周期全部排期任务的 `(phase, status)`，供流程阶段归并。"""
@@ -538,7 +509,10 @@ class DashboardService:
         return engine_total + biz_total, items
 
     async def _load_business_todos(self, db: AsyncSession, *, limit: int, role_codes: set[str], user_id: int) -> tuple[int, list[TodoItemSchema]]:
-        """业务模块待办明细与总数（合约审批 / 指标变更 / 得分评审）。"""
+        """业务模块待办明细与总数（合约审批 / 指标变更 / 得分评审）。
+
+        每个模块用 `count() over()` 一条语句同时取总数与前 `limit` 条明细，避免 count + 明细两次往返。
+        """
         items: list[TodoItemSchema] = []
         total = 0
 
@@ -548,15 +522,29 @@ class DashboardService:
             # EMT 只能看到自己分管的合约（与 contract_service._assert_node_role 口径一致）
             if "emt" in role_codes:
                 conditions.append(or_(ContractModel.approval_status != "pending_emt", ContractModel.emt_id == user_id))
-            total += int((await db.execute(select(func.count()).select_from(ContractModel).where(*conditions))).scalar() or 0)
-            rows = (await db.execute(select(ContractModel.id, ContractModel.dept_name).where(*conditions).order_by(ContractModel.id.asc()).limit(limit))).all()
+            rows = (
+                await db.execute(
+                    select(ContractModel.id, ContractModel.dept_name, func.count().over().label("total"))
+                    .where(*conditions)
+                    .order_by(ContractModel.id.asc())
+                    .limit(limit)
+                )
+            ).all()
+            total += int(rows[0].total) if rows else 0
             items += [TodoItemSchema(type="contract", title=f"{row.dept_name} 经营合约审批", biz_id=row.id, path=TODO_PATH_BY_TYPE["contract"], deadline=None) for row in rows]
 
         index_statuses = [status for role, status in INDEX_TODO_STATUS_BY_ROLE.items() if role in role_codes]
         if index_statuses:
             conditions = [IndexChangeModel.status.in_(index_statuses), IndexChangeModel.is_deleted.is_(False)]
-            total += int((await db.execute(select(func.count()).select_from(IndexChangeModel).where(*conditions))).scalar() or 0)
-            rows = (await db.execute(select(IndexChangeModel.id, IndexChangeModel.index_name, IndexChangeModel.change_type).where(*conditions).order_by(IndexChangeModel.id.asc()).limit(limit))).all()
+            rows = (
+                await db.execute(
+                    select(IndexChangeModel.id, IndexChangeModel.index_name, IndexChangeModel.change_type, func.count().over().label("total"))
+                    .where(*conditions)
+                    .order_by(IndexChangeModel.id.asc())
+                    .limit(limit)
+                )
+            ).all()
+            total += int(rows[0].total) if rows else 0
             items += [
                 TodoItemSchema(
                     type="index_change",
@@ -571,8 +559,15 @@ class DashboardService:
         score_statuses = [status for role, status in SCORE_TODO_STATUS_BY_ROLE.items() if role in role_codes]
         if score_statuses:
             conditions = [ScoreReviewModel.status.in_(score_statuses), ScoreReviewModel.is_deleted.is_(False)]
-            total += int((await db.execute(select(func.count()).select_from(ScoreReviewModel).where(*conditions))).scalar() or 0)
-            rows = (await db.execute(select(ScoreReviewModel.id, ScoreReviewModel.dept_name).where(*conditions).order_by(ScoreReviewModel.id.asc()).limit(limit))).all()
+            rows = (
+                await db.execute(
+                    select(ScoreReviewModel.id, ScoreReviewModel.dept_name, func.count().over().label("total"))
+                    .where(*conditions)
+                    .order_by(ScoreReviewModel.id.asc())
+                    .limit(limit)
+                )
+            ).all()
+            total += int(rows[0].total) if rows else 0
             items += [TodoItemSchema(type="review", title=f"{row.dept_name} 得分评审", biz_id=row.id, path=TODO_PATH_BY_TYPE["review"], deadline=None) for row in rows]
 
         return total, items

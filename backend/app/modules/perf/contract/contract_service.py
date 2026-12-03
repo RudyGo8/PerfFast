@@ -715,6 +715,8 @@ class ContractService:
         by_id = {row.id: row for row in existing_rows}
         by_uuid = {row.uuid: row for row in existing_rows}
         by_strategy = {row.strategy_level2_id: row for row in existing_rows if row.source == SOURCE_STRATEGY and row.strategy_level2_id}
+        # 战略/指标库引用一次性预加载，循环内只做字典查找（原先每个新行各查一次）
+        strategy_sources, level1_names, libraries_by_id, libraries_by_uuid = await self._preload_target_sources(contract=contract, items=items, existing_rows=existing_rows)
 
         plan: list[ContractTargetModel] = []
         matched: set[int] = set()
@@ -744,9 +746,16 @@ class ContractService:
                     raise CustomException(msg="目标行重复提交", code=RET.PARAMERR.code)
                 matched.add(row.id)
                 self._assert_target_mutable(row=row, item=item)
-                await self._assign_target(row=row, item=item)
+                self._assign_target(row=row, item=item, libraries_by_id=libraries_by_id, libraries_by_uuid=libraries_by_uuid)
             else:
-                row = await self._build_new_target(contract=contract, item=item, temp_seq=-(1000000 + len(plan)))
+                row = self._build_new_target(
+                    contract=contract,
+                    item=item,
+                    temp_seq=-(1000000 + len(plan)),
+                    strategy_sources=strategy_sources,
+                    level1_names=level1_names,
+                    libraries_by_id=libraries_by_id,
+                )
                 self.db.add(row)
             plan.append(row)
 
@@ -773,7 +782,77 @@ class ContractService:
         # G6 第一道闸：权重齐备时必须 = 100
         self._check_weight_total([row.weight for row in plan], require_complete=False)
 
-    async def _build_new_target(self, *, contract: ContractModel, item: ContractTargetInSchema, temp_seq: int) -> ContractTargetModel:
+    async def _preload_target_sources(
+        self,
+        *,
+        contract: ContractModel,
+        items: list[ContractTargetInSchema],
+        existing_rows: list[ContractTargetModel],
+    ) -> tuple[dict[int, StrategyL2Model], dict[int, str], dict[int, IndexLibraryModel], dict[str, IndexLibraryModel]]:
+        """预加载目标行引用的战略承接 / 一级策略名 / 指标库条目。
+
+        每类来源最多一条查询；非法 ID 不在此处报错，仍由 `_parse_source_id` 在循环内按原顺序拒绝。
+        已有指标库行缺快照时也要回查（可能是数字 ID，也可能是迁移保留的旧库 UUID）。
+        """
+        strategy_ids: set[int] = set()
+        library_ids: set[int] = set()
+        library_uuids: set[str] = set()
+        for item in items:
+            if item.source == SOURCE_STRATEGY and item.strategy_level2_id:
+                raw = str(item.strategy_level2_id)
+                if raw.isdigit():
+                    strategy_ids.add(int(raw))
+            elif item.source == SOURCE_LIBRARY and item.index_library_id:
+                raw = str(item.index_library_id)
+                if raw.isdigit():
+                    library_ids.add(int(raw))
+                else:
+                    library_uuids.add(raw)
+        for row in existing_rows:
+            if row.source != SOURCE_LIBRARY or (row.index_snapshot and row.index_library_uuid):
+                continue
+            raw = str(row.index_library_id or "")
+            if raw.isdigit():
+                library_ids.add(int(raw))
+            elif raw:
+                library_uuids.add(raw)
+
+        dept = await self._get_dept(contract.dept_id) if strategy_ids else None
+        strategy_sources: dict[int, StrategyL2Model] = {}
+        level1_names: dict[int, str] = {}
+        if dept is not None:
+            rows = (
+                await self.db.execute(
+                    select(StrategyL2Model).where(
+                        StrategyL2Model.id.in_(strategy_ids),
+                        StrategyL2Model.is_deleted.is_(False),
+                        StrategyL2Model.status == "active",
+                        or_(StrategyL2Model.dept_id == dept.id, StrategyL2Model.dept_name == dept.name),
+                    )
+                )
+            ).scalars().all()
+            strategy_sources = {row.id: row for row in rows}
+            level1_ids = {row.level1_id for row in rows if row.level1_id}
+            if level1_ids:
+                level1_names = dict((await self.db.execute(select(StrategyL1Model.id, StrategyL1Model.name).where(StrategyL1Model.id.in_(level1_ids)))).all())
+        libraries_by_id: dict[int, IndexLibraryModel] = {}
+        libraries_by_uuid: dict[str, IndexLibraryModel] = {}
+        if library_ids:
+            libraries_by_id = {row.id: row for row in (await self.db.execute(select(IndexLibraryModel).where(IndexLibraryModel.id.in_(library_ids)))).scalars().all()}
+        if library_uuids:
+            libraries_by_uuid = {str(row.uuid): row for row in (await self.db.execute(select(IndexLibraryModel).where(IndexLibraryModel.uuid.in_(library_uuids)))).scalars().all()}
+        return strategy_sources, level1_names, libraries_by_id, libraries_by_uuid
+
+    def _build_new_target(
+        self,
+        *,
+        contract: ContractModel,
+        item: ContractTargetInSchema,
+        temp_seq: int,
+        strategy_sources: dict[int, StrategyL2Model],
+        level1_names: dict[int, str],
+        libraries_by_id: dict[int, IndexLibraryModel],
+    ) -> ContractTargetModel:
         """新增目标：字段取自真实上游数据，不信任客户端伪造的名称/类型/衡量维度。
 
         - `manual`：名称/类型/衡量维度/目标值/权重均由用户填写（不允许手工录入战略指标）；
@@ -806,8 +885,8 @@ class ContractService:
                 weight=weight,
             )
         if item.source == SOURCE_STRATEGY:
-            strategy = await self._load_strategy_source(dept_id=contract.dept_id, raw_id=item.strategy_level2_id)
-            level1_name = await self.db.scalar(select(StrategyL1Model.name).where(StrategyL1Model.id == strategy.level1_id))
+            strategy = self._load_strategy_source(sources=strategy_sources, raw_id=item.strategy_level2_id)
+            level1_name = level1_names.get(strategy.level1_id)
             weight = parse_decimal(item.weight, "权重")
             self._assert_weight_range(weight)
             return ContractTargetModel(
@@ -822,7 +901,7 @@ class ContractService:
                 strategy_level2_id=str(strategy.id),
             )
         if item.source == SOURCE_LIBRARY:
-            library = await self._load_library_source(raw_id=item.index_library_id)
+            library = self._load_library_source(libraries=libraries_by_id, raw_id=item.index_library_id)
             weight = parse_decimal(item.weight, "权重")
             self._assert_weight_range(weight)
             return ContractTargetModel(
@@ -866,25 +945,18 @@ class ContractService:
         if index_type == INDEX_TYPE_STRATEGY:
             raise CustomException(msg="战略指标由部门战略承接带入，不能手工新增", code=RET.PARAMERR.code)
 
-    async def _load_strategy_source(self, *, dept_id: int, raw_id: str | None) -> StrategyL2Model:
+    def _load_strategy_source(self, *, sources: dict[int, StrategyL2Model], raw_id: str | None) -> StrategyL2Model:
         """校验二级策略存在且属于该部门（旧库 dept_id 全空，按 dept_name 精确匹配）。"""
         strategy_id = self._parse_source_id(raw_id, "二级战略ID")
-        dept = await self._get_dept(dept_id)
-        stmt = select(StrategyL2Model).where(
-            StrategyL2Model.id == strategy_id,
-            StrategyL2Model.is_deleted.is_(False),
-            StrategyL2Model.status == "active",
-            or_(StrategyL2Model.dept_id == dept.id, StrategyL2Model.dept_name == dept.name),
-        )
-        strategy = (await self.db.execute(stmt)).scalars().first()
+        strategy = sources.get(strategy_id)
         if strategy is None:
             raise CustomException(msg="战略承接不存在或不属于该部门", code=RET.PARAMERR.code)
         return strategy
 
-    async def _load_library_source(self, *, raw_id: str | None) -> IndexLibraryModel:
+    def _load_library_source(self, *, libraries: dict[int, IndexLibraryModel], raw_id: str | None) -> IndexLibraryModel:
         """校验指标库指标存在且启用。"""
         library_id = self._parse_source_id(raw_id, "指标库ID")
-        library = await self.db.get(IndexLibraryModel, library_id)
+        library = libraries.get(library_id)
         if library is None or library.is_deleted or library.status != 0:
             raise CustomException(msg="指标库指标不存在或已停用", code=RET.PARAMERR.code)
         return library
@@ -917,7 +989,14 @@ class ContractService:
             if not _same_text(incoming, current):
                 raise CustomException(msg=f"{label}由目标来源锁定，不允许修改", code=RET.PARAMERR.code)
 
-    async def _assign_target(self, *, row: ContractTargetModel, item: ContractTargetInSchema) -> None:
+    def _assign_target(
+        self,
+        *,
+        row: ContractTargetModel,
+        item: ContractTargetInSchema,
+        libraries_by_id: dict[int, IndexLibraryModel],
+        libraries_by_uuid: dict[str, IndexLibraryModel],
+    ) -> None:
         """按来源写入可编辑字段；`cap_score` 在目标页只读，一律保留库中值。
 
         四列审批意见不属于目标制定页的编辑范围：只由审批节点写入，目标保存不得覆盖。
@@ -933,7 +1012,7 @@ class ContractService:
             row.weight = parse_decimal(item.weight, "权重")
             self._assert_weight_range(row.weight)
             if row.source == SOURCE_LIBRARY:
-                await self._backfill_library_snapshot(row)
+                self._backfill_library_snapshot(row, libraries_by_id, libraries_by_uuid)
             return
         if not (item.index_name or "").strip():
             raise CustomException(msg="指标名称不能为空", code=RET.PARAMERR.code)
@@ -945,17 +1024,21 @@ class ContractService:
         row.weight = parse_decimal(item.weight, "权重")
         self._assert_weight_range(row.weight)
 
-    async def _backfill_library_snapshot(self, row: ContractTargetModel) -> None:
+    def _backfill_library_snapshot(
+        self,
+        row: ContractTargetModel,
+        libraries_by_id: dict[int, IndexLibraryModel],
+        libraries_by_uuid: dict[str, IndexLibraryModel],
+    ) -> None:
         """旧库引用行补写稳定 UUID 与版本快照（已有快照不覆盖，保持冻结语义）。"""
         if row.index_snapshot and row.index_library_uuid:
             return
         raw_id = str(row.index_library_id or "")
-        library: IndexLibraryModel | None = None
         if raw_id.isdigit():
-            library = await self.db.get(IndexLibraryModel, int(raw_id))
-        elif raw_id:
+            library = libraries_by_id.get(int(raw_id))
+        else:
             # 迁移行保存的是旧库 uuid（ETL 原样保留），按稳定 uuid 回查
-            library = (await self.db.execute(select(IndexLibraryModel).where(IndexLibraryModel.uuid == raw_id))).scalars().first()
+            library = libraries_by_uuid.get(raw_id) if raw_id else None
         if library is None or library.is_deleted:
             return
         row.index_library_uuid = library.uuid
