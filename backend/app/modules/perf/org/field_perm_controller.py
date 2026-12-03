@@ -1,6 +1,6 @@
 """绩效业务 · 字段权限接口。"""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, Query, Security
 from fastapi.responses import JSONResponse
@@ -17,9 +17,30 @@ from .field_perm_schema import (
     FieldPermissionOutSchema,
     FieldPermissionSaveSchema,
 )
-from .field_perm_service import FieldPermService
+from .field_perm_service import FieldPermService, effective_field_permissions
 
 PerfFieldPermRouter = APIRouter(route_class=OperationLogRoute, prefix="/field-perm", tags=["绩效·字段权限"])
+
+
+FIELD_READ_PERMISSION = {
+    "contract_target": "module_perf:contract:query",
+    "self_evaluation": "module_perf:review:query",
+    "score_review": "module_perf:review:query",
+    "data_collection": "module_perf:demand:query",
+    "perf_summary": "module_perf:review:query",
+}
+
+
+@PerfFieldPermRouter.get("/effective", summary="查询当前身份的字段权限", response_model=ResponseSchema[dict[str, str]])
+async def get_effective_field_permission_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(sorted(set(FIELD_READ_PERMISSION.values()))))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    object_code: Annotated[
+        Literal["contract_target", "self_evaluation", "score_review", "data_collection", "perf_summary"], Query(),
+    ],
+) -> JSONResponse:
+    await AuthPermission([FIELD_READ_PERMISSION[object_code]])(auth)
+    return SuccessResponse(data=await effective_field_permissions(db, auth, object_code))
 
 
 @PerfFieldPermRouter.get("/objects", summary="查询字段权限对象元数据", response_model=ResponseSchema[list[FieldPermissionObjectSchema]])

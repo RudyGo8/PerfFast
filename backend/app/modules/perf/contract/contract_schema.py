@@ -317,6 +317,7 @@ class ContractTargetSheetOutSchema(BaseModel):
 
     contract: ContractDetailOutSchema | None = Field(default=None, description="合约（该部门本期未制定时为空）")
     targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标行")
+    field_permissions: dict[str, str] = Field(default_factory=dict, description="当前身份的字段权限")
     dept: ContractDeptOptionSchema | None = Field(default=None, description="部门信息")
     period: ContractPeriodOptionSchema | None = Field(default=None, description="周期信息")
 

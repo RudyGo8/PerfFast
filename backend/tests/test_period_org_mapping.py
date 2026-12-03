@@ -64,8 +64,11 @@ async def mapping_db():
                     UserModel(id=2, name="业务主管", username="manager_local", feishu_open_id="ou_verified", password="unused"),
                     UserModel(id=3, name="甲方", username="ou_unverified", password="unused"),
                     UserRolesModel(user_id=1, role_id=1),
+                    UserRolesModel(user_id=2, role_id=2),
+                    UserRolesModel(user_id=2, role_id=3),
                     UserRoleDeptModel(user_id=1, role_id=1, dept_id=1),
                     DeptProfileModel(dept_id=1, head_id=1),
+                    DeptProfileModel(dept_id=2),
                 ]
             )
             await db.flush()
@@ -84,8 +87,8 @@ def mapping_row(department="组甲", **fields):
             "dept_head": "负责人",
             "dept_head_employee_no": "00042",
             "emt": "业务主管",
-            "contract_party_a": "甲方",
-            "identities": {"emt": "ou_verified", "contract_party_a": "ou_unverified"},
+            "contract_party_a": "",
+            "identities": {"emt": "ou_verified"},
         }
         | fields
     )
@@ -97,11 +100,11 @@ async def test_cycle_grants_are_isolated_and_sync_is_idempotent(mapping_db):
     rows = [mapping_row(), mapping_row(department="组乙")]
     preview = await service.preview(2, rows)
     assert preview.can_confirm
-    assert {issue.field for issue in preview.issues} == {"contract_party_a"}
+    assert preview.issues == []
     assert {(grant.role_code, grant.user_id) for grant in preview.added} == {("dept_head", 1), ("emt", 2)}
     await service.confirm(2, rows, preview.preview_token)
     assert (await service.detail(1)).rows == []
-    assert set((await mapping_db.execute(select(UserRolesModel.user_id, UserRolesModel.role_id))).all()) == {(1, 1)}
+    assert set((await mapping_db.execute(select(UserRolesModel.user_id, UserRolesModel.role_id))).all()) == {(1, 1), (2, 2), (2, 3)}
     assert (await mapping_db.scalar(select(UserRoleDeptModel.dept_id))) == 1
     assert (await mapping_db.scalar(select(func.count()).select_from(RoleMenusModel))) == 0
 
@@ -112,7 +115,12 @@ async def test_cycle_grants_are_isolated_and_sync_is_idempotent(mapping_db):
     await service.confirm(2, rows, repeated.preview_token)
     assert (await mapping_db.scalar(select(func.count()).select_from(PeriodRoleGrantModel))) == 4
 
-    allowed = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1), permissions=["module_perf:dept:query"]), mapping_db)
+    allowed = OrgMappingService(
+        AuthSchema(
+            user=CoreUserSchema(id=1), permissions=["module_perf:dept:query"],
+            identity={"kind": "dept", "role_code": "dept_head", "dept_id": 1},
+        ), mapping_db,
+    )
     result = await allowed.detail(2)
     assert [row.department for row in result.rows] == ["组甲"]
     assert {grant.dept_id for grant in result.grants} == {1}
@@ -122,8 +130,6 @@ async def test_cycle_grants_are_isolated_and_sync_is_idempotent(mapping_db):
 
 async def test_confirmed_mapping_drives_dept_scope_per_period(mapping_db):
     """映射确认后必须真正决定数据范围，且旧授予不得漏进已确认的周期。"""
-    mapping_db.add(UserRolesModel(user_id=2, role_id=2))  # RBAC 平面：本人持有 emt 角色
-    await mapping_db.flush()
     service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
     head, manager = AuthSchema(user=CoreUserSchema(id=1)), AuthSchema(user=CoreUserSchema(id=2))
 
@@ -176,14 +182,15 @@ async def test_unmatched_edit_keeps_existing_grant_until_explicit_removal(mappin
     existing = [mapping_row()]
     first = await service.preview(2, existing)
     await service.confirm(2, existing, first.preview_token)
-    unresolved = [mapping_row(emt="其他名字", identities={})]
+    unresolved = [mapping_row(emt="其他名字", contract_party_a="甲方", identities={"contract_party_a": "ou_unverified"})]
     second = await service.preview(2, unresolved)
-    assert second.can_confirm and second.removed == []
-    await service.confirm(2, unresolved, second.preview_token)
+    assert not second.can_confirm and second.removed == []
+    with pytest.raises(CustomException, match="未匹配"):
+        await service.confirm(2, unresolved, second.preview_token)
 
     duplicate = await service.preview(2, [mapping_row(), mapping_row()])
     assert not duplicate.can_confirm
-    with pytest.raises(CustomException, match="部门存在"):
+    with pytest.raises(CustomException, match="部门或责任人"):
         await service.confirm(2, duplicate.rows, duplicate.preview_token)
 
     removal = [mapping_row(emt="", identities={})]

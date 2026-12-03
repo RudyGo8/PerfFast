@@ -102,5 +102,29 @@
         "order": 93,
         "data_scope": 1,
         "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "指标协同管理",
+        "code": "index_collab",
+        "status": 0,
+        "order": 94,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "财务角色",
+        "code": "finance",
+        "status": 0,
+        "order": 95,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    },
+    {
+        "name": "战略管理角色",
+        "code": "strategy_admin",
+        "status": 0,
+        "order": 96,
+        "data_scope": 1,
+        "description": "绩效责任角色，菜单和业务操作权限须独立授权"
     }
 ]

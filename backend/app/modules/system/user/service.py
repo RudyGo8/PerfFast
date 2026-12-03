@@ -311,12 +311,15 @@ class UserService:
         user_dict.is_superuser = user.is_superuser
         # 切换身份后只回显该业务角色：前端 `prems` 会从 roles[].menus 汇总权限，
         # 若把全部业务角色都返回，按钮级权限会绕过身份收敛。
-        identity_role = (self.auth.identity or {}).get("role_code")
-        if identity_role is not None and user_dict.roles:
+        identity_role = (self.auth.identity or {}).get("role_code", "")
+        if not user.is_superuser and user_dict.roles:
             user_dict.roles = [
                 role for role in user_dict.roles
-                if role.duty_code is None or role.code == identity_role
+                if role.status == 0 and (role.duty_code is None or role.code == identity_role)
             ]
+            authorized_menus = set(self.auth.menu_ids)
+            for role in user_dict.roles:
+                role.menus = [menu for menu in role.menus or [] if menu.id in authorized_menus]
 
         menu_tree = [MenuTreeOutSchema(**item) for item in traversal_to_tree([menu.model_dump(mode="json") for menu in await self._load_menus()])]
         user_dict.menus = menu_tree

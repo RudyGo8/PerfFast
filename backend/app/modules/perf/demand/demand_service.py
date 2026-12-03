@@ -33,8 +33,12 @@ from app.modules.perf.constants import (
     DEMAND_STATUS_TRANSITIONS,
     FULL_SCOPE_ROLES,
     MODULE_DATA_COLLECTION,
+    OBJECT_DATA_COLLECTION,
+    ROLE_DATA_PROVIDER,
+    ROLE_EDITOR,
 )
-from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
+from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
+from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
@@ -54,6 +58,19 @@ TARGET_TYPE_DATA_DEMAND = "data_demand"
 PROVIDER_EDITABLE_FIELDS: frozenset[str] = frozenset(
     {"update_note", "attachments", "data_links", "dept_internal_note"}
 )
+
+DEMAND_FIELDS = {
+    "demandName": ("demand_content",),
+    "demandDesc": ("demand_description",),
+    "supportIndices": ("supporting_indexes",),
+    "provideDept": ("provider_dept_id", "provider_dept_name"),
+    "owner": ("owner_id", "owner_name"),
+    "status": ("status", "submitted_at"),
+    "updateNotes": ("update_note",),
+    "dataAttachments": ("attachments",),
+    "dataLinks": ("data_links",),
+    "remark": ("remark", "dept_internal_note"),
+}
 
 
 def _same(current: Any, new: Any) -> bool:
@@ -86,16 +103,20 @@ class DataDemandService:
         offset = (page_no - 1) * page_size
         rows = (await self.db.execute(stmt.order_by(*self._parse_order(order_by)).offset(offset).limit(page_size))).all()
 
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_DATA_COLLECTION)
         return PageResultSchema(
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=offset + page_size < total,
-            items=[self._row_to_out(row) for row in rows],
+            items=[mask_hidden_fields(self._row_to_out(row), levels, DEMAND_FIELDS) for row in rows],
         )
 
     async def create(self, data: DataDemandCreateSchema) -> DataDemandOutSchema:
         """新建数据需求（状态默认「待承接」）。"""
+        if not self.auth.user.is_superuser and not await self._is_admin_role():
+            raise CustomException(msg="当前身份不可新建数据需求", code=RET.FORBIDDEN.code)
+        await self._assert_fields(data.model_fields_set)
         await self._ensure_period(period_id=data.period_id)
         provider_dept_name = await self._resolve_dept_name(dept_id=data.provider_dept_id)
         owner_name = await self._resolve_owner_name(owner_id=data.owner_id)
@@ -154,6 +175,7 @@ class DataDemandService:
         # 鉴权必须先于「无变更」早退：否则提交与当前值相同的入参即可拿回任意一条记录，
         # 把无-op 更新变成越权读通道。
         await self._assert_can_edit(row=row, fields=changed.keys())
+        await self._assert_fields(changed.keys())
         if not changed:
             return await self._to_out(id=id)
 
@@ -192,7 +214,10 @@ class DataDemandService:
         row = await self._get_or_404(id=id)
         # 状态与字段同口径鉴权：仅运营/管理员或承接负责人本人可改状态。
         # 缺少这一步时，任何持有 demand:status 权限的账号都能改动任意一条数据需求的状态。
+        if ROLE_EDITOR in await get_user_role_codes(self.auth, self.db):
+            raise CustomException(msg="辅助编辑者不可流转数据需求", code=RET.FORBIDDEN.code)
         await self._assert_can_edit(row=row, fields=())
+        await self._assert_fields({"status"})
         allowed = DEMAND_STATUS_TRANSITIONS.get(row.status, ())
         if data.status not in allowed:
             raise CustomException(
@@ -233,32 +258,34 @@ class DataDemandService:
         )
         stmt = stmt.where(DataDemandModel.is_deleted == False)  # noqa: E712
 
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_DATA_COLLECTION)
         if search is not None:
             if search.period_code:
                 stmt = stmt.where(PeriodModel.period_code == search.period_code)
             if search.category:
                 stmt = stmt.where(DataDemandModel.category == search.category)
-            if search.status:
+            if search.status and levels.get("status") != "hidden":
                 stmt = stmt.where(DataDemandModel.status == search.status)
-            if search.provider_dept_id is not None:
+            if search.provider_dept_id is not None and levels.get("provideDept") != "hidden":
                 stmt = stmt.where(DataDemandModel.provider_dept_id == search.provider_dept_id)
-            if search.owner_id is not None:
+            if search.owner_id is not None and levels.get("owner") != "hidden":
                 stmt = stmt.where(DataDemandModel.owner_id == search.owner_id)
             if search.keyword:
                 like = f"%{search.keyword}%"
-                stmt = stmt.where(
-                    or_(DataDemandModel.demand_content.ilike(like), DataDemandModel.demand_description.ilike(like))
-                )
+                filters = [
+                    column.ilike(like) for code, column in (
+                        ("demandName", DataDemandModel.demand_content),
+                        ("demandDesc", DataDemandModel.demand_description),
+                    ) if levels.get(code) != "hidden"
+                ]
+                stmt = stmt.where(or_(DataDemandModel.id < 0, *filters))
 
-        scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION)
-        if scope is not None:
-            # 无任何部门授权时仍保留「本人承接」可见，与旧 data_provider 口径一致
-            stmt = stmt.where(
-                or_(
-                    DataDemandModel.provider_dept_id.in_(scope),
-                    DataDemandModel.owner_id == (self.auth.user.id if self.auth.user else None),
-                )
-            )
+        scope_filter = await period_dept_scope_filter(
+            self.auth, self.db, DataDemandModel.period_id, DataDemandModel.provider_dept_id, MODULE_DATA_COLLECTION,
+        )
+        if ROLE_DATA_PROVIDER in await get_user_role_codes(self.auth, self.db):
+            scope_filter = or_(scope_filter, DataDemandModel.owner_id == self.auth.user.id)
+        stmt = stmt.where(scope_filter)
         return stmt
 
     async def _to_out(self, id: int) -> DataDemandOutSchema:
@@ -272,7 +299,8 @@ class DataDemandService:
         ).first()
         if row is None:
             raise CustomException(msg="数据需求不存在", code=RET.NOT_FOUND.code)
-        return self._row_to_out(row)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_DATA_COLLECTION)
+        return mask_hidden_fields(self._row_to_out(row), levels, DEMAND_FIELDS)
 
     @staticmethod
     def _row_to_out(row: Any) -> DataDemandOutSchema:
@@ -300,7 +328,11 @@ class DataDemandService:
         user = self.auth.user
         if user.id and (user.is_superuser or await self._is_admin_role()):
             return
-        if row.owner_id is not None and row.owner_id == user.id:
+        role_codes = await get_user_role_codes(self.auth, self.db)
+        scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION, row.period_id)
+        eligible_editor = ROLE_EDITOR in role_codes and row.provider_dept_id in (scope or [])
+        owns_demand = ROLE_DATA_PROVIDER in role_codes and row.owner_id == user.id
+        if eligible_editor or owns_demand:
             forbidden = set(fields) - PROVIDER_EDITABLE_FIELDS
             if forbidden:
                 raise CustomException(
@@ -309,6 +341,11 @@ class DataDemandService:
                 )
             return
         raise CustomException(msg="无权修改该数据需求", code=RET.FORBIDDEN.code)
+
+    async def _assert_fields(self, names: Iterable[str]) -> None:
+        changed = set(names)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_DATA_COLLECTION)
+        assert_editable_fields(levels, {code for code, fields in DEMAND_FIELDS.items() if changed.intersection(fields)})
 
     async def _is_admin_role(self) -> bool:
         """当前用户是否持有全量数据范围角色（运营/管理员等）。"""

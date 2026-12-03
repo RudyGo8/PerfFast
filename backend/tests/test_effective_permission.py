@@ -189,7 +189,7 @@ async def test_ops_identity_keeps_full_scope(perm_db):
 
 
 class FakeRedis:
-    """会话读改写所需的最小 Redis 替身（CAS 走不通时服务会回落到 set）。"""
+    """会话读改写所需的最小 Redis 替身（实现原子比较交换）。"""
 
     def __init__(self) -> None:
         self.store: dict[str, bytes] = {}
@@ -204,8 +204,11 @@ class FakeRedis:
     async def ttl(self, key: str) -> int:
         return 3600 if key in self.store else -2
 
-    async def eval(self, *args, **kwargs):
-        return 0
+    async def eval(self, script, number_of_keys, key, expected, value, expire):
+        if self.store.get(key) != expected.encode():
+            return 0
+        await self.set(key, value, ex=expire)
+        return 1
 
 
 async def test_identity_list_switches_and_resets(perm_db):
@@ -236,8 +239,8 @@ async def test_identity_list_switches_and_resets(perm_db):
     assert stored["identity"] == {"kind": "dept", "role_code": "dept_head", "dept_id": 2}
 
     reset = await IdentityService(auth, perm_db).reset(redis=redis)
-    assert reset.active is None
-    assert "identity" not in json.loads(redis.store["user_session:s1"])
+    assert reset.active == keys[0]
+    assert json.loads(redis.store["user_session:s1"])["identity"]["dept_id"] == 1
 
 
 async def test_normal_user_login_has_no_business_scope(perm_db):

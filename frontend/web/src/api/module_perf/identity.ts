@@ -20,7 +20,7 @@ export interface PerfIdentityItem {
 
 export interface PerfIdentityList {
   items: PerfIdentityItem[];
-  /** 当前生效身份键；null 表示未切换（沿用角色聚合） */
+  /** 当前生效身份键；null 表示未激活业务身份 */
   active: string | null;
   /** 建议默认身份（管理员默认非管理员身份） */
   default_key: string | null;
@@ -47,7 +47,7 @@ const PerfIdentityAPI = {
     });
   },
 
-  /** 退出身份，恢复角色聚合口径 */
+  /** 恢复服务端默认身份 */
   reset() {
     return request<ApiResponse<PerfIdentityList>>({
       url: `${API_PATH}/identity`,

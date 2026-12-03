@@ -121,7 +121,9 @@
                   {{ t("module_perf.initialReview.reject") }}
                 </ElButton>
                 <ElButton
-                  v-if="activeGroup"
+                  v-if="
+                    activeGroup && fieldEditable('initialScore') && fieldEditable('reviewComment')
+                  "
                   v-hasPerm="'module_perf:review:approve'"
                   type="primary"
                   :loading="approving"
@@ -201,10 +203,15 @@
                 >
                   <template #default="{ row }">{{ formatScore(row.weight) }}%</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.initialReview.col.score')" width="150">
+                <ElTableColumn
+                  v-if="fieldVisible('initialScore')"
+                  :label="t('module_perf.initialReview.col.score')"
+                  width="150"
+                >
                   <template #default="{ row }">
                     <ElInputNumber
                       v-model="row.review_score"
+                      :disabled="!fieldEditable('initialScore')"
                       :min="0"
                       :max="150"
                       :step="1"
@@ -214,10 +221,15 @@
                     />
                   </template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.initialReview.col.note')" min-width="260">
+                <ElTableColumn
+                  v-if="fieldVisible('reviewComment')"
+                  :label="t('module_perf.initialReview.col.note')"
+                  min-width="260"
+                >
                   <template #default="{ row }">
                     <ElInput
                       v-model="row.review_note"
+                      :disabled="!fieldEditable('reviewComment')"
                       type="textarea"
                       :rows="1"
                       :placeholder="t('module_perf.initialReview.notePlaceholder')"
@@ -282,6 +294,10 @@
 </template>
 
 <script setup lang="ts">
+import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("score_review");
+
 defineOptions({
   name: "ModulePerfInitialReview",
   inheritAttrs: false,
@@ -431,6 +447,7 @@ async function handleReject() {
 }
 
 onMounted(async () => {
+  await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   await loadData();

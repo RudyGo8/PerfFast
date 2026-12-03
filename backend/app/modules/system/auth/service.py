@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET, EnvironmentEnum, RedisInitKeyConfig
 from app.config.setting import settings
-from app.core.base_schema import AuthSchema, JWTOutSchema, JWTPayloadSchema
+from app.core.base_schema import AuthSchema, CoreUserSchema, JWTOutSchema, JWTPayloadSchema
 from app.core.database import async_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
@@ -152,15 +152,18 @@ class LoginService:
         if not user.is_superuser and hasattr(user, "roles"):
             for role in user.roles:
                 if role and role.status == 0 and not role.is_deleted:
-                    if identity_scoped and role.duty_code is not None and role.code != identity_role_code:
-                        continue
+                    inactive_duty = identity_scoped and role.duty_code is not None and role.code != identity_role_code
                     if hasattr(role, "menus"):
                         for menu in role.menus:
                             if (
                                 menu and menu.status == 0 and not menu.is_deleted
+                                and (not inactive_duty or menu.permission == "module_perf:dashboard:query")
                                 and not (
                                     role.code == "USER" and menu.permission
-                                    and menu.permission.startswith(("module_system:user:", "module_system:role:"))
+                                    and (
+                                        menu.permission.startswith(("module_system:user:", "module_system:role:"))
+                                        or menu.permission.startswith("module_perf:") and menu.permission != "module_perf:dashboard:query"
+                                    )
                                 )
                             ):
                                 menu_ids.append(menu.id)
@@ -266,6 +269,7 @@ class LoginService:
 
         token = await cls.create_token(
             request=request,
+            db=db,
             redis=redis,
             user=user,
             login_type=login_form.login_type,
@@ -373,6 +377,7 @@ class LoginService:
         cls,
         request: Request,
         redis: Redis,
+        db: AsyncSession,
         user: UserModel,
         login_type: str,
         login_location: str | None = None,
@@ -394,7 +399,12 @@ class LoginService:
 
         now = datetime.now()
 
-        permissions, menu_ids = LoginService._collect_permissions(user)
+        from app.modules.perf.org.identity_service import IdentityService
+
+        identity = None if user.is_superuser else await IdentityService(
+            AuthSchema(user=CoreUserSchema.model_validate(user)), db
+        ).default_identity()
+        permissions, menu_ids = cls._collect_permissions(user, identity_role_code=(identity or {}).get("role_code", ""))
 
         session_dict = LoginService._build_session_dict(
             user=user,
@@ -407,6 +417,7 @@ class LoginService:
             login_type=login_type,
         )
         # 会话创建时间（UTC）：滑动续期的绝对存活上限判据，见 dependencies._authenticate
+        session_dict["identity"] = identity
         session_dict["created_at"] = datetime.now(UTC).isoformat()
         session_info = json.dumps(session_dict, default=str)
 

@@ -110,12 +110,14 @@
           <ElTableColumn :label="t('module_perf.perfSummary.groupBase')" align="center">
             <ElTableColumn
               prop="dept_name"
+              v-if="fieldVisible('deptName')"
               :label="t('module_perf.perfSummary.col.dept')"
               min-width="150"
               fixed="left"
             />
             <ElTableColumn
               prop="head_name"
+              v-if="fieldVisible('deptHead')"
               :label="t('module_perf.perfSummary.col.assessee')"
               width="100"
             />
@@ -159,6 +161,7 @@
 
           <ElTableColumn :label="t('module_perf.perfSummary.groupChain')" align="center">
             <ElTableColumn
+              v-if="fieldVisible('compositeScore')"
               :label="t('module_perf.perfSummary.col.comprehensive')"
               width="110"
               align="right"
@@ -236,6 +239,7 @@
 
           <ElTableColumn :label="t('module_perf.perfSummary.groupGrade')" align="center">
             <ElTableColumn
+              v-if="fieldVisible('finalScore')"
               :label="t('module_perf.perfSummary.col.final')"
               width="130"
               align="right"
@@ -246,7 +250,12 @@
                 }}</b></template
               >
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.pbc')" width="80" align="center">
+            <ElTableColumn
+              v-if="fieldVisible('finalScore')"
+              :label="t('module_perf.perfSummary.col.pbc')"
+              width="80"
+              align="center"
+            >
               <template #default="{ row }">
                 <ElTag
                   v-if="row.pbc_grade"
@@ -258,12 +267,18 @@
                 <span v-else>—</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.rank')" width="70" align="center">
+            <ElTableColumn
+              v-if="fieldVisible('ranking')"
+              :label="t('module_perf.perfSummary.col.rank')"
+              width="70"
+              align="center"
+            >
               <template #default="{ row }">{{ row.rank ?? "—" }}</template>
             </ElTableColumn>
           </ElTableColumn>
 
           <ElTableColumn
+            v-if="fieldVisible('specialNote')"
             :label="t('module_perf.perfSummary.col.note')"
             min-width="160"
             show-overflow-tooltip
@@ -292,7 +307,12 @@
                 v-hasPerm="'module_perf:review:calibrate'"
                 link
                 type="primary"
-                :disabled="row.archived || row.evaluated === false"
+                :disabled="
+                  row.archived ||
+                  row.evaluated === false ||
+                  !fieldEditable('finalScore') ||
+                  !fieldEditable('specialNote')
+                "
                 @click="openCalibrate(row)"
               >
                 {{ t("module_perf.perfSummary.calibrate") }}
@@ -362,6 +382,10 @@
 </template>
 
 <script setup lang="ts">
+import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("perf_summary");
+
 defineOptions({
   name: "ModulePerfPerfSummary",
   inheritAttrs: false,
@@ -589,6 +613,7 @@ async function handleCalibrate() {
 }
 
 onMounted(async () => {
+  await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   await loadAll();

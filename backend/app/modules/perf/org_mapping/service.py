@@ -22,6 +22,7 @@ from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE
+from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
@@ -133,7 +134,7 @@ class OrgMappingService:
 
     async def detail(self, period_id: int) -> MappingResult:
         await self._period(period_id)
-        scope = await resolve_scope_dept_ids(self.auth, self.db)
+        scope = await resolve_scope_dept_ids(self.auth, self.db, period_id=period_id)
         mappings, grants = await self._current(period_id, scope=scope)
         return MappingResult(
             rows=[MappingRow.model_validate(row.source) for row in mappings],
@@ -202,7 +203,12 @@ class OrgMappingService:
             )
             .order_by(UserModel.id)
         )
-        dept_query = select(DeptModel).where(DeptModel.is_deleted.is_(False), DeptModel.status == 0).order_by(DeptModel.id)
+        dept_query = (
+            select(DeptModel)
+            .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
+            .where(DeptModel.is_deleted.is_(False), DeptModel.status == 0, DeptProfileModel.is_deleted.is_(False))
+            .order_by(DeptModel.id)
+        )
         roles_by_duty: dict[str, list[RoleModel]] = defaultdict(list)
         for role in await self.db.scalars(role_query.with_for_update(read=True) if lock else role_query):
             roles_by_duty[role.duty_code].append(role)
@@ -271,9 +277,6 @@ class OrgMappingService:
                         role_id = next((role.id for role in duty_roles if role.id in held and role.code == role_code), None)
                     if role_id is None:
                         role_id = next((role.id for role in duty_roles if role.id in held), None)
-                    if role_id is None:
-                        # 兼容仍使用固定职责角色的历史映射；用户没有对应角色时不会获得业务数据权限。
-                        role_id = next((role.id for role in duty_roles if role.code == role_code), None)
                 if role_id is None or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
                     issues.append(
                         MappingIssue(
@@ -283,7 +286,7 @@ class OrgMappingService:
                             message="姓名、工号或已核验飞书身份未能唯一一致匹配，未新增授权。如存在仍有效的旧授权，将暂时保留。",
                         )
                     )
-                    if prior and prior.user_id in eligible_user_ids and prior.role_id in eligible_role_ids:
+                    if prior and prior.user_id in eligible_user_ids and prior.role_id in eligible_role_ids & memberships[prior.user_id]:
                         desired[key] = prior
                     continue
                 desired[key] = GrantView(
@@ -303,7 +306,7 @@ class OrgMappingService:
         added = [new[key] for key in sorted(new.keys() - old.keys())]
         removed = [old[key] for key in sorted(old.keys() - new.keys())]
         grant_list = [new[key] for key in sorted(new)]
-        can_confirm = len(rows) == len(resolved)
+        can_confirm = bool(rows) and not issues
         payload = {
             "operator": self.auth.user.id,
             "period": period_id,
@@ -339,7 +342,7 @@ class OrgMappingService:
         if not hmac.compare_digest(preview.preview_token, preview_token):
             raise CustomException(msg="映射或授权已变化，请重新预览", code=RET.CONFLICT.code)
         if not preview.can_confirm:
-            raise CustomException(msg="部门存在未匹配或冲突，请修正后重新预览", code=RET.CONFLICT.code)
+            raise CustomException(msg="部门或责任人存在未匹配或冲突，请修正后重新预览", code=RET.CONFLICT.code)
         existing, _ = await self._current(period_id)
         if [row.source for row in existing] != [row.model_dump() for row in rows] or any(row.dept_id != plan.departments[row.row_number] for row in existing):
             await self.db.execute(delete(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id))

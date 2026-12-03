@@ -102,9 +102,9 @@ export interface PerfSelfEvalQuery {
 export interface PerfSelfEvalSaveItem {
   contract_target_id?: number | null;
   index_name?: string;
-  progress_grade: ProgressGrade;
-  completion_description: string;
-  next_quarter_plan: string;
+  progress_grade?: ProgressGrade;
+  completion_description?: string;
+  next_quarter_plan?: string;
 }
 
 export interface PerfSelfEvalPayload {
@@ -145,7 +145,12 @@ export interface PerfInitialReviewGroup {
 export interface PerfInitialReviewPayload {
   dept_id: number;
   period_code: string;
-  scores: Array<{ contract_target_id?: number | null; index_name?: string; review_score: number; review_note: string }>;
+  scores: Array<{
+    contract_target_id?: number | null;
+    index_name?: string;
+    review_score: number;
+    review_note: string;
+  }>;
 }
 
 /** 得分评审指标明细 */

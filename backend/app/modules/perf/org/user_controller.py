@@ -116,15 +116,15 @@ async def switch_identity_controller(
     return SuccessResponse(data=result, msg="切换身份成功")
 
 
-@PerfUserRouter.delete("/identity", summary="退出绩效身份", response_model=ResponseSchema[IdentityListOutSchema])
+@PerfUserRouter.delete("/identity", summary="恢复默认绩效身份", response_model=ResponseSchema[IdentityListOutSchema])
 async def reset_identity_controller(
     auth: Annotated[AuthSchema, Security(get_current_user)],
     db: Annotated[AsyncSession, Depends(db_getter)],
     redis: Annotated[Redis, Depends(redis_getter)],
 ) -> JSONResponse:
-    """清除身份，恢复角色聚合口径。"""
+    """恢复服务端默认身份。"""
     result: IdentityListOutSchema = await IdentityService(auth, db).reset(redis=redis)
-    return SuccessResponse(data=result, msg="已退出绩效身份")
+    return SuccessResponse(data=result, msg="已恢复默认绩效身份")
 
 
 @PerfRoleRouter.get("/list", summary="查询业务角色", response_model=ResponseSchema[list[PerfRoleOutSchema]])

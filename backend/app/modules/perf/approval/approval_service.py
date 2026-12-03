@@ -26,7 +26,7 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_APPROVE,
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SUBMIT,
-    ROLE_SYSTEM_ADMIN,
+    ROLE_EDITOR,
 )
 from app.modules.perf.org.scope import get_user_role_codes
 
@@ -58,6 +58,8 @@ class ApprovalService:
     async def submit(self, data: ApprovalSubmitSchema) -> ApprovalInstanceOutSchema:
         """提交审批：创建实例 + 节点 + 流水（同一事务）。"""
         operator = await self._operator()
+        if ROLE_EDITOR in operator.role_codes:
+            raise CustomException(msg="辅助编辑者不可提交或处理审批", code=RET.FORBIDDEN.code)
         instance = await engine.submit(
             self.db,
             biz_type=data.biz_type,
@@ -101,6 +103,8 @@ class ApprovalService:
     async def resubmit(self, data: ApprovalResubmitSchema) -> ApprovalInstanceOutSchema:
         """驳回后重新提交（仅 allow 策略可用）。"""
         operator = await self._operator()
+        if ROLE_EDITOR in operator.role_codes:
+            raise CustomException(msg="辅助编辑者不可提交或处理审批", code=RET.FORBIDDEN.code)
         instance = await engine.resubmit(self.db, data.instance_id, operator)
         return await self.detail(id=instance.id)
 
@@ -139,6 +143,8 @@ class ApprovalService:
         这里不提交事务：提交后同一会话不可再用，会让后续的详情查询失败。
         """
         operator = await self._operator()
+        if ROLE_EDITOR in operator.role_codes:
+            raise CustomException(msg="辅助编辑者不可提交或处理审批", code=RET.FORBIDDEN.code)
         instance = await engine.act(self.db, instance_id, operator, action, comment, expected_seq=node_seq)
         summary = "审批通过" if action == ACTION_APPROVE else "审批驳回"
         if comment:
@@ -185,7 +191,7 @@ class ApprovalService:
         )
 
     async def _operator(self) -> ApprovalOperator:
-        """组装操作人上下文；`system_admin` 与超管都按管理员代行处理（源系统 system_admin 硬放行）。"""
+        """组装操作人上下文，管理代行仅保留平台超管。"""
         user = self.auth.user
         if not user or not user.id:
             raise CustomException(msg="未登录", code=RET.UNAUTHORIZED.code)
@@ -194,5 +200,5 @@ class ApprovalService:
             id=user.id,
             name=user.name,
             role_codes=frozenset(role_codes),
-            is_admin=bool(user.is_superuser) or ROLE_SYSTEM_ADMIN in role_codes,
+            is_admin=bool(user.is_superuser),
         )

@@ -357,10 +357,6 @@
   },
   {
    "role_code": "editor",
-   "permission": "module_perf:contract:submit"
-  },
-  {
-   "role_code": "editor",
    "permission": "module_perf:dashboard:query"
   },
   {
@@ -374,10 +370,6 @@
   {
    "role_code": "editor",
    "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:demand:status"
   },
   {
    "role_code": "editor",
@@ -398,10 +390,6 @@
   {
    "role_code": "editor",
    "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:review:cross"
   },
   {
    "role_code": "editor",
@@ -706,6 +694,46 @@
   {
    "role_code": "coo",
    "permission": "module_perf:index:approve"
+  },
+  {
+   "role_code": "USER",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:period:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:period:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:demand:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:dashboard:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:period:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:query"
   }
  ],
  "corrections": [

@@ -23,8 +23,8 @@ class IdentityListOutSchema(BaseModel):
     """身份列表与当前生效身份。"""
 
     items: list[IdentityOutSchema] = Field(default_factory=list)
-    active: str | None = Field(default=None, description="当前生效身份键；None 表示未切换（角色聚合）")
-    default_key: str | None = Field(default=None, description="建议默认身份（管理员默认非管理员身份）")
+    active: str | None = Field(default=None, description="当前生效身份键；None 表示未选择业务身份")
+    default_key: str | None = Field(default=None, description="服务端默认非管理员身份")
     stale: bool = Field(default=False, description="会话中的身份已失效，需重新选择")
 
 

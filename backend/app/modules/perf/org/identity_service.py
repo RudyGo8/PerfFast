@@ -30,6 +30,7 @@ from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
     AUDIT_MODULE_PERMISSION,
     AUDIT_TYPE_SWITCH_IDENTITY,
+    ROLE_DEPT_HEAD,
     ROLE_SYSTEM_ADMIN,
 )
 from app.modules.perf.org.scope import (
@@ -83,7 +84,7 @@ class IdentityService:
 
         active: str | None = None
         stale = False
-        if self.auth.identity is not None:
+        if self.auth.identity and self.auth.identity.get("kind") != "none":
             identity = EffectiveIdentity.parse(self.auth.identity)
             candidate = identity_key(identity.kind, identity.role_code, identity.dept_id) if identity else None
             if candidate in keys:
@@ -97,6 +98,13 @@ class IdentityService:
             default_key=self._default_key(items),
             stale=stale,
         )
+
+    async def default_identity(self) -> dict[str, Any]:
+        options = await self.list()
+        target = next((item for item in options.items if item.key == options.default_key), None)
+        if target is None:
+            return {"kind": "none"}
+        return EffectiveIdentity(target.kind, target.role_code, target.dept_id).as_dict()
 
     async def switch(self, redis: Redis, key: str) -> IdentityListOutSchema:
         """校验并写入会话；身份不在当前列表内直接拒绝，不做任何猜测。"""
@@ -129,10 +137,11 @@ class IdentityService:
         return await self.list()
 
     async def reset(self, redis: Redis) -> IdentityListOutSchema:
-        """清除身份，回到「未切换」的角色聚合口径（向后兼容入口）。"""
+        """切回服务端默认身份。"""
         previous = self.auth.identity
-        await self._update_session_identity(redis, None)
-        if previous is not None:
+        identity = await self.default_identity()
+        await self._update_session_identity(redis, identity)
+        if previous != identity:
             await record_audit_log(
                 self.db,
                 operator_id=self.auth.user.id,
@@ -141,14 +150,16 @@ class IdentityService:
                 operation_type=AUDIT_TYPE_SWITCH_IDENTITY,
                 target_type="user_identity",
                 target_id=self.auth.user.id,
-                change_summary="退出绩效身份，恢复角色聚合口径",
+                change_summary="恢复默认绩效身份",
                 before_data={"identity": previous},
-                after_data={"identity": None},
+                after_data={"identity": identity},
             )
-        self.auth.identity = None
+        self.auth.identity = identity
         return await self.list()
 
-    async def _update_session_identity(self, redis: Redis, identity: dict[str, Any] | None) -> None:
+    async def _update_session_identity(
+        self, redis: Redis, identity: dict[str, Any], *, initialize: bool = False,
+    ) -> dict[str, Any]:
         """读-改-写会话；用 compare_and_set 避免覆盖并发更新或复活已登出的会话。"""
         if not self.auth.session_id:
             raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
@@ -159,16 +170,17 @@ class IdentityService:
             raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
         original = raw.decode() if isinstance(raw, bytes) else str(raw)
         session = json.loads(original)
-        if identity is None:
-            session.pop("identity", None)
-        else:
-            session["identity"] = identity
+        if initialize and "identity" in session:
+            existing = session["identity"]
+            return existing if isinstance(existing, dict) else {}
+        session["identity"] = identity
         ttl = await crud.ttl(session_key)
         expire = ttl if isinstance(ttl, int) and ttl > 0 else settings.REFRESH_TOKEN_EXPIRE_SECONDS
         updated = json.dumps(session, ensure_ascii=False, default=str)
         written = await crud.compare_and_set(session_key, original, updated, expire)
-        if not written and not await crud.set(session_key, updated, expire):
+        if not written:
             raise CustomException(msg="身份切换失败，请重试", code=RET.CONFLICT.code)
+        return identity
 
     async def _build_items(self, period_id: int | None) -> list[IdentityOutSchema]:
         roles = await self._granted_roles()
@@ -255,7 +267,5 @@ class IdentityService:
     @staticmethod
     def _default_key(items: list[IdentityOutSchema]) -> str | None:
         """默认身份：优先被考核人，其次职能角色；管理员身份不自动生效（搭建§五.1）。"""
-        for item in items:
-            if item.kind != IDENTITY_KIND_ADMIN:
-                return item.key
-        return items[0].key if items else None
+        department_head = next((item.key for item in items if item.role_code == ROLE_DEPT_HEAD), None)
+        return department_head or next((item.key for item in items if item.kind != IDENTITY_KIND_ADMIN), None)

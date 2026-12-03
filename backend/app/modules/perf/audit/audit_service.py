@@ -15,6 +15,8 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.validator import to_local_datetime
+from app.modules.perf.constants import ROLE_SYSTEM_ADMIN
+from app.modules.perf.org.scope import get_user_role_codes
 from app.utils.excel_util import ExcelUtil
 
 from .audit_schema import AuditLogOutSchema, AuditLogQueryParam
@@ -81,6 +83,10 @@ class AuditLogService:
         self.auth = auth
         self.db = db
 
+    async def _assert_admin(self) -> None:
+        if not self.auth.user.is_superuser and ROLE_SYSTEM_ADMIN not in await get_user_role_codes(self.auth, self.db):
+            raise CustomException(msg="仅管理员身份可查询审计日志", code=RET.FORBIDDEN.code)
+
     async def page(
         self,
         page_no: int = 1,
@@ -89,6 +95,7 @@ class AuditLogService:
         order_by: list[dict[str, str]] | None = None,
     ) -> PageResultSchema[AuditLogOutSchema]:
         """分页查询审计日志，默认按操作时间倒序。"""
+        await self._assert_admin()
         stmt = self._base_stmt(search=search)
 
         total = await self.db.scalar(stmt.with_only_columns(func.count(AuditLogModel.id)).order_by(None)) or 0
@@ -105,6 +112,7 @@ class AuditLogService:
 
     async def export_list(self, search: AuditLogQueryParam | None = None) -> bytes:
         """按当前筛选条件导出审计日志（xlsx，最多 `EXPORT_ROW_LIMIT` 行）。"""
+        await self._assert_admin()
         stmt = self._base_stmt(search=search).order_by(*self._parse_order(None)).limit(EXPORT_ROW_LIMIT)
         rows = (await self.db.execute(stmt)).scalars().all()
         if not rows:

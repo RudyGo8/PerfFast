@@ -10,9 +10,11 @@
 from collections.abc import Collection
 from typing import Final
 
+from pydantic import BaseModel
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import RET
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
@@ -213,3 +215,33 @@ async def get_field_permissions(
         else:
             result[field_code] = LEVEL_EDIT
     return result
+
+
+async def effective_field_permissions(db: AsyncSession, auth: AuthSchema, object_code: str) -> dict[str, str]:
+    """Load effective permissions once per object in the current request."""
+    from app.modules.perf.org.scope import get_user_role_codes
+
+    cache = db.info.setdefault("field_permissions", {})
+    key = (auth.user.id, repr(auth.identity), object_code)
+    if key not in cache:
+        role_codes = await get_user_role_codes(auth, db)
+        cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes)
+    return cache[key]
+
+
+def mask_hidden_fields[T: BaseModel](item: T, levels: dict[str, str], fields: dict[str, tuple[str, ...]]) -> T:
+    """Redact the response model without mutating the underlying ORM row."""
+    hidden = {
+        name: None
+        for code, names in fields.items()
+        if levels.get(code) == "hidden"
+        for name in names
+        if name in type(item).model_fields
+    }
+    return item.model_copy(update=hidden) if hidden else item
+
+
+def assert_editable_fields(levels: dict[str, str], fields: Collection[str]) -> None:
+    forbidden = sorted(field for field in fields if levels.get(field, LEVEL_EDIT) != LEVEL_EDIT)
+    if forbidden:
+        raise CustomException(msg=f"当前身份不可修改字段：{', '.join(forbidden)}", code=RET.FORBIDDEN.code)

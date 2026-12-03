@@ -37,7 +37,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <ElButton
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable"
+            :disabled="!editable || !canChangeRows"
             :icon="Plus"
             @click="handleAddManual"
           >
@@ -45,7 +45,7 @@
           </ElButton>
           <ElButton
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable"
+            :disabled="!editable || !canChangeRows"
             :icon="Collection"
             @click="openLibrary"
           >
@@ -53,7 +53,7 @@
           </ElButton>
           <ElButton
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable"
+            :disabled="!editable || !canChangeRows"
             :icon="Share"
             @click="openStrategy"
           >
@@ -184,7 +184,7 @@
                 {{ t("module_perf.contractTarget.sourceLabel") }}
               </th>
               <th
-                v-for="field in MATRIX_FIELDS"
+                v-for="field in visibleMatrixFields"
                 :key="field.key"
                 class="border border-(--el-border-color-lighter) px-2 py-1 font-medium"
               >
@@ -198,7 +198,7 @@
                 {{ t(row.labelKey) }}
               </td>
               <td
-                v-for="field in MATRIX_FIELDS"
+                v-for="field in visibleMatrixFields"
                 :key="field.key"
                 class="border border-(--el-border-color-lighter) px-2 py-1 text-center"
               >
@@ -236,7 +236,11 @@
             <span v-else class="text-sm">{{ row.strategy_name || "—" }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.index')" min-width="220">
+        <ElTableColumn
+          v-if="fieldVisible('index')"
+          :label="t('module_perf.contractTarget.col.index')"
+          min-width="220"
+        >
           <template #default="{ row }">
             <ElInput
               v-if="canEditCell(row, 'index')"
@@ -255,7 +259,11 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.type')" width="150">
+        <ElTableColumn
+          v-if="fieldVisible('type')"
+          :label="t('module_perf.contractTarget.col.type')"
+          width="150"
+        >
           <template #default="{ row }">
             <ElSelect
               v-if="canEditCell(row, 'type')"
@@ -271,7 +279,11 @@
             <span v-else class="text-sm">{{ row.index_type || "—" }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.dimension')" min-width="200">
+        <ElTableColumn
+          v-if="fieldVisible('dimension')"
+          :label="t('module_perf.contractTarget.col.dimension')"
+          min-width="200"
+        >
           <template #default="{ row }">
             <ElInput
               v-if="canEditCell(row, 'dimension')"
@@ -290,7 +302,11 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.target')" min-width="150">
+        <ElTableColumn
+          v-if="fieldVisible('target')"
+          :label="t('module_perf.contractTarget.col.target')"
+          min-width="150"
+        >
           <template #default="{ row }">
             <ElInput
               v-if="canEditCell(row, 'target')"
@@ -309,7 +325,11 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.weight')" width="130">
+        <ElTableColumn
+          v-if="fieldVisible('weight')"
+          :label="t('module_perf.contractTarget.col.weight')"
+          width="130"
+        >
           <template #default="{ row }">
             <div v-if="canEditCell(row, 'weight')" class="flex items-center gap-1">
               <ElInput v-model="row.weight" class="w-16" size="small" placeholder="—" />
@@ -326,7 +346,11 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('module_perf.contractTarget.col.capScore')" width="120">
+        <ElTableColumn
+          v-if="fieldVisible('capScore')"
+          :label="t('module_perf.contractTarget.col.capScore')"
+          width="120"
+        >
           <template #default="{ row }">
             <span class="inline-flex items-center gap-1">
               <span class="text-sm">{{ row.cap_score ? `${row.cap_score}分` : "100分" }}</span>
@@ -367,7 +391,7 @@
         >
           <template #default="{ row }">
             <ElButton
-              v-if="editable && row.source !== 'strategy'"
+              v-if="editable && canChangeRows && row.source !== 'strategy'"
               v-hasPerm="'module_perf:contract:edit'"
               link
               type="danger"
@@ -412,7 +436,7 @@
             class="font-semibold"
             :class="weightWarning ? 'text-(--el-color-danger)' : 'text-(--el-color-success)'"
           >
-            {{ weightTotalStr }}%
+            {{ fieldVisible("weight") ? `${weightTotalStr}%` : "—" }}
             <span v-if="weightWarning" class="ml-1 font-normal">
               {{ weightDiffText }}
             </span>
@@ -676,6 +700,25 @@ const OPINION_COLUMNS = [
 ] as const;
 
 type MatrixFieldKey = (typeof MATRIX_FIELDS)[number]["key"];
+const fieldCodes: Partial<Record<MatrixFieldKey, string>> = {
+  index: "indexName",
+  type: "indexType",
+  dimension: "measureDim",
+  target: "yearTarget",
+  weight: "weight",
+  capScore: "scoreCeiling",
+};
+const fieldPermissions = ref<Record<string, "hidden" | "read" | "edit">>({});
+function fieldLevel(field: MatrixFieldKey) {
+  return fieldPermissions.value[fieldCodes[field] ?? ""] ?? "edit";
+}
+function fieldVisible(field: MatrixFieldKey) {
+  return fieldLevel(field) !== "hidden";
+}
+const visibleMatrixFields = computed(() => MATRIX_FIELDS.filter(({ key }) => fieldVisible(key)));
+const canChangeRows = computed(() =>
+  Object.values(fieldPermissions.value).every((level) => level === "edit")
+);
 type LockState = "edit" | "locked" | "readonly" | "fixed";
 
 /**
@@ -805,7 +848,7 @@ function lockOf(row: PerfContractTargetItem, field: MatrixFieldKey): LockState {
 }
 
 function canEditCell(row: PerfContractTargetItem, field: MatrixFieldKey): boolean {
-  return editable.value && lockOf(row, field) === "edit";
+  return editable.value && fieldLevel(field) === "edit" && lockOf(row, field) === "edit";
 }
 
 function rowClassName({ row }: { row: { source?: string } }): string {
@@ -830,7 +873,9 @@ function round2(value: number): number {
 const weightTotal = computed(() =>
   round2(rows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
 );
-const weightWarning = computed(() => Math.abs(weightTotal.value - 100) > 0.01);
+const weightWarning = computed(
+  () => fieldVisible("weight") && Math.abs(weightTotal.value - 100) > 0.01
+);
 const weightTotalStr = computed(() =>
   Number.isInteger(weightTotal.value) ? String(weightTotal.value) : weightTotal.value.toFixed(2)
 );
@@ -905,6 +950,7 @@ async function loadSheet(): Promise<void> {
     });
     if (seq !== loadSeq) return;
     const sheet = res.data.data;
+    fieldPermissions.value = sheet.field_permissions ?? {};
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
     loadedKey = key;
@@ -921,7 +967,7 @@ async function loadSheet(): Promise<void> {
 
 /** 战略指标按部门承接补齐（后端保存时同样按战略ID去重，前端只负责展示与权重填写）。 */
 async function mergeStrategyTargets(): Promise<void> {
-  if (!editable.value || !deptId.value) return;
+  if (!editable.value || !canChangeRows.value || !deptId.value) return;
   const key = `${deptId.value}-${periodId.value}`;
   if (strategyMergedKey.value === key) return;
   strategyMergedKey.value = key;
@@ -1064,12 +1110,13 @@ function buildTargetsPayload(): PerfContractTargetFormItem[] {
     uuid: row.uuid || undefined,
     source: row.source ?? "manual",
     strategy_name: row.strategy_name ?? "",
-    index_name: row.index_name ?? "",
-    index_type: row.index_type ?? "",
-    measure_dimension: row.measure_dimension ?? "",
-    annual_target: row.annual_target ?? "",
-    weight: row.weight === null || row.weight === undefined ? "" : String(row.weight),
-    cap_score: row.cap_score === null || row.cap_score === undefined ? "" : String(row.cap_score),
+    index_name: fieldLevel("index") === "edit" ? (row.index_name ?? "") : undefined,
+    index_type: fieldLevel("type") === "edit" ? (row.index_type ?? "") : undefined,
+    measure_dimension:
+      fieldLevel("dimension") === "edit" ? (row.measure_dimension ?? "") : undefined,
+    annual_target: fieldLevel("target") === "edit" ? (row.annual_target ?? "") : undefined,
+    weight: fieldLevel("weight") === "edit" ? String(row.weight ?? "") : undefined,
+    cap_score: fieldLevel("capScore") === "edit" ? String(row.cap_score ?? "") : undefined,
     strategy_level2_id: row.strategy_level2_id ?? undefined,
     index_library_id: row.index_library_id ?? undefined,
   }));
@@ -1084,7 +1131,7 @@ function validateBeforeSave(): boolean {
     ElMessage.warning(t("module_perf.contractTarget.emptyTargets"));
     return false;
   }
-  const missing = rows.value.some((row) => !(row.index_name ?? "").trim());
+  const missing = fieldVisible("index") && rows.value.some((row) => !(row.index_name ?? "").trim());
   if (missing) {
     ElMessage.error(t("module_perf.contractTarget.indexNameRequired"));
     return false;

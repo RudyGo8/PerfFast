@@ -50,8 +50,7 @@ from app.modules.perf.contract.contract_service import (
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.index.model import IndexChangeModel
-from app.modules.perf.org.model import UserRoleDeptModel
-from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel, ScheduleModel
 from app.modules.perf.review.model import ScoreReviewModel, SelfEvalModel
 from app.modules.perf.review.schema import SELF_EVAL_EDITABLE_STATUSES
@@ -262,15 +261,10 @@ class DashboardService:
         user = self.auth.user
         is_admin = user.is_superuser or ROLE_SYSTEM_ADMIN in role_codes
         result = WorkbenchSchema(audience="admin" if is_admin else "personal")
-        scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT)
+        scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT, period_id)
         if not is_admin:
             # 仅展示已获授权的部门；会话身份仍以服务端为准。
-            grants = await db.scalars(
-                select(UserRoleDeptModel.dept_id).where(
-                    UserRoleDeptModel.user_id == user.id
-                )
-            )
-            department_ids = set(scope or ()) | set(grants)
+            department_ids = set(scope or ())
             if user.dept_id:
                 department_ids.add(user.dept_id)
             if department_ids:
@@ -398,7 +392,7 @@ class DashboardService:
                     value.strip() if value else "" for value in target_types
                 )
             if can_review:
-                review_scope = await resolve_scope_dept_ids(self.auth, db)
+                review_scope = await resolve_scope_dept_ids(self.auth, db, period_id=period_id)
                 query = select(ScoreReviewModel.status).where(
                     ScoreReviewModel.period_id == period_id,
                     ScoreReviewModel.is_deleted.is_(False),
@@ -644,8 +638,8 @@ class DashboardService:
         """
         if period_id is None:
             return 0, 0
-        contract_scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT)
-        review_scope = await resolve_scope_dept_ids(self.auth, db)
+        contract_scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT, period_id)
+        review_scope = await resolve_scope_dept_ids(self.auth, db, period_id=period_id)
         contract_stmt = (
             select(func.count())
             .select_from(ContractModel)
@@ -736,6 +730,7 @@ class DashboardService:
             conditions = [
                 ContractModel.approval_status.in_(contract_statuses),
                 ContractModel.is_deleted.is_(False),
+                await period_dept_scope_filter(self.auth, db, ContractModel.period_id, ContractModel.dept_id, MODULE_CONTRACT),
             ]
             # EMT 只能看到自己分管的合约（与 contract_service._assert_node_role 口径一致）
             if "emt" in role_codes:
@@ -813,6 +808,7 @@ class DashboardService:
             conditions = [
                 ScoreReviewModel.status.in_(score_statuses),
                 ScoreReviewModel.is_deleted.is_(False),
+                await period_dept_scope_filter(self.auth, db, ScoreReviewModel.period_id, ScoreReviewModel.dept_id),
             ]
             rows = (
                 await db.execute(

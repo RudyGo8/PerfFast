@@ -31,6 +31,9 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
+    OBJECT_PERF_SUMMARY,
+    OBJECT_SCORE_REVIEW,
+    OBJECT_SELF_EVALUATION,
     ROLE_CEO,
     ROLE_COO,
     ROLE_DATA_PROVIDER,
@@ -41,8 +44,9 @@ from app.modules.perf.constants import (
     ROLE_SYSTEM_ADMIN,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
@@ -97,6 +101,33 @@ PROGRESS_GRADE_SCORE: dict[str, Decimal] = {
 }
 ALL_PROGRESS_GRADES: frozenset[str] = frozenset(PROGRESS_GRADE_SCORE)
 
+SELF_EVAL_FIELDS = {
+    "indexName": ("index_name",),
+    "selfEvalDesc": ("completion_description", "next_quarter_plan", "supporting_materials"),
+    "itemScore": ("self_score", "progress_grade", "review_score"),
+    "weightedScore": ("review_weighted_score", "weighted_score", "no_team_score"),
+}
+SCORE_FIELDS = {
+    "initialScore": ("total_score", "no_team_score"),
+    "finalScore": ("final_score", "emt_score", "coo_score", "emt_adjust", "team_adjust", "ai_adjust", "ceo_adjust"),
+    "reviewComment": ("emt_comment", "coo_comment", "adjustment_reason", "emt_adjust", "team_adjust", "ai_adjust", "ceo_adjust"),
+}
+SCORE_INDICATOR_FIELDS = {
+    "indexName": ("name",),
+    "initialScore": ("base_score",),
+    "finalScore": ("adjust_score",),
+    "reviewComment": ("adjust_reason",),
+}
+SUMMARY_FIELDS = {
+    "deptName": ("dept_name",),
+    "deptHead": ("head_name", "head_id"),
+    "compositeScore": ("comprehensive_score",),
+    "finalScore": ("final_score", "coo_final_score", "coo_final_adjusted", "org_calibrated_score", "org_direct_score", "ceo_adjust"),
+    "ranking": ("rank", "initial_rank", "no_team_rank", "goal_rank", "team_rank", "ai_rank", "overall_avg_rank"),
+    "specialNote": ("special_note", "adjustment_records"),
+}
+
+
 # 自评整表状态优先级：finalized > approved > rejected > reviewing > submitted > draft
 SELF_EVAL_STATUS_WEIGHT: dict[str, int] = {
     "draft": 0,
@@ -109,7 +140,7 @@ SELF_EVAL_STATUS_WEIGHT: dict[str, int] = {
 
 # 得分评审可编辑角色（妙搭 review.service.ts:57）
 SCORE_REVIEW_EDIT_ROLES: frozenset[str] = frozenset(
-    {ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_SYSTEM_ADMIN}
+    {ROLE_EMT, ROLE_COO}
 )
 # 述职打分可打分角色（妙搭 review.service.ts:59）
 PRESENTATION_SCORING_ROLES: frozenset[str] = frozenset(
@@ -348,22 +379,22 @@ class ReviewService:
     async def _ensure_roles(self, allowed: frozenset[str] | set[str], msg: str = "无权限执行该操作") -> set[str]:
         """校验业务角色；超级管理员与 system_admin 放行。"""
         codes = await self._role_codes()
-        if (self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes:
+        if (self.auth.user and self.auth.user.is_superuser):
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
         return codes
 
-    def _admin_override(self, codes: set[str]) -> bool:
+    def _admin_override(self) -> bool:
         """管理员/总裁办运营可跨阶段操作（妙搭 `system_admin || president_office_ops`）。"""
-        return bool(self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes or ROLE_PRESIDENT_OFFICE_OPS in codes
+        return bool(self.auth.user and self.auth.user.is_superuser)
 
-    async def _assert_review_dept_scope(self, dept_id: int, period_id: int, codes: set[str], msg: str) -> None:
+    async def _assert_review_dept_scope(self, dept_id: int, period_id: int, msg: str) -> None:
         """非全局角色（分管 EMT 等）只能操作本人数据范围内的部门。
 
         仅校验角色码是不够的：任一 EMT 都能改到其他 EMT 分管的部门，属于跨部门越权。
         """
-        if self._admin_override(codes):
+        if self._admin_override():
             return
         scope = await self._scope_dept_ids(period_id=period_id)
         if scope is not None and dept_id not in scope:
@@ -379,28 +410,25 @@ class ReviewService:
         """
         return await resolve_scope_dept_ids(self.auth, self.db, module, period_id)
 
-    async def _assert_self_eval_write(self, dept_id: int) -> None:
+    async def _assert_self_eval_write(self, dept_id: int, period_id: int) -> None:
         """自评写权限：部门负责人 / 编制人（模块 self_evaluation）/ 运营 / 管理员。"""
         codes = await self._ensure_roles(
             frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS}),
             msg="无权限操作该部门的自评",
         )
-        if (self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes or ROLE_PRESIDENT_OFFICE_OPS in codes:
+        if (self.auth.user and self.auth.user.is_superuser) or ROLE_PRESIDENT_OFFICE_OPS in codes:
             return
-        scope = await self._scope_dept_ids(module="self_evaluation")
+        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
         if scope is None or dept_id in scope:
             return
         raise CustomException(msg="无权限操作该部门的自评", code=RET.FORBIDDEN.code)
 
-    async def _assert_dept_head(self, dept_id: int) -> None:
-        """提交自评仅限被考核人本人；运营/管理员可代办。"""
+    async def _assert_dept_head(self, dept_id: int, period_id: int) -> None:
         codes = await self._role_codes()
-        if (self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes or ROLE_PRESIDENT_OFFICE_OPS in codes:
+        if self.auth.user.is_superuser or ROLE_PRESIDENT_OFFICE_OPS in codes:
             return
-        if ROLE_DEPT_HEAD not in codes or not self.auth.user:
-            raise CustomException(msg="仅被考核人本人可以提交自评", code=RET.FORBIDDEN.code)
-        stmt = select(DeptProfileModel.id).where(DeptProfileModel.dept_id == dept_id, DeptProfileModel.head_id == self.auth.user.id)
-        if (await self.db.execute(stmt)).scalars().first() is None:
+        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
+        if ROLE_DEPT_HEAD not in codes or scope is None or dept_id not in scope:
             raise CustomException(msg="仅被考核人本人可以提交自评", code=RET.FORBIDDEN.code)
 
     async def _get_period(self, period_code: str | None, required: bool = True) -> PeriodModel | None:
@@ -517,7 +545,7 @@ class ReviewService:
             return SelfEvalListOutSchema()
 
         depts = await self._business_depts()
-        scope = await self._scope_dept_ids(period_id=period.id)
+        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period.id)
         if scope is not None:
             depts = [(dept, profile) for dept, profile in depts if dept.id in scope]
         if dept_id is not None:
@@ -576,9 +604,10 @@ class ReviewService:
             default="draft",
         )
 
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
         groups: dict[str, list[SelfEvalOutSchema]] = {}
         for item in items:
-            groups.setdefault(item.index_category or "未分类", []).append(item)
+            groups.setdefault(item.index_category or "未分类", []).append(mask_hidden_fields(item, levels, SELF_EVAL_FIELDS))
         return SelfEvalListOutSchema(
             dept_id=target_dept.id,
             dept_name=target_dept.name,
@@ -589,10 +618,11 @@ class ReviewService:
 
     async def _save_self_eval(self, data) -> int:
         """逐行 upsert 自评可写字段；非 draft/rejected 行按妙搭行为跳过。"""
-        await self._assert_self_eval_write(data.dept_id)
         period = await self._get_period(data.period_code)
-        dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
+        await self._assert_self_eval_write(data.dept_id, period.id)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
+        dept, _profile = await self._get_business_dept(data.dept_id)
 
         rows = (
             await self.db.execute(
@@ -651,10 +681,18 @@ class ReviewService:
             row.annual_target = target.annual_target or row.annual_target
             row.weight = target.weight if target.weight is not None else row.weight
             row.cap_score = target.cap_score
-            row.progress_grade = item.progress_grade
-            row.self_score = quantize(progress_grade_score(item.progress_grade))
-            row.completion_description = item.completion_description
-            row.next_quarter_plan = item.next_quarter_plan
+            changed = set()
+            if item.progress_grade is not None and item.progress_grade != row.progress_grade:
+                changed.add("itemScore")
+            note_fields = {"completion_description", "next_quarter_plan"} & item.model_fields_set
+            if any(getattr(item, field) != getattr(row, field) for field in note_fields):
+                changed.add("selfEvalDesc")
+            assert_editable_fields(levels, changed)
+            if item.progress_grade is not None:
+                row.progress_grade = item.progress_grade
+                row.self_score = quantize(progress_grade_score(item.progress_grade))
+            for field in note_fields:
+                setattr(row, field, getattr(item, field))
             row.updated_id = self._user_id
             saved += 1
         await self.db.flush()
@@ -676,11 +714,11 @@ class ReviewService:
 
     async def submit_self_eval(self, data) -> dict[str, int]:
         """提交自评：校验完成情况说明非空，状态置 submitted。"""
-        await self._assert_dept_head(data.dept_id)
-        await self._save_self_eval(data)
         period = await self._get_period(data.period_code)
-        dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
+        await self._assert_dept_head(data.dept_id, period.id)
+        await self._save_self_eval(data)
+        dept, _profile = await self._get_business_dept(data.dept_id)
 
         target_ids = {item.contract_target_id for item in data.items if item.contract_target_id}
         names = {item.index_name for item in data.items if item.index_name}
@@ -783,6 +821,8 @@ class ReviewService:
             grouped.setdefault(row.dept_id, []).append(row)
 
         result: list[InitialReviewGroupSchema] = []
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
+        score_levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
         for dept_group_id, dept_rows in grouped.items():
             details = detail_by_dept.get(dept_group_id, {})
             items: list[InitialReviewItemSchema] = []
@@ -819,17 +859,29 @@ class ReviewService:
                     dept_name=dept_map.get(dept_group_id, dept_rows[0].dept_name),
                     period_code=period.period_code,
                     submit_time=max(submit_times).isoformat() if submit_times else None,
-                    items=items,
+                    items=[
+                        mask_hidden_fields(
+                            mask_hidden_fields(item, levels, SELF_EVAL_FIELDS), score_levels,
+                            {"indexName": ("index_name",), "initialScore": ("review_score", "review_weighted_score"), "reviewComment": ("review_note",)},
+                        )
+                        for item in items
+                    ],
                     weighted_score=quantize(calculate_normalized_total(pairs)),
                     no_team_score=quantize(calculate_no_team_total(no_team_pairs)),
                     total_weight=quantize(total_weight),
                 )
             )
-        return result
+        aggregate = {"initialScore": ("weighted_score", "no_team_score")}
+        return [
+            mask_hidden_fields(mask_hidden_fields(group, levels, SELF_EVAL_FIELDS), score_levels, aggregate)
+            for group in result
+        ]
 
     async def approve_initial_review(self, data) -> dict[str, bool]:
         """初审通过：自评置 approved，按单项分生成/更新得分评审记录。"""
         await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审通过")
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        assert_editable_fields(levels, {"initialScore", "reviewComment"})
         period = await self._get_period(data.period_code)
         dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
@@ -969,7 +1021,7 @@ class ReviewService:
     async def _score_review_query(self, search):
         """得分评审列表查询（角色 + 部门范围 + 筛选）。"""
         await self._ensure_roles(
-            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD}),
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_SYSTEM_ADMIN}),
             msg="无权限查看得分评审",
         )
         period = await self._get_period(search.period_code, required=False)
@@ -986,10 +1038,9 @@ class ReviewService:
                 stmt = stmt.where(ScoreReviewModel.status.in_(stages))
         if search.keyword:
             stmt = stmt.where(ScoreReviewModel.dept_name.ilike(f"%{search.keyword}%"))
-        scope = await self._scope_dept_ids(period_id=period.id if period else None)
-        if scope is not None:
-            stmt = stmt.where(ScoreReviewModel.dept_id.in_(scope))
-        return stmt
+        return stmt.where(await period_dept_scope_filter(
+            self.auth, self.db, ScoreReviewModel.period_id, ScoreReviewModel.dept_id, period_id=period.id if period else None,
+        ))
 
     async def page_score_review(self, page_no: int, page_size: int, search) -> PageResultSchema[ScoreReviewItemSchema]:
         """得分评审分页列表。"""
@@ -1003,7 +1054,7 @@ class ReviewService:
             )
         ).all()
         name_map = await self._reviewer_name_map(rows)
-        items = [self._score_review_out(row, period_code, name_map) for row, period_code in rows]
+        items = [await self._score_review_out(row, period_code, name_map) for row, period_code in rows]
         return PageResultSchema(
             page_no=page_no,
             page_size=page_size,
@@ -1023,7 +1074,7 @@ class ReviewService:
     async def get_score_review(self, id: int) -> ScoreReviewItemSchema:
         """得分评审详情（dept_head 只读可见，写入仍按阶段校验）。"""
         await self._ensure_roles(
-            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD}),
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_SYSTEM_ADMIN}),
             msg="无权限查看得分评审",
         )
         row = (
@@ -1041,7 +1092,7 @@ class ReviewService:
         if scope is not None and row[0].dept_id not in scope:
             raise CustomException(msg="得分评审记录不存在", code=RET.NOT_FOUND.code)
         name_map = await self._reviewer_name_map([row])
-        return self._score_review_out(row[0], row[1], name_map)
+        return await self._score_review_out(row[0], row[1], name_map)
 
     async def _get_score_review_row(self, id: int) -> tuple[ScoreReviewModel, str]:
         row = (
@@ -1055,30 +1106,35 @@ class ReviewService:
             raise CustomException(msg="得分评审记录不存在", code=RET.NOT_FOUND.code)
         return row[0], row[1]
 
-    def _score_review_out(self, row: ScoreReviewModel, period_code: str, name_map: dict[int, str]) -> ScoreReviewItemSchema:
+    async def _score_review_out(self, row: ScoreReviewModel, period_code: str, name_map: dict[int, str]) -> ScoreReviewItemSchema:
         """组装得分评审响应（JSONB 快照 → Schema，评审人姓名按主键回填）。"""
         out = ScoreReviewItemSchema.model_validate(row)
         out.period_code = period_code
-        out.indicator_details = _parse_indicator_details(row.indicator_details)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        out.indicator_details = [
+            mask_hidden_fields(item, levels, SCORE_INDICATOR_FIELDS) for item in _parse_indicator_details(row.indicator_details)
+        ]
         out.emt_adjust = ScoreAdjustPairSchema(value=row.emt_adjust_value, reason=row.emt_adjust_reason or "")
         out.team_adjust = ScoreAdjustPairSchema(value=row.team_adjust_value, reason=row.team_adjust_reason or "")
         out.ai_adjust = ScoreAdjustPairSchema(value=row.ai_adjust_value, reason=row.ai_adjust_reason or "")
         out.ceo_adjust = ScoreAdjustPairSchema(value=row.ceo_adjust_value, reason=row.ceo_adjust_reason or "")
         out.emt_reviewer_name = name_map.get(row.emt_reviewer_id) if row.emt_reviewer_id else None
         out.coo_reviewer_name = name_map.get(row.coo_reviewer_id) if row.coo_reviewer_id else None
-        return out
+        return mask_hidden_fields(out, levels, SCORE_FIELDS)
 
     async def update_score_review(self, id: int, data) -> ScoreReviewItemSchema:
         """保存得分校正：细项加权 + 四类总体调整 = 最终分（后端直出）。"""
         codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限编辑得分评审")
         row, period_code = await self._get_score_review_row(id)
         stage = row.review_stage
-        if stage not in {"emt", "coo"} or not self._admin_override(codes) and (
+        if stage not in {"emt", "coo"} or not self._admin_override() and (
             (stage == "emt" and ROLE_EMT not in codes) or (stage == "coo" and ROLE_COO not in codes)
         ):
             raise CustomException(msg=f"当前评审阶段为 {stage}，您无权编辑", code=RET.FORBIDDEN.code)
-        await self._assert_review_dept_scope(row.dept_id, row.period_id, codes, f"当前评审阶段为 {stage}，您无权编辑")
+        await self._assert_review_dept_scope(row.dept_id, row.period_id, f"当前评审阶段为 {stage}，您无权编辑")
 
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        assert_editable_fields(levels, {"indexName", "initialScore", "finalScore", "reviewComment"})
         indicators = data.indicator_details
         total_score = quantize(calculate_normalized_total((item.base_score + item.adjust_score, item.weight) for item in indicators))
         no_team_score = quantize(
@@ -1122,10 +1178,10 @@ class ReviewService:
         """通过当前阶段：EMT → COO → finalized。"""
         codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限通过得分评审")
         row, period_code = await self._get_score_review_row(id)
-        await self._assert_review_dept_scope(row.dept_id, row.period_id, codes, "无权限通过该部门的评审")
+        await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限通过该部门的评审")
         now = datetime.now(UTC)
         if row.review_stage == "emt":
-            if not self._admin_override(codes) and ROLE_EMT not in codes:
+            if not self._admin_override() and ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可通过此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "coo"
             row.status = "pending_coo"
@@ -1134,7 +1190,7 @@ class ReviewService:
             row.emt_score = row.final_score
             summary = "得分评审通过：emt → coo"
         elif row.review_stage == "coo":
-            if not self._admin_override(codes) and ROLE_COO not in codes:
+            if not self._admin_override() and ROLE_COO not in codes:
                 raise CustomException(msg="仅 COO 可通过此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "finalized"
             row.status = "finalized"
@@ -1163,15 +1219,15 @@ class ReviewService:
         """驳回当前阶段：EMT 驳回留在 EMT（rejected）；COO 驳回退回 EMT。"""
         codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限驳回得分评审")
         row, period_code = await self._get_score_review_row(id)
-        await self._assert_review_dept_scope(row.dept_id, row.period_id, codes, "无权限驳回该部门的评审")
+        await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限驳回该部门的评审")
         stage = row.review_stage
         if stage == "emt":
-            if not self._admin_override(codes) and ROLE_EMT not in codes:
+            if not self._admin_override() and ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可驳回此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "emt"
             row.status = "rejected"
         elif stage == "coo":
-            if not self._admin_override(codes) and ROLE_COO not in codes:
+            if not self._admin_override() and ROLE_COO not in codes:
                 raise CustomException(msg="仅 COO 可驳回此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "emt"
             row.status = "rejected"
@@ -1391,6 +1447,8 @@ class ReviewService:
 
     async def submit_cross_review(self, data) -> dict[str, Any]:
         """提交互评：同一评价人对同一部门同一周期只能提交一次。"""
+        if ROLE_EDITOR in await self._role_codes():
+            raise CustomException(msg="辅助编辑者不可提交跨部门互评", code=RET.FORBIDDEN.code)
         period = await self._get_period(data.period_code)
         dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
@@ -1474,7 +1532,7 @@ class SummaryService:
 
     async def _ensure_roles(self, allowed: frozenset[str], msg: str) -> set[str]:
         codes = await self._role_codes()
-        if (self.auth.user and self.auth.user.is_superuser) or ROLE_SYSTEM_ADMIN in codes:
+        if (self.auth.user and self.auth.user.is_superuser):
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
@@ -1542,10 +1600,10 @@ class SummaryService:
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[self._summary_out(row, period.period_code, name_map) for row in rows],
+            items=[await self._summary_out(row, period.period_code, name_map) for row in rows],
         )
 
-    def _summary_out(self, row: PerfSummaryModel, period_code: str, name_map: dict[int, str] | None = None) -> SummaryItemSchema:
+    async def _summary_out(self, row: PerfSummaryModel, period_code: str, name_map: dict[int, str] | None = None) -> SummaryItemSchema:
         out = SummaryItemSchema.model_validate(row)
         out.period_code = period_code
         out.archived = row.status == "archived"
@@ -1553,11 +1611,15 @@ class SummaryService:
         names = name_map or {}
         out.coo_reviewer_name = names.get(row.coo_reviewer_id) if row.coo_reviewer_id else None
         out.ceo_reviewer_name = names.get(row.ceo_reviewer_id) if row.ceo_reviewer_id else None
-        return out
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        return mask_hidden_fields(out, levels, SUMMARY_FIELDS)
 
     async def stats(self, search) -> SummaryStatsSchema:
         """PBC 分布 / 得分分布 / 组织类型雷达（复用列表数据，不另写聚合 SQL）。"""
         await self._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限查看绩效汇总")
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        if any(levels.get(code) == "hidden" for code in ("compositeScore", "finalScore", "ranking")):
+            return SummaryStatsSchema()
         period = await self._get_period(search.period_code)
         # 分布只统计已评价部门；未/待评价部门不计入 PBC/得分/雷达，避免假分拉低均值。
         rows = [row for row in await self._summary_rows(period.id, search.dept_type) if row.status in EVALUATED_SUMMARY_STATUSES]
@@ -2033,6 +2095,8 @@ class SummaryService:
     async def calibrate(self, id: int, data) -> SummaryItemSchema:
         """单行校准：EMT/团队/AI/CEO 加减分与特殊说明，按规则重算本行并刷新同组排名/PBC。"""
         await self._ensure_roles(SUMMARY_CALC_ROLES, msg="无权限校准绩效汇总")
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        assert_editable_fields(levels, {"finalScore", "specialNote"})
         row, period_code = await self._get_summary_row(id)
         if row.status == "archived":
             raise CustomException(msg="已存档记录不可校准", code=RET.PARAMERR.code)
@@ -2078,11 +2142,11 @@ class SummaryService:
             before_data=before,
             after_data={"final_score": row.final_score, "adjustment_records": records},
         )
-        return self._summary_out(row, period_code)
+        return await self._summary_out(row, period_code)
 
     async def coo_review(self, period_code: str, remark: str = "") -> dict[str, int]:
         """COO 核定：整周期确认 COO 校准分值与 PBC 结果（规则未配置时拒绝）。"""
-        await self._ensure_roles(SUMMARY_CALC_ROLES, msg="无权限执行 COO 核定")
+        await self._ensure_roles(frozenset({ROLE_COO}), msg="无权限执行 COO 核定")
         period = await self._get_period(period_code)
         rule = await self._load_rule(period.id)
         if rule is None:
@@ -2118,7 +2182,9 @@ class SummaryService:
 
     async def ceo_review(self, data: SummaryCeoReviewSchema) -> dict[str, int]:
         """CEO 最终核定：逐行加减分与 PBC 调整，落最终组织绩效得分。"""
-        await self._ensure_roles(SUMMARY_ARCHIVE_ROLES, msg="无权限执行 CEO 核定")
+        await self._ensure_roles(frozenset({ROLE_CEO}), msg="无权限执行 CEO 核定")
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        assert_editable_fields(levels, {"finalScore", "specialNote"})
         period = await self._get_period(data.period_code)
         rule = await self._load_rule(period.id)
         rows = [

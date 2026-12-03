@@ -191,6 +191,7 @@
               <ElTable :data="indicators" border size="small">
                 <ElTableColumn
                   prop="name"
+                  v-if="fieldVisible('indexName')"
                   :label="t('module_perf.scoreReview.col.indicator')"
                   min-width="170"
                 />
@@ -207,13 +208,18 @@
                   <template #default="{ row }">{{ formatScore(row.weight) }}%</template>
                 </ElTableColumn>
                 <ElTableColumn
+                  v-if="fieldVisible('initialScore')"
                   :label="t('module_perf.scoreReview.col.baseScore')"
                   width="90"
                   align="center"
                 >
                   <template #default="{ row }">{{ formatScore(row.base_score) }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.scoreReview.col.adjustScore')" width="130">
+                <ElTableColumn
+                  v-if="fieldVisible('finalScore')"
+                  :label="t('module_perf.scoreReview.col.adjustScore')"
+                  width="130"
+                >
                   <template #default="{ row }">
                     <ElInputNumber
                       v-model="row.adjust_score"
@@ -229,6 +235,7 @@
                   </template>
                 </ElTableColumn>
                 <ElTableColumn
+                  v-if="fieldVisible('reviewComment')"
                   :label="t('module_perf.scoreReview.col.adjustReason')"
                   min-width="200"
                 >
@@ -243,6 +250,7 @@
                   </template>
                 </ElTableColumn>
                 <ElTableColumn
+                  v-if="fieldVisible('finalScore')"
                   :label="t('module_perf.scoreReview.col.adjustedScore')"
                   width="120"
                   align="center"
@@ -376,6 +384,10 @@
 </template>
 
 <script setup lang="ts">
+import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("score_review");
+
 defineOptions({
   name: "ModulePerfScoreReview",
   inheritAttrs: false,
@@ -443,23 +455,24 @@ const rejectReason = ref("");
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
 );
-const isAdmin = computed(
-  () =>
-    Boolean(userStore.basicInfo.is_superuser) ||
-    roleCodes.value.includes("system_admin") ||
-    roleCodes.value.includes("president_office_ops")
+const isAdmin = computed(() => Boolean(userStore.basicInfo.is_superuser));
+const canWriteFields = computed(() =>
+  ["indexName", "initialScore", "finalScore", "reviewComment"].every(fieldEditable)
 );
 const isEmt = computed(() => roleCodes.value.includes("emt"));
 const isCoo = computed(() => roleCodes.value.includes("coo"));
 
 const canEditIndicator = computed(
-  () => detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
+  () =>
+    canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
 );
 const canEditEmtTeamAi = computed(
-  () => detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
+  () =>
+    canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
 );
 const canEditCeo = computed(
-  () => detail.value?.review_stage === "coo" && (isAdmin.value || isCoo.value)
+  () =>
+    canWriteFields.value && detail.value?.review_stage === "coo" && (isAdmin.value || isCoo.value)
 );
 const canSave = computed(
   () => canEditIndicator.value || canEditEmtTeamAi.value || canEditCeo.value
@@ -644,6 +657,7 @@ async function handleReject() {
 }
 
 onMounted(async () => {
+  await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   await fetchList();

@@ -194,22 +194,28 @@ async def _authenticate(
         raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
     user = CoreUserSchema.model_validate(user_obj)
 
-    # 当前生效身份由会话承载，切换身份后按钮/菜单按该角色裁剪（管理员与业务角色并存时防串权）
-    identity = user_info.get("identity") if isinstance(user_info.get("identity"), dict) else None
+    from app.modules.perf.org.identity_service import IdentityService
+    from app.modules.perf.org.scope import EffectiveIdentity
 
-    # 实时从数据库刷新权限和菜单ID，确保管理员修改权限后立即生效
-    if user_obj.is_superuser:
-        permissions, menu_ids = [], []
-    else:
-        permissions, menu_ids = LoginService._collect_permissions(user_obj, identity_role_code=(identity or {}).get("role_code"))
+    auth = AuthSchema(user=user, session_id=session_id)
+    if user.is_superuser:
+        return auth
 
-    return AuthSchema(
-        user=user,
-        permissions=permissions,
-        menu_ids=menu_ids,
-        identity=identity,
-        session_id=session_id,
+    raw_identity = user_info.get("identity")
+    service = IdentityService(auth, db)
+    if "identity" not in user_info:
+        raw_identity = await service._update_session_identity(
+            redis, await service.default_identity(), initialize=True,
+        )
+    auth.identity = raw_identity if isinstance(raw_identity, dict) else {}
+    identity = EffectiveIdentity.parse(auth.identity)
+    active = identity and not (await service.list()).stale
+    auth.permissions, auth.menu_ids = LoginService._collect_permissions(
+        user_obj, identity_role_code=identity.role_code if active and identity else "",
     )
+    if not active:
+        auth.permissions = [perm for perm in auth.permissions if not perm.startswith("module_perf:") or perm == "module_perf:dashboard:query"]
+    return auth
 
 
 class AuthPermission:

@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import { ref } from "vue";
 import type {
   FieldPermissionLevel,
   FieldPermissionObjectCode,
@@ -37,6 +38,14 @@ export interface FieldPermSavePayload {
 }
 
 const PerfFieldPermAPI = {
+  effective(objectCode: FieldPermissionObjectCode) {
+    return request<ApiResponse<Record<string, FieldPermissionLevel>>>({
+      url: `${API_PATH}/effective`,
+      method: "get",
+      params: { object_code: objectCode },
+    });
+  },
+
   listFieldPermObjects() {
     return request<ApiResponse<FieldPermObject[]>>({
       url: `${API_PATH}/objects`,
@@ -70,3 +79,22 @@ const PerfFieldPermAPI = {
 };
 
 export default PerfFieldPermAPI;
+
+export function usePerfFieldPermissions(objectCode: FieldPermissionObjectCode) {
+  const levels = ref<Record<string, FieldPermissionLevel> | null>(null);
+
+  async function loadFieldPermissions() {
+    try {
+      const result = await PerfFieldPermAPI.effective(objectCode);
+      levels.value = result.data.data ?? null;
+    } catch {
+      levels.value = null;
+    }
+  }
+
+  return {
+    loadFieldPermissions,
+    fieldVisible: (field: string) => levels.value !== null && levels.value[field] !== "hidden",
+    fieldEditable: (field: string) => levels.value?.[field] === "edit",
+  };
+}

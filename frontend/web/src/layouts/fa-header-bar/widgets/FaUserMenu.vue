@@ -67,13 +67,12 @@
               </span>
             </div>
             <ElSelect
-              v-if="!singleAdminIdentity"
               v-model="identityKey"
               size="small"
               class="identity-panel__select"
               :loading="identityLoading"
               :disabled="identityLoading"
-              placeholder="按角色聚合（未切换）"
+              placeholder="请选择绩效身份"
               @change="handleIdentityChange"
             >
               <ElOption
@@ -83,7 +82,7 @@
                 :value="item.key"
               />
             </ElSelect>
-            <p v-if="!singleAdminIdentity && identityHint" class="identity-panel__hint">
+            <p v-if="identityHint" class="identity-panel__hint">
               {{ identityHint }}
             </p>
           </div>
@@ -158,21 +157,12 @@ const identityKey = ref<string>("");
 const identityLoading = ref(false);
 const identityStale = ref(false);
 
-const singleAdminIdentity = computed(() => {
-  const [item] = identities.value;
-  return !identityStale.value && identities.value.length === 1 && item?.kind === "admin"
-    ? item
-    : undefined;
-});
 const activeIdentityLabel = computed(
-  () =>
-    identities.value.find((item) => item.key === identityKey.value)?.label ??
-    singleAdminIdentity.value?.label ??
-    ""
+  () => identities.value.find((item) => item.key === identityKey.value)?.label ?? ""
 );
 const identityHint = computed(() => {
   if (identityStale.value) return "身份已失效，请重新选择";
-  if (!identityKey.value) return "未切换时按全部角色聚合显示";
+  if (!identityKey.value) return "请选择绩效身份";
   return "";
 });
 
@@ -183,32 +173,8 @@ async function loadIdentities(): Promise<void> {
     identities.value = data?.items ?? [];
     identityKey.value = data?.active ?? "";
     identityStale.value = Boolean(data?.stale);
-    await applyDefaultIdentity(data?.active, data?.default_key, identities.value);
   } catch {
     identities.value = [];
-  }
-}
-
-/**
- * 管理员默认进入非管理者身份（搭建§五.1）：仅当存在管理员身份且从未切换过时自动落到默认身份；
- * 纯业务多角色用户保持聚合口径，避免登录后看不到分管的全部部门。
- */
-async function applyDefaultIdentity(
-  active: string | null | undefined,
-  defaultKey: string | null | undefined,
-  items: PerfIdentityItem[]
-): Promise<void> {
-  if (active || !defaultKey || items.length < 2) return;
-  if (!items.some((item) => item.kind === "admin")) return;
-  try {
-    const response = await PerfIdentityAPI.switch(defaultKey);
-    identities.value = response.data.data?.items ?? items;
-    identityKey.value = defaultKey;
-    // 首次进入即按非管理员身份加载，重载一次让菜单/按钮与数据范围一致
-    await userStore.getUserInfo();
-    window.location.reload();
-  } catch {
-    // 默认身份切换失败不阻塞页面，用户可手动选择
   }
 }
 

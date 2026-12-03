@@ -52,7 +52,7 @@
         :loading="loading"
         row-key="id"
         :data="data"
-        :columns="columns"
+        :columns="visibleColumns"
         :pagination="pagination"
         :empty-text="t('module_perf.demand.empty')"
         @pagination:size-change="handleSizeChange"
@@ -92,6 +92,10 @@
 </template>
 
 <script setup lang="ts">
+import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("data_collection");
+
 defineOptions({
   name: "ModulePerfDataCollection",
   inheritAttrs: false,
@@ -342,6 +346,34 @@ const {
   },
 });
 
+const demandFieldCodes: Record<string, string> = {
+  demand_content: "demandName",
+  demand_description: "demandDesc",
+  supporting_indexes: "supportIndices",
+  provider_dept_id: "provideDept",
+  provider_dept_name: "provideDept",
+  owner_id: "owner",
+  owner_name: "owner",
+  status: "status",
+  update_note: "updateNotes",
+  attachments: "dataAttachments",
+  data_links: "dataLinks",
+  remark: "remark",
+  dept_internal_note: "remark",
+};
+const visibleColumns = computed(() =>
+  columns?.value.filter(
+    ({ prop }) => !prop || !demandFieldCodes[prop] || fieldVisible(demandFieldCodes[prop])
+  )
+);
+function writableDemand(form: PerfDemandForm): PerfDemandForm {
+  return Object.fromEntries(
+    Object.entries(form).filter(
+      ([key]) => !demandFieldCodes[key] || fieldEditable(demandFieldCodes[key])
+    )
+  ) as PerfDemandForm;
+}
+
 const initialFormData: PerfDemandForm = {
   id: undefined,
   period_id: undefined,
@@ -378,8 +410,8 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     dialogVisible,
     dataFormRef,
     formRenderKey,
-    createApi: (form) => PerfDemandAPI.createDemand(form),
-    updateApi: (id, form) => PerfDemandAPI.updateDemand(id, form),
+    createApi: (form) => PerfDemandAPI.createDemand(writableDemand(form)),
+    updateApi: (id, form) => PerfDemandAPI.updateDemand(id, writableDemand(form)),
     titles: {
       create: t("module_perf.demand.create"),
       update: t("module_perf.demand.editTitle"),
@@ -394,119 +426,130 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     },
   });
 
-const formItems = computed<FormItem[]>(() => [
-  {
-    key: "period_id",
-    label: t("module_perf.demand.period"),
-    type: "select",
-    span: 12,
-    props: {
-      placeholder: t("module_perf.demand.periodPlaceholder"),
-      options: periods.value.map((item) => ({
-        label: `${item.period_code ?? ""} ${item.name ?? ""}`.trim(),
-        value: Number(item.id),
-      })),
-    },
-  },
-  {
-    key: "category",
-    label: t("module_perf.demand.category"),
-    type: "input",
-    span: 12,
-    placeholder: t("module_perf.demand.categoryPlaceholder"),
-    props: { maxlength: 100, clearable: true },
-  },
-  {
-    key: "demand_content",
-    label: t("module_perf.demand.demand"),
-    type: "input",
-    span: 24,
-    placeholder: t("module_perf.demand.contentPlaceholder"),
-    props: { type: "textarea", rows: 2, maxlength: 2000, showWordLimit: true },
-  },
-  {
-    key: "demand_description",
-    label: t("module_perf.demand.description"),
-    type: "input",
-    span: 24,
-    placeholder: t("module_perf.demand.descriptionPlaceholder"),
-    props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
-  },
-  {
-    key: "provider_dept_id",
-    label: t("module_perf.demand.providerDept"),
-    type: "select",
-    span: 12,
-    props: {
-      placeholder: t("module_perf.demand.providerDeptPlaceholder"),
-      filterable: true,
-      clearable: true,
-      options: deptOptions.value,
-    },
-  },
-  {
-    key: "applied_dept_ids",
-    label: t("module_perf.demand.appliedDepts"),
-    type: "select",
-    span: 12,
-    props: {
-      multiple: true,
-      collapseTags: true,
-      filterable: true,
-      clearable: true,
-      options: deptOptions.value,
-    },
-  },
-  {
-    key: "owner_id",
-    label: t("module_perf.demand.owner"),
-    type: "select",
-    span: 12,
-    props: {
-      placeholder: t("module_perf.demand.ownerPlaceholder"),
-      filterable: true,
-      clearable: true,
-      options: userOptions.value,
-    },
-  },
-  {
-    key: "deadline",
-    label: t("module_perf.demand.deadline"),
-    type: "datetime",
-    span: 12,
-    props: {
-      type: "datetime",
-      format: "YYYY-MM-DD HH:mm:ss",
-      // 带时区的 ISO 值：后端按 timestamptz 比较，避免「同一时刻不同表示」被判成已修改
-      "value-format": "YYYY-MM-DDTHH:mm:ssZ",
-      placeholder: t("module_perf.demand.deadlinePlaceholder"),
-    },
-  },
-  {
-    key: "update_note",
-    label: t("module_perf.demand.updateNote"),
-    type: "input",
-    span: 24,
-    placeholder: t("module_perf.demand.updateNotePlaceholder"),
-    props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
-  },
-  {
-    key: "dept_internal_note",
-    label: t("module_perf.demand.deptInternalNote"),
-    type: "input",
-    span: 24,
-    placeholder: t("module_perf.demand.deptInternalNotePlaceholder"),
-    props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
-  },
-  {
-    key: "remark",
-    label: t("module_perf.demand.remark"),
-    type: "input",
-    span: 24,
-    placeholder: t("module_perf.demand.remarkPlaceholder"),
-    props: { type: "textarea", rows: 2, maxlength: 2000, showWordLimit: true },
-  },
-]);
+const formItems = computed<FormItem[]>(() =>
+  (
+    [
+      {
+        key: "period_id",
+        label: t("module_perf.demand.period"),
+        type: "select",
+        span: 12,
+        props: {
+          placeholder: t("module_perf.demand.periodPlaceholder"),
+          options: periods.value.map((item) => ({
+            label: `${item.period_code ?? ""} ${item.name ?? ""}`.trim(),
+            value: Number(item.id),
+          })),
+        },
+      },
+      {
+        key: "category",
+        label: t("module_perf.demand.category"),
+        type: "input",
+        span: 12,
+        placeholder: t("module_perf.demand.categoryPlaceholder"),
+        props: { maxlength: 100, clearable: true },
+      },
+      {
+        key: "demand_content",
+        label: t("module_perf.demand.demand"),
+        type: "input",
+        span: 24,
+        placeholder: t("module_perf.demand.contentPlaceholder"),
+        props: { type: "textarea", rows: 2, maxlength: 2000, showWordLimit: true },
+      },
+      {
+        key: "demand_description",
+        label: t("module_perf.demand.description"),
+        type: "input",
+        span: 24,
+        placeholder: t("module_perf.demand.descriptionPlaceholder"),
+        props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
+      },
+      {
+        key: "provider_dept_id",
+        label: t("module_perf.demand.providerDept"),
+        type: "select",
+        span: 12,
+        props: {
+          placeholder: t("module_perf.demand.providerDeptPlaceholder"),
+          filterable: true,
+          clearable: true,
+          options: deptOptions.value,
+        },
+      },
+      {
+        key: "applied_dept_ids",
+        label: t("module_perf.demand.appliedDepts"),
+        type: "select",
+        span: 12,
+        props: {
+          multiple: true,
+          collapseTags: true,
+          filterable: true,
+          clearable: true,
+          options: deptOptions.value,
+        },
+      },
+      {
+        key: "owner_id",
+        label: t("module_perf.demand.owner"),
+        type: "select",
+        span: 12,
+        props: {
+          placeholder: t("module_perf.demand.ownerPlaceholder"),
+          filterable: true,
+          clearable: true,
+          options: userOptions.value,
+        },
+      },
+      {
+        key: "deadline",
+        label: t("module_perf.demand.deadline"),
+        type: "datetime",
+        span: 12,
+        props: {
+          type: "datetime",
+          format: "YYYY-MM-DD HH:mm:ss",
+          // 带时区的 ISO 值：后端按 timestamptz 比较，避免「同一时刻不同表示」被判成已修改
+          "value-format": "YYYY-MM-DDTHH:mm:ssZ",
+          placeholder: t("module_perf.demand.deadlinePlaceholder"),
+        },
+      },
+      {
+        key: "update_note",
+        label: t("module_perf.demand.updateNote"),
+        type: "input",
+        span: 24,
+        placeholder: t("module_perf.demand.updateNotePlaceholder"),
+        props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
+      },
+      {
+        key: "dept_internal_note",
+        label: t("module_perf.demand.deptInternalNote"),
+        type: "input",
+        span: 24,
+        placeholder: t("module_perf.demand.deptInternalNotePlaceholder"),
+        props: { type: "textarea", rows: 2, maxlength: 5000, showWordLimit: true },
+      },
+      {
+        key: "remark",
+        label: t("module_perf.demand.remark"),
+        type: "input",
+        span: 24,
+        placeholder: t("module_perf.demand.remarkPlaceholder"),
+        props: { type: "textarea", rows: 2, maxlength: 2000, showWordLimit: true },
+      },
+    ] as FormItem[]
+  )
+    .filter(({ key }) => !key || !demandFieldCodes[key] || fieldVisible(demandFieldCodes[key]))
+    .map((item) => {
+      const field = item.key ? demandFieldCodes[item.key] : undefined;
+      return field && !fieldEditable(field)
+        ? { ...item, props: { ...item.props, disabled: true } }
+        : item;
+    })
+);
 
 async function handleSearch(params: DemandSearchForm) {
   await searchBarRef.value?.validate?.();
@@ -563,6 +606,7 @@ async function loadOptions() {
 }
 
 onMounted(() => {
+  void loadFieldPermissions();
   void loadOptions();
 });
 </script>

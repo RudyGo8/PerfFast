@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import event, or_, select
+from sqlalchemy import and_, event, false, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,8 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from app.modules.perf.period.model import PeriodModel
+from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
 
@@ -199,8 +201,6 @@ async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
         return _role_codes(roles.values())
     identity = EffectiveIdentity.parse(auth.identity)
     selected = _identity_role(roles, identity) if identity else None
-    if identity and identity.kind == IDENTITY_KIND_ADMIN and (selected or auth.user.is_superuser):
-        return _role_codes(roles.values())
     return _role_codes(role for role in roles.values() if role.duty is None or role == selected)
 
 
@@ -310,13 +310,19 @@ async def role_dept_grants_map(
         if mapped_active and role.duty in PERIOD_MAPPED_ROLES:
             ids = mapped.get(role.id, set())
         elif role.code == ROLE_DEPT_HEAD:
-            ids = legacy_heads
+            ids = legacy_heads | explicit.get(role.id, set())
         elif role.duty == ROLE_EDITOR:
             ids = editors if role.code == ROLE_EDITOR or role.id not in explicit else editors & explicit[role.id]
         else:
             ids = explicit.get(role.id, set())
         result[role.duty].update(ids)
 
+    granted_ids = set().union(*result.values())
+    active_ids = set(await db.scalars(select(DeptModel.id).where(
+        DeptModel.id.in_(granted_ids), DeptModel.status == 0, DeptModel.is_deleted.is_(False),
+    ))) if granted_ids else set()
+    for ids in result.values():
+        ids.intersection_update(active_ids)
     cache[key] = {duty: frozenset(ids) for duty, ids in result.items()}
     return result
 
@@ -344,7 +350,7 @@ async def _identity_scope(
 ) -> EffectiveScope:
     selected = _identity_role(roles, identity)
     if identity.kind == IDENTITY_KIND_ADMIN and (selected or auth.user.is_superuser):
-        return EffectiveScope(frozenset(_role_codes(roles.values())), None, True, identity)
+        return EffectiveScope(frozenset({ROLE_SYSTEM_ADMIN}), None, True, identity)
 
     if not selected or not selected.duty:
         # 角色已被收回或职责已变更，拒绝使用其他角色授予的数据范围。
@@ -390,7 +396,7 @@ async def resolve_effective_scope(
     if _identity_present(auth):
         identity = EffectiveIdentity.parse(auth.identity)
         if identity is None:
-            result = EffectiveScope(frozenset(role_codes), [], False, None)
+            result = EffectiveScope(frozenset(), [], False, None)
         else:
             result = await _identity_scope(auth, db, roles, identity, module, period_id)
     elif auth.user.is_superuser:
@@ -434,6 +440,27 @@ async def assert_dept_readable(
         return
     if dept_id is None or dept_id not in scope:
         raise ScopeDeniedError("无权访问该数据")
+
+
+async def period_dept_scope_filter(
+    auth: AuthSchema, db: AsyncSession, period_column, dept_column, module: str | None = None,
+    period_id: int | None = None,
+):
+    """Apply each period's own department grants when a query spans several periods."""
+    if period_id is not None:
+        scope = await resolve_scope_dept_ids(auth, db, module, period_id)
+        return true() if scope is None else dept_column.in_(scope)
+    if await resolve_scope_dept_ids(auth, db, module) is None:
+        return true()
+    periods = await db.scalars(select(PeriodModel.id).where(PeriodModel.is_deleted.is_(False)))
+    filters = []
+    for pid in periods:
+        scope = await resolve_scope_dept_ids(auth, db, module, pid)
+        if scope is None:
+            filters.append(period_column == pid)
+        elif scope:
+            filters.append(and_(period_column == pid, dept_column.in_(scope)))
+    return or_(false(), *filters)
 
 
 def apply_dept_scope(query, column, scope: list[int] | None):

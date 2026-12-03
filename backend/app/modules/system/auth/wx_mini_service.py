@@ -336,6 +336,7 @@ async def wx_mini_login(
     user = await get_wx_login_user(db=db, openid=openid, nickname=nickname, avatar=avatar)
     token = await LoginService.create_token(
         request=request,
+        db=db,
         redis=redis,
         user=user,
         login_type="wx_mini",
@@ -359,6 +360,7 @@ async def wx_mini_phone_login(
     user = await get_wx_phone_login_user(db=db, phone=phone)
     token = await LoginService.create_token(
         request=request,
+        db=db,
         redis=redis,
         user=user,
         login_type="wx_mini_phone",

@@ -157,6 +157,7 @@
             </div>
             <ElTable :data="group.items" border size="small" class="w-full">
               <ElTableColumn
+                v-if="fieldVisible('indexName')"
                 prop="index_name"
                 :label="t('module_perf.selfEvaluation.col.index')"
                 min-width="180"
@@ -173,10 +174,14 @@
               >
                 <template #default="{ row }">{{ formatNumber(row.weight) }}%</template>
               </ElTableColumn>
-              <ElTableColumn :label="t('module_perf.selfEvaluation.col.progress')" width="150">
+              <ElTableColumn
+                v-if="fieldVisible('itemScore')"
+                :label="t('module_perf.selfEvaluation.col.progress')"
+                width="150"
+              >
                 <template #default="{ row }">
                   <ElSelect
-                    v-if="editable"
+                    v-if="editable && fieldEditable('itemScore')"
                     v-model="row.progress_grade"
                     size="small"
                     class="w-full"
@@ -192,12 +197,13 @@
                 </template>
               </ElTableColumn>
               <ElTableColumn
+                v-if="fieldVisible('selfEvalDesc')"
                 :label="t('module_perf.selfEvaluation.col.completion')"
                 min-width="240"
               >
                 <template #default="{ row }">
                   <ElInput
-                    v-if="editable"
+                    v-if="editable && fieldEditable('selfEvalDesc')"
                     v-model="row.completion_description"
                     type="textarea"
                     :rows="2"
@@ -208,10 +214,14 @@
                   }}</span>
                 </template>
               </ElTableColumn>
-              <ElTableColumn :label="t('module_perf.selfEvaluation.col.plan')" min-width="240">
+              <ElTableColumn
+                v-if="fieldVisible('selfEvalDesc')"
+                :label="t('module_perf.selfEvaluation.col.plan')"
+                min-width="240"
+              >
                 <template #default="{ row }">
                   <ElInput
-                    v-if="editable"
+                    v-if="editable && fieldEditable('selfEvalDesc')"
                     v-model="row.next_quarter_plan"
                     type="textarea"
                     :rows="2"
@@ -229,6 +239,10 @@
 </template>
 
 <script setup lang="ts">
+import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("self_evaluation");
+
 defineOptions({
   name: "ModulePerfSelfEvaluation",
   inheritAttrs: false,
@@ -340,9 +354,15 @@ function buildPayload(): PerfSelfEvalPayload {
       group.items.map((item: PerfSelfEvalItem) => ({
         contract_target_id: item.contract_target_id ?? null,
         index_name: item.index_name ?? "",
-        progress_grade: (item.progress_grade ?? "not_started") as ProgressGrade,
-        completion_description: item.completion_description ?? "",
-        next_quarter_plan: item.next_quarter_plan ?? "",
+        progress_grade: fieldEditable("itemScore")
+          ? ((item.progress_grade ?? "not_started") as ProgressGrade)
+          : undefined,
+        completion_description: fieldEditable("selfEvalDesc")
+          ? (item.completion_description ?? "")
+          : undefined,
+        next_quarter_plan: fieldEditable("selfEvalDesc")
+          ? (item.next_quarter_plan ?? "")
+          : undefined,
       }))
     ),
   };
@@ -415,6 +435,7 @@ async function handleLaunch() {
 }
 
 onMounted(async () => {
+  await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   deptId.value = depts.value[0]?.id;

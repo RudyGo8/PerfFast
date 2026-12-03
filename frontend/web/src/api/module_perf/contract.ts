@@ -154,6 +154,7 @@ export interface PerfContractOptions {
 export interface PerfContractTargetSheet {
   contract?: PerfContractDetail | null;
   targets: PerfContractTargetItem[];
+  field_permissions: Record<string, "hidden" | "read" | "edit">;
   dept?: PerfContractDeptOption | null;
   period?: PerfContractPeriodOption | null;
 }

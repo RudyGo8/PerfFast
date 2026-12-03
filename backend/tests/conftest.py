@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 from fastapi.testclient import TestClient
+from redis.asyncio import Redis
 
 # ============================================================
 # 测试环境变量
@@ -144,7 +145,15 @@ def _redis_dbsize() -> int:
     return len(_mock_redis_store)
 
 
+async def _redis_eval(script: str, number_of_keys: int, key: str, expected: str, value: str, expire: int) -> int:
+    if _mock_redis_store.get(key) != expected:
+        return 0
+    _mock_redis_store[key] = value
+    return 1
+
+
 _mock_redis = AsyncMock()
+_mock_redis.eval = AsyncMock(side_effect=_redis_eval)
 _mock_redis.ping = AsyncMock(return_value=True)
 _mock_redis.get = AsyncMock(side_effect=_redis_get)
 _mock_redis.set = AsyncMock(side_effect=_redis_set)
@@ -164,7 +173,9 @@ _mock_redis.hdel = AsyncMock(side_effect=_redis_hdel)
 _mock_redis.info = AsyncMock(side_effect=_redis_info)
 _mock_redis.dbsize = AsyncMock(side_effect=_redis_dbsize)
 
-patch("redis.asyncio.Redis.from_url", return_value=_mock_redis).start()
+_real_redis_url = os.getenv("PERFFAST_TEST_REDIS_URL")
+if not _real_redis_url:
+    patch("redis.asyncio.Redis.from_url", return_value=_mock_redis).start()
 # slowapi 限流器由中间件处理，测试中无需 mock
 patch("app.core.ap_scheduler.SchedulerUtil.init_scheduler", new=AsyncMock()).start()
 patch("app.core.ap_scheduler.SchedulerUtil.shutdown", new=AsyncMock()).start()
@@ -181,7 +192,7 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
     from app.scripts.initialize import InitializeData
 
     await InitializeData().init_db()
-    app.state.redis = _mock_redis
+    app.state.redis = Redis.from_url(_real_redis_url, decode_responses=True) if _real_redis_url else _mock_redis
 
     # 将 admin 密码重置为已知密码 "admin123"
     from sqlalchemy import update
@@ -194,7 +205,11 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
         await db.execute(update(UserModel).where(UserModel.username == "admin").values(password=PwdUtil.hash_password("admin123")))
         await db.commit()
 
-    yield
+    try:
+        yield
+    finally:
+        if _real_redis_url:
+            await app.state.redis.aclose()
 
 
 from app import create_app
@@ -210,7 +225,7 @@ _app.router.lifespan_context = _test_lifespan
 @pytest.fixture(scope="session")
 def _api_client() -> Generator[TestClient, Any, None]:
     """Session 级共享 TestClient，所有测试复用同一个 app 实例。"""
-    with TestClient(_app) as c:
+    with TestClient(_app, client=("127.0.0.1", 50000)) as c:
         yield c
 
 

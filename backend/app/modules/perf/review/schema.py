@@ -69,7 +69,7 @@ class SelfEvalSaveItemSchema(BaseModel):
 
     contract_target_id: int | None = Field(default=None, ge=1, description="合约指标明细ID（稳定定位键）")
     index_name: str = Field(default="", max_length=500, description="指标名称（展示冗余；无稳定ID时用于回退定位）")
-    progress_grade: ReviewProgressGrade = Field(..., description="进度评价 7 档")
+    progress_grade: ReviewProgressGrade | None = Field(default=None, description="进度评价 7 档，省略则保留")
     completion_description: str = Field(default="", max_length=5000, description="完成情况说明")
     next_quarter_plan: str = Field(default="", max_length=5000, description="下季度改进计划")
 
