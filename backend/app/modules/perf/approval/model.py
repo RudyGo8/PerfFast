@@ -83,6 +83,20 @@ class ApprovalInstanceModel(ModelMixin, UserMixin):
     active_node_keys: Mapped[dict | None] = mapped_column(
         JSONType, default=None, nullable=True, comment="并行运行时活动节点 key 集合（P2.2 维护，替代单一 current_node_key）"
     )
+    reject_target: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="驳回目标节点 key / previous / start / submitter"
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="归档时间（仅终态可归档）"
+    )
+    archived_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="归档人ID",
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", index=True, comment="流程状态")
     current_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前节点序号（线性流程兼容；并行以 node 行为准）")
     total_nodes: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="节点总数")
@@ -135,7 +149,10 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
     node_type: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, comment="节点类型（START/APPROVAL/...）")
     approve_mode: Mapped[str | None] = mapped_column(String(10), default=None, nullable=True, comment="审批模式（SINGLE/ANY/ALL）")
     branch_key: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="", server_default="", comment="并行分支标识（线性节点为空串）"
+        String(512), nullable=False, default="", server_default="", comment="并行分支路径（线性节点为空串）"
+    )
+    reject_to: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="节点定义中的驳回目标快照"
     )
     parent_node_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -174,7 +191,10 @@ class ApprovalLogModel(ModelMixin, UserMixin):
     """审批全过程流水（提交、审批、驳回、撤回、代行）。"""
 
     __tablename__: str = "biz_approval_log"
-    __table_args__ = ({"comment": "审批流水表"})
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_biz_approval_log_idempotency"),
+        {"comment": "审批流水表"},
+    )
 
     instance_id: Mapped[int] = mapped_column(
         Integer,
@@ -217,6 +237,9 @@ class ApprovalLogModel(ModelMixin, UserMixin):
     from_status: Mapped[str | None] = mapped_column(String(30), default=None, nullable=True, comment="流转前状态")
     to_status: Mapped[str | None] = mapped_column(String(30), default=None, nullable=True, comment="流转后状态")
     detail: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="流转扩展明细（调整项/条件命中/会签结果）")
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(128), default=None, nullable=True, comment="请求幂等键（网络重试只生效一次）"
+    )
 
 
 class WorkflowDefinitionModel(ModelMixin, UserMixin):

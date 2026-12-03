@@ -114,7 +114,7 @@ NODE_REQUIRED_OPERATIONS: Final = {
 NODE_OPERATIONS: Final = frozenset().union(*NODE_TYPE_OPERATIONS.values())
 
 # 重复审批跳过只允许显式声明在会重复出现的审批/签署节点上。
-SKIP_DUPLICATE_NODE_TYPES: Final = (NODE_APPROVAL, NODE_SIGN)
+SKIP_DUPLICATE_NODE_TYPES: Final = (NODE_APPROVAL,)
 
 # 条件分支：数值越小越先匹配；default 边必须最后匹配。
 CONDITION_DEFAULT_PRIORITY: Final = 9999
@@ -208,6 +208,8 @@ OUTBOX_STATUSES: Final = (OUTBOX_PENDING, OUTBOX_PUBLISHED, OUTBOX_FAILED)
 
 # ==================== 动作 ====================
 ACTION_SUBMIT: Final = "submit"
+ACTION_EDIT: Final = "edit"
+ACTION_CONFIRM: Final = "confirm"
 ACTION_RESUBMIT: Final = "resubmit"
 ACTION_APPROVE: Final = "approve"
 ACTION_REJECT: Final = "reject"
@@ -219,6 +221,7 @@ ACTION_TRANSFER: Final = "transfer"
 ACTION_SIGN: Final = "sign"
 ACTION_CC: Final = "cc"
 ACTION_COMMENT: Final = "comment"
+ACTION_ARCHIVE: Final = "archive"
 
 # ==================== 事件 ====================
 EVENT_INSTANCE_STARTED: Final = "workflow.instance.started"
@@ -227,6 +230,9 @@ EVENT_NODE_COMPLETED: Final = "workflow.node.completed"
 EVENT_TASK_CREATED: Final = "workflow.task.created"
 EVENT_TASK_COMPLETED: Final = "workflow.task.completed"
 EVENT_INSTANCE_FINISHED: Final = "workflow.instance.finished"
+EVENT_INSTANCE_TERMINATED: Final = "workflow.instance.terminated"
+EVENT_CC_SENT: Final = "workflow.cc.sent"
+EVENT_SERVICE_COMPLETED: Final = "workflow.service.completed"
 
 # ==================== 权限码（与业务审批权限完全隔离） ====================
 PERM_WORKFLOW_QUERY: Final = "module_perf:workflow:query"

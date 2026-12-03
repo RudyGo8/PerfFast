@@ -11,6 +11,8 @@ active_guard_migration = importlib.import_module("app.alembic.versions.2026_12_0
 node_exec_migration = importlib.import_module("app.alembic.versions.2026_12_05_workflow_node_exec")
 branch_slot_migration = importlib.import_module("app.alembic.versions.2026_12_05_workflow_branch_slot")
 permission_migration = importlib.import_module("app.alembic.versions.2026_12_06_workflow_permissions")
+runtime_instance_migration = importlib.import_module("app.alembic.versions.2026_12_07_workflow_runtime_instance")
+runtime_log_node_migration = importlib.import_module("app.alembic.versions.2026_12_07_workflow_runtime_log_node")
 
 MIXIN_COLUMNS = """
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,6 +166,8 @@ def test_migration_creates_workflow_tables_and_keeps_history() -> None:
                 node_exec_migration,
                 branch_slot_migration,
                 permission_migration,
+                runtime_instance_migration,
+                runtime_log_node_migration,
             ):
                 with Operations.context(MigrationContext.configure(conn)):
                     step.upgrade()
@@ -250,5 +254,17 @@ def test_migration_creates_workflow_tables_and_keeps_history() -> None:
             assert ("active_key",) in unique_columns("biz_approval_instance")
             assert ("instance_id", "node_key", "round", "branch_key") in unique_columns("biz_approval_node")
             assert ("definition_id", "version_slot") in unique_columns("biz_workflow_version")
+            assert ("idempotency_key",) in unique_columns("biz_approval_log")
+            assert {
+                "reject_target",
+                "archived_at",
+                "archived_id",
+            } <= {row[1] for row in conn.execute(sa.text("PRAGMA table_info(biz_approval_instance)")).all()}
+            assert "reject_to" in {
+                row[1] for row in conn.execute(sa.text("PRAGMA table_info(biz_approval_node)")).all()
+            }
+            assert "idempotency_key" in {
+                row[1] for row in conn.execute(sa.text("PRAGMA table_info(biz_approval_log)")).all()
+            }
     finally:
         engine.dispose()

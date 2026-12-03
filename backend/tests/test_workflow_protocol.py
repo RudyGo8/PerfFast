@@ -160,7 +160,7 @@ def index_deprecate_flow() -> WorkflowDefinitionDocument:
 
 
 def contract_prepare_flow() -> WorkflowDefinitionDocument:
-    """合约编制：财务/BP/乙方三路并行录入 → JOIN → 乙方核对并提交 → EMT → 运营 → COO/CEO 并行会签。"""
+    """合约编制：财务/BP/乙方三路并行录入 → JOIN → 乙方核对并提交 → EMT → 运营。"""
     nodes = [
         node("start", "START", "开始"),
         node("split_input", "PARALLEL", "三路并行录入"),
@@ -198,20 +198,6 @@ def contract_prepare_flow() -> WorkflowDefinitionDocument:
             {"mode": "ROLE", "role_codes": ["president_office_ops"]},
             reject_to="party_b_submit",
         ),
-        node("split_sign", "PARALLEL", "COO/CEO并行会签"),
-        approval(
-            "coo_review",
-            "COO会签",
-            {"mode": "ROLE", "role_codes": ["coo"]},
-            reject_to="party_b_submit",
-        ),
-        approval(
-            "ceo_review",
-            "CEO会签",
-            {"mode": "ROLE", "role_codes": ["ceo"]},
-            reject_to="party_b_submit",
-        ),
-        node("join_sign", "JOIN", "会签汇聚"),
         node("end", "END", "结束"),
     ]
     edges = [
@@ -226,18 +212,13 @@ def contract_prepare_flow() -> WorkflowDefinitionDocument:
         edge("e9", "party_b_confirm", "party_b_submit"),
         edge("e10", "party_b_submit", "emt_review"),
         edge("e11", "emt_review", "ops_review"),
-        edge("e12", "ops_review", "split_sign"),
-        edge("e13", "split_sign", "coo_review"),
-        edge("e14", "split_sign", "ceo_review"),
-        edge("e15", "coo_review", "join_sign"),
-        edge("e16", "ceo_review", "join_sign"),
-        edge("e17", "join_sign", "end"),
+        edge("e12", "ops_review", "end"),
     ]
     return flow(nodes, edges)
 
 
 def contract_assessment_flow() -> WorkflowDefinitionDocument:
-    """合约考核：财务/BP/乙方并行录入完成情况 → JOIN → 乙方核对 → 乙方提交。"""
+    """合约考核：财务/BP/乙方并行录入完成情况 → JOIN → 乙方核对提交 → COO/CEO 并行会签。"""
     nodes = [
         node("start", "START", "开始"),
         node("split", "PARALLEL", "三路并行录入完成情况"),
@@ -258,6 +239,20 @@ def contract_assessment_flow() -> WorkflowDefinitionDocument:
             operations=["confirm", "reject"],
         ),
         fill("submit", "乙方提交审批", {"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]}),
+        node("split_sign", "PARALLEL", "COO/CEO并行会签"),
+        approval(
+            "coo_review",
+            "COO会签",
+            {"mode": "ROLE", "role_codes": ["coo"]},
+            reject_to="party_b_fill",
+        ),
+        approval(
+            "ceo_review",
+            "CEO会签",
+            {"mode": "ROLE", "role_codes": ["ceo"]},
+            reject_to="party_b_fill",
+        ),
+        node("join_sign", "JOIN", "会签汇聚"),
         node("end", "END", "结束"),
     ]
     edges = [
@@ -270,7 +265,12 @@ def contract_assessment_flow() -> WorkflowDefinitionDocument:
         edge("e7", "party_b_fill", "join"),
         edge("e8", "join", "confirm"),
         edge("e9", "confirm", "submit"),
-        edge("e10", "submit", "end"),
+        edge("e10", "submit", "split_sign"),
+        edge("e11", "split_sign", "coo_review"),
+        edge("e12", "split_sign", "ceo_review"),
+        edge("e13", "coo_review", "join_sign"),
+        edge("e14", "ceo_review", "join_sign"),
+        edge("e15", "join_sign", "end"),
     ]
     return flow(nodes, edges)
 
@@ -315,7 +315,7 @@ def test_index_change_flow_creator_approval_and_cc() -> None:
     assert nodes["cc"].handler.mode == "BIZ_CREATOR"
 
 
-def test_contract_prepare_parallel_finance_bp_party_b_and_coo_ceo_join() -> None:
+def test_contract_prepare_parallel_finance_bp_party_b() -> None:
     document = contract_prepare_flow()
     assert_publishable(document)
     nodes = {item.key: item for item in document.nodes}
@@ -324,9 +324,19 @@ def test_contract_prepare_parallel_finance_bp_party_b_and_coo_ceo_join() -> None
     assert nodes["hrbp"].handler is not None
     assert nodes["hrbp"].handler.mode == "RELATION"
     assert nodes["party_b_confirm"].type == "CONFIRM"
+    # 合约编制只包含三路录入 + 一个 JOIN，COO/CEO 会签属于考核流程
+    assert sum(1 for item in document.nodes if item.type == "PARALLEL") == 1
+    assert sum(1 for item in document.nodes if item.type == "JOIN") == 1
+    assert "coo_review" not in nodes
+    assert "ceo_review" not in nodes
+
+
+def test_contract_assessment_parallel_coo_ceo_join() -> None:
+    document = contract_assessment_flow()
+    assert_publishable(document)
+    nodes = {item.key: item for item in document.nodes}
     assert nodes["coo_review"].approve_mode == "ANY"
     assert nodes["ceo_review"].approve_mode == "ANY"
-    # 两个 PARALLEL 分别与两个 JOIN 配对
     assert sum(1 for item in document.nodes if item.type == "PARALLEL") == 2
     assert sum(1 for item in document.nodes if item.type == "JOIN") == 2
 
@@ -434,6 +444,24 @@ def test_skip_duplicate_only_for_explicit_approval_nodes() -> None:
     assert "SKIP_DUPLICATE_UNSUPPORTED" in {issue.code for issue in validate_definition(bad).errors}
     assert_publishable(index_add_flow())
 
+    sign = flow(
+        [
+            node("start", "START", "开始"),
+            node(
+                "sign",
+                "SIGN",
+                "签署",
+                handler={"mode": "SUBMITTER"},
+                approve_mode="SINGLE",
+                skip_duplicate=True,
+                operations=["sign", "reject"],
+            ),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "sign"), edge("e2", "sign", "end")],
+    )
+    assert "SKIP_DUPLICATE_UNSUPPORTED" in {issue.code for issue in validate_definition(sign).errors}
+
 
 def test_parallel_requires_matching_join() -> None:
     without_join = flow(
@@ -475,6 +503,31 @@ def test_parallel_requires_matching_join() -> None:
         ],
     )
     assert "JOIN_WITHOUT_PARALLEL" in {issue.code for issue in validate_definition(without_parallel).errors}
+
+
+def test_parallel_branch_cannot_bypass_join() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("split", "PARALLEL", "并行"),
+            node("branch", "CONDITION", "分支"),
+            approval("b", "B", {"mode": "ROLE", "role_codes": ["coo"]}, reject_to="start"),
+            node("join", "JOIN", "汇聚"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "split"),
+            edge("e2", "split", "branch"),
+            edge("e3", "split", "b"),
+            edge("e4", "branch", "join", condition={"logic": "all", "conditions": [
+                {"field": "context.dept_id", "op": "exists"}
+            ]}, priority=10),
+            edge("e5", "branch", "end", is_default=True, priority=999),
+            edge("e6", "b", "join"),
+            edge("e7", "join", "end"),
+        ],
+    )
+    assert "PARALLEL_BRANCH_BYPASS_JOIN" in {issue.code for issue in validate_definition(document).errors}
 
 
 def test_identity_condition_only_uses_known_context() -> None:

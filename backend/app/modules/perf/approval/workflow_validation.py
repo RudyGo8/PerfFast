@@ -292,6 +292,7 @@ def _check_parallel_join(
 
     parallels = [node.key for node in nodes.values() if node.type == NODE_PARALLEL]
     joins = [node.key for node in nodes.values() if node.type == NODE_JOIN]
+    ends = {node.key for node in nodes.values() if node.type == NODE_END}
     if not parallels and not joins:
         return
 
@@ -299,20 +300,23 @@ def _check_parallel_join(
     if len(starts) != 1:
         return  # START 缺失已在 _check_start_end 报错
 
-    def reachable(source: str, target: str, blocked: str | None = None) -> bool:
+    def reachable_any(source: str, targets: set[str], blocked: str | None = None) -> bool:
         if source == blocked:
             return False
         stack = [source]
         seen: set[str] = set()
         while stack:
             key = stack.pop()
-            if key == target:
+            if key in targets:
                 return True
             if key in seen or key == blocked:
                 continue
             seen.add(key)
             stack.extend(adjacency[key])
         return False
+
+    def reachable(source: str, target: str, blocked: str | None = None) -> bool:
+        return reachable_any(source, {target}, blocked)
 
     # JOIN -> 最近的并行网关（移除该网关后 START 无法再到达 JOIN）
     join_parallel: dict[str, str] = {}
@@ -353,6 +357,13 @@ def _check_parallel_join(
                 issues.error(
                     "PARALLEL_BRANCH_UNJOINED",
                     f"并行分支 {edge.target} 未汇聚到配对的 JOIN {join}",
+                    node_key=parallel,
+                    edge_key=edge.key,
+                )
+            if edge.source == parallel and reachable_any(edge.target, ends, blocked=join):
+                issues.error(
+                    "PARALLEL_BRANCH_BYPASS_JOIN",
+                    f"并行分支 {edge.target} 存在绕过 JOIN {join} 直达 END 的路径",
                     node_key=parallel,
                     edge_key=edge.key,
                 )

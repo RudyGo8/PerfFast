@@ -118,6 +118,17 @@ class PermissionChecker(Protocol):
         """基于任务快照 + 当前身份做实时授权；快照过期或身份失效时返回 False。"""
         ...
 
+    async def check_instance(
+        self,
+        db: AsyncSession,
+        *,
+        operator: PersonRef,
+        action: str,
+        context: WorkflowContext,
+    ) -> bool:
+        """实例级动作（start/resubmit/withdraw/cancel）的实时授权。"""
+        ...
+
 
 class BusinessAdapter(Protocol):
     """业务适配器：流程只负责结构与状态，业务规则由各模块实现。"""
@@ -182,6 +193,24 @@ class BusinessAdapter(Protocol):
         ...
 
 
+class ServiceHandler(Protocol):
+    """受控 SERVICE 节点处理器。
+
+    由引擎注册表按 `node.config["service"]` 查找；未注册即拒绝执行，定义中不能内嵌代码。
+    处理器必须在调用方事务内执行，失败时抛异常由引擎整体回滚。
+    """
+
+    async def execute(
+        self,
+        db: AsyncSession,
+        *,
+        context: WorkflowContext,
+        node: WorkflowNodeSchema,
+        payload: Mapping[str, Any] | None,
+        idempotency_key: str,
+    ) -> Mapping[str, Any] | None: ...
+
+
 class WorkflowEngine(Protocol):
     """工作流引擎接口（P2.2 实现）。"""
 
@@ -190,10 +219,27 @@ class WorkflowEngine(Protocol):
         db: AsyncSession,
         *,
         definition_code: str,
-        context: WorkflowContext,
+        biz_type: str,
+        biz_id: int,
+        submitter: PersonRef,
+        biz_title: str | None = None,
+        period_id: int | None = None,
+        dept_id: int | None = None,
         variables: Mapping[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> Any:
         """按已启用定义的最新发布版本启动实例。"""
+        ...
+
+    async def resubmit(
+        self,
+        db: AsyncSession,
+        *,
+        instance_id: int,
+        operator: PersonRef,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """驳回后按 `reject_target` 开启新一轮。"""
         ...
 
     async def act(
@@ -236,12 +282,17 @@ class WorkflowEngine(Protocol):
         """读取当前启用版本的不可变定义文档。"""
         ...
 
+    async def resume(self, db: AsyncSession, *, instance_id: int) -> Any:
+        """事务/进程中断后，基于持久化节点状态继续推进自动节点与 JOIN。"""
+        ...
+
 
 __all__ = [
     "BusinessAdapter",
     "PermissionChecker",
     "PersonRef",
     "PersonResolver",
+    "ServiceHandler",
     "TaskSnapshot",
     "WorkflowContext",
     "WorkflowEngine",

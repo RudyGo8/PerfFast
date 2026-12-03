@@ -365,7 +365,7 @@ class WorkflowDefinitionService:
             WorkflowDefinitionModel.is_deleted.is_(False),
         )
         if for_update:
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         row = (await self.db.execute(stmt)).scalars().first()
         if row is None:
             raise CustomException(msg="流程定义不存在", code=RET.NOT_FOUND.code)
@@ -377,7 +377,7 @@ class WorkflowDefinitionService:
             WorkflowVersionModel.is_deleted.is_(False),
         )
         if for_update:
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         row = (await self.db.execute(stmt)).scalars().first()
         if row is None:
             raise CustomException(msg="流程版本不存在", code=RET.NOT_FOUND.code)
