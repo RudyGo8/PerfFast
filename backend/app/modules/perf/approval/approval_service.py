@@ -200,5 +200,4 @@ class ApprovalService:
             id=user.id,
             name=user.name,
             role_codes=frozenset(role_codes),
-            is_admin=bool(user.is_superuser),
         )

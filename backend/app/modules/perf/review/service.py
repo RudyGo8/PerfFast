@@ -41,7 +41,6 @@ from app.modules.perf.constants import (
     ROLE_EDITOR,
     ROLE_EMT,
     ROLE_PRESIDENT_OFFICE_OPS,
-    ROLE_SYSTEM_ADMIN,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
@@ -147,7 +146,7 @@ PRESENTATION_SCORING_ROLES: frozenset[str] = frozenset(
     {ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS}
 )
 # 绩效汇总可见/可算角色（妙搭 summary.service.ts:61-80）
-SUMMARY_VIEW_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_SYSTEM_ADMIN})
+SUMMARY_VIEW_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
 SUMMARY_CALC_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
 SUMMARY_ARCHIVE_ROLES: frozenset[str] = frozenset({ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
 # 有真实计分结果的汇总状态：calculating 已按规则算出系数（待核定），rule_missing 只有原始分不算
@@ -376,17 +375,19 @@ class ReviewService:
     async def _role_codes(self) -> set[str]:
         return await get_user_role_codes(self.auth, self.db)
 
-    async def _ensure_roles(self, allowed: frozenset[str] | set[str], msg: str = "无权限执行该操作") -> set[str]:
-        """校验业务角色；超级管理员与 system_admin 放行。"""
+    async def _ensure_roles(
+        self, allowed: frozenset[str] | set[str], msg: str = "无权限执行该操作", *, allow_superuser: bool = True,
+    ) -> set[str]:
+        """校验业务角色；只有非审批类操作允许超级管理员放行。"""
         codes = await self._role_codes()
-        if (self.auth.user and self.auth.user.is_superuser):
+        if allow_superuser and self.auth.user and self.auth.user.is_superuser:
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
         return codes
 
     def _admin_override(self) -> bool:
-        """管理员/总裁办运营可跨阶段操作（妙搭 `system_admin || president_office_ops`）。"""
+        """超级管理员可跨阶段执行非审批类业务操作；审批资格另行校验。"""
         return bool(self.auth.user and self.auth.user.is_superuser)
 
     async def _assert_review_dept_scope(self, dept_id: int, period_id: int, msg: str) -> None:
@@ -881,7 +882,9 @@ class ReviewService:
 
     async def approve_initial_review(self, data) -> dict[str, bool]:
         """初审通过：自评置 approved，按单项分生成/更新得分评审记录。"""
-        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审通过")
+        await self._ensure_roles(
+            frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审通过", allow_superuser=False
+        )
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
         assert_editable_fields(levels, {"initialScore", "reviewComment"})
         period = await self._get_period(data.period_code)
@@ -985,7 +988,9 @@ class ReviewService:
 
     async def reject_initial_review(self, data) -> dict[str, int]:
         """初审驳回：自评置 rejected 并记录驳回原因。"""
-        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审驳回")
+        await self._ensure_roles(
+            frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审驳回", allow_superuser=False
+        )
         period = await self._get_period(data.period_code)
         dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
@@ -1023,7 +1028,7 @@ class ReviewService:
     async def _score_review_query(self, search):
         """得分评审列表查询（角色 + 部门范围 + 筛选）。"""
         await self._ensure_roles(
-            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_SYSTEM_ADMIN}),
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD}),
             msg="无权限查看得分评审",
         )
         period = await self._get_period(search.period_code, required=False)
@@ -1076,7 +1081,7 @@ class ReviewService:
     async def get_score_review(self, id: int) -> ScoreReviewItemSchema:
         """得分评审详情（dept_head 只读可见，写入仍按阶段校验）。"""
         await self._ensure_roles(
-            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_SYSTEM_ADMIN}),
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD}),
             msg="无权限查看得分评审",
         )
         row = (
@@ -1178,7 +1183,9 @@ class ReviewService:
 
     async def approve_score_review(self, id: int) -> ScoreReviewItemSchema:
         """通过当前阶段：EMT → COO → finalized。"""
-        codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限通过得分评审")
+        codes = await self._ensure_roles(
+            SCORE_REVIEW_EDIT_ROLES, msg="无权限通过得分评审", allow_superuser=False
+        )
         row, period_code = await self._get_score_review_row(id)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限通过该部门的评审")
         now = datetime.now(UTC)
@@ -1219,7 +1226,9 @@ class ReviewService:
 
     async def reject_score_review(self, id: int, reason: str) -> ScoreReviewItemSchema:
         """驳回当前阶段：EMT 驳回留在 EMT（rejected）；COO 驳回退回 EMT。"""
-        codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限驳回得分评审")
+        codes = await self._ensure_roles(
+            SCORE_REVIEW_EDIT_ROLES, msg="无权限驳回得分评审", allow_superuser=False
+        )
         row, period_code = await self._get_score_review_row(id)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限驳回该部门的评审")
         stage = row.review_stage
@@ -1532,9 +1541,11 @@ class SummaryService:
     async def _role_codes(self) -> set[str]:
         return await get_user_role_codes(self.auth, self.db)
 
-    async def _ensure_roles(self, allowed: frozenset[str], msg: str) -> set[str]:
+    async def _ensure_roles(
+        self, allowed: frozenset[str], msg: str, *, allow_superuser: bool = True,
+    ) -> set[str]:
         codes = await self._role_codes()
-        if (self.auth.user and self.auth.user.is_superuser):
+        if allow_superuser and self.auth.user and self.auth.user.is_superuser:
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
@@ -2147,7 +2158,9 @@ class SummaryService:
 
     async def coo_review(self, period_code: str, remark: str = "") -> dict[str, int]:
         """COO 核定：整周期确认 COO 校准分值与 PBC 结果（规则未配置时拒绝）。"""
-        await self._ensure_roles(frozenset({ROLE_COO}), msg="无权限执行 COO 核定")
+        await self._ensure_roles(
+            frozenset({ROLE_COO}), msg="无权限执行 COO 核定", allow_superuser=False
+        )
         period = await self._get_period(period_code)
         rule = await self._load_rule(period.id)
         if rule is None:
@@ -2183,7 +2196,9 @@ class SummaryService:
 
     async def ceo_review(self, data: SummaryCeoReviewSchema) -> dict[str, int]:
         """CEO 最终核定：逐行加减分与 PBC 调整，落最终组织绩效得分。"""
-        await self._ensure_roles(frozenset({ROLE_CEO}), msg="无权限执行 CEO 核定")
+        await self._ensure_roles(
+            frozenset({ROLE_CEO}), msg="无权限执行 CEO 核定", allow_superuser=False
+        )
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
         assert_editable_fields(levels, {"finalScore", "specialNote"})
         period = await self._get_period(data.period_code)

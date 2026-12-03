@@ -21,7 +21,7 @@ from app.modules.perf.constants import (
     AUDIT_MODULE_PERMISSION,
     AUDIT_TYPE_UPDATE,
     PERIOD_MAPPED_ROLES,
-    ROLE_SYSTEM_ADMIN,
+    ROLE_SUPER_ADMIN,
 )
 from app.modules.perf.org.model import UserRoleDeptModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
@@ -191,8 +191,8 @@ class PerfUserService:
                 or any(not item.dept_ids or not set(item.dept_ids).issubset(scope) for item in before)
             ):
                 raise CustomException(msg="超出部门授权范围", code=RET.FORBIDDEN.code)
-        if ROLE_SYSTEM_ADMIN not in merged and not any(
-            role.code in ("ADMIN", "SUPER_ADMIN") and role.status == 0 and not role.is_deleted for role in user.roles
+        if not any(
+            role.code == ROLE_SUPER_ADMIN and role.status == 0 and not role.is_deleted for role in user.roles
         ):
             await coordinator._protect_last_admin([user])
 

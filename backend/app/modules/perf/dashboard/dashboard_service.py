@@ -25,6 +25,9 @@ from datetime import datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import Row, and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema
@@ -35,7 +38,6 @@ from app.modules.perf.constants import (
     APPROVAL_PENDING,
     MODULE_CONTRACT,
     NODE_PENDING,
-    ROLE_SYSTEM_ADMIN,
     SCHEDULE_COMPLETED,
     SCHEDULE_IN_PROGRESS,
 )
@@ -57,8 +59,6 @@ from app.modules.perf.review.schema import SELF_EVAL_EDITABLE_STATUSES
 from app.modules.perf.review.service import ReviewService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
-from sqlalchemy import Row, and_, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from .dashboard_schema import (
     CountByNameSchema,
@@ -259,7 +259,7 @@ class DashboardService:
         role_codes: set[str],
     ) -> WorkbenchSchema:
         user = self.auth.user
-        is_admin = user.is_superuser or ROLE_SYSTEM_ADMIN in role_codes
+        is_admin = user.is_superuser
         result = WorkbenchSchema(audience="admin" if is_admin else "personal")
         scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT, period_id)
         if not is_admin:

@@ -87,7 +87,6 @@ ROLE_NAMES = {
     "coo": "COO",
     "ceo": "CEO",
     "president_office_ops": "总裁办运营",
-    "system_admin": "系统管理员",
     "data_provider": "数据提供方",
     "hrbp": "人力BP",
     "contract_party_a": "签约甲方",

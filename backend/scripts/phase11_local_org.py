@@ -27,8 +27,8 @@ from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
 from app.utils.password_util import PwdUtil
 
-SYSTEM_ACCOUNTS = {"super", "admin", "user"}
-STANDARD_ROLES = set(ALL_ROLES) | {"SUPER_ADMIN", "ADMIN", "USER"}
+SYSTEM_ACCOUNTS = {"super"}
+STANDARD_ROLES = set(ALL_ROLES) | {"SUPER_ADMIN"}
 
 
 def stable_code(prefix: str, key: str) -> str:

@@ -8,7 +8,7 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalNodeModel
-from app.modules.perf.constants import ALL_ROLES, FULL_SCOPE_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
+from app.modules.perf.constants import ALL_ROLES, FULL_SCOPE_ROLES, ROLE_SUPER_ADMIN, TARGET_TYPE_ROLE
 from app.modules.perf.org.model import FieldPermissionModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.crud import current_period, role_holder_counts
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
@@ -30,8 +30,8 @@ from .schema import (
 )
 
 _ROLE_PRELOAD = ["menus", "depts"]
-SYSTEM_ADMIN_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", ROLE_SYSTEM_ADMIN})
-_PROTECTED_ROLE_CODES = SYSTEM_ADMIN_ROLE_CODES | {"USER"}
+SYSTEM_ADMIN_ROLE_CODES = frozenset({ROLE_SUPER_ADMIN})
+_PROTECTED_ROLE_CODES = SYSTEM_ADMIN_ROLE_CODES
 _PROTECTED_ROLE_CODES_FOLDED = frozenset(code.casefold() for code in _PROTECTED_ROLE_CODES)
 _FIXED_ROLE_CODES = _PROTECTED_ROLE_CODES | frozenset(ALL_ROLES)
 _RESERVED_ROLE_CODES = frozenset(code.casefold() for code in _FIXED_ROLE_CODES)
@@ -302,21 +302,9 @@ class RoleService:
             raise CustomException(msg=f"角色不存在: {missing}", code=RET.NOT_FOUND.code)
         return roles
 
-    async def _is_system_admin(self) -> bool:
-        if self.auth.user.is_superuser:
-            return True
-        admin_role = (
-            select(UserRolesModel.user_id)
-            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
-            .where(
-                UserRolesModel.user_id == self.auth.user.id,
-                RoleModel.code.in_(("SUPER_ADMIN", "ADMIN")),
-                RoleModel.is_deleted.is_(False),
-                RoleModel.status == 0,
-            )
-            .exists()
-        )
-        return bool(await self.db.scalar(select(admin_role)))
+    async def _is_superuser(self) -> bool:
+        """只有超级管理员可以配置绩效职责与状态。"""
+        return bool(self.auth.user and self.auth.user.is_superuser)
 
     async def _check_data_scope(self, data_scope: int | None) -> None:
         if self.auth.user.is_superuser or data_scope in (None, 1):
@@ -340,22 +328,20 @@ class RoleService:
             raise CustomException(msg="不能使用系统或绩效内置角色编码", code=RET.CONFLICT.code)
 
     async def _validate_duty_configuration(self, code: str, duty: str | None) -> None:
-        if duty == ROLE_SYSTEM_ADMIN and code != ROLE_SYSTEM_ADMIN:
-            raise CustomException(msg="系统管理员职责不能授予自定义角色", code=RET.FORBIDDEN.code)
         if code in ALL_ROLES and code != duty:
             raise CustomException(msg="内置角色的绩效职责不可更改", code=RET.CONFLICT.code)
         if code in _PROTECTED_ROLE_CODES and code != duty and duty is not None:
             raise CustomException(msg="系统固定角色不能配置绩效职责", code=RET.CONFLICT.code)
         if duty in FULL_SCOPE_ROLES and code != duty and not self.auth.user.is_superuser:
             raise CustomException(msg="仅超级管理员可以配置高级绩效职责", code=RET.FORBIDDEN.code)
-        if duty is not None and not await self._is_system_admin():
+        if duty is not None and not await self._is_superuser():
             raise CustomException(msg="仅系统管理员可以配置绩效职责", code=RET.FORBIDDEN.code)
 
     async def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
         changed = [role for role in roles if role.status != status]
         if status != 0 and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in changed):
             raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
-        if any(role.duty_code is not None for role in changed) and not await self._is_system_admin():
+        if any(role.duty_code is not None for role in changed) and not await self._is_superuser():
             raise CustomException(msg="仅系统管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
         if status != 0 and changed:
             await self._assert_no_period_grants([role.id for role in changed], "该角色仍承担周期责任授权，不能停用")

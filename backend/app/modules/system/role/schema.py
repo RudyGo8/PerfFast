@@ -18,7 +18,7 @@ from app.modules.perf.constants import ALL_ROLES, PERIOD_MAPPED_ROLES
 from app.modules.system.dept.schema import DeptOutSchema
 from app.modules.system.menu.schema import MenuOutSchema
 
-_BUILTIN_SYSTEM_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", "USER"})
+_BUILTIN_SYSTEM_ROLE_CODES = frozenset({"SUPER_ADMIN"})
 
 
 class RoleCreateSchema(BaseModel):

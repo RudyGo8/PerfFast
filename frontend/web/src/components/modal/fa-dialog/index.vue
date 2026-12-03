@@ -40,7 +40,7 @@
       <div class="fa-dialog-footer" :style="'padding-right: var(--el-dialog-padding-primary)'">
         <!-- detail 模式仅显示关闭按钮，emit close 以区分语义 -->
         <ElButton v-if="formMode === 'detail'" type="primary" @click="emit('close')">
-          {{ confirmText || "关闭" }}
+          关闭
         </ElButton>
         <template v-else>
           <ElButton type="primary" plain @click="emit('cancel')">

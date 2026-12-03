@@ -226,10 +226,8 @@ class IndexChangeService:
             raise CustomException(msg="审批轮次异常", code=RET.CONFLICT.code)
 
     async def _assert_approver(self, current_round: int) -> None:
-        """校验当前轮次的业务职责。"""
+        """校验当前轮次的业务职责；管理员也不能代行审批。"""
         roles = await get_user_role_codes(self.auth, self.db)
-        if self.auth.user.is_superuser:
-            return
         required = ROUND_ROLE[current_round]
         if required not in roles:
             raise CustomException(msg=f"您没有{ROUND_NAME[current_round]}权限", code=RET.FORBIDDEN.code)

@@ -15,8 +15,6 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.validator import to_local_datetime
-from app.modules.perf.constants import ROLE_SYSTEM_ADMIN
-from app.modules.perf.org.scope import get_user_role_codes
 from app.utils.excel_util import ExcelUtil
 
 from .audit_schema import AuditLogOutSchema, AuditLogQueryParam
@@ -84,7 +82,7 @@ class AuditLogService:
         self.db = db
 
     async def _assert_admin(self) -> None:
-        if not self.auth.user.is_superuser and ROLE_SYSTEM_ADMIN not in await get_user_role_codes(self.auth, self.db):
+        if not self.auth.user.is_superuser:
             raise CustomException(msg="仅管理员身份可查询审计日志", code=RET.FORBIDDEN.code)
 
     async def page(

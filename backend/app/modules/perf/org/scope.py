@@ -42,7 +42,7 @@ from app.modules.perf.constants import (
     ROLE_EDITOR,
     ROLE_EMT,
     ROLE_HRBP,
-    ROLE_SYSTEM_ADMIN,
+    ROLE_SUPER_ADMIN,
 )
 from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
@@ -189,8 +189,6 @@ def _identity_role(roles: dict[str, GrantedRole], identity: EffectiveIdentity) -
     role = roles.get(identity.role_code)
     if role is None or role.duty is None:
         return None
-    if role.duty == ROLE_SYSTEM_ADMIN:
-        return role if identity.kind == IDENTITY_KIND_ADMIN else None
     expected = IDENTITY_KIND_DEPT if role.duty in DEPT_SCOPED_IDENTITY_ROLES else IDENTITY_KIND_ROLE
     return role if identity.kind == expected else None
 
@@ -398,8 +396,8 @@ async def _identity_scope(
     period_id: int | None,
 ) -> EffectiveScope:
     selected = _identity_role(roles, identity)
-    if identity.kind == IDENTITY_KIND_ADMIN and (selected or auth.user.is_superuser):
-        return EffectiveScope(frozenset({ROLE_SYSTEM_ADMIN}), None, True, identity)
+    if identity.kind == IDENTITY_KIND_ADMIN and auth.user.is_superuser:
+        return EffectiveScope(frozenset({ROLE_SUPER_ADMIN}), None, True, identity)
 
     if not selected or not selected.duty:
         # 角色已被收回或职责已变更，拒绝使用其他角色授予的数据范围。
@@ -474,7 +472,7 @@ async def resolve_effective_scope(
     elif auth.user.is_superuser:
         result = EffectiveScope(frozenset(role_codes), None, True, None)
     elif role_codes & FULL_SCOPE_ROLES:
-        result = EffectiveScope(frozenset(role_codes), None, ROLE_SYSTEM_ADMIN in role_codes, None)
+        result = EffectiveScope(frozenset(role_codes), None, bool(auth.user.is_superuser), None)
     else:
         grants = await role_dept_grants_map(auth, db, role_codes, module, period_id)
         ids: set[int] = set()

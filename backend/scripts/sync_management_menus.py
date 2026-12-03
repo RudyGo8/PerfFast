@@ -124,7 +124,7 @@ def build_plan(
         (user_id, matches[(route, f"module_system:{route.lower()}:{action}")]["id"])
         for route, actions in USER_REVOKE.items()
         for action in actions
-    } & grants
+    } & grants if user_id is not None else set()
 
     system_id = matches[("System",)]["id"]
     moved_ids = {matches[(route,)]["id"] for route in MOVED}

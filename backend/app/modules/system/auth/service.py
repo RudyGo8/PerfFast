@@ -158,13 +158,6 @@ class LoginService:
                             if (
                                 menu and menu.status == 0 and not menu.is_deleted
                                 and (not inactive_duty or menu.permission == "module_perf:dashboard:query")
-                                and not (
-                                    role.code == "USER" and menu.permission
-                                    and (
-                                        menu.permission.startswith(("module_system:user:", "module_system:role:"))
-                                        or menu.permission.startswith("module_perf:") and menu.permission != "module_perf:dashboard:query"
-                                    )
-                                )
                             ):
                                 menu_ids.append(menu.id)
                                 if menu.permission:

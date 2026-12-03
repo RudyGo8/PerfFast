@@ -14,7 +14,6 @@ ROLE_EMT: Final = "emt"
 ROLE_COO: Final = "coo"
 ROLE_CEO: Final = "ceo"
 ROLE_PRESIDENT_OFFICE_OPS: Final = "president_office_ops"
-ROLE_SYSTEM_ADMIN: Final = "system_admin"
 ROLE_DATA_PROVIDER: Final = "data_provider"
 ROLE_HRBP: Final = "hrbp"
 ROLE_CONTRACT_PARTY_A: Final = "contract_party_a"
@@ -22,7 +21,10 @@ ROLE_INDEX_COLLAB: Final = "index_collab"
 ROLE_FINANCE: Final = "finance"
 ROLE_STRATEGY_ADMIN: Final = "strategy_admin"
 
-# 13 个业务角色（00-总体架构 §8.1）。新增角色必须先落 `sys_role` 种子并由管理员授权，
+# 平台唯一管理角色。只有它拥有系统管理权限，且不能绕过业务审批/签署资格校验。
+ROLE_SUPER_ADMIN: Final = "SUPER_ADMIN"
+
+# 12 个业务角色（00-总体架构 §8.1）。新增角色必须先落 `sys_role` 种子并由管理员授权，
 # 否则登录后为零权限；代码侧只负责"认得出"，不负责自动授权。
 ALL_ROLES: Final = (
     ROLE_DEPT_HEAD,
@@ -31,7 +33,6 @@ ALL_ROLES: Final = (
     ROLE_COO,
     ROLE_CEO,
     ROLE_PRESIDENT_OFFICE_OPS,
-    ROLE_SYSTEM_ADMIN,
     ROLE_DATA_PROVIDER,
     ROLE_HRBP,
     ROLE_CONTRACT_PARTY_A,
@@ -41,7 +42,7 @@ ALL_ROLES: Final = (
 )
 
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
-FULL_SCOPE_ROLES: Final = frozenset({ROLE_SYSTEM_ADMIN, ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
+FULL_SCOPE_ROLES: Final = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
 
 # 由人员映射表按周期确认的责任角色，取值必须与 `org_mapping.schema.RoleCode` 一致。
 # 某周期一旦有确认过的映射授权，这四个角色在该周期的部门范围以映射为准（全局授予不参与），

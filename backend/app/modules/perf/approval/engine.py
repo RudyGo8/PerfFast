@@ -29,7 +29,6 @@ from app.core.database import async_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.perf.constants import (
-    ACTION_ADMIN_BYPASS,
     ACTION_APPROVE,
     ACTION_REJECT,
     ACTION_RESUBMIT,
@@ -71,7 +70,6 @@ class ApprovalOperator:
     id: int
     name: str | None = None
     role_codes: frozenset[str] = frozenset()
-    is_admin: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,7 +283,7 @@ async def act(
     if node.status != NODE_PENDING:
         raise CustomException(msg="该审批节点已处理，请勿重复提交", code=RET.CONFLICT.code)
 
-    bypass = _check_operator(node=node, operator=operator)
+    _check_operator(node=node, operator=operator)
 
     now = datetime.now(UTC)
     node_status = NODE_APPROVED if action == ACTION_APPROVE else NODE_REJECTED
@@ -329,19 +327,6 @@ async def act(
         to_status=to_status,
         comment=comment,
     )
-    if bypass:
-        # 管理员代行必须单独留痕，否则审批记录会显示成「节点角色本人」处理
-        _write_log(
-            db,
-            instance_id=instance.id,
-            action=ACTION_ADMIN_BYPASS,
-            operator=operator,
-            node_code=node.node_code,
-            from_status=APPROVAL_PENDING,
-            to_status=to_status,
-            comment="管理员代行审批",
-        )
-
     await db.flush()
     await db.refresh(instance)
     if instance.status in (APPROVAL_APPROVED, APPROVAL_REJECTED):
@@ -475,8 +460,7 @@ async def list_todo(
 ) -> list[tuple[ApprovalInstanceModel, ApprovalNodeModel]]:
     """当前用户待办：未结束实例的待处理节点。
 
-    可见性与 `_check_operator` 口径完全一致：指定审批人 → 本人；按角色指派 → 角色命中；
-    管理员 → 全部待办。
+    可见性与 `_check_operator` 口径完全一致：指定审批人 → 本人；按角色指派 → 角色命中。
     """
     stmt = (
         select(ApprovalInstanceModel, ApprovalNodeModel)
@@ -497,11 +481,10 @@ async def list_todo(
     )
     if biz_type:
         stmt = stmt.where(ApprovalInstanceModel.biz_type == biz_type)
-    if not operator.is_admin:
-        matched = ApprovalNodeModel.assignee_id == operator.id
-        if operator.role_codes:
-            matched = or_(matched, ApprovalNodeModel.approver_role.in_(operator.role_codes))
-        stmt = stmt.where(matched)
+    matched = ApprovalNodeModel.assignee_id == operator.id
+    if operator.role_codes:
+        matched = or_(matched, ApprovalNodeModel.approver_role.in_(operator.role_codes))
+    stmt = stmt.where(matched)
 
     rows = (await db.execute(stmt)).all()
     return [(row[0], row[1]) for row in rows]
@@ -529,14 +512,12 @@ async def _load_instance(db: AsyncSession, instance_id: int) -> ApprovalInstance
     return instance
 
 
-def _check_operator(node: ApprovalNodeModel, operator: ApprovalOperator) -> bool:
-    """校验操作人有权处理该节点，返回是否走了管理员代行（代行须在流水里留痕）。"""
+def _check_operator(node: ApprovalNodeModel, operator: ApprovalOperator) -> None:
+    """校验操作人有权处理该节点：指定审批人本人，或持有节点要求的业务角色。"""
     if node.assignee_id is not None and node.assignee_id == operator.id:
-        return False
+        return
     if node.approver_role and node.approver_role in operator.role_codes:
-        return False
-    if operator.is_admin:
-        return True
+        return
     raise CustomException(msg="无权处理该审批节点", code=RET.FORBIDDEN.code)
 
 

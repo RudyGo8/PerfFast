@@ -33,7 +33,7 @@
       <div class="fa-drawer-footer" :style="'padding-right: var(--el-drawer-padding-primary)'">
         <!-- detail 模式仅显示关闭按钮 -->
         <ElButton v-if="formMode === 'detail'" type="primary" @click="emit('confirm')">
-          {{ confirmText || "关闭" }}
+          关闭
         </ElButton>
         <template v-else>
           <ElButton @click="emit('cancel')">

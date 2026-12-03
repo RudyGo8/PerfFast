@@ -31,7 +31,7 @@ from app.modules.perf.constants import (
     AUDIT_MODULE_PERMISSION,
     AUDIT_TYPE_SWITCH_IDENTITY,
     ROLE_DEPT_HEAD,
-    ROLE_SYSTEM_ADMIN,
+    ROLE_SUPER_ADMIN,
 )
 from app.modules.perf.org.scope import (
     DEPT_SCOPED_IDENTITY_ROLES,
@@ -194,8 +194,6 @@ class IdentityService:
         items: list[IdentityOutSchema] = []
 
         for role in roles:
-            if role.duty == ROLE_SYSTEM_ADMIN:
-                continue  # 管理员身份统一追加在末尾
             if role.duty in DEPT_SCOPED_IDENTITY_ROLES:
                 dept_ids = sorted(grants.get(role.code, set()))
                 for dept_id in dept_ids:
@@ -222,21 +220,21 @@ class IdentityService:
                 )
             )
 
-        admin = await self._admin_item(roles)
+        admin = await self._admin_item()
         if admin is not None:
             items.append(admin)
         return items
 
-    async def _admin_item(self, roles: list[_GrantedRole]) -> IdentityOutSchema | None:
-        """管理员身份：超级管理员恒有；其余须持有 `system_admin` 业务角色。"""
-        if not (self.auth.user.is_superuser or any(role.duty == ROLE_SYSTEM_ADMIN for role in roles)):
+    async def _admin_item(self) -> IdentityOutSchema | None:
+        """管理员身份只属于超级管理员；业务角色不会自动获得管理员身份。"""
+        if not self.auth.user.is_superuser:
             return None
         return IdentityOutSchema(
-            key=identity_key(IDENTITY_KIND_ADMIN, ROLE_SYSTEM_ADMIN),
+            key=identity_key(IDENTITY_KIND_ADMIN, ROLE_SUPER_ADMIN),
             kind=IDENTITY_KIND_ADMIN,
-            role_code=ROLE_SYSTEM_ADMIN,
-            role_name="系统管理员",
-            label="系统管理员（全部数据）",
+            role_code=ROLE_SUPER_ADMIN,
+            role_name="管理员",
+            label="管理员（全部数据）",
         )
 
     async def _granted_roles(self) -> list[_GrantedRole]:

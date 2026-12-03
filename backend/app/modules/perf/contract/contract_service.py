@@ -53,18 +53,18 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
     MODULE_CONTRACT,
-    OBJECT_CONTRACT_TARGET,
     NODE_CEO,
     NODE_COO,
     NODE_EMT,
     NODE_REVIEW,
+    OBJECT_CONTRACT_TARGET,
     ROLE_CEO,
-    ROLE_COO,
-    ROLE_EMT,
-    ROLE_PRESIDENT_OFFICE_OPS,
     ROLE_CONTRACT_PARTY_A,
+    ROLE_COO,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
+    ROLE_EMT,
+    ROLE_PRESIDENT_OFFICE_OPS,
 )
 from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.model import IndexLibraryModel
@@ -624,18 +624,17 @@ class ContractService:
         await self._assert_visible(contract)
         user_id = self._user_id()
         codes = await get_user_role_codes(self.auth, self.db)
-        privileged = self.auth.user.is_superuser
         now = datetime.now(UTC)
 
         if data.party == "b":
-            if not privileged and (ROLE_DEPT_HEAD not in codes or contract.party_b_id != user_id):
+            if ROLE_DEPT_HEAD not in codes or contract.party_b_id != user_id:
                 raise CustomException(msg="仅被考核人本人可签署乙方", code=RET.FORBIDDEN.code)
             if contract.sign_status != SIGN_INITIATED:
                 raise CustomException(msg="当前签约状态不可由乙方签署", code=RET.CONFLICT.code)
             values: dict[str, Any] = {"sign_status": SIGN_PARTY_B, "party_b_signed_time": now}
             action = ACTION_SIGN_B
         else:
-            if not privileged and (ROLE_CONTRACT_PARTY_A not in codes or contract.party_a_id != user_id):
+            if ROLE_CONTRACT_PARTY_A not in codes or contract.party_a_id != user_id:
                 raise CustomException(msg="仅甲方本人可签署甲方", code=RET.FORBIDDEN.code)
             if contract.sign_status != SIGN_PARTY_B:
                 raise CustomException(msg="当前签约状态不可由甲方签署", code=RET.CONFLICT.code)
@@ -1146,8 +1145,7 @@ class ContractService:
     # ==================== 审批：角色与调整 ====================
 
     async def _assert_node_role(self, *, contract: ContractModel, node: str) -> None:
-        if self.auth.user.is_superuser:
-            return
+        """审批资格只认业务角色，管理员也不能代行审批。"""
         role_codes = await get_user_role_codes(self.auth, self.db)
         role = NODE_ROLE[node]
         if role not in role_codes:
