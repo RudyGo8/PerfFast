@@ -110,8 +110,7 @@
                 @drop="onDrop"
                 @dragover="onDragOver"
               >
-                <Controls />
-                <Background pattern-color="#aaa" :gap="16" />
+                <FaFlowCanvasTools />
                 <Panel
                   position="top-right"
                   class="workflow-toolbar flex items-center rounded-lg border border-(--el-border-color-lighter) bg-(--el-bg-color) p-1 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
@@ -167,7 +166,6 @@
                     </template>
                   </ElDropdown>
                 </Panel>
-                <MiniMap pannable zoomable />
               </VueFlow>
 
               <div
@@ -224,9 +222,8 @@
 import type { Component } from "vue";
 import { ElMessage } from "element-plus";
 import { MarkerType, Panel, Position, SelectionMode, VueFlow, useVueFlow } from "@vue-flow/core";
-import { Background } from "@vue-flow/background";
-import { MiniMap } from "@vue-flow/minimap";
-import { Controls } from "@vue-flow/controls";
+import FaFlowCanvasTools from "@/components/workflow/FaFlowCanvasTools.vue";
+import { layoutFlow } from "@/components/workflow/layout";
 import type {
   Node,
   Edge,
@@ -244,12 +241,6 @@ import {
   VideoPause,
   Check,
 } from "@element-plus/icons-vue";
-
-import dagre from "dagre";
-import "@vue-flow/core/dist/style.css";
-import "@vue-flow/core/dist/theme-default.css";
-import "@vue-flow/controls/dist/style.css";
-import "@vue-flow/minimap/dist/style.css";
 
 import FaDynamicNode from "./FaDynamicNode.vue";
 import FaDynamicEdge from "./FaDynamicEdge.vue";
@@ -399,49 +390,20 @@ const handleLayout = () => {
     : inferLayoutDirection(currentNodes, currentEdges);
   const isHorizontal = direction === "LR";
 
-  // dagre 布局（参考 VueFlow 官网 Layout 示例的标准写法）
-  const dagreGraph = new dagre.graphlib.Graph();
-  dagreGraph.setDefaultEdgeLabel(() => ({}));
-  dagreGraph.setGraph({
-    rankdir: direction,
-    nodesep: 100,
-    ranksep: 140,
-    marginx: 80,
-    marginy: 80,
-  });
-
-  currentNodes.forEach((node) => {
-    // 使用节点真实渲染尺寸（VueFlow 渲染后测量），避免估算偏差导致连线穿节点、间距失衡
-    const gNode = findNode(node.id);
-    dagreGraph.setNode(node.id, {
-      width: gNode?.dimensions?.width || 180,
-      height: gNode?.dimensions?.height || 60,
-    });
-  });
-
-  currentEdges.forEach((edge) => {
-    dagreGraph.setEdge(edge.source, edge.target);
-  });
-
-  dagre.layout(dagreGraph);
-
-  const layoutedNodes = currentNodes.map((node) => {
-    const nodeWithPosition = dagreGraph.node(node.id);
-    const gNode = findNode(node.id);
-    const width = gNode?.dimensions?.width || 180;
-    const height = gNode?.dimensions?.height || 60;
-    return {
-      ...node,
-      // 指定连线出入口：纵向布局从上/下出发，横向布局从左/右出发，使链式连线呈直线
-      targetPosition: isHorizontal ? Position.Left : Position.Top,
-      sourcePosition: isHorizontal ? Position.Right : Position.Bottom,
-      position: {
-        // 取整避免亚像素渲染，保证链式流程节点严格对齐成直线
-        x: Math.round(nodeWithPosition.x - width / 2),
-        y: Math.round(nodeWithPosition.y - height / 2),
-      },
-    };
-  });
+  const positions = layoutFlow(
+    currentNodes.map(({ id }) => {
+      const dimensions = findNode(id)?.dimensions;
+      return { id, width: dimensions?.width || 180, height: dimensions?.height || 60 };
+    }),
+    currentEdges,
+    direction
+  );
+  const layoutedNodes = currentNodes.map((node) => ({
+    ...node,
+    targetPosition: isHorizontal ? Position.Left : Position.Top,
+    sourcePosition: isHorizontal ? Position.Right : Position.Bottom,
+    position: positions[node.id] ?? node.position,
+  }));
 
   setNodes(layoutedNodes);
   setEdges(
