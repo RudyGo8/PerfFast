@@ -128,9 +128,40 @@ async def test_batch_delete_identifies_each_blocked_department(db, super_auth):
     assert error.value.status_code == 409
     assert "历史部门」还有角色关联，请先解除关联，再删除部门" in error.value.msg
     assert "还被用户、周期人员映射引用" in error.value.msg
-    assert "测试部门」仍关联部门画像" in error.value.msg
+    assert "测试部门" not in error.value.msg
     assert "空部门" not in error.value.msg
     assert await db.scalar(select(DeptModel.is_deleted).where(DeptModel.id == 3)) is False
+    assert await db.scalar(select(DeptProfileModel.is_deleted).where(DeptProfileModel.dept_id == 4)) is False
+
+
+async def test_delete_departments_also_soft_deletes_their_unassigned_profiles(db, super_auth):
+    db.add_all([
+        DeptModel(id=2, name="测试部门甲", code="D2", status=1),
+        DeptModel(id=3, name="测试部门乙", code="D3"),
+        DeptProfileModel(dept_id=2, dept_type="经营体"),
+        DeptProfileModel(dept_id=3),
+    ])
+    await db.flush()
+
+    await DeptService(super_auth, db).delete([2, 3])
+
+    assert list(await db.scalars(select(DeptModel.is_deleted).order_by(DeptModel.id))) == [True, True]
+    profiles = (await db.execute(select(DeptProfileModel.is_deleted, DeptProfileModel.deleted_id, DeptProfileModel.dept_type).order_by(DeptProfileModel.dept_id))).all()
+    assert profiles == [(True, 1, "经营体"), (True, 1, "")]
+
+
+async def test_department_profile_with_assigned_head_still_blocks_deletion(db, super_auth):
+    db.add_all([
+        DeptModel(id=2, name="有负责人部门", code="D2"),
+        UserModel(id=1, username="owner", name="负责人", password="unused"),
+        DeptProfileModel(dept_id=2, head_id=1),
+    ])
+    await db.flush()
+
+    with pytest.raises(CustomException, match="有负责人部门.*还有角色关联"):
+        await DeptService(super_auth, db).delete([2])
+
+    assert await db.scalar(select(DeptProfileModel.is_deleted).where(DeptProfileModel.dept_id == 2)) is False
 
 
 async def test_department_reads_preserve_legacy_codes(db, super_auth):

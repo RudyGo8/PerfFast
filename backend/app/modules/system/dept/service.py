@@ -2,6 +2,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.base_crud import CRUDBase
 from app.core.base_schema import AuthSchema, BatchSetAvailable
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.model import ContractModel
@@ -100,6 +101,14 @@ class DeptService:
         has_children = select(DeptModel.id).where(DeptModel.parent_id.in_(requested_ids), DeptModel.is_deleted.is_(False)).exists()
         if await self.db.scalar(select(has_children)):
             raise CustomException(msg="存在子部门，不允许删除父部门", code=RET.CONFLICT.code)
+        # 画像可能被独立更新，先锁定画像，再检查是否已有责任人关联。
+        profile_query = (
+            select(DeptProfileModel.id)
+            .where(DeptProfileModel.dept_id.in_(requested_ids))
+            .order_by(DeptProfileModel.id)
+            .with_for_update()
+        )
+        profile_ids = list(await self.db.scalars(profile_query))
         reference_messages = await self._department_reference_messages(requested_ids)
         if reference_messages:
             details = "。".join(reference_messages[:3]) + "。"
@@ -107,12 +116,13 @@ class DeptService:
                 details += f"另有 {len(reference_messages) - 3} 个部门仍有引用，请分批查看。"
             raise CustomException(msg=f"无法删除部门。{details}", code=RET.CONFLICT.code)
 
+        if profile_ids:
+            await CRUDBase(DeptProfileModel, self.auth, self.db).delete(profile_ids)
         await dept_crud.delete(ids=ids)
 
     async def _department_reference_messages(self, ids: set[int]) -> list[str]:
         # 历史数据仍需关联原部门，查询刻意包含已经软删除的业务记录。
         groups = {
-            "角色关联": (RoleDeptsModel.dept_id, UserRoleDeptModel.dept_id, PeriodRoleGrantModel.dept_id),
             "用户": (UserModel.dept_id,),
             "周期人员映射": (PeriodOrgMappingModel.dept_id,),
             "编制人授权": (EditorAuthModel.dept_id,),
@@ -134,21 +144,31 @@ class DeptService:
             or_(*(select(column).where(column == DeptModel.id).exists() for column in columns))
             for columns in groups.values()
         ]
-        has_profile = select(DeptProfileModel.dept_id).where(DeptProfileModel.dept_id == DeptModel.id).exists()
-        statement = select(DeptModel.name, has_profile, *checks).where(DeptModel.id.in_(ids)).order_by(DeptModel.id)
+        profile = select(DeptProfileModel.id).where(DeptProfileModel.dept_id == DeptModel.id)
+        historical_profile = profile.where(DeptProfileModel.is_deleted.is_(True)).exists()
+        assigned_profile = profile.where(
+            DeptProfileModel.is_deleted.is_(False),
+            or_(DeptProfileModel.head_id.is_not(None), DeptProfileModel.bp_id.is_not(None), DeptProfileModel.party_a_id.is_not(None)),
+        ).exists()
+        role_columns = (RoleDeptsModel.dept_id, UserRoleDeptModel.dept_id, PeriodRoleGrantModel.dept_id)
+        role_links = or_(assigned_profile, *(select(column).where(column == DeptModel.id).exists() for column in role_columns))
+        statement = (
+            select(DeptModel.name, historical_profile, role_links, *checks)
+            .where(DeptModel.id.in_(ids))
+            .order_by(DeptModel.id)
+        )
         messages = []
-        for name, profile, *references in await self.db.execute(statement):
+        for name, historical, role_link, *references in await self.db.execute(statement):
             labels = [label for label, found in zip(groups, references, strict=True) if found]
-            if "角色关联" in labels:
-                labels.remove("角色关联")
+            if role_link:
                 message = f"「{name}」还有角色关联，请先解除关联，再删除部门"
                 if labels:
                     message += f"。该部门还被{'、'.join(labels)}引用，请一并处理"
                 messages.append(message)
             elif labels:
                 messages.append(f"「{name}」仍被{'、'.join(labels)}引用，请先处理相关记录")
-            elif profile:
-                messages.append(f"「{name}」仍关联部门画像，请先处理部门画像")
+            elif historical:
+                messages.append(f"「{name}」仍关联历史部门画像，无法删除")
         return messages
 
     async def set_available(self, data: BatchSetAvailable) -> None:

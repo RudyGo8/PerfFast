@@ -58,11 +58,16 @@
           <div v-if="identities.length" class="identity-panel">
             <div class="identity-panel__head">
               <span>当前身份</span>
-              <span v-if="activeIdentityLabel" class="identity-panel__current">
+              <span
+                v-if="activeIdentityLabel"
+                class="identity-panel__current"
+                :title="activeIdentityLabel"
+              >
                 {{ activeIdentityLabel }}
               </span>
             </div>
             <ElSelect
+              v-if="!singleAdminIdentity"
               v-model="identityKey"
               size="small"
               class="identity-panel__select"
@@ -78,7 +83,9 @@
                 :value="item.key"
               />
             </ElSelect>
-            <p v-if="identityHint" class="identity-panel__hint">{{ identityHint }}</p>
+            <p v-if="!singleAdminIdentity && identityHint" class="identity-panel__hint">
+              {{ identityHint }}
+            </p>
           </div>
           <ul class="py-4 mt-3 border-t border-g-300/80">
             <li
@@ -151,8 +158,17 @@ const identityKey = ref<string>("");
 const identityLoading = ref(false);
 const identityStale = ref(false);
 
+const singleAdminIdentity = computed(() => {
+  const [item] = identities.value;
+  return !identityStale.value && identities.value.length === 1 && item?.kind === "admin"
+    ? item
+    : undefined;
+});
 const activeIdentityLabel = computed(
-  () => identities.value.find((item) => item.key === identityKey.value)?.label ?? ""
+  () =>
+    identities.value.find((item) => item.key === identityKey.value)?.label ??
+    singleAdminIdentity.value?.label ??
+    ""
 );
 const identityHint = computed(() => {
   if (identityStale.value) return "身份已失效，请重新选择";
@@ -291,11 +307,11 @@ function closeUserMenu(): void {
 }
 
 .identity-panel__current {
-  max-width: 60%;
+  max-width: calc(100% - 56px);
   overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--el-color-primary);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
