@@ -684,20 +684,12 @@
    "permission": "module_perf:strategy:query"
   },
   {
-   "role_code": "system_admin",
-   "permission": "module_perf:*"
-  },
-  {
    "role_code": "emt",
    "permission": "module_perf:index:approve"
   },
   {
    "role_code": "coo",
    "permission": "module_perf:index:approve"
-  },
-  {
-   "role_code": "USER",
-   "permission": "module_perf:dashboard:query"
   },
   {
    "role_code": "index_collab",

@@ -12,7 +12,6 @@ export const PERF_ROLE_CODES = [
   "coo",
   "ceo",
   "president_office_ops",
-  "system_admin",
   "data_provider",
   "index_collab",
   "finance",

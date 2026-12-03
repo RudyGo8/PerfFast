@@ -95,7 +95,7 @@ async def test_superuser_can_create_edit_delete_and_recreate_unused_business_rol
 async def test_delegated_admin_can_delete_unused_business_role_and_create_custom_role(db):
     db.add_all([
         UserModel(id=1, username="operator", name="管理员", password="unused"),
-        RoleModel(id=1, name="管理员", code="ADMIN", data_scope=3),
+        RoleModel(id=1, name="管理员", code="SUPER_ADMIN", data_scope=3),
         RoleModel(id=2, name="人力 BP", code="hrbp"),
     ])
     await db.flush()
@@ -143,7 +143,7 @@ async def test_cannot_delete_role_referenced_by_field_permission(db, super_auth)
 
 
 async def test_last_admin_role_cannot_be_disabled(db, super_auth):
-    db.add(RoleModel(id=2, name="管理员", code="ADMIN"))
+    db.add(RoleModel(id=2, name="管理员", code="SUPER_ADMIN"))
     await db.flush()
     with pytest.raises(CustomException, match="管理员角色"):
         await RoleService(super_auth, db).set_available(BatchSetAvailable(ids=[2], status=1))
@@ -266,20 +266,15 @@ def test_department_writes_still_require_valid_codes(schema):
         schema(name="测试部门", code="D-INVALID")
 
 
-async def test_custom_role_combines_duty_with_system_scope(db, super_auth):
+async def test_role_duty_is_fixed_by_code(db, super_auth):
+    """绩效职责与角色编码固定关联：自定义角色没有职责，绩效角色不配置通用数据范围。"""
     service = RoleService(super_auth, db)
-    role = await service.create(RoleCreateSchema(
-        name="合作方签约", code="deal_signer", duty_code="contract_party_a",
-        system_scope_enabled=True, data_scope=2,
-    ))
-    assert role.duty_code == "contract_party_a"
-    assert role.system_scope_enabled is True
-    assert role.data_scope == 2
-    assert role.category == "business"
+    role = await service.create(RoleCreateSchema(name="合作方签约", code="deal_signer", data_scope=2))
+    assert (role.duty_code, role.system_scope_enabled, role.data_scope) == (None, True, 2)
+    assert role.category == "system"
 
-    await service.set_permission(RolePermissionSettingSchema(role_ids=[role.id], data_scope=3))
-    role = await service.update(role.id, RoleUpdateSchema(name="合作方签约人", code="deal_signer"))
-    assert (role.duty_code, role.system_scope_enabled, role.data_scope) == ("contract_party_a", True, 3)
+    with pytest.raises(CustomException, match="绩效角色不配置通用数据范围"):
+        await service.create(RoleCreateSchema(name="签约甲方", code="contract_party_a", data_scope=2))
 
 
 async def test_legacy_role_defaults_preserve_distinct_scope(db):
@@ -291,21 +286,9 @@ async def test_legacy_role_defaults_preserve_distinct_scope(db):
     assert (custom.duty_code, custom.system_scope_enabled) == (None, True)
 
 
-async def test_assigned_role_cannot_change_its_duty(db, super_auth):
-    role = RoleModel(name="辅助", code="custom_assist", duty_code="editor")
-    user = UserModel(username="helper", name="协作者", password="unused")
-    db.add_all([role, user])
-    await db.flush()
-    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
-    await db.flush()
-    with pytest.raises(CustomException, match="仍被用户或绩效业务引用"):
-        await RoleService(super_auth, db).update(
-            role.id, RoleUpdateSchema(name=role.name, code=role.code, duty_code="dept_head")
-        )
-
-
-async def test_cannot_alias_system_admin_duty(db, super_auth):
-    with pytest.raises(CustomException, match="系统管理员职责"):
-        await RoleService(super_auth, db).create(
-            RoleCreateSchema(name="辅助管理", code="helper_admin", duty_code="system_admin")
-        )
+def test_duty_code_cannot_be_configured_through_api():
+    """duty_code 只读：创建、更新请求里出现该字段一律拒绝，避免自建同义绩效角色。"""
+    with pytest.raises(ValidationError):
+        RoleCreateSchema(name="辅助管理", code="helper_admin", duty_code="system_admin")
+    with pytest.raises(ValidationError):
+        RoleUpdateSchema(name="辅助", code="custom_assist", duty_code="dept_head")

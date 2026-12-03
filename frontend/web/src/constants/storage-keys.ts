@@ -33,7 +33,7 @@ export const GRAY_MODE_KEY = "grayMode";
 export const AI_ENABLED_KEY = "aiEnabled";
 export const PAGE_SWITCHING_ANIMATION_KEY = "pageSwitchingAnimation";
 
-export const ROLE_ROOT = "ADMIN"; // 超级管理员角色
+export const ROLE_ROOT = "SUPER_ADMIN"; // 平台管理员角色
 
 // 🎯 功能分组的键映射对象
 

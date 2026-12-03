@@ -37,6 +37,24 @@ _FIXED_ROLE_CODES = _PROTECTED_ROLE_CODES | frozenset(ALL_ROLES)
 _RESERVED_ROLE_CODES = frozenset(code.casefold() for code in _FIXED_ROLE_CODES)
 
 
+def is_admin_account(user: Any) -> bool:
+    """管理员判定唯一入口：`is_superuser` 标记，或持有生效的 `SUPER_ADMIN` 角色。
+
+    调用方须已加载 `user.roles`（`get_current_user` 与用户查询都会预加载）；
+    未加载角色时退化为只看标记，不在这里额外查库。
+    """
+    if getattr(user, "is_superuser", False):
+        return True
+    for role in getattr(user, "roles", None) or []:
+        if (
+            getattr(role, "code", None) in SYSTEM_ADMIN_ROLE_CODES
+            and getattr(role, "status", 1) == 0
+            and not getattr(role, "is_deleted", False)
+        ):
+            return True
+    return False
+
+
 async def lock_admin_roles(db: AsyncSession) -> None:
     """串行化可能改变管理账号可用性的操作。调用方必须先锁角色，再锁用户。"""
     await db.execute(select(RoleModel.id).where(RoleModel.code.in_(SYSTEM_ADMIN_ROLE_CODES)).order_by(RoleModel.id).with_for_update())
@@ -130,15 +148,18 @@ class RoleService:
         - RoleOutSchema: 新创建的角色响应模型
         """
         await lock_admin_roles(self.db)
-        legacy_duty = data.code if data.code in ALL_ROLES else None
-        if legacy_duty is None or data.code in _PROTECTED_ROLE_CODES:
+        duty = self._fixed_duty(data.code)
+        if duty is None:
             self._check_new_code(data.code)
-        duty = data.duty_code if data.duty_code is not None else legacy_duty
-        scope_enabled = data.system_scope_enabled if data.system_scope_enabled is not None else legacy_duty is None
-        await self._validate_duty_configuration(data.code, duty)
+        elif not await self._is_superuser():
+            # 绩效职责由角色编码固定给出，放开创建等于允许自建同义角色绕过固定身份。
+            raise CustomException(msg="仅系统管理员可以创建绩效角色", code=RET.FORBIDDEN.code)
+        if duty is not None and (data.system_scope_enabled or data.data_scope != 1):
+            raise CustomException(msg="绩效角色不配置通用数据范围", code=RET.PARAMERR.code)
+        scope_enabled = duty is None
         if scope_enabled:
             await self._check_data_scope(data.data_scope)
-        data = data.model_copy(update={"duty_code": duty, "system_scope_enabled": scope_enabled})
+        data = data.model_copy(update={"system_scope_enabled": scope_enabled})
 
         crud = RoleCRUD(self.auth, self.db)
         if await crud.get(name=data.name):
@@ -188,11 +209,12 @@ class RoleService:
         effective_status = data.status if "status" in data.model_fields_set else role.status
         await self._check_status([role], effective_status)
         changes = data.model_dump(exclude_unset=True)
-        duty = changes.get("duty_code", role.duty_code)
+        if role.duty_code is not None and (
+            ("system_scope_enabled" in changes and bool(data.system_scope_enabled) != role.system_scope_enabled)
+            or ("data_scope" in changes and data.data_scope != role.data_scope)
+        ):
+            raise CustomException(msg="绩效角色不配置通用数据范围", code=RET.PARAMERR.code)
         scope_enabled = data.system_scope_enabled if data.system_scope_enabled is not None else role.system_scope_enabled
-        if duty != role.duty_code:
-            await self._validate_duty_configuration(role.code, duty)
-            await self._ensure_role_unused([role])
         if scope_enabled != role.system_scope_enabled and role.code.casefold() in _PROTECTED_ROLE_CODES_FOLDED:
             raise CustomException(msg="系统固定角色的数据范围配置不能修改", code=RET.CONFLICT.code)
         if "data_scope" in changes and data.data_scope is None:
@@ -303,8 +325,26 @@ class RoleService:
         return roles
 
     async def _is_superuser(self) -> bool:
-        """只有超级管理员可以配置绩效职责与状态。"""
-        return bool(self.auth.user and self.auth.user.is_superuser)
+        """超级管理员本人，或显式持有 `SUPER_ADMIN` 角色，才能配置绩效职责与状态。"""
+        if self.auth.user and self.auth.user.is_superuser:
+            return True
+        if not self.auth.user or not self.auth.user.id:
+            return False
+        return bool(
+            await self.db.scalar(
+                select(
+                    select(UserRolesModel.user_id)
+                    .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+                    .where(
+                        UserRolesModel.user_id == self.auth.user.id,
+                        RoleModel.code == ROLE_SUPER_ADMIN,
+                        RoleModel.is_deleted.is_(False),
+                        RoleModel.status == 0,
+                    )
+                    .exists()
+                )
+            )
+        )
 
     async def _check_data_scope(self, data_scope: int | None) -> None:
         if self.auth.user.is_superuser or data_scope in (None, 1):
@@ -327,15 +367,10 @@ class RoleService:
         if code.casefold() in _RESERVED_ROLE_CODES:
             raise CustomException(msg="不能使用系统或绩效内置角色编码", code=RET.CONFLICT.code)
 
-    async def _validate_duty_configuration(self, code: str, duty: str | None) -> None:
-        if code in ALL_ROLES and code != duty:
-            raise CustomException(msg="内置角色的绩效职责不可更改", code=RET.CONFLICT.code)
-        if code in _PROTECTED_ROLE_CODES and code != duty and duty is not None:
-            raise CustomException(msg="系统固定角色不能配置绩效职责", code=RET.CONFLICT.code)
-        if duty in FULL_SCOPE_ROLES and code != duty and not self.auth.user.is_superuser:
-            raise CustomException(msg="仅超级管理员可以配置高级绩效职责", code=RET.FORBIDDEN.code)
-        if duty is not None and not await self._is_superuser():
-            raise CustomException(msg="仅系统管理员可以配置绩效职责", code=RET.FORBIDDEN.code)
+    @staticmethod
+    def _fixed_duty(code: str) -> str | None:
+        """绩效职责与角色编码固定关联：12 个标准绩效角色 duty_code == code，其余为 None。"""
+        return code if code in ALL_ROLES else None
 
     async def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
         changed = [role for role in roles if role.status != status]

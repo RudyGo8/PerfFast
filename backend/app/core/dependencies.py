@@ -196,10 +196,10 @@ async def _authenticate(
 
     from app.modules.perf.org.identity_service import IdentityService
     from app.modules.perf.org.scope import EffectiveIdentity
+    from app.modules.system.role.service import is_admin_account
 
-    auth = AuthSchema(user=user, session_id=session_id)
-    if user.is_superuser:
-        return auth
+    # 管理员身份不自动生效：与普通账号一样解析当前身份，由用户显式切换。
+    auth = AuthSchema(user=user, session_id=session_id, is_admin=is_admin_account(user_obj))
 
     raw_identity = user_info.get("identity")
     service = IdentityService(auth, db)
@@ -216,6 +216,22 @@ async def _authenticate(
     if not active:
         auth.permissions = [perm for perm in auth.permissions if not perm.startswith("module_perf:") or perm == "module_perf:dashboard:query"]
     return auth
+
+
+# 未选择身份时管理员仍可进入的绩效入口（工作台）；其余 module_perf 权限必须身份生效后才放开。
+_UNIDENTIFIED_ADMIN_PERMISSIONS = frozenset({"module_perf:dashboard:query"})
+
+
+def _is_admin_identity(auth: AuthSchema) -> bool:
+    identity = auth.identity if isinstance(auth.identity, dict) else None
+    return bool(identity and identity.get("kind") == "admin")
+
+
+def _requires_business_permission(permissions: list[str]) -> bool:
+    return any(
+        perm.startswith("module_perf:") and perm not in _UNIDENTIFIED_ADMIN_PERMISSIONS
+        for perm in permissions
+    )
 
 
 class AuthPermission:
@@ -242,7 +258,13 @@ class AuthPermission:
         - AuthSchema: 已认证的权限信息对象。
         """
         user = auth.user
-        if user.id is None or user.is_superuser:
+        if user.id is None:
+            return auth
+
+        if auth.is_admin and (
+            _is_admin_identity(auth) or not _requires_business_permission(self.permissions)
+        ):
+            # 管理员全权只在管理员身份显式生效后放开；未生效时仅保留非绩效域与工作台入口。
             return auth
 
         if not self.permissions:

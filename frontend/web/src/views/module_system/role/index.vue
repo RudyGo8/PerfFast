@@ -215,28 +215,21 @@ function buildRoleReplaceParams(p: RoleSearchForm): Record<string, unknown> {
 }
 
 /** 绩效角色编码用于业务身份解析，新增或删除角色时由后端检查授权与引用。 */
-const FIXED_SYSTEM_ROLE_CODES = new Set(["SUPER_ADMIN", "ADMIN", "USER"]);
-const PROTECTED_ROLE_STATUS_CODES = new Set(["SUPER_ADMIN", "ADMIN", "system_admin"]);
+const FIXED_SYSTEM_ROLE_CODES = new Set(["SUPER_ADMIN"]);
+const PROTECTED_ROLE_STATUS_CODES = new Set(["SUPER_ADMIN"]);
 
-const BUILTIN_DUTY_CODES = new Set<string>([...CONFIGURABLE_ROLE_DUTIES, "system_admin"]);
+const BUILTIN_DUTY_CODES = new Set<string>(CONFIGURABLE_ROLE_DUTIES);
 
 function hasFixedRoleCode(role: { code: string }) {
   return BUILTIN_DUTY_CODES.has(role.code) || isProtectedRole(role);
 }
 
 function isProtectedRole(role: { code: string }) {
-  return (
-    FIXED_SYSTEM_ROLE_CODES.has(role.code.toUpperCase()) ||
-    role.code.toLowerCase() === "system_admin"
-  );
+  return FIXED_SYSTEM_ROLE_CODES.has(role.code.toUpperCase());
 }
 
-const dutyOptions = computed(() =>
-  CONFIGURABLE_ROLE_DUTIES.map((code) => ({
-    value: code,
-    label: t(`roleManagement.duties.${code}`),
-  }))
-);
+/** 当前表单对应的角色是否为 12 个标准绩效角色（职责由角色编码固定给出）。 */
+const isPerfRole = computed(() => BUILTIN_DUTY_CODES.has(formData.value.code));
 
 function dutyLabel(duty?: RoleDutyCode | null, code?: string, category?: RoleCategory) {
   const activeDuty = duty === undefined && category === "business" ? code : duty;
@@ -494,6 +487,25 @@ const rules = reactive({
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
 const roleFormRenderKey = ref(0);
 
+/**
+ * 角色接口只接收功能权限相关字段：duty_code 只读（由角色编码固定决定），
+ * 绩效角色不接受通用数据范围配置；详情回填的额外字段（menus/depts/holder_count 等）一并剔除。
+ */
+function toRolePayload(form: RoleForm): RoleForm {
+  const payload: RoleForm = {
+    code: form.code,
+    name: form.name,
+    order: form.order,
+    status: form.status,
+    description: form.description,
+  };
+  if (!BUILTIN_DUTY_CODES.has(form.code)) {
+    payload.system_scope_enabled = form.system_scope_enabled;
+    payload.data_scope = form.data_scope;
+  }
+  return payload;
+}
+
 const initialFormData: RoleForm = {
   id: undefined,
   name: undefined,
@@ -514,8 +526,8 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = use
   dataFormRef,
   formRenderKey: roleFormRenderKey,
   detailApi: RoleAPI.detailRole,
-  createApi: RoleAPI.createRole,
-  updateApi: RoleAPI.updateRole,
+  createApi: (form: RoleForm) => RoleAPI.createRole(toRolePayload(form)),
+  updateApi: (id: number, form: RoleForm) => RoleAPI.updateRole(id, toRolePayload(form)),
   titles: { create: "新增角色", update: "修改角色", detail: "角色详情" },
   detailFormData,
   onCreateSuccess: async () => {
@@ -577,42 +589,32 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
       showWordLimit: true,
     },
   },
-  {
-    label: t("roleManagement.duty"),
-    key: "duty_code",
-    type: "select",
-    span: 24,
-    props: {
-      options: dutyOptions.value,
-      clearable: true,
-      valueOnClear: null,
-      placeholder: t("roleManagement.selectDuty"),
-      disabled:
-        isProtectedRole(formData.value) ||
-        (Boolean(formData.value.id) && BUILTIN_DUTY_CODES.has(formData.value.code)),
-    },
-  },
-  {
-    label: t("roleManagement.genericScopeEnabled"),
-    key: "system_scope_enabled",
-    type: "switch",
-    span: 24,
-    props: { disabled: isProtectedRole(formData.value) },
-  },
-  {
-    label: t("roleManagement.genericScope"),
-    key: "data_scope",
-    type: "select",
-    span: 24,
-    props: {
-      disabled: !formData.value.system_scope_enabled,
-      options: [
-        { label: t("roleManagement.me"), value: 1 },
-        { label: t("roleManagement.department"), value: 2 },
-        { label: t("roleManagement.all"), value: 3 },
-      ],
-    },
-  },
+  // 绩效角色的数据范围由组织架构/周期责任解析，不在角色管理里配置
+  ...(isPerfRole.value
+    ? []
+    : [
+        {
+          label: t("roleManagement.genericScopeEnabled"),
+          key: "system_scope_enabled",
+          type: "switch",
+          span: 24,
+          props: { disabled: isProtectedRole(formData.value) },
+        },
+        {
+          label: t("roleManagement.genericScope"),
+          key: "data_scope",
+          type: "select",
+          span: 24,
+          props: {
+            disabled: !formData.value.system_scope_enabled,
+            options: [
+              { label: t("roleManagement.me"), value: 1 },
+              { label: t("roleManagement.department"), value: 2 },
+              { label: t("roleManagement.all"), value: 3 },
+            ],
+          },
+        },
+      ]),
   {
     label: "状态",
     key: "status",

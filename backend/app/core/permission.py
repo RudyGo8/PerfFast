@@ -30,7 +30,7 @@ class Permission:
         if not self.auth.user or not self.auth.user.id:
             return None
 
-        if self.auth.user.is_superuser:
+        if self.auth.is_admin:
             return None
 
         return await self._filter_by_data_scope()

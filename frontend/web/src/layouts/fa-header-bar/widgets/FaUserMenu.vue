@@ -55,7 +55,11 @@
               <span class="block mt-0.5 text-xs text-g-500 truncate">{{ displayEmail }}</span>
             </div>
           </div>
-          <div v-if="identities.length" class="identity-panel">
+          <!-- 只有可切换项（多身份或身份失效需重选）时才显示，单身份没有选择意义 -->
+          <div
+            v-if="identities.length && (identities.length > 1 || identityStale)"
+            class="identity-panel"
+          >
             <div class="identity-panel__head">
               <span>当前身份</span>
               <span

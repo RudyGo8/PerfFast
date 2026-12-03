@@ -54,7 +54,7 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
         UserModel(id=1, username="root_test", name="Root", password="unused", is_superuser=True),
         UserModel(id=32, username="employee", name="Old name", password="unused", dept_id=8),
         DeptModel(id=8, name="Dept", code="D8"),
-        RoleModel(id=1, name="System role", code="USER"),
+        RoleModel(id=1, name="Admin role", code="SUPER_ADMIN"),
         RoleModel(id=2, name="Editor", code="editor"),
         RoleModel(id=3, name="Department head", code="dept_head"),
     ])
@@ -102,13 +102,13 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
     assert row.status == 0 and row.auth_revision == 2
 
 
-def test_user_legacy_grants_cannot_become_enabled_permissions():
+def test_role_menu_permissions_are_collected_without_a_default_user_role():
     leaf = SimpleNamespace(id=1, status=0, is_deleted=False, permission="module_system:user:update")
     user = SimpleNamespace(
         is_superuser=False,
-        roles=[SimpleNamespace(code="USER", status=0, is_deleted=False, menus=[leaf])],
+        roles=[SimpleNamespace(code="sales_manager", status=0, is_deleted=False, duty_code=None, menus=[leaf])],
     )
-    assert LoginService._collect_permissions(user) == ([], [])
+    assert LoginService._collect_permissions(user) == (["module_system:user:update"], [1])
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_roster_scope_uses_current_period_and_system_accounts(db, super_au
         UserModel(id=2, username="head", name="Head", password="unused"),
         UserModel(id=3, username="other", name="Other", password="unused"),
         PeriodModel(id=1, period_code="TEST-H1", name="测试周期", is_current=True),
-        RoleModel(id=1, name="普通用户", code="USER"),
+        RoleModel(id=1, name="管理员", code="SUPER_ADMIN"),
         RoleModel(id=2, name="部门负责人", code="dept_head"),
         DeptModel(id=1, name="部门一", code="D1"),
         UserRolesModel(user_id=1, role_id=1),

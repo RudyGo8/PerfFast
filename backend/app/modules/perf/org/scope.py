@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import and_, event, false, func, or_, select, true
+from sqlalchemy import and_, event, false, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
-from app.modules.perf.org_mapping.schema import STRICT_DEPARTMENT_COUNT, STRICT_PERIOD_CODE
+from app.modules.perf.org_mapping.schema import STRICT_PERIOD_CODE
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -387,6 +387,15 @@ async def role_dept_grants(
     return grants.get(role_code, set())
 
 
+async def is_admin(auth: AuthSchema, db: AsyncSession) -> bool:
+    """管理员判定（含 `SUPER_ADMIN` 角色），与 `system.role.service.is_admin_account` 同口径。"""
+    if auth.user and auth.user.is_superuser:
+        return True
+    if not auth.user or not auth.user.id:
+        return False
+    return any(role.code == ROLE_SUPER_ADMIN for role in (await _active_roles(auth, db)).values())
+
+
 async def _identity_scope(
     auth: AuthSchema,
     db: AsyncSession,
@@ -396,8 +405,10 @@ async def _identity_scope(
     period_id: int | None,
 ) -> EffectiveScope:
     selected = _identity_role(roles, identity)
-    if identity.kind == IDENTITY_KIND_ADMIN and auth.user.is_superuser:
-        return EffectiveScope(frozenset({ROLE_SUPER_ADMIN}), None, True, identity)
+    if identity.kind == IDENTITY_KIND_ADMIN:
+        if await is_admin(auth, db):
+            return EffectiveScope(frozenset({ROLE_SUPER_ADMIN}), None, True, identity)
+        return EffectiveScope(frozenset(), [], False, identity)
 
     if not selected or not selected.duty:
         # 角色已被收回或职责已变更，拒绝使用其他角色授予的数据范围。
@@ -414,23 +425,22 @@ async def _identity_scope(
 
 
 async def period_accessible(auth: AuthSchema, db: AsyncSession, period_id: int) -> bool:
-    """26H2 exposes business data only after confirmation and to the confirmed roster."""
+    """周期是否可用：周期存在且未停用/删除。
+
+    26H2 的 31 个部门、124 条责任授权只是导入验收基线，**不是**系统容量，也不是任何角色的
+    访问条件；能看到多少数据由 `resolve_effective_scope` 按当前身份与责任部门解析。
+    责任人是否仍有授权由 `_period_grants` / `_unmapped_period_role_codes` 判断。
+    """
     cache = _scope_cache(db)
-    key = ("strict_period_access", period_id, auth.user.id, auth.user.is_superuser)
+    key = ("period_access", period_id)
     if key not in cache:
-        code = await db.scalar(select(PeriodModel.period_code).where(PeriodModel.id == period_id))
-        if (code or "").strip().upper() != STRICT_PERIOD_CODE:
-            cache[key] = True
-        else:
-            count = await db.scalar(select(func.count()).select_from(PeriodOrgMappingModel).where(
-                PeriodOrgMappingModel.period_id == period_id,
-            ))
-            _, grants = await _period_grants(db, period_id)
-            expected = STRICT_DEPARTMENT_COUNT * len(PERIOD_MAPPED_ROLES)
-            actual = sum(len(depts) for roles in grants.values() for depts in roles.values())
-            cache[key] = count == STRICT_DEPARTMENT_COUNT and actual == expected and (
-                auth.user.is_superuser or auth.user.id in grants
+        cache[key] = await db.scalar(
+            select(PeriodModel.id).where(
+                PeriodModel.id == period_id,
+                PeriodModel.status == 0,
+                PeriodModel.is_deleted.is_(False),
             )
+        ) is not None
     return cache[key]
 
 
@@ -469,7 +479,7 @@ async def resolve_effective_scope(
             result = EffectiveScope(frozenset(), [], False, None)
         else:
             result = await _identity_scope(auth, db, roles, identity, module, period_id)
-    elif auth.user.is_superuser:
+    elif await is_admin(auth, db):
         result = EffectiveScope(frozenset(role_codes), None, True, None)
     elif role_codes & FULL_SCOPE_ROLES:
         result = EffectiveScope(frozenset(role_codes), None, bool(auth.user.is_superuser), None)

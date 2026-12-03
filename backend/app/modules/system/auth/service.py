@@ -394,7 +394,9 @@ class LoginService:
 
         from app.modules.perf.org.identity_service import IdentityService
 
-        identity = None if user.is_superuser else await IdentityService(
+        # 管理员与普通账号一样走默认身份解析：未命中业务身份时落 `{"kind": "none"}`，
+        # 管理员身份需要显式切换才生效。
+        identity = await IdentityService(
             AuthSchema(user=CoreUserSchema.model_validate(user)), db
         ).default_identity()
         permissions, menu_ids = cls._collect_permissions(user, identity_role_code=(identity or {}).get("role_code", ""))

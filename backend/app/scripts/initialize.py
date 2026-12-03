@@ -236,7 +236,9 @@ class InitializeData:
         `permission` 支持 `前缀:*` 通配；父级目录必须一并授予，否则前端菜单树挂不上页面。
         返回 `(授予集合, 未解析的角色码或权限码)`，由调用方决定告警还是报错。
         """
-        role_map = dict((await db.execute(select(RoleModel.code, RoleModel.id))).all())
+        role_map = dict(
+            (await db.execute(select(RoleModel.code, RoleModel.id).where(RoleModel.is_deleted.is_(False)))).all()
+        )
         menu_rows = (await db.execute(select(MenuModel.id, MenuModel.permission, MenuModel.parent_id))).all()
         menu_parent = {row[0]: row[2] for row in menu_rows}
         menus_by_permission: dict[str, set[int]] = {}

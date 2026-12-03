@@ -89,7 +89,7 @@ export type RoleCategory = "system" | "business";
 /** 角色类型：系统 / 周期责任 / 固定职能 / 委托 */
 export type RoleType = "system" | "period" | "function" | "delegated";
 
-export const CONFIGURABLE_ROLE_DUTIES = PERF_ROLE_CODES.filter((code) => code !== "system_admin");
+export const CONFIGURABLE_ROLE_DUTIES = PERF_ROLE_CODES;
 
 export type RoleDutyCode = PerfRoleCode;
 

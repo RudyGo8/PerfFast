@@ -367,9 +367,7 @@ const roleCodes = computed(() =>
 const canScore = computed(
   () =>
     Boolean(userStore.basicInfo.is_superuser) ||
-    ["emt", "coo", "ceo", "president_office_ops", "system_admin"].some((code) =>
-      roleCodes.value.includes(code)
-    )
+    ["emt", "coo", "ceo", "president_office_ops"].some((code) => roleCodes.value.includes(code))
 );
 
 const dialogTitle = computed(() => {

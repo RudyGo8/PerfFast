@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checkPerm } from "@/utils/checkPerm";
 
 const user = vi.hoisted(() => ({
-  basicInfo: { is_superuser: false, roles: [{ code: "ADMIN" }] },
+  basicInfo: { is_superuser: false, roles: [{ code: "SUPER_ADMIN" }] },
   prems: ["module_system:user:query"],
 }));
 

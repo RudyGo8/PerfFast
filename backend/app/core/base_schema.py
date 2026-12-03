@@ -208,6 +208,9 @@ class AuthSchema(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     user: CoreUserSchema = Field(default_factory=CoreUserSchema, description="用户信息", exclude=True)
+    # 管理员判定唯一入口的产物：`is_superuser` 标记或持有生效的 `SUPER_ADMIN` 角色。
+    # 管理员全权只在管理员身份显式生效后放开，未生效时仅保留非绩效域与工作台。
+    is_admin: bool = Field(default=False, description="是否管理员账号")
     permissions: list[str] = Field(default_factory=list, description="用户权限标识列表")
     menu_ids: list[int] = Field(default_factory=list, description="角色授权的菜单ID列表")
     # 当前生效的绩效身份：{"kind": "dept"|"role"|"admin", "role_code": str, "dept_id": int|None}。

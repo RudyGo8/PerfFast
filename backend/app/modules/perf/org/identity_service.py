@@ -39,6 +39,7 @@ from app.modules.perf.org.scope import (
     IDENTITY_KIND_DEPT,
     IDENTITY_KIND_ROLE,
     EffectiveIdentity,
+    is_admin,
     role_dept_grants,
 )
 from app.modules.perf.period.model import PeriodModel
@@ -226,8 +227,8 @@ class IdentityService:
         return items
 
     async def _admin_item(self) -> IdentityOutSchema | None:
-        """管理员身份只属于超级管理员；业务角色不会自动获得管理员身份。"""
-        if not self.auth.user.is_superuser:
+        """管理员身份只属于管理员账号（`is_superuser` 或 `SUPER_ADMIN` 角色），且不自动生效。"""
+        if not await is_admin(self.auth, self.db):
             return None
         return IdentityOutSchema(
             key=identity_key(IDENTITY_KIND_ADMIN, ROLE_SUPER_ADMIN),

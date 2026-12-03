@@ -25,7 +25,7 @@ export const WATERMARK_KEY = 'watermark_switch'
 export const LANG_KEY = 'lang'
 
 // 🎯 角色常量
-export const ROLE_ROOT = 'ADMIN'
+export const ROLE_ROOT = 'SUPER_ADMIN'
 
 // 📌 认证相关键集合
 export const AUTH_KEYS = {

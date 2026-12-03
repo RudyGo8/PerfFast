@@ -28,7 +28,9 @@ PLAIN_PASSWORD = "Plain@12345"
 DEPT_CODE = "E2E-IDENT"
 
 
-async def _seed_user(*, username: str, password: str, role_codes: list[str], with_head_profile: bool) -> None:
+async def _seed_user(
+    *, username: str, password: str, role_codes: list[str], with_head_profile: bool, is_superuser: bool = False,
+) -> None:
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
@@ -47,6 +49,7 @@ async def _seed_user(*, username: str, password: str, role_codes: list[str], wit
                 name=f"{username}-姓名",
                 dept_id=dept.id,
                 status=0,
+                is_superuser=is_superuser,
             )
             db.add(user)
             await db.flush()
@@ -68,7 +71,7 @@ def _login(test_client: TestClient, username: str, password: str) -> dict[str, s
 
 
 def test_plain_user_can_login_but_has_no_business_permission(test_client: TestClient) -> None:
-    asyncio.run(_seed_user(username=PLAIN_USER, password=PLAIN_PASSWORD, role_codes=["USER"], with_head_profile=False))
+    asyncio.run(_seed_user(username=PLAIN_USER, password=PLAIN_PASSWORD, role_codes=[], with_head_profile=False))
     headers = _login(test_client, PLAIN_USER, PLAIN_PASSWORD)
 
     current = test_client.get("/system/user/current/info", headers=headers)
@@ -88,7 +91,7 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
         _seed_user(
             username=MULTI_USER,
             password=MULTI_PASSWORD,
-            role_codes=["dept_head", "emt", "system_admin"],
+            role_codes=["dept_head", "emt"],
             with_head_profile=True,
         )
     )
@@ -98,7 +101,7 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     assert options.status_code == 200, options.text
     data = options.json()["data"]
     keys = [item["key"] for item in data["items"]]
-    assert len(keys) == 3, data
+    assert len(keys) == 2, data
     assert data["active"] == keys[0]
     assert test_client.get("/perf/user/list", headers=headers).status_code == 403
     assert data["default_key"] == keys[0]
@@ -112,7 +115,7 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     role_codes = {role["code"] for role in current.json()["data"]["roles"]}
     assert role_codes == {"emt"}, "切换身份后只回显该业务角色，避免按钮权限串权"
 
-    rejected = test_client.post("/perf/user/identity/switch", json={"key": "role:system_admin:0"}, headers=headers)
+    rejected = test_client.post("/perf/user/identity/switch", json={"key": "role:coo:0"}, headers=headers)
     assert rejected.status_code == 403, rejected.text
 
     reset = test_client.delete("/perf/user/identity", headers=headers)
@@ -159,7 +162,6 @@ async def _seed_contract_authorization():
             for role_code, permission in (
                 ("editor", "module_perf:contract:submit"),
                 ("editor", "module_perf:contract:sign"),
-                ("system_admin", "module_perf:contract:approve"),
             ):
                 role_id = await db.scalar(select(RoleModel.id).where(RoleModel.code == role_code))
                 menu_id = await db.scalar(select(MenuModel.id).where(MenuModel.permission == permission).limit(1))
@@ -175,7 +177,7 @@ def test_contract_authorization_uses_identity_period_and_field_controls(test_cli
     username = "phase1_contract_actor"
     asyncio.run(_seed_user(
         username=username, password=MULTI_PASSWORD,
-        role_codes=["dept_head", "editor", "system_admin"], with_head_profile=False,
+        role_codes=["dept_head", "editor"], with_head_profile=False,
     ))
     allowed, other_dept, other_cycle, approval, target, dept, period = asyncio.run(_seed_contract_authorization())
     headers = _login(test_client, username, MULTI_PASSWORD)
@@ -208,11 +210,19 @@ def test_contract_authorization_uses_identity_period_and_field_controls(test_cli
         denied = test_client.post(f"{api}/{action}", headers=headers, json={"contract_id": allowed, "party": "b"})
         assert denied.status_code == 403, denied.text
 
-    switch = test_client.post("/perf/user/identity/switch", headers=headers, json={"key": "admin:system_admin:0"})
-    assert switch.status_code == 200, switch.text
-    response = test_client.get(f"{api}/detail/{approval}", headers=headers)
+    # 管理员拥有全量数据范围，但审批资格仍按业务角色校验
+    asyncio.run(_seed_user(
+        username="phase1_super_actor", password=MULTI_PASSWORD,
+        role_codes=[], with_head_profile=False, is_superuser=True,
+    ))
+    super_headers = _login(test_client, "phase1_super_actor", MULTI_PASSWORD)
+    super_switch = test_client.post(
+        "/perf/user/identity/switch", headers=super_headers, json={"key": "admin:SUPER_ADMIN:0"}
+    )
+    assert super_switch.status_code == 200, super_switch.text
+    response = test_client.get(f"{api}/detail/{approval}", headers=super_headers)
     assert response.status_code == 200, response.text
-    denied = test_client.post(f"{api}/approve", headers=headers, json={"contract_id": approval})
+    denied = test_client.post(f"{api}/approve", headers=super_headers, json={"contract_id": approval})
     assert denied.status_code == 403, denied.text
 
 
@@ -271,18 +281,20 @@ def test_mapping_repeat_and_unresolved_requests_are_transactional(
     assert len(detail.json()["data"]["rows"]) == len(detail.json()["data"]["grants"]) == 1
 
 
-def test_admin_only_account_requires_explicit_selection(test_client: TestClient) -> None:
+def test_superuser_admin_identity_requires_explicit_selection(test_client: TestClient) -> None:
     asyncio.run(_seed_user(
-        username="phase1_admin_only", password=MULTI_PASSWORD,
-        role_codes=["system_admin"], with_head_profile=False,
+        username="phase1_super_only", password=MULTI_PASSWORD,
+        role_codes=[], with_head_profile=False, is_superuser=True,
     ))
-    headers = _login(test_client, "phase1_admin_only", MULTI_PASSWORD)
+    headers = _login(test_client, "phase1_super_only", MULTI_PASSWORD)
     options = test_client.get("/perf/user/identity/options", headers=headers)
     assert options.status_code == 200, options.text
-    assert options.json()["data"]["active"] is None
+    data = options.json()["data"]
+    assert [item["key"] for item in data["items"]] == ["admin:SUPER_ADMIN:0"]
+    assert data["active"] is None, "管理员身份不自动生效"
     assert test_client.get("/perf/dashboard", headers=headers).status_code == 200
     assert test_client.get("/perf/user/list", headers=headers).status_code == 403
 
-    switch = test_client.post("/perf/user/identity/switch", headers=headers, json={"key": "admin:system_admin:0"})
+    switch = test_client.post("/perf/user/identity/switch", headers=headers, json={"key": "admin:SUPER_ADMIN:0"})
     assert switch.status_code == 200, switch.text
     assert test_client.get("/perf/user/list", headers=headers).status_code == 200

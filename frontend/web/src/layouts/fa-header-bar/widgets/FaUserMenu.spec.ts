@@ -14,11 +14,11 @@ vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 
 const admin = {
-  key: "admin:system_admin:0",
+  key: "admin:SUPER_ADMIN:0",
   kind: "admin",
-  role_code: "system_admin",
-  role_name: "系统管理员",
-  label: "系统管理员（全部数据）",
+  role_code: "SUPER_ADMIN",
+  role_name: "管理员",
+  label: "管理员（全部数据）",
 } as const;
 
 afterEach(() => {
@@ -51,7 +51,7 @@ async function renderMenu(data: PerfIdentityList) {
 }
 
 describe("FaUserMenu identity display", () => {
-  it("shows the only administrator identity without writing to the session", async () => {
+  it("hides the identity panel when the only identity is the administrator", async () => {
     const menu = await renderMenu({
       items: [admin],
       active: null,
@@ -59,9 +59,7 @@ describe("FaUserMenu identity display", () => {
       stale: false,
     });
 
-    expect(menu.find(".identity-panel__current").text()).toBe(admin.label);
-    expect(menu.find("[data-test=identity-select]").exists()).toBe(false);
-    expect(menu.text()).not.toContain("未切换");
+    expect(menu.find(".identity-panel").exists()).toBe(false);
     expect(PerfIdentityAPI.switch).not.toHaveBeenCalled();
     menu.unmount();
   });

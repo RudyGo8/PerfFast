@@ -194,7 +194,7 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
     await InitializeData().init_db()
     app.state.redis = Redis.from_url(_real_redis_url, decode_responses=True) if _real_redis_url else _mock_redis
 
-    # 将 admin 密码重置为已知密码 "admin123"
+    # 将唯一管理员账号 super 的密码重置为已知密码 "admin123"
     from sqlalchemy import update
 
     from app.core.database import async_db_session
@@ -202,7 +202,7 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
     from app.utils.password_util import PwdUtil
 
     async with async_db_session() as db:
-        await db.execute(update(UserModel).where(UserModel.username == "admin").values(password=PwdUtil.hash_password("admin123")))
+        await db.execute(update(UserModel).where(UserModel.username == "super").values(password=PwdUtil.hash_password("admin123")))
         await db.commit()
 
     try:
@@ -243,12 +243,12 @@ def test_client(_api_client: TestClient) -> TestClient:
 
 @pytest.fixture(scope="session")
 def auth_headers(_api_client: TestClient) -> dict[str, str]:
-    """Session 级 admin 认证头，登录一次，所有测试复用。"""
+    """Session 级管理员认证头，登录一次，所有测试复用。"""
     resp = _api_client.post(
         "/system/auth/login",
-        data={"username": "admin", "password": "admin123"},
+        data={"username": "super", "password": "admin123"},
     )
-    assert resp.status_code == 200, f"admin 登录失败: {resp.text}"
+    assert resp.status_code == 200, f"管理员登录失败: {resp.text}"
     token = resp.json()["data"]["access_token"]
     return {"Authorization": f"Bearer {token}"}
 

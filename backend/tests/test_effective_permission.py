@@ -56,8 +56,6 @@ async def perm_db():
                     RoleModel(id=1, name="部门负责人", code="dept_head"),
                     RoleModel(id=2, name="分管EMT", code="emt"),
                     RoleModel(id=3, name="总裁办运营", code="president_office_ops"),
-                    RoleModel(id=4, name="系统管理员", code="system_admin"),
-                    RoleModel(id=5, name="普通用户", code="USER"),
                     UserModel(id=1, name="多身份用户", username="multi", employee_no="00042", password="unused"),
                     UserModel(id=2, name="运营用户", username="ops", password="unused"),
                     UserModel(id=3, name="普通用户", username="plain", password="unused"),
@@ -73,7 +71,6 @@ async def perm_db():
                     DeptProfileModel(dept_id=2, head_id=1),
                     UserRoleDeptModel(user_id=1, role_id=2, dept_id=3),
                     UserRolesModel(user_id=2, role_id=3),
-                    UserRolesModel(user_id=3, role_id=5),
                 ]
             )
             await db.flush()
@@ -148,8 +145,8 @@ async def test_revoked_or_malformed_identity_is_denied(perm_db):
 
 
 async def test_admin_identity_gets_full_scope_but_is_not_the_default(perm_db):
-    scope = await resolve_effective_scope(auth_for(1, {"kind": IDENTITY_KIND_ADMIN, "role_code": "system_admin"}), perm_db)
-    assert scope.dept_ids == [], "未授予 system_admin 的普通用户不能凭 admin 身份拿全量数据"
+    scope = await resolve_effective_scope(auth_for(1, {"kind": IDENTITY_KIND_ADMIN, "role_code": "SUPER_ADMIN"}), perm_db)
+    assert scope.dept_ids == [], "非超级管理员不能凭管理员身份拿全量数据"
 
 
 async def test_confirmed_mapping_without_any_grant_does_not_fall_back(perm_db):
@@ -290,7 +287,7 @@ async def test_custom_roles_can_share_a_duty_without_sharing_identity_scope(perm
     await perm_db.flush()
 
     identity = {"kind": IDENTITY_KIND_ROLE, "role_code": "sales_manager"}
-    assert await get_user_role_codes(auth_for(3, identity), perm_db) == {"USER", "sales_manager", "emt"}
+    assert await get_user_role_codes(auth_for(3, identity), perm_db) == {"sales_manager", "emt"}
     assert await resolve_scope_dept_ids(auth_for(3, identity), perm_db) == [1]
     choices = await IdentityService(auth_for(3), perm_db).list()
     assert {item.role_code for item in choices.items} == {"sales_manager", "delivery_manager"}

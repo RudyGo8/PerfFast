@@ -23,7 +23,12 @@ _BUILTIN_SYSTEM_ROLE_CODES = frozenset({"SUPER_ADMIN"})
 
 class RoleCreateSchema(BaseModel):
     """角色创建模型
+
+    绩效职责（duty_code）与角色编码固定关联，不开放配置：请求体出现 duty_code 直接拒绝，
+    避免通过接口把自定义角色挂到固定绩效职责上绕过角色约束。
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., min_length=1, max_length=64, description="角色名称")
     code: str = Field(..., min_length=2, max_length=64, description="角色编码")
@@ -34,8 +39,7 @@ class RoleCreateSchema(BaseModel):
         le=3,
         description="数据权限范围(1:仅本人 2:本部门及以下 3:全部)",
     )
-    duty_code: str | None = Field(default=None, max_length=64, description="绩效职责编码")
-    system_scope_enabled: bool | None = Field(default=None, description="是否启用系统数据范围")
+    system_scope_enabled: bool | None = Field(default=None, description="是否启用系统数据范围（绩效角色禁用）")
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="描述")
 
@@ -44,13 +48,6 @@ class RoleCreateSchema(BaseModel):
     def validate_code(cls, value: str):
         """校验角色编码：字母开头，2-64 位，仅含字母/数字/下划线"""
         return validate_required_code(value)
-    @field_validator("duty_code")
-    @classmethod
-    def validate_duty_code(cls, value: str | None) -> str | None:
-        if value is not None and value not in ALL_ROLES:
-            raise ValueError("绩效职责编码无效")
-        return value
-
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str):
@@ -96,6 +93,8 @@ class RoleOutSchema(RoleCreateSchema, BaseSchema, UserBySchema):
 
     model_config = ConfigDict(from_attributes=True)
 
+    # 兼容字段：12 个标准绩效角色 duty_code == code，其余为 None。
+    duty_code: str | None = Field(default=None, max_length=64, description="绩效职责编码（只读，由角色编码决定）")
     system_scope_enabled: bool = True
     menus: list[MenuOutSchema] = Field(default_factory=list, description="角色菜单列表")
     depts: list[DeptOutSchema] = Field(default_factory=list, description="角色部门列表")

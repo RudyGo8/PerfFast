@@ -67,10 +67,7 @@ const failed = ref(false);
 const isAdmin = computed(() =>
   data.value?.workbench
     ? data.value.workbench.audience === "admin"
-    : !!(
-        user.basicInfo.is_superuser ||
-        user.basicInfo.roles?.some((role) => role.code === "system_admin")
-      )
+    : Boolean(user.basicInfo.is_superuser)
 );
 
 let requestId = 0;
