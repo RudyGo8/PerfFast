@@ -140,8 +140,52 @@ async def test_roster_scope_uses_current_period_and_system_accounts(db, super_au
         conditions = await crud._build_conditions(**kwargs)
         return set(await db.scalars(select(UserModel.id).where(*conditions)))
 
-    assert await visible_ids() == {1, 2}, "默认名册=当前周期责任人员+系统账号，不含其他保留账号"
+    assert await visible_ids() == {1, 2, 3}, "通用查询（登录/详情/改密）不得受名册过滤影响"
+    assert await visible_ids(roster_scope="current") == {1, 2}, "列表页显式要求时=当前周期责任人员+系统账号"
     assert await visible_ids(roster_scope="all") == {1, 2, 3}, "切换后可查询其他保留账号"
+
+    # 登录、详情等按用户名/ID 的直接查询不受名册限制
+    assert (await crud.get(username="other")).id == 3
+    assert (await crud.get_or_404(id=3)).id == 3
+
+
+@pytest.mark.asyncio
+async def test_disable_and_delete_user_keep_confirmed_period_grants(db, super_auth):  # noqa: F811
+    """停用/删除账号不得删除已确认的周期映射与责任授权。"""
+    from sqlalchemy import func, select
+
+    from app.core.base_schema import BatchSetAvailable
+    from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+    from app.modules.perf.period.model import PeriodModel
+    from app.modules.system.dept.model import DeptModel
+    from app.modules.system.role.model import RoleModel
+    from app.modules.system.user.model import UserModel
+
+    db.add_all([
+        PeriodModel(id=1, period_code="TEST-H2", name="测试周期", is_current=True),
+        UserModel(id=1, username="root", name="Root", password="unused", is_superuser=True),
+        UserModel(id=2, username="head", name="Head", password="unused"),
+        UserModel(id=3, username="bp", name="Bp", password="unused"),
+        DeptModel(id=1, name="部门一", code="D1"),
+        RoleModel(id=1, name="部门负责人", code="dept_head"),
+        RoleModel(id=2, name="人力BP", code="hrbp"),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=1, user_id=2),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=2, user_id=3),
+    ])
+    await db.flush()
+
+    async def counts() -> tuple[int, int]:
+        grants = await db.scalar(select(func.count()).select_from(PeriodRoleGrantModel))
+        rows = await db.scalar(select(func.count()).select_from(PeriodOrgMappingModel))
+        return grants, rows
+
+    service = UserService(super_auth, db)
+    await service.set_available(BatchSetAvailable(ids=[2], status=1))
+    assert await counts() == (2, 1)
+    await service.delete([3])
+    assert await counts() == (2, 1)
+    assert (await db.get(UserModel, 3)).is_deleted is True
 
 
 def test_user_management_list_keeps_roster_scope_param(test_client, auth_headers):

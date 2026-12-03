@@ -107,6 +107,32 @@ async def test_identity_limits_action_roles_not_only_data_scope(perm_db):
     assert await get_user_role_codes(auth_for(1, {"kind": IDENTITY_KIND_ROLE, "role_code": "emt"}), perm_db) == {"emt"}
 
 
+async def test_period_role_action_codes_follow_current_mapping(perm_db):
+    """已确认周期里，动作级角色也必须以本周期责任授权为准。"""
+    db = perm_db
+    period = await db.get(PeriodModel, 2)
+    period.is_current = True
+    db.add(PeriodOrgMappingModel(period_id=2, row_number=1, dept_id=1, source={}))
+    db.add(PeriodRoleGrantModel(period_id=2, dept_id=1, role_id=1, user_id=1))
+    await db.flush()
+    assert await get_user_role_codes(auth_for(1), db) == {"dept_head"}, "无当前周期授权的 EMT 动作权限应收回"
+
+    # 本周期另有 EMT 授权：保留其他有效授权
+    db.add(PeriodRoleGrantModel(period_id=2, dept_id=3, role_id=2, user_id=1))
+    await db.flush()
+    assert await get_user_role_codes(auth_for(1), db) == {"dept_head", "emt"}
+
+    # 责任人被替换：dept_head 授予删除后动作权限立即失效，EMT 不受影响
+    removed = await db.scalar(
+        select(PeriodRoleGrantModel).where(
+            PeriodRoleGrantModel.period_id == 2, PeriodRoleGrantModel.role_id == 1
+        )
+    )
+    await db.delete(removed)
+    await db.flush()
+    assert await get_user_role_codes(auth_for(1), db) == {"emt"}
+
+
 async def test_revoked_or_malformed_identity_is_denied(perm_db):
     revoked_role = await resolve_effective_scope(auth_for(1, {"kind": IDENTITY_KIND_DEPT, "role_code": "coo", "dept_id": 1}), perm_db)
     assert revoked_role.dept_ids == []

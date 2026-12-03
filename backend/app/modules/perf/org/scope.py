@@ -196,13 +196,39 @@ def _identity_role(roles: dict[str, GrantedRole], identity: EffectiveIdentity) -
 
 
 async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
-    """返回实际角色编码和其已配置的业务职责，按当前会话身份裁剪。"""
+    """返回实际角色编码和其已配置的业务职责，按当前会话身份裁剪。
+
+    已确认当前周期映射时，周期责任角色还要求本人在该周期仍有责任授权：
+    责任人被替换后即使残留 `sys_user_roles` 绑定，也不再具备动作级权限。
+    """
     roles = await _active_roles(auth, db)
     if not _identity_present(auth):
-        return _role_codes(roles.values())
-    identity = EffectiveIdentity.parse(auth.identity)
-    selected = _identity_role(roles, identity) if identity else None
-    return _role_codes(role for role in roles.values() if role.duty is None or role == selected)
+        codes = _role_codes(roles.values())
+    else:
+        identity = EffectiveIdentity.parse(auth.identity)
+        selected = _identity_role(roles, identity) if identity else None
+        codes = _role_codes(role for role in roles.values() if role.duty is None or role == selected)
+    return codes - await _unmapped_period_role_codes(auth, db, roles)
+
+
+async def _unmapped_period_role_codes(
+    auth: AuthSchema, db: AsyncSession, roles: dict[str, GrantedRole],
+) -> set[str]:
+    """当前周期已确认映射时，返回本人已无责任授权的周期角色编码。"""
+    if not auth.user or not auth.user.id:
+        return set()
+    period_id = await _current_period_id(db)
+    if period_id is None:
+        return set()
+    mapped_active, grants_by_user = await _period_grants(db, period_id)
+    if not mapped_active:
+        return set()
+    held = {role_id for role_id, dept_ids in grants_by_user.get(auth.user.id, {}).items() if dept_ids}
+    dropped: set[str] = set()
+    for role in roles.values():
+        if role.duty in PERIOD_MAPPED_ROLES and role.id not in held:
+            dropped.update((role.code, role.duty))
+    return dropped
 
 
 async def _current_period_id(db: AsyncSession) -> int | None:

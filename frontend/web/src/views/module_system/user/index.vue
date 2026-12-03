@@ -334,6 +334,7 @@
       :title="`责任部门 · ${responsibilityUser.name ?? responsibilityUser.username ?? ''}`"
       width="620px"
       form-mode="detail"
+      @close="responsibilityDialogVisible = false"
     >
       <FaTable
         :data="responsibilityUser.responsible_depts ?? []"
@@ -1377,6 +1378,8 @@ async function handleSubmit() {
       if (creating) {
         await UserAPI.createUser(buildBasicUserPayload(true));
         await handleCloseDialog();
+        // 新账号不在当前周期名册内，切到全部账号，避免创建后列表看不到该账号
+        if (rosterScope.value === "current") rosterScope.value = "all";
         await refreshCreate();
         return;
       }

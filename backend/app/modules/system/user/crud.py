@@ -22,10 +22,12 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
     async def _build_conditions(self, include_deleted: bool = False, **kwargs) -> list[ColumnElement]:
         roster_scope = kwargs.pop("roster_scope", None)
         conditions = await super()._build_conditions(include_deleted=include_deleted, **kwargs)
-        if roster_scope == "all":
+        # 只有列表页显式要求当前周期名册时才加限制。登录、创建查重、详情、改密等
+        # 通用查询不带该参数，任何名册过滤都会把映射外账号判成“不存在”。
+        if roster_scope != "current":
             return conditions
 
-        # 默认名册 = 当前周期责任人员 + 持有系统角色的账号；周期从库中读取，不写死周期编码。
+        # 名册 = 当前周期责任人员 + 持有系统角色的账号；周期从库中读取，不写死周期编码。
         from app.modules.perf.org_mapping.crud import current_period
         from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
         from app.modules.system.role.model import RoleModel
