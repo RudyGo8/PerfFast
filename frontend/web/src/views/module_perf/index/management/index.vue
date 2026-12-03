@@ -410,12 +410,13 @@ const initialForm: PerfIndexForm = {
   id: undefined,
   name: undefined,
   index_type: undefined,
+  attribute: undefined,
   category: undefined,
   dept_ids: [],
+  source_dept_id: undefined,
   definition: undefined,
   target_ref: undefined,
   history: undefined,
-  status: 0,
 };
 const formData = ref<PerfIndexForm>({ ...initialForm });
 
@@ -426,10 +427,17 @@ const formRules = reactive({
   index_type: [
     { required: true, message: t("module_perf.index.management.typeRequired"), trigger: "change" },
   ],
-  category: [
+  definition: [
     {
       required: true,
-      message: t("module_perf.index.management.categoryRequired"),
+      message: t("module_perf.index.management.definitionPlaceholder"),
+      trigger: "blur",
+    },
+  ],
+  source_dept_id: [
+    {
+      required: true,
+      message: labels.value.sourceDeptPlaceholder,
       trigger: "change",
     },
   ],
@@ -489,6 +497,8 @@ const formItems = computed<FormItem[]>(() => [
       placeholder: t("module_perf.index.common.all"),
       options: typeOptions.value,
       filterable: true,
+      // 指标类型正式入库后锁定
+      disabled: dialog.type === "update",
     },
   },
   {
@@ -514,13 +524,6 @@ const formItems = computed<FormItem[]>(() => [
       allowCreate: true,
       defaultFirstOption: true,
     },
-  },
-  {
-    key: "status",
-    label: t("module_perf.index.common.status"),
-    type: "radiogroup",
-    span: 12,
-    props: { options: statusOptions.value },
   },
   {
     key: "dept_ids",

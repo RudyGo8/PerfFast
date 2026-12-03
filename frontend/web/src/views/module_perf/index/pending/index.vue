@@ -558,8 +558,15 @@ const deptOptions = computed(() =>
 );
 
 const submitRules = reactive({
-  category: [
-    { required: true, message: t("module_perf.index.pending.categoryRequired"), trigger: "change" },
+  source_dept_id: [
+    { required: true, message: labels.value.sourceDeptPlaceholder, trigger: "change" },
+  ],
+  definition: [
+    {
+      required: true,
+      message: t("module_perf.index.pending.definitionPlaceholder"),
+      trigger: "blur",
+    },
   ],
 });
 
@@ -597,7 +604,6 @@ const submitFormItems = computed<FormItem[]>(() => [
       placeholder: labels.value.sourceDeptPlaceholder,
       options: deptOptions.value,
       filterable: true,
-      clearable: true,
     },
   },
   {
@@ -635,10 +641,10 @@ async function handleSubmitInclusion() {
   try {
     await PerfIndexAPI.submitPending({
       id: submitForm.value.id,
-      category: submitForm.value.category.trim(),
+      category: submitForm.value.category?.trim() || undefined,
       attribute: submitForm.value.attribute,
       source_dept_id: submitForm.value.source_dept_id,
-      definition: submitForm.value.definition?.trim() || undefined,
+      definition: submitForm.value.definition?.trim(),
     });
     submitVisible.value = false;
     ElMessage.success(t("module_perf.index.pending.submitted"));

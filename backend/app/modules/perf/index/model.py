@@ -65,6 +65,24 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     creator_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="创建人姓名快照")
 
 
+class IndexCodeSequenceModel(ModelMixin):
+    """指标编号流水（前缀 → 已分配的最大流水号）。
+
+    对齐 Frappe `tabSeries`：每个前缀一行，取号靠数据库行级原子自增，
+    只增不减——申请驳回、指标废弃都不会回退，保证编号不复用。
+    初始值由迁移按存量编号回填（见 `2026_12_07_index_master_data`）。
+    """
+
+    __tablename__: str = "biz_index_code_seq"
+    __table_args__ = (
+        UniqueConstraint("prefix", name="uq_biz_index_code_seq_prefix"),
+        {"comment": "指标编号流水表"},
+    )
+
+    prefix: Mapped[str] = mapped_column(String(2), nullable=False, comment="编号前缀（S/F/B/T/X）")
+    current_value: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="已分配的最大流水号")
+
+
 class IndexLibraryDeptModel(ModelMixin):
     """指标适用范围（指标 × 考核部门 M:N）。
 

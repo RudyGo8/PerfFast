@@ -45,6 +45,11 @@ def index_type_filter_values(value: str) -> tuple[str, ...]:
     legacy = [old for old, new in INDEX_TYPE_ALIAS.items() if new == normalized]
     return tuple(dict.fromkeys([normalized, *legacy]))
 
+
+def index_code_prefix(index_type: str | None) -> str:
+    """指标类型 → 编号前缀（未知类型落到 X，保证编号长度稳定）。"""
+    return INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
+
 CHANGE_CREATE: Final = "create"
 CHANGE_UPDATE: Final = "update"
 CHANGE_DELETE: Final = "delete"

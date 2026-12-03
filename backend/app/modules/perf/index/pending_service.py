@@ -20,14 +20,18 @@ from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.system.dept.model import DeptModel
 
-from .change_service import create_change_record
+from .change_service import allocate_index_code, create_change_record
 from .constants import (
     CHANGE_ACTIVE_STATUSES,
     CHANGE_CREATE,
+    INDEX_TYPES,
     PENDING_STATUS_MAP,
     STATUS_PENDING,
     STATUS_PENDING_OPS,
     STATUS_REJECTED,
+    index_code_prefix,
+    index_type_filter_values,
+    normalize_index_type,
 )
 from .model import IndexChangeModel
 from .schema import (
@@ -75,7 +79,8 @@ class PendingIndexService:
             if search.index_name:
                 conditions.append(IndexChangeModel.index_name.ilike(f"%{search.index_name}%"))
             if search.index_type:
-                conditions.append(IndexChangeModel.after_data["indexType"].as_string() == search.index_type)
+                # 候选池可能残留旧类型全称，筛选同时命中简称与旧名
+                conditions.append(IndexChangeModel.after_data["indexType"].as_string().in_(index_type_filter_values(search.index_type)))
             if search.status:
                 mapped = PENDING_STATUS_MAP.get(search.status)
                 if mapped is None:
@@ -155,17 +160,25 @@ class PendingIndexService:
         return count
 
     async def submit(self, data: PendingIndexSubmitSchema) -> PendingIndexOutSchema:
-        """发起收录审批（总裁办单级），通过后由审批服务落指标库。"""
+        """发起收录审批（总裁办单级），通过后按预留编号落指标库。"""
         obj = await self._get_candidate_or_404(data.id)
         self._assert_editable(obj, "当前状态不可发起收录审批")
 
         after = dict(obj.after_data or {})
-        after["category"] = data.category
+        index_type = normalize_index_type(str(after.get("indexType") or ""))
+        if index_type not in INDEX_TYPES:
+            raise CustomException(msg=f"指标类型无效：{index_type!r}，请先修正候选指标", code=RET.PARAMERR.code)
+        after["indexType"] = index_type
+        after["category"] = data.category or "未分类"
         after["definition"] = data.definition
         after["attribute"] = data.attribute
         after["dataSourceId"] = data.source_dept_id
         after["dataSourceName"] = await self._dept_name(data.source_dept_id)
         after["isPendingIndexInclusion"] = True
+        # 已驳回候选再次提交沿用原编号；类型改了才重新分配（旧编号作废不复用）
+        code = str(after.get("code") or "").strip()
+        if not code.startswith(index_code_prefix(index_type)):
+            after["code"] = await allocate_index_code(self.db, index_type)
         obj.after_data = after
         obj.status = STATUS_PENDING_OPS
         obj.current_round = 1

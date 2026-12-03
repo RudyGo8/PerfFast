@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
@@ -28,8 +29,6 @@ from .constants import (
     CHANGE_CREATE,
     CHANGE_DELETE,
     CHANGE_UPDATE,
-    INDEX_CODE_DEFAULT_PREFIX,
-    INDEX_CODE_PREFIX,
     INDEX_CODE_SEQ_WIDTH,
     ROUND_NAME,
     ROUND_ROLE,
@@ -38,9 +37,10 @@ from .constants import (
     STATUS_PENDING_EMT,
     STATUS_PENDING_OPS,
     STATUS_REJECTED,
+    index_code_prefix,
     normalize_index_type,
 )
-from .model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
+from .model import IndexChangeModel, IndexCodeSequenceModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
 from .schema import IndexChangeOutSchema, IndexChangeQueryParam
 
 # 审批轮次写入的字段前缀
@@ -53,6 +53,64 @@ _ROUND_FIELDS = {
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+async def allocate_index_code(db: AsyncSession, index_type: str) -> str:
+    """按指标类型分配编号（前缀 + 3 位流水），提交申请时调用。
+
+    并发安全来自数据库本身：编号流水表按前缀单行，PostgreSQL/SQLite 走
+    ``INSERT ... ON CONFLICT DO UPDATE ... RETURNING``，其它方言用
+    ``SELECT ... FOR UPDATE`` + ``UPDATE``（同 Frappe `tabSeries`）。
+    流水只增不减：申请驳回、指标废弃都不回退，编号不复用。
+    """
+    prefix = index_code_prefix(index_type)
+    while True:
+        sequence = await _next_code_sequence(db, prefix)
+        code = f"{prefix}{sequence:0{INDEX_CODE_SEQ_WIDTH}d}"
+        # 兜底：流水表落后于存量编号（历史导入/人工维护）时跳过已占用编号
+        taken = await db.scalar(select(IndexLibraryModel.id).where(IndexLibraryModel.code == code).limit(1))
+        if taken is None:
+            return code
+
+
+async def _next_code_sequence(db: AsyncSession, prefix: str) -> int:
+    """取下一个流水号；同一前缀的并发取号由数据库串行化。"""
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        dialect_insert = None
+
+    if dialect_insert is not None:
+        statement = (
+            dialect_insert(IndexCodeSequenceModel)
+            .values(prefix=prefix, current_value=1)
+            .on_conflict_do_update(
+                index_elements=[IndexCodeSequenceModel.prefix],
+                set_={"current_value": IndexCodeSequenceModel.current_value + 1},
+            )
+            .returning(IndexCodeSequenceModel.current_value)
+        )
+        return int(await db.scalar(statement) or 0)
+
+    statement = select(IndexCodeSequenceModel).where(IndexCodeSequenceModel.prefix == prefix).with_for_update()
+    row = (await db.execute(statement)).scalars().first()
+    if row is None:
+        try:
+            async with db.begin_nested():
+                db.add(IndexCodeSequenceModel(prefix=prefix, current_value=1))
+                await db.flush()
+            return 1
+        except IntegrityError:
+            # 并发首次取号：对方已插入流水行，锁住它后继续自增
+            row = (await db.execute(statement)).scalars().first()
+    if row is None:
+        raise CustomException(msg="指标编号分配失败，请重试", code=RET.SERVERERR.code)
+    row.current_value += 1
+    await db.flush()
+    return row.current_value
 
 
 def index_snapshot(index: IndexLibraryModel, dept_ids: list[int]) -> dict[str, Any]:
@@ -113,6 +171,32 @@ async def create_change_record(
     await db.flush()
     await db.refresh(obj)
     return obj
+
+
+async def validate_index_depts(db: AsyncSession, dept_ids: list[int]) -> list[str]:
+    """校验推荐应用组织：只能选一级部门；空值表示通用。返回按 ID 排序的部门名称。"""
+    if not dept_ids:
+        return []
+    try:
+        ids = sorted({int(dept_id) for dept_id in dept_ids})
+    except (TypeError, ValueError) as exc:
+        raise CustomException(msg="推荐应用组织包含无效部门", code=RET.PARAMERR.code) from exc
+    rows = (
+        await db.execute(
+            select(DeptModel.id, DeptModel.name, DeptModel.parent_id).where(
+                DeptModel.id.in_(ids),
+                DeptModel.is_deleted.is_(False),  # noqa: E712
+            )
+        )
+    ).all()
+    found = {dept_id: (name, parent_id) for dept_id, name, parent_id in rows}
+    missing = sorted(set(ids) - set(found))
+    if missing:
+        raise CustomException(msg=f"部门不存在: {missing}", code=RET.PARAMERR.code)
+    nested = sorted(dept_id for dept_id, (_, parent_id) in found.items() if parent_id is not None)
+    if nested:
+        raise CustomException(msg=f"推荐应用组织仅支持一级部门: {nested}", code=RET.PARAMERR.code)
+    return [found[dept_id][0] for dept_id in ids]
 
 
 class IndexChangeService:
@@ -264,7 +348,7 @@ class IndexChangeService:
         now = _now()
         index = IndexLibraryModel(
             name=name,
-            code=await self._next_code(index_type),
+            code=await self._reserved_or_new_code(after, index_type),
             index_type=index_type,
             attribute=after.get("attribute"),
             category=str(after.get("category") or "未分类"),
@@ -288,6 +372,7 @@ class IndexChangeService:
         await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name)
 
     async def _apply_update(self, obj: IndexChangeModel) -> None:
+        """修改落地：指标类型入库后锁定，状态/生效/失效时间不由申请单改写。"""
         index = await self._get_index_or_404(obj.index_id)
         after = obj.after_data or {}
         for field, column in (
@@ -299,8 +384,6 @@ class IndexChangeService:
         ):
             if field in after:
                 setattr(index, column, after[field])
-        if "indexType" in after:
-            index.index_type = normalize_index_type(str(after["indexType"] or ""))
         if "attribute" in after:
             index.attribute = after["attribute"]
         if "dataSourceId" in after:
@@ -308,16 +391,10 @@ class IndexChangeService:
             index.source_dept_id = source_dept_id
         else:
             source_dept_name = None
-        if "status" in after and after["status"] is not None:
-            index.status = int(after["status"])
         if "deptIds" in after:
             await self._sync_depts(index, after.get("deptIds"))
         now = _now()
         index.version += 1
-        if index.status == 1 and index.expired_at is None:
-            index.expired_at = now
-        elif index.status == 0:
-            index.expired_at = None
         index.updated_id = self.auth.user.id
         await self.db.flush()
         await self._write_version(index, obj, CHANGE_UPDATE, now, source_dept_name)
@@ -350,7 +427,7 @@ class IndexChangeService:
         now = _now()
         index = IndexLibraryModel(
             name=name,
-            code=await self._next_code(index_type),
+            code=await self._reserved_or_new_code(after, index_type),
             index_type=index_type,
             attribute=after.get("attribute"),
             category=str(after.get("category") or "未分类"),
@@ -422,29 +499,12 @@ class IndexChangeService:
         )
         await self.db.flush()
 
-    async def _next_code(self, index_type: str) -> str:
-        """按指标类型生成短编号（R01：类型码 + 3 位流水，如 `B001`）；废弃编号不复用。"""
-        prefix = INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
-        last_code = await self.db.scalar(
-            select(IndexLibraryModel.code)
-            .where(IndexLibraryModel.code.like(f"{prefix}%"))
-            .order_by(IndexLibraryModel.code.desc())
-            .limit(1)
-        )
-        seq = 1
-        if last_code and str(last_code).startswith(prefix):
-            try:
-                seq = int(str(last_code)[len(prefix) :]) + 1
-            except ValueError:
-                seq = 1
-        while True:
-            candidate = f"{prefix}{seq:0{INDEX_CODE_SEQ_WIDTH}d}"
-            exists = await self.db.scalar(
-                select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.code == candidate)
-            )
-            if not exists:
-                return candidate
-            seq += 1
+    async def _reserved_or_new_code(self, after: dict[str, Any], index_type: str) -> str:
+        """优先复用提交申请时预留的编号；旧在途申请（无编号）落地时补分配。"""
+        code = str(after.get("code") or "").strip()
+        if code and code.startswith(index_code_prefix(index_type)):
+            return code
+        return await allocate_index_code(self.db, index_type)
 
     async def _find_active_by_name(self, name: str) -> IndexLibraryModel | None:
         stmt = select(IndexLibraryModel).where(
@@ -474,19 +534,8 @@ class IndexChangeService:
         """全量替换指标适用范围，并把部门名称写入 `depts` 原文快照。"""
         if dept_ids is None:
             return
+        names = await validate_index_depts(self.db, list(dept_ids))
         ids = sorted({int(dept_id) for dept_id in dept_ids})
-        if ids:
-            existing = (
-                (await self.db.execute(select(DeptModel.id).where(DeptModel.id.in_(ids), DeptModel.is_deleted.is_(False))))  # noqa: E712
-                .scalars()
-                .all()
-            )
-            missing = sorted(set(ids) - set(existing))
-            if missing:
-                raise CustomException(msg=f"部门不存在: {missing}", code=RET.PARAMERR.code)
-            names = (await self.db.execute(select(DeptModel.name).where(DeptModel.id.in_(ids)).order_by(DeptModel.id))).scalars().all()
-        else:
-            names = []
 
         await self.db.execute(delete(IndexLibraryDeptModel).where(IndexLibraryDeptModel.index_id == index.id))
         for dept_id in ids:
@@ -495,4 +544,4 @@ class IndexChangeService:
         index.depts_truncated = False
 
 
-__all__ = ["IndexChangeService", "create_change_record", "index_snapshot"]
+__all__ = ["IndexChangeService", "allocate_index_code", "create_change_record", "index_snapshot", "validate_index_depts"]

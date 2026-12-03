@@ -11,14 +11,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
+from app.utils.password_util import PwdUtil
 
 BASE = "/api/v1"
+APPROVER_PASSWORD = "Index@12345"
+# 审批按业务角色逐轮校验，管理员不能代行：每位审批人只用对应角色登录
+APPROVERS = {
+    "president_office_ops": ("index_ops", "指标初审"),
+    "emt": ("index_emt", "分管EMT"),
+    "coo": ("index_coo", "COO"),
+}
+APPROVER_ORDER = ("president_office_ops", "emt", "coo")
 
 
 @pytest.fixture(autouse=True)
@@ -47,36 +61,85 @@ def _create_dept(test_client, headers, name: str) -> int:
     return int(_data(test_client.post(f"{BASE}/perf/dept/create", json=payload, headers=headers))["id"])
 
 
-def _approve_all(test_client, headers, change_id: int, rounds: int = 3) -> dict:
+async def _seed_approvers() -> None:
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db, db.begin():
+            for code, (username, name) in APPROVERS.items():
+                role = await db.scalar(select(RoleModel).where(RoleModel.code == code))
+                assert role is not None, f"种子角色缺失: {code}"
+                user = await db.scalar(select(UserModel).where(UserModel.username == username))
+                if user is None:
+                    # 管理员账号 + 单一业务角色：默认进入该业务身份，能用角色权限审批且具备接口权限
+                    user = UserModel(
+                        username=username,
+                        password=PwdUtil.hash_password(APPROVER_PASSWORD),
+                        name=name,
+                        status=0,
+                        is_superuser=True,
+                    )
+                    db.add(user)
+                    await db.flush()
+                bound = await db.scalar(
+                    select(UserRolesModel).where(UserRolesModel.user_id == user.id, UserRolesModel.role_id == role.id)
+                )
+                if bound is None:
+                    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
+                    await db.flush()
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def approvers(_api_client):
+    asyncio.run(_seed_approvers())
+    headers: dict[str, dict[str, str]] = {}
+    for code, (username, _) in APPROVERS.items():
+        resp = _api_client.post("/system/auth/login", data={"username": username, "password": APPROVER_PASSWORD})
+        assert resp.status_code == 200, f"审批人登录失败: {resp.text}"
+        headers[code] = {"Authorization": f"Bearer {resp.json()['data']['access_token']}"}
+    return headers
+
+
+def _approve_all(test_client, approvers, change_id: int, rounds: int = 3) -> dict:
     result: dict = {}
-    for _ in range(rounds):
+    for code in APPROVER_ORDER[:rounds]:
         result = _data(
             test_client.post(
                 f"{BASE}/perf/index/change/approve",
                 json={"id": change_id},
-                headers=headers,
+                headers=approvers[code],
             )
         )
     assert result["status"] == "approved"
     return result
 
 
-def _create_index(test_client, headers, name: str, index_type: str = "业务指标", **extra) -> int:
-    payload = {"name": name, "index_type": index_type, "category": "回归分类", **extra}
+def _create_index(test_client, headers, approvers, name: str, index_type: str = "业务指标", **extra) -> int:
+    source_dept_id = extra.pop("source_dept_id", None) or _create_dept(test_client, headers, _unique("取数源部门"))
+    payload = {
+        "name": name,
+        "index_type": index_type,
+        "category": "回归分类",
+        "definition": "回归用指标定义",
+        "source_dept_id": source_dept_id,
+        **extra,
+    }
     change = _data(test_client.post(f"{BASE}/perf/index/create", json=payload, headers=headers))
-    approved = _approve_all(test_client, headers, int(change["id"]))
+    approved = _approve_all(test_client, approvers, int(change["id"]))
     return int(approved["index_id"])
 
 
 # ============================ M04 指标库 ============================
 
 
-def test_index_approval_generates_code_attribute_and_version_snapshot(test_client, auth_headers):
+def test_index_approval_generates_code_attribute_and_version_snapshot(test_client, auth_headers, approvers):
     """新增审批通过 → 生成编号、落属性、写入版本 1 快照。"""
     name = _unique("回归-指标")
     index_id = _create_index(
         test_client,
         auth_headers,
+        approvers,
         name,
         index_type="团队管理与个人成长指标",  # 旧全称应归一为 H2 简称
         attribute="权重指标",
@@ -96,10 +159,10 @@ def test_index_approval_generates_code_attribute_and_version_snapshot(test_clien
     assert versions[0]["snapshot"]["code"] == detail["code"]
 
 
-def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers):
+def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers, approvers):
     """修改审批通过 → 版本 +1，历史版本可追溯。"""
     name = _unique("回归-指标")
-    index_id = _create_index(test_client, auth_headers, name)
+    index_id = _create_index(test_client, auth_headers, approvers, name)
 
     change = _data(
         test_client.put(
@@ -108,7 +171,7 @@ def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers)
             headers=auth_headers,
         )
     )
-    _approve_all(test_client, auth_headers, int(change["id"]))
+    _approve_all(test_client, approvers, int(change["id"]))
 
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
     assert detail["attribute"] == "底限型"
@@ -120,15 +183,15 @@ def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers)
     assert versions[0]["snapshot"]["attribute"] == "底限型"
 
 
-def test_index_delete_marks_expired_and_keeps_searchable(test_client, auth_headers):
+def test_index_delete_marks_expired_and_keeps_searchable(test_client, auth_headers, approvers):
     """废弃审批通过 → 停用（可检索不可选）+ 写失效时间。"""
     name = _unique("回归-指标")
-    index_id = _create_index(test_client, auth_headers, name)
+    index_id = _create_index(test_client, auth_headers, approvers, name)
 
     count = _data(test_client.request("DELETE", f"{BASE}/perf/index/delete", json=[index_id], headers=auth_headers))["count"]
     assert count == 1
     change_id = int(_data(test_client.get(f"{BASE}/perf/index/change/list?index_name={name}", headers=auth_headers))["items"][0]["id"])
-    _approve_all(test_client, auth_headers, change_id)
+    _approve_all(test_client, approvers, change_id)
 
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
     assert detail["status"] == 1

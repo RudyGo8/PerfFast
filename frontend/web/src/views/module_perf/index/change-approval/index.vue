@@ -527,7 +527,6 @@ const CHANGE_FIELDS = computed<{ key: string; label: string }[]>(() => [
   { key: "definition", label: t("module_perf.index.common.definition") },
   { key: "targetRef", label: t("module_perf.index.common.targetRef") },
   { key: "history", label: t("module_perf.index.common.history") },
-  { key: "status", label: t("module_perf.index.common.status") },
 ]);
 
 const diffRows = computed(() => {

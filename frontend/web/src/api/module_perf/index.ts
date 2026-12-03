@@ -34,12 +34,15 @@ export interface PerfIndexItem extends BaseType {
 }
 
 export interface PerfIndexQuery extends PageQuery {
+  keyword?: string;
   name?: string;
   code?: string;
   index_type?: string;
   attribute?: PerfIndexAttribute;
   category?: string;
   status?: PerfIndexStatus;
+  /** 仅可选指标（启用且在生效期内），合约选指标使用 */
+  usable?: boolean;
   dept_id?: number;
 }
 
@@ -53,7 +56,6 @@ export interface PerfIndexForm extends BaseFormType {
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
-  status?: PerfIndexStatus;
 }
 
 export interface PerfIndexMetaItem {
@@ -148,6 +150,8 @@ export type PerfPendingIndexStatus = "pending" | "in_approval" | "approved" | "r
 /** 待确认指标（候选池） */
 export interface PerfPendingIndexItem extends BaseType {
   index_name: string;
+  /** 已预留的指标编号（发起收录时分配） */
+  code?: string | null;
   index_type: string;
   measurement_dimension?: string | null;
   annual_target_value?: string | null;
@@ -179,7 +183,7 @@ export interface PerfPendingIndexForm extends BaseFormType {
 
 export interface PerfPendingSubmitForm {
   id: number;
-  category: string;
+  category?: string;
   attribute?: PerfIndexAttribute;
   source_dept_id?: number;
   definition?: string;

@@ -64,12 +64,14 @@ class IndexOutSchema(BaseSchema):
 class IndexQueryParam(BaseModel):
     """指标库查询条件。"""
 
+    keyword: str | None = Field(default=None, max_length=500, description="关键词（名称/编号/定义）")
     name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
     code: str | None = Field(default=None, max_length=50, description="指标编号（模糊匹配）")
     index_type: str | None = Field(default=None, max_length=50, description="指标类型")
     attribute: str | None = Field(default=None, max_length=20, description="指标属性")
     category: str | None = Field(default=None, max_length=100, description="指标分类")
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
+    usable: bool = Field(default=False, description="仅可选指标（启用且在生效期内）")
     dept_id: int | None = Field(default=None, ge=1, description="推荐应用组织部门ID")
 
 
@@ -104,13 +106,12 @@ class IndexCreateSchema(_IndexTypeValidated):
     name: str = Field(..., min_length=1, max_length=500, description="指标名称")
     index_type: str = Field(..., min_length=1, max_length=50, description="指标类型")
     attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
-    category: str = Field(..., min_length=1, max_length=100, description="指标分类")
-    dept_ids: list[int] = Field(default_factory=list, description="推荐应用组织部门ID")
-    source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
-    definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
+    category: str | None = Field(default=None, max_length=100, description="指标分类（选填）")
+    dept_ids: list[int] = Field(default_factory=list, description="推荐应用组织（一级部门，空值=通用）")
+    source_dept_id: int = Field(..., ge=1, description="取数源（必填）")
+    definition: str = Field(..., min_length=1, max_length=5000, description="指标定义&计算公式（必填）")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
-    status: int = Field(default=0, ge=0, le=1, description="状态(0:启用 1:停用)")
 
 
 class IndexUpdateSchema(_IndexTypeValidated):
@@ -127,7 +128,6 @@ class IndexUpdateSchema(_IndexTypeValidated):
     definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
-    status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
 
 
 class IndexMetaItem(BaseModel):
@@ -222,6 +222,7 @@ class PendingIndexOutSchema(BaseSchema):
     """待确认指标（候选池）响应。"""
 
     index_name: str = Field(description="指标名称")
+    code: str | None = Field(default=None, description="已预留的指标编号（提交收录时分配）")
     index_type: str = Field(description="指标类型")
     attribute: str | None = Field(default=None, description="指标属性")
     data_source_name: str | None = Field(default=None, description="取数源部门")
@@ -246,6 +247,7 @@ class PendingIndexOutSchema(BaseSchema):
             is_deleted=row.is_deleted,
             deleted_time=row.deleted_time,
             index_name=row.index_name or str(after.get("name") or ""),
+            code=after.get("code"),
             index_type=normalize_index_type(str(after.get("indexType") or "")),
             attribute=after.get("attribute"),
             data_source_name=after.get("dataSourceName"),
@@ -269,8 +271,8 @@ class PendingIndexQueryParam(BaseModel):
     source: str | None = Field(default=None, max_length=500, description="来源合约/部门（模糊匹配）")
 
 
-class PendingIndexCreateSchema(BaseModel):
-    """新建待确认指标。"""
+class PendingIndexCreateSchema(_IndexTypeValidated):
+    """新建待确认指标（定义/取数源在发起收录审批时补填）。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -284,7 +286,7 @@ class PendingIndexCreateSchema(BaseModel):
     source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
 
 
-class PendingIndexUpdateSchema(BaseModel):
+class PendingIndexUpdateSchema(_IndexTypeValidated):
     """修改待确认指标（仅待收录/已驳回状态可改）。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -300,15 +302,15 @@ class PendingIndexUpdateSchema(BaseModel):
 
 
 class PendingIndexSubmitSchema(BaseModel):
-    """发起收录审批：补充分类与定义。"""
+    """发起收录审批：补充分类、定义与取数源。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     id: int = Field(..., ge=1, description="候选ID")
-    category: str = Field(..., min_length=1, max_length=100, description="指标分类")
+    category: str | None = Field(default=None, max_length=100, description="指标分类（选填）")
     attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
-    source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
-    definition: str | None = Field(default=None, max_length=5000, description="指标定义")
+    source_dept_id: int = Field(..., ge=1, description="取数源（必填）")
+    definition: str = Field(..., min_length=1, max_length=5000, description="指标定义（必填）")
 
     @field_validator("attribute")
     @classmethod
