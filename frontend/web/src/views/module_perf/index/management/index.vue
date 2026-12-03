@@ -72,10 +72,10 @@
       dialog-class="crud-embed-dialog"
       modal-class="crud-embed-dialog"
       :form-mode="dialog.type"
-      :confirm-loading="submitLoading"
-      @cancel="handleClose"
-      @close="handleClose"
-      @confirm="handleSubmit()"
+      :confirm-loading="submitLoading || duplicateChecking"
+      @cancel="handleDialogClose"
+      @close="handleDialogClose"
+      @confirm="handleFormSubmit()"
     >
       <FaForm
         :key="formRenderKey"
@@ -94,6 +94,65 @@
         :show-submit="false"
         class="crud-dialog-art-form"
       />
+
+      <template v-if="dialog.type === 'create' && duplicateApplications.length">
+        <ElAlert type="error" :closable="false" show-icon class="mt-2">
+          <template #title>{{ labels.inFlightTitle }}</template>
+          <div class="text-xs">{{ labels.inFlightHint }}</div>
+          <div v-for="item in duplicateApplications" :key="item.id" class="mt-1 text-xs">
+            {{ item.change_no || "—" }} · {{ item.index_name || "—" }} ·
+            {{ statusLabel(item.status) }} · {{ item.applicant_name || "—" }}
+          </div>
+        </ElAlert>
+      </template>
+
+      <template v-else-if="dialog.type === 'create' && duplicateMatches.length">
+        <ElAlert type="warning" :closable="false" show-icon class="mt-2">
+          <template #title>{{ labels.duplicateTitle }}</template>
+          <div class="text-xs">{{ labels.duplicateHint }}</div>
+        </ElAlert>
+        <ElTable
+          :data="duplicateMatches"
+          size="small"
+          border
+          max-height="220"
+          row-key="id"
+          class="mt-2"
+        >
+          <ElTableColumn prop="name" :label="t('module_perf.index.common.name')" min-width="140" />
+          <ElTableColumn prop="code" :label="labels.code" width="90" />
+          <ElTableColumn
+            prop="index_type"
+            :label="t('module_perf.index.common.indexType')"
+            width="110"
+          />
+          <ElTableColumn
+            prop="definition"
+            :label="t('module_perf.index.common.definition')"
+            min-width="160"
+            show-overflow-tooltip
+          />
+          <ElTableColumn prop="status" :label="t('module_perf.index.common.status')" width="80">
+            <template #default="{ row }">
+              {{
+                row.status === 0
+                  ? t("module_perf.index.common.enabled")
+                  : t("module_perf.index.common.disabled")
+              }}
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('module_perf.index.common.operation')" width="130">
+            <template #default="{ row }">
+              <ElButton link type="primary" @click="startChangeFromDuplicate(row)">
+                {{ labels.changeExisting }}
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+        <ElCheckbox v-model="formData.duplicate_confirmed" class="mt-2">
+          {{ labels.duplicateConfirmed }}
+        </ElCheckbox>
+      </template>
     </FaDialog>
 
     <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
@@ -108,6 +167,8 @@ defineOptions({
 
 import PerfIndexAPI, {
   type PerfIndexAttribute,
+  type PerfIndexDuplicateApplication,
+  type PerfIndexDuplicateMatch,
   type PerfIndexForm,
   type PerfIndexItem,
   type PerfIndexMeta,
@@ -124,7 +185,15 @@ import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaTableHeaderLeft from "@/components/tables/fa-table-header-left/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { renderTableOperationCell, resolveStatusColumns, type TableOperationAction } from "@utils";
-import { ElMessage, ElResult } from "element-plus";
+import {
+  ElAlert,
+  ElButton,
+  ElCheckbox,
+  ElMessage,
+  ElResult,
+  ElTable,
+  ElTableColumn,
+} from "element-plus";
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
@@ -406,6 +475,11 @@ const formRenderKey = ref(0);
 const createLoading = ref(false);
 const { dialogVisible: dialog } = useCrudDialog();
 
+const duplicateMatches = ref<PerfIndexDuplicateMatch[]>([]);
+const duplicateApplications = ref<PerfIndexDuplicateApplication[]>([]);
+const duplicateCheckedName = ref("");
+const duplicateChecking = ref(false);
+
 const initialForm: PerfIndexForm = {
   id: undefined,
   name: undefined,
@@ -418,6 +492,8 @@ const initialForm: PerfIndexForm = {
   target_ref: undefined,
   history: undefined,
   change_reason: undefined,
+  duplicate_confirmed: false,
+  request_id: undefined,
 };
 const formData = ref<PerfIndexForm>({ ...initialForm });
 
@@ -464,10 +540,12 @@ const {
   },
   onCreateSuccess: async () => {
     ElMessage.success(t("module_perf.index.management.applied"));
+    resetDuplicateState();
     await refreshCreate();
   },
   onUpdateSuccess: async () => {
     ElMessage.success(t("module_perf.index.management.applied"));
+    resetDuplicateState();
     await refreshUpdate();
   },
 });
@@ -480,6 +558,75 @@ function normalizeForm(form: PerfIndexForm): PerfIndexForm {
     dept_ids: form.dept_ids ?? [],
     change_reason: form.change_reason?.trim() || undefined,
   };
+}
+
+function resetDuplicateState() {
+  duplicateMatches.value = [];
+  duplicateApplications.value = [];
+  duplicateCheckedName.value = "";
+}
+
+function newRequestId(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ?? `idx-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
+}
+
+function statusLabel(status: string): string {
+  const map: Record<string, string> = {
+    pending_ops: t("module_perf.index.change.statusPendingOps"),
+    pending_emt: t("module_perf.index.change.statusPendingEmt"),
+    pending_coo: t("module_perf.index.change.statusPendingCoo"),
+    approved: t("module_perf.index.change.statusApproved"),
+    rejected: t("module_perf.index.change.statusRejected"),
+  };
+  return map[status] ?? status;
+}
+
+async function handleFormSubmit() {
+  if (dialog.type === "create") {
+    const name = formData.value.name?.trim();
+    const alreadyConfirmed =
+      formData.value.duplicate_confirmed &&
+      duplicateMatches.value.length > 0 &&
+      name === duplicateCheckedName.value;
+    if (name && !alreadyConfirmed) {
+      duplicateChecking.value = true;
+      try {
+        const res = await PerfIndexAPI.checkIndexDuplicate(name);
+        duplicateMatches.value = res.data.data.matches;
+        duplicateApplications.value = res.data.data.applications;
+        duplicateCheckedName.value = name;
+        if (duplicateApplications.value.length) {
+          formData.value.duplicate_confirmed = false;
+          ElMessage.error(labels.value.inFlightHint);
+          return;
+        }
+        if (duplicateMatches.value.length) {
+          formData.value.duplicate_confirmed = false;
+          ElMessage.warning(labels.value.duplicateHint);
+          return;
+        }
+      } catch {
+        // 查重请求失败由拦截器提示；不带着未确认的同名信息提交
+        return;
+      } finally {
+        duplicateChecking.value = false;
+      }
+    }
+  }
+  await handleSubmit();
+}
+
+async function handleDialogClose() {
+  resetDuplicateState();
+  await handleClose();
+}
+
+async function startChangeFromDuplicate(row: unknown) {
+  const match = row as PerfIndexDuplicateMatch;
+  await handleDialogClose();
+  await openEdit({ id: match.id } as PerfIndexItem);
 }
 
 const formItems = computed<FormItem[]>(() => [
@@ -601,8 +748,11 @@ const formItems = computed<FormItem[]>(() => [
 
 async function openCreate() {
   createLoading.value = true;
+  resetDuplicateState();
   try {
     await handleOpenDialog("create");
+    formData.value.request_id = newRequestId();
+    formData.value.duplicate_confirmed = false;
   } finally {
     createLoading.value = false;
   }
@@ -610,7 +760,10 @@ async function openCreate() {
 
 async function openEdit(row: PerfIndexItem) {
   if (row.id == null) return;
+  resetDuplicateState();
   await handleOpenDialog("update", Number(row.id));
+  formData.value.request_id = newRequestId();
+  formData.value.duplicate_confirmed = false;
 }
 
 async function handleDelete(row: PerfIndexItem) {

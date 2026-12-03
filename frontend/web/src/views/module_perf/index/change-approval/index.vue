@@ -86,8 +86,20 @@
         </div>
 
         <ElDescriptions :column="2" border size="small">
+          <ElDescriptionsItem :label="labels.changeNo">
+            {{ detailItem.change_no || "—" }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="labels.submitCount">
+            {{ detailItem.submit_count ?? 1 }}
+          </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.index.change.applicant')">
             {{ detailItem.applicant_name || "—" }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="labels.applicantDept">
+            {{ detailItem.applicant_dept_name || "—" }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="labels.applicantRoles">
+            {{ detailItem.applicant_role_names?.join("、") || "—" }}
           </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.index.change.appliedAt')">
             {{ detailItem.applied_at || "—" }}
@@ -170,6 +182,27 @@
             </div>
           </ElTimelineItem>
         </ElTimeline>
+
+        <div class="mt-5 mb-2 font-medium">{{ labels.approvalHistory }}</div>
+        <ElTimeline v-if="approvalHistory.length">
+          <ElTimelineItem
+            v-for="(entry, index) in approvalHistory"
+            :key="index"
+            :timestamp="formatHistoryTime(entry.at)"
+            :type="historyType(entry.action)"
+          >
+            <div class="text-sm">
+              {{ historyActionLabel(entry.action) }}
+              <span class="text-(--el-text-color-secondary)">
+                · {{ entry.operatorName || "—" }}
+              </span>
+            </div>
+            <div v-if="entry.reason" class="text-xs text-(--el-color-danger)">
+              {{ t("module_perf.index.change.rejectReason") }}：{{ entry.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+        <ElEmpty v-else :image-size="40" :description="labels.noApprovalHistory" />
       </template>
       <template #footer>
         <div class="flex items-center justify-end gap-2">
@@ -218,6 +251,7 @@ defineOptions({
 });
 
 import PerfIndexAPI, {
+  type PerfIndexApprovalHistoryItem,
   type PerfIndexChangeItem,
   type PerfIndexChangeQuery,
   type PerfIndexChangeStatus,
@@ -235,6 +269,7 @@ import {
   ElButton,
   ElDescriptions,
   ElDescriptionsItem,
+  ElEmpty,
   ElInput,
   ElMessage,
   ElResult,
@@ -263,13 +298,19 @@ const tabs = computed<{ name: TabName; label: string }[]>(() => [
 const activeTab = ref<TabName>("all");
 
 interface ChangeSearchForm {
+  change_no?: string;
   index_name?: string;
   status?: PerfIndexChangeStatus;
   applicant_name?: string;
 }
 
 function emptySearchForm(): ChangeSearchForm {
-  return { index_name: undefined, status: undefined, applicant_name: undefined };
+  return {
+    change_no: undefined,
+    index_name: undefined,
+    status: undefined,
+    applicant_name: undefined,
+  };
 }
 
 const searchForm = ref<ChangeSearchForm>(emptySearchForm());
@@ -288,12 +329,20 @@ const statusOptions = computed(() => [
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
+    label: labels.value.changeNo,
+    key: "change_no",
+    type: "input",
+    placeholder: labels.value.changeNo,
+    clearable: true,
+    span: 5,
+  },
+  {
     label: t("module_perf.index.change.indexName"),
     key: "index_name",
     type: "input",
     placeholder: t("module_perf.index.change.namePlaceholder"),
     clearable: true,
-    span: 6,
+    span: 5,
   },
   {
     label: t("module_perf.index.change.status"),
@@ -304,7 +353,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
       options: statusOptions.value,
       clearable: true,
     },
-    span: 6,
+    span: 5,
   },
   {
     label: t("module_perf.index.change.applicant"),
@@ -312,7 +361,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     type: "input",
     placeholder: t("module_perf.index.change.applicantPlaceholder"),
     clearable: true,
-    span: 6,
+    span: 5,
   },
 ]);
 
@@ -326,6 +375,7 @@ function searchParams(): PerfIndexChangeQuery {
   return {
     page_no: 1,
     page_size: pagination.size || 20,
+    change_no: searchForm.value.change_no,
     index_name: searchForm.value.index_name,
     status: searchForm.value.status,
     applicant_name: searchForm.value.applicant_name,
@@ -364,6 +414,12 @@ const {
     apiParams: { page_no: 1, page_size: 20 },
     immediate: true,
     columnsFactory: resolveStatusColumns<PerfIndexChangeItem>(() => [
+      {
+        prop: "change_no",
+        label: labels.value.changeNo,
+        width: 120,
+        formatter: (row: PerfIndexChangeItem) => row.change_no || "—",
+      },
       {
         prop: "index_name",
         label: t("module_perf.index.change.indexName"),
@@ -564,6 +620,36 @@ function formatFieldValue(key: string, value: unknown): string {
 
 function diffRowClass({ row }: { row: { changed: boolean } }) {
   return row.changed ? "is-changed" : "";
+}
+
+const approvalHistory = computed<PerfIndexApprovalHistoryItem[]>(() => {
+  return detailItem.value?.approval_history ?? [];
+});
+
+function historyActionLabel(action: PerfIndexApprovalHistoryItem["action"]): string {
+  const map: Record<string, string> = {
+    create: labels.value.actionCreate,
+    submit: labels.value.actionSubmit,
+    approve: labels.value.actionApprove,
+    reject: labels.value.actionReject,
+    edit: labels.value.actionEdit,
+  };
+  return map[action] ?? action;
+}
+
+function historyType(action: string): "primary" | "success" | "danger" | "info" {
+  if (action === "approve") return "success";
+  if (action === "reject") return "danger";
+  if (action === "edit") return "info";
+  return "primary";
+}
+
+function formatHistoryTime(value?: string | null): string {
+  if (!value) return "";
+  return value
+    .replace("T", " ")
+    .replace(/\.\d+/, "")
+    .replace(/(\+00:00|Z)$/, "");
 }
 
 const ROUND_NAMES = computed(() => [

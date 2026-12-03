@@ -75,6 +75,41 @@ class IndexQueryParam(BaseModel):
     dept_id: int | None = Field(default=None, ge=1, description="推荐应用组织部门ID")
 
 
+class IndexDuplicateItem(BaseModel):
+    """同名指标查重结果（指标库条目）。"""
+
+    id: int = Field(description="指标ID")
+    uuid: str | None = Field(default=None, description="指标UUID")
+    name: str = Field(description="指标名称")
+    code: str | None = Field(default=None, description="指标编号")
+    index_type: str = Field(description="指标类型")
+    definition: str | None = Field(default=None, description="指标定义&计算公式")
+    status: int = Field(default=0, description="状态(0:启用 1:停用)")
+    version: int = Field(default=1, description="当前版本号")
+
+
+class IndexDuplicateApplication(BaseModel):
+    """同名指标在途申请。"""
+
+    id: int = Field(description="审批单ID")
+    change_no: str | None = Field(default=None, description="申请编号")
+    index_name: str | None = Field(default=None, description="指标名称快照")
+    change_type: str = Field(description="变更类型")
+    status: str = Field(description="审批状态")
+    applicant_name: str | None = Field(default=None, description="申请人")
+    applied_at: DateTimeStr | None = Field(default=None, description="提交时间")
+
+
+class IndexDuplicateOutSchema(BaseModel):
+    """指标查重结果：指标库同名条目 + 在途新增申请 + AI 语义查重预留位。"""
+
+    name: str = Field(description="查询的指标名称")
+    normalized_name: str = Field(description="归一化名称")
+    matches: list[IndexDuplicateItem] = Field(default_factory=list, description="指标库同名指标")
+    applications: list[IndexDuplicateApplication] = Field(default_factory=list, description="在途新增申请")
+    semantic_matches: list[IndexDuplicateItem] = Field(default_factory=list, description="AI 语义查重结果（P9 接入，当前为空）")
+
+
 class _IndexTypeValidated(BaseModel):
     """指标类型/属性取值校验（H2 简称与旧全称都接受，统一落简称）。"""
 
@@ -113,6 +148,8 @@ class IndexCreateSchema(_IndexTypeValidated):
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
     change_reason: str | None = Field(default=None, max_length=1000, description="变更原因（记录到版本历史）")
+    duplicate_confirmed: bool = Field(default=False, description="已明确确认同名指标仍继续新增")
+    request_id: str | None = Field(default=None, max_length=64, description="客户端幂等键（重复提交返回原申请）")
 
 
 class IndexUpdateSchema(_IndexTypeValidated):
@@ -130,6 +167,7 @@ class IndexUpdateSchema(_IndexTypeValidated):
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
     change_reason: str | None = Field(default=None, max_length=1000, description="变更原因（记录到版本历史）")
+    request_id: str | None = Field(default=None, max_length=64, description="客户端幂等键（重复提交返回原申请）")
 
 
 class IndexMetaItem(BaseModel):
@@ -174,6 +212,7 @@ class IndexVersionOutSchema(BaseSchema):
 class IndexChangeOutSchema(BaseSchema):
     """指标变更审批单响应。"""
 
+    change_no: str | None = Field(default=None, description="申请编号")
     change_type: str = Field(description="变更类型（create/update/delete）")
     index_id: int | None = Field(default=None, description="指标ID")
     index_name: str | None = Field(default=None, description="指标名称快照")
@@ -181,8 +220,12 @@ class IndexChangeOutSchema(BaseSchema):
     after_data: dict[str, Any] | None = Field(default=None, description="变更后数据")
     status: str = Field(description="审批状态")
     base_version: int | None = Field(default=None, description="申请基准版本（落地前校验）")
+    duplicate_confirmed: bool = Field(default=False, description="同名指标是否已确认继续新增")
+    duplicate_matches: list[dict[str, Any]] | None = Field(default=None, description="确认继续新增时的同名指标快照")
     current_round: int = Field(default=1, description="当前审批轮次")
     total_rounds: int = Field(default=3, description="总审批轮次")
+    submit_count: int = Field(default=1, description="提交次数")
+    approval_history: list[dict[str, Any]] | None = Field(default=None, description="完整操作/审批历史")
     is_pending_inclusion: bool = Field(default=False, description="是否待确认指标收录")
     ops_approver_id: int | None = Field(default=None, description="总裁办运营审批人ID")
     ops_approver_name: str | None = Field(default=None, description="总裁办运营审批人姓名")
@@ -199,11 +242,14 @@ class IndexChangeOutSchema(BaseSchema):
     applied_at: DateTimeStr | None = Field(default=None, description="申请提交时间")
     applicant_id: int | None = Field(default=None, description="申请人ID")
     applicant_name: str | None = Field(default=None, description="申请人姓名快照")
+    applicant_dept_name: str | None = Field(default=None, description="申请人部门快照")
+    applicant_role_names: list[str] | None = Field(default=None, description="申请人发起时的业务角色快照")
 
 
 class IndexChangeQueryParam(BaseModel):
     """指标变更审批查询条件。"""
 
+    change_no: str | None = Field(default=None, max_length=32, description="申请编号（模糊匹配）")
     index_name: str | None = Field(default=None, max_length=500, description="指标名称（模糊匹配）")
     change_type: str | None = Field(default=None, max_length=20, description="变更类型")
     status: str | None = Field(default=None, max_length=30, description="审批状态")
@@ -229,6 +275,7 @@ class IndexRejectSchema(BaseModel):
 class PendingIndexOutSchema(BaseSchema):
     """待确认指标（候选池）响应。"""
 
+    change_no: str | None = Field(default=None, description="申请编号（候选单据号）")
     index_name: str = Field(description="指标名称")
     code: str | None = Field(default=None, description="已预留的指标编号（提交收录时分配）")
     index_type: str = Field(description="指标类型")
@@ -238,9 +285,16 @@ class PendingIndexOutSchema(BaseSchema):
     annual_target_value: str | None = Field(default=None, description="年度目标值")
     weight: str | None = Field(default=None, description="权重")
     cap_score: str | None = Field(default=None, description="封顶分")
+    source_type: str | None = Field(default=None, description="候选来源（manual/contract）")
+    source_contract_id: int | None = Field(default=None, description="原始合约ID")
+    source_contract_uuid: str | None = Field(default=None, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, description="来源合约")
     source_dept_name: str | None = Field(default=None, description="来源部门")
+    owner_dept_name: str | None = Field(default=None, description="责任部门")
     creator_name: str | None = Field(default=None, description="创建人姓名")
+    index_id: int | None = Field(default=None, description="收录后的正式指标ID")
+    index_uuid: str | None = Field(default=None, description="收录后的正式指标UUID")
+    submit_count: int = Field(default=1, description="提交收录次数")
     status: str = Field(description="状态（pending/in_approval/approved/rejected）")
 
     @classmethod
@@ -254,6 +308,7 @@ class PendingIndexOutSchema(BaseSchema):
             updated_time=row.updated_time,
             is_deleted=row.is_deleted,
             deleted_time=row.deleted_time,
+            change_no=row.change_no,
             index_name=row.index_name or str(after.get("name") or ""),
             code=after.get("code"),
             index_type=normalize_index_type(str(after.get("indexType") or "")),
@@ -263,9 +318,16 @@ class PendingIndexOutSchema(BaseSchema):
             annual_target_value=after.get("annualTargetValue"),
             weight=after.get("weight"),
             cap_score=after.get("capScore"),
+            source_type=after.get("sourceType"),
+            source_contract_id=after.get("sourceContractId"),
+            source_contract_uuid=after.get("sourceContractUuid"),
             source_contract_name=after.get("sourceContractName"),
             source_dept_name=after.get("sourceDeptName"),
+            owner_dept_name=after.get("ownerDeptName"),
             creator_name=after.get("creatorName") or row.applicant_name,
+            index_id=row.index_id,
+            index_uuid=after.get("indexUuid"),
+            submit_count=row.submit_count if row.submit_count is not None else 0,
             status=PENDING_STATUS_MAP.get(row.status, row.status),
         )
 
@@ -290,8 +352,12 @@ class PendingIndexCreateSchema(_IndexTypeValidated):
     annual_target_value: str | None = Field(default=None, max_length=200, description="年度目标值")
     weight: str | None = Field(default=None, max_length=50, description="权重")
     cap_score: str | None = Field(default=None, max_length=50, description="封顶分")
+    source_type: str | None = Field(default=None, max_length=20, description="候选来源（manual/contract，默认 manual）")
+    source_contract_id: int | None = Field(default=None, ge=1, description="原始合约ID")
+    source_contract_uuid: str | None = Field(default=None, max_length=64, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
     source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+    owner_dept_name: str | None = Field(default=None, max_length=200, description="责任部门")
 
 
 class PendingIndexUpdateSchema(_IndexTypeValidated):
@@ -305,8 +371,12 @@ class PendingIndexUpdateSchema(_IndexTypeValidated):
     annual_target_value: str | None = Field(default=None, max_length=200, description="年度目标值")
     weight: str | None = Field(default=None, max_length=50, description="权重")
     cap_score: str | None = Field(default=None, max_length=50, description="封顶分")
+    source_type: str | None = Field(default=None, max_length=20, description="候选来源（manual/contract）")
+    source_contract_id: int | None = Field(default=None, ge=1, description="原始合约ID")
+    source_contract_uuid: str | None = Field(default=None, max_length=64, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
     source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+    owner_dept_name: str | None = Field(default=None, max_length=200, description="责任部门")
 
 
 class PendingIndexSubmitSchema(BaseModel):
@@ -319,6 +389,7 @@ class PendingIndexSubmitSchema(BaseModel):
     attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
     source_dept_id: int = Field(..., ge=1, description="取数源（必填）")
     definition: str = Field(..., min_length=1, max_length=5000, description="指标定义（必填）")
+    duplicate_confirmed: bool = Field(default=False, description="已明确确认同名指标仍继续收录")
 
     @field_validator("attribute")
     @classmethod
@@ -334,6 +405,9 @@ __all__ = [
     "IndexChangeQueryParam",
     "IndexCreateSchema",
     "IndexDeptOption",
+    "IndexDuplicateApplication",
+    "IndexDuplicateItem",
+    "IndexDuplicateOutSchema",
     "IndexMetaItem",
     "IndexMetaOutSchema",
     "IndexOutSchema",

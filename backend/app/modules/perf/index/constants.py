@@ -1,5 +1,6 @@
 """绩效业务 · 指标域常量（与旧系统取值一一对应，不要改名）。"""
 
+import unicodedata
 from typing import Final
 
 # 4 类标准指标类型（导航P1：指标类型是指标库锁定字段）。
@@ -28,8 +29,23 @@ INDEX_CODE_PREFIX: Final = {
 INDEX_CODE_DEFAULT_PREFIX: Final = "X"
 INDEX_CODE_SEQ_WIDTH: Final = 3
 
+# 指标申请编号：提交申请时按全局流水分配（单据号，不是指标编号）。
+INDEX_CHANGE_NO_PREFIX: Final = "IC"
+INDEX_CHANGE_NO_WIDTH: Final = 6
+
 # 推荐应用组织「通用」：适用于全部考核部门，不写 biz_index_library_dept 关联。
 INDEX_DEPTS_GENERAL: Final = "通用"
+
+
+def normalize_index_name(value: str | None) -> str:
+    """指标名称归一：全半角统一、忽略大小写/空白/标点符号，用于精确查重。
+
+    只用于查重比对，不改变用户填写和展示的原文；同名指标经确认后仍可并存。
+    """
+    if not value:
+        return ""
+    text = unicodedata.normalize("NFKC", str(value)).strip().lower()
+    return "".join(ch for ch in text if not ch.isspace() and not unicodedata.category(ch).startswith(("P", "S")))
 
 
 def normalize_index_type(value: str | None) -> str:

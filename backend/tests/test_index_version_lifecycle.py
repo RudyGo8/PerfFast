@@ -268,7 +268,21 @@ async def test_stale_base_version_cannot_overwrite_newer_version(db, auth) -> No
 async def test_same_name_applications_create_distinct_indexes(db, auth) -> None:
     await _seed(db)
     first = await _create_index(db, auth, name="同名指标")
-    second = await _create_index(db, auth, name="同名指标")
+
+    # 同名新增必须先明确确认，确认后仍是独立指标（不静默合并）
+    with pytest.raises(CustomException) as exc:
+        await IndexLibraryService(auth, db).create_application(_create_payload(name="同名指标"))
+    assert exc.value.code == RET.CONFLICT.code
+    assert exc.value.data and exc.value.data["matches"][0]["id"] == first.id
+
+    second = await _create_index(db, auth, name="同名指标", duplicate_confirmed=True)
+    change = await db.scalar(
+        select(IndexChangeModel)
+        .where(IndexChangeModel.index_id == second.id, IndexChangeModel.change_type == "create")
+        .limit(1)
+    )
+    assert change is not None and change.duplicate_confirmed is True
+    assert change.duplicate_matches and change.duplicate_matches[0]["code"] == first.code
 
     assert first.id != second.id
     assert first.uuid != second.uuid

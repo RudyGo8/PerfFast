@@ -32,6 +32,7 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     __table_args__ = {"comment": "指标库表"}
 
     name: Mapped[str] = mapped_column(String(500), nullable=False, index=True, comment="指标名称")
+    name_norm: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, index=True, comment="名称归一值（查重用）")
     code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, index=True, unique=True, comment="指标编号（按类型自动生成）")
     index_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="指标类型（4 类标准类型）")
     attribute: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, index=True, comment="指标属性（底限型/权重指标/红黑榜，选填）")
@@ -51,6 +52,14 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     history: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="历史沿革")
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="状态（0:启用 1:停用/废弃）")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前版本号（审批通过的内容变更 +1）")
+    source_change_id: Mapped[int | None] = mapped_column(
+        Integer,
+        default=None,
+        nullable=True,
+        unique=True,
+        index=True,
+        comment="来源审批单ID（按申请幂等落地，同一申请只生成一个指标）",
+    )
     effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="生效时间")
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="失效时间")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="排序")
@@ -123,6 +132,7 @@ class IndexLibraryVersionModel(ModelMixin):
     __tablename__: str = "biz_index_library_version"
     __table_args__ = (
         UniqueConstraint("index_id", "version", name="uq_biz_index_library_version"),
+        UniqueConstraint("change_id", name="uq_biz_index_library_version_change_id"),
         {"comment": "指标库版本表"},
     )
 
@@ -172,8 +182,14 @@ class IndexChangeModel(ModelMixin, UserMixin):
     """
 
     __tablename__: str = "biz_index_change"
-    __table_args__ = {"comment": "指标变更审批表"}
+    __table_args__ = (
+        UniqueConstraint("applicant_id", "request_id", name="uq_biz_index_change_applicant_request"),
+        {"comment": "指标变更审批表"},
+    )
 
+    change_no: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True, comment="申请编号（提交时按全局流水分配）")
+    name_norm: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, index=True, comment="指标名称归一值（查重用）")
+    request_id: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="客户端幂等键（同一申请人重复提交返回原申请）")
     change_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True, comment="变更类型（create/update/delete）")
     index_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -193,8 +209,12 @@ class IndexChangeModel(ModelMixin, UserMixin):
         nullable=True,
         comment="申请基准版本（更新/废弃时记录指标当前版本，落地前校验）",
     )
+    duplicate_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="同名指标是否已明确确认继续新增")
+    duplicate_matches: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=None, nullable=True, comment="确认继续新增时的同名指标快照")
     current_round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前审批轮次")
     total_rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=3, comment="总审批轮次（变更 3 轮 / 收录 1 轮）")
+    submit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="提交次数（驳回后重新提交递增）")
+    approval_history: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=list, nullable=True, comment="完整操作/审批历史（每次提交、通过、驳回）")
     is_pending_inclusion: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True, comment="是否待确认指标收录（替代旧 pending_index_library 表）")
 
     ops_approver_id: Mapped[int | None] = mapped_column(
@@ -240,3 +260,5 @@ class IndexChangeModel(ModelMixin, UserMixin):
         comment="申请人ID",
     )
     applicant_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="申请人姓名快照")
+    applicant_dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="申请人部门快照")
+    applicant_role_names: Mapped[list[str] | None] = mapped_column(JSONType, default=list, nullable=True, comment="申请人发起时的业务角色快照")

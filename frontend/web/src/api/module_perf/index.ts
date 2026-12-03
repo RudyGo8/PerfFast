@@ -57,6 +57,53 @@ export interface PerfIndexForm extends BaseFormType {
   target_ref?: string | null;
   history?: string | null;
   change_reason?: string | null;
+  /** 已明确确认同名指标仍继续新增 */
+  duplicate_confirmed?: boolean;
+  /** 客户端幂等键（同一申请人重复提交返回原申请） */
+  request_id?: string;
+}
+
+/** 同名指标查重结果 */
+export interface PerfIndexDuplicateMatch {
+  id: number;
+  uuid?: string | null;
+  name: string;
+  code?: string | null;
+  index_type: string;
+  definition?: string | null;
+  status: PerfIndexStatus;
+  version: number;
+}
+
+export interface PerfIndexDuplicateApplication {
+  id: number;
+  change_no?: string | null;
+  index_name?: string | null;
+  change_type: PerfIndexChangeType;
+  status: PerfIndexChangeStatus;
+  applicant_name?: string | null;
+  applied_at?: string | null;
+}
+
+export interface PerfIndexDuplicateResult {
+  name: string;
+  normalized_name: string;
+  matches: PerfIndexDuplicateMatch[];
+  applications: PerfIndexDuplicateApplication[];
+  semantic_matches: PerfIndexDuplicateMatch[];
+}
+
+/** 审批历史条目 */
+export interface PerfIndexApprovalHistoryItem {
+  action: "create" | "submit" | "approve" | "reject" | "edit" | string;
+  fromStatus?: string | null;
+  status?: string | null;
+  round?: number;
+  operatorId?: number | null;
+  operatorName?: string | null;
+  reason?: string | null;
+  detail?: Record<string, unknown> | null;
+  at?: string | null;
 }
 
 export interface PerfIndexMetaItem {
@@ -105,6 +152,7 @@ export type PerfIndexChangeStatus =
 
 /** 指标变更审批单 */
 export interface PerfIndexChangeItem extends BaseType {
+  change_no?: string | null;
   change_type: PerfIndexChangeType;
   index_id?: number | null;
   index_name?: string | null;
@@ -112,8 +160,12 @@ export interface PerfIndexChangeItem extends BaseType {
   after_data?: Record<string, any> | null;
   status: PerfIndexChangeStatus;
   base_version?: number | null;
+  duplicate_confirmed?: boolean;
+  duplicate_matches?: PerfIndexDuplicateMatch[] | null;
   current_round: number;
   total_rounds: number;
+  submit_count?: number;
+  approval_history?: PerfIndexApprovalHistoryItem[] | null;
   is_pending_inclusion: boolean;
   ops_approver_id?: number | null;
   ops_approver_name?: string | null;
@@ -130,9 +182,12 @@ export interface PerfIndexChangeItem extends BaseType {
   applied_at?: string | null;
   applicant_id?: number | null;
   applicant_name?: string | null;
+  applicant_dept_name?: string | null;
+  applicant_role_names?: string[] | null;
 }
 
 export interface PerfIndexChangeQuery extends PageQuery {
+  change_no?: string;
   index_name?: string;
   change_type?: PerfIndexChangeType;
   status?: PerfIndexChangeStatus;
@@ -156,6 +211,7 @@ export type PerfPendingIndexStatus = "pending" | "in_approval" | "approved" | "r
 
 /** 待确认指标（候选池） */
 export interface PerfPendingIndexItem extends BaseType {
+  change_no?: string | null;
   index_name: string;
   /** 已预留的指标编号（发起收录时分配） */
   code?: string | null;
@@ -164,9 +220,16 @@ export interface PerfPendingIndexItem extends BaseType {
   annual_target_value?: string | null;
   weight?: string | null;
   cap_score?: string | null;
+  source_type?: string | null;
+  source_contract_id?: number | null;
+  source_contract_uuid?: string | null;
   source_contract_name?: string | null;
   source_dept_name?: string | null;
+  owner_dept_name?: string | null;
   creator_name?: string | null;
+  index_id?: number | null;
+  index_uuid?: string | null;
+  submit_count?: number;
   status: PerfPendingIndexStatus;
 }
 
@@ -184,8 +247,12 @@ export interface PerfPendingIndexForm extends BaseFormType {
   annual_target_value?: string;
   weight?: string;
   cap_score?: string;
+  source_type?: string;
+  source_contract_id?: number;
+  source_contract_uuid?: string;
   source_contract_name?: string;
   source_dept_name?: string;
+  owner_dept_name?: string;
 }
 
 export interface PerfPendingSubmitForm {
@@ -194,6 +261,7 @@ export interface PerfPendingSubmitForm {
   attribute?: PerfIndexAttribute;
   source_dept_id?: number;
   definition?: string;
+  duplicate_confirmed?: boolean;
 }
 
 const PerfIndexAPI = {
@@ -224,6 +292,15 @@ const PerfIndexAPI = {
     return request<ApiResponse<PerfIndexVersion[]>>({
       url: `${API_PATH}/versions/${id}`,
       method: "get",
+    });
+  },
+
+  /** 指标名称查重（归一化后精确匹配） */
+  checkIndexDuplicate(name: string) {
+    return request<ApiResponse<PerfIndexDuplicateResult>>({
+      url: `${API_PATH}/duplicate`,
+      method: "get",
+      params: { name },
     });
   },
 
