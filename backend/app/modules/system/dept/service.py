@@ -100,34 +100,56 @@ class DeptService:
         has_children = select(DeptModel.id).where(DeptModel.parent_id.in_(requested_ids), DeptModel.is_deleted.is_(False)).exists()
         if await self.db.scalar(select(has_children)):
             raise CustomException(msg="存在子部门，不允许删除父部门", code=RET.CONFLICT.code)
-        if await self._has_department_references(requested_ids):
-            raise CustomException(msg="部门仍被用户、授权或绩效历史数据引用，不能删除", code=RET.CONFLICT.code)
+        reference_messages = await self._department_reference_messages(requested_ids)
+        if reference_messages:
+            details = "。".join(reference_messages[:3]) + "。"
+            if len(reference_messages) > 3:
+                details += f"另有 {len(reference_messages) - 3} 个部门仍有引用，请分批查看。"
+            raise CustomException(msg=f"无法删除部门。{details}", code=RET.CONFLICT.code)
 
         await dept_crud.delete(ids=ids)
 
-    async def _has_department_references(self, ids: set[int]) -> bool:
+    async def _department_reference_messages(self, ids: set[int]) -> list[str]:
         # 历史数据仍需关联原部门，查询刻意包含已经软删除的业务记录。
-        department_columns = (
-            UserModel.dept_id,
-            RoleDeptsModel.dept_id,
-            DeptProfileModel.dept_id,
-            UserRoleDeptModel.dept_id,
-            PeriodOrgMappingModel.dept_id,
-            PeriodRoleGrantModel.dept_id,
-            EditorAuthModel.dept_id,
-            ContractModel.dept_id,
-            IndexLibraryDeptModel.dept_id,
-            SelfEvalModel.dept_id,
-            CrossReviewModel.dept_id,
-            ScoreReviewModel.dept_id,
-            PresentationScoreModel.dept_id,
-            PerfSummaryModel.dept_id,
-            StrategyL1TrackingModel.dept_id,
-            StrategyL2Model.dept_id,
-            StrategySupportModel.dept_id,
-            DataDemandModel.provider_dept_id,
-        )
-        return bool(await self.db.scalar(select(or_(*(select(column).where(column.in_(ids)).exists() for column in department_columns)))))
+        groups = {
+            "角色关联": (RoleDeptsModel.dept_id, UserRoleDeptModel.dept_id, PeriodRoleGrantModel.dept_id),
+            "用户": (UserModel.dept_id,),
+            "周期人员映射": (PeriodOrgMappingModel.dept_id,),
+            "编制人授权": (EditorAuthModel.dept_id,),
+            "绩效业务数据": (
+                ContractModel.dept_id,
+                IndexLibraryDeptModel.dept_id,
+                SelfEvalModel.dept_id,
+                CrossReviewModel.dept_id,
+                ScoreReviewModel.dept_id,
+                PresentationScoreModel.dept_id,
+                PerfSummaryModel.dept_id,
+                StrategyL1TrackingModel.dept_id,
+                StrategyL2Model.dept_id,
+                StrategySupportModel.dept_id,
+                DataDemandModel.provider_dept_id,
+            ),
+        }
+        checks = [
+            or_(*(select(column).where(column == DeptModel.id).exists() for column in columns))
+            for columns in groups.values()
+        ]
+        has_profile = select(DeptProfileModel.dept_id).where(DeptProfileModel.dept_id == DeptModel.id).exists()
+        statement = select(DeptModel.name, has_profile, *checks).where(DeptModel.id.in_(ids)).order_by(DeptModel.id)
+        messages = []
+        for name, profile, *references in await self.db.execute(statement):
+            labels = [label for label, found in zip(groups, references, strict=True) if found]
+            if "角色关联" in labels:
+                labels.remove("角色关联")
+                message = f"「{name}」还有角色关联，请先解除关联，再删除部门"
+                if labels:
+                    message += f"。该部门还被{'、'.join(labels)}引用，请一并处理"
+                messages.append(message)
+            elif labels:
+                messages.append(f"「{name}」仍被{'、'.join(labels)}引用，请先处理相关记录")
+            elif profile:
+                messages.append(f"「{name}」仍关联部门画像，请先处理部门画像")
+        return messages
 
     async def set_available(self, data: BatchSetAvailable) -> None:
         dept_list = await DeptCRUD(self.auth, self.db).get_list()

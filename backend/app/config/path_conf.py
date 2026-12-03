@@ -17,6 +17,7 @@ ENV_DIR = BASE_DIR / "env"
 
 # 初始化脚本
 SCRIPT_DIR: Path = BASE_DIR / "sql"
+INDEX_V5_SNAPSHOT: Path = SCRIPT_DIR / "index_v5.release.json"
 
 # 模版文件配置（统一管理代码生成模板 + HTML 模板）
 TEMPLATE_DIR: Path = BASE_DIR / "templates"

@@ -110,7 +110,9 @@ uv run python -m scripts.etl_p2_audit_demand  --apply --target-url "$TARGET"
 
 ## V5 指标库导入（业务 Excel）
 
-`docs/business/经营合约指标库 v5.xlsx` 是业务确认的指标库定稿（39 条），用 `import_index_v5` 整库替换：
+`docs/business/经营合约指标库 v5.xlsx` 是业务确认的指标库定稿（39 条）。内部发布时
+`publish-test.sh` 将定稿字段封装进镜像，服务启动自动迁移存量库或初始化空库。
+源码安装默认不带公司指标数据。需要手动导入时，可用 `import_index_v5`：
 
 ```bash
 cd backend

@@ -10,6 +10,8 @@ from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, BatchSetAvailable, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel, FieldPermissionModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.dept.schema import DeptCreateSchema, DeptUpdateSchema
 from app.modules.system.dept.service import DeptService
@@ -89,7 +91,7 @@ async def test_department_keeps_historical_business_profile(db, super_auth):
     db.add(DeptModel(id=2, name="被考核部门", code="D2"))
     db.add(DeptProfileModel(dept_id=2, is_deleted=True))
     await db.flush()
-    with pytest.raises(CustomException, match="部门.*引用"):
+    with pytest.raises(CustomException, match="被考核部门.*部门画像"):
         await DeptService(super_auth, db).delete([2])
     assert not (await db.get(DeptModel, 2)).is_deleted
 
@@ -98,9 +100,37 @@ async def test_department_keeps_role_department_grant(db, super_auth):
     db.add(DeptModel(id=2, name="授权部门", code="D2"))
     db.add(UserRoleDeptModel(user_id=1, role_id=2, dept_id=2))
     await db.flush()
-    with pytest.raises(CustomException, match="部门.*引用"):
+    with pytest.raises(CustomException, match="授权部门」还有角色关联，请先解除关联，再删除部门"):
         await DeptService(super_auth, db).delete([2])
     assert not (await db.get(DeptModel, 2)).is_deleted
+
+
+async def test_batch_delete_identifies_each_blocked_department(db, super_auth):
+    db.add_all([
+        DeptModel(id=2, name="历史部门", code="D2"),
+        DeptModel(id=3, name="空部门", code="D3"),
+        DeptModel(id=4, name="测试部门", code="D4"),
+    ])
+    db.add_all([
+        UserModel(id=1, username="owner", name="负责人", password="unused", dept_id=2),
+        PeriodModel(id=1, period_code="26H2", name="2026年下半年"),
+        RoleModel(id=2, name="部门负责人", code="dept_head"),
+        DeptProfileModel(dept_id=2),
+        DeptProfileModel(dept_id=4),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=2, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=2, role_id=2, user_id=1),
+    ])
+    await db.flush()
+
+    with pytest.raises(CustomException) as error:
+        await DeptService(super_auth, db).delete([2, 3, 4])
+
+    assert error.value.status_code == 409
+    assert "历史部门」还有角色关联，请先解除关联，再删除部门" in error.value.msg
+    assert "还被用户、周期人员映射引用" in error.value.msg
+    assert "测试部门」仍关联部门画像" in error.value.msg
+    assert "空部门" not in error.value.msg
+    assert await db.scalar(select(DeptModel.is_deleted).where(DeptModel.id == 3)) is False
 
 
 async def test_department_reads_preserve_legacy_codes(db, super_auth):

@@ -38,6 +38,7 @@ case ${1:-} in
     --help|-h)
         echo '用法：./publish-test.sh [--deploy]（默认仅上传；--deploy 上传后激活）'
         echo 'PERFFAST_RELEASE_TEST_SCOPE=core|full（默认 core）'
+        echo 'PERFFAST_INDEX_V5_FILE 可覆盖构建时使用的 V5 Excel 路径'
         echo 'PERFFAST_SSH_HOST、PERFFAST_SSH_KEY、PERFFAST_REMOTE_BASE 可覆盖部署连接配置'
         exit 0 ;;
     --deploy) mode=deploy ;;
@@ -84,7 +85,10 @@ verify_backend() (
     cd backend
     tests=()
     if [[ "$test_scope" == core ]]; then
-        tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py)
+        tests=(
+            tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py
+            tests/test_review_calc.py tests/test_index_v5_migration.py
+        )
     fi
     release_step 后端测试 timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
     # 仓库仍有存量格式告警，发布检查阻止语法和未定义名称错误。
@@ -112,16 +116,36 @@ trap 'exit 143' TERM
 if [[ ! -e "$release" && ! -L "$release" ]]; then
     [[ -f frontend/web/.env.production ]] || fail '缺少 frontend/web/.env.production'
     temporary="$(mktemp -d ".release/.build-$revision.XXXXXX")"
+    index_source="${PERFFAST_INDEX_V5_FILE:-docs/business/经营合约指标库 v5.xlsx}"
+    [[ -f "$index_source" ]] || fail '缺少 V5 指标库 Excel，请设置 PERFFAST_INDEX_V5_FILE'
+    index_source="$(realpath "$index_source")"
+    index_snapshot=backend/sql/index_v5.release.json
+    private_context="$temporary/private"
+    mkdir -p "$private_context/backend/sql"
+    export_index_snapshot() (
+        cd backend
+        DEBUG=false uv run --frozen --extra sqlite python -m scripts.import_index_v5 \
+            --file "$index_source" --export-json "../$private_context/$index_snapshot"
+    )
+    release_step '提取 V5 指标定稿' export_index_snapshot
     release_step '构建 Web' pnpm --dir frontend/web build
     assert_source
-    # 只使用提交里的文件，排除开发环境配置、运行数据与本地依赖。
+
+    # 提交源码与经过校验的 V5 导入数据组成镜像上下文。
     # --network=host：本机 BuildKit 构建容器直连外网会断流（实测 200kB/s 后超时），走宿主网络才正常。
-    build_backend() { git archive "$revision" | docker build --network=host -f docker/backend/Dockerfile -t "perffast-backend:$revision" -; }
+    build_backend() {
+        local context="$temporary/backend-context.tar"
+        git archive --format=tar -o "$context" "$revision"
+        tar -rf "$context" -C "$private_context" "$index_snapshot"
+        docker build --network=host -f docker/backend/Dockerfile -t "perffast-backend:$revision" - < "$context"
+        rm -f -- "$context"
+    }
     release_step '构建后端镜像' build_backend
+    rm -rf -- "$private_context"
     pack_release() {
         cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
         tar -czf "$temporary/web.tar.gz" -C frontend/web/dist .
-        docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz"
+        ( umask 077; docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz" )
     }
     release_step '打包发布物' pack_release
     printf 'commit=%s\nversion=%s\nimage=perffast-backend:%s\nbuilt_at=%s\n' \

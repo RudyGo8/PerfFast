@@ -37,4 +37,4 @@
 
 - 拉取后必须执行 `uv sync --extra mysql`，否则后端因缺数据库驱动无法启动。
 - 需要执行数据库迁移：`uv run main.py upgrade --env=dev`。
-- 指标库数据需在目标库执行 `uv run python -m scripts.import_index_v5 --apply`，否则仍是旧指标。
+- 内部测试发布包含 V5 指标定稿，后端激活时通过 Alembic 升级存量库，全新库随种子初始化。

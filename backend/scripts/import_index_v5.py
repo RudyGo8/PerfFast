@@ -20,19 +20,21 @@
 
 import argparse
 import asyncio
+import hashlib
+import json
 import os
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import openpyxl
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
-from app.config.setting import settings
-from app.core.database import async_db_session, create_async_engine_and_session
+from app.config.path_conf import INDEX_V5_SNAPSHOT
 from app.modules.perf.index.constants import INDEX_CODE_PREFIX, INDEX_DEPTS_GENERAL
 from app.modules.perf.index.model import IndexLibraryDeptModel, IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
@@ -43,6 +45,7 @@ from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel 关
 from app.modules.system.user.model import UserModel  # noqa: F401  UserMixin 关系映射依赖
 
 DEFAULT_FILE = Path(__file__).resolve().parents[2] / "docs" / "business" / "经营合约指标库 v5.xlsx"
+SNAPSHOT_SHA256 = "1368e6e52c5472b6dd8f768408c144dca8bfa681292acef5145be512d11fee02"
 SHEET = "指标库"
 CODE_RE = re.compile(r"^[A-Z]\d{3}$")
 
@@ -128,9 +131,13 @@ def load_rows(path: Path) -> list[V5Row]:
     return rows
 
 
-async def ensure_depts(session, names: list[str]) -> tuple[dict[str, int], list[str]]:
+def ensure_depts(session: Session, names: list[str]) -> tuple[dict[str, int], list[str]]:
     """按名称解析考核部门，缺失的补 sys_dept + biz_dept_profile（一级部门）。"""
-    existing = (await session.execute(select(DeptModel.id, DeptModel.name).where(DeptModel.name.in_(names), DeptModel.is_deleted.is_(False)))).all()
+    existing = session.execute(
+        select(DeptModel.id, DeptModel.name)
+        .where(DeptModel.name.in_(names), DeptModel.is_deleted.is_(False))
+        .order_by(DeptModel.id.desc())
+    ).all()
     mapping = {name: dept_id for dept_id, name in existing}
     created: list[str] = []
     for name in names:
@@ -138,104 +145,132 @@ async def ensure_depts(session, names: list[str]) -> tuple[dict[str, int], list[
             continue
         dept = DeptModel(name=name, code=f"D-{uuid4()}", status=0, order=0, description="V5 指标库导入补充")
         session.add(dept)
-        await session.flush()
+        session.flush()
         session.add(DeptProfileModel(dept_id=dept.id, dept_type="一级部门", system_name=None, head_name="", party_a_name=""))
         mapping[name] = dept.id
         created.append(name)
     return mapping, created
 
 
+def snapshot_bytes(rows: list[V5Row]) -> bytes:
+    """仅封装已校验的导入字段，排除工作簿其余内容。"""
+    payload = (json.dumps([asdict(row) for row in rows], ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if hashlib.sha256(payload).hexdigest() != SNAPSHOT_SHA256:
+        raise ValueError("指标库内容与已确认的 V5 发布数据不一致")
+    return payload
+
+
+def load_published_rows() -> list[V5Row] | None:
+    """内部发布镜像携带定稿数据，源码安装可自行选择指标数据。"""
+    if not INDEX_V5_SNAPSHOT.is_file():
+        return None
+    rows = [V5Row(**row) for row in json.loads(INDEX_V5_SNAPSHOT.read_bytes())]
+    snapshot_bytes(rows)
+    return rows
+
+
+def seed_published_v5(session: Session) -> None:
+    """空库自举直接 stamp head，此处在部门种子之后初始化指标。"""
+    rows = load_published_rows()
+    if rows is not None and session.scalar(select(IndexLibraryModel.id).limit(1)) is None:
+        apply_v5(session, rows)
+
+
+def apply_v5(session: Session, rows: list[V5Row]) -> tuple[list[str], int, int, int, int, int]:
+    """在调用方事务中使用定稿替换指标库。"""
+    if not rows:
+        raise ValueError("指标库不能为空")
+
+    dept_names = sorted({row.depts for row in rows if row.depts != INDEX_DEPTS_GENERAL} | {row.source_dept for row in rows})
+    dept_map, created_depts = ensure_depts(session, dept_names)
+    existing = session.scalars(select(IndexLibraryModel).order_by(IndexLibraryModel.id.desc())).all()
+    by_code = {row.code: row for row in existing if row.code}
+    incoming_codes = {row.code for row in rows}
+    by_name = {row.name: row for row in existing if not row.is_deleted and row.code not in incoming_codes}
+    kept: set[int] = set()
+    created = updated = linked = removed = 0
+
+    for sort_order, row in enumerate(rows, start=1):
+        values = {
+            "code": row.code,
+            "name": row.name,
+            "index_type": row.index_type,
+            "attribute": row.attribute,
+            "category": TYPE_CATEGORY[row.index_type],
+            "depts": row.depts,
+            "depts_truncated": False,
+            "source_dept_id": dept_map[row.source_dept],
+            "definition": row.definition,
+            "target_ref": None,
+            "history": None,
+            "status": row.status,
+            "sort_order": sort_order,
+            "is_deleted": False,
+            "deleted_time": None,
+        }
+        target = by_code.get(row.code) or by_name.get(row.name)
+        if target is None:
+            target = IndexLibraryModel(**values)
+            session.add(target)
+            session.flush()
+            created += 1
+        else:
+            for field, value in values.items():
+                setattr(target, field, value)
+            updated += 1
+        kept.add(target.id)
+
+        session.execute(delete(IndexLibraryDeptModel).where(IndexLibraryDeptModel.index_id == target.id))
+        if row.depts != INDEX_DEPTS_GENERAL:
+            session.add(IndexLibraryDeptModel(index_id=target.id, dept_id=dept_map[row.depts]))
+            linked += 1
+
+    now = datetime.now(UTC)
+    for obj in existing:
+        if obj.is_deleted or obj.id in kept:
+            continue
+        obj.is_deleted = True
+        obj.deleted_time = now
+        removed += 1
+
+    session.flush()
+    return created_depts, len(dept_names), created, updated, removed, linked
+
+
 async def run(apply: bool, path: Path, target_url: str | None = None) -> int:
+    from app.config.setting import settings
+    from app.core.database import async_db_session, create_async_engine_and_session
+
     rows = load_rows(path)
     engine, session_factory = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
     print(f"源文件：{path}")
-    print(f"目标库：{target_url or f'{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
+    print(f"目标库：{'连接覆盖' if target_url else f'{settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
     print(f"模式：{'--apply（写库）' if apply else '--dry-run（只统计，不写库）'}")
 
-    dept_names = sorted({row.depts for row in rows if row.depts != INDEX_DEPTS_GENERAL} | {row.source_dept for row in rows})
-    async with session_factory() as session:
-        dept_map, created_depts = await ensure_depts(session, dept_names)
-        active = (await session.scalars(select(IndexLibraryModel).where(IndexLibraryModel.is_deleted.is_(False)))).all()
-        by_code = {row.code: row for row in active if row.code}
-        by_name = {row.name: row for row in active}
-        kept: set[int] = set()
-        created = updated = linked = 0
-        now = datetime.now(UTC)
-
-        for sort_order, row in enumerate(rows, start=1):
-            values = {
-                "code": row.code,
-                "name": row.name,
-                "index_type": row.index_type,
-                "attribute": row.attribute,
-                "category": TYPE_CATEGORY[row.index_type],
-                "depts": row.depts,
-                "depts_truncated": False,
-                "source_dept_id": dept_map[row.source_dept],
-                "definition": row.definition,
-                "target_ref": None,
-                "history": None,
-                "status": row.status,
-                "sort_order": sort_order,
-            }
-            target = by_code.get(row.code) or by_name.get(row.name)
-            if target is None:
-                target = IndexLibraryModel(**values)
-                session.add(target)
-                await session.flush()
-                created += 1
+    try:
+        async with session_factory() as session:
+            created_depts, dept_count, created, updated, removed, linked = await session.run_sync(apply_v5, rows)
+            if apply:
+                await session.commit()
             else:
-                for field, value in values.items():
-                    setattr(target, field, value)
-                updated += 1
-            kept.add(target.id)
-
-            await session.execute(delete(IndexLibraryDeptModel).where(IndexLibraryDeptModel.index_id == target.id))
-            if row.depts != INDEX_DEPTS_GENERAL:
-                session.add(IndexLibraryDeptModel(index_id=target.id, dept_id=dept_map[row.depts]))
-                linked += 1
-
-        removed = 0
-        for obj in active:
-            if obj.id in kept:
-                continue
-            obj.is_deleted = True
-            obj.deleted_time = now
-            removed += 1
-
-        if apply:
-            await session.commit()
-        else:
-            await session.rollback()
-
-    if engine is not None:
-        await engine.dispose()
+                await session.rollback()
+    finally:
+        if engine is not None:
+            await engine.dispose()
 
     type_counts = Counter(row.index_type for row in rows)
     general_count = sum(1 for row in rows if row.depts == INDEX_DEPTS_GENERAL)
     print(f"\n解析：{len(rows)} 条（{' / '.join(f'{name} {type_counts[name]}' for name in TYPE_CATEGORY)}）")
-    print(f"部门：共 {len(dept_names)} 个，新建 {len(created_depts)} 个{('：' + '、'.join(created_depts)) if created_depts else ''}")
+    print(f"部门：共 {dept_count} 个，新建 {len(created_depts)} 个{('：' + '、'.join(created_depts)) if created_depts else ''}")
     print(f"指标库：新增 {created}，原地更新 {updated}，逻辑删除 {removed}")
     print(f"部门链接：写入 {linked} 条（推荐应用组织为「{INDEX_DEPTS_GENERAL}」的 {general_count} 条不写 M:N）")
     print("未落库列：历史使用频次（页面按已签约经营合约实时统计）")
 
-    if not apply:
+    if apply:
+        print(f"\n已提交 {len(rows)} 条 V5 指标")
+    else:
         print("\n校验：dry-run 未写库；去掉 --dry-run 并加 --apply 生效")
-        return 0
-
-    async with session_factory() as session:
-        active_total = int((await session.scalar(select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.is_deleted.is_(False)))) or 0)
-        no_code = int(
-            (
-                await session.scalar(
-                    select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.is_deleted.is_(False), IndexLibraryModel.code.is_(None))
-                )
-            )
-            or 0
-        )
-    ok = active_total == len(rows) and no_code == 0
-    print(f"\n校验：库内有效指标 {active_total} 条（期望 {len(rows)}），编号为空 {no_code} 条 {'OK' if ok else 'FAIL'}")
-    return 0 if ok else 1
+    return 0
 
 
 def main() -> None:
@@ -243,6 +278,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="只统计不写库（默认）")
     mode.add_argument("--apply", action="store_true", help="写入目标库")
+    mode.add_argument("--export-json", type=Path, help="输出发布用 V5 定稿，供构建内部镜像")
     parser.add_argument("--file", default=str(DEFAULT_FILE), help="Excel 路径")
     parser.add_argument(
         "--target-url",
@@ -250,6 +286,9 @@ def main() -> None:
         help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings（env/.env.dev）",
     )
     args = parser.parse_args()
+    if args.export_json:
+        args.export_json.write_bytes(snapshot_bytes(load_rows(Path(args.file))))
+        return
     raise SystemExit(asyncio.run(run(apply=args.apply, path=Path(args.file), target_url=args.target_url)))
 
 

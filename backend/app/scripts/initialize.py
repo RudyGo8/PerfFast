@@ -21,6 +21,7 @@ from app.modules.system.versions.model import VersionModel
 from app.modules.task.cronjob.node.model import NodeModel
 from app.modules.task.storage.node.model import StorageNodeModel
 from app.utils.import_util import ImportUtil
+from scripts.import_index_v5 import seed_published_v5
 
 # 导入全部模型：与 alembic env.py 保持一致，确保全局 MapperRegistry 的 FK 引用可完整解析
 ImportUtil.find_models(MappedBase)
@@ -54,6 +55,7 @@ class InitializeData:
 
         async with async_db_session() as session, session.begin():
             await self.__init_data(session)
+            await session.run_sync(seed_published_v5)
 
         # 内置本地存储源的根目录（种子节点 host 指向 static/upload），保证开箱可浏览
         (STATIC_DIR / "upload").mkdir(parents=True, exist_ok=True)

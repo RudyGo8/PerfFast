@@ -38,6 +38,7 @@ export enum ApiStatus {
   notFound = 404,
   methodNotAllowed = 405,
   requestTimeout = 408,
+  conflict = 409,
   internalServerError = 500,
   notImplemented = 501,
   badGateway = 502,
@@ -363,6 +364,13 @@ request.interceptors.response.use(
       return Promise.reject(
         new HttpError(data?.msg || $t("httpMsg.forbidden"), ApiStatus.forbidden)
       );
+    }
+    if (status === ApiStatus.conflict) {
+      const message = data?.msg || $t("httpMsg.requestFailed");
+      if ((error.config as ExtendedRequestConfig | undefined)?.showErrorMessage !== false) {
+        ElMessage.error(message);
+      }
+      return Promise.reject(new HttpError(message, ApiStatus.conflict, { data }));
     }
     if (data?.code === ResultEnum.ERROR) {
       ElMessage.error(data.msg || $t("httpMsg.requestFailed"));

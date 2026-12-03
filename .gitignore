@@ -78,6 +78,7 @@ frontend/web/test-results/
 # 需求原件与源库导出：含企业敏感数据与明文凭据（需求 PDF 第 3 页载有飞书 App ID/Secret）
 # 禁止入库；如需共享请走内部文档平台，切勿提交到 Git。
 docs/business/
+backend/sql/index_v5.release.json
 miaoda-db-backup-*.tar.gz
 
 # 发布暂存目录
