@@ -36,6 +36,7 @@ from .workflow_constants import (
     NODE_START,
     NODE_TYPE_OPERATIONS,
     NODE_TYPES,
+    REJECT_PREVIOUS,
     REJECT_SPECIAL_TARGETS,
     SKIP_DUPLICATE_NODE_TYPES,
     SUPPORTED_SCHEMA_VERSIONS,
@@ -571,6 +572,16 @@ def _check_reject_target(
 ) -> None:
     target = node.reject_to
     assert target is not None
+    if target == REJECT_PREVIOUS:
+        # 上一节点不唯一时无法在运行期确定重提入口，必须在发布阶段拒绝。
+        incoming = [edge for edge in edges if edge.target == node.key]
+        if len(incoming) != 1:
+            issues.error(
+                "REJECT_PREVIOUS_AMBIGUOUS",
+                f"节点 {node.key} 的上一节点不唯一，不能使用 previous 驳回目标",
+                node_key=node.key,
+            )
+        return
     if target in REJECT_SPECIAL_TARGETS:
         return
     if target not in nodes:

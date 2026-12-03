@@ -325,6 +325,8 @@ async def test_reject_and_resubmit_new_round(runtime_db) -> None:
     )
     assert result.status == "rejected"
     assert result.reject_target == "fill"
+    rejected_nodes = {item.node_key: item.status for item in result.nodes if item.round == 1}
+    assert rejected_nodes["review"] == "rejected"
 
     result = await engine.resubmit(runtime_db, instance_id=result.id, operator=PersonRef(user_id=1))
     assert result.status == "pending"
@@ -735,3 +737,304 @@ async def test_idempotent_act(runtime_db) -> None:
     assert first.status == second.status == "approved"
     logs = (await runtime_db.execute(select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key == "req-1"))).scalars().all()
     assert len(logs) == 1
+
+
+async def test_idempotency_key_binds_operator_action_and_request(runtime_db) -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval("review", "或签", {"mode": "USER", "user_ids": [1, 2]}, approve_mode="ANY"),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+    )
+    engine, instance = await start_engine(
+        runtime_db,
+        document,
+        resolver=FakeResolver({"users": [PersonRef(user_id=1, name="A"), PersonRef(user_id=2, name="B")]}),
+    )
+    first, second = instance.tasks
+    await engine.act(
+        runtime_db, task_id=first.id, operator=PersonRef(user_id=1), action="approve", idempotency_key="key-bind"
+    )
+
+    # 他人复用幂等键读取详情必须拒绝
+    with pytest.raises(CustomException) as other_user:
+        await engine.act(
+            runtime_db, task_id=second.id, operator=PersonRef(user_id=2), action="approve", idempotency_key="key-bind"
+        )
+    assert other_user.value.code == RET.CONFLICT.code
+
+    # 同一操作人换任务或改请求内容同样视为键复用
+    with pytest.raises(CustomException) as other_task:
+        await engine.act(
+            runtime_db, task_id=second.id, operator=PersonRef(user_id=1), action="approve", idempotency_key="key-bind"
+        )
+    assert other_task.value.code == RET.CONFLICT.code
+    with pytest.raises(CustomException) as other_comment:
+        await engine.act(
+            runtime_db,
+            task_id=first.id,
+            operator=PersonRef(user_id=1),
+            action="approve",
+            comment="换个意见",
+            idempotency_key="key-bind",
+        )
+    assert other_comment.value.code == RET.CONFLICT.code
+
+    logs = (
+        await runtime_db.execute(
+            select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key == "key-bind")
+        )
+    ).scalars().all()
+    assert len(logs) == 1
+
+
+async def test_idempotent_withdraw_and_cancel(runtime_db) -> None:
+    engine, instance = await start_engine(runtime_db, serial_flow())
+    first = await engine.withdraw(
+        runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1), idempotency_key="withdraw-1"
+    )
+    assert first.status == "withdrawn"
+    replay = await engine.withdraw(
+        runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1), idempotency_key="withdraw-1"
+    )
+    assert replay.status == "withdrawn"
+    with pytest.raises(CustomException) as exc:
+        await engine.withdraw(
+            runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1), comment="不同请求", idempotency_key="withdraw-1"
+        )
+    assert exc.value.code == RET.CONFLICT.code
+    with pytest.raises(CustomException) as stolen:
+        await engine.withdraw(
+            runtime_db, instance_id=instance.id, operator=PersonRef(user_id=2), idempotency_key="withdraw-1"
+        )
+    assert stolen.value.code == RET.CONFLICT.code
+
+
+async def test_unsupported_operations_never_approve(runtime_db) -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node(
+                "review",
+                "APPROVAL",
+                "审批",
+                handler={"mode": "USER", "user_ids": [1]},
+                approve_mode="SINGLE",
+                operations=["approve", "reject", "transfer", "add_sign"],
+            ),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+    )
+    engine, instance = await start_engine(
+        runtime_db, document, resolver=FakeResolver({"users": [PersonRef(user_id=1, name="A")]})
+    )
+    task = instance.tasks[0]
+    for action in ("transfer", "add_sign", "skip"):
+        with pytest.raises(CustomException) as exc:
+            await engine.act(runtime_db, task_id=task.id, operator=PersonRef(user_id=1), action=action)
+        assert exc.value.code == RET.FORBIDDEN.code
+    stored = await runtime_db.get(WorkflowTaskModel, task.id)
+    assert stored is not None and stored.status == "pending"
+
+
+async def test_parallel_branch_reject_restarts_whole_region(runtime_db) -> None:
+    engine, instance = await start_engine(runtime_db, contract_prepare_flow(), biz_id=30)
+    for task in [item for item in instance.tasks if item.status == "pending"]:
+        instance = await engine.act(
+            runtime_db,
+            task_id=task.id,
+            operator=PersonRef(user_id=task.assignee_id or 1),
+            action="submit",
+        )
+    confirm = next(task for task in instance.tasks if task.status == "pending")
+    instance = await engine.act(
+        runtime_db, task_id=confirm.id, operator=PersonRef(user_id=3), action="reject", comment="权重重填"
+    )
+    assert instance.status == "rejected"
+    assert instance.reject_target == "party_b_fill"
+
+    resumed = await engine.resubmit(runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1))
+    assert resumed.round == 2
+    pending = [task for task in resumed.tasks if task.round == 2 and task.status == "pending"]
+    # 重提必须恢复整条并行区域的三路分支，而不是只启动被驳回的孤立分支
+    assert {task.snapshot["node_key"] for task in pending} == {"finance", "hrbp", "party_b_fill"}
+    assert any(task.round == 1 and task.status == "approved" for task in resumed.tasks)
+
+
+async def test_nested_parallel_reject_lifts_to_outermost_split(runtime_db) -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("outer_split", "PARALLEL", "外层并行"),
+            approval("a1", "A1审批", {"mode": "ROLE", "role_codes": ["emt"]}),
+            node("inner_split", "PARALLEL", "内层并行"),
+            approval("b1", "B1审批", {"mode": "ROLE", "role_codes": ["coo"]}),
+            approval("b2", "B2审批", {"mode": "ROLE", "role_codes": ["ceo"]}),
+            node("inner_join", "JOIN", "内层汇聚"),
+            approval("a2", "A2审批", {"mode": "ROLE", "role_codes": ["hrbp"]}, reject_to="b1"),
+            node("outer_join", "JOIN", "外层汇聚"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "outer_split"),
+            edge("e2", "outer_split", "a1"),
+            edge("e3", "outer_split", "inner_split"),
+            edge("e4", "a1", "outer_join"),
+            edge("e5", "inner_split", "b1"),
+            edge("e6", "inner_split", "b2"),
+            edge("e7", "b1", "inner_join"),
+            edge("e8", "b2", "inner_join"),
+            edge("e9", "inner_join", "a2"),
+            edge("e10", "a2", "outer_join"),
+            edge("e11", "outer_join", "end"),
+        ],
+    )
+    engine, instance = await start_engine(runtime_db, document, biz_id=31)
+    for _ in range(3):
+        task = next(item for item in instance.tasks if item.status == "pending")
+        instance = await engine.act(
+            runtime_db, task_id=task.id, operator=PersonRef(user_id=task.assignee_id or 1), action="approve"
+        )
+    a2 = next(item for item in instance.tasks if item.status == "pending")
+    assert a2.snapshot["node_key"] == "a2"
+    instance = await engine.act(
+        runtime_db, task_id=a2.id, operator=PersonRef(user_id=2), action="reject", comment="内层重来"
+    )
+    assert instance.reject_target == "b1"
+    resumed = await engine.resubmit(runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1))
+    pending = [task for task in resumed.tasks if task.round == 2 and task.status == "pending"]
+    assert {task.snapshot["node_key"] for task in pending} == {"a1", "b1", "b2"}
+
+
+async def test_resubmit_respects_max_rounds_and_archive(runtime_db) -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            fill("fill", "填写", {"mode": "SUBMITTER"}),
+            approval("review", "审批", {"mode": "ROLE", "role_codes": ["president_office_ops"]}, reject_to="fill"),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "fill"), edge("e2", "fill", "review"), edge("e3", "review", "end")],
+        settings={"max_rounds": 1},
+    )
+    engine, instance = await start_engine(runtime_db, document, biz_id=32)
+    fill_task = next(task for task in instance.tasks if task.status == "pending")
+    instance = await engine.act(
+        runtime_db, task_id=fill_task.id, operator=PersonRef(user_id=1), action="submit"
+    )
+    review_task = next(task for task in instance.tasks if task.status == "pending")
+    instance = await engine.act(
+        runtime_db, task_id=review_task.id, operator=PersonRef(user_id=1), action="reject"
+    )
+    with pytest.raises(CustomException) as exc:
+        await engine.resubmit(runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1))
+    assert exc.value.code == RET.CONFLICT.code
+
+    archived = await engine.archive(runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1))
+    assert archived.archived_at is not None
+    with pytest.raises(CustomException) as archived_exc:
+        await engine.resubmit(runtime_db, instance_id=instance.id, operator=PersonRef(user_id=1))
+    assert "归档" in archived_exc.value.msg
+
+
+async def test_start_binds_definition_biz_type_and_declared_variables(runtime_db) -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval("review", "审批", {"mode": "ROLE", "role_codes": ["president_office_ops"]}),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+        variables=[{"name": "amount", "type": "number", "required": True}],
+    )
+    await publish_flow(runtime_db, document, code="strict_flow")
+    engine = WorkflowRuntimeEngine(
+        resolver=FakeResolver(
+            {"president_office_ops": [PersonRef(user_id=1, name="运营", role_code="president_office_ops")]}
+        ),
+        checker=FakeChecker(),
+        adapters={"demo": FakeAdapter(PersonRef(user_id=1, name="运营"))},
+    )
+
+    with pytest.raises(CustomException) as unknown:
+        await engine.start(
+            runtime_db,
+            definition_code="strict_flow",
+            biz_type="demo",
+            biz_id=34,
+            submitter=PersonRef(user_id=1),
+            variables={"amount": 1, "injected": "x"},
+        )
+    assert unknown.value.code == RET.PARAMERR.code
+
+    with pytest.raises(CustomException) as missing:
+        await engine.start(
+            runtime_db, definition_code="strict_flow", biz_type="demo", biz_id=35, submitter=PersonRef(user_id=1)
+        )
+    assert missing.value.code == RET.PARAMERR.code
+
+    other_engine = WorkflowRuntimeEngine(
+        resolver=FakeResolver({}),
+        checker=FakeChecker(),
+        adapters={
+            "demo": FakeAdapter(PersonRef(user_id=1)),
+            "other": type("OtherAdapter", (FakeAdapter,), {"biz_type": "other"})(PersonRef(user_id=1)),
+        },
+    )
+    with pytest.raises(CustomException) as mismatch:
+        await other_engine.start(
+            runtime_db,
+            definition_code="strict_flow",
+            biz_type="other",
+            biz_id=36,
+            submitter=PersonRef(user_id=1),
+            variables={"amount": 1},
+        )
+    assert mismatch.value.code == RET.PARAMERR.code
+
+
+async def test_outbox_failure_rolls_back_only_that_event(runtime_db) -> None:
+    _, instance = await start_engine(runtime_db, serial_flow())
+
+    async def bad_handler(db, event):
+        db.add(
+            ApprovalLogModel(
+                instance_id=instance.id,
+                action="probe",
+                idempotency_key=f"probe:{event.event_id}",
+                created_id=1,
+                updated_id=1,
+            )
+        )
+        await db.flush()
+        raise RuntimeError("处理器失败")
+
+    async def ok_handler(db, event):
+        return None
+
+    publisher = WorkflowOutboxPublisher(
+        {"workflow.node.completed": bad_handler, "workflow.instance.started": ok_handler},
+        max_attempts=2,
+        base_delay_seconds=0,
+    )
+    published = await publisher.publish_pending(runtime_db, limit=20)
+    assert published == 1
+    probes = (
+        await runtime_db.execute(
+            select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key.like("probe:%"))
+        )
+    ).scalars().all()
+    assert probes == []
+    failed = (
+        await runtime_db.execute(
+            select(WorkflowOutboxModel).where(WorkflowOutboxModel.event_type == "workflow.node.completed")
+        )
+    ).scalars().one()
+    assert failed.status == "pending" and failed.attempts == 1
+
+    assert await publisher.publish_pending(runtime_db, limit=20) == 0
+    await runtime_db.refresh(failed)
+    assert failed.status == "failed" and failed.attempts == 2

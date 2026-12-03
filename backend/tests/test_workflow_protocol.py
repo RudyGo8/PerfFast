@@ -614,6 +614,30 @@ def test_reject_target_must_be_upstream() -> None:
     assert "REJECT_TARGET_NOT_UPSTREAM" in {issue.code for issue in validate_definition(document).errors}
 
 
+def test_reject_previous_requires_unique_incoming() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("branch", "CONDITION", "分支"),
+            approval("a", "A", {"mode": "ROLE", "role_codes": ["emt"]}),
+            approval("b", "B", {"mode": "ROLE", "role_codes": ["coo"]}),
+            approval("c", "C", {"mode": "ROLE", "role_codes": ["hrbp"]}, reject_to="previous"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "a", condition={"logic": "all", "conditions": [
+                {"field": "context.dept_id", "op": "eq", "value": 1}
+            ]}, priority=10),
+            edge("e3", "branch", "b", is_default=True, priority=999),
+            edge("e4", "a", "c"),
+            edge("e5", "b", "c"),
+            edge("e6", "c", "end"),
+        ],
+    )
+    assert "REJECT_PREVIOUS_AMBIGUOUS" in {issue.code for issue in validate_definition(document).errors}
+
+
 def test_condition_fields_reject_code_injection() -> None:
     with pytest.raises(ValidationError):
         flow(

@@ -28,11 +28,25 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
     WorkflowVersionModel,
 )
+from app.modules.perf.approval.workflow_outbox import WorkflowOutboxPublisher
 from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
-from app.modules.perf.approval.workflow_schema import WorkflowDefinitionCreateSchema, WorkflowVersionCreateSchema
+from app.modules.perf.approval.workflow_schema import (
+    WorkflowDefinitionCreateSchema,
+    WorkflowDefinitionDocument,
+    WorkflowVersionCreateSchema,
+    WorkflowVersionDraftSchema,
+)
 from app.modules.perf.approval.workflow_service import WorkflowDefinitionService
 from app.modules.system.user.model import UserModel
-from tests.test_workflow_runtime import FakeAdapter, FakeChecker, FakeResolver, contract_assessment_flow, serial_flow
+from tests.test_workflow_protocol import approval, edge, flow, node
+from tests.test_workflow_runtime import (
+    FakeAdapter,
+    FakeChecker,
+    FakeResolver,
+    contract_assessment_flow,
+    contract_prepare_flow,
+    serial_flow,
+)
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
@@ -264,5 +278,444 @@ async def test_concurrent_publish_keeps_single_published_slot() -> None:
             ).scalars().all()
             assert [row.status for row in versions] == ["archived", "published"]
             assert [row.version_slot for row in versions] == [None, "published"]
+    finally:
+        await cleanup(code, biz_id)
+
+
+def any_flow() -> WorkflowDefinitionDocument:
+    return flow(
+        [
+            node("start", "START", "开始"),
+            approval("review", "或签", {"mode": "USER", "user_ids": [9001, 9002]}, approve_mode="ANY"),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+    )
+
+
+def all_flow() -> WorkflowDefinitionDocument:
+    return flow(
+        [
+            node("start", "START", "开始"),
+            approval("review", "会签", {"mode": "USER", "user_ids": [9001, 9002]}, approve_mode="ALL"),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+    )
+
+
+def multi_engine(adapter=None) -> WorkflowRuntimeEngine:
+    return WorkflowRuntimeEngine(
+        resolver=FakeResolver(
+            {
+                "users": [PersonRef(user_id=9001, name="PG测试"), PersonRef(user_id=9002, name="财务")],
+                "finance": [PersonRef(user_id=9002, name="财务", role_code="finance")],
+                "hrbp": [PersonRef(user_id=9002, name="财务", role_code="hrbp")],
+                "dept_head": [PersonRef(user_id=9003, name="乙方", role_code="dept_head")],
+                "emt": [PersonRef(user_id=9001, name="PG测试", role_code="emt")],
+                "president_office_ops": [PersonRef(user_id=9001, name="PG测试", role_code="president_office_ops")],
+            }
+        ),
+        checker=FakeChecker(),
+        adapters={"demo": adapter or FakeAdapter(PersonRef(user_id=9001, name="PG测试"))},
+    )
+
+
+async def test_any_concurrent_candidates_approve_exactly_once() -> None:
+    await ensure_users()
+    code = f"pg_any_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 400000
+    await prepare_flow(any_flow(), code=code)
+    try:
+        runtime = multi_engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            tasks = [task for task in instance.tasks if task.status == "pending"]
+        assert len(tasks) == 2
+
+        async def approve(task):
+            async with async_db_session() as db, db.begin():
+                try:
+                    result = await runtime.act(
+                        db,
+                        task_id=task.id,
+                        operator=PersonRef(user_id=task.assignee_id),
+                        action="approve",
+                    )
+                    return ("ok", result.status)
+                except CustomException as exc:
+                    return ("conflict", exc.code)
+
+        results = await asyncio.gather(approve(tasks[0]), approve(tasks[1]))
+        assert sorted(item[0] for item in results) == ["conflict", "ok"]
+        assert next(item[1] for item in results if item[0] == "ok") == "approved"
+
+        async with async_db_session() as db:
+            stored = (
+                await db.execute(select(WorkflowTaskModel).where(WorkflowTaskModel.instance_id == instance.id))
+            ).scalars().all()
+            assert sorted(task.status for task in stored) == ["approved", "skipped"]
+            ends = (
+                await db.execute(
+                    select(ApprovalNodeModel).where(
+                        ApprovalNodeModel.instance_id == instance.id, ApprovalNodeModel.node_type == "END"
+                    )
+                )
+            ).scalars().all()
+            assert len(ends) == 1 and ends[0].status == "approved"
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_all_concurrent_approvals_complete_node_once() -> None:
+    await ensure_users()
+    code = f"pg_all_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 500000
+    await prepare_flow(all_flow(), code=code)
+    try:
+        runtime = multi_engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            tasks = [task for task in instance.tasks if task.status == "pending"]
+
+        async def approve(task):
+            async with async_db_session() as db, db.begin():
+                return await runtime.act(
+                    db, task_id=task.id, operator=PersonRef(user_id=task.assignee_id), action="approve"
+                )
+
+        await asyncio.gather(approve(tasks[0]), approve(tasks[1]))
+        async with async_db_session() as db:
+            stored = (
+                await db.execute(select(WorkflowTaskModel).where(WorkflowTaskModel.instance_id == instance.id))
+            ).scalars().all()
+            assert [task.status for task in stored] == ["approved", "approved"]
+            nodes = (
+                await db.execute(select(ApprovalNodeModel).where(ApprovalNodeModel.instance_id == instance.id))
+            ).scalars().all()
+            assert len([row for row in nodes if row.node_key == "review"]) == 1
+            ends = [row for row in nodes if row.node_type == "END"]
+            assert len(ends) == 1 and ends[0].status == "approved"
+            current = await db.get(ApprovalInstanceModel, instance.id)
+            assert current is not None and current.status == "approved"
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_withdraw_and_approve_concurrently_never_both_apply() -> None:
+    await ensure_users()
+    code = f"pg_wd_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 600000
+    await prepare_flow(serial_flow(), code=code)
+    try:
+        runtime = multi_engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            task_id = instance.tasks[0].id
+
+        async def approve():
+            async with async_db_session() as db, db.begin():
+                try:
+                    result = await runtime.act(
+                        db, task_id=task_id, operator=PersonRef(user_id=9001), action="approve"
+                    )
+                    return ("ok", result.status)
+                except CustomException as exc:
+                    return ("conflict", exc.code)
+
+        async def withdraw():
+            async with async_db_session() as db, db.begin():
+                try:
+                    result = await runtime.withdraw(
+                        db, instance_id=instance.id, operator=PersonRef(user_id=9001)
+                    )
+                    return ("ok", result.status)
+                except CustomException as exc:
+                    return ("conflict", exc.code)
+
+        results = await asyncio.gather(approve(), withdraw())
+        assert sorted(item[0] for item in results) == ["conflict", "ok"]
+        async with async_db_session() as db:
+            current = await db.get(ApprovalInstanceModel, instance.id)
+            task = await db.get(WorkflowTaskModel, task_id)
+            assert current is not None and task is not None
+            assert current.status in {"approved", "withdrawn"}
+            assert (task.status == "approved") == (current.status == "approved")
+            assert current.active_key is None
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_idempotency_key_cross_user_and_cross_task() -> None:
+    await ensure_users()
+    code = f"pg_idem_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 700000
+    await prepare_flow(any_flow(), code=code)
+    try:
+        runtime = multi_engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            first = next(task for task in instance.tasks if task.assignee_id == 9001)
+            second = next(task for task in instance.tasks if task.assignee_id == 9002)
+
+        async with async_db_session() as db, db.begin():
+            result = await runtime.act(
+                db, task_id=first.id, operator=PersonRef(user_id=9001), action="approve", idempotency_key="pg-req"
+            )
+            assert result.status == "approved"
+        async with async_db_session() as db, db.begin():
+            replay = await runtime.act(
+                db, task_id=first.id, operator=PersonRef(user_id=9001), action="approve", idempotency_key="pg-req"
+            )
+            assert replay.status == "approved"
+
+        async def attempt(task, user_id):
+            async with async_db_session() as db, db.begin():
+                try:
+                    await runtime.act(
+                        db, task_id=task.id, operator=PersonRef(user_id=user_id), action="approve",
+                        idempotency_key="pg-req",
+                    )
+                    return "ok"
+                except CustomException as exc:
+                    return exc.code
+
+        assert await attempt(second, 9002) == RET.CONFLICT.code
+        assert await attempt(second, 9001) == RET.CONFLICT.code
+
+        async with async_db_session() as db:
+            logs = (
+                await db.execute(select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key == "pg-req"))
+            ).scalars().all()
+            assert len(logs) == 1
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_parallel_branch_reject_resubmit_keeps_round_and_version_isolation() -> None:
+    await ensure_users()
+    code = f"pg_rj_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 800000
+    await prepare_flow(contract_prepare_flow(), code=code)
+    try:
+        runtime = engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            version_id = instance.definition_version_id
+            pending = [task for task in instance.tasks if task.status == "pending"]
+
+        for task in pending:
+            async with async_db_session() as db, db.begin():
+                await runtime.act(
+                    db, task_id=task.id, operator=PersonRef(user_id=task.assignee_id or 9001), action="submit"
+                )
+        async with async_db_session() as db:
+            confirm = (
+                await db.execute(
+                    select(WorkflowTaskModel).where(
+                        WorkflowTaskModel.instance_id == instance.id,
+                        WorkflowTaskModel.status == "pending",
+                    )
+                )
+            ).scalars().one()
+        async with async_db_session() as db, db.begin():
+            rejected = await runtime.act(
+                db, task_id=confirm.id, operator=PersonRef(user_id=9003), action="reject", comment="重填"
+            )
+            assert rejected.status == "rejected"
+            assert rejected.reject_target == "party_b_fill"
+
+        # 实例已绑定 v1；重提前发布 v2，重提仍必须沿用 v1 快照
+        async with async_db_session() as db, db.begin():
+            definition_id = (
+                await db.execute(select(WorkflowDefinitionModel.id).where(WorkflowDefinitionModel.code == code))
+            ).scalar_one()
+            service = WorkflowDefinitionService(auth(), db)
+            draft = await service.create_version(definition_id, WorkflowVersionCreateSchema(remark="v2"))
+            await service.save_draft(draft.id, WorkflowVersionDraftSchema(definition_json=serial_flow()))
+            await service.publish(draft.id)
+
+        async with async_db_session() as db, db.begin():
+            resumed = await runtime.resubmit(
+                db, instance_id=instance.id, operator=PersonRef(user_id=9001, name="PG测试")
+            )
+        assert resumed.definition_version_id == version_id
+        assert resumed.round == 2
+        round2 = {task.snapshot["node_key"] for task in resumed.tasks if task.round == 2 and task.status == "pending"}
+        assert round2 == {"finance", "hrbp", "party_b_fill"}
+        assert any(task.round == 1 and task.status == "approved" for task in resumed.tasks)
+
+        async with async_db_session() as db:
+            rounds = (
+                await db.execute(
+                    select(ApprovalNodeModel.round)
+                    .where(ApprovalNodeModel.instance_id == instance.id)
+                    .distinct()
+                )
+            ).scalars().all()
+            assert sorted(rounds) == [1, 2]
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_adapter_failure_rolls_back_business_and_workflow_state() -> None:
+    await ensure_users()
+    code = f"pg_rollback_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 900000
+    await prepare_flow(serial_flow(), code=code)
+    try:
+        class BoomAdapter(FakeAdapter):
+            async def on_node_complete(self, db, context, node):
+                self.events.append(f"complete:{node.key}")
+                if node.key == "review":
+                    raise RuntimeError("业务副作用失败")
+
+        runtime = multi_engine(BoomAdapter(PersonRef(user_id=9001, name="PG测试")))
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+            task_id = instance.tasks[0].id
+
+        with pytest.raises(RuntimeError):
+            async with async_db_session() as db, db.begin():
+                await runtime.act(db, task_id=task_id, operator=PersonRef(user_id=9001), action="approve")
+
+        async with async_db_session() as db:
+            current = await db.get(ApprovalInstanceModel, instance.id)
+            task = await db.get(WorkflowTaskModel, task_id)
+            assert current is not None and current.status == "pending"
+            assert task is not None and task.status == "pending"
+            logs = (
+                await db.execute(
+                    select(ApprovalLogModel).where(
+                        ApprovalLogModel.instance_id == instance.id, ApprovalLogModel.action == "approve"
+                    )
+                )
+            ).scalars().all()
+            assert logs == []
+            ends = (
+                await db.execute(
+                    select(ApprovalNodeModel).where(
+                        ApprovalNodeModel.instance_id == instance.id, ApprovalNodeModel.node_type == "END"
+                    )
+                )
+            ).scalars().all()
+            assert ends == []
+            events = (
+                await db.execute(
+                    select(WorkflowOutboxModel).where(
+                        WorkflowOutboxModel.aggregate_id == str(instance.id),
+                        WorkflowOutboxModel.event_type == "workflow.task.completed",
+                    )
+                )
+            ).scalars().all()
+            assert events == []
+    finally:
+        await cleanup(code, biz_id)
+
+
+async def test_outbox_failure_retry_and_isolation_on_pg() -> None:
+    await ensure_users()
+    code = f"pg_outbox_{uuid.uuid4().hex[:8]}"
+    biz_id = int(uuid.uuid4().int % 1_000_000) + 950000
+    await prepare_flow(serial_flow(), code=code)
+    try:
+        runtime = multi_engine()
+        async with async_db_session() as db, db.begin():
+            instance = await runtime.start(
+                db,
+                definition_code=code,
+                biz_type="demo",
+                biz_id=biz_id,
+                submitter=PersonRef(user_id=9001, name="PG测试"),
+            )
+
+        async def bad_handler(db, event):
+            db.add(
+                ApprovalLogModel(
+                    instance_id=instance.id,
+                    action="probe",
+                    idempotency_key=f"probe:{event.event_id}",
+                    created_id=9001,
+                    updated_id=9001,
+                )
+            )
+            await db.flush()
+            raise RuntimeError("处理器失败")
+
+        async def ok_handler(db, event):
+            return None
+
+        publisher = WorkflowOutboxPublisher(
+            {"workflow.node.completed": bad_handler, "workflow.instance.started": ok_handler},
+            max_attempts=2,
+            base_delay_seconds=0,
+        )
+        async with async_db_session() as db, db.begin():
+            assert await publisher.publish_pending(db, limit=20) == 1
+        async with async_db_session() as db:
+            probes = (
+                await db.execute(
+                    select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key.like("probe:%"))
+                )
+            ).scalars().all()
+            assert probes == []
+            failed = (
+                await db.execute(
+                    select(WorkflowOutboxModel).where(
+                        WorkflowOutboxModel.aggregate_id == str(instance.id),
+                        WorkflowOutboxModel.event_type == "workflow.node.completed",
+                    )
+                )
+            ).scalars().one()
+            assert failed.status == "pending" and failed.attempts == 1
+
+        async with async_db_session() as db, db.begin():
+            assert await publisher.publish_pending(db, limit=20) == 0
+        async with async_db_session() as db:
+            failed = (
+                await db.execute(
+                    select(WorkflowOutboxModel).where(
+                        WorkflowOutboxModel.aggregate_id == str(instance.id),
+                        WorkflowOutboxModel.event_type == "workflow.node.completed",
+                    )
+                )
+            ).scalars().one()
+            assert failed.status == "failed" and failed.attempts == 2
     finally:
         await cleanup(code, biz_id)

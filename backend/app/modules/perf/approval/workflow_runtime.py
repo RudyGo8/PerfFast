@@ -53,12 +53,15 @@ from .runtime_schema import (
     WorkflowRuntimeTaskOutSchema,
 )
 from .workflow_constants import (
+    ACTION_APPROVE,
     ACTION_ARCHIVE,
     ACTION_CANCEL,
     ACTION_COMMENT,
+    ACTION_CONFIRM,
     ACTION_EDIT,
     ACTION_REJECT,
     ACTION_RESUBMIT,
+    ACTION_SIGN,
     ACTION_SUBMIT,
     ACTION_WITHDRAW,
     APPROVE_ALL,
@@ -112,6 +115,19 @@ from .workflow_schema import (
     WorkflowNodeSchema,
 )
 from .workflow_validation import validate_definition
+
+# 任务动作白名单：转办/加签等未实现动作必须显式拒绝，不能默认按通过处理。
+TASK_ACTIONS = frozenset(
+    {
+        ACTION_APPROVE,
+        ACTION_SUBMIT,
+        ACTION_CONFIRM,
+        ACTION_SIGN,
+        ACTION_REJECT,
+        ACTION_COMMENT,
+        ACTION_EDIT,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,12 +184,29 @@ class WorkflowRuntimeEngine:
         """按启用定义的最新发布版本启动实例，并自动推进到首个等待节点。"""
         self._require_dependencies()
         adapter = self._adapter(biz_type)
+        request_hash = self._request_hash(
+            action=ACTION_SUBMIT,
+            operator=submitter,
+            extra={
+                "definition_code": definition_code,
+                "biz_type": biz_type,
+                "biz_id": biz_id,
+                "biz_title": biz_title,
+                "period_id": period_id,
+                "dept_id": dept_id,
+                "variables": variables,
+            },
+        )
         if idempotency_key:
-            existing = await self._instance_by_idempotency(db, idempotency_key)
-            if existing is not None:
-                return await self.detail(db, existing.id)
+            replayed = await self._idempotent_replay(
+                db, key=idempotency_key, operator=submitter, action=ACTION_SUBMIT, request_hash=request_hash
+            )
+            if replayed is not None:
+                return replayed
 
         definition, version, document = await self._resolve_definition(db, definition_code)
+        if definition.biz_type != biz_type:
+            raise CustomException(msg="流程定义与业务类型不一致", code=RET.PARAMERR.code)
         validation = validate_definition(document, registered_services=self.services.keys())
         if not validation.publishable:
             first = validation.issues[0]
@@ -244,6 +277,7 @@ class WorkflowRuntimeEngine:
             to_status=instance.status,
             comment=None,
             idempotency_key=idempotency_key,
+            detail={"request_hash": request_hash},
         )
         await db.flush()
         return await self.detail(db, instance.id)
@@ -259,23 +293,38 @@ class WorkflowRuntimeEngine:
         payload: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> WorkflowRuntimeInstanceOutSchema:
-        """处理待办任务，支持 SINGLE/ANY/ALL 与驳回。"""
-        self._require_dependencies()
-        if idempotency_key:
-            existing = await self._instance_by_idempotency(db, idempotency_key)
-            if existing is not None:
-                return await self.detail(db, existing.id)
+        """处理待办任务，支持 SINGLE/ANY/ALL 与驳回。
 
-        task = await self._load_task(db, task_id, for_update=True)
-        instance = await self._lock_instance(db, task.instance_id)
+        锁顺序固定为 实例 → 运行节点 → 任务；取得实例锁后再读取任务状态，
+        保证 ANY 并发审批、ALL 并发审批与撤回互相串行，不会重复流转。
+        """
+        self._require_dependencies()
+        peek = await self._load_task(db, task_id)
+        instance = await self._lock_instance(db, peek.instance_id)
+        request_hash = self._request_hash(
+            action=action,
+            operator=operator,
+            task_id=task_id,
+            extra={"comment": comment, "payload": payload},
+        )
+        if idempotency_key:
+            replayed = await self._idempotent_replay(
+                db, key=idempotency_key, operator=operator, action=action, request_hash=request_hash
+            )
+            if replayed is not None:
+                return replayed
         if instance.status != INSTANCE_PENDING:
             raise CustomException(msg="流程已结束，无法继续处理", code=RET.CONFLICT.code)
+        if action not in TASK_ACTIONS:
+            raise CustomException(msg=f"暂不支持的节点操作：{action}", code=RET.FORBIDDEN.code)
+        node = await self._load_node(db, peek.node_id, for_update=True)
         task = await self._load_task(db, task_id, for_update=True)
+        if task.node_id != node.id:
+            raise CustomException(msg="任务与节点不一致", code=RET.CONFLICT.code)
         if task.status != TASK_PENDING:
             raise CustomException(msg="该任务已处理，请勿重复提交", code=RET.CONFLICT.code)
         if task.round != instance.round:
             raise CustomException(msg="任务属于历史轮次，无法处理", code=RET.CONFLICT.code)
-        node = await self._load_node(db, task.node_id)
         document = await self._document(instance)
         node_def = self._node_def(document, node.node_key)
         adapter = self._adapter(instance.biz_type)
@@ -312,6 +361,7 @@ class WorkflowRuntimeEngine:
                 to_status=node.status,
                 comment=comment,
                 idempotency_key=idempotency_key,
+                detail={"request_hash": request_hash},
             )
             await db.flush()
             return await self.detail(db, instance.id)
@@ -371,6 +421,7 @@ class WorkflowRuntimeEngine:
             to_status=instance.status,
             comment=comment,
             idempotency_key=idempotency_key,
+            detail={"request_hash": request_hash},
         )
         await self._refresh_active(instance, db)
         await self._maybe_finish(instance, db)
@@ -385,17 +436,30 @@ class WorkflowRuntimeEngine:
         operator: PersonRef,
         idempotency_key: str | None = None,
     ) -> WorkflowRuntimeInstanceOutSchema:
-        """驳回后开启新一轮，保留上一轮全部节点/任务历史。"""
+        """驳回后开启新一轮，保留上一轮全部节点/任务历史。
+
+        驳回目标位于并行区域时，自动上提到最外层并行网关，恢复该区域全部分支，
+        避免以孤立分支重提导致 JOIN 永远无法汇聚。
+        """
         self._require_dependencies()
-        if idempotency_key:
-            existing = await self._instance_by_idempotency(db, idempotency_key)
-            if existing is not None:
-                return await self.detail(db, existing.id)
         instance = await self._lock_instance(db, instance_id)
+        request_hash = self._request_hash(action=ACTION_RESUBMIT, operator=operator, instance_id=instance_id)
+        if idempotency_key:
+            replayed = await self._idempotent_replay(
+                db, key=idempotency_key, operator=operator, action=ACTION_RESUBMIT, request_hash=request_hash
+            )
+            if replayed is not None:
+                return replayed
+        if instance.archived_at is not None:
+            raise CustomException(msg="已归档流程不能重新提交", code=RET.CONFLICT.code)
         if instance.status != INSTANCE_REJECTED:
             raise CustomException(msg="仅已驳回的流程可重新提交", code=RET.CONFLICT.code)
         if instance.resubmit_policy != "allow":
             raise CustomException(msg="该流程驳回后不允许重新提交", code=RET.CONFLICT.code)
+        document = await self._document(instance)
+        max_rounds = document.settings.max_rounds
+        if max_rounds is not None and instance.round >= max_rounds:
+            raise CustomException(msg=f"已达到最大执行轮次：{max_rounds}", code=RET.CONFLICT.code)
         if instance.submitter_id != operator.user_id:
             raise CustomException(msg="仅提交人可重新提交", code=RET.FORBIDDEN.code)
         adapter = self._adapter(instance.biz_type)
@@ -415,7 +479,6 @@ class WorkflowRuntimeEngine:
         except IntegrityError as exc:
             raise CustomException(msg="该业务对象已有进行中的流程", code=RET.CONFLICT.code) from exc
 
-        document = await self._document(instance)
         target = self._resubmit_target(document, instance.reject_target, instance.current_node_key)
         await self._run_tokens(
             db,
@@ -435,6 +498,7 @@ class WorkflowRuntimeEngine:
             to_status=instance.status,
             comment=None,
             idempotency_key=idempotency_key,
+            detail={"request_hash": request_hash},
         )
         await self._emit(
             db,
@@ -458,6 +522,15 @@ class WorkflowRuntimeEngine:
         """提交人撤回尚未产生任何处理结果的本轮流程。"""
         self._require_dependencies()
         instance = await self._lock_instance(db, instance_id)
+        request_hash = self._request_hash(
+            action=ACTION_WITHDRAW, operator=operator, instance_id=instance_id, extra={"comment": comment}
+        )
+        if idempotency_key:
+            replayed = await self._idempotent_replay(
+                db, key=idempotency_key, operator=operator, action=ACTION_WITHDRAW, request_hash=request_hash
+            )
+            if replayed is not None:
+                return replayed
         if instance.status != INSTANCE_PENDING:
             raise CustomException(msg="流程已结束，无法撤回", code=RET.CONFLICT.code)
         if instance.submitter_id != operator.user_id:
@@ -497,6 +570,7 @@ class WorkflowRuntimeEngine:
             to_status=INSTANCE_WITHDRAWN,
             comment=comment,
             idempotency_key=idempotency_key,
+            detail={"request_hash": request_hash},
         )
         await db.flush()
         return await self.detail(db, instance.id)
@@ -513,6 +587,15 @@ class WorkflowRuntimeEngine:
         """业务方取消未完成实例（终态 terminated）。"""
         self._require_dependencies()
         instance = await self._lock_instance(db, instance_id)
+        request_hash = self._request_hash(
+            action=ACTION_CANCEL, operator=operator, instance_id=instance_id, extra={"reason": reason}
+        )
+        if idempotency_key:
+            replayed = await self._idempotent_replay(
+                db, key=idempotency_key, operator=operator, action=ACTION_CANCEL, request_hash=request_hash
+            )
+            if replayed is not None:
+                return replayed
         if instance.status != INSTANCE_PENDING:
             raise CustomException(msg="流程已结束，无法取消", code=RET.CONFLICT.code)
         adapter = self._adapter(instance.biz_type)
@@ -537,6 +620,7 @@ class WorkflowRuntimeEngine:
             to_status=INSTANCE_TERMINATED,
             comment=reason,
             idempotency_key=idempotency_key,
+            detail={"request_hash": request_hash},
         )
         await db.flush()
         return await self.detail(db, instance.id)
@@ -753,8 +837,23 @@ class WorkflowRuntimeEngine:
                 )
             )
         ).scalar() or 0
-        if not pending:
-            await self._finish_approved(instance, db)
+        if pending:
+            return
+        ended = (
+            await db.execute(
+                select(func.count())
+                .select_from(ApprovalNodeModel)
+                .where(
+                    ApprovalNodeModel.instance_id == instance.id,
+                    ApprovalNodeModel.round == instance.round,
+                    ApprovalNodeModel.node_type == NODE_END,
+                    ApprovalNodeModel.status == NODE_STATUS_APPROVED,
+                )
+            )
+        ).scalar() or 0
+        if not ended:
+            raise CustomException(msg="流程未到达 END 节点，拒绝置为通过", code=RET.SERVERERR.code)
+        await self._finish_approved(instance, db)
 
     async def _execute_node(
         self,
@@ -1110,16 +1209,7 @@ class WorkflowRuntimeEngine:
         status: str,
         task_status: str,
     ) -> None:
-        await db.execute(
-            update(WorkflowTaskModel)
-            .where(
-                WorkflowTaskModel.instance_id == instance.id,
-                WorkflowTaskModel.round == instance.round,
-                WorkflowTaskModel.status == TASK_PENDING,
-            )
-            .values(status=task_status, updated_id=operator.user_id)
-            .execution_options(synchronize_session="evaluate")
-        )
+        # 与 act 保持同一锁顺序：实例锁内先节点、后任务。
         await db.execute(
             update(ApprovalNodeModel)
             .where(
@@ -1128,6 +1218,16 @@ class WorkflowRuntimeEngine:
                 ApprovalNodeModel.status.in_((NODE_STATUS_WAITING, NODE_STATUS_PENDING)),
             )
             .values(status=status, completed_at=datetime.now(UTC), updated_id=operator.user_id)
+            .execution_options(synchronize_session="evaluate")
+        )
+        await db.execute(
+            update(WorkflowTaskModel)
+            .where(
+                WorkflowTaskModel.instance_id == instance.id,
+                WorkflowTaskModel.round == instance.round,
+                WorkflowTaskModel.status == TASK_PENDING,
+            )
+            .values(status=task_status, updated_id=operator.user_id)
             .execution_options(synchronize_session="evaluate")
         )
         instance.active_node_keys = []
@@ -1424,6 +1524,10 @@ class WorkflowRuntimeEngine:
         self, document: WorkflowDefinitionDocument, variables: Mapping[str, Any] | None
     ) -> dict[str, Any]:
         provided = dict(variables or {})
+        declared = {variable.name for variable in document.variables}
+        unknown = sorted(set(provided) - declared)
+        if unknown:
+            raise CustomException(msg=f"未声明的流程变量：{', '.join(unknown)}", code=RET.PARAMERR.code)
         result = {variable.name: variable.default for variable in document.variables}
         result.update({key: value for key, value in provided.items() if value is not None})
         for variable in document.variables:
@@ -1440,6 +1544,8 @@ class WorkflowRuntimeEngine:
                 raise CustomException(msg=f"流程变量类型错误：{variable.name}", code=RET.PARAMERR.code)
             if variable.type == "boolean" and not isinstance(value, bool):
                 raise CustomException(msg=f"流程变量类型错误：{variable.name}", code=RET.PARAMERR.code)
+            if variable.type == "enum" and variable.enum_values and value not in variable.enum_values:
+                raise CustomException(msg=f"流程变量取值非法：{variable.name}", code=RET.PARAMERR.code)
         return result
 
     async def _refresh_active(self, instance: ApprovalInstanceModel, db: AsyncSession) -> None:
@@ -1503,6 +1609,7 @@ class WorkflowRuntimeEngine:
         task_id: int | None = None,
         round: int | None = None,
         idempotency_key: str | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> None:
         db.add(
             ApprovalLogModel(
@@ -1517,6 +1624,7 @@ class WorkflowRuntimeEngine:
                 comment=comment,
                 from_status=from_status,
                 to_status=to_status,
+                detail=detail,
                 idempotency_key=idempotency_key,
                 created_id=operator.user_id,
                 updated_id=operator.user_id,
@@ -1525,7 +1633,7 @@ class WorkflowRuntimeEngine:
         try:
             await db.flush()
         except IntegrityError:
-            # 幂等键并发重复：回滚到 savepoint 不可行时由唯一约束兜底；调用方事务会整体回滚。
+            # 幂等键并发重复：唯一约束兜底，调用方事务整体回滚。
             raise CustomException(msg="重复请求，请刷新后重试", code=RET.CONFLICT.code)
 
     async def _emit(
@@ -1561,7 +1669,14 @@ class WorkflowRuntimeEngine:
         )
         await db.flush()
 
-    async def _instance_by_idempotency(self, db: AsyncSession, key: str) -> ApprovalInstanceModel | None:
+    async def _idempotent_replay(
+        self, db: AsyncSession, *, key: str, operator: PersonRef, action: str, request_hash: str
+    ) -> WorkflowRuntimeInstanceOutSchema | None:
+        """命中幂等键时先校验绑定关系与访问资格，再返回首次结果。
+
+        幂等记录绑定操作人、动作、任务/实例与请求摘要；任一不符即视为他人复用幂等键，
+        直接拒绝，禁止借幂等键读取流程详情。命中后仍按当前生效身份重新校验访问资格。
+        """
         log = (
             await db.execute(
                 select(ApprovalLogModel).where(ApprovalLogModel.idempotency_key == key)
@@ -1569,9 +1684,64 @@ class WorkflowRuntimeEngine:
         ).scalars().first()
         if log is None:
             return None
-        return await self._load_instance(db, log.instance_id)
+        stored = log.detail if isinstance(log.detail, dict) else {}
+        if (
+            log.operator_id != operator.user_id
+            or log.action != action
+            or stored.get("request_hash") != request_hash
+        ):
+            raise CustomException(msg="幂等键已被其他请求使用", code=RET.CONFLICT.code)
+        instance = await self._load_instance(db, log.instance_id)
+        await self._assert_instance_access(db, instance, operator=operator, action=log.action)
+        return await self.detail(db, instance.id)
 
-    def _resubmit_target(
+    @staticmethod
+    def _request_hash(
+        *,
+        action: str,
+        operator: PersonRef,
+        task_id: int | None = None,
+        instance_id: int | None = None,
+        extra: Mapping[str, Any] | None = None,
+    ) -> str:
+        material: dict[str, Any] = {
+            "action": action,
+            "operator_id": operator.user_id,
+            "task_id": task_id,
+            "instance_id": instance_id,
+        }
+        if extra:
+            material["request"] = extra
+        canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(canonical.encode()).hexdigest()
+
+    async def _assert_instance_access(
+        self, db: AsyncSession, instance: ApprovalInstanceModel, *, operator: PersonRef, action: str
+    ) -> None:
+        """幂等回放的数据访问校验：提交人、任务处理人，或校验器当前仍允许该动作。"""
+        if instance.submitter_id == operator.user_id:
+            return
+        owns = (
+            await db.execute(
+                select(WorkflowTaskModel.id)
+                .where(
+                    WorkflowTaskModel.instance_id == instance.id,
+                    WorkflowTaskModel.assignee_id == operator.user_id,
+                )
+                .limit(1)
+            )
+        ).scalar()
+        if owns is not None:
+            return
+        if self.checker is None:
+            raise CustomException(msg="未注入权限校验器，拒绝访问", code=RET.SERVERERR.code)
+        adapter = self._adapter(instance.biz_type)
+        context = await self._build_context(db, adapter, instance, None, operator)
+        if await self.checker.check_instance(db, operator=operator, action=action, context=context):
+            return
+        raise CustomException(msg="无权查看该流程", code=RET.FORBIDDEN.code)
+
+    def _resolve_reject_target(
         self, document: WorkflowDefinitionDocument, target: str | None, rejected_key: str | None
     ) -> str:
         if target and target not in {REJECT_PREVIOUS, REJECT_START, REJECT_SUBMITTER}:
@@ -1582,6 +1752,17 @@ class WorkflowRuntimeEngine:
             if len(incoming) == 1 and incoming[0] != rejected_key:
                 return incoming[0]
         return next(node.key for node in document.nodes if node.type == NODE_START)
+
+    def _resubmit_target(
+        self, document: WorkflowDefinitionDocument, target: str | None, rejected_key: str | None
+    ) -> str:
+        """重提入口：驳回目标若在并行区域内，逐层上提到最外层并行网关。"""
+        resolved = self._resolve_reject_target(document, target, rejected_key)
+        while True:
+            split = self._enclosing_parallel(document, resolved)
+            if split is None or split == resolved:
+                return resolved
+            resolved = split
 
     async def _next_seq(self, db: AsyncSession, instance_id: int) -> int:
         value = (
@@ -1603,8 +1784,11 @@ class WorkflowRuntimeEngine:
             )
         ).scalars().first()
 
-    async def _load_node(self, db: AsyncSession, node_id: int) -> ApprovalNodeModel:
-        node = await db.get(ApprovalNodeModel, node_id)
+    async def _load_node(self, db: AsyncSession, node_id: int, *, for_update: bool = False) -> ApprovalNodeModel:
+        stmt = select(ApprovalNodeModel).where(ApprovalNodeModel.id == node_id)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        node = (await db.execute(stmt)).scalars().first()
         if node is None:
             raise CustomException(msg="运行节点不存在", code=RET.NOT_FOUND.code)
         return node
@@ -1683,45 +1867,72 @@ class WorkflowRuntimeEngine:
     def _active_key(biz_type: str, biz_id: int) -> str:
         return f"{biz_type}:{biz_id}"
 
-    def _matching_parallel(self, document: WorkflowDefinitionDocument, join_key: str) -> str:
+    def _reachable(
+        self, document: WorkflowDefinitionDocument, source: str, target: str, blocked: str | None = None
+    ) -> bool:
+        if source == blocked:
+            return False
         adjacency: dict[str, list[str]] = defaultdict(list)
         for edge in document.edges:
             adjacency[edge.source].append(edge.target)
+        stack, seen = [source], set()
+        while stack:
+            key = stack.pop()
+            if key == target:
+                return True
+            if key in seen or key == blocked:
+                continue
+            seen.add(key)
+            stack.extend(adjacency[key])
+        return False
+
+    def _matching_parallel(self, document: WorkflowDefinitionDocument, join_key: str) -> str:
         starts = [node.key for node in document.nodes if node.type == NODE_START]
         if len(starts) != 1:
             raise CustomException(msg="流程定义缺少唯一 START", code=RET.SERVERERR.code)
-
-        def reachable(source: str, target: str, blocked: str | None = None) -> bool:
-            if source == blocked:
-                return False
-            stack, seen = [source], set()
-            while stack:
-                key = stack.pop()
-                if key == target:
-                    return True
-                if key in seen or key == blocked:
-                    continue
-                seen.add(key)
-                stack.extend(adjacency[key])
-            return False
 
         candidates = [
             node.key
             for node in document.nodes
             if node.type == NODE_PARALLEL
-            and reachable(node.key, join_key)
-            and not reachable(starts[0], join_key, blocked=node.key)
+            and self._reachable(document, node.key, join_key)
+            and not self._reachable(document, starts[0], join_key, blocked=node.key)
         ]
         if not candidates:
             raise CustomException(msg=f"JOIN {join_key} 未找到并行网关", code=RET.SERVERERR.code)
         nearest = [
             key
             for key in candidates
-            if not any(other != key and reachable(key, other) for other in candidates)
+            if not any(other != key and self._reachable(document, key, other) for other in candidates)
         ]
         if len(nearest) != 1:
             raise CustomException(msg=f"JOIN {join_key} 并行网关匹配不唯一", code=RET.SERVERERR.code)
         return nearest[0]
+
+    def _enclosing_parallel(self, document: WorkflowDefinitionDocument, node_key: str) -> str | None:
+        """返回包住节点的最内层并行网关（split 可到达节点且节点可到达配对 JOIN）。"""
+        candidates: list[str] = []
+        for join in document.nodes:
+            if join.type != NODE_JOIN:
+                continue
+            try:
+                split = self._matching_parallel(document, join.key)
+            except CustomException:
+                continue
+            if split == node_key:
+                continue
+            if self._reachable(document, split, node_key) and self._reachable(document, node_key, join.key):
+                candidates.append(split)
+        if not candidates:
+            return None
+        innermost = [
+            key
+            for key in candidates
+            if not any(
+                other != key and self._reachable(document, key, other) for other in candidates
+            )
+        ]
+        return sorted(innermost or candidates)[0]
 
 
 __all__ = ["WorkflowRuntimeEngine"]
