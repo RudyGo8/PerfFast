@@ -14,6 +14,36 @@
     "requestFailed": "请求失败",
     "requestConfigError": "请求配置错误"
   },
+  "roleManagement": {
+    "duty": "绩效职责",
+    "noDuty": "无绩效职责",
+    "selectDuty": "请选择绩效职责",
+    "genericScope": "通用数据范围",
+    "genericScopeEnabled": "启用通用数据范围",
+    "genericScopeDisabled": "未启用",
+    "me": "仅本人数据",
+    "department": "本部门及以下数据",
+    "all": "全部数据",
+    "scopedRoleAssignments": "职责及部门授权",
+    "roleAssignments": "角色授权",
+    "dutyScopeHint": "绩效数据范围由职责和相应授权规则决定。",
+    "genericScopeHint": "在角色编辑中启用通用数据范围后，可配置此项。",
+    "duties": {
+      "dept_head": "部门负责人／被考核人",
+      "editor": "编制人",
+      "emt": "分管 EMT",
+      "coo": "COO",
+      "ceo": "CEO",
+      "president_office_ops": "总裁办运营",
+      "system_admin": "绩效管理员",
+      "data_provider": "数据提供人",
+      "hrbp": "人力 BP",
+      "contract_party_a": "经营合约甲方",
+      "index_collab": "指标协作",
+      "finance": "财务",
+      "strategy_admin": "战略管理员"
+    }
+  },
   "manualPage": {
     "title": "操作手册",
     "intro": "视频演示常用操作流程；「功能验收」正文按模块列出已实现界面与权限，用于核对功能是否覆盖完整（非评价好坏）。正式环境可将演示视频替换为自有 CDN / 静态资源地址。",
@@ -1090,7 +1120,10 @@
     "editorAuth": {
       "grant": "授权编制人",
       "revoke": "撤销",
-      "grantSuccess": "授权成功"
+      "grantSuccess": "授权成功",
+      "period": "考核周期",
+      "allPeriods": "所有考核周期",
+      "confirmRevoke": "确定撤销「{user}」在「{dept}」的「{module}」授权（{period}）吗？"
     },
     "modules": {
       "contract": "绩效合约",
@@ -1409,7 +1442,7 @@
       "exceeded": "超额完成"
     },
     "selfEvaluation": {
-      "title": "指标自评",
+      "title": "完成情况录入",
       "desc": "按指标类别分组的表格，进度评价 7 档，完成情况与下季度改进计划行内编辑。",
       "filterPeriod": "考核周期",
       "filterDept": "考核部门",
@@ -1440,7 +1473,7 @@
       "empty": "本部门本期没有待自评的指标"
     },
     "initialReview": {
-      "title": "指标初评",
+      "title": "经营合约初审",
       "desc": "左列表右详情；初审按单项打分与权重归一化计算加权分，驳回需填原因。",
       "filterPeriod": "考核周期",
       "listTitle": "待初审部门",
@@ -1477,7 +1510,7 @@
       "rejectSuccess": "已驳回"
     },
     "scoreReview": {
-      "title": "得分评审",
+      "title": "经营合约校准",
       "desc": "左列表右详情；指标细项校正 + EMT/团队/AI/CEO 四类调整，最终得分由后端直出。",
       "filterPeriod": "考核周期",
       "filterStage": "评审阶段",
@@ -1544,7 +1577,7 @@
       "rejectSuccess": "已驳回"
     },
     "presentationScore": {
-      "title": "述职打分",
+      "title": "述职情况汇总",
       "desc": "评委按目标达成 / 团队建设 / AI 建设三维度打分，去极值后综合。",
       "filterPeriod": "考核周期",
       "filterDept": "考核部门",
@@ -1589,7 +1622,7 @@
       "saveSuccess": "保存成功"
     },
     "perfSummary": {
-      "title": "绩效汇总",
+      "title": "组织绩效汇总",
       "desc": "汇总表 + PBC 分档；重算 / 校准 / 存档三个动作需 CEO、总裁办运营权限。",
       "filterPeriod": "考核周期",
       "filterDeptType": "组织类型",

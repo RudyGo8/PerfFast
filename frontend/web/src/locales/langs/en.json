@@ -14,6 +14,36 @@
     "requestFailed": "Request failed",
     "requestConfigError": "Request configuration error"
   },
+  "roleManagement": {
+    "duty": "Performance duty",
+    "noDuty": "No performance duty",
+    "selectDuty": "Select a performance duty",
+    "genericScope": "General data scope",
+    "genericScopeEnabled": "Enable general data scope",
+    "genericScopeDisabled": "Disabled",
+    "me": "Own records",
+    "department": "Department and subdepartments",
+    "all": "All records",
+    "scopedRoleAssignments": "Duties and department grants",
+    "roleAssignments": "Role assignments",
+    "dutyScopeHint": "Performance data access follows the duty and its authorization rules.",
+    "genericScopeHint": "Enable general data scope in the role editor to configure it here.",
+    "duties": {
+      "dept_head": "Department owner / assessee",
+      "editor": "Editor",
+      "emt": "EMT supervisor",
+      "coo": "COO",
+      "ceo": "CEO",
+      "president_office_ops": "President’s office operations",
+      "system_admin": "Performance administrator",
+      "data_provider": "Data provider",
+      "hrbp": "HR business partner",
+      "contract_party_a": "Contract party A",
+      "index_collab": "Indicator collaborator",
+      "finance": "Finance",
+      "strategy_admin": "Strategy administrator"
+    }
+  },
   "manualPage": {
     "title": "User manual",
     "intro": "Watch the walkthrough video and browse the built-in checklist mapped to implemented UI and permission codes (coverage / completeness, not a quality score). Replace the demo video URL with your own CDN in production.",
@@ -1090,7 +1120,10 @@
     "editorAuth": {
       "grant": "Grant Editor",
       "revoke": "Revoke",
-      "grantSuccess": "Granted successfully"
+      "grantSuccess": "Granted successfully",
+      "period": "Assessment period",
+      "allPeriods": "All assessment periods",
+      "confirmRevoke": "Revoke {user}’s {module} access for {dept} ({period})?"
     },
     "modules": {
       "contract": "Performance Contract",
@@ -1409,7 +1442,7 @@
       "exceeded": "Exceeded"
     },
     "selfEvaluation": {
-      "title": "Self Evaluation",
+      "title": "Completion Entry",
       "desc": "Tables grouped by indicator category; seven progress grades, with completion and next-quarter plan edited inline.",
       "filterPeriod": "Period",
       "filterDept": "Department",
@@ -1440,7 +1473,7 @@
       "empty": "No indicators to evaluate for this department and period"
     },
     "initialReview": {
-      "title": "Initial Review",
+      "title": "Contract Preliminary Review",
       "desc": "Master list on the left, detail on the right; the weighted score normalises item scores by total weight, and rejecting requires a reason.",
       "filterPeriod": "Period",
       "listTitle": "Departments awaiting review",
@@ -1477,7 +1510,7 @@
       "rejectSuccess": "Rejected"
     },
     "scoreReview": {
-      "title": "Score Review",
+      "title": "Contract Calibration",
       "desc": "Master list on the left, detail on the right; item-level corrections plus EMT/team/AI/CEO adjustments, with the final score computed by the backend.",
       "filterPeriod": "Period",
       "filterStage": "Review stage",
@@ -1544,7 +1577,7 @@
       "rejectSuccess": "Rejected"
     },
     "presentationScore": {
-      "title": "Presentation Score",
+      "title": "Presentation Summary",
       "desc": "Judges score three dimensions (goal, team building, AI building) and the trimmed mean is taken per dimension.",
       "filterPeriod": "Period",
       "filterDept": "Department",
@@ -1589,7 +1622,7 @@
       "saveSuccess": "Saved"
     },
     "perfSummary": {
-      "title": "Performance Summary",
+      "title": "Organizational Performance Summary",
       "desc": "Summary table with PBC grades; recalculation, calibration and archiving require CEO or Presidential Office permissions.",
       "filterPeriod": "Period",
       "filterDeptType": "Org type",

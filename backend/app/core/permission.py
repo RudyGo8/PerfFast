@@ -1,10 +1,9 @@
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.config.setting import settings
 from app.core.base_schema import AuthSchema
 from app.core.logger import logger
 from app.utils.common_util import get_child_id_map, get_child_recursion
@@ -101,8 +100,11 @@ class Permission:
 
         stmt = select(RoleModel.data_scope).join(RoleModel.users).where(
             UserModel.id == self.auth.user.id, RoleModel.status == 0, RoleModel.is_deleted.is_(False),
-            RoleModel.code.not_in(settings.BUSINESS_ROLE_CODES),
+            RoleModel.system_scope_enabled.is_(True),
         )
+        if self.auth.identity is not None:
+            identity_role = self.auth.identity.get("role_code") if isinstance(self.auth.identity, dict) else None
+            stmt = stmt.where(or_(RoleModel.duty_code.is_(None), RoleModel.code == identity_role))
         rows = (await self.db.execute(stmt)).scalars().all()
         return {int(scope) for scope in rows}
 

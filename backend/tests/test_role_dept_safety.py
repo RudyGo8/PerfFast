@@ -241,3 +241,48 @@ async def test_department_reads_preserve_legacy_codes(db, super_auth):
 def test_department_writes_still_require_valid_codes(schema):
     with pytest.raises(ValidationError, match="编码需以字母开头"):
         schema(name="测试部门", code="D-INVALID")
+
+
+async def test_custom_role_combines_duty_with_system_scope(db, super_auth):
+    service = RoleService(super_auth, db)
+    role = await service.create(RoleCreateSchema(
+        name="合作方签约", code="deal_signer", duty_code="contract_party_a",
+        system_scope_enabled=True, data_scope=2,
+    ))
+    assert role.duty_code == "contract_party_a"
+    assert role.system_scope_enabled is True
+    assert role.data_scope == 2
+    assert role.category == "business"
+
+    await service.set_permission(RolePermissionSettingSchema(role_ids=[role.id], data_scope=3))
+    role = await service.update(role.id, RoleUpdateSchema(name="合作方签约人", code="deal_signer"))
+    assert (role.duty_code, role.system_scope_enabled, role.data_scope) == ("contract_party_a", True, 3)
+
+
+async def test_legacy_role_defaults_preserve_distinct_scope(db):
+    business = RoleModel(name="旧编制人", code="editor")
+    custom = RoleModel(name="旧编辑员", code="assistant_editor")
+    db.add_all([business, custom])
+    await db.flush()
+    assert (business.duty_code, business.system_scope_enabled) == ("editor", False)
+    assert (custom.duty_code, custom.system_scope_enabled) == (None, True)
+
+
+async def test_assigned_role_cannot_change_its_duty(db, super_auth):
+    role = RoleModel(name="辅助", code="custom_assist", duty_code="editor")
+    user = UserModel(username="helper", name="协作者", password="unused")
+    db.add_all([role, user])
+    await db.flush()
+    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
+    await db.flush()
+    with pytest.raises(CustomException, match="仍被用户或绩效业务引用"):
+        await RoleService(super_auth, db).update(
+            role.id, RoleUpdateSchema(name=role.name, code=role.code, duty_code="dept_head")
+        )
+
+
+async def test_cannot_alias_system_admin_duty(db, super_auth):
+    with pytest.raises(CustomException, match="系统管理员职责"):
+        await RoleService(super_auth, db).create(
+            RoleCreateSchema(name="辅助管理", code="helper_admin", duty_code="system_admin")
+        )

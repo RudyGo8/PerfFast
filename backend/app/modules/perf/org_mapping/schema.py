@@ -36,6 +36,7 @@ class GrantView(BaseModel):
     user_id: int
     user_name: str
     role_code: RoleCode
+    role_id: int = Field(description="承担职责的实际角色 ID")
 
 
 class MappingIssue(BaseModel):

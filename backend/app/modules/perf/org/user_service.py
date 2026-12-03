@@ -17,7 +17,7 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
-from app.modules.perf.constants import ALL_ROLES, AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE, ROLE_SYSTEM_ADMIN
+from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE, ROLE_SYSTEM_ADMIN
 from app.modules.perf.org.model import UserRoleDeptModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
 from app.modules.system.dept.model import DeptModel
@@ -127,7 +127,7 @@ class PerfUserService:
         role_id_by_code: dict[str, int] = {}
         if merged:
             roles = (
-                (await self.db.execute(select(RoleModel).where(RoleModel.code.in_(list(merged)), RoleModel.is_deleted.is_(False), RoleModel.status == 0).options(selectinload(RoleModel.menus))))  # noqa: E712
+                (await self.db.execute(select(RoleModel).where(RoleModel.code.in_(list(merged)), RoleModel.duty_code.is_not(None), RoleModel.is_deleted.is_(False), RoleModel.status == 0).options(selectinload(RoleModel.menus))))  # noqa: E712
                 .scalars()
                 .all()
             )
@@ -160,7 +160,7 @@ class PerfUserService:
             await coordinator._protect_last_admin([user])
 
         # 删除旧的业务角色绑定与部门作用域（过滤到业务角色，保留系统角色绑定）
-        business_role_ids = select(RoleModel.id).where(RoleModel.code.in_(ALL_ROLES))
+        business_role_ids = select(RoleModel.id).where(RoleModel.duty_code.is_not(None))
         await self.db.execute(delete(UserRolesModel).where(UserRolesModel.user_id == id, UserRolesModel.role_id.in_(business_role_ids)))
         await self.db.execute(delete(UserRoleDeptModel).where(UserRoleDeptModel.user_id == id, UserRoleDeptModel.role_id.in_(business_role_ids)))
 
@@ -196,12 +196,12 @@ class PerfUserService:
         )
 
     async def get_role_list(self) -> list[PerfRoleOutSchema]:
-        """只读返回 8 个业务角色（`sys_role.code` ∈ ALL_ROLES）。"""
+        """返回已配置绩效职责的角色。"""
         roles = (
             (
                 await self.db.execute(
                     select(RoleModel)
-                    .where(RoleModel.code.in_(ALL_ROLES), RoleModel.is_deleted == False)  # noqa: E712
+                    .where(RoleModel.duty_code.is_not(None), RoleModel.is_deleted == False)  # noqa: E712
                     .order_by(RoleModel.order.asc(), RoleModel.id.asc())
                 )
             )
@@ -241,7 +241,7 @@ class PerfUserService:
         """把 `sys_user_roles` 与 `biz_user_role_dept` 合并为 `[{role_code, dept_ids}]`。"""
         role_rows = (
             await self.db.execute(
-                select(RoleModel.id, RoleModel.code).join(UserRolesModel, UserRolesModel.role_id == RoleModel.id).where(UserRolesModel.user_id == user_id, RoleModel.code.in_(ALL_ROLES))
+                select(RoleModel.id, RoleModel.code).join(UserRolesModel, UserRolesModel.role_id == RoleModel.id).where(UserRolesModel.user_id == user_id, RoleModel.duty_code.is_not(None))
             )
         ).all()
         role_id_by_code = {code: role_id for role_id, code in role_rows}
@@ -263,7 +263,7 @@ class PerfUserService:
             dept_id=user.dept_id,
             dept_name=user.dept.name if user.dept else None,
             status=user.status,
-            role_codes=sorted({role.code for role in user.roles if role.code in ALL_ROLES}),
+            role_codes=sorted({role.code for role in user.roles if role.duty_code is not None}),
         )
 
     @staticmethod

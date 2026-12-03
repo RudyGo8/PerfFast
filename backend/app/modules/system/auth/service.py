@@ -152,7 +152,7 @@ class LoginService:
         if not user.is_superuser and hasattr(user, "roles"):
             for role in user.roles:
                 if role and role.status == 0 and not role.is_deleted:
-                    if identity_scoped and role.code in settings.BUSINESS_ROLE_CODES and role.code != identity_role_code:
+                    if identity_scoped and role.duty_code is not None and role.code != identity_role_code:
                         continue
                     if hasattr(role, "menus"):
                         for menu in role.menus:

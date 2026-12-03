@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import { PERF_ROLE_CODES, type PerfRoleCode } from "@/api/module_perf/types";
 
 const API_PATH = "/system/role";
 
@@ -85,15 +86,23 @@ export interface TablePageQuery extends PageQuery, UserByQueryParams {
 
 export type RoleCategory = "system" | "business";
 
+export const CONFIGURABLE_ROLE_DUTIES = PERF_ROLE_CODES.filter((code) => code !== "system_admin");
+
+export type RoleDutyCode = PerfRoleCode;
+
 export interface RoleOption {
   value: number;
   label: string;
   code: string;
   category: RoleCategory;
+  duty_code?: RoleDutyCode | null;
+  system_scope_enabled?: boolean;
 }
 
 export interface RoleTable extends BaseType {
   category: RoleCategory;
+  duty_code?: RoleDutyCode | null;
+  system_scope_enabled?: boolean;
   name: string;
   order?: number;
   code: string;
@@ -106,6 +115,8 @@ export interface RoleTable extends BaseType {
 
 export interface RoleForm extends BaseFormType {
   category?: RoleCategory;
+  duty_code?: RoleDutyCode | null;
+  system_scope_enabled?: boolean;
   name?: string;
   order?: number;
   code: string;

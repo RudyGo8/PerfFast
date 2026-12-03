@@ -148,7 +148,7 @@
           </ElAlert>
           <ElTabPane label="基本信息" name="basic">
             <p v-if="dialogVisible.type === 'create'" class="user-grant-hint">
-              创建账号后可单独配置系统角色和业务身份。
+              创建账号后可配置角色及其部门授权。
             </p>
             <FaForm
               :key="userFormRenderKey"
@@ -198,11 +198,11 @@
 
           <ElTabPane
             v-if="canViewSystemRoles"
-            label="系统角色"
+            :label="$t('roleManagement.roleAssignments')"
             name="roles"
             :disabled="!formData.id"
           >
-            <ElAlert v-if="roleLoadFailed" title="系统角色加载失败" type="error" :closable="false">
+            <ElAlert v-if="roleLoadFailed" title="角色加载失败" type="error" :closable="false">
               <ElButton link type="primary" @click="loadSystemRoles">重试</ElButton>
             </ElAlert>
             <div v-else class="user-grant-panel">
@@ -210,7 +210,7 @@
                 v-model="formData.role_ids"
                 class="w-full"
                 multiple
-                placeholder="请选择系统角色"
+                placeholder="请选择角色"
                 filterable
                 :loading="rolesLoading"
                 :disabled="!canUpdateUser || !systemRolesReady"
@@ -227,14 +227,14 @@
 
           <ElTabPane
             v-if="canViewBusinessIdentity"
-            label="业务身份"
+            :label="$t('roleManagement.scopedRoleAssignments')"
             name="business"
             :disabled="!formData.id"
           >
             <ElSkeleton v-if="businessLoading" :rows="4" animated />
             <ElAlert
               v-else-if="businessLoadFailed"
-              title="业务身份加载失败"
+              title="职责授权加载失败"
               type="error"
               :closable="false"
             >
@@ -343,7 +343,6 @@ import RoleAPI, { type RoleOption } from "@/api/module_system/role";
 import PerfDeptAPI from "@/api/module_perf/dept";
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
 import PerfUserAPI from "@/api/module_perf/user";
-import type { PerfRoleCode } from "@/api/module_perf/types";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import type { DescriptionsItem } from "@/components/display/fa-descriptions/index.vue";
@@ -529,8 +528,8 @@ const userDetailItems: DescriptionsItem[] = [
   { label: "用户名", prop: "name" },
   { label: "性别", prop: "gender", slot: "gender" }, // 三种状态 Tag
   { label: "部门", prop: "dept_name" },
-  { label: "系统角色", prop: "roles", slot: "roles" }, // 数组 join 渲染
-  { label: "业务身份", prop: "business", slot: "business" }, // 绩效角色 + 部门范围
+  { label: "角色授权", prop: "roles", slot: "roles" }, // 数组 join 渲染
+  { label: "职责及部门授权", prop: "business", slot: "business" }, // 绩效角色 + 部门范围
   { label: "岗位", prop: "positions", slot: "positions" }, // 数组 join 渲染
   { label: "邮箱", prop: "email" },
   { label: "手机号", prop: "mobile" },
@@ -950,7 +949,7 @@ const initialFormData: UserForm = {
 
 // ─── 业务身份（绩效角色 + 部门范围）───
 type BusinessRoleRow = {
-  code: PerfRoleCode;
+  code: string;
   name: string;
   checked: boolean;
   active: boolean;
@@ -991,8 +990,8 @@ const canSaveTab = computed(() => {
 });
 const saveTabLabel = computed(() => {
   if (dialogVisible.type === "create") return "创建用户";
-  if (formTab.value === "roles") return "保存系统角色";
-  if (formTab.value === "business") return "保存业务身份";
+  if (formTab.value === "roles") return "保存角色";
+  if (formTab.value === "business") return "保存职责授权";
   return "保存基本信息";
 });
 
@@ -1026,7 +1025,7 @@ async function loadBusinessContext(userId?: number) {
       return;
     }
     businessRoleRows.value = roles
-      .filter((role): role is PerfRoleItem & { code: PerfRoleCode } => Boolean(role.code))
+      .filter((role): role is PerfRoleItem & { code: string } => Boolean(role.code))
       .map((role) => {
         const grant = grants.find((item) => item.role_code === role.code);
         return {

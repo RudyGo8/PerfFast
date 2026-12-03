@@ -96,6 +96,7 @@ defineOptions({
 
 import PerfEditorAuthAPI, {
   type EditorAuthItem,
+  type EditorAuthPeriodOption,
   type EditorAuthQuery,
 } from "@/api/module_perf/editor_auth";
 import PerfDeptAPI from "@/api/module_perf/dept";
@@ -122,6 +123,7 @@ const { t } = useI18n();
 const activeDeptId = ref<number>();
 const deptTreeOptions = ref<CascaderNode[]>([]);
 const userOptions = ref<Array<{ value: number; label: string }>>([]);
+const periods = ref<EditorAuthPeriodOption[]>([]);
 const createLoading = ref(false);
 const faTableRef = ref<{ elTableRef?: { clearSelection: () => void } } | null>(null);
 
@@ -130,6 +132,15 @@ const moduleOptions = computed(() => [
   { label: t("module_perf.modules.self_evaluation"), value: "self_evaluation" as EditorAuthModule },
   { label: t("module_perf.modules.data_collection"), value: "data_collection" as EditorAuthModule },
 ]);
+
+const periodOptions = computed(() => [
+  { label: t("module_perf.editorAuth.allPeriods"), value: 0 },
+  ...periods.value.map((period) => ({ label: period.name, value: period.id })),
+]);
+
+function periodLabel(row: EditorAuthItem) {
+  return row.period_id ? (row.period_name ?? "—") : t("module_perf.editorAuth.allPeriods");
+}
 
 const moduleLabelMap = computed(
   () => new Map(moduleOptions.value.map((item) => [item.value, item.label]))
@@ -145,7 +156,12 @@ const { selectedRows, selectedIds, batchDeleting, onTableSelectionChange } =
 async function revokeRow(row: EditorAuthItem) {
   try {
     await confirmDelete(
-      `确定撤销「${row.user_name ?? ""}」在「${row.dept_name ?? ""}」的${moduleLabel(row.module)}授权吗？`
+      t("module_perf.editorAuth.confirmRevoke", {
+        user: row.user_name ?? "",
+        dept: row.dept_name ?? "",
+        module: moduleLabel(row.module),
+        period: periodLabel(row),
+      })
     );
     await PerfEditorAuthAPI.deleteEditorAuth([Number(row.id)]);
     faTableRef.value?.elTableRef?.clearSelection();
@@ -209,6 +225,12 @@ const {
         formatter: (row: EditorAuthItem) => moduleLabel(row.module),
       },
       {
+        prop: "period_name",
+        label: t("module_perf.editorAuth.period"),
+        minWidth: 120,
+        formatter: periodLabel,
+      },
+      {
         prop: "status",
         label: "状态",
         width: 88,
@@ -244,6 +266,7 @@ interface GrantForm {
   dept_id?: number;
   user_id?: number;
   modules?: EditorAuthModule[];
+  period_id?: number;
 }
 
 const initialFormData: GrantForm = {
@@ -251,6 +274,7 @@ const initialFormData: GrantForm = {
   dept_id: undefined,
   user_id: undefined,
   modules: [],
+  period_id: 0,
 };
 
 const formData = ref<GrantForm>({ ...initialFormData });
@@ -274,11 +298,12 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = use
     dataFormRef,
     formRenderKey: grantFormRenderKey,
     createApi: async (form) => {
-      const deptId = Number(form.dept_id);
-      const userId = Number(form.user_id);
-      for (const module of form.modules ?? []) {
-        await PerfEditorAuthAPI.createEditorAuth({ dept_id: deptId, user_id: userId, module });
-      }
+      await PerfEditorAuthAPI.createEditorAuth({
+        dept_id: Number(form.dept_id),
+        user_ids: [Number(form.user_id)],
+        modules: form.modules ?? [],
+        period_id: form.period_id || undefined,
+      });
     },
     titles: { create: t("module_perf.editorAuth.grant") },
     onCreateSuccess: async () => {
@@ -313,6 +338,13 @@ const grantFormItems = computed<FormItem[]>(() => [
       filterable: true,
       placeholder: "请选择被授权人",
     },
+  },
+  {
+    key: "period_id",
+    label: t("module_perf.editorAuth.period"),
+    type: "select",
+    span: 24,
+    props: { options: periodOptions.value, filterable: true },
   },
   {
     key: "modules",
@@ -351,6 +383,8 @@ async function handleRefresh() {
 async function handleAdd() {
   createLoading.value = true;
   try {
+    const res = await PerfEditorAuthAPI.listPeriods();
+    periods.value = res.data.data ?? [];
     await handleOpenDialog("create", undefined, {
       dept_id: activeDeptId.value,
       modules: [],
@@ -366,7 +400,9 @@ async function handleBatchDelete() {
   try {
     await confirmBatchDelete(
       ids.length,
-      selectedRows.value.map((row) => `${row.user_name ?? ""}-${moduleLabel(row.module)}`)
+      selectedRows.value.map(
+        (row) => `${row.user_name ?? ""} / ${moduleLabel(row.module)} / ${periodLabel(row)}`
+      )
     );
     batchDeleting.value = true;
     await PerfEditorAuthAPI.deleteEditorAuth(ids);

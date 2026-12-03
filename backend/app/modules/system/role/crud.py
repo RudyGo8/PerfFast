@@ -4,7 +4,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.setting import settings
 from app.core.base_crud import CRUDBase
 from app.core.base_schema import AuthSchema
 
@@ -57,7 +56,9 @@ class RoleCRUD(CRUDBase[RoleModel, RoleCreateSchema, RoleUpdateSchema]):
                 "value": item.id,
                 "label": item.name,
                 "code": item.code,
-                "category": "business" if item.code in settings.BUSINESS_ROLE_CODES else "system",
+                "duty_code": item.duty_code,
+                "system_scope_enabled": item.system_scope_enabled,
+                "category": "business" if item.duty_code is not None else "system",
             }
             for item in items
         ]

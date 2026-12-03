@@ -16,6 +16,8 @@ from .editor_auth_schema import (
     EditorAuthCreateSchema,
     EditorAuthDeleteSchema,
     EditorAuthDeptOutSchema,
+    EditorAuthPeriodOption,
+    EditorAuthRowOutSchema,
 )
 from .editor_auth_service import EditorAuthService
 
@@ -23,19 +25,31 @@ PerfEditorAuthRouter = APIRouter(route_class=OperationLogRoute, prefix="/editor-
 
 
 @PerfEditorAuthRouter.get(
-    "/list", summary="查询编制授权", response_model=ResponseSchema[PageResultSchema[EditorAuthDeptOutSchema]]
+    "/list",
+    summary="查询编制授权",
+    response_model=ResponseSchema[PageResultSchema[EditorAuthDeptOutSchema] | PageResultSchema[EditorAuthRowOutSchema]],
 )
 async def get_editor_auth_list_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:editor_auth:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     page: Annotated[PaginationQueryParam, Depends()],
     dept_id: Annotated[int | None, Query(ge=1, description="按部门过滤")] = None,
+    flat: Annotated[bool, Query(description="按授权记录分页")] = False,
 ) -> JSONResponse:
-    """按部门聚合返回启用中的编制授权（分页单位：部门分组）。"""
-    result_page: PageResultSchema[EditorAuthDeptOutSchema] = await EditorAuthService(auth, db).get_list(
-        dept_id=dept_id, page_no=page.page_no, page_size=page.page_size
-    )
-    return SuccessResponse(data=result_page, msg="查询编制授权成功")
+    """管理页查询授权记录；旧客户端保留部门分组。"""
+    service = EditorAuthService(auth, db)
+    get_page = service.get_rows if flat else service.get_list
+    page_data = await get_page(dept_id=dept_id, page_no=page.page_no, page_size=page.page_size)
+    return SuccessResponse(data=page_data, msg="查询编制授权成功")
+
+
+@PerfEditorAuthRouter.get("/periods", summary="查询可授权的考核周期", response_model=ResponseSchema[list[EditorAuthPeriodOption]])
+async def get_editor_auth_periods_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:editor_auth:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    periods = await EditorAuthService(auth, db).available_periods()
+    return SuccessResponse(data=periods)
 
 
 @PerfEditorAuthRouter.post(
@@ -60,6 +74,6 @@ async def delete_editor_auth_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[EditorAuthDeleteSchema, Body(description="撤销授权参数（记录ID 或部门+用户+模块）")],
 ) -> JSONResponse:
-    """按记录ID或 (dept_id, user_id, module) 三元组撤销授权。"""
+    """按记录 ID 批量撤销，或按部门、用户、模块及周期定位。"""
     await EditorAuthService(auth, db).delete(data=data)
     return SuccessResponse(msg="撤销编制授权成功")

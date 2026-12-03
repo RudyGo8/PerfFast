@@ -28,7 +28,6 @@ from app.core.exceptions import CustomException
 from app.core.redis_crud import RedisCURD
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
-    ALL_ROLES,
     AUDIT_MODULE_PERMISSION,
     AUDIT_TYPE_SWITCH_IDENTITY,
     ROLE_SYSTEM_ADMIN,
@@ -39,8 +38,9 @@ from app.modules.perf.org.scope import (
     IDENTITY_KIND_DEPT,
     IDENTITY_KIND_ROLE,
     EffectiveIdentity,
-    role_dept_grants_map,
+    role_dept_grants,
 )
+from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
@@ -52,6 +52,7 @@ from .identity_schema import IdentityListOutSchema, IdentityOutSchema
 class _GrantedRole:
     code: str
     name: str
+    duty: str
 
 
 def identity_key(kind: str, role_code: str, dept_id: int | None = None) -> str:
@@ -71,6 +72,12 @@ class IdentityService:
         if not self.auth.user or not self.auth.user.id:
             raise CustomException(msg="认证已失效", code=RET.UNAUTHORIZED.code)
 
+        if period_id is None:
+            period_id = await self.db.scalar(
+                select(PeriodModel.id).where(
+                    PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False), PeriodModel.status == 0
+                ).order_by(PeriodModel.id).limit(1)
+            )
         items = await self._build_items(period_id)
         keys = {item.key for item in items}
 
@@ -165,16 +172,19 @@ class IdentityService:
 
     async def _build_items(self, period_id: int | None) -> list[IdentityOutSchema]:
         roles = await self._granted_roles()
-        # 一次批量取回所有按部门切换角色的授予，避免逐个角色重复读取周期映射。
-        dept_roles = [role.code for role in roles if role.code in DEPT_SCOPED_IDENTITY_ROLES]
-        grants = await role_dept_grants_map(self.auth, self.db, dept_roles, period_id=period_id) if dept_roles else {}
+        grants = {
+            role.code: await role_dept_grants(
+                self.auth, self.db, role.duty, period_id=period_id, selected_role_code=role.code
+            )
+            for role in roles if role.duty in DEPT_SCOPED_IDENTITY_ROLES
+        }
         dept_names = await self._dept_names({dept_id for dept_ids in grants.values() for dept_id in dept_ids})
         items: list[IdentityOutSchema] = []
 
         for role in roles:
-            if role.code == ROLE_SYSTEM_ADMIN:
+            if role.duty == ROLE_SYSTEM_ADMIN:
                 continue  # 管理员身份统一追加在末尾
-            if role.code in DEPT_SCOPED_IDENTITY_ROLES:
+            if role.duty in DEPT_SCOPED_IDENTITY_ROLES:
                 dept_ids = sorted(grants.get(role.code, set()))
                 for dept_id in dept_ids:
                     dept_name = dept_names.get(dept_id, "")
@@ -207,7 +217,7 @@ class IdentityService:
 
     async def _admin_item(self, roles: list[_GrantedRole]) -> IdentityOutSchema | None:
         """管理员身份：超级管理员恒有；其余须持有 `system_admin` 业务角色。"""
-        if not (self.auth.user.is_superuser or any(role.code == ROLE_SYSTEM_ADMIN for role in roles)):
+        if not (self.auth.user.is_superuser or any(role.duty == ROLE_SYSTEM_ADMIN for role in roles)):
             return None
         return IdentityOutSchema(
             key=identity_key(IDENTITY_KIND_ADMIN, ROLE_SYSTEM_ADMIN),
@@ -220,7 +230,7 @@ class IdentityService:
     async def _granted_roles(self) -> list[_GrantedRole]:
         rows = (
             await self.db.execute(
-                select(RoleModel.code, RoleModel.name)
+                select(RoleModel.code, RoleModel.name, RoleModel.duty_code)
                 .join(RoleModel.users)
                 .where(
                     UserModel.id == self.auth.user.id,
@@ -228,12 +238,12 @@ class IdentityService:
                     UserModel.is_deleted.is_(False),
                     RoleModel.status == 0,
                     RoleModel.is_deleted.is_(False),
-                    RoleModel.code.in_(ALL_ROLES),
+                    RoleModel.duty_code.is_not(None),
                 )
                 .order_by(RoleModel.order.asc(), RoleModel.id.asc())
             )
         ).all()
-        return [_GrantedRole(code=str(code), name=str(name or code)) for code, name in rows]
+        return [_GrantedRole(code=code, name=name or code, duty=duty) for code, name, duty in rows if duty is not None]
 
     async def _dept_names(self, dept_ids: set[int]) -> dict[int, str]:
         """只取当前身份列表实际用到的部门名，避免整表加载。"""

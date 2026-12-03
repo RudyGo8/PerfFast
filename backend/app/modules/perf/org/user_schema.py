@@ -1,12 +1,12 @@
 """绩效业务 · 用户与角色接口模型。
 
-对外统一使用业务角色码（`constants.ALL_ROLES`）与 `sys_user.id`；
+对外统一使用角色编码与 `sys_user.id`；
 旧系统的 `open_id` 已映射为 `sys_user.username`，不再单独暴露 open_id 字段。
 """
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.modules.perf.constants import ALL_ROLES
+from app.core.validator import validate_required_code
 
 
 class PerfUserQueryParam(BaseModel):
@@ -26,6 +26,7 @@ class PerfRoleOutSchema(BaseModel):
     id: int = Field(description="角色ID")
     code: str = Field(description="角色编码")
     name: str = Field(description="角色名称")
+    duty_code: str | None = Field(default=None, description="绩效职责")
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
     description: str | None = Field(default=None, description="备注")
 
@@ -45,10 +46,7 @@ class UserRoleGrantSaveSchema(UserRoleGrantSchema):
     @field_validator("role_code")
     @classmethod
     def validate_role_code(cls, value: str) -> str:
-        """校验角色码必须属于 8 个业务角色。"""
-        if value not in ALL_ROLES:
-            raise ValueError(f"角色编码必须是业务角色之一: {', '.join(ALL_ROLES)}")
-        return value
+        return validate_required_code(value)
 
 
 class PerfUserOutSchema(BaseModel):

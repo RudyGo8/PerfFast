@@ -110,7 +110,6 @@ defineOptions({
 
 import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
-import type { PerfRoleCode } from "@/api/module_perf/types";
 import PerfDeptAPI from "@/api/module_perf/dept";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
@@ -139,7 +138,7 @@ type UserSearchForm = {
   employee_no?: string;
   dept_id?: number;
   status?: number;
-  role_code?: PerfRoleCode;
+  role_code?: string;
 };
 
 const showSearchBar = ref(true);
@@ -202,7 +201,7 @@ const userSearchItems = computed<SearchFormItem[]>(() => [
       clearable: true,
       options: roles.value
         .filter((role) => role.code)
-        .map((role) => ({ label: role.name, value: role.code as PerfRoleCode })),
+        .map((role) => ({ label: role.name, value: role.code })),
     },
   },
 ]);
@@ -321,7 +320,7 @@ const grantFormRef = ref<InstanceType<typeof FaForm> | null>(null);
 const grantFormRenderKey = ref(0);
 const { dialogVisible: grantDialog } = useCrudDialog();
 
-function grantKey(roleCode: PerfRoleCode) {
+function grantKey(roleCode: string) {
   return `role_${roleCode}`;
 }
 

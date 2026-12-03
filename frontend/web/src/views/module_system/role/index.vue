@@ -73,15 +73,11 @@
           :items="roleDetailItems"
           max-height="70vh"
         >
-          <template #data_scope="{ row }">
-            <FaStatusTag v-if="row?.category === 'business'" type="info" label="由业务身份解析" />
-            <FaStatusTag v-else-if="row?.data_scope === 1" type="primary" label="仅本人数据权限" />
-            <FaStatusTag
-              v-else-if="row?.data_scope === 2"
-              type="warning"
-              label="本部门及以下数据权限"
-            />
-            <FaStatusTag v-else type="success" label="全部数据权限" />
+          <template #duty_code>
+            {{ dutyLabel(detailFormData.duty_code, detailFormData.code, detailFormData.category) }}
+          </template>
+          <template #data_scope>
+            <FaStatusTag type="info" :label="generalScopeLabel(detailFormData)" />
           </template>
           <template #depts="{ row }">
             <template
@@ -113,7 +109,7 @@
           :items="roleDialogFormItems"
           :rules="rules"
           label-suffix=":"
-          :label-width="100"
+          :label-width="144"
           label-position="right"
           :span="24"
           :gutter="16"
@@ -145,6 +141,7 @@
 
 <script setup lang="ts">
 import { h } from "vue";
+import { useI18n } from "vue-i18n";
 import { useCrudForm } from "@/hooks/core/useCrudForm";
 import { confirmToggleStatus } from "@/hooks/core/useConfirm";
 
@@ -157,6 +154,9 @@ import {
   type TableOperationAction,
 } from "@utils";
 import RoleAPI, {
+  CONFIGURABLE_ROLE_DUTIES,
+  type RoleCategory,
+  type RoleDutyCode,
   type RoleForm,
   type RoleTable,
   type TablePageQuery,
@@ -177,6 +177,8 @@ defineOptions({
   name: "Role",
   inheritAttrs: false,
 });
+
+const { t } = useI18n();
 
 type RoleSearchForm = {
   name?: string;
@@ -209,8 +211,10 @@ function buildRoleReplaceParams(p: RoleSearchForm): Record<string, unknown> {
 const FIXED_SYSTEM_ROLE_CODES = new Set(["SUPER_ADMIN", "ADMIN", "USER"]);
 const PROTECTED_ROLE_STATUS_CODES = new Set(["SUPER_ADMIN", "ADMIN", "system_admin"]);
 
-function hasFixedRoleCode(role: { category?: RoleTable["category"]; code: string }) {
-  return role.category === "business" || FIXED_SYSTEM_ROLE_CODES.has(role.code);
+const BUILTIN_DUTY_CODES = new Set<string>([...CONFIGURABLE_ROLE_DUTIES, "system_admin"]);
+
+function hasFixedRoleCode(role: { code: string }) {
+  return BUILTIN_DUTY_CODES.has(role.code) || isProtectedRole(role);
 }
 
 function isProtectedRole(role: { code: string }) {
@@ -220,11 +224,23 @@ function isProtectedRole(role: { code: string }) {
   );
 }
 
-function roleTypeCell(row: RoleTable) {
-  return h(StatusTag, {
-    type: row.category === "business" ? "warning" : "info",
-    label: row.category === "business" ? "绩效角色" : "系统角色",
-  });
+const dutyOptions = computed(() =>
+  CONFIGURABLE_ROLE_DUTIES.map((code) => ({
+    value: code,
+    label: t(`roleManagement.duties.${code}`),
+  }))
+);
+
+function dutyLabel(duty?: RoleDutyCode | null, code?: string, category?: RoleCategory) {
+  const activeDuty = duty === undefined && category === "business" ? code : duty;
+  return activeDuty ? t(`roleManagement.duties.${activeDuty}`) : t("roleManagement.noDuty");
+}
+
+function generalScopeLabel(row?: Partial<RoleTable>) {
+  const enabled = row?.system_scope_enabled ?? row?.category !== "business";
+  if (!enabled) return t("roleManagement.genericScopeDisabled");
+  const label = { 1: "me", 2: "department", 3: "all" }[row?.data_scope ?? 1];
+  return label ? t(`roleManagement.${label}`) : "—";
 }
 
 function deptsCell(row: RoleTable) {
@@ -403,32 +419,37 @@ const { dialogVisible } = useCrudDialog();
 
 const detailFormData = ref<RoleTable>({} as RoleTable);
 
-const roleDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
-  [
-    { label: "角色名称", prop: "name" },
-    { label: "排序", prop: "order" },
-    { label: "角色编码", prop: "code" },
-    { label: "数据权限", prop: "data_scope", slot: "data_scope" },
-    { label: "所属部门", prop: "depts", slot: "depts" },
-    {
-      label: "状态",
-      prop: "status",
-      tag: {
-        map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
-      },
+const roleDetailItems = computed<
+  import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[]
+>(() => [
+  { label: "角色名称", prop: "name" },
+  { label: "排序", prop: "order" },
+  { label: "角色编码", prop: "code" },
+  { label: t("roleManagement.duty"), prop: "duty_code", slot: "duty_code" },
+  { label: t("roleManagement.genericScope"), prop: "data_scope", slot: "data_scope" },
+  { label: "所属部门", prop: "depts", slot: "depts" },
+  {
+    label: "状态",
+    prop: "status",
+    tag: {
+      map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
     },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
-    { label: "创建人", prop: "created_by.name" },
-    { label: "更新人", prop: "updated_by.name" },
-    { label: "描述", prop: "description", span: 4 },
-  ];
+  },
+  { label: "创建时间", prop: "created_time" },
+  { label: "更新时间", prop: "updated_time" },
+  { label: "创建人", prop: "created_by.name" },
+  { label: "更新人", prop: "updated_by.name" },
+  { label: "描述", prop: "description", span: 4 },
+]);
 
 const formData = ref<RoleForm>({
   id: undefined,
   name: undefined,
   order: 1,
   code: "",
+  duty_code: null,
+  system_scope_enabled: true,
+  data_scope: 1,
   status: 0,
   description: undefined,
 });
@@ -457,6 +478,9 @@ const initialFormData: RoleForm = {
   name: undefined,
   order: 1,
   code: "",
+  duty_code: null,
+  system_scope_enabled: true,
+  data_scope: 1,
   status: 0,
   description: undefined,
 };
@@ -533,6 +557,42 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
+    label: t("roleManagement.duty"),
+    key: "duty_code",
+    type: "select",
+    span: 24,
+    props: {
+      options: dutyOptions.value,
+      clearable: true,
+      valueOnClear: null,
+      placeholder: t("roleManagement.selectDuty"),
+      disabled:
+        isProtectedRole(formData.value) ||
+        (Boolean(formData.value.id) && BUILTIN_DUTY_CODES.has(formData.value.code)),
+    },
+  },
+  {
+    label: t("roleManagement.genericScopeEnabled"),
+    key: "system_scope_enabled",
+    type: "switch",
+    span: 24,
+    props: { disabled: isProtectedRole(formData.value) },
+  },
+  {
+    label: t("roleManagement.genericScope"),
+    key: "data_scope",
+    type: "select",
+    span: 24,
+    props: {
+      disabled: !formData.value.system_scope_enabled,
+      options: [
+        { label: t("roleManagement.me"), value: 1 },
+        { label: t("roleManagement.department"), value: 2 },
+        { label: t("roleManagement.all"), value: 3 },
+      ],
+    },
+  },
+  {
     label: "状态",
     key: "status",
     type: "radiogroup",
@@ -589,23 +649,17 @@ const {
       { prop: "name", label: "角色名称", minWidth: 120, showOverflowTooltip: true },
       { prop: "code", label: "角色编码", minWidth: 130, showOverflowTooltip: true },
       {
-        prop: "role_type",
-        label: "角色类型",
-        width: 100,
-        formatter: (row: RoleTable) => roleTypeCell(row),
+        prop: "duty_code",
+        label: t("roleManagement.duty"),
+        minWidth: 145,
+        showOverflowTooltip: true,
+        formatter: (row: RoleTable) => dutyLabel(row.duty_code, row.code, row.category),
       },
       {
         prop: "data_scope",
-        label: "数据权限",
-        minWidth: 160,
-        formatter: (row: RoleTable) =>
-          row.category === "business"
-            ? "由业务身份解析"
-            : ({
-                1: "仅本人数据权限",
-                2: "本部门及以下数据权限",
-                3: "全部数据权限",
-              }[row.data_scope as 1 | 2 | 3] ?? "—"),
+        label: t("roleManagement.genericScope"),
+        minWidth: 155,
+        formatter: (row: RoleTable) => generalScopeLabel(row),
       },
       {
         prop: "depts",

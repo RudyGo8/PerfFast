@@ -29,7 +29,7 @@ await assert_dept_readable(auth, db, dept_id, module=None, period_id=None)
 
 1. **周期维度**：`resolve_scope_dept_ids(...)` 只有传入 `period_id` 才会应用周期映射。合约、评价、数据合集、战略等列表接口若按周期展示数据，应把请求的周期传进来，否则该请求仍按全局授予计算范围（跨周期隔离不生效）。
 2. **动作级角色校验**：`get_user_role_codes` 已按生效身份裁剪，服务层继续用它判断即可；不要再直接查 `sys_user_roles` 拼角色集合。
-3. **13 个业务角色**：`perf/constants.ALL_ROLES` 与 `settings.BUSINESS_ROLE_CODES` 已加入 `index_collab` / `finance` / `strategy_admin`。其他分支若按角色枚举做校验，请改用这两个常量，不要写死 10 角色列表。
+3. **13 个业务角色**：`perf/constants.ALL_ROLES` 已加入 `index_collab` / `finance` / `strategy_admin`。角色是否承担绩效职责改看 `sys_role.duty_code`（内置角色默认等于角色码，自定义角色由管理员配置），不要再按角色码枚举判断职责。
 4. **当前用户信息**：`GET /system/user/current/info` 已改为按本人 ID 直取（不再套「创建人部门」数据权限），并回显生效身份对应的业务角色。依赖旧行为（拿全部角色）的前端逻辑需改为读身份列表。
 
 ## 3. 公共权限种子需求（集成分支）

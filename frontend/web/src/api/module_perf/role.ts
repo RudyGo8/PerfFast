@@ -3,10 +3,11 @@ import type { PerfRoleCode } from "@/api/module_perf/types";
 
 const API_PATH = "/perf/role";
 
-/** 绩效业务角色（8 个，只读） */
+/** 可授予绩效职责的角色。 */
 export interface PerfRoleItem extends BaseType {
   name?: string;
-  code?: PerfRoleCode;
+  code?: string;
+  duty_code?: PerfRoleCode | null;
   description?: string;
   status?: number;
 }

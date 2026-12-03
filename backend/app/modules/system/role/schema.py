@@ -9,12 +9,12 @@ from pydantic import (
     model_validator,
 )
 
-from app.config.setting import settings
 from app.core.base_schema import BaseQueryParam, BaseSchema, UserByQueryParam, UserBySchema
 from app.core.validator import (
     role_permission_request_validator,
     validate_required_code,
 )
+from app.modules.perf.constants import ALL_ROLES
 from app.modules.system.dept.schema import DeptOutSchema
 from app.modules.system.menu.schema import MenuOutSchema
 
@@ -32,6 +32,8 @@ class RoleCreateSchema(BaseModel):
         le=3,
         description="数据权限范围(1:仅本人 2:本部门及以下 3:全部)",
     )
+    duty_code: str | None = Field(default=None, max_length=64, description="绩效职责编码")
+    system_scope_enabled: bool | None = Field(default=None, description="是否启用系统数据范围")
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="描述")
 
@@ -40,6 +42,13 @@ class RoleCreateSchema(BaseModel):
     def validate_code(cls, value: str):
         """校验角色编码：字母开头，2-64 位，仅含字母/数字/下划线"""
         return validate_required_code(value)
+    @field_validator("duty_code")
+    @classmethod
+    def validate_duty_code(cls, value: str | None) -> str | None:
+        if value is not None and value not in ALL_ROLES:
+            raise ValueError("绩效职责编码无效")
+        return value
+
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str):
@@ -85,13 +94,14 @@ class RoleOutSchema(RoleCreateSchema, BaseSchema, UserBySchema):
 
     model_config = ConfigDict(from_attributes=True)
 
+    system_scope_enabled: bool = True
     menus: list[MenuOutSchema] = Field(default_factory=list, description="角色菜单列表")
     depts: list[DeptOutSchema] = Field(default_factory=list, description="角色部门列表")
 
     @computed_field
     @property
     def category(self) -> Literal["system", "business"]:
-        return "business" if self.code in settings.BUSINESS_ROLE_CODES else "system"
+        return "business" if self.duty_code is not None else "system"
 
 
 

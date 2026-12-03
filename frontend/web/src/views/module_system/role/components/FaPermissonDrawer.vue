@@ -21,7 +21,7 @@
               <div class="flex gap-2.5">
                 <div class="w-2.5 bg-(--el-color-primary)"></div>
                 <div>
-                  <span class="text-lg font-semibold">数据授权</span>
+                  <span class="text-lg font-semibold">{{ t("roleManagement.genericScope") }}</span>
                   <ElTooltip placement="right">
                     <template #content>
                       <span>授权用户可操作的数据范围</span>
@@ -34,18 +34,21 @@
               </div>
             </div>
             <div class="mt-3">
-              <p v-if="businessRole" class="text-sm text-(--el-text-color-secondary)">
-                绩效数据范围由业务角色和部门授权解析。
-              </p>
-              <ElForm v-else :model="permissionState">
+              <ElForm v-if="systemScopeEnabled" :model="permissionState">
                 <ElFormItem prop="data_scope">
                   <ElSelect v-model="permissionState.data_scope" :disabled="!ready || loading">
-                    <ElOption :key="1" label="仅本人数据权限" :value="1" />
-                    <ElOption :key="2" label="本部门及以下数据权限" :value="2" />
-                    <ElOption :key="3" label="全部数据权限" :value="3" />
+                    <ElOption :key="1" :label="t('roleManagement.me')" :value="1" />
+                    <ElOption :key="2" :label="t('roleManagement.department')" :value="2" />
+                    <ElOption :key="3" :label="t('roleManagement.all')" :value="3" />
                   </ElSelect>
                 </ElFormItem>
               </ElForm>
+              <p v-else-if="ready" class="text-sm text-(--el-text-color-secondary)">
+                {{ t("roleManagement.genericScopeHint") }}
+              </p>
+              <p v-if="hasDuty" class="mt-2 text-sm text-(--el-text-color-secondary)">
+                {{ t("roleManagement.dutyScopeHint") }}
+              </p>
             </div>
           </div>
         </ElAside>
@@ -96,6 +99,7 @@
 
 <script setup lang="ts">
 import { QuestionFilled } from "@element-plus/icons-vue";
+import { useI18n } from "vue-i18n";
 import RoleAPI, { type permissionDataType } from "@/api/module_system/role";
 import MenuAPI, { type MenuTable } from "@/api/module_system/menu";
 import { DeviceEnum } from "@/enums/settings/device.enum";
@@ -116,6 +120,7 @@ interface Emits {
 
 const emit = defineEmits<Emits>();
 
+const { t } = useI18n();
 const appStore = useAppStore();
 const drawerSize = computed(() => (appStore.device === DeviceEnum.DESKTOP ? "740px" : "90%"));
 
@@ -129,7 +134,8 @@ const drawerVisible = computed({
 const loading = ref(false);
 const loadFailed = ref(false);
 const ready = ref(false);
-const businessRole = ref(false);
+const systemScopeEnabled = ref(false);
+const hasDuty = ref(false);
 const rawMenuTree = ref<MenuTable[]>([]);
 const menuCheckedIds = ref<number[]>([]);
 const menuTreeTableRef = ref<InstanceType<typeof FaMenuTreeTable>>();
@@ -153,7 +159,9 @@ const init = async () => {
     const role = roleResponse.data.data;
     const savedMenuIds = role.menus?.map((menu) => menu.id) ?? [];
     rawMenuTree.value = menuResponse.data.data ?? [];
-    businessRole.value = role.category === "business";
+    systemScopeEnabled.value = role.system_scope_enabled ?? role.category !== "business";
+    hasDuty.value =
+      role.duty_code === undefined ? role.category === "business" : Boolean(role.duty_code);
     permissionState.value = {
       role_ids: [props.roleId],
       menu_ids: savedMenuIds,

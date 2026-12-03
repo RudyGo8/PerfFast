@@ -1,5 +1,4 @@
 import { request } from "@utils";
-import type { PerfRoleCode } from "@/api/module_perf/types";
 
 const API_PATH = "/perf/user";
 
@@ -12,7 +11,7 @@ export interface PerfUserItem extends BaseType {
   dept_id?: number;
   dept_name?: string;
   status?: number;
-  role_codes?: PerfRoleCode[];
+  role_codes?: string[];
   role_names?: string[];
 }
 
@@ -21,12 +20,12 @@ export interface PerfUserQuery extends PageQuery {
   employee_no?: string;
   dept_id?: number;
   status?: number;
-  role_code?: PerfRoleCode;
+  role_code?: string;
 }
 
 /** 单个角色的授予结果（含部门作用域） */
 export interface PerfUserRoleGrant {
-  role_code: PerfRoleCode;
+  role_code: string;
   dept_ids: number[];
 }
 

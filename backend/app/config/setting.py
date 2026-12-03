@@ -21,23 +21,6 @@ class Settings(BaseSettings):
         case_sensitive=True,  # 区分大小写
     )
 
-    # Role codes managed by the application's business-identity service.
-    BUSINESS_ROLE_CODES: tuple[str, ...] = (
-        "dept_head",
-        "editor",
-        "emt",
-        "coo",
-        "ceo",
-        "president_office_ops",
-        "system_admin",
-        "data_provider",
-        "hrbp",
-        "contract_party_a",
-        "index_collab",
-        "finance",
-        "strategy_admin",
-    )
-
     # ================================================= #
     # ******************* 项目环境 ****************** #
     # ================================================= #

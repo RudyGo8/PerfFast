@@ -12,7 +12,6 @@
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
@@ -29,8 +28,7 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SUBMIT,
     ROLE_SYSTEM_ADMIN,
 )
-from app.modules.system.role.model import RoleModel
-from app.modules.system.user.model import UserModel
+from app.modules.perf.org.scope import get_user_role_codes
 
 from . import engine
 from .approval_schema import (
@@ -191,15 +189,10 @@ class ApprovalService:
         user = self.auth.user
         if not user or not user.id:
             raise CustomException(msg="未登录", code=RET.UNAUTHORIZED.code)
-        role_codes = await self._role_codes(user.id)
+        role_codes = await get_user_role_codes(self.auth, self.db)
         return ApprovalOperator(
             id=user.id,
             name=user.name,
             role_codes=frozenset(role_codes),
             is_admin=bool(user.is_superuser) or ROLE_SYSTEM_ADMIN in role_codes,
         )
-
-    async def _role_codes(self, user_id: int) -> set[str]:
-        """当前用户已启用的业务角色码（取自 `sys_user_roles`）。"""
-        stmt = select(RoleModel.code).join(RoleModel.users).where(UserModel.id == user_id, RoleModel.status == 0)
-        return {str(code) for code in (await self.db.execute(stmt)).scalars().all() if code}

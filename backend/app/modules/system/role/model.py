@@ -1,14 +1,26 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.base_model import MappedBase, ModelMixin, UserMixin
+from app.modules.perf.constants import ALL_ROLES
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine.default import DefaultExecutionContext
+
     from app.modules.system.dept.model import DeptModel
     from app.modules.system.menu.model import MenuModel
     from app.modules.system.user.model import UserModel
+
+
+def _legacy_duty(context: "DefaultExecutionContext") -> str | None:
+    code = context.get_current_parameters().get("code")
+    return code if code in ALL_ROLES else None
+
+
+def _legacy_system_scope(context: "DefaultExecutionContext") -> bool:
+    return _legacy_duty(context) is None
 
 
 class RoleMenusModel(MappedBase):
@@ -70,6 +82,11 @@ class RoleModel(ModelMixin, UserMixin):
     status: Mapped[int] = mapped_column(Integer, default=0, nullable=False, comment="状态(0:启动 1:停用)")
     description: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="备注")
     data_scope: Mapped[int] = mapped_column(Integer, default=1, nullable=False, comment="数据权限范围(1:仅本人 2:本部门及以下 3:全部)")
+
+    duty_code: Mapped[str | None] = mapped_column(String(64), default=_legacy_duty, nullable=True, comment="绩效职责编码")
+    system_scope_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=_legacy_system_scope, server_default=true(), nullable=False, comment="是否启用系统数据范围"
+    )
 
     menus: Mapped[list["MenuModel"]] = relationship(secondary="sys_role_menus", back_populates="roles", order_by="MenuModel.order")
     depts: Mapped[list["DeptModel"]] = relationship(secondary="sys_role_depts", back_populates="roles")

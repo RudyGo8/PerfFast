@@ -53,7 +53,7 @@ class UserService:
         if user.dept:
             result.dept_name = user.dept.name
         result.role_ids = [r.id for r in user.roles]
-        result.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
+        result.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
         result.position_ids = [p.id for p in user.positions]
         return result
 
@@ -68,7 +68,7 @@ class UserService:
             if user.dept:
                 item.dept_name = user.dept.name
             item.role_ids = [r.id for r in user.roles]
-            item.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
+            item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
         return result
 
@@ -93,7 +93,7 @@ class UserService:
             if user.dept:
                 item.dept_name = user.dept.name
             item.role_ids = [r.id for r in user.roles]
-            item.system_role_ids = [r.id for r in user.roles if r.code not in settings.BUSINESS_ROLE_CODES]
+            item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
             items.append(item)
         page_result.items = items
@@ -201,7 +201,7 @@ class UserService:
         for user in users:
             if user.is_superuser and (not self.auth.user.is_superuser or user.id != self.auth.user.id):
                 raise CustomException(msg="不能修改超级管理员账号", code=RET.FORBIDDEN.code)
-            roles = [role for role in user.roles if not business or role.code not in settings.BUSINESS_ROLE_CODES]
+            roles = [role for role in user.roles if not business or role.duty_code is None]
             await RoleService(self.auth, self.db).assert_delegation(roles)
             if business and not self.auth.user.is_superuser and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in user.roles):
                 raise CustomException(msg="不能修改系统管理账号", code=RET.FORBIDDEN.code)
@@ -251,11 +251,11 @@ class UserService:
         inactive_ids = {role.id for role in roles if role.status != 0}
         if any(not inactive_ids.issubset({role.id for role in user.roles}) for user in users):
             raise CustomException(msg="不能新增停用角色", code=RET.FORBIDDEN.code)
-        if any(role.code in settings.BUSINESS_ROLE_CODES for role in roles):
+        if any(role.duty_code is not None for role in roles):
             raise CustomException(msg="绩效角色须通过业务身份授权入口配置", code=RET.FORBIDDEN.code)
         await RoleService(self.auth, self.db).assert_delegation(roles)
         for user in users:
-            business_roles = [role for role in user.roles if role.code in settings.BUSINESS_ROLE_CODES]
+            business_roles = [role for role in user.roles if role.duty_code is not None]
             if not any(role.code in SYSTEM_ADMIN_ROLE_CODES and role.status == 0 and not role.is_deleted for role in [*roles, *business_roles]):
                 await self._protect_last_admin([user])
             user.roles = [*roles, *business_roles]
@@ -315,7 +315,7 @@ class UserService:
         if identity_role is not None and user_dict.roles:
             user_dict.roles = [
                 role for role in user_dict.roles
-                if role.code not in settings.BUSINESS_ROLE_CODES or role.code == identity_role
+                if role.duty_code is None or role.code == identity_role
             ]
 
         menu_tree = [MenuTreeOutSchema(**item) for item in traversal_to_tree([menu.model_dump(mode="json") for menu in await self._load_menus()])]

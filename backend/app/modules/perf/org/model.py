@@ -9,15 +9,13 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Computed, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base_model import JSONType, ModelMixin, UserMixin
 
 if TYPE_CHECKING:
-    from app.modules.system.dept.model import DeptModel
-    from app.modules.system.role.model import RoleModel
-    from app.modules.system.user.model import UserModel
+    pass
 
 
 class DeptProfileModel(ModelMixin, UserMixin):
@@ -150,7 +148,7 @@ class FieldPermissionModel(ModelMixin, UserMixin):
 
 
 class EditorAuthModel(ModelMixin, UserMixin):
-    """编制人授权（部门 × 编辑人 × 模块）。
+    """编制人授权（部门 × 编辑人 × 模块 × 考核周期）。
 
     旧表用 `text[]` 存 open_id 与模块码，无法建外键且查询需全表扫描，这里规范化为行。
     模块码统一走字典，旧数据中的 `target_setting` 归一到 `contract`。
@@ -158,7 +156,7 @@ class EditorAuthModel(ModelMixin, UserMixin):
 
     __tablename__: str = "biz_editor_auth"
     __table_args__ = (
-        UniqueConstraint("dept_id", "user_id", "module", name="uq_biz_editor_auth"),
+        UniqueConstraint("dept_id", "user_id", "module", "period_scope_id", name="uq_biz_editor_auth"),
         {"comment": "编制人授权表"},
     )
 
@@ -169,6 +167,12 @@ class EditorAuthModel(ModelMixin, UserMixin):
         Integer, ForeignKey("sys_user.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=False, index=True, comment="被授权编辑人ID"
     )
     module: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="可编辑模块编码")
+    period_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("biz_period.id", ondelete="RESTRICT"), index=True, comment="考核周期ID，空表示所有周期"
+    )
+    period_scope_id: Mapped[int] = mapped_column(
+        Integer, Computed("coalesce(period_id, 0)", persisted=True), nullable=False, comment="编制授权周期唯一键"
+    )
     granted_by_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),

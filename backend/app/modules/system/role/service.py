@@ -5,11 +5,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
-from app.config.setting import settings
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalNodeModel
-from app.modules.perf.constants import ALL_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
+from app.modules.perf.constants import ALL_ROLES, FULL_SCOPE_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
 from app.modules.perf.org.model import FieldPermissionModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.perf.period.model import ScheduleModel
@@ -124,14 +123,15 @@ class RoleService:
         - RoleOutSchema: 新创建的角色响应模型
         """
         await lock_admin_roles(self.db)
-        if data.code in settings.BUSINESS_ROLE_CODES and data.code not in _PROTECTED_ROLE_CODES:
-            if not await self._is_system_admin():
-                raise CustomException(msg="仅系统管理员可以新增内置绩效角色", code=RET.FORBIDDEN.code)
-            if data.data_scope not in (None, 1):
-                raise CustomException(msg="绩效角色的数据范围由绩效部门授权决定", code=RET.FORBIDDEN.code)
-        else:
+        legacy_duty = data.code if data.code in ALL_ROLES else None
+        if legacy_duty is None or data.code in _PROTECTED_ROLE_CODES:
             self._check_new_code(data.code)
+        duty = data.duty_code if data.duty_code is not None else legacy_duty
+        scope_enabled = data.system_scope_enabled if data.system_scope_enabled is not None else legacy_duty is None
+        await self._validate_duty_configuration(data.code, duty)
+        if scope_enabled:
             await self._check_data_scope(data.data_scope)
+        data = data.model_copy(update={"duty_code": duty, "system_scope_enabled": scope_enabled})
 
         crud = RoleCRUD(self.auth, self.db)
         if await crud.get(name=data.name):
@@ -148,6 +148,8 @@ class RoleService:
         await crud.set_role_menus_crud(role_objs=[existing], menu_objs=[])
         # 保留编码的原主键，重新新增时按新角色处理并由管理员重新授权。
         existing.name = data.name
+        existing.duty_code = duty
+        existing.system_scope_enabled = scope_enabled
         existing.order = 999 if data.order is None else data.order
         existing.data_scope = 1 if data.data_scope is None else data.data_scope
         existing.status = data.status
@@ -178,19 +180,27 @@ class RoleService:
 
         effective_status = data.status if "status" in data.model_fields_set else role.status
         await self._check_status([role], effective_status)
-        if "data_scope" in data.model_fields_set:
-            if data.data_scope is None:
-                raise CustomException(msg="数据范围不能为空", code=RET.PARAMERR.code)
-            self._check_business_data_scope([role], data.data_scope)
-            if role.code not in settings.BUSINESS_ROLE_CODES:
-                await self._check_data_scope(data.data_scope)
+        changes = data.model_dump(exclude_unset=True)
+        duty = changes.get("duty_code", role.duty_code)
+        scope_enabled = data.system_scope_enabled if data.system_scope_enabled is not None else role.system_scope_enabled
+        if duty != role.duty_code:
+            await self._validate_duty_configuration(role.code, duty)
+            await self._ensure_role_unused([role])
+        if scope_enabled != role.system_scope_enabled and role.code.casefold() in _PROTECTED_ROLE_CODES_FOLDED:
+            raise CustomException(msg="系统固定角色的数据范围配置不能修改", code=RET.CONFLICT.code)
+        if "data_scope" in changes and data.data_scope is None:
+            raise CustomException(msg="数据范围不能为空", code=RET.PARAMERR.code)
+        if scope_enabled and ("data_scope" in changes or not role.system_scope_enabled):
+            await self._check_data_scope(changes.get("data_scope", role.data_scope))
+        if data.system_scope_enabled is None:
+            changes.pop("system_scope_enabled", None)
         exist_role = await RoleCRUD(self.auth, self.db).get(name=data.name)
         if exist_role and exist_role.id != id:
             raise CustomException(msg="更新失败，名称已存在")
         exist_code = await RoleCRUD(self.auth, self.db).get(code=data.code)
         if exist_code and exist_code.id != id:
             raise CustomException(msg="更新失败，角色编码已存在")
-        await RoleCRUD(self.auth, self.db).update(id=id, data=data)
+        await RoleCRUD(self.auth, self.db).update(id=id, data=changes)
         return await self.detail(id=id)
 
     async def delete(self, ids: list[int]) -> None:
@@ -220,26 +230,24 @@ class RoleService:
             raise CustomException(msg="角色仍被用户或绩效业务引用，请先解除关联，再删除角色", code=RET.CONFLICT.code)
 
     async def set_permission(self, data: RolePermissionSettingSchema) -> None:
-        """在同一个事务内校验并替换同类别角色权限。"""
+        """在同一个事务内更新菜单和角色已启用的系统数据权限。"""
         roles = await self._load_roles(data.role_ids)
-        if len({role.code in settings.BUSINESS_ROLE_CODES for role in roles}) > 1:
-            raise CustomException(msg="系统角色与绩效角色需要分别授权", code=RET.PARAMERR.code)
+        system_roles = [role for role in roles if role.system_scope_enabled]
         if data.dept_ids:
             raise CustomException(msg="部门业务授权请在绩效身份中设置", code=RET.PARAMERR.code)
-        self._check_business_data_scope(roles, data.data_scope)
         menus = [] if not data.menu_ids else await MenuCRUD(self.auth, self.db).get_list(search={"id": ("in", data.menu_ids)})
         if len(menus) != len(set(data.menu_ids)):
             missing = sorted(set(data.menu_ids) - {menu.id for menu in menus})
             raise CustomException(msg=f"菜单不存在: {missing}")
         await self.assert_delegation(roles, incoming_menu_ids=set(data.menu_ids))
-        if roles[0].code not in settings.BUSINESS_ROLE_CODES:
+        if system_roles:
             await self._check_data_scope(data.data_scope)
 
         crud = RoleCRUD(self.auth, self.db)
         await crud.set_role_menus_crud(role_objs=roles, menu_objs=menus)
-        if roles[0].code not in settings.BUSINESS_ROLE_CODES:
-            await crud.set(ids=data.role_ids, data_scope=data.data_scope)
-            await crud.set_role_depts_crud(role_objs=roles, dept_objs=[])
+        if system_roles:
+            await crud.set(ids=[role.id for role in system_roles], data_scope=data.data_scope)
+            await crud.set_role_depts_crud(role_objs=system_roles, dept_objs=[])
 
     async def set_available(self, data: BatchSetAvailable) -> None:
         roles = await self._load_roles(data.ids)
@@ -252,8 +260,12 @@ class RoleService:
         if self.auth.user.is_superuser:
             return
 
-        if any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in roles):
-            raise CustomException(msg="仅超级管理员可以管理管理员角色", code=RET.FORBIDDEN.code)
+        if any(
+            role.code in SYSTEM_ADMIN_ROLE_CODES
+            or (role.duty_code in FULL_SCOPE_ROLES and role.code != role.duty_code)
+            for role in roles
+        ):
+            raise CustomException(msg="仅超级管理员可以管理管理员角色或包含高级绩效职责的自定义角色", code=RET.FORBIDDEN.code)
         held_menus = await self.db.scalars(
             select(MenuModel.id)
             .join(RoleMenusModel, RoleMenusModel.menu_id == MenuModel.id)
@@ -271,7 +283,7 @@ class RoleService:
         existing_ids = {menu.id for role in roles for menu in role.menus if not menu.is_deleted}
         if (existing_ids | (incoming_menu_ids or set())) - permitted_ids:
             raise CustomException(msg="目标角色菜单超出当前账号的授权范围", code=RET.FORBIDDEN.code)
-        await self._check_data_scope(max((role.data_scope for role in roles if role.code not in settings.BUSINESS_ROLE_CODES), default=1))
+        await self._check_data_scope(max((role.data_scope for role in roles if role.system_scope_enabled), default=1))
 
     async def _load_roles(self, role_ids: list[int]) -> Sequence[RoleModel]:
         if not role_ids:
@@ -309,7 +321,7 @@ class RoleService:
                 UserRolesModel.user_id == self.auth.user.id,
                 RoleModel.is_deleted.is_(False),
                 RoleModel.status == 0,
-                RoleModel.code.not_in(settings.BUSINESS_ROLE_CODES),
+                RoleModel.system_scope_enabled.is_(True),
             )
         )
         if data_scope > (scope or 1):
@@ -320,16 +332,23 @@ class RoleService:
         if code.casefold() in _RESERVED_ROLE_CODES:
             raise CustomException(msg="不能使用系统或绩效内置角色编码", code=RET.CONFLICT.code)
 
-    @staticmethod
-    def _check_business_data_scope(roles: Sequence[RoleModel], scope: int) -> None:
-        if any(role.code in settings.BUSINESS_ROLE_CODES and role.data_scope != scope for role in roles):
-            raise CustomException(msg="绩效角色的数据范围由绩效部门授权决定", code=RET.FORBIDDEN.code)
+    async def _validate_duty_configuration(self, code: str, duty: str | None) -> None:
+        if duty == ROLE_SYSTEM_ADMIN and code != ROLE_SYSTEM_ADMIN:
+            raise CustomException(msg="系统管理员职责不能授予自定义角色", code=RET.FORBIDDEN.code)
+        if code in ALL_ROLES and code != duty:
+            raise CustomException(msg="内置角色的绩效职责不可更改", code=RET.CONFLICT.code)
+        if code in _PROTECTED_ROLE_CODES and code != duty and duty is not None:
+            raise CustomException(msg="系统固定角色不能配置绩效职责", code=RET.CONFLICT.code)
+        if duty in FULL_SCOPE_ROLES and code != duty and not self.auth.user.is_superuser:
+            raise CustomException(msg="仅超级管理员可以配置高级绩效职责", code=RET.FORBIDDEN.code)
+        if duty is not None and not await self._is_system_admin():
+            raise CustomException(msg="仅系统管理员可以配置绩效职责", code=RET.FORBIDDEN.code)
 
     async def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
         changed = [role for role in roles if role.status != status]
         if status != 0 and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in changed):
             raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
-        if any(role.code in settings.BUSINESS_ROLE_CODES for role in changed) and not await self._is_system_admin():
+        if any(role.duty_code is not None for role in changed) and not await self._is_system_admin():
             raise CustomException(msg="仅系统管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
 
     async def _has_code_references(self, codes: list[str]) -> bool:

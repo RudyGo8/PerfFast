@@ -26,7 +26,7 @@ from app.modules.perf.org.scope import resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
-from app.modules.system.user.model import UserModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 from .model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from .schema import (
@@ -102,7 +102,6 @@ def read_mapping_workbook(raw: bytes) -> list[MappingRow]:
 class PlannedMapping:
     preview: MappingPreview
     departments: dict[int, int]
-    role_ids: dict[str, int]
 
 
 class OrgMappingService:
@@ -151,20 +150,20 @@ class OrgMappingService:
     async def _current(self, period_id: int, scope: list[int] | None = None):
         mapping_query = select(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id).order_by(PeriodOrgMappingModel.row_number)
         grant_query = (
-            select(PeriodRoleGrantModel.dept_id, DeptModel.name, PeriodRoleGrantModel.user_id, UserModel.name, RoleModel.code)
+            select(PeriodRoleGrantModel.dept_id, DeptModel.name, PeriodRoleGrantModel.user_id, UserModel.name, RoleModel.duty_code, RoleModel.id)
             .join(DeptModel, DeptModel.id == PeriodRoleGrantModel.dept_id)
             .join(UserModel, UserModel.id == PeriodRoleGrantModel.user_id)
             .join(RoleModel, RoleModel.id == PeriodRoleGrantModel.role_id)
-            .where(PeriodRoleGrantModel.period_id == period_id)
-            .order_by(PeriodRoleGrantModel.dept_id, RoleModel.code)
+            .where(PeriodRoleGrantModel.period_id == period_id, RoleModel.duty_code.in_(RESPONSIBILITIES))
+            .order_by(PeriodRoleGrantModel.dept_id, RoleModel.duty_code, RoleModel.id)
         )
         if scope is not None:
             mapping_query = mapping_query.where(PeriodOrgMappingModel.dept_id.in_(scope))
             grant_query = grant_query.where(PeriodRoleGrantModel.dept_id.in_(scope))
         mappings = (await self.db.scalars(mapping_query)).all()
         grants = [
-            GrantView(dept_id=dept_id, department=department, user_id=user_id, user_name=user_name, role_code=code)
-            for dept_id, department, user_id, user_name, code in await self.db.execute(grant_query)
+            GrantView(dept_id=dept_id, department=department, user_id=user_id, user_name=user_name, role_code=duty, role_id=role_id)
+            for dept_id, department, user_id, user_name, duty, role_id in await self.db.execute(grant_query)
         ]
         return mappings, grants
 
@@ -179,7 +178,7 @@ class OrgMappingService:
         role_query = (
             select(RoleModel)
             .where(
-                RoleModel.code.in_(RESPONSIBILITIES),
+                RoleModel.duty_code.in_(RESPONSIBILITIES),
                 RoleModel.is_deleted.is_(False),
                 RoleModel.status == 0,
             )
@@ -204,7 +203,9 @@ class OrgMappingService:
             .order_by(UserModel.id)
         )
         dept_query = select(DeptModel).where(DeptModel.is_deleted.is_(False), DeptModel.status == 0).order_by(DeptModel.id)
-        role_ids = {role.code: role.id for role in await self.db.scalars(role_query.with_for_update(read=True) if lock else role_query)}
+        roles_by_duty: dict[str, list[RoleModel]] = defaultdict(list)
+        for role in await self.db.scalars(role_query.with_for_update(read=True) if lock else role_query):
+            roles_by_duty[role.duty_code].append(role)
         users = (await self.db.scalars(user_query.with_for_update(read=True) if lock else user_query)).all()
         departments = (await self.db.scalars(dept_query.with_for_update(read=True) if lock else dept_query)).all()
 
@@ -212,6 +213,13 @@ class OrgMappingService:
         by_feishu: dict[str, list[UserModel]] = defaultdict(list)
         by_department: dict[str, list[DeptModel]] = defaultdict(list)
         eligible_user_ids = {user.id for user in users}
+        memberships: dict[int, set[int]] = defaultdict(set)
+        if eligible_user_ids:
+            membership_query = select(UserRolesModel.user_id, UserRolesModel.role_id).where(UserRolesModel.user_id.in_(eligible_user_ids))
+            if lock:
+                membership_query = membership_query.with_for_update(read=True)
+            for user_id, role_id in await self.db.execute(membership_query):
+                memberships[user_id].add(role_id)
         for user in users:
             if user.employee_no:
                 by_employee[normalized(user.employee_no)].append(user)
@@ -251,7 +259,22 @@ class OrgMappingService:
                     matches.append((by_feishu if FEISHU_OPEN_ID.fullmatch(identity) else by_employee)[identity])
                 candidates = {match[0].id: match[0] for match in matches if len(match) == 1}
                 user = next(iter(candidates.values())) if len(candidates) == 1 else None
-                if role_code not in role_ids or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
+                duty_roles = roles_by_duty.get(role_code, [])
+                eligible_role_ids = {role.id for role in duty_roles}
+                prior = previous.get(key)
+                role_id = None
+                if user:
+                    held = memberships[user.id]
+                    if prior and prior.user_id == user.id and prior.role_id in held & eligible_role_ids:
+                        role_id = prior.role_id
+                    if role_id is None:
+                        role_id = next((role.id for role in duty_roles if role.id in held and role.code == role_code), None)
+                    if role_id is None:
+                        role_id = next((role.id for role in duty_roles if role.id in held), None)
+                    if role_id is None:
+                        # 兼容仍使用固定职责角色的历史映射；用户没有对应角色时不会获得业务数据权限。
+                        role_id = next((role.id for role in duty_roles if role.code == role_code), None)
+                if role_id is None or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
                     issues.append(
                         MappingIssue(
                             row=number,
@@ -260,9 +283,8 @@ class OrgMappingService:
                             message="姓名、工号或已核验飞书身份未能唯一一致匹配，未新增授权。如存在仍有效的旧授权，将暂时保留。",
                         )
                     )
-                    existing = previous.get(key)
-                    if existing and existing.user_id in eligible_user_ids and role_code in role_ids:
-                        desired[key] = existing
+                    if prior and prior.user_id in eligible_user_ids and prior.role_id in eligible_role_ids:
+                        desired[key] = prior
                     continue
                 desired[key] = GrantView(
                     dept_id=department.id,
@@ -270,10 +292,11 @@ class OrgMappingService:
                     user_id=user.id,
                     user_name=user.name,
                     role_code=role_code,
+                    role_id=role_id,
                 )
 
         def grant_keys(values: Iterable[GrantView]):
-            return {(grant.dept_id, grant.role_code, grant.user_id): grant for grant in values}
+            return {(grant.dept_id, grant.role_code, grant.user_id, grant.role_id): grant for grant in values}
 
         old = grant_keys(current_grants)
         new = grant_keys(desired.values())
@@ -304,7 +327,6 @@ class OrgMappingService:
                 confirmed=bool(current_rows),
             ),
             resolved,
-            role_ids,
         )
 
     async def confirm(self, period_id: int, rows: list[MappingRow], preview_token: str) -> MappingResult:
@@ -331,10 +353,10 @@ class OrgMappingService:
                 delete(PeriodRoleGrantModel).where(
                     PeriodRoleGrantModel.period_id == period_id,
                     PeriodRoleGrantModel.dept_id == grant.dept_id,
-                    PeriodRoleGrantModel.role_id == select(RoleModel.id).where(RoleModel.code == grant.role_code).scalar_subquery(),
+                    PeriodRoleGrantModel.role_id == grant.role_id,
                 )
             )
-        self.db.add_all([PeriodRoleGrantModel(period_id=period_id, dept_id=grant.dept_id, role_id=plan.role_ids[grant.role_code], user_id=grant.user_id) for grant in preview.added])
+        self.db.add_all([PeriodRoleGrantModel(period_id=period_id, dept_id=grant.dept_id, role_id=grant.role_id, user_id=grant.user_id) for grant in preview.added])
         await record_audit_log(
             self.db,
             operator_id=self.auth.user.id,

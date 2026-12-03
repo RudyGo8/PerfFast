@@ -247,3 +247,36 @@ async def test_normal_user_login_has_no_business_scope(perm_db):
     identity = IdentityService(auth, perm_db)
     options = await identity.list()
     assert options.items == [] and options.default_key is None
+
+
+async def test_custom_roles_can_share_a_duty_without_sharing_identity_scope(perm_db):
+    perm_db.add_all([
+        RoleModel(id=6, code="sales_manager", name="销售审核人", duty_code="emt"),
+        RoleModel(id=7, code="delivery_manager", name="交付审核人", duty_code="emt"),
+        UserRolesModel(user_id=3, role_id=6),
+        UserRolesModel(user_id=3, role_id=7),
+        UserRoleDeptModel(user_id=3, role_id=6, dept_id=1),
+        UserRoleDeptModel(user_id=3, role_id=7, dept_id=2),
+    ])
+    await perm_db.flush()
+
+    identity = {"kind": IDENTITY_KIND_ROLE, "role_code": "sales_manager"}
+    assert await get_user_role_codes(auth_for(3, identity), perm_db) == {"USER", "sales_manager", "emt"}
+    assert await resolve_scope_dept_ids(auth_for(3, identity), perm_db) == [1]
+    choices = await IdentityService(auth_for(3), perm_db).list()
+    assert {item.role_code for item in choices.items} == {"sales_manager", "delivery_manager"}
+
+
+async def test_custom_role_cannot_fall_back_to_another_roles_grant_in_confirmed_period(perm_db):
+    perm_db.add_all([
+        RoleModel(id=6, code="sales_manager", name="销售审核人", duty_code="emt"),
+        UserRolesModel(user_id=1, role_id=6),
+        UserRoleDeptModel(user_id=1, role_id=6, dept_id=1),
+        PeriodOrgMappingModel(period_id=2, row_number=1, dept_id=2, source={}),
+        PeriodRoleGrantModel(period_id=2, dept_id=2, role_id=2, user_id=1),
+    ])
+    await perm_db.flush()
+
+    identity = {"kind": IDENTITY_KIND_ROLE, "role_code": "sales_manager"}
+    assert await resolve_scope_dept_ids(auth_for(1, identity), perm_db, period_id=1) == [1]
+    assert await resolve_scope_dept_ids(auth_for(1, identity), perm_db, period_id=2) == []
