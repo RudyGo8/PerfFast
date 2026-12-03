@@ -14,10 +14,10 @@
 from datetime import datetime
 from decimal import Decimal
 
-from app.core.base_model import JSONType, ModelMixin, UserMixin
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -26,6 +26,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.base_model import JSONType, ModelMixin, UserMixin
+
 
 class ContractModel(ModelMixin, UserMixin):
     """经营合约（一个部门 × 一个考核周期一份）。"""
@@ -33,6 +35,9 @@ class ContractModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_contract"
     __table_args__ = (
         UniqueConstraint("dept_id", "period_id", name="uq_biz_contract_dept_period"),
+        # P2.5 待办中心：审批/签约待办按「状态 + 周期/部门/签约人」过滤
+        Index("ix_biz_contract_todo", "approval_status", "period_id", "dept_id"),
+        Index("ix_biz_contract_sign_todo", "sign_status", "party_b_id", "party_a_id"),
         {"comment": "经营合约表"},
     )
 

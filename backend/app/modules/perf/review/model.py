@@ -12,7 +12,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base_model import JSONType, ModelMixin, UserMixin
@@ -139,6 +139,8 @@ class ScoreReviewModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_score_review"
     __table_args__ = (
         UniqueConstraint("period_id", "dept_id", name="uq_biz_score_review_period_dept"),
+        # P2.5 待办中心：按「状态 + 周期/部门」取 EMT/COO 待评审
+        Index("ix_biz_score_review_todo", "status", "period_id", "dept_id"),
         {"comment": "得分评审表"},
     )
 

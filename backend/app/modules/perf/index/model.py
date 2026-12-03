@@ -14,7 +14,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base_model import JSONType, ModelMixin, UserMixin
@@ -141,7 +141,11 @@ class IndexChangeModel(ModelMixin, UserMixin):
     """
 
     __tablename__: str = "biz_index_change"
-    __table_args__ = {"comment": "指标变更审批表"}
+    __table_args__ = (
+        # P2.5 待办中心：按「状态 + 当前轮次」取待审批变更单
+        Index("ix_biz_index_change_todo", "status", "current_round"),
+        {"comment": "指标变更审批表"},
+    )
 
     change_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True, comment="变更类型（create/update/delete）")
     index_id: Mapped[int | None] = mapped_column(

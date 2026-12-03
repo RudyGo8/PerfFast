@@ -19,6 +19,7 @@ from app.modules.perf.audit.audit_controller import PerfAuditRouter
 from app.modules.perf.contract.contract_controller import ContractRouter
 from app.modules.perf.dashboard.dashboard_controller import PerfDashboardRouter
 from app.modules.perf.demand.demand_controller import DemandRouter
+from app.modules.perf.inbox.controller import InboxRouter
 from app.modules.perf.index.controller import PerfIndexRouter
 from app.modules.perf.org.dept_controller import PerfDeptRouter
 from app.modules.perf.org.editor_auth_controller import PerfEditorAuthRouter
@@ -96,6 +97,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         ScheduleRouter,
         ApprovalRouter,
         WorkflowRouter,
+        InboxRouter,
         PerfIndexRouter,
         PerfAuditRouter,
         DemandRouter,

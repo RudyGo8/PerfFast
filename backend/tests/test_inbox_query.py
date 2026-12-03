@@ -1,0 +1,422 @@
+"""P2.5 统一审批与待办中心：查询、权限、分页、详情与去重。
+
+覆盖口径：
+- 待办 / 已办 / 我发起的 / 抄送我的四类查询与计数同口径；
+- 业务表与引擎任务按类型互斥，不重复计数；
+- 分页与筛选在服务端完成，查询次数不随页大小增长；
+- 详情返回当前节点、审批轨迹与「动作锁定」（P2.2/P2.3 未完成前不开放写操作）。
+"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
+from app.core.base_model import MappedBase
+from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalLogModel,
+    ApprovalNodeModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
+from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT
+from app.modules.perf.audit.model import AuditLogModel
+from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
+from app.modules.perf.dashboard.dashboard_service import DashboardService
+from app.modules.perf.inbox.constants import KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO
+from app.modules.perf.inbox.schema import InboxQueryParam
+from app.modules.perf.inbox.service import InboxService
+from app.modules.perf.index.model import IndexChangeModel
+from app.modules.perf.period.model import PeriodModel
+from app.modules.perf.review.model import ScoreReviewModel
+
+BASE = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+EMT_ID = 10
+OWNER_ID = 20
+OPS_ID = 30
+
+
+@pytest.fixture
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite://")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(MappedBase.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session, session.begin():
+            yield session
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def super_auth():
+    return AuthSchema(user=CoreUserSchema(id=EMT_ID, is_superuser=True))
+
+
+async def _seed(db) -> None:
+    db.add(PeriodModel(id=1, period_code="26H2", name="2026 下半年"))
+    db.add_all(
+        [
+            # 合约：EMT 待办 / 初审待办 / 已通过且待乙方签署 / COO 待办
+            ContractModel(
+                id=1,
+                period_id=1,
+                dept_id=2,
+                dept_name="研发部",
+                approval_status="pending_emt",
+                emt_id=EMT_ID,
+                emt_name="EMT甲",
+                party_b_id=OWNER_ID,
+                party_b_name="负责人乙",
+                party_a_id=EMT_ID,
+                party_a_name="甲方丙",
+                submit_count=1,
+                submitted_time=BASE + timedelta(hours=1),
+            ),
+            ContractModel(
+                id=2,
+                period_id=1,
+                dept_id=3,
+                dept_name="市场部",
+                approval_status="pending_review",
+                party_b_id=OWNER_ID,
+                party_b_name="负责人乙",
+                submitted_time=BASE + timedelta(hours=2),
+            ),
+            ContractModel(
+                id=3,
+                period_id=1,
+                dept_id=4,
+                dept_name="财务部",
+                approval_status="ceo_approved",
+                sign_status="sign_initiated",
+                party_b_id=OWNER_ID,
+                party_b_name="负责人乙",
+                party_a_id=EMT_ID,
+                party_a_name="甲方丙",
+                submitted_time=BASE + timedelta(hours=3),
+            ),
+            ContractModel(
+                id=4,
+                period_id=1,
+                dept_id=5,
+                dept_name="运营部",
+                approval_status="pending_coo",
+                party_b_id=OWNER_ID,
+                party_b_name="负责人乙",
+                submitted_time=BASE + timedelta(hours=4),
+            ),
+            # 指标变更：运营待办 + EMT 待办
+            IndexChangeModel(
+                id=1,
+                change_type="create",
+                index_name="客户满意度",
+                status="pending_ops",
+                current_round=1,
+                total_rounds=3,
+                applicant_id=OWNER_ID,
+                applicant_name="负责人乙",
+                applied_at=BASE + timedelta(hours=5),
+            ),
+            IndexChangeModel(
+                id=2,
+                change_type="update",
+                index_name="交付及时率",
+                status="pending_emt",
+                current_round=2,
+                total_rounds=3,
+                applicant_id=OPS_ID,
+                applicant_name="运营丁",
+                applied_at=BASE + timedelta(hours=6),
+            ),
+            # 得分评审：EMT 待办
+            ScoreReviewModel(
+                id=1,
+                period_id=1,
+                dept_id=2,
+                dept_name="研发部",
+                status="pending_emt",
+                review_stage="emt",
+                total_score=88,
+                no_team_score=90,
+                final_score=88,
+                emt_comment="请补充说明",
+            ),
+            # 通用引擎：自定义流程（非业务自维护类型）
+            ApprovalInstanceModel(
+                id=1,
+                biz_type="custom_flow",
+                biz_id=100,
+                biz_title="自定义审批单",
+                status="pending",
+                current_seq=1,
+                total_nodes=2,
+                round=1,
+                submitter_id=OWNER_ID,
+                submitted_at=BASE + timedelta(hours=7),
+            ),
+            ApprovalNodeModel(
+                instance_id=1,
+                seq=1,
+                node_code="review",
+                node_key="review",
+                node_name="部门复核",
+                status="pending",
+                round=1,
+                assignee_id=EMT_ID,
+            ),
+            # P2.2 运行引擎：任务待办 + 我已办任务
+            ApprovalInstanceModel(
+                id=2,
+                biz_type="runtime_flow",
+                biz_id=200,
+                biz_title="运行引擎审批单",
+                status="pending",
+                current_seq=1,
+                total_nodes=2,
+                round=1,
+                submitter_id=OWNER_ID,
+                submitted_at=BASE + timedelta(hours=8),
+            ),
+            ApprovalNodeModel(
+                instance_id=2,
+                seq=1,
+                node_code="approve",
+                node_key="approve",
+                node_name="经理审批",
+                node_type="APPROVAL",
+                status="pending",
+                round=1,
+                operation_whitelist={"operations": ["approve", "reject", "comment"]},
+            ),
+            WorkflowTaskModel(
+                instance_id=2,
+                node_id=2,
+                candidate_key=f"user:{EMT_ID}",
+                assignee_id=EMT_ID,
+                status="pending",
+                round=1,
+            ),
+            WorkflowTaskModel(
+                instance_id=2,
+                node_id=2,
+                candidate_key="role:coo",
+                assignee_role="coo",
+                status="pending",
+                round=1,
+            ),
+            # 已办：合约审批流水 + 引擎审批日志
+            ContractApprovalModel(
+                contract_id=1,
+                round=1,
+                node="review",
+                action="approve",
+                operator_id=EMT_ID,
+                operator_name="EMT甲",
+                comment="初审通过",
+                operated_time=BASE + timedelta(days=1),
+            ),
+            ApprovalLogModel(
+                instance_id=2,
+                node_code="approve",
+                action="approve",
+                operator_id=EMT_ID,
+                operator_name="EMT甲",
+                comment="同意",
+                from_status="pending",
+                to_status="pending",
+                round=1,
+                created_time=BASE + timedelta(days=2),
+            ),
+            # 抄送：Outbox 事件收件人包含 EMT
+            WorkflowOutboxModel(
+                aggregate_type="instance",
+                aggregate_id="2",
+                event_type=EVENT_CC_SENT,
+                payload={
+                    "node_id": 2,
+                    "node_key": "cc",
+                    "recipients": [{"user_id": EMT_ID, "name": "EMT甲"}],
+                },
+                dedup_key="cc:2",
+                status="published",
+                created_time=BASE + timedelta(days=3),
+            ),
+        ]
+    )
+    await db.flush()
+
+
+def _service(db, auth, roles: set[str]) -> InboxService:
+    return InboxService(auth, db, role_codes=roles)
+
+
+async def test_todo_covers_all_sources_and_counts_match(db, super_auth):
+    await _seed(db)
+    service = _service(db, super_auth, {"emt"})
+
+    page = await service.page(KIND_TODO, page_no=1, page_size=20)
+    types = [item.biz_type for item in page.items]
+    # 合约（仅分管 EMT 本人）+ 指标变更 + 得分评审 + 两个引擎实例；待签约不属于审批待办。
+    assert set(types) == {"contract", "index_change", "review", "custom_flow", "runtime_flow"}
+    assert types.count("contract") == 1
+    assert page.total == len(page.items) == 5
+
+    counts = await service.counts()
+    assert counts.todo == page.total == 5
+    assert counts.done == 2
+    assert counts.initiated == 0
+    assert counts.cc == 1
+
+
+async def test_permission_isolation_between_users(db, super_auth):
+    await _seed(db)
+    other = AuthSchema(user=CoreUserSchema(id=99, is_superuser=True))
+    page = await _service(db, other, {"emt"}).page(KIND_TODO, page_no=1, page_size=20)
+
+    # 99 没有分管合约，也不在引擎任务里；指标变更 / 得分评审按角色可见（与业务口径一致）。
+    assert "contract" not in {item.biz_type for item in page.items}
+    assert "custom_flow" not in {item.biz_type for item in page.items}
+    assert "runtime_flow" not in {item.biz_type for item in page.items}
+    assert (await _service(db, other, {"emt"}).page(KIND_DONE, page_no=1, page_size=20)).total == 0
+    assert (await _service(db, other, {"emt"}).page(KIND_INITIATED, page_no=1, page_size=20)).total == 0
+
+
+async def test_done_and_initiated_share_one_projection(db, super_auth):
+    await _seed(db)
+    service = _service(db, super_auth, {"emt"})
+
+    done = await service.page(KIND_DONE, page_no=1, page_size=20)
+    assert {item.biz_type for item in done.items} == {"contract", "runtime_flow"}
+    assert all(item.acted_at is not None for item in done.items)
+
+    owner_auth = AuthSchema(user=CoreUserSchema(id=OWNER_ID, is_superuser=True))
+    initiated = await _service(db, owner_auth, {"dept_head"}).page(KIND_INITIATED, page_no=1, page_size=20)
+    assert {item.biz_type for item in initiated.items} == {"contract", "custom_flow", "runtime_flow", "index_change"}
+
+
+async def test_filters_and_server_side_pagination(db, super_auth):
+    await _seed(db)
+    service = _service(db, super_auth, {"emt"})
+
+    filtered = await service.page(
+        KIND_TODO, page_no=1, page_size=20, search=InboxQueryParam(flow_type="index_change")
+    )
+    assert filtered.total == 1
+    assert filtered.items[0].title == "指标update审批：交付及时率"
+
+    keyword = await service.page(KIND_TODO, page_no=1, page_size=20, search=InboxQueryParam(keyword="自定义"))
+    assert keyword.total == 1
+    assert keyword.items[0].biz_type == "custom_flow"
+
+    status = await service.page(KIND_TODO, page_no=1, page_size=20, search=InboxQueryParam(status="pending_emt"))
+    assert {item.biz_type for item in status.items} == {"contract", "index_change", "review"}
+
+    first = await service.page(KIND_TODO, page_no=1, page_size=2)
+    second = await service.page(KIND_TODO, page_no=2, page_size=2)
+    assert first.total == second.total == 5
+    assert len(first.items) == len(second.items) == 2
+    assert {item.key for item in first.items}.isdisjoint({item.key for item in second.items})
+
+
+async def test_detail_reuses_business_timeline_and_locks_actions(db, super_auth):
+    await _seed(db)
+    detail = await _service(db, super_auth, {"emt"}).detail("contract", 1)
+
+    assert detail.item.biz_type == "contract"
+    assert detail.item.dept_name == "研发部"
+    assert [entry.action for entry in detail.timeline] == ["approve"]
+    assert detail.timeline[0].operator_name == "EMT甲"
+    assert detail.active_nodes[0].node_name == "分管EMT审批"
+    assert [action.action for action in detail.actions] == ["approve", "reject"]
+    assert all(action.enabled is False for action in detail.actions)
+    assert all(action.reason for action in detail.actions)
+
+
+async def test_engine_detail_and_cc_list(db, super_auth):
+    await _seed(db)
+    service = _service(db, super_auth, {"emt"})
+
+    cc = await service.page(KIND_CC, page_no=1, page_size=20)
+    assert cc.total == 1
+    assert cc.items[0].biz_type == "runtime_flow"
+
+    detail = await service.detail("runtime_flow", 200, instance_id=2)
+    assert detail.definition_name is None
+    assert [node.node_name for node in detail.active_nodes] == ["经理审批"]
+    assert [action.action for action in detail.actions] == ["approve", "reject"]
+    assert detail.actions[0].enabled is False
+    assert [entry.action for entry in detail.timeline] == ["approve"]
+
+
+async def test_engine_detail_rejects_non_participant(db, super_auth):
+    await _seed(db)
+    other = AuthSchema(user=CoreUserSchema(id=99, is_superuser=True))
+    with pytest.raises(Exception) as exc:
+        await _service(db, other, {"emt"}).detail("runtime_flow", 200, instance_id=2)
+    assert "无权" in str(exc.value)
+
+
+async def test_review_detail_uses_audit_history_when_available(db, super_auth):
+    await _seed(db)
+    db.add(
+        AuditLogModel(
+            operator_id=EMT_ID,
+            operator_name="EMT甲",
+            operation_module="review",
+            operation_type="reject",
+            target_type="score_review",
+            target_id="1",
+            target_name="研发部",
+            change_summary="得分评审驳回：emt → emt，原因：请补充说明",
+            before_data={"review_stage": "emt"},
+            after_data={"review_stage": "emt", "status": "rejected"},
+            operated_time=BASE + timedelta(days=4),
+        )
+    )
+    await db.flush()
+
+    detail = await _service(db, super_auth, {"emt"}).detail("review", 1)
+    actions = [(entry.action, entry.state) for entry in detail.timeline]
+    assert actions[0] == ("reject", "rejected")
+    assert actions[-1] == ("pending", "current")
+    assert detail.timeline[0].operator_name == "EMT甲"
+
+
+async def test_query_count_does_not_grow_with_page(db, super_auth):
+    await _seed(db)
+    statements: list[str] = []
+
+    def listener(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+        statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        # 先预热请求级权限缓存（角色/周期授权），再比较不同页大小的查询次数。
+        await _service(db, super_auth, {"emt"}).page(KIND_TODO, page_no=1, page_size=5)
+        statements.clear()
+        await _service(db, super_auth, {"emt"}).page(KIND_TODO, page_no=1, page_size=5)
+        small = len(statements)
+        statements.clear()
+        await _service(db, super_auth, {"emt"}).page(KIND_TODO, page_no=1, page_size=20)
+        large = len(statements)
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+
+    # 列表 + 计数 + 周期/部门/提交人批量回填，页大小不改变查询次数。
+    assert small == large
+    assert large <= 8
+
+
+async def test_workbench_count_uses_the_same_source(db, super_auth):
+    await _seed(db)
+    inbox_total = (await _service(db, super_auth, {"emt"}).page(KIND_TODO, page_no=1, page_size=5)).total
+    dashboard_total, items = await DashboardService(super_auth, db)._load_todos(db, limit=5, role_codes={"emt"})
+    assert dashboard_total == inbox_total
+    assert len(items) == 5
+    assert all(item.path for item in items)

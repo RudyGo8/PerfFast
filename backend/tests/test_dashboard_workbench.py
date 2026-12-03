@@ -13,6 +13,8 @@ from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeM
 from app.modules.perf.contract.contract_service import SIGN_BOTH, SIGN_UNSIGNED, STATUS_CEO_APPROVED
 from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.dashboard.dashboard_service import BUSINESS_TODO_TYPES, DashboardService
+from app.modules.perf.inbox.constants import KIND_TODO
+from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.period.model import PeriodModel
 
 
@@ -93,7 +95,7 @@ async def test_engine_todos_exclude_business_owned_types(db, super_auth):
     )
     await db.flush()
 
-    total, items = await DashboardService(super_auth, db)._load_engine_todos(db, limit=5, role_codes=set())
+    page = await InboxService(super_auth, db, role_codes=set()).page(KIND_TODO, page_no=1, page_size=5)
 
-    assert total == 1
-    assert [item.type for item in items] == ["custom_flow"]
+    assert page.total == 1
+    assert [item.biz_type for item in page.items] == ["custom_flow"]
