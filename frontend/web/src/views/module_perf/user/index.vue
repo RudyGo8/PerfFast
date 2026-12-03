@@ -62,6 +62,10 @@
             })
           }}
         </div>
+        <div class="mb-3 text-sm text-(--el-text-color-secondary)">
+          周期责任角色（部门负责人、分管 EMT、人力
+          BP、签约甲方）由组织架构人员映射维护，此处只授予其他业务角色。
+        </div>
         <FaForm
           :key="grantFormRenderKey"
           ref="grantFormRef"
@@ -324,18 +328,21 @@ function grantKey(roleCode: string) {
   return `role_${roleCode}`;
 }
 
+/** 周期责任角色由组织架构人员映射维护，此处只授予其余业务角色 */
+const editableRoles = computed(() =>
+  roles.value.filter((role) => role.code && !role.period_managed)
+);
+
 const grantRows = computed(() =>
-  roles.value.filter((role) => role.code).map((role) => ({ key: grantKey(role.code!) }))
+  editableRoles.value.map((role) => ({ key: grantKey(role.code!) }))
 );
 
 const grantFormItems = computed<FormItem[]>(() =>
-  roles.value
-    .filter((role) => role.code)
-    .map((role) => ({
-      key: grantKey(role.code!),
-      label: role.name ?? String(role.code ?? ""),
-      span: 24,
-    }))
+  editableRoles.value.map((role) => ({
+    key: grantKey(role.code!),
+    label: role.name ?? String(role.code ?? ""),
+    span: 24,
+  }))
 );
 
 const grantInitialForm: Record<string, any> = {};
@@ -344,11 +351,9 @@ const grantInitialForm: Record<string, any> = {};
 function resetGrantDefaults() {
   Object.keys(grantInitialForm).forEach((key) => delete grantInitialForm[key]);
   grantInitialForm.id = undefined;
-  roles.value
-    .filter((role) => role.code)
-    .forEach((role) => {
-      grantInitialForm[grantKey(role.code!)] = { checked: false, dept_ids: [] };
-    });
+  editableRoles.value.forEach((role) => {
+    grantInitialForm[grantKey(role.code!)] = { checked: false, dept_ids: [] };
+  });
 }
 
 const {
@@ -367,22 +372,20 @@ const {
     const res = await PerfUserAPI.getUserRoles(id);
     const grants = res.data.data ?? [];
     const form: Record<string, any> = { id };
-    roles.value
-      .filter((role) => role.code)
-      .forEach((role) => {
-        const grant = grants.find((item) => item.role_code === role.code);
-        form[grantKey(role.code!)] = {
-          checked: Boolean(grant),
-          dept_ids: grant?.dept_ids ?? [],
-        };
-      });
+    editableRoles.value.forEach((role) => {
+      const grant = grants.find((item) => item.role_code === role.code);
+      form[grantKey(role.code!)] = {
+        checked: Boolean(grant),
+        dept_ids: grant?.dept_ids ?? [],
+      };
+    });
     return { data: { data: form } };
   },
   updateApi: (id, form) =>
     PerfUserAPI.updateUserRoles(
       Number(id),
-      roles.value
-        .filter((role) => role.code && form[grantKey(role.code!)]?.checked)
+      editableRoles.value
+        .filter((role) => form[grantKey(role.code!)]?.checked)
         .map((role) => ({
           role_code: role.code!,
           dept_ids: (form[grantKey(role.code!)]?.dept_ids ?? []) as number[],

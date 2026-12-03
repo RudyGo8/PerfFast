@@ -29,6 +29,18 @@ export interface PerfUserRoleGrant {
   dept_ids: number[];
 }
 
+/** 当前周期责任授权（只读，由组织架构人员映射维护） */
+export interface PerfUserPeriodResponsibility {
+  role_code: string;
+  role_name: string;
+  dept_id: number;
+  dept_name: string;
+}
+
+export interface PerfUserDetail extends PerfUserItem {
+  period_responsibilities?: PerfUserPeriodResponsibility[];
+}
+
 /** 角色授予全量替换入参（后端按 role_code 解析业务角色） */
 export type PerfUserRolePayload = PerfUserRoleGrant[];
 
@@ -47,7 +59,7 @@ const PerfUserAPI = {
   },
 
   detailUser(id: number) {
-    return request<ApiResponse<PerfUserItem>>({
+    return request<ApiResponse<PerfUserDetail>>({
       url: `${API_PATH}/detail/${id}`,
       method: "get",
     });

@@ -29,10 +29,12 @@ from .schema import (
     ResetPasswordSchema,
     UserChangePasswordSchema,
     UserCreateSchema,
+    UserDeptBriefSchema,
     UserForgetPasswordSchema,
     UserOutSchema,
     UserQueryParam,
     UserRegisterSchema,
+    UserRoleBriefSchema,
     UserUpdateSchema,
 )
 
@@ -50,11 +52,11 @@ class UserService:
     async def detail(self, id: int) -> UserOutSchema:
         user = await UserCRUD(self.auth, self.db).get_or_404(id=id, preload=_USER_PRELOAD)
         result = UserOutSchema.model_validate(user)
-        if user.dept:
-            result.dept_name = user.dept.name
+        result.dept_name = user.dept.name if user.dept else None
         result.role_ids = [r.id for r in user.roles]
         result.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
         result.position_ids = [p.id for p in user.positions]
+        await self._fill_effective_authorization([result])
         return result
 
     async def get_list(
@@ -65,12 +67,11 @@ class UserService:
         user_list = await UserCRUD(self.auth, self.db).get_list(search=search_to_dict(search), order_by=order_by, preload=_USER_PRELOAD)
         result = [UserOutSchema.model_validate(user) for user in user_list]
         for user, item in zip(user_list, result, strict=True):
-            if user.dept:
-                item.dept_name = user.dept.name
+            item.dept_name = user.dept.name if user.dept else None
             item.role_ids = [r.id for r in user.roles]
             item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
-        await self._fill_roster_department_names(result, search.roster_period_code if search else None)
+        await self._fill_effective_authorization(result)
         return result
 
     async def page(
@@ -91,46 +92,34 @@ class UserService:
         items: list[UserOutSchema] = []
         for user in page_result.items:
             item = UserOutSchema.model_validate(user)
-            if user.dept:
-                item.dept_name = user.dept.name
+            item.dept_name = user.dept.name if user.dept else None
             item.role_ids = [r.id for r in user.roles]
             item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
             items.append(item)
-        await self._fill_roster_department_names(items, search.roster_period_code if search else None)
+        await self._fill_effective_authorization(items)
         page_result.items = items
         return page_result  # type: ignore[return-value]
 
-    async def _fill_roster_department_names(self, items: list[UserOutSchema], period_code: str | None) -> None:
-        """Fill the display-only department name of roster members with no primary department."""
-        if not period_code:
+    async def _fill_effective_authorization(self, items: list[UserOutSchema]) -> None:
+        """填充有效业务角色与当前周期责任部门（只读，供列表和详情展示）。"""
+        if not items:
             return
-        pending = {user.id: [] for user in items if user.dept_id is None}
-        if not pending:
-            return
+        from app.modules.perf.org_mapping.crud import current_period, effective_roles, responsible_grants
 
-        from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
-        from app.modules.perf.period.model import PeriodModel
-        from app.modules.system.dept.model import DeptModel
-
-        mapped_departments = (
-            select(PeriodRoleGrantModel.user_id, DeptModel.name)
-            .join(PeriodModel, PeriodModel.id == PeriodRoleGrantModel.period_id)
-            .join(DeptModel, DeptModel.id == PeriodRoleGrantModel.dept_id)
-            .where(
-                PeriodModel.period_code == period_code,
-                PeriodModel.is_deleted.is_(False),
-                DeptModel.is_deleted.is_(False),
-                PeriodRoleGrantModel.user_id.in_(pending),
-            )
-            .distinct()
-            .order_by(PeriodRoleGrantModel.user_id, DeptModel.name)
-        )
-        for user_id, name in await self.db.execute(mapped_departments):
-            pending[user_id].append(name)
-        for user in items:
-            if names := pending.get(user.id):
-                user.dept_name = "、".join(names)
+        period = await current_period(self.db)
+        period_id = period.id if period else None
+        user_ids = [item.id for item in items]
+        roles = await effective_roles(self.db, user_ids, period_id)
+        grants = await responsible_grants(self.db, user_ids, period_id)
+        for item in items:
+            item.business_roles = [UserRoleBriefSchema(code=code, name=name) for code, name in roles.get(item.id, [])]
+            departments: dict[int, UserDeptBriefSchema] = {}
+            for dept_id, dept_name, _role_code, role_name in grants.get(item.id, []):
+                department = departments.setdefault(dept_id, UserDeptBriefSchema(id=dept_id, name=dept_name))
+                if role_name not in department.roles:
+                    department.roles.append(role_name)
+            item.responsible_depts = list(departments.values())
 
     async def create(self, data: UserCreateSchema) -> UserOutSchema:
         if data.is_superuser:

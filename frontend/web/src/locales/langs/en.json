@@ -764,7 +764,7 @@
       "type": "Type",
       "system": "Organization",
       "department": "Department",
-      "bp": "Assigned BP",
+      "bp": "HR BP",
       "dept_head": "Department head",
       "dept_head_employee_no": "Department head employee number",
       "emt": "EMT lead",

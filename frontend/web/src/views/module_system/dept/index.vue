@@ -62,7 +62,7 @@
         </ElCard>
       </ElTabPane>
 
-      <ElTabPane v-if="canViewPerfDept" label="绩效责任人" name="perf" lazy>
+      <ElTabPane v-if="canViewPerfDept" label="部门画像" name="perf" lazy>
         <PerfDeptPage embedded />
       </ElTabPane>
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.grantsTab')" name="grants" />

@@ -42,12 +42,6 @@ export interface PerfDeptForm extends BaseFormType {
   description?: string;
   dept_type?: string;
   system_name?: string;
-  head_id?: number | null;
-  head_name?: string;
-  party_a_id?: number | null;
-  party_a_name?: string;
-  bp_id?: number | null;
-  bp_name?: string;
 }
 
 const PerfDeptAPI = {

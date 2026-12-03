@@ -764,7 +764,7 @@
       "type": "类型",
       "system": "体系",
       "department": "部门",
-      "bp": "所属BP",
+      "bp": "人力BP",
       "dept_head": "部门负责人",
       "dept_head_employee_no": "部门负责人.工号",
       "emt": "分管EMT(负责人)",

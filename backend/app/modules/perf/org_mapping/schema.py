@@ -56,6 +56,8 @@ class MappingResult(BaseModel):
     # 该周期是否已有确认过的人员映射。已确认但责任字段全空时 grants 为空，
     # 不能据此判断"未确认"，否则范围解析会回落到全局授予，形成跨周期越权。
     confirmed: bool = False
+    # 当前账号能否编辑该周期映射；前端据此禁用导入/编辑/确认入口。
+    can_write: bool = False
 
 
 class MappingPreview(MappingResult):

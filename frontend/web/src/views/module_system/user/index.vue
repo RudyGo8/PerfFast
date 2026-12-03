@@ -46,23 +46,36 @@
               @refresh="refreshData"
             >
               <template #left>
-                <FaTableHeaderLeft
-                  :remove-ids="selectedIds"
-                  :perm-create="['module_system:user:create']"
-                  :perm-import="['module_system:user:import']"
-                  :perm-export="['module_system:user:export']"
-                  :perm-delete="['module_system:user:delete']"
-                  :perm-patch="['module_system:user:patch']"
-                  :import-loading="uploadLoading"
-                  :delete-loading="batchDeleting"
-                  :create-loading="createLoading"
-                  :more-loading="moreLoading"
-                  @add="handleAdd"
-                  @import="openImport"
-                  @export="openExport"
-                  @delete="handleBatchDelete"
-                  @more="handleMoreClick"
-                />
+                <div class="inline-flex flex-wrap items-center gap-3">
+                  <FaTableHeaderLeft
+                    :remove-ids="selectedIds"
+                    :perm-create="['module_system:user:create']"
+                    :perm-import="['module_system:user:import']"
+                    :perm-export="['module_system:user:export']"
+                    :perm-delete="['module_system:user:delete']"
+                    :perm-patch="['module_system:user:patch']"
+                    :import-loading="uploadLoading"
+                    :delete-loading="batchDeleting"
+                    :create-loading="createLoading"
+                    :more-loading="moreLoading"
+                    @add="handleAdd"
+                    @import="openImport"
+                    @export="openExport"
+                    @delete="handleBatchDelete"
+                    @more="handleMoreClick"
+                  />
+                  <div class="inline-flex items-center gap-2">
+                    <ElSwitch
+                      v-model="rosterScope"
+                      active-value="current"
+                      inactive-value="all"
+                      @change="handleRosterScopeChange"
+                    />
+                    <span class="text-sm text-(--el-text-color-secondary)">
+                      {{ rosterScope === "current" ? "仅当前周期名册" : "全部账号" }}
+                    </span>
+                  </div>
+                </div>
               </template>
             </FaTableHeader>
 
@@ -115,19 +128,28 @@
           <template #roles="{ row }">
             {{ resolveLabels((row as UserInfo).system_role_ids, systemRoleOptions) }}
           </template>
-          <!-- 业务身份 → 绩效角色与部门范围 -->
+          <!-- 业务角色 → 有效角色（含周期责任角色） -->
           <template #business="{ row }">
-            <template v-if="(row as UserInfo).id && businessGrantLabels.length">
+            <template v-if="(row as UserInfo).business_roles?.length">
               <ElTag
-                v-for="label in businessGrantLabels"
-                :key="label"
+                v-for="role in (row as UserInfo).business_roles"
+                :key="role.code"
                 type="warning"
                 size="small"
                 class="mr-1"
               >
-                {{ label }}
+                {{ role.name }}
               </ElTag>
             </template>
+            <span v-else>—</span>
+          </template>
+          <!-- 责任部门 → 当前周期映射授权，只读 -->
+          <template #responsible="{ row }">
+            <div v-if="(row as UserInfo).responsible_depts?.length" class="flex flex-col gap-1">
+              <span v-for="dept in (row as UserInfo).responsible_depts" :key="dept.id">
+                {{ dept.name }}（{{ dept.roles.join("、") }}）
+              </span>
+            </div>
             <span v-else>—</span>
           </template>
           <!-- 岗位 → 根据 IDs 从选项解析名称 -->
@@ -244,6 +266,20 @@
             </ElAlert>
             <div v-else class="user-grant-panel">
               <ElAlert
+                v-if="periodResponsibilities.length"
+                title="周期责任授权由组织架构人员映射维护，此处只读"
+                type="info"
+                :closable="false"
+              />
+              <div
+                v-for="item in periodResponsibilities"
+                :key="`${item.role_code}-${item.dept_id}`"
+                class="user-grant-row"
+              >
+                <ElTag type="warning" size="small">{{ item.role_name }}</ElTag>
+                <span class="text-sm text-(--el-text-color-regular)">{{ item.dept_name }}</span>
+              </div>
+              <ElAlert
                 v-if="businessDeptLoadFailed"
                 title="授权部门选项加载失败，当前仅可查看"
                 type="warning"
@@ -292,6 +328,19 @@
         </ElButton>
       </template>
     </FaDrawer>
+
+    <FaDialog
+      v-model="responsibilityDialogVisible"
+      :title="`责任部门 · ${responsibilityUser.name ?? responsibilityUser.username ?? ''}`"
+      width="620px"
+      form-mode="detail"
+    >
+      <FaTable
+        :data="responsibilityUser.responsible_depts ?? []"
+        :columns="responsibilityColumns"
+        row-key="id"
+      />
+    </FaDialog>
 
     <FaImportDialog
       v-model="importVisible"
@@ -342,7 +391,7 @@ import DeptAPI from "@/api/module_system/dept";
 import RoleAPI, { type RoleOption } from "@/api/module_system/role";
 import PerfDeptAPI from "@/api/module_perf/dept";
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
-import PerfUserAPI from "@/api/module_perf/user";
+import PerfUserAPI, { type PerfUserPeriodResponsibility } from "@/api/module_perf/user";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import type { DescriptionsItem } from "@/components/display/fa-descriptions/index.vue";
@@ -356,7 +405,7 @@ import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import type { IContentConfig, IObject } from "@/components/modal/types";
 import FaDeptTree from "./components/FaDeptTree.vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElButton, ElMessage, ElMessageBox, ElTag } from "element-plus";
 
 const userStore = useUserStore();
 
@@ -384,19 +433,24 @@ function buildUserReplaceParams(u: UserSearchForm): Record<string, unknown> {
   };
 }
 
-const rosterPeriodCode = "26H2";
+/** 名册范围由后端读取当前考核周期，页面不再写死周期编码 */
+const rosterScope = ref<"current" | "all">("current");
 
 function fetchUserTableList(params: Record<string, unknown>) {
   return UserAPI.listUser({
     page_no: 1,
     page_size: 10,
     ...params,
-    roster_period_code: rosterPeriodCode,
+    roster_scope: rosterScope.value,
     dept_id:
       deptFilterId.value !== undefined && deptFilterId.value !== null && deptFilterId.value !== ""
         ? Number(deptFilterId.value)
         : undefined,
   });
+}
+
+async function handleRosterScopeChange() {
+  await getData();
 }
 
 function buildUserRowActions(
@@ -460,6 +514,46 @@ function formatUserOperationCell(row: UserInfo, ctx: Parameters<typeof buildUser
   return renderTableOperationCell(actions, {
     wrapperClass: "inline-flex flex-wrap items-center justify-end gap-1 user-table-actions",
   });
+}
+
+function businessRoleTags(row: UserInfo) {
+  const roles = row.business_roles ?? [];
+  if (!roles.length) return "—";
+  return h(
+    "div",
+    { class: "inline-flex flex-wrap justify-center gap-1" },
+    roles.map((role) => h(ElTag, { key: role.code, size: "small", type: "info" }, () => role.name))
+  );
+}
+
+const responsibilityDialogVisible = ref(false);
+const responsibilityUser = ref<UserInfo>({});
+
+const responsibilityColumns = [
+  { prop: "name", label: "部门", minWidth: 160, showOverflowTooltip: true },
+  {
+    prop: "roles",
+    label: "责任角色",
+    minWidth: 200,
+    formatter: (row: NonNullable<UserInfo["responsible_depts"]>[number]) => row.roles.join("、"),
+  },
+];
+
+function responsibleDeptCell(row: UserInfo) {
+  const count = row.responsible_depts?.length ?? 0;
+  if (!count) return "—";
+  return h(
+    ElButton,
+    {
+      link: true,
+      type: "primary",
+      onClick: () => {
+        responsibilityUser.value = row;
+        responsibilityDialogVisible.value = true;
+      },
+    },
+    () => `${count} 个`
+  );
 }
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -531,8 +625,9 @@ const userDetailItems: DescriptionsItem[] = [
   { label: "用户名", prop: "name" },
   { label: "性别", prop: "gender", slot: "gender" }, // 三种状态 Tag
   { label: "部门", prop: "dept_name" },
-  { label: "角色授权", prop: "roles", slot: "roles" }, // 数组 join 渲染
-  { label: "职责及部门授权", prop: "business", slot: "business" }, // 绩效角色 + 部门范围
+  { label: "系统角色", prop: "roles", slot: "roles" }, // 数组 join 渲染
+  { label: "业务角色", prop: "business", slot: "business" }, // 有效业务角色（含周期责任角色）
+  { label: "责任部门", prop: "responsible_depts", slot: "responsible" }, // 当前周期映射授权（只读）
   { label: "岗位", prop: "positions", slot: "positions" }, // 数组 join 渲染
   { label: "邮箱", prop: "email" },
   { label: "手机号", prop: "mobile" },
@@ -785,11 +880,24 @@ const {
         },
       },
       {
-        prop: "dept",
-        label: "部门",
-        minWidth: 100,
+        prop: "dept_name",
+        label: "所属部门",
+        minWidth: 120,
         showOverflowTooltip: true,
-        formatter: (row: UserInfo) => row.dept_name ?? "—",
+        formatter: (row: UserInfo) => row.dept_name || "未设置",
+      },
+      {
+        prop: "business_roles",
+        label: "业务角色",
+        minWidth: 180,
+        formatter: (row: UserInfo) => businessRoleTags(row),
+      },
+      {
+        prop: "responsible_depts",
+        label: "责任部门",
+        minWidth: 110,
+        align: "center",
+        formatter: (row: UserInfo) => responsibleDeptCell(row),
       },
       {
         prop: "gender",
@@ -870,7 +978,7 @@ const userExportContentConfig = computed(() => ({
     }
     const res = await UserAPI.exportUser({
       ...merged,
-      roster_period_code: rosterPeriodCode,
+      roster_scope: rosterScope.value,
     } as UserPageQuery);
     return res.data as Blob;
   },
@@ -964,6 +1072,7 @@ type BusinessRoleRow = {
 
 const formTab = ref<"basic" | "roles" | "business">("basic");
 const businessRoleRows = ref<BusinessRoleRow[]>([]);
+const periodResponsibilities = ref<PerfUserPeriodResponsibility[]>([]);
 const businessGrantsSnapshot = ref("");
 const businessLoading = ref(false);
 const businessLoadFailed = ref(false);
@@ -1008,23 +1117,21 @@ function buildBusinessGrantsPayload() {
     .map((row) => ({ role_code: row.code, dept_ids: row.dept_ids }));
 }
 
-const businessGrantLabels = computed(() =>
-  businessRoleRows.value.filter((row) => row.checked).map((row) => row.name)
-);
-
 async function loadBusinessContext(userId?: number) {
   if (!canViewBusinessIdentity.value || !userId) return;
   const request = drawerRequest;
   businessLoading.value = true;
   businessLoadFailed.value = false;
   try {
-    const [rolesResponse, grantsResponse] = await Promise.all([
+    const [rolesResponse, grantsResponse, detailResponse] = await Promise.all([
       PerfRoleAPI.listRole(),
       PerfUserAPI.getUserRoles(userId),
+      PerfUserAPI.detailUser(userId),
     ]);
     if (request !== drawerRequest) return;
     const roles = rolesResponse.data.data ?? [];
     const grants = grantsResponse.data.data ?? [];
+    periodResponsibilities.value = detailResponse.data.data?.period_responsibilities ?? [];
     const roleByCode = new Map(roles.map((role) => [role.code, role]));
     if (grants.some((grant) => !roleByCode.has(grant.role_code))) {
       businessLoadFailed.value = true;
@@ -1032,6 +1139,7 @@ async function loadBusinessContext(userId?: number) {
     }
     businessRoleRows.value = roles
       .filter((role): role is PerfRoleItem & { code: string } => Boolean(role.code))
+      .filter((role) => !role.period_managed)
       .map((role) => {
         const grant = grants.find((item) => item.role_code === role.code);
         return {
@@ -1142,6 +1250,7 @@ async function resetForm() {
   }
   Object.assign(formData.value, initialFormData);
   businessRoleRows.value = [];
+  periodResponsibilities.value = [];
   businessGrantsSnapshot.value = "";
   businessDeptOptions.value = undefined;
   businessLoading.value = false;

@@ -10,8 +10,9 @@ from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalNodeModel
 from app.modules.perf.constants import ALL_ROLES, FULL_SCOPE_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
 from app.modules.perf.org.model import FieldPermissionModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.crud import current_period, role_holder_counts
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
-from app.modules.perf.period.model import ScheduleModel
+from app.modules.perf.period.model import PeriodModel, ScheduleModel
 from app.modules.system.menu.crud import MenuCRUD
 from app.modules.system.menu.model import MenuModel
 from app.modules.system.user.model import UserRolesModel
@@ -61,7 +62,9 @@ class RoleService:
         - RoleOutSchema: 角色详情响应模型
         """
         obj = await RoleCRUD(self.auth, self.db).get_or_404(id=id, preload=_ROLE_PRELOAD)
-        return RoleOutSchema.model_validate(obj)
+        result = RoleOutSchema.model_validate(obj)
+        await self._fill_holder_counts([result])
+        return result
 
     async def get_options(self) -> list[dict[str, Any]]:
         """获取角色下拉选项，委托给 RoleCRUD"""
@@ -82,7 +85,9 @@ class RoleService:
         - list[RoleOutSchema]: 角色响应模型列表
         """
         role_list = await RoleCRUD(self.auth, self.db).get_list(search=search_to_dict(search), order_by=order_by, preload=_ROLE_PRELOAD)
-        return [RoleOutSchema.model_validate(role) for role in role_list]
+        result = [RoleOutSchema.model_validate(role) for role in role_list]
+        await self._fill_holder_counts(result)
+        return result
 
     async def page(
         self,
@@ -103,7 +108,7 @@ class RoleService:
         - dict: 分页结果（结构由 ``CRUD.page`` 返回约定）
         """
         offset = (page_no - 1) * page_size
-        return await RoleCRUD(self.auth, self.db).page(
+        page_result = await RoleCRUD(self.auth, self.db).page(
             offset=offset,
             limit=page_size,
             order_by=order_by or [{"id": "asc"}],
@@ -111,6 +116,8 @@ class RoleService:
             out_schema=RoleOutSchema,
             preload=_ROLE_PRELOAD,
         )
+        await self._fill_holder_counts(page_result.items)
+        return page_result
 
     async def create(self, data: RoleCreateSchema) -> RoleOutSchema:
         """
@@ -350,6 +357,37 @@ class RoleService:
             raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
         if any(role.duty_code is not None for role in changed) and not await self._is_system_admin():
             raise CustomException(msg="仅系统管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
+        if status != 0 and changed:
+            await self._assert_no_period_grants([role.id for role in changed], "该角色仍承担周期责任授权，不能停用")
+
+    async def _assert_no_period_grants(self, role_ids: list[int], message: str) -> None:
+        """仍被已确认周期引用的角色不能通过普通编辑操作失效，避免破坏有效周期授权。"""
+        if not role_ids:
+            return
+        linked = await self.db.scalar(
+            select(PeriodRoleGrantModel.role_id)
+            .join(PeriodModel, PeriodModel.id == PeriodRoleGrantModel.period_id)
+            .where(
+                PeriodRoleGrantModel.role_id.in_(role_ids),
+                PeriodModel.is_deleted.is_(False),
+                PeriodModel.status == 0,
+            )
+            .limit(1)
+        )
+        if linked is not None:
+            raise CustomException(msg=message, code=RET.CONFLICT.code)
+
+    async def _fill_holder_counts(self, items: Sequence[RoleOutSchema]) -> None:
+        """按实际有效授权填充持有人数（周期责任角色以当前周期映射为准）。"""
+        if not items:
+            return
+        period = await current_period(self.db)
+        roles = list(
+            await self.db.scalars(select(RoleModel).where(RoleModel.id.in_([item.id for item in items])))
+        )
+        counts = await role_holder_counts(self.db, roles, period.id if period else None)
+        for item in items:
+            item.holder_count = counts.get(item.id, 0)
 
     async def _has_code_references(self, codes: list[str]) -> bool:
         return bool(

@@ -1,5 +1,5 @@
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from unicodedata import normalize
 from urllib.parse import urlparse
 
@@ -229,6 +229,21 @@ class UserUpdateSchema(CurrentUserUpdateSchema):
         return v
 
 
+class UserRoleBriefSchema(BaseModel):
+    """用户持有的业务角色（只读展示）。"""
+
+    code: str = Field(description="角色编码")
+    name: str = Field(description="角色名称")
+
+
+class UserDeptBriefSchema(BaseModel):
+    """用户当前周期的责任部门（只读展示）。"""
+
+    id: int = Field(description="部门ID")
+    name: str = Field(description="部门名称")
+    roles: list[str] = Field(default_factory=list, description="该部门下承担的责任角色名称")
+
+
 class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
     """用户管理列表/详情响应（精简版，不含大字段嵌套）"""
 
@@ -248,9 +263,11 @@ class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):
     role_ids: list[int] | None = Field(default=[], description="角色ID列表")
     system_role_ids: list[int] = Field(default_factory=list, description="系统角色ID列表")
     position_ids: list[int] | None = Field(default=[], description="岗位ID列表")
-    dept_name: str | None = Field(default=None, description="部门名称")
+    dept_name: str | None = Field(default=None, description="所属部门名称；空表示未设置")
     is_superuser: bool = Field(default=False, description="是否超管")
     last_login: DateTimeStr | None = Field(default=None, description="最后登录时间")
+    business_roles: list[UserRoleBriefSchema] = Field(default_factory=list, description="有效业务角色")
+    responsible_depts: list[UserDeptBriefSchema] = Field(default_factory=list, description="当前周期责任部门")
 
 
 class CurrentUserOutSchema(UserOutSchema):
@@ -275,7 +292,10 @@ class UserQueryParam(BaseQueryParam, UserByQueryParam):
     - 业务字段：用户名、名称、手机号、邮箱、部门、状态
     """
 
-    roster_period_code: str | None = Field(None, min_length=1, max_length=20, description="限定周期名册及系统账号")
+    roster_scope: Literal["current", "all"] | None = Field(
+        default=None,
+        description="名册范围：current=当前考核周期责任人员及系统账号（默认），all=全部保留账号",
+    )
     username: str | None = Field(None, description="用户名", json_schema_extra={"q": "like"})
     name: str | None = Field(None, description="名称", json_schema_extra={"q": "like"})
     mobile: str | None = Field(None, description="手机号", pattern=r"^1[3-9]\d{9}$", json_schema_extra={"q": "eq"})

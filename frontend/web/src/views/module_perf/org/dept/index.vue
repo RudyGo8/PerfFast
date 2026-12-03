@@ -31,6 +31,13 @@
 
       <ElSplitterPanel :min="520">
         <div class="flex flex-col h-full min-w-0 min-h-0 pl-2">
+          <ElAlert
+            v-if="embedded"
+            class="mb-3 shrink-0"
+            type="info"
+            :closable="false"
+            title="部门负责人 / 签约甲方 / 人力 BP 由「人员映射」确认时同步，此处只维护部门基础属性"
+          />
           <ElCard class="fa-card-xs mt-0 shrink-0 mb-3" shadow="hover">
             <template #header>
               <b>{{ t("module_perf.dept.detailTitle") }}</b>
@@ -154,7 +161,6 @@ import PerfDeptAPI, {
   type PerfDeptItem,
   type PerfDeptQuery,
 } from "@/api/module_perf/dept";
-import PerfUserAPI from "@/api/module_perf/user";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
@@ -201,8 +207,6 @@ const activeDeptId = ref<number>();
 const detailLoading = ref(false);
 const detailData = ref<PerfDeptItem>({});
 const deptTreeOptions = ref<CascaderNode[]>([]);
-const userOptions = ref<Array<{ value: number; label: string }>>([]);
-const userNameMap = ref(new Map<number, string>());
 
 const createLoading = ref(false);
 const moreLoading = ref(false);
@@ -404,12 +408,6 @@ const initialFormData: PerfDeptForm = {
   description: undefined,
   dept_type: undefined,
   system_name: undefined,
-  head_id: undefined,
-  head_name: undefined,
-  party_a_id: undefined,
-  party_a_name: undefined,
-  bp_id: undefined,
-  bp_name: undefined,
 };
 
 const formData = ref<PerfDeptForm>({ ...initialFormData });
@@ -425,18 +423,6 @@ const rules = reactive({
   status: [{ required: true, message: "请选择状态", trigger: "change" }],
 });
 
-/** 负责人/甲方/BP 只有 id 变更，提交前用选项回填姓名快照（选项未加载时保留原快照） */
-function withUserSnapshots(form: PerfDeptForm): PerfDeptForm {
-  const nameOf = (id?: number | null, current?: string) =>
-    id == null ? "" : (userNameMap.value.get(id) ?? current ?? "");
-  return {
-    ...form,
-    head_name: nameOf(form.head_id, form.head_name),
-    party_a_name: nameOf(form.party_a_id, form.party_a_name),
-    bp_name: nameOf(form.bp_id, form.bp_name),
-  };
-}
-
 const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
   useCrudForm<PerfDeptForm>({
     formData,
@@ -445,8 +431,8 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     dataFormRef,
     formRenderKey: deptFormRenderKey,
     detailApi: PerfDeptAPI.detailDept,
-    createApi: (form) => PerfDeptAPI.createDept(withUserSnapshots(form)),
-    updateApi: (id, form) => PerfDeptAPI.updateDept(id, withUserSnapshots(form)),
+    createApi: (form) => PerfDeptAPI.createDept(form),
+    updateApi: (id, form) => PerfDeptAPI.updateDept(id, form),
     titles: {
       create: t("module_perf.dept.create"),
       update: t("module_perf.dept.update"),
@@ -513,42 +499,6 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
     props: { placeholder: "请输入所属体系", maxlength: 50 },
   },
   {
-    key: "head_id",
-    label: "负责人",
-    type: "select",
-    span: 12,
-    props: {
-      options: userOptions.value,
-      filterable: true,
-      clearable: true,
-      placeholder: "请选择负责人",
-    },
-  },
-  {
-    key: "party_a_id",
-    label: "甲方",
-    type: "select",
-    span: 12,
-    props: {
-      options: userOptions.value,
-      filterable: true,
-      clearable: true,
-      placeholder: "请选择甲方",
-    },
-  },
-  {
-    key: "bp_id",
-    label: "BP",
-    type: "select",
-    span: 12,
-    props: {
-      options: userOptions.value,
-      filterable: true,
-      clearable: true,
-      placeholder: "请选择 BP",
-    },
-  },
-  {
     key: "status",
     label: "状态",
     type: "radiogroup",
@@ -573,16 +523,6 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
 async function loadDeptTree() {
   const res = await PerfDeptAPI.treeDept();
   deptTreeOptions.value = formatTree(res.data.data ?? []);
-}
-
-async function loadUserOptions() {
-  const res = await PerfUserAPI.listUser({ page_no: 1, page_size: 100 });
-  const items = (res.data.data.items ?? []).filter((u) => u.id != null);
-  userOptions.value = items.map((u) => ({
-    value: Number(u.id),
-    label: u.name ? `${u.name}${u.username ? `（${u.username}）` : ""}` : (u.username ?? ""),
-  }));
-  userNameMap.value = new Map(items.map((u) => [Number(u.id), u.name ?? u.username ?? ""]));
 }
 
 async function loadDeptDetail(id: number) {
@@ -670,7 +610,7 @@ async function handleMoreClick(value: "enable" | "disable") {
 }
 
 onMounted(async () => {
-  await Promise.all([loadDeptTree(), loadUserOptions()]);
+  await loadDeptTree();
 });
 </script>
 

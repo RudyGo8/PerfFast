@@ -60,6 +60,7 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
     ])
     await db.flush()
     db.add_all([UserRolesModel(user_id=32, role_id=1), UserRolesModel(user_id=32, role_id=2),
+                UserRolesModel(user_id=32, role_id=3),
                 UserRoleDeptModel(user_id=32, role_id=2, dept_id=8)])
     await db.flush()
     native = UserService(super_auth, db)
@@ -77,20 +78,25 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
     ordinary = UserService(AuthSchema(user=CoreUserSchema(id=32)), db)
     with pytest.raises(CustomException, match="仅超级管理员"):
         await ordinary._validate_employee_number_change("9999", user_id=32)
-    assert await role_ids() == {1, 2}
+    assert await role_ids() == {1, 2, 3}
     await native.update(32, UserUpdateSchema(role_ids=[]))
-    assert await role_ids() == {2}
+    assert await role_ids() == {2, 3}
     assert (await perf.get_role_grants(32))[0].dept_ids == [8]
 
     await native.update(32, UserUpdateSchema(role_ids=[1]))
-    await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="dept_head", dept_ids=[8])])
-    assert await role_ids() == {1, 3}
+    await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="editor", dept_ids=[8])])
+    assert await role_ids() == {1, 2, 3}
     assert (await perf.get_role_grants(32))[0].dept_ids == [8]
+
+    # 周期责任角色由组织架构人员映射维护，用户管理不能授予或收回
+    with pytest.raises(CustomException, match="组织架构人员映射"):
+        await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="dept_head", dept_ids=[8])])
+    assert await role_ids() == {1, 2, 3}
 
     await perf.set_status(BatchSetAvailable(ids=[32], status=1))
     row = await db.get(UserModel, 32)
     assert row.status == 1 and row.auth_revision == 1
-    assert await role_ids() == {1, 3}
+    assert await role_ids() == {1, 2, 3}
     assert (await perf.get_role_grants(32))[0].dept_ids == [8]
     await native.set_available(BatchSetAvailable(ids=[32], status=0))
     assert row.status == 0 and row.auth_revision == 2
@@ -105,11 +111,44 @@ def test_user_legacy_grants_cannot_become_enabled_permissions():
     assert LoginService._collect_permissions(user) == ([], [])
 
 
-def test_user_management_can_filter_period_roster(test_client, auth_headers):
+@pytest.mark.asyncio
+async def test_roster_scope_uses_current_period_and_system_accounts(db, super_auth):  # noqa: F811
+    from sqlalchemy import select
+
+    from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+    from app.modules.perf.period.model import PeriodModel
+    from app.modules.system.dept.model import DeptModel
+    from app.modules.system.role.model import RoleModel
+    from app.modules.system.user.crud import UserCRUD
+    from app.modules.system.user.model import UserModel, UserRolesModel
+
+    db.add_all([
+        UserModel(id=1, username="root", name="Root", password="unused", is_superuser=True),
+        UserModel(id=2, username="head", name="Head", password="unused"),
+        UserModel(id=3, username="other", name="Other", password="unused"),
+        PeriodModel(id=1, period_code="TEST-H1", name="测试周期", is_current=True),
+        RoleModel(id=1, name="普通用户", code="USER"),
+        RoleModel(id=2, name="部门负责人", code="dept_head"),
+        DeptModel(id=1, name="部门一", code="D1"),
+        UserRolesModel(user_id=1, role_id=1),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=2, user_id=2),
+    ])
+    await db.flush()
+    crud = UserCRUD(super_auth, db)
+
+    async def visible_ids(**kwargs) -> set[int]:
+        conditions = await crud._build_conditions(**kwargs)
+        return set(await db.scalars(select(UserModel.id).where(*conditions)))
+
+    assert await visible_ids() == {1, 2}, "默认名册=当前周期责任人员+系统账号，不含其他保留账号"
+    assert await visible_ids(roster_scope="all") == {1, 2, 3}, "切换后可查询其他保留账号"
+
+
+def test_user_management_list_keeps_roster_scope_param(test_client, auth_headers):
     response = test_client.get(
         "/system/user/list",
         headers=auth_headers,
-        params={"roster_period_code": "no-such-period", "page_size": 100},
+        params={"roster_scope": "all", "page_size": 100},
     )
     assert response.status_code == 200, response.text
     assert {item["username"] for item in response.json()["data"]["items"]} == {"super", "admin", "user"}

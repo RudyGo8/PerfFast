@@ -2,14 +2,14 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.base_crud import CRUDBase
 from app.core.base_schema import AuthSchema
 
-from .model import UserModel
+from .model import UserModel, UserRolesModel
 from .schema import UserCreateSchema, UserUpdateSchema
 
 
@@ -20,28 +20,30 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
         super().__init__(model=UserModel, auth=auth, db=db)
 
     async def _build_conditions(self, include_deleted: bool = False, **kwargs) -> list[ColumnElement]:
-        roster_period_code = kwargs.pop("roster_period_code", None)
-        roster_dept_filter = kwargs.pop("dept_id", None) if roster_period_code is not None else None
+        roster_scope = kwargs.pop("roster_scope", None)
         conditions = await super()._build_conditions(include_deleted=include_deleted, **kwargs)
-        if roster_period_code is None:
+        if roster_scope == "all":
             return conditions
 
+        # 默认名册 = 当前周期责任人员 + 持有系统角色的账号；周期从库中读取，不写死周期编码。
+        from app.modules.perf.org_mapping.crud import current_period
         from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
-        from app.modules.perf.period.model import PeriodModel
+        from app.modules.system.role.model import RoleModel
 
-        roster = (
-            select(PeriodRoleGrantModel.user_id)
-            .join(PeriodModel, PeriodModel.id == PeriodRoleGrantModel.period_id)
-            .where(PeriodModel.period_code == roster_period_code, PeriodModel.is_deleted.is_(False))
+        period = await current_period(self.db)
+        if period is None:
+            return conditions
+        roster = select(PeriodRoleGrantModel.user_id).where(PeriodRoleGrantModel.period_id == period.id)
+        system_accounts = (
+            select(UserRolesModel.user_id)
+            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+            .where(
+                RoleModel.duty_code.is_(None),
+                RoleModel.status == 0,
+                RoleModel.is_deleted.is_(False),
+            )
         )
-        conditions.append(or_(UserModel.id.in_(roster), UserModel.username.in_(("super", "admin", "user"))))
-        if roster_dept_filter is not None:
-            dept_id = roster_dept_filter[1] if isinstance(roster_dept_filter, tuple) else roster_dept_filter
-            mapped_users = roster.where(PeriodRoleGrantModel.dept_id == dept_id)
-            conditions.append(or_(
-                UserModel.dept_id == dept_id,
-                and_(UserModel.dept_id.is_(None), UserModel.id.in_(mapped_users)),
-            ))
+        conditions.append(or_(UserModel.id.in_(roster), UserModel.id.in_(system_accounts)))
         return conditions
 
     async def create_obj_crud(self, data: UserCreateSchema) -> UserModel | None:

@@ -47,6 +47,29 @@ async def test_fixed_business_role_cannot_be_renamed(db, super_auth):
     assert (await db.get(RoleModel, 2)).code == "emt"
 
 
+async def test_period_role_holder_count_and_disable_protection(db, super_auth):
+    """周期责任角色持有人数按映射授权统计，且不能被普通编辑操作停用。"""
+    db.add_all([
+        PeriodModel(id=1, period_code="TEST-H2", name="测试周期", is_current=True),
+        UserModel(id=1, username="root", name="Root", password="unused", is_superuser=True),
+        UserModel(id=2, username="head", name="Head", password="unused"),
+        DeptModel(id=1, name="部门一", code="D1"),
+        RoleModel(id=1, name="部门负责人", code="dept_head"),
+        UserRolesModel(user_id=2, role_id=1),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=1, user_id=2),
+    ])
+    await db.flush()
+    service = RoleService(super_auth, db)
+
+    detail = await service.detail(1)
+    assert detail.role_type == "period"
+    assert detail.holder_count == 1
+
+    with pytest.raises(CustomException, match="周期责任授权"):
+        await service.set_available(BatchSetAvailable(ids=[1], status=1))
+    assert (await db.get(RoleModel, 1)).status == 0
+
+
 async def test_superuser_can_create_edit_delete_and_recreate_unused_business_role(db, super_auth):
     service = RoleService(super_auth, db)
     data = RoleCreateSchema(name="人力 BP", code="hrbp")

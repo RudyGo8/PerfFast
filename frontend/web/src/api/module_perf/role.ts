@@ -10,6 +10,8 @@ export interface PerfRoleItem extends BaseType {
   duty_code?: PerfRoleCode | null;
   description?: string;
   status?: number;
+  /** 周期责任角色：只能通过组织架构人员映射维护 */
+  period_managed?: boolean;
 }
 
 const PerfRoleAPI = {

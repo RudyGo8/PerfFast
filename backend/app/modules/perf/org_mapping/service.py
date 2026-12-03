@@ -127,21 +127,29 @@ class OrgMappingService:
             raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
         return period
 
-    async def _require_editor(self) -> None:
+    async def _can_edit(self, period: PeriodModel | None = None) -> bool:
         if self.auth.user.is_superuser:
-            return
+            return period is None or period.status == 0
         scope = await resolve_scope_dept_ids(self.auth, self.db)
-        if not EDIT_PERMISSIONS.issubset(self.auth.permissions) or scope is not None:
+        return (
+            EDIT_PERMISSIONS.issubset(self.auth.permissions)
+            and scope is None
+            and (period is None or period.status == 0)
+        )
+
+    async def _require_editor(self) -> None:
+        if not await self._can_edit():
             raise CustomException(msg="当前用户无权同步完整周期人员映射", code=RET.FORBIDDEN.code)
 
     async def detail(self, period_id: int) -> MappingResult:
-        await self._period(period_id)
+        period = await self._period(period_id)
         scope = await resolve_scope_dept_ids(self.auth, self.db, period_id=period_id)
         mappings, grants = await self._current(period_id, scope=scope)
         return MappingResult(
             rows=[MappingRow.model_validate(row.source) for row in mappings],
             grants=grants,
             confirmed=await self._confirmed(period_id),
+            can_write=await self._can_edit(period),
         )
 
     async def _confirmed(self, period_id: int) -> bool:
@@ -304,6 +312,9 @@ class OrgMappingService:
                         role_id = next((role.id for role in duty_roles if role.code == role_code), None)
                     elif role_id is None:
                         role_id = next((role.id for role in duty_roles if role.id in held), None)
+                    if role_id is None:
+                        # 映射确认负责建立角色绑定：未持有同职责自定义角色时使用内置职责角色。
+                        role_id = next((role.id for role in duty_roles if role.code == role_code), None)
                 if role_id is None or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
                     issues.append(
                         MappingIssue(
@@ -383,18 +394,21 @@ class OrgMappingService:
             raise CustomException(msg="映射或授权已变化，请重新预览", code=RET.CONFLICT.code)
         if not preview.can_confirm:
             raise CustomException(msg="部门或责任人存在未匹配或冲突，请修正后重新预览", code=RET.CONFLICT.code)
-        if period.period_code.strip().upper() == STRICT_PERIOD_CODE:
-            role_pairs = {(grant.user_id, grant.role_id) for grant in preview.grants}
-            for user_id, role_id in sorted(role_pairs):
-                if await self.db.get(UserRolesModel, (user_id, role_id)) is None:
-                    self.db.add(UserRolesModel(user_id=user_id, role_id=role_id))
-            await self.db.flush()
+        # 确认即同步用户角色绑定：责任角色由本页维护，其他入口不得重复授予。
+        bound = 0
+        for user_id, role_id in sorted({(grant.user_id, grant.role_id) for grant in preview.grants}):
+            if await self.db.get(UserRolesModel, (user_id, role_id)) is None:
+                self.db.add(UserRolesModel(user_id=user_id, role_id=role_id))
+                bound += 1
+        await self.db.flush()
+
         existing, _ = await self._current(period_id)
-        if [row.source for row in existing] != [row.model_dump() for row in rows] or any(row.dept_id != plan.departments[row.row_number] for row in existing):
+        rows_changed = [row.source for row in existing] != [row.model_dump() for row in rows] or any(
+            row.dept_id != plan.departments[row.row_number] for row in existing
+        )
+        if rows_changed:
             await self.db.execute(delete(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id))
             self.db.add_all([PeriodOrgMappingModel(period_id=period_id, row_number=index, dept_id=plan.departments[index], source=row.model_dump()) for index, row in enumerate(rows, start=1)])
-        elif not (preview.added or preview.removed):
-            return MappingResult(rows=rows, grants=preview.grants, confirmed=bool(existing))
 
         # Only mutate mapping-owned records for this cycle. Leave existing workflows and manual grants intact.
         for grant in preview.removed:
@@ -406,6 +420,10 @@ class OrgMappingService:
                 )
             )
         self.db.add_all([PeriodRoleGrantModel(period_id=period_id, dept_id=grant.dept_id, role_id=grant.role_id, user_id=grant.user_id) for grant in preview.added])
+        profiles_changed = await self._sync_dept_profiles(period, plan, preview.grants)
+        grants_changed = bool(preview.added or preview.removed)
+        if not (rows_changed or grants_changed or profiles_changed or bound):
+            return MappingResult(rows=rows, grants=preview.grants, confirmed=bool(existing), can_write=True)
         await record_audit_log(
             self.db,
             operator_id=self.auth.user.id,
@@ -416,6 +434,51 @@ class OrgMappingService:
             target_id=period_id,
             change_summary="确认周期人员部门映射",
             before_data={"rows": len(existing), "removed_grants": len(preview.removed)},
-            after_data={"rows": len(rows), "added_grants": len(preview.added)},
+            after_data={
+                "rows": len(rows),
+                "added_grants": len(preview.added),
+                "bound_roles": bound,
+                "synced_profiles": profiles_changed,
+            },
         )
-        return MappingResult(rows=rows, grants=preview.grants, confirmed=True)
+        return MappingResult(rows=rows, grants=preview.grants, confirmed=True, can_write=True)
+
+    async def _sync_dept_profiles(self, period: PeriodModel, plan: PlannedMapping, grants: list[GrantView]) -> int:
+        """当前周期确认后，把三类责任人快照同步到部门画像。
+
+        画像不再单独编辑责任关系；合约/评审等旧读路径仍按画像快照取默认值，
+        所以确认时必须把最新责任关系落到画像，历史周期不回溯改写。
+        """
+        if not period.is_current or not plan.departments:
+            return 0
+        dept_ids = set(plan.departments.values())
+        profiles = {
+            profile.dept_id: profile
+            for profile in await self.db.scalars(
+                select(DeptProfileModel).where(
+                    DeptProfileModel.dept_id.in_(dept_ids),
+                    DeptProfileModel.is_deleted.is_(False),
+                )
+            )
+        }
+        people: dict[int, dict[str, tuple[int, str]]] = defaultdict(dict)
+        for grant in grants:
+            people[grant.dept_id][grant.role_code] = (grant.user_id, grant.user_name)
+        changed = 0
+        for dept_id, profile in profiles.items():
+            assignments = people.get(dept_id, {})
+            values = {
+                "head_id": assignments.get("dept_head", (None, ""))[0],
+                "head_name": assignments.get("dept_head", (None, ""))[1],
+                "party_a_id": assignments.get("contract_party_a", (None, ""))[0],
+                "party_a_name": assignments.get("contract_party_a", (None, ""))[1],
+                "bp_id": assignments.get("hrbp", (None, ""))[0],
+                "bp_name": assignments.get("hrbp", (None, ""))[1] or None,
+            }
+            if all(getattr(profile, field) == value for field, value in values.items()):
+                continue
+            for field, value in values.items():
+                setattr(profile, field, value)
+            profile.updated_id = self.auth.user.id
+            changed += 1
+        return changed

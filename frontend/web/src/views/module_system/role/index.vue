@@ -73,6 +73,12 @@
           :items="roleDetailItems"
           max-height="70vh"
         >
+          <template #role_type>
+            {{ roleTypeLabel(detailFormData) }}
+          </template>
+          <template #holder_count>
+            {{ detailFormData.holder_count ?? 0 }}
+          </template>
           <template #duty_code>
             {{ dutyLabel(detailFormData.duty_code, detailFormData.code, detailFormData.category) }}
           </template>
@@ -157,6 +163,7 @@ import RoleAPI, {
   CONFIGURABLE_ROLE_DUTIES,
   type RoleCategory,
   type RoleDutyCode,
+  type RoleType,
   type RoleForm,
   type RoleTable,
   type TablePageQuery,
@@ -234,6 +241,18 @@ const dutyOptions = computed(() =>
 function dutyLabel(duty?: RoleDutyCode | null, code?: string, category?: RoleCategory) {
   const activeDuty = duty === undefined && category === "business" ? code : duty;
   return activeDuty ? t(`roleManagement.duties.${activeDuty}`) : t("roleManagement.noDuty");
+}
+
+const ROLE_TYPE_LABELS: Record<RoleType, string> = {
+  system: "系统角色",
+  period: "周期责任角色",
+  function: "固定职能角色",
+  delegated: "委托角色",
+};
+
+function roleTypeLabel(row: RoleTable) {
+  const type = row.role_type ?? (row.category === "business" ? "function" : "system");
+  return ROLE_TYPE_LABELS[type] ?? type;
 }
 
 function generalScopeLabel(row?: Partial<RoleTable>) {
@@ -425,6 +444,8 @@ const roleDetailItems = computed<
   { label: "角色名称", prop: "name" },
   { label: "排序", prop: "order" },
   { label: "角色编码", prop: "code" },
+  { label: "角色类型", prop: "role_type", slot: "role_type" },
+  { label: "持有人数", prop: "holder_count", slot: "holder_count" },
   { label: t("roleManagement.duty"), prop: "duty_code", slot: "duty_code" },
   { label: t("roleManagement.genericScope"), prop: "data_scope", slot: "data_scope" },
   { label: "所属部门", prop: "depts", slot: "depts" },
@@ -648,6 +669,19 @@ const {
       { type: "globalIndex", width: 56, label: "序号", align: "right" },
       { prop: "name", label: "角色名称", minWidth: 120, showOverflowTooltip: true },
       { prop: "code", label: "角色编码", minWidth: 130, showOverflowTooltip: true },
+      {
+        prop: "role_type",
+        label: "角色类型",
+        minWidth: 120,
+        formatter: (row: RoleTable) => roleTypeLabel(row),
+      },
+      {
+        prop: "holder_count",
+        label: "持有人数",
+        width: 96,
+        align: "right",
+        formatter: (row: RoleTable) => String(row.holder_count ?? 0),
+      },
       {
         prop: "duty_code",
         label: t("roleManagement.duty"),

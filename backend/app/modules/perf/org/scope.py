@@ -205,6 +205,24 @@ async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
     return _role_codes(role for role in roles.values() if role.duty is None or role == selected)
 
 
+async def _current_period_id(db: AsyncSession) -> int | None:
+    """当前启用的考核周期ID；没有当前周期时不猜测。"""
+    cache = _scope_cache(db)
+    key = ("current_period",)
+    if key not in cache:
+        cache[key] = await db.scalar(
+            select(PeriodModel.id)
+            .where(
+                PeriodModel.is_current.is_(True),
+                PeriodModel.status == 0,
+                PeriodModel.is_deleted.is_(False),
+            )
+            .order_by(PeriodModel.id)
+            .limit(1)
+        )
+    return cache[key]
+
+
 async def _period_grants(db: AsyncSession, period_id: int) -> tuple[bool, dict[int, dict[int, set[int]]]]:
     """读取某周期的人员映射授权。
 
@@ -270,7 +288,10 @@ async def role_dept_grants_map(
     if not roles:
         return result
 
-    mapped_active, grants_by_user = await _period_grants(db, period_id) if period_id is not None else (False, {})
+    # 未指定周期时按当前周期解析责任角色：责任人调整后管理页与业务页同步收敛，
+    # 只有未确认映射的周期才回落到全局授予。编制人授权仍按原口径，不随此默认放宽。
+    mapping_period_id = period_id if period_id is not None else await _current_period_id(db)
+    mapped_active, grants_by_user = await _period_grants(db, mapping_period_id) if mapping_period_id is not None else (False, {})
     mapped = grants_by_user.get(auth.user.id, {})
     direct = [role for role in roles if not (mapped_active and role.duty in PERIOD_MAPPED_ROLES)]
 

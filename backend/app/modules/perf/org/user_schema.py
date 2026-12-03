@@ -29,6 +29,9 @@ class PerfRoleOutSchema(BaseModel):
     duty_code: str | None = Field(default=None, description="绩效职责")
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
     description: str | None = Field(default=None, description="备注")
+    period_managed: bool = Field(
+        default=False, description="是否周期责任角色（只能通过组织架构人员映射维护）"
+    )
 
 
 class UserRoleGrantSchema(BaseModel):
@@ -61,7 +64,21 @@ class PerfUserOutSchema(BaseModel):
     role_codes: list[str] = Field(default_factory=list, description="已授予的业务角色码")
 
 
-class PerfUserDetailOutSchema(PerfUserOutSchema):
-    """用户详情响应，附带角色授予明细（全局授予 + 带部门的授予）。"""
+class PeriodResponsibilitySchema(BaseModel):
+    """当前周期责任授权（只读；由组织架构人员映射确认产生）。"""
 
-    role_grants: list[UserRoleGrantSchema] = Field(default_factory=list, description="角色授予明细")
+    role_code: str = Field(description="责任角色编码")
+    role_name: str = Field(description="责任角色名称")
+    dept_id: int = Field(description="责任部门ID")
+    dept_name: str = Field(description="责任部门名称")
+
+
+class PerfUserDetailOutSchema(PerfUserOutSchema):
+    """用户详情响应，附带可编辑的角色授予与只读的周期责任授权。"""
+
+    role_grants: list[UserRoleGrantSchema] = Field(
+        default_factory=list, description="非周期责任角色的授予明细（可编辑）"
+    )
+    period_responsibilities: list[PeriodResponsibilitySchema] = Field(
+        default_factory=list, description="当前周期责任授权（只读，由组织架构维护）"
+    )

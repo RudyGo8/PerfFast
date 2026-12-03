@@ -11,7 +11,6 @@ from app.modules.perf.org.model import DeptProfileModel, FeishuDeptModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.dept.service import DeptService as SystemDeptService
-from app.modules.system.user.model import UserModel
 from app.utils.common_util import get_child_id_map, get_child_recursion, traversal_to_tree
 
 from .dept_schema import (
@@ -80,9 +79,6 @@ class DeptService:
         await self._ensure_parent(parent_id=data.parent_id)
         await self._ensure_name_available(name=data.name, parent_id=data.parent_id)
         await self._ensure_code_available(code=data.code)
-        head_name = await self._resolve_person_name(user_id=data.head_id, label="部门负责人")
-        party_a_name = await self._resolve_person_name(user_id=data.party_a_id, label="甲方")
-        bp_name = await self._resolve_person_name(user_id=data.bp_id, label="BP")
         await self._ensure_feishu_dept(feishu_dept_id=data.feishu_dept_id)
 
         user_id = self.auth.user.id
@@ -104,12 +100,8 @@ class DeptService:
                 dept_id=dept.id,
                 dept_type=data.dept_type,
                 system_name=data.system_name,
-                head_id=data.head_id,
-                head_name=head_name,
-                party_a_id=data.party_a_id,
-                party_a_name=party_a_name,
-                bp_id=data.bp_id,
-                bp_name=bp_name or None,
+                head_name="",
+                party_a_name="",
                 feishu_dept_id=data.feishu_dept_id,
                 created_id=user_id,
                 updated_id=user_id,
@@ -124,9 +116,6 @@ class DeptService:
         await self._ensure_parent(parent_id=data.parent_id, self_id=id)
         await self._ensure_name_available(name=data.name, parent_id=data.parent_id, exclude_id=id)
         await self._ensure_code_available(code=data.code, exclude_id=id)
-        head_name = await self._resolve_person_name(user_id=data.head_id, label="部门负责人")
-        party_a_name = await self._resolve_person_name(user_id=data.party_a_id, label="甲方")
-        bp_name = await self._resolve_person_name(user_id=data.bp_id, label="BP")
         await self._ensure_feishu_dept(feishu_dept_id=data.feishu_dept_id)
 
         user_id = self.auth.user.id
@@ -140,16 +129,14 @@ class DeptService:
 
         profile = await self.db.scalar(select(DeptProfileModel).where(DeptProfileModel.dept_id == id))
         if profile is None:
-            profile = DeptProfileModel(dept_id=id, created_id=user_id, updated_id=user_id)
+            profile = DeptProfileModel(
+                dept_id=id, dept_type=data.dept_type, head_name="", party_a_name="",
+                created_id=user_id, updated_id=user_id,
+            )
             self.db.add(profile)
+        # 责任人快照由组织架构人员映射确认时同步，部门编辑只维护基础属性
         profile.dept_type = data.dept_type
         profile.system_name = data.system_name
-        profile.head_id = data.head_id
-        profile.head_name = head_name
-        profile.party_a_id = data.party_a_id
-        profile.party_a_name = party_a_name
-        profile.bp_id = data.bp_id
-        profile.bp_name = bp_name or None
         profile.feishu_dept_id = data.feishu_dept_id
         profile.is_deleted = False
         profile.deleted_time = None
@@ -329,18 +316,6 @@ class DeptService:
         exist_id = await self.db.scalar(select(DeptModel.id).where(*conditions).limit(1))
         if exist_id is not None:
             raise CustomException(msg="部门编码已存在")
-
-    async def _resolve_person_name(self, user_id: int | None, label: str) -> str:
-        """按用户 ID 取姓名快照；未指定人员时返回空串"""
-        if user_id is None:
-            return ""
-
-        user = await self.db.scalar(
-            select(UserModel).where(UserModel.id == user_id, UserModel.is_deleted == False)  # noqa: E712
-        )
-        if user is None:
-            raise CustomException(msg=f"所选{label}不存在")
-        return user.name
 
     async def _ensure_feishu_dept(self, feishu_dept_id: int | None) -> None:
         """校验飞书部门镜像存在（只读镜像，不允许写入不存在的映射）"""

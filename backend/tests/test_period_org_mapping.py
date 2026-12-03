@@ -177,6 +177,66 @@ async def test_period_mapping_grants_reach_hrbp_and_party_a(mapping_db):
     assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=2)), mapping_db, period_id=1) == [1]
 
 
+async def test_confirmed_mapping_syncs_profile_and_effective_roles(mapping_db):
+    """当前周期确认后：画像责任人快照、有效角色、责任部门与角色持有人数使用同一口径。"""
+    from app.modules.perf.org_mapping.crud import effective_roles, responsible_grants, role_holder_counts
+
+    period = await mapping_db.get(PeriodModel, 2)
+    period.is_current = True
+    await mapping_db.flush()
+    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
+    rows = [mapping_row()]
+    preview = await service.preview(2, rows)
+    await service.confirm(2, rows, preview.preview_token)
+
+    profile = await mapping_db.scalar(select(DeptProfileModel).where(DeptProfileModel.dept_id == 1))
+    assert (profile.head_id, profile.head_name) == (1, "负责人")
+    assert (profile.party_a_id, profile.party_a_name) == (None, "")
+    assert (profile.bp_id, profile.bp_name) == (None, None)
+
+    assert await effective_roles(mapping_db, [1, 2], 2) == {
+        1: [("dept_head", "负责人")],
+        2: [("emt", "EMT")],
+    }
+    assert await responsible_grants(mapping_db, [1], 2) == {1: [(1, "组甲", "dept_head", "负责人")]}
+
+    roles = list(await mapping_db.scalars(select(RoleModel).order_by(RoleModel.id)))
+    assert await role_holder_counts(mapping_db, roles, 2) == {1: 1, 2: 1, 3: 0, 4: 0}
+
+    readonly = OrgMappingService(
+        AuthSchema(user=CoreUserSchema(id=1), permissions=["module_perf:dept:query"]), mapping_db,
+    )
+    assert (await readonly.detail(2)).can_write is False
+    assert (await service.detail(2)).can_write is True
+
+
+async def test_responsibility_change_revokes_old_scope(mapping_db):
+    """责任人变更：旧负责人当前周期范围立即回收，新负责人获得授权，其余授权保留。"""
+    period = await mapping_db.get(PeriodModel, 2)
+    period.is_current = True
+    mapping_db.add(UserModel(id=6, name="新负责人", username="new_head", password="unused"))
+    await mapping_db.flush()
+    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
+
+    first = [mapping_row()]
+    preview = await service.preview(2, first)
+    await service.confirm(2, first, preview.preview_token)
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=1)), mapping_db) == [1]
+
+    second = [mapping_row(dept_head="新负责人", dept_head_employee_no="", user_ids={"dept_head": 6})]
+    preview = await service.preview(2, second)
+    assert [(grant.role_code, grant.user_id) for grant in preview.added] == [("dept_head", 6)]
+    assert [(grant.role_code, grant.user_id) for grant in preview.removed] == [("dept_head", 1)]
+    await service.confirm(2, second, preview.preview_token)
+
+    assert await mapping_db.get(UserRolesModel, (6, 1)) is not None
+    # 旧负责人未指定周期（管理页口径）也按当前周期映射收敛
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=1)), mapping_db) == []
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=6)), mapping_db) == [1]
+    # EMT 等其他有效授权保留
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=2)), mapping_db) == [1]
+
+
 async def test_unmatched_edit_keeps_existing_grant_until_explicit_removal(mapping_db):
     service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
     existing = [mapping_row()]

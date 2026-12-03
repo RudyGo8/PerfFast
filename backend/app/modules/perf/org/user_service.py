@@ -17,9 +17,15 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
-from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE, ROLE_SYSTEM_ADMIN
+from app.modules.perf.constants import (
+    AUDIT_MODULE_PERMISSION,
+    AUDIT_TYPE_UPDATE,
+    PERIOD_MAPPED_ROLES,
+    ROLE_SYSTEM_ADMIN,
+)
 from app.modules.perf.org.model import UserRoleDeptModel
 from app.modules.perf.org.scope import resolve_scope_dept_ids
+from app.modules.perf.org_mapping.crud import current_period, effective_roles, responsible_grants
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.role.service import RoleService
@@ -31,6 +37,7 @@ from .user_schema import (
     PerfUserDetailOutSchema,
     PerfUserOutSchema,
     PerfUserQueryParam,
+    PeriodResponsibilitySchema,
     UserRoleGrantSaveSchema,
     UserRoleGrantSchema,
 )
@@ -82,20 +89,44 @@ class PerfUserService:
         stmt = select(UserModel).options(joinedload(UserModel.dept), selectinload(UserModel.roles)).where(*conditions).order_by(*self._parse_order(order_by)).offset(offset).limit(page_size)
         users = (await self.db.execute(stmt)).scalars().all()
 
+        items = [self._to_list_item(user) for user in users]
+        await self._fill_effective_roles(items)
         return PageResultSchema[PerfUserOutSchema](
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=offset + page_size < total,
-            items=[self._to_list_item(user) for user in users],
+            items=items,
         )
 
     async def detail(self, id: int) -> PerfUserDetailOutSchema:
-        """用户详情：基本信息 + 角色授予明细（全局授予与带部门授予合并展示）。"""
+        """用户详情：基本信息 + 可编辑角色授予 + 只读周期责任授权。"""
         user = await self._get_user_or_404(id, with_relations=True)
         await self._assert_users_visible([user])
         item = self._to_list_item(user)
-        return PerfUserDetailOutSchema(**item.model_dump(), role_grants=await self._load_role_grants(id))
+        await self._fill_effective_roles([item])
+        return PerfUserDetailOutSchema(
+            **item.model_dump(),
+            role_grants=await self._load_role_grants(id),
+            period_responsibilities=await self._period_responsibilities(id),
+        )
+
+    async def _fill_effective_roles(self, items: list[PerfUserOutSchema]) -> None:
+        """列表展示的有效业务角色：周期责任角色只认当前周期映射授权。"""
+        if not items:
+            return
+        period = await current_period(self.db)
+        roles = await effective_roles(self.db, [item.id for item in items], period.id if period else None)
+        for item in items:
+            item.role_codes = [code for code, _name in roles.get(item.id, [])]
+
+    async def _period_responsibilities(self, user_id: int) -> list[PeriodResponsibilitySchema]:
+        period = await current_period(self.db)
+        grants = await responsible_grants(self.db, [user_id], period.id if period else None)
+        return [
+            PeriodResponsibilitySchema(role_code=role_code, role_name=role_name, dept_id=dept_id, dept_name=dept_name)
+            for dept_id, dept_name, role_code, role_name in grants.get(user_id, [])
+        ]
 
     async def get_role_grants(self, id: int) -> list[UserRoleGrantSchema]:
         """查询用户当前业务角色授予。"""
@@ -108,8 +139,8 @@ class PerfUserService:
 
         事务边界由 `db_getter` 的请求级事务提供（与 system 模块一致）：删除旧授予、
         重建 `sys_user_roles` 与 `biz_user_role_dept` 全部落在同一事务内。
-        只重建 8 个业务角色；`sys_role` 中的系统角色（如 SUPER_ADMIN）绑定保持不变，
-        避免绩效页面误删系统权限。
+        只重建可编辑的非周期责任角色；系统角色绑定与周期责任角色绑定保持不变，
+        周期责任关系只能通过组织架构人员映射确认。
         """
         coordinator = UserService(self.auth, self.db)
         user = (await coordinator._lock_users([id], target_in_scope=False, business=True))[0]
@@ -122,6 +153,12 @@ class PerfUserService:
         merged: dict[str, set[int]] = {}
         for item in data:
             merged.setdefault(item.role_code, set()).update(item.dept_ids)
+        period_roles = sorted(set(merged) & PERIOD_MAPPED_ROLES)
+        if period_roles:
+            raise CustomException(
+                msg=f"周期责任角色（{', '.join(period_roles)}）只能通过组织架构人员映射维护",
+                code=RET.FORBIDDEN.code,
+            )
 
         roles: Sequence[RoleModel] = []
         role_id_by_code: dict[str, int] = {}
@@ -159,8 +196,10 @@ class PerfUserService:
         ):
             await coordinator._protect_last_admin([user])
 
-        # 删除旧的业务角色绑定与部门作用域（过滤到业务角色，保留系统角色绑定）
-        business_role_ids = select(RoleModel.id).where(RoleModel.duty_code.is_not(None))
+        # 删除旧的可编辑业务角色绑定与部门作用域：系统角色与周期责任角色绑定都不在此处重建
+        business_role_ids = select(RoleModel.id).where(
+            RoleModel.duty_code.is_not(None), RoleModel.duty_code.not_in(PERIOD_MAPPED_ROLES)
+        )
         await self.db.execute(delete(UserRolesModel).where(UserRolesModel.user_id == id, UserRolesModel.role_id.in_(business_role_ids)))
         await self.db.execute(delete(UserRoleDeptModel).where(UserRoleDeptModel.user_id == id, UserRoleDeptModel.role_id.in_(business_role_ids)))
 
@@ -196,7 +235,7 @@ class PerfUserService:
         )
 
     async def get_role_list(self) -> list[PerfRoleOutSchema]:
-        """返回已配置绩效职责的角色。"""
+        """返回已配置绩效职责的角色；周期责任角色标记为只读。"""
         roles = (
             (
                 await self.db.execute(
@@ -208,7 +247,12 @@ class PerfUserService:
             .scalars()
             .all()
         )
-        return [PerfRoleOutSchema.model_validate(role) for role in roles]
+        return [
+            PerfRoleOutSchema.model_validate(role).model_copy(
+                update={"period_managed": role.duty_code in PERIOD_MAPPED_ROLES}
+            )
+            for role in roles
+        ]
 
     async def _get_user_or_404(self, id: int, with_relations: bool = False) -> UserModel:
         """加载用户；不存在返回 404（不泄露存在性由调用方的数据范围校验保证）。
@@ -241,7 +285,13 @@ class PerfUserService:
         """把 `sys_user_roles` 与 `biz_user_role_dept` 合并为 `[{role_code, dept_ids}]`。"""
         role_rows = (
             await self.db.execute(
-                select(RoleModel.id, RoleModel.code).join(UserRolesModel, UserRolesModel.role_id == RoleModel.id).where(UserRolesModel.user_id == user_id, RoleModel.duty_code.is_not(None))
+                select(RoleModel.id, RoleModel.code)
+                .join(UserRolesModel, UserRolesModel.role_id == RoleModel.id)
+                .where(
+                    UserRolesModel.user_id == user_id,
+                    RoleModel.duty_code.is_not(None),
+                    RoleModel.duty_code.not_in(PERIOD_MAPPED_ROLES),
+                )
             )
         ).all()
         role_id_by_code = {code: role_id for role_id, code in role_rows}

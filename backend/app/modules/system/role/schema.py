@@ -14,9 +14,11 @@ from app.core.validator import (
     role_permission_request_validator,
     validate_required_code,
 )
-from app.modules.perf.constants import ALL_ROLES
+from app.modules.perf.constants import ALL_ROLES, PERIOD_MAPPED_ROLES
 from app.modules.system.dept.schema import DeptOutSchema
 from app.modules.system.menu.schema import MenuOutSchema
+
+_BUILTIN_SYSTEM_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", "USER"})
 
 
 class RoleCreateSchema(BaseModel):
@@ -97,11 +99,24 @@ class RoleOutSchema(RoleCreateSchema, BaseSchema, UserBySchema):
     system_scope_enabled: bool = True
     menus: list[MenuOutSchema] = Field(default_factory=list, description="角色菜单列表")
     depts: list[DeptOutSchema] = Field(default_factory=list, description="角色部门列表")
+    holder_count: int = Field(default=0, ge=0, description="实际有效授权持有人数")
 
     @computed_field
     @property
     def category(self) -> Literal["system", "business"]:
         return "business" if self.duty_code is not None else "system"
+
+    @computed_field
+    @property
+    def role_type(self) -> Literal["system", "period", "function", "delegated"]:
+        """系统角色 / 周期责任角色 / 固定职能角色 / 委托角色。"""
+        if self.code in _BUILTIN_SYSTEM_ROLE_CODES:
+            return "system"
+        if self.code not in ALL_ROLES:
+            return "delegated"
+        if self.duty_code in PERIOD_MAPPED_ROLES:
+            return "period"
+        return "function"
 
 
 

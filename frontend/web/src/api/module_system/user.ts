@@ -151,7 +151,8 @@ export interface RegisterForm {
 }
 
 export interface UserPageQuery extends PageQuery, UserByQueryParams {
-  roster_period_code?: string;
+  /** current=当前考核周期责任人员及系统账号（默认），all=全部保留账号 */
+  roster_scope?: "current" | "all";
   username?: string;
   name?: string;
   mobile?: string;
@@ -182,6 +183,10 @@ export interface UserInfo extends BaseType {
   role_names?: roleSelectorType["name"][];
   role_ids?: roleSelectorType["id"][];
   system_role_ids?: number[];
+  /** 有效业务角色（含当前周期责任角色） */
+  business_roles?: { code: string; name: string }[];
+  /** 当前周期责任部门（只读） */
+  responsible_depts?: { id: number; name: string; roles: string[] }[];
   positions?: positionSelectorType[];
   position_names?: positionSelectorType["name"][];
   position_ids?: positionSelectorType["id"][];
