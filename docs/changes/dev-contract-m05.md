@@ -1,17 +1,17 @@
 # dev/contract · M05 集成分支变更说明
 
 > 本文件只记录需要集成分支统一处理的事项；M05 已实现内容见
-> `docs/requirements/05-经营合约制定.md`。分支独占 `backend/app/modules/perf/contract/`
+> `docs/requirements/05-经营合约审批.md`。分支独占 `backend/app/modules/perf/contract/`
 > 与 `frontend/web/src/views/module_perf/contract/`、`src/api/module_perf/contract.ts`。
 
 ## 1. Alembic 迁移（必须由集成分支生成）
 
 `biz_contract_target` 新增 2 列（用于指标库稳定引用与版本快照）：
 
-| 列 | 类型 | 可空 | 说明 |
-| --- | --- | --- | --- |
-| `index_library_uuid` | `varchar(64)` | 是 | 指标库条目 UUID，跨模块稳定引用；建普通索引 |
-| `index_snapshot` | `jsonb`（SQLite/MySQL 为 JSON） | 是 | `library_id/library_uuid/version/name/index_type/category/definition/target_ref/captured_at` |
+| 列                   | 类型                            | 可空 | 说明                                                                                         |
+| -------------------- | ------------------------------- | ---- | -------------------------------------------------------------------------------------------- |
+| `index_library_uuid` | `varchar(64)`                   | 是   | 指标库条目 UUID，跨模块稳定引用；建普通索引                                                  |
+| `index_snapshot`     | `jsonb`（SQLite/MySQL 为 JSON） | 是   | `library_id/library_uuid/version/name/index_type/category/definition/target_ref/captured_at` |
 
 要求：只 `add_column` + `create_index`，不修改/删除既有列；存量行留空，M05 在下次保存时
 按 `index_library_id` 自动回填（找不到库条目则保持空，不影响已签约合约）。
@@ -27,8 +27,8 @@
 
 - 参数：`dept_id`（必填）+ `period_id` 或 `period_code`（二选一）。
 - 返回：`contract_id/contract_uuid/period_id/period_code/dept_* /party_*/signed_time/frozen_time`
-  + `targets[]`（`uuid/seq/source/strategy_name/index_name/index_type/measure_dimension/
-  annual_target/weight/cap_score/excess_score/strategy_level2_id/index_library_uuid/index_snapshot`）。
+  - `targets[]`（`uuid/seq/source/strategy_name/index_name/index_type/measure_dimension/
+annual_target/weight/cap_score/excess_score/strategy_level2_id/index_library_uuid/index_snapshot`）。
 - 仅 `sign_status=both_signed`；未签署完成返回 404。
 - 权限：`module_perf:contract:query` + 部门数据范围（按合约所属周期解析）。
 
@@ -37,7 +37,7 @@
 `backend/app/modules/perf/review/service.py::_contract_targets` 当前：
 
 - 取数条件包含 `sign_status in (party_b_signed, both_signed)` 且 `approval_status in
-  (coo_approved, ceo_approved)`；`coo_approved` 在合约状态机中不存在，`party_b_signed`
+(coo_approved, ceo_approved)`；`coo_approved` 在合约状态机中不存在，`party_b_signed`
   仅乙方签署、合约尚未生效。
 - 仍以指标名称字符串匹配 `biz_self_eval`；同名指标会串行。
 

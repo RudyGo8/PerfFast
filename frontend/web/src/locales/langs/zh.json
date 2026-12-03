@@ -766,7 +766,7 @@
     "todoCount": "显示 {shown} 项，共 {total} 项",
     "myOverview": "我的经营合约概览",
     "myContracts": "我的合约",
-    "contractTarget": "经营合约目标制定",
+    "contractTarget": "目标制定",
     "pendingSign": "待签约",
     "pendingMySignature": "待我签约",
     "pendingEvaluation": "本部门待提交自评指标",
@@ -790,7 +790,7 @@
     "overdue": "逾期事项",
     "scheduleBasis": "逾期排期任务",
     "contractAnalysis": "经营合约统计分析",
-    "contractStatus": "经营合约审批状态分布",
+    "contractStatus": "目标制定状态分布",
     "targetTypes": "合约指标类型分布",
     "uncategorized": "未分类",
     "deptSigning": "各部门合约签约进度",
@@ -1152,7 +1152,7 @@
       }
     },
     "contractTarget": {
-      "title": "经营合约目标制定",
+      "title": "目标制定",
       "desc": "行=指标，列=年度目标值/权重/赋分上限；4 种来源（战略/指标库/AI/手工）逐字段锁定。",
       "period": "考核周期",
       "dept": "考核部门",
@@ -1213,7 +1213,7 @@
       "saveFailed": "保存失败，请稍后重试",
       "saveFirst": "请先保存草稿再提交",
       "weightMust100": "权重合计必须为 100%，当前为 {total}%",
-      "submitConfirm": "确定提交「{dept}」本期经营合约审批吗？",
+      "submitConfirm": "确定提交「{dept}」本期目标制定吗？",
       "submitSuccess": "已提交审批",
       "submitFailed": "提交失败，请稍后重试",
       "weightDiffUnder": "（还差 {diff}%）",
@@ -1236,7 +1236,7 @@
       "emptyTargets": "暂无指标，请新增或从指标库/战略承接引入"
     },
     "contractApproval": {
-      "title": "经营合约审批",
+      "title": "合约审核",
       "desc": "左列表右详情；审批链为串行 4 级，任一级可驳回，CEO 通过后才发起签约。",
       "chain": {
         "review": "总裁办运营初审",
@@ -1297,7 +1297,7 @@
       }
     },
     "pendingSign": {
-      "title": "待签约",
+      "title": "合约签署",
       "desc": "签约独立于审批：未发起 → 待签约 → 乙方已签 → 双方已签。",
       "statusAll": "签约状态",
       "searchPlaceholder": "部门 / 签署人",

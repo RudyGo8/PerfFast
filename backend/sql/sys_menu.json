@@ -4930,7 +4930,7 @@
     ]
   },
   {
-    "name": "经营合约制定",
+    "name": "经营合约编制",
     "type": 1,
     "icon": "ri:file-paper-2-line",
     "order": 4,
@@ -4942,7 +4942,7 @@
     "keep_alive": true,
     "hidden": false,
     "always_show": false,
-    "title": "经营合约制定",
+    "title": "经营合约编制",
     "params": null,
     "affix": false,
     "redirect": "/contract/target",
@@ -4955,7 +4955,7 @@
     "show_text_badge": null,
     "children": [
       {
-        "name": "经营合约目标制定",
+        "name": "目标制定",
         "type": 2,
         "icon": null,
         "order": 1,
@@ -4967,7 +4967,7 @@
         "keep_alive": true,
         "hidden": false,
         "always_show": false,
-        "title": "经营合约目标制定",
+        "title": "目标制定",
         "params": null,
         "affix": false,
         "redirect": null,
@@ -5034,7 +5034,7 @@
         ]
       },
       {
-        "name": "经营合约审批",
+        "name": "合约审核",
         "type": 2,
         "icon": null,
         "order": 2,
@@ -5046,7 +5046,7 @@
         "keep_alive": true,
         "hidden": false,
         "always_show": false,
-        "title": "经营合约审批",
+        "title": "合约审核",
         "params": null,
         "affix": false,
         "redirect": null,
@@ -5113,7 +5113,7 @@
         ]
       },
       {
-        "name": "待签约",
+        "name": "合约签署",
         "type": 2,
         "icon": null,
         "order": 3,
@@ -5125,7 +5125,7 @@
         "keep_alive": true,
         "hidden": false,
         "always_show": false,
-        "title": "待签约",
+        "title": "合约签署",
         "params": null,
         "affix": false,
         "redirect": null,

@@ -205,12 +205,19 @@ function buildRoleReplaceParams(p: RoleSearchForm): Record<string, unknown> {
   };
 }
 
-/** 系统角色 / 绩效角色：绩效角色编码由业务身份模块固定，不能在角色管理中删除或改码 */
+/** 绩效角色编码用于业务身份解析，新增或删除角色时由后端检查授权与引用。 */
 const FIXED_SYSTEM_ROLE_CODES = new Set(["SUPER_ADMIN", "ADMIN", "USER"]);
 const PROTECTED_ROLE_STATUS_CODES = new Set(["SUPER_ADMIN", "ADMIN", "system_admin"]);
 
-function isFixedRole(role: { category?: RoleTable["category"]; code: string }) {
+function hasFixedRoleCode(role: { category?: RoleTable["category"]; code: string }) {
   return role.category === "business" || FIXED_SYSTEM_ROLE_CODES.has(role.code);
+}
+
+function isProtectedRole(role: { code: string }) {
+  return (
+    FIXED_SYSTEM_ROLE_CODES.has(role.code.toUpperCase()) ||
+    role.code.toLowerCase() === "system_admin"
+  );
 }
 
 function roleTypeCell(row: RoleTable) {
@@ -298,14 +305,14 @@ function buildRoleRowActions(
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:role:delete",
-      disabled: isSys || isFixedRole(row),
+      disabled: isProtectedRole(row),
       run: () => {
         if (isSys) {
           warnSys();
           return;
         }
-        if (isFixedRole(row)) {
-          ElMessage.warning("固定角色编码不能删除");
+        if (isProtectedRole(row)) {
+          ElMessage.warning("系统固定角色不能删除");
           return;
         }
         ctx.onDelete(row.id!, row.name ?? "");
@@ -521,7 +528,7 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
     props: {
       placeholder: "字母开头，2–64 位字母、数字或下划线",
       maxlength: 64,
-      disabled: Boolean(formData.value.id && isFixedRole(formData.value)),
+      disabled: Boolean(formData.value.id && hasFixedRoleCode(formData.value)),
       showWordLimit: true,
     },
   },
@@ -684,8 +691,8 @@ async function onResetSearch() {
 async function handleBatchDelete() {
   const ids = selectedIds.value;
   if (ids.length === 0) return;
-  if (selectedRows.value.some(isFixedRole)) {
-    ElMessage.warning("固定角色不能删除");
+  if (selectedRows.value.some(isProtectedRole)) {
+    ElMessage.warning("系统固定角色不能删除");
     return;
   }
   try {

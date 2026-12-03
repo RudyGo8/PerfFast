@@ -766,7 +766,7 @@
     "todoCount": "Showing {shown} of {total} tasks",
     "myOverview": "My contracts overview",
     "myContracts": "My contracts",
-    "contractTarget": "Set contract targets",
+    "contractTarget": "Target Setting",
     "pendingSign": "Pending signature",
     "pendingMySignature": "Awaiting my signature",
     "pendingEvaluation": "Department indicators awaiting self-assessment",
@@ -1152,7 +1152,7 @@
       }
     },
     "contractTarget": {
-      "title": "Contract Target Setting",
+      "title": "Target Setting",
       "desc": "Rows are indicators, columns are annual target, weight and score cap; each of the 4 sources (strategy/library/AI/manual) locks a different field set.",
       "period": "Period",
       "dept": "Department",
@@ -1236,7 +1236,7 @@
       "emptyTargets": "No targets. Add one or import from the index library / strategy."
     },
     "contractApproval": {
-      "title": "Contract Approval",
+      "title": "Contract Review",
       "desc": "Master list on the left, detail on the right; four serial approval levels, any of which can reject, and signing starts only after CEO approval.",
       "chain": {
         "review": "Presidential Office review",
@@ -1297,7 +1297,7 @@
       }
     },
     "pendingSign": {
-      "title": "Pending Signature",
+      "title": "Contract Signing",
       "desc": "Signing is independent of approval: not initiated → pending → signed by party B → signed by both.",
       "statusAll": "Signature status",
       "searchPlaceholder": "Department / signer",

@@ -11,6 +11,7 @@ from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalNodeModel
 from app.modules.perf.constants import ALL_ROLES, ROLE_SYSTEM_ADMIN, TARGET_TYPE_ROLE
 from app.modules.perf.org.model import FieldPermissionModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.perf.period.model import ScheduleModel
 from app.modules.system.menu.crud import MenuCRUD
 from app.modules.system.menu.model import MenuModel
@@ -19,7 +20,7 @@ from app.utils.common_util import search_to_dict
 from app.utils.excel_util import ExcelUtil
 
 from .crud import RoleCRUD
-from .model import RoleMenusModel, RoleModel
+from .model import RoleDeptsModel, RoleMenusModel, RoleModel
 from .schema import (
     RoleCreateSchema,
     RoleOutSchema,
@@ -30,7 +31,9 @@ from .schema import (
 
 _ROLE_PRELOAD = ["menus", "depts"]
 SYSTEM_ADMIN_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", ROLE_SYSTEM_ADMIN})
-_FIXED_ROLE_CODES = frozenset({"SUPER_ADMIN", "ADMIN", "USER", *ALL_ROLES})
+_PROTECTED_ROLE_CODES = SYSTEM_ADMIN_ROLE_CODES | {"USER"}
+_PROTECTED_ROLE_CODES_FOLDED = frozenset(code.casefold() for code in _PROTECTED_ROLE_CODES)
+_FIXED_ROLE_CODES = _PROTECTED_ROLE_CODES | frozenset(ALL_ROLES)
 _RESERVED_ROLE_CODES = frozenset(code.casefold() for code in _FIXED_ROLE_CODES)
 
 
@@ -121,17 +124,40 @@ class RoleService:
         - RoleOutSchema: 新创建的角色响应模型
         """
         await lock_admin_roles(self.db)
-        self._check_new_code(data.code)
-        await self._check_data_scope(data.data_scope)
-        role = await RoleCRUD(self.auth, self.db).get(name=data.name)
-        if role:
+        if data.code in settings.BUSINESS_ROLE_CODES and data.code not in _PROTECTED_ROLE_CODES:
+            if not await self._is_system_admin():
+                raise CustomException(msg="仅系统管理员可以新增内置绩效角色", code=RET.FORBIDDEN.code)
+            if data.data_scope not in (None, 1):
+                raise CustomException(msg="绩效角色的数据范围由绩效部门授权决定", code=RET.FORBIDDEN.code)
+        else:
+            self._check_new_code(data.code)
+            await self._check_data_scope(data.data_scope)
+
+        crud = RoleCRUD(self.auth, self.db)
+        if await crud.get(name=data.name):
             raise CustomException(msg="创建失败，该数据已存在")
-        obj = await RoleCRUD(self.auth, self.db).get(code=data.code)
-        if obj:
+        existing = await crud.get(code=data.code, include_deleted=True, preload=_ROLE_PRELOAD)
+        if existing is None:
+            new_role = await crud.create(data=data)
+            return await self.detail(id=new_role.id)
+        if not existing.is_deleted:
             raise CustomException(msg="创建失败，编码已存在")
 
-        new_role = await RoleCRUD(self.auth, self.db).create(data=data)
-        return await self.detail(id=new_role.id)
+        await self.assert_delegation([existing])
+        await self._ensure_role_unused([existing])
+        await crud.set_role_menus_crud(role_objs=[existing], menu_objs=[])
+        # 保留编码的原主键，重新新增时按新角色处理并由管理员重新授权。
+        existing.name = data.name
+        existing.order = 999 if data.order is None else data.order
+        existing.data_scope = 1 if data.data_scope is None else data.data_scope
+        existing.status = data.status
+        existing.description = data.description
+        existing.is_deleted = False
+        existing.deleted_time = None
+        existing.deleted_id = None
+        existing.updated_id = self.auth.user.id or None
+        await self.db.flush()
+        return await self.detail(id=existing.id)
 
     async def update(self, id: int, data: RoleUpdateSchema) -> RoleOutSchema:
         """更新角色
@@ -151,7 +177,7 @@ class RoleService:
             self._check_new_code(data.code)
 
         effective_status = data.status if "status" in data.model_fields_set else role.status
-        self._check_status([role], effective_status)
+        await self._check_status([role], effective_status)
         if "data_scope" in data.model_fields_set:
             if data.data_scope is None:
                 raise CustomException(msg="数据范围不能为空", code=RET.PARAMERR.code)
@@ -181,18 +207,17 @@ class RoleService:
 
         roles = await self._load_roles(ids)
         await self.assert_delegation(roles)
-        if any(role.code.casefold() in _RESERVED_ROLE_CODES for role in roles):
-            raise CustomException(msg="固定角色不能删除", code=RET.CONFLICT.code)
-        references = select(
-            or_(
-                select(UserRolesModel.role_id).where(UserRolesModel.role_id.in_(ids)).exists(),
-                select(UserRoleDeptModel.role_id).where(UserRoleDeptModel.role_id.in_(ids)).exists(),
-            )
-        )
-        if await self.db.scalar(references) or await self._has_code_references([role.code for role in roles]):
-            raise CustomException(msg="角色仍被用户或绩效业务引用，不能删除", code=RET.CONFLICT.code)
-
+        if any(role.code.casefold() in _PROTECTED_ROLE_CODES_FOLDED for role in roles):
+            raise CustomException(msg="系统固定角色不能删除", code=RET.CONFLICT.code)
+        await self._ensure_role_unused(roles)
         await RoleCRUD(self.auth, self.db).delete(ids=ids)
+
+    async def _ensure_role_unused(self, roles: Sequence[RoleModel]) -> None:
+        ids = [role.id for role in roles]
+        columns = (UserRolesModel.role_id, UserRoleDeptModel.role_id, RoleDeptsModel.role_id, PeriodRoleGrantModel.role_id)
+        references = select(or_(*(select(column).where(column.in_(ids)).exists() for column in columns)))
+        if await self.db.scalar(references) or await self._has_code_references([role.code for role in roles]):
+            raise CustomException(msg="角色仍被用户或绩效业务引用，请先解除关联，再删除角色", code=RET.CONFLICT.code)
 
     async def set_permission(self, data: RolePermissionSettingSchema) -> None:
         """在同一个事务内校验并替换同类别角色权限。"""
@@ -219,7 +244,7 @@ class RoleService:
     async def set_available(self, data: BatchSetAvailable) -> None:
         roles = await self._load_roles(data.ids)
         await self.assert_delegation(roles)
-        self._check_status(roles, data.status)
+        await self._check_status(roles, data.status)
         await RoleCRUD(self.auth, self.db).set(ids=data.ids, status=data.status)
 
     async def assert_delegation(self, roles: Sequence[RoleModel], incoming_menu_ids: set[int] | None = None) -> None:
@@ -258,6 +283,22 @@ class RoleService:
             raise CustomException(msg=f"角色不存在: {missing}", code=RET.NOT_FOUND.code)
         return roles
 
+    async def _is_system_admin(self) -> bool:
+        if self.auth.user.is_superuser:
+            return True
+        admin_role = (
+            select(UserRolesModel.user_id)
+            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+            .where(
+                UserRolesModel.user_id == self.auth.user.id,
+                RoleModel.code.in_(("SUPER_ADMIN", "ADMIN")),
+                RoleModel.is_deleted.is_(False),
+                RoleModel.status == 0,
+            )
+            .exists()
+        )
+        return bool(await self.db.scalar(select(admin_role)))
+
     async def _check_data_scope(self, data_scope: int | None) -> None:
         if self.auth.user.is_superuser or data_scope in (None, 1):
             return
@@ -284,14 +325,12 @@ class RoleService:
         if any(role.code in settings.BUSINESS_ROLE_CODES and role.data_scope != scope for role in roles):
             raise CustomException(msg="绩效角色的数据范围由绩效部门授权决定", code=RET.FORBIDDEN.code)
 
-    def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
-        for role in roles:
-            if role.status == status:
-                continue
-            if status != 0 and role.code in SYSTEM_ADMIN_ROLE_CODES:
-                raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
-            if role.code in settings.BUSINESS_ROLE_CODES and not self.auth.user.is_superuser:
-                raise CustomException(msg="仅超级管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
+    async def _check_status(self, roles: Sequence[RoleModel], status: int) -> None:
+        changed = [role for role in roles if role.status != status]
+        if status != 0 and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in changed):
+            raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
+        if any(role.code in settings.BUSINESS_ROLE_CODES for role in changed) and not await self._is_system_admin():
+            raise CustomException(msg="仅系统管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
 
     async def _has_code_references(self, codes: list[str]) -> bool:
         return bool(
