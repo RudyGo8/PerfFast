@@ -8,15 +8,18 @@
   (b) 终态副作用（签约沉淀、写指标库、同步合约）；
   (c) 子流程（双签顺序契约）。
 
-与迁移方案的差异：方案原定 4 张表（instance/node/task/log），实际收敛为 3 张。
-理由：源系统每个节点只有**单个审批人**，不存在会签/转办/加签，
-待办可直接由 `node.status='pending'` 派生，独立的 task 表属于无需求的中间层。
-若后续确需会签，再加 task 表不影响现有结构。
+P2.1 起补充公共工作流协议的数据模型（定义/版本/任务/可靠事件），为后续
+ANY 或签、ALL 会签、串并行与动态处理人提供结构；现有 3 表运行时引擎保持不变，
+新表在 P2.1 只做定义管理与协议校验，不产生运行数据：
+- `biz_workflow_definition` / `biz_workflow_version`：版本化 DAG 定义，发布后不可变；
+- `biz_workflow_task`：一个运行节点按候选人拆成多条任务，支撑或签/会签与快照；
+- `biz_workflow_outbox`：与业务同事务写入的可靠事件；
+- 既有 instance/node/log 只做可空扩展，历史数据无需回填。
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base_model import JSONType, ModelMixin, UserMixin
@@ -28,12 +31,51 @@ class ApprovalInstanceModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_approval_instance"
     __table_args__ = (
         UniqueConstraint("biz_type", "biz_id", "round", name="uq_biz_approval_instance"),
+        Index("ix_biz_approval_instance_biz_status", "biz_type", "biz_id", "status"),
         {"comment": "审批实例表"},
     )
 
     biz_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="业务类型（contract/index_change/review...）")
     biz_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True, comment="业务单据ID")
     biz_title: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="单据标题快照")
+    definition_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_workflow_definition.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="流程定义ID",
+    )
+    definition_version_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_workflow_version.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="流程版本ID（实例启动时锁定，版本隔离）",
+    )
+    period_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_period.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="考核周期ID",
+    )
+    dept_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="责任部门ID",
+    )
+    current_node_key: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="当前节点 key（定义节点）"
+    )
+    definition_snapshot: Mapped[dict | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="启动时的流程定义快照（版本隔离兜底）"
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", index=True, comment="流程状态")
     current_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前节点序号")
     total_nodes: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="节点总数")
@@ -62,6 +104,8 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_approval_node"
     __table_args__ = (
         UniqueConstraint("instance_id", "seq", name="uq_biz_approval_node"),
+        Index("ix_biz_approval_node_instance_key", "instance_id", "node_key"),
+        Index("ix_biz_approval_node_instance_status", "instance_id", "status"),
         {"comment": "审批节点表"},
     )
 
@@ -74,6 +118,10 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False, comment="节点序号（从 1 开始）")
     node_code: Mapped[str] = mapped_column(String(50), nullable=False, comment="节点编码（review/emt/coo/ceo/ops...）")
+    node_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, index=True, comment="定义节点 key")
+    node_type: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, comment="节点类型（START/APPROVAL/...）")
+    approve_mode: Mapped[str | None] = mapped_column(String(10), default=None, nullable=True, comment="审批模式（SINGLE/ANY/ALL）")
+    branch_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="并行分支标识")
     node_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="节点名称")
     approver_role: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="审批角色码（按角色指派）")
     assignee_id: Mapped[int | None] = mapped_column(
@@ -84,10 +132,19 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
         index=True,
         comment="指定审批人ID（留空表示按角色判定）",
     )
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True, comment="节点状态（pending/approved/rejected/skipped）")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True, comment="节点状态（waiting/pending/approved/rejected/skipped/cancelled）")
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1", comment="执行轮次（驳回重提 +1）")
+    entered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="节点激活时间")
     acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="处理时间")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="节点完成时间")
     comment: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="审批意见")
     capabilities: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="节点附加能力白名单")
+    handler_snapshot: Mapped[dict | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="处理人规则与候选人快照"
+    )
+    operation_whitelist: Mapped[dict | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="节点操作白名单快照"
+    )
 
 
 class ApprovalLogModel(ModelMixin, UserMixin):
@@ -103,7 +160,26 @@ class ApprovalLogModel(ModelMixin, UserMixin):
         index=True,
         comment="审批实例ID",
     )
+    node_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_approval_node.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="运行节点ID",
+    )
+    task_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_workflow_task.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="执行任务ID",
+    )
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1", comment="执行轮次")
     node_code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="发生节点编码")
+    from_node_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="流转前节点 key")
+    to_node_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="流转后节点 key")
     action: Mapped[str] = mapped_column(String(30), nullable=False, index=True, comment="动作（submit/resubmit/approve/reject/withdraw/admin_bypass）")
     operator_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -117,3 +193,137 @@ class ApprovalLogModel(ModelMixin, UserMixin):
     comment: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="审批意见")
     from_status: Mapped[str | None] = mapped_column(String(30), default=None, nullable=True, comment="流转前状态")
     to_status: Mapped[str | None] = mapped_column(String(30), default=None, nullable=True, comment="流转后状态")
+    detail: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="流转扩展明细（调整项/条件命中/会签结果）")
+
+
+class WorkflowDefinitionModel(ModelMixin, UserMixin):
+    """流程定义（稳定身份），具体结构在版本表中不可变发布。"""
+
+    __tablename__: str = "biz_workflow_definition"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_biz_workflow_definition_code"),
+        {"comment": "流程定义表"},
+    )
+
+    code: Mapped[str] = mapped_column(String(64), nullable=False, comment="流程编码（稳定业务键）")
+    name: Mapped[str] = mapped_column(String(100), nullable=False, comment="流程名称")
+    biz_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="业务类型（contract/index_change/review...）")
+    description: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, comment="说明")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", index=True, comment="定义状态（draft/enabled/disabled）"
+    )
+
+
+class WorkflowVersionModel(ModelMixin, UserMixin):
+    """流程版本。发布后不可变；实例引用版本 ID 实现版本隔离。"""
+
+    __tablename__: str = "biz_workflow_version"
+    __table_args__ = (
+        UniqueConstraint("definition_id", "version_no", name="uq_biz_workflow_version"),
+        Index("ix_biz_workflow_version_def_status", "definition_id", "status"),
+        {"comment": "流程版本表"},
+    )
+
+    definition_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_workflow_definition.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="定义ID",
+    )
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="版本号（从 1 递增）")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", index=True, comment="版本状态（draft/published/archived）"
+    )
+    schema_version: Mapped[str] = mapped_column(String(20), nullable=False, default="1.0", comment="协议版本")
+    definition_json: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict, comment="流程定义文档（JSONB）")
+    checksum: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="发布时文档 SHA-256")
+    validation_result: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="最近一次校验结果")
+    remark: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, comment="版本说明")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="发布时间")
+    published_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="发布人ID",
+    )
+    published_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="发布人姓名快照")
+
+
+class WorkflowTaskModel(ModelMixin, UserMixin):
+    """执行任务：一个节点按候选人拆成一条或多条任务，支撑或签/会签与任务快照。"""
+
+    __tablename__: str = "biz_workflow_task"
+    __table_args__ = (
+        UniqueConstraint("node_id", "candidate_key", "round", name="uq_biz_workflow_task_candidate"),
+        Index("ix_biz_workflow_task_assignee_status", "assignee_id", "status"),
+        Index("ix_biz_workflow_task_instance_status", "instance_id", "status"),
+        {"comment": "流程执行任务表"},
+    )
+
+    instance_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_approval_instance.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="流程实例ID",
+    )
+    node_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_approval_node.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="运行节点ID",
+    )
+    candidate_key: Mapped[str] = mapped_column(
+        String(128), nullable=False, comment="候选人键（user:12 / role:emt / relation:dept_head）"
+    )
+    assignee_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="处理人ID（角色任务为空）",
+    )
+    assignee_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="处理人姓名快照")
+    assignee_role: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="处理角色快照")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", index=True, comment="任务状态（pending/approved/rejected/skipped/cancelled/transferred）"
+    )
+    action: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, comment="实际动作")
+    comment: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="处理意见")
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="执行轮次")
+    acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="处理时间")
+    snapshot: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="任务生成时的处理人/部门/角色快照")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="乐观锁版本号")
+
+
+class WorkflowOutboxModel(ModelMixin, UserMixin):
+    """可靠事件表：与业务变更同事务写入，异步投递，`dedup_key` 保证幂等。"""
+
+    __tablename__: str = "biz_workflow_outbox"
+    __table_args__ = (
+        UniqueConstraint("dedup_key", name="uq_biz_workflow_outbox_dedup"),
+        Index("ix_biz_workflow_outbox_status_available", "status", "available_at"),
+        Index("ix_biz_workflow_outbox_aggregate", "aggregate_type", "aggregate_id"),
+        {"comment": "流程可靠事件表"},
+    )
+
+    aggregate_type: Mapped[str] = mapped_column(String(50), nullable=False, comment="聚合类型（instance/definition/version）")
+    aggregate_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="聚合ID")
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True, comment="事件类型")
+    payload: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict, comment="事件内容")
+    dedup_key: Mapped[str] = mapped_column(String(128), nullable=False, comment="幂等键")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", index=True, comment="投递状态（pending/published/failed）"
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="已尝试次数")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), comment="下次可投递时间"
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="投递时间")
+    last_error: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="最近一次失败原因")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="乐观锁版本号")

@@ -14,6 +14,7 @@ from app.modules.monitor.server.controller import ServerRouter
 from app.modules.ops.dbconsole.controller import DbConsoleRouter
 from app.modules.ops.ssh.controller import SshRouter
 from app.modules.perf.approval.approval_controller import ApprovalRouter
+from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.audit.audit_controller import PerfAuditRouter
 from app.modules.perf.contract.contract_controller import ContractRouter
 from app.modules.perf.dashboard.dashboard_controller import PerfDashboardRouter
@@ -94,6 +95,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         PeriodRouter,
         ScheduleRouter,
         ApprovalRouter,
+        WorkflowRouter,
         PerfIndexRouter,
         PerfAuditRouter,
         DemandRouter,
