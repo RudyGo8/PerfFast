@@ -42,7 +42,8 @@ ALL_ROLES: Final = (
 )
 
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
-FULL_SCOPE_ROLES: Final = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
+# 财务角色需要为「所有考核部门」录入财务指标，因此与运营/COO/CEO 一样不限制部门。
+FULL_SCOPE_ROLES: Final = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO, ROLE_FINANCE})
 
 # 由人员映射表按周期确认的责任角色，取值必须与 `org_mapping.schema.RoleCode` 一致。
 # 某周期一旦有确认过的映射授权，这四个角色在该周期的部门范围以映射为准（全局授予不参与），
@@ -62,6 +63,30 @@ SCOPE_SUBORDINATE_SUBMITTED: Final = "subordinate_submitted"
 SCOPE_SELF_RESPONSIBLE: Final = "self_responsible"
 SCOPE_SELF_RESPONSIBLE_OR_DEPT: Final = "self_responsible_or_dept"
 SCOPE_SELF_RESPONSIBLE_OR_AUTHORIZED_DEPT: Final = "self_responsible_or_authorized_dept"
+
+# ==================== 指标类型 ====================
+# 四类标准值。H2 起「团队管理指标」为简称，旧名「团队管理与个人成长指标」继续兼容。
+INDEX_TYPE_STRATEGY: Final = "战略指标"
+INDEX_TYPE_FINANCE: Final = "财务指标"
+INDEX_TYPE_BUSINESS: Final = "业务指标"
+INDEX_TYPE_TEAM: Final = "团队管理指标"
+INDEX_TYPE_TEAM_LEGACY: Final = "团队管理与个人成长指标"
+TEAM_INDEX_TYPES: Final = (INDEX_TYPE_TEAM, INDEX_TYPE_TEAM_LEGACY)
+ALL_INDEX_TYPES: Final = (
+    INDEX_TYPE_STRATEGY,
+    INDEX_TYPE_FINANCE,
+    INDEX_TYPE_BUSINESS,
+    *TEAM_INDEX_TYPES,
+)
+
+# 受限写角色：只能新增/修改指定类型的指标，其余类型只读。
+# 财务角色负责全部考核部门的财务指标，人力BP 负责责任部门的团队管理指标。
+RESTRICTED_INDEX_WRITE_ROLES: Final = {
+    ROLE_FINANCE: frozenset({INDEX_TYPE_FINANCE}),
+    ROLE_HRBP: frozenset(TEAM_INDEX_TYPES),
+}
+# 不受指标类型限制的写角色（被考核人/编制人/运营）
+FULL_INDEX_WRITE_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS})
 
 # ==================== 字段权限 ====================
 LEVEL_HIDDEN: Final = "hidden"

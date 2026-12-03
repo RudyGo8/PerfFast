@@ -35,8 +35,10 @@ from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
     ALL_ROLES,
+    FULL_INDEX_WRITE_ROLES,
     FULL_SCOPE_ROLES,
     PERIOD_MAPPED_ROLES,
+    RESTRICTED_INDEX_WRITE_ROLES,
     ROLE_CONTRACT_PARTY_A,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
@@ -494,6 +496,21 @@ async def resolve_effective_scope(
     return result
 
 
+def writable_index_types(role_codes: Iterable[str]) -> frozenset[str] | None:
+    """当前身份的受限指标写范围；`None` 表示不限（被考核人/编制人/运营）。
+
+    财务只能维护财务指标，人力BP 只能维护团队管理指标；多角色时取并集。
+    两个受限角色都没有时返回空集合，由调用方的角色门禁决定是否允许写。
+    """
+    codes = set(role_codes)
+    if codes & FULL_INDEX_WRITE_ROLES:
+        return None
+    allowed: set[str] = set()
+    for code in codes:
+        allowed.update(RESTRICTED_INDEX_WRITE_ROLES.get(code, ()))
+    return frozenset(allowed)
+
+
 async def resolve_scope_dept_ids(
     auth: AuthSchema,
     db: AsyncSession,
@@ -563,4 +580,5 @@ __all__: Final = [
     "resolve_scope_dept_ids",
     "role_dept_grants",
     "role_dept_grants_map",
+    "writable_index_types",
 ]

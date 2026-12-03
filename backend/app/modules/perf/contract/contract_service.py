@@ -45,6 +45,7 @@ from app.modules.perf.constants import (
     ACTION_REJECT,
     ACTION_RESUBMIT,
     ACTION_SUBMIT,
+    ALL_INDEX_TYPES,
     AUDIT_MODULE_CONTRACT,
     AUDIT_TYPE_APPROVE,
     AUDIT_TYPE_CREATE,
@@ -52,6 +53,7 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SIGN,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
+    INDEX_TYPE_STRATEGY,
     MODULE_CONTRACT,
     NODE_CEO,
     NODE_COO,
@@ -64,14 +66,17 @@ from app.modules.perf.constants import (
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
     ROLE_EMT,
+    ROLE_FINANCE,
+    ROLE_HRBP,
     ROLE_PRESIDENT_OFFICE_OPS,
+    TEAM_INDEX_TYPES,
 )
 from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index.schema import IndexQueryParam
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, writable_index_types
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import StrategyL1Model, StrategyL2Model
@@ -182,10 +187,6 @@ WEIGHT_TOLERANCE = Decimal("0.01")
 # 赋分上限：默认 100、由初审调整；H2 实证取值 100/110/120/130，上限不超过 150（00-总体架构 §11.2）
 DEFAULT_CAP_SCORE = Decimal("100")
 MAX_CAP_SCORE = Decimal("150")
-# 指标类型（四类标准值，H2 起「团队管理指标」为简称；旧名保留兼容）
-INDEX_TYPE_STRATEGY = "战略指标"
-INDEX_TYPE_TEAM = "团队管理指标"
-TEAM_INDEX_TYPES = (INDEX_TYPE_TEAM, "团队管理与个人成长指标")
 # 团队管理指标合计权重上限（XLSX·H2合约·AT305「团队管理指标不能超过10%」）
 TEAM_WEIGHT_LIMIT = Decimal("10")
 
@@ -345,14 +346,21 @@ class ContractService:
         return list((await self.db.execute(stmt)).all())
 
     async def library_options(self, dept_id: int | None, index_type: str | None, keyword: str | None, period_id: int | None = None) -> list[ContractLibraryOptionSchema]:
-        """指标库选项：复用指标库服务（同一事务、同一套启停/分类口径），不复制查询逻辑。"""
+        """指标库选项：复用指标库服务（同一事务、同一套启停/分类口径），不复制查询逻辑。
+
+        受限角色（财务/人力BP）只能看到并选择本角色可维护的指标类型。
+        """
         if dept_id is not None:
             await self._assert_dept_readable(dept_id, period_id)
+        write_types = await self._index_write_types()
+        if index_type and write_types is not None and index_type not in write_types:
+            raise CustomException(msg=f"当前身份只能选择{'、'.join(sorted(write_types))}", code=RET.FORBIDDEN.code)
         page = await IndexLibraryService(self.auth, self.db).page(
             page_no=1,
             page_size=200,
             search=IndexQueryParam(name=keyword, index_type=index_type, status=0),
         )
+        items = page.items if write_types is None else [item for item in page.items if item.index_type in write_types]
         return [
             ContractLibraryOptionSchema(
                 id=item.id or 0,
@@ -365,7 +373,7 @@ class ContractService:
                 target_ref=item.target_ref,
                 dept_names=item.dept_names,
             )
-            for item in page.items
+            for item in items
         ]
 
     async def target_sheet(self, contract_id: int | None, dept_id: int | None, period_id: int | None) -> ContractTargetSheetOutSchema:
@@ -384,12 +392,15 @@ class ContractService:
         if contract is None:
             contract = await self._find_contract(dept_id=dept_id, period_id=period_id)
         field_permissions = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        write_types = await self._index_write_types()
+        policy = sorted(write_types) if write_types is not None else None
         if contract is not None:
             detail = await self._to_detail(contract)
             return ContractTargetSheetOutSchema(
                 contract=detail,
                 targets=detail.targets,
                 field_permissions=field_permissions,
+                index_write_types=policy,
                 dept=await self._dept_option(dept_id),
                 period=self._period_option(period),
             )
@@ -397,6 +408,7 @@ class ContractService:
             contract=None,
             targets=[],
             field_permissions=field_permissions,
+            index_write_types=policy,
             dept=await self._dept_option(dept.id),
             period=self._period_option(period),
         )
@@ -731,6 +743,8 @@ class ContractService:
         strategy_sources, level1_names, libraries_by_id, libraries_by_uuid = await self._preload_target_sources(contract=contract, items=items, existing_rows=existing_rows)
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
+        write_types = await self._index_write_types()
         plan: list[ContractTargetModel] = []
         matched: set[int] = set()
         strategy_keys: set[str] = set()
@@ -758,6 +772,11 @@ class ContractService:
                 if row.id in matched:
                     raise CustomException(msg="目标行重复提交", code=RET.PARAMERR.code)
                 matched.add(row.id)
+                if write_types is not None and row.index_type not in write_types:
+                    # 非本角色指标类型：允许随整表回传，但任何字段改动都视为越权。
+                    self._assert_target_untouched(row=row, item=item)
+                    plan.append(row)
+                    continue
                 restored = {}
                 for code, (field, *_) in TARGET_FIELD_ALIASES.items():
                     if levels.get(code) == "edit" or field == "cap_score":
@@ -769,6 +788,11 @@ class ContractService:
                         if candidate != stored:
                             assert_editable_fields(levels, {code})
                     restored[field] = decimal_to_str(stored) if field == "weight" else stored
+                if write_types is not None:
+                    # 二级策略名称不在字段权限矩阵内，受限角色一律保留原值。
+                    restored["strategy_name"] = row.strategy_name
+                    if item.index_type and item.index_type not in write_types:
+                        raise CustomException(msg=f"当前身份只能维护{'、'.join(sorted(write_types))}", code=RET.FORBIDDEN.code)
                 item = item.model_copy(update=restored)
                 self._assert_target_mutable(row=row, item=item)
                 self._assign_target(row=row, item=item, libraries_by_id=libraries_by_id, libraries_by_uuid=libraries_by_uuid)
@@ -781,10 +805,14 @@ class ContractService:
                     level1_names=level1_names,
                     libraries_by_id=libraries_by_id,
                 )
-                assert_editable_fields(levels, {
-                    code for code, (field, *_) in TARGET_FIELD_ALIASES.items()
-                    if field != "cap_score" and getattr(row, field) is not None
-                })
+                if write_types is not None:
+                    if row.index_type not in write_types:
+                        raise CustomException(msg=f"当前身份只能新增{'、'.join(sorted(write_types))}", code=RET.FORBIDDEN.code)
+                else:
+                    assert_editable_fields(levels, {
+                        code for code, (field, *_) in TARGET_FIELD_ALIASES.items()
+                        if field != "cap_score" and getattr(row, field) is not None
+                    })
                 self.db.add(row)
             plan.append(row)
 
@@ -796,6 +824,8 @@ class ContractService:
             if row.source == SOURCE_STRATEGY:
                 plan.append(row)
                 continue
+            if write_types is not None:
+                raise CustomException(msg=f"当前身份只能维护{'、'.join(sorted(write_types))}，不能删除目标", code=RET.FORBIDDEN.code)
             assert_editable_fields(levels, {
                 code for code, (field, *_) in TARGET_FIELD_ALIASES.items()
                 if getattr(row, field) is not None
@@ -972,8 +1002,7 @@ class ContractService:
         """手工录入不得生成战略指标（战略指标只能由战略承接带入）；类型限四类标准值。"""
         if not index_type:
             return
-        allowed = ("战略指标", "财务指标", "业务指标", "团队管理指标", "团队管理与个人成长指标")
-        if index_type not in allowed:
+        if index_type not in ALL_INDEX_TYPES:
             raise CustomException(msg=f"指标类型无效：{index_type}", code=RET.PARAMERR.code)
         if index_type == INDEX_TYPE_STRATEGY:
             raise CustomException(msg="战略指标由部门战略承接带入，不能手工新增", code=RET.PARAMERR.code)
@@ -1021,6 +1050,22 @@ class ContractService:
         for _field, incoming, current, label in locked_text:
             if not _same_text(incoming, current):
                 raise CustomException(msg=f"{label}由目标来源锁定，不允许修改", code=RET.PARAMERR.code)
+
+    def _assert_target_untouched(self, *, row: ContractTargetModel, item: ContractTargetInSchema) -> None:
+        """受限角色回传非本角色指标类型时，只允许原样带回，任何改动都拒绝。"""
+        if item.source != row.source:
+            raise CustomException(msg="当前身份不能修改其他类型指标", code=RET.FORBIDDEN.code)
+        for field, label in (
+            ("strategy_name", "二级策略名称"),
+            ("index_name", "指标名称"),
+            ("index_type", "指标类型"),
+            ("measure_dimension", "衡量维度"),
+            ("annual_target", "年度目标值"),
+        ):
+            if field in item.model_fields_set and not _same_text(getattr(item, field), getattr(row, field)):
+                raise CustomException(msg=f"当前身份不能修改{label}", code=RET.FORBIDDEN.code)
+        if "weight" in item.model_fields_set and parse_decimal(item.weight, "权重") != row.weight:
+            raise CustomException(msg="当前身份不能修改其他类型指标的权重", code=RET.FORBIDDEN.code)
 
     def _assign_target(
         self,
@@ -1293,15 +1338,26 @@ class ContractService:
         raise CustomException(msg="无权访问该部门数据", code=RET.FORBIDDEN.code)
 
     async def _assert_dept_writable(self, dept_id: int, period_id: int | None = None, *, submit: bool = False) -> None:
+        """合约写入口径：提交只认被考核人/运营；保存草稿额外允许编制人、财务、人力BP。
+
+        财务与人力BP 的指标类型、字段与状态限制在 `_sync_targets` 内二次校验，
+        部门范围仍由 `resolve_scope_dept_ids` 解析（财务全量、人力BP 按周期映射）。
+        """
         allowed = {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS}
         if not submit:
-            allowed.add(ROLE_EDITOR)
+            allowed.update({ROLE_EDITOR, ROLE_FINANCE, ROLE_HRBP})
         if not self.auth.user.is_superuser and not allowed & await get_user_role_codes(self.auth, self.db):
             raise CustomException(msg="当前身份无权执行该合约操作", code=RET.FORBIDDEN.code)
         scope = await self._scope(period_id)
         if scope is None or dept_id in scope:
             return
         raise CustomException(msg="无权操作该部门合约", code=RET.FORBIDDEN.code)
+
+    async def _index_write_types(self) -> frozenset[str] | None:
+        """当前身份可写的指标类型；`None` 表示不限。管理员不按类型收窄。"""
+        if self.auth.user and self.auth.user.is_superuser:
+            return None
+        return writable_index_types(await get_user_role_codes(self.auth, self.db))
 
     async def _assert_visible(self, contract: ContractModel) -> None:
         """用记录所属周期约束详情和业务动作。"""

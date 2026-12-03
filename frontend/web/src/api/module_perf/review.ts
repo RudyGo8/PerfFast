@@ -90,6 +90,8 @@ export interface PerfSelfEvalList {
   dept_name?: string;
   period_code?: string;
   overall_status?: SelfEvalStatus;
+  /** 当前身份可写的指标类型；null/undefined 表示不限 */
+  index_write_types?: string[] | null;
   groups: PerfSelfEvalGroup[];
 }
 

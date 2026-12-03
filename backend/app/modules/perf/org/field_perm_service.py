@@ -36,8 +36,8 @@ from .field_perm_schema import (
 )
 
 BASELINE_EDIT_ROLES: Final = {
-    "contract_target": frozenset({"dept_head", "editor", "president_office_ops"}),
-    "self_evaluation": frozenset({"dept_head", "editor", "president_office_ops"}),
+    "contract_target": frozenset({"dept_head", "editor", "president_office_ops", "finance", "hrbp"}),
+    "self_evaluation": frozenset({"dept_head", "editor", "president_office_ops", "finance", "hrbp"}),
     "score_review": frozenset({"emt", "coo", "president_office_ops"}),
     "data_collection": frozenset({"data_provider", "editor", "president_office_ops"}),
     "perf_summary": frozenset({"coo", "ceo", "president_office_ops"}),
@@ -58,7 +58,10 @@ def _baseline(object_code: str, field: str, roles: Collection[str], maintenance:
     elif object_code == "contract_target":
         if field == "scoreCeiling":
             writers = writers & {"president_office_ops"}
-        elif field not in {"indexName", "indexType", "measureDim", "yearTarget", "weight"}:
+        elif field in {"indexName", "indexType", "measureDim"}:
+            # 财务/人力BP 只维护目标值与权重；指标定义字段归被考核人/编制人/运营。
+            writers = writers & {"dept_head", "editor", "president_office_ops"}
+        elif field not in {"yearTarget", "weight"}:
             writers = frozenset()
     if role_set & writers:
         return LEVEL_EDIT

@@ -52,6 +52,7 @@
             {{ t("module_perf.contractTarget.fromLibrary") }}
           </ElButton>
           <ElButton
+            v-if="!indexWriteTypes"
             v-hasPerm="'module_perf:contract:edit'"
             :disabled="!editable || !canChangeRows"
             :icon="Share"
@@ -271,7 +272,7 @@
               class="w-full"
               :placeholder="t('module_perf.contractTarget.col.type')"
             >
-              <ElOption v-for="opt in TYPE_OPTIONS" :key="opt" :label="opt" :value="opt" />
+              <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
             </ElSelect>
             <ElTag v-else-if="row.source === 'strategy'" size="small" type="warning" effect="plain">
               {{ t("module_perf.contractTarget.source.strategy") }}
@@ -391,7 +392,7 @@
         >
           <template #default="{ row }">
             <ElButton
-              v-if="editable && canChangeRows && row.source !== 'strategy'"
+              v-if="canRemoveRow(row)"
               v-hasPerm="'module_perf:contract:edit'"
               link
               type="danger"
@@ -485,7 +486,7 @@
           clearable
           :placeholder="t('module_perf.contractTarget.libraryType')"
         >
-          <ElOption v-for="opt in TYPE_OPTIONS" :key="opt" :label="opt" :value="opt" />
+          <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
         </ElSelect>
         <ElInput
           v-model="library.keyword"
@@ -653,6 +654,13 @@ const userStore = useUserStore();
 
 /** 手工录入可选类型：战略指标只能由部门战略承接带入，不在下拉中提供 */
 const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"] as const;
+/** 受限角色（财务/人力BP）只能新增本角色指标类型；null 表示不限 */
+const indexWriteTypes = ref<string[] | null>(null);
+const typeOptions = computed(() =>
+  indexWriteTypes.value
+    ? TYPE_OPTIONS.filter((item) => indexWriteTypes.value?.includes(item))
+    : [...TYPE_OPTIONS]
+);
 
 const STATUS_META: Record<
   ContractApprovalStatus,
@@ -716,8 +724,10 @@ function fieldVisible(field: MatrixFieldKey) {
   return fieldLevel(field) !== "hidden";
 }
 const visibleMatrixFields = computed(() => MATRIX_FIELDS.filter(({ key }) => fieldVisible(key)));
-const canChangeRows = computed(() =>
-  Object.values(fieldPermissions.value).every((level) => level === "edit")
+const canChangeRows = computed(
+  () =>
+    Boolean(indexWriteTypes.value) ||
+    Object.values(fieldPermissions.value).every((level) => level === "edit")
 );
 type LockState = "edit" | "locked" | "readonly" | "fixed";
 
@@ -847,8 +857,32 @@ function lockOf(row: PerfContractTargetItem, field: MatrixFieldKey): LockState {
   );
 }
 
+function rowTypeWritable(row: PerfContractTargetItem): boolean {
+  // 新增行允许先选类型；已有行必须是本角色可维护的类型。
+  return !indexWriteTypes.value || !row.id || indexWriteTypes.value.includes(row.index_type ?? "");
+}
+
 function canEditCell(row: PerfContractTargetItem, field: MatrixFieldKey): boolean {
-  return editable.value && fieldLevel(field) === "edit" && lockOf(row, field) === "edit";
+  if (!editable.value || !rowTypeWritable(row)) return false;
+  // 受限角色的二级策略名称随指标原样保留，不在本页修改
+  if (indexWriteTypes.value && field === "strategy") return false;
+  // 受限角色新增指标时需要填写指标定义字段（名称/类型/衡量维度），
+  // 这是“新增”而非修改既有字段，不受字段权限矩阵的只读限制。
+  if (!row.id && indexWriteTypes.value) {
+    return (
+      field === "index" ||
+      field === "type" ||
+      field === "dimension" ||
+      field === "target" ||
+      field === "weight"
+    );
+  }
+  return fieldLevel(field) === "edit" && lockOf(row, field) === "edit";
+}
+
+/** 受限角色不允许删除指标（只能新增/修改目标值与权重） */
+function canRemoveRow(row: PerfContractTargetItem): boolean {
+  return editable.value && !indexWriteTypes.value && row.source !== "strategy";
 }
 
 function rowClassName({ row }: { row: { source?: string } }): string {
@@ -894,7 +928,8 @@ function newRow(source: ContractTargetSource, extra: Partial<TargetRow> = {}): T
     source,
     strategy_name: "",
     index_name: "",
-    index_type: "",
+    // 受限角色默认预选本角色唯一可维护的类型，避免新增空行无法填写
+    index_type: indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "",
     measure_dimension: "",
     annual_target: "",
     weight: "",
@@ -951,6 +986,7 @@ async function loadSheet(): Promise<void> {
     if (seq !== loadSeq) return;
     const sheet = res.data.data;
     fieldPermissions.value = sheet.field_permissions ?? {};
+    indexWriteTypes.value = sheet.index_write_types ?? null;
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
     loadedKey = key;
@@ -967,7 +1003,8 @@ async function loadSheet(): Promise<void> {
 
 /** 战略指标按部门承接补齐（后端保存时同样按战略ID去重，前端只负责展示与权重填写）。 */
 async function mergeStrategyTargets(): Promise<void> {
-  if (!editable.value || !canChangeRows.value || !deptId.value) return;
+  // 受限角色不维护战略指标，战略承接由后端保存时补齐，避免前端插入不可保存的行
+  if (!editable.value || !canChangeRows.value || !deptId.value || indexWriteTypes.value) return;
   const key = `${deptId.value}-${periodId.value}`;
   if (strategyMergedKey.value === key) return;
   strategyMergedKey.value = key;
@@ -1017,7 +1054,7 @@ function removeRow(row: { row_key?: string }): void {
 
 async function openLibrary(): Promise<void> {
   library.visible = true;
-  library.indexType = "";
+  library.indexType = indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "";
   library.keyword = "";
   library.selected = [];
   await loadLibrary();
@@ -1105,17 +1142,21 @@ function confirmStrategy(): void {
 }
 
 function buildTargetsPayload(): PerfContractTargetFormItem[] {
+  // 受限角色新增行需要提交指标定义字段；既有行仍严格按字段权限矩阵
+  const definitionEditable = (row: TargetRow, field: string) =>
+    fieldLevel(field as MatrixFieldKey) === "edit" || (!row.id && Boolean(indexWriteTypes.value));
   return rows.value.map((row) => ({
     id: row.id || undefined,
     uuid: row.uuid || undefined,
     source: row.source ?? "manual",
     strategy_name: row.strategy_name ?? "",
-    index_name: fieldLevel("index") === "edit" ? (row.index_name ?? "") : undefined,
-    index_type: fieldLevel("type") === "edit" ? (row.index_type ?? "") : undefined,
-    measure_dimension:
-      fieldLevel("dimension") === "edit" ? (row.measure_dimension ?? "") : undefined,
-    annual_target: fieldLevel("target") === "edit" ? (row.annual_target ?? "") : undefined,
-    weight: fieldLevel("weight") === "edit" ? String(row.weight ?? "") : undefined,
+    index_name: definitionEditable(row, "index") ? (row.index_name ?? "") : undefined,
+    index_type: definitionEditable(row, "type") ? (row.index_type ?? "") : undefined,
+    measure_dimension: definitionEditable(row, "dimension")
+      ? (row.measure_dimension ?? "")
+      : undefined,
+    annual_target: definitionEditable(row, "target") ? (row.annual_target ?? "") : undefined,
+    weight: definitionEditable(row, "weight") ? String(row.weight ?? "") : undefined,
     cap_score: fieldLevel("capScore") === "edit" ? String(row.cap_score ?? "") : undefined,
     strategy_level2_id: row.strategy_level2_id ?? undefined,
     index_library_id: row.index_library_id ?? undefined,

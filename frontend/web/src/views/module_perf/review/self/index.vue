@@ -57,6 +57,7 @@
             type="primary"
             plain
             :loading="saving"
+            :disabled="writableItems.length === 0"
             @click="handleSave"
           >
             {{ t("module_perf.selfEvaluation.saveDraft") }}
@@ -66,6 +67,7 @@
             v-hasPerm="'module_perf:review:submit'"
             type="primary"
             :loading="submitting"
+            :disabled="writableItems.length === 0"
             @click="handleSubmit"
           >
             {{ t("module_perf.selfEvaluation.submit") }}
@@ -181,7 +183,7 @@
               >
                 <template #default="{ row }">
                   <ElSelect
-                    v-if="editable && fieldEditable('itemScore')"
+                    v-if="editable && rowWritable(row) && fieldEditable('itemScore')"
                     v-model="row.progress_grade"
                     size="small"
                     class="w-full"
@@ -203,7 +205,7 @@
               >
                 <template #default="{ row }">
                   <ElInput
-                    v-if="editable && fieldEditable('selfEvalDesc')"
+                    v-if="editable && rowWritable(row) && fieldEditable('selfEvalDesc')"
                     v-model="row.completion_description"
                     type="textarea"
                     :rows="2"
@@ -221,7 +223,7 @@
               >
                 <template #default="{ row }">
                   <ElInput
-                    v-if="editable && fieldEditable('selfEvalDesc')"
+                    v-if="editable && rowWritable(row) && fieldEditable('selfEvalDesc')"
                     v-model="row.next_quarter_plan"
                     type="textarea"
                     :rows="2"
@@ -301,6 +303,16 @@ const deptId = ref<number>();
 const data = ref<PerfSelfEvalList>();
 const groups = computed(() => data.value?.groups ?? []);
 const itemCount = computed(() => groups.value.reduce((sum, group) => sum + group.items.length, 0));
+/** 受限角色（财务/人力BP）只写本角色指标类型；null 表示不限 */
+const indexWriteTypes = computed<string[] | null>(() => data.value?.index_write_types ?? null);
+const writableItems = computed(() =>
+  groups.value.flatMap((group) => group.items.filter((item) => rowWritable(item)))
+);
+
+/** 财务只写财务指标、人力BP 只写团队管理指标；其余类型整行只读 */
+function rowWritable(item: PerfSelfEvalItem): boolean {
+  return !indexWriteTypes.value || indexWriteTypes.value.includes(item.index_category ?? "");
+}
 const overallStatus = computed<SelfEvalStatus>(() => data.value?.overall_status ?? "draft");
 const rejectReason = computed(
   () =>
@@ -350,21 +362,17 @@ function buildPayload(): PerfSelfEvalPayload {
   return {
     period_code: periodCode.value,
     dept_id: Number(deptId.value),
-    items: groups.value.flatMap((group) =>
-      group.items.map((item: PerfSelfEvalItem) => ({
-        contract_target_id: item.contract_target_id ?? null,
-        index_name: item.index_name ?? "",
-        progress_grade: fieldEditable("itemScore")
-          ? ((item.progress_grade ?? "not_started") as ProgressGrade)
-          : undefined,
-        completion_description: fieldEditable("selfEvalDesc")
-          ? (item.completion_description ?? "")
-          : undefined,
-        next_quarter_plan: fieldEditable("selfEvalDesc")
-          ? (item.next_quarter_plan ?? "")
-          : undefined,
-      }))
-    ),
+    items: writableItems.value.map((item: PerfSelfEvalItem) => ({
+      contract_target_id: item.contract_target_id ?? null,
+      index_name: item.index_name ?? "",
+      progress_grade: fieldEditable("itemScore")
+        ? ((item.progress_grade ?? "not_started") as ProgressGrade)
+        : undefined,
+      completion_description: fieldEditable("selfEvalDesc")
+        ? (item.completion_description ?? "")
+        : undefined,
+      next_quarter_plan: fieldEditable("selfEvalDesc") ? (item.next_quarter_plan ?? "") : undefined,
+    })),
   };
 }
 
@@ -387,7 +395,7 @@ async function loadData() {
 }
 
 async function handleSave() {
-  if (saving.value || itemCount.value === 0) return;
+  if (saving.value || writableItems.value.length === 0) return;
   saving.value = true;
   try {
     await PerfReviewAPI.saveSelfEvaluation(buildPayload());
@@ -399,7 +407,7 @@ async function handleSave() {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return;
+  if (submitting.value || writableItems.value.length === 0) return;
   try {
     await confirmAction(t("module_perf.selfEvaluation.submitConfirm"));
   } catch {

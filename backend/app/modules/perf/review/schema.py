@@ -126,6 +126,9 @@ class SelfEvalListOutSchema(BaseModel):
     dept_name: str = Field(default="", description="部门名称")
     period_code: str = Field(default="", description="周期编码")
     overall_status: str = Field(default="draft", description="整表状态（取最高档）")
+    index_write_types: list[str] | None = Field(
+        default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
+    )
     groups: list[SelfEvalGroupSchema] = Field(default_factory=list, description="按类别分组")
 
 

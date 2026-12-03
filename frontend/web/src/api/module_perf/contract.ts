@@ -155,6 +155,8 @@ export interface PerfContractTargetSheet {
   contract?: PerfContractDetail | null;
   targets: PerfContractTargetItem[];
   field_permissions: Record<string, "hidden" | "read" | "edit">;
+  /** 当前身份可写的指标类型；null/undefined 表示不限 */
+  index_write_types?: string[] | null;
   dept?: PerfContractDeptOption | null;
   period?: PerfContractPeriodOption | null;
 }

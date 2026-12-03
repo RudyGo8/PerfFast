@@ -12,7 +12,7 @@
   "index:add/edit/delete 授予 dept_head/editor/president_office_ops（指标管理页可见角色中可能发起变更的最小集）；矩阵未标注动作级权限，若 emt/coo/ceo/data_provider 也可发起指标变更，需补。",
   "review:save 授予 dept_head/editor/ops（服务层 _assert_self_eval_write 允许）；review:submit/launch 仅授予 dept_head/ops（服务层 _assert_dept_head 只允许被考核人本人/运营）。矩阵未说明编制人是否可代提交，若需要则要改服务层而非种子。",
   "module_perf:feishu:query/sync 不在 27 页矩阵内，按运营职责最小授予 president_office_ops。",
-  "hrbp 与 contract_party_a 不在 27 页矩阵内（由人员映射表新引入），此前零授权导致这两个角色登录后全量 403。现按最小职责授予：甲方给合约查看/签署，签约身份仍由 contract_service.sign 的 contract.party_a_id == 本人 把门，授角色本身签不了他人合约；人力BP 只给只读（合约/评价/工作台/周期），因为服务层没有任何写路径识别 hrbp，给写权限只会扩大攻击面而不产生功能。两者的页面级职责仍需业务确认。"
+  "hrbp 与 contract_party_a 不在 27 页矩阵内（由人员映射表新引入），此前零授权导致这两个角色登录后全量 403。现按最小职责授予：甲方给合约查看/签署，签约身份仍由 contract_service.sign 的 contract.party_a_id == 本人 把门，授角色本身签不了他人合约；人力BP 授予合约/评价的受限写权限（仅责任部门的团队管理指标，由服务层按周期映射、指标类型、字段与状态强制校验）。财务角色同理：仅全部考核部门的财务指标。两者的页面级职责仍需业务确认。"
  ],
  "grants": [
   {
@@ -489,6 +489,10 @@
   },
   {
    "role_code": "hrbp",
+   "permission": "module_perf:contract:edit"
+  },
+  {
+   "role_code": "hrbp",
    "permission": "module_perf:contract:query"
   },
   {
@@ -502,6 +506,10 @@
   {
    "role_code": "hrbp",
    "permission": "module_perf:review:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:review:save"
   },
   {
    "role_code": "president_office_ops",
@@ -705,6 +713,14 @@
   },
   {
    "role_code": "finance",
+   "permission": "module_perf:contract:edit"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:contract:query"
+  },
+  {
+   "role_code": "finance",
    "permission": "module_perf:dashboard:query"
   },
   {
@@ -714,6 +730,14 @@
   {
    "role_code": "finance",
    "permission": "module_perf:demand:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:review:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:review:save"
   },
   {
    "role_code": "strategy_admin",

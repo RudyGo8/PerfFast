@@ -40,12 +40,20 @@ from app.modules.perf.constants import (
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
     ROLE_EMT,
+    ROLE_FINANCE,
+    ROLE_HRBP,
     ROLE_PRESIDENT_OFFICE_OPS,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, period_accessible, period_dept_scope_filter, resolve_scope_dept_ids
+from app.modules.perf.org.scope import (
+    get_user_role_codes,
+    period_accessible,
+    period_dept_scope_filter,
+    resolve_scope_dept_ids,
+    writable_index_types,
+)
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
@@ -411,17 +419,21 @@ class ReviewService:
         """
         return await resolve_scope_dept_ids(self.auth, self.db, module, period_id)
 
-    async def _assert_self_eval_write(self, dept_id: int, period_id: int) -> None:
-        """自评写权限：部门负责人 / 编制人（模块 self_evaluation）/ 运营 / 管理员。"""
+    async def _assert_self_eval_write(self, dept_id: int, period_id: int) -> set[str]:
+        """自评写权限：被考核人 / 编制人 / 运营 / 财务 / 人力BP / 管理员。
+
+        返回当前身份角色码，供调用方进一步按指标类型裁剪（财务只写财务指标、
+        人力BP 只写团队管理指标）；部门范围仍由统一解析器决定。
+        """
         codes = await self._ensure_roles(
-            frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS}),
+            frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP}),
             msg="无权限操作该部门的自评",
         )
         if (self.auth.user and self.auth.user.is_superuser) or ROLE_PRESIDENT_OFFICE_OPS in codes:
-            return
+            return codes
         scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
         if scope is None or dept_id in scope:
-            return
+            return codes
         raise CustomException(msg="无权限操作该部门的自评", code=RET.FORBIDDEN.code)
 
     async def _assert_dept_head(self, dept_id: int, period_id: int) -> None:
@@ -608,6 +620,7 @@ class ReviewService:
         )
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
+        write_types = None if self.auth.user and self.auth.user.is_superuser else writable_index_types(await self._role_codes())
         groups: dict[str, list[SelfEvalOutSchema]] = {}
         for item in items:
             groups.setdefault(item.index_category or "未分类", []).append(mask_hidden_fields(item, levels, SELF_EVAL_FIELDS))
@@ -616,15 +629,31 @@ class ReviewService:
             dept_name=target_dept.name,
             period_code=period.period_code,
             overall_status=overall_status,
+            index_write_types=sorted(write_types) if write_types is not None else None,
             groups=[SelfEvalGroupSchema(category=category, items=group_items) for category, group_items in groups.items()],
         )
+
+    @staticmethod
+    def _assert_self_eval_untouched(*, row: SelfEvalModel | None, item) -> None:
+        """受限角色回传非本角色指标类型时，只允许原样带回，任何改动都拒绝。"""
+        if row is None:
+            if item.progress_grade is not None or item.completion_description or item.next_quarter_plan:
+                raise CustomException(msg="当前身份不能修改其他类型指标", code=RET.FORBIDDEN.code)
+            return
+        if item.progress_grade is not None and item.progress_grade != row.progress_grade:
+            raise CustomException(msg="当前身份不能修改其他类型指标的完成进度", code=RET.FORBIDDEN.code)
+        for field in ("completion_description", "next_quarter_plan"):
+            if field in item.model_fields_set and getattr(item, field) != getattr(row, field):
+                raise CustomException(msg="当前身份不能修改其他类型指标的完成情况", code=RET.FORBIDDEN.code)
 
     async def _save_self_eval(self, data) -> int:
         """逐行 upsert 自评可写字段；非 draft/rejected 行按妙搭行为跳过。"""
         period = await self._get_period(data.period_code)
         assert period is not None
-        await self._assert_self_eval_write(data.dept_id, period.id)
+        codes = await self._assert_self_eval_write(data.dept_id, period.id)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
+        # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
+        write_types = None if self.auth.user and self.auth.user.is_superuser else writable_index_types(codes)
         dept, _profile = await self._get_business_dept(data.dept_id)
 
         rows = (
@@ -656,6 +685,9 @@ class ReviewService:
             if target is None:
                 target = target_by_name[item.index_name]
             row = by_target.get(target.id) or by_name.get(target.index_name or "")
+            if write_types is not None and (target.index_type or "") not in write_types:
+                self._assert_self_eval_untouched(row=row, item=item)
+                continue
             if row is None:
                 # 首次保存：按合约目标快照落库（方案 §7.3「评价记录自带指标快照」）
                 row = SelfEvalModel(
