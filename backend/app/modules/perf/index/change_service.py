@@ -132,6 +132,69 @@ def index_snapshot(index: IndexLibraryModel, dept_ids: list[int]) -> dict[str, A
     }
 
 
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def index_version_snapshot(
+    index: IndexLibraryModel,
+    dept_pairs: list[tuple[int, str]],
+    source_dept_name: str | None,
+    *,
+    captured_at: datetime | None = None,
+) -> dict[str, Any]:
+    """版本快照：完整指标字段 + 部门关联 + 取数源；键名沿用旧系统 camelCase。"""
+    return {
+        "uuid": index.uuid,
+        "name": index.name,
+        "code": index.code,
+        "indexType": normalize_index_type(index.index_type),
+        "attribute": index.attribute,
+        "category": index.category,
+        "depts": index.depts,
+        "deptsTruncated": index.depts_truncated,
+        "deptIds": [dept_id for dept_id, _ in dept_pairs],
+        "deptNames": [name for _, name in dept_pairs],
+        "dataSourceId": index.source_dept_id,
+        "dataSourceName": source_dept_name,
+        "definition": index.definition,
+        "targetRef": index.target_ref,
+        "history": index.history,
+        "status": index.status,
+        "version": index.version,
+        "effectiveAt": _iso(index.effective_at),
+        "expiredAt": _iso(index.expired_at),
+        "creatorId": index.creator_id,
+        "creatorName": index.creator_name,
+        "sortOrder": index.sort_order,
+        "capturedAt": (captured_at or _now()).isoformat(),
+    }
+
+
+def build_change_description(before: dict[str, Any] | None, after: dict[str, Any]) -> dict[str, Any] | None:
+    """OpenMetadata 风格差异：fieldsAdded / fieldsUpdated / fieldsDeleted。"""
+    if before is None:
+        return None
+    added: list[dict[str, Any]] = []
+    updated: list[dict[str, Any]] = []
+    deleted: list[dict[str, Any]] = []
+    for key in sorted(set(before) | set(after)):
+        if key == "capturedAt":
+            continue
+        if key not in before:
+            added.append({"name": key, "newValue": after.get(key)})
+        elif key not in after:
+            deleted.append({"name": key, "oldValue": before.get(key)})
+        elif before.get(key) != after.get(key):
+            updated.append({"name": key, "oldValue": before.get(key), "newValue": after.get(key)})
+    return {
+        "previousVersion": before.get("version"),
+        "fieldsAdded": added,
+        "fieldsUpdated": updated,
+        "fieldsDeleted": deleted,
+    }
+
+
 async def create_change_record(
     db: AsyncSession,
     *,
@@ -147,6 +210,7 @@ async def create_change_record(
     status: str = STATUS_PENDING_OPS,
     applied_at: datetime | None = None,
     source_uuid: str | None = None,
+    base_version: int | None = None,
 ) -> IndexChangeModel:
     """创建审批单（新增/修改/删除申请与候选收录共用）。"""
     obj = IndexChangeModel(
@@ -156,6 +220,7 @@ async def create_change_record(
         before_data=before_data,
         after_data=after_data,
         status=status,
+        base_version=base_version,
         current_round=1,
         total_rounds=total_rounds,
         is_pending_inclusion=is_pending_inclusion,
@@ -241,8 +306,14 @@ class IndexChangeService:
         return IndexChangeOutSchema.model_validate(obj)
 
     async def approve(self, id: int, round_no: int | None) -> IndexChangeOutSchema:
-        """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。"""
+        """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。
+
+        终态 `approved` 的重复请求直接返回原审批单：同一申请重复落地幂等，
+        不会重复生成版本或指标。
+        """
         obj = await self._get_or_404(id, for_update=True)
+        if obj.status == STATUS_APPROVED:
+            return IndexChangeOutSchema.model_validate(obj)
         if obj.status not in CHANGE_ACTIVE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
         self._assert_round(obj, round_no)
@@ -333,15 +404,11 @@ class IndexChangeService:
             raise CustomException(msg=f"未知变更类型：{obj.change_type}", code=RET.BAD_REQUEST.code)
 
     async def _apply_create(self, obj: IndexChangeModel) -> None:
+        """新增落地：每张审批单生成独立指标，不按名称合并（同名是不同指标）。"""
         after = obj.after_data or {}
         name = str(after.get("name") or obj.index_name or "").strip()
         if not name:
             raise CustomException(msg="审批单缺少指标名称，无法落地", code=RET.BAD_REQUEST.code)
-        existing = await self._find_active_by_name(name)
-        if existing is not None:
-            # 幂等：同名指标已存在时不再重复创建，回填关联后结束
-            obj.index_id = existing.id
-            return
 
         index_type = normalize_index_type(str(after.get("indexType") or ""))
         source_dept_id, source_dept_name = await self._resolve_source_dept(after)
@@ -372,8 +439,10 @@ class IndexChangeService:
         await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name)
 
     async def _apply_update(self, obj: IndexChangeModel) -> None:
-        """修改落地：指标类型入库后锁定，状态/生效/失效时间不由申请单改写。"""
-        index = await self._get_index_or_404(obj.index_id)
+        """修改落地：校验基准版本、锁定指标行；类型锁定，状态/生效/失效时间不由申请单改写。"""
+        index = await self._get_index_or_404(obj.index_id, for_update=True)
+        self._assert_base_version(obj, index)
+        before_snapshot = await self._previous_version_snapshot(index)
         after = obj.after_data or {}
         for field, column in (
             ("name", "name"),
@@ -397,28 +466,27 @@ class IndexChangeService:
         index.version += 1
         index.updated_id = self.auth.user.id
         await self.db.flush()
-        await self._write_version(index, obj, CHANGE_UPDATE, now, source_dept_name)
+        await self._write_version(index, obj, CHANGE_UPDATE, now, source_dept_name, before_snapshot=before_snapshot)
 
     async def _apply_delete(self, obj: IndexChangeModel) -> None:
-        index = await self._get_index_or_404(obj.index_id)
+        """废弃落地：逻辑失效，保留历史指标与版本；基准版本不符时拒绝覆盖。"""
+        index = await self._get_index_or_404(obj.index_id, for_update=True)
+        self._assert_base_version(obj, index)
+        before_snapshot = await self._previous_version_snapshot(index)
         now = _now()
         index.status = 1
         index.expired_at = now
         index.version += 1
         index.updated_id = self.auth.user.id
         await self.db.flush()
-        await self._write_version(index, obj, CHANGE_DELETE, now)
+        await self._write_version(index, obj, CHANGE_DELETE, now, before_snapshot=before_snapshot)
 
     async def _apply_inclusion(self, obj: IndexChangeModel) -> None:
-        """待确认指标收录：通过后落指标库并回填 index_id。"""
+        """待确认指标收录：通过后落指标库并回填 index_id；同名候选也是独立指标。"""
         after = obj.after_data or {}
         name = str(after.get("name") or obj.index_name or "").strip()
         if not name:
             raise CustomException(msg="候选缺少指标名称，无法收录", code=RET.BAD_REQUEST.code)
-        existing = await self._find_active_by_name(name)
-        if existing is not None:
-            obj.index_id = existing.id
-            return
 
         source = after.get("sourceContractName") or after.get("sourceDeptName") or "未知"
         history = f"由待确认指标库收录，来源：{source}"
@@ -447,7 +515,7 @@ class IndexChangeService:
         self.db.add(index)
         await self.db.flush()
         obj.index_id = index.id
-        await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name)
+        await self._write_version(index, obj, CHANGE_CREATE, now, source_dept_name, reason="待确认指标收录")
 
     async def _resolve_source_dept(self, after: dict[str, Any]) -> tuple[int | None, str | None]:
         """取数源部门：审批期间部门可能被删除，落库前重新校验，失效则置空。"""
@@ -470,34 +538,86 @@ class IndexChangeService:
         change_type: str,
         effective_from: datetime,
         source_dept_name: str | None = None,
-    ) -> None:
-        """写版本快照：版本号取指标当前版本，调用前必须已把 `version` 推进到目标值。"""
-        dept_ids = list(
-            (
-                await self.db.scalars(
-                    select(IndexLibraryDeptModel.dept_id)
+        *,
+        before_snapshot: dict[str, Any] | None = None,
+        reason: str | None = None,
+    ) -> IndexLibraryVersionModel:
+        """写不可变版本行：版本号取指标当前版本，调用前必须已把 `version` 推进到目标值。
+
+        `(index_id, version)` 唯一约束 + 同一申请复用检查共同保证重复落地幂等。
+        """
+        existing = await self.db.scalar(
+            select(IndexLibraryVersionModel).where(
+                IndexLibraryVersionModel.index_id == index.id,
+                IndexLibraryVersionModel.version == index.version,
+            )
+        )
+        if existing is not None:
+            if existing.change_id == obj.id:
+                return existing
+            raise CustomException(msg="指标版本已被其他变更占用，请刷新后重试", code=RET.CONFLICT.code)
+
+        dept_pairs = [
+            (dept_id, name)
+            for dept_id, name in (
+                await self.db.execute(
+                    select(IndexLibraryDeptModel.dept_id, DeptModel.name)
+                    .join(DeptModel, DeptModel.id == IndexLibraryDeptModel.dept_id)
                     .where(IndexLibraryDeptModel.index_id == index.id)
                     .order_by(IndexLibraryDeptModel.dept_id)
                 )
             ).all()
-        )
-        snapshot = index_snapshot(index, dept_ids)
+        ]
         if source_dept_name is None and index.source_dept_id is not None:
-            source_dept_name = await self.db.scalar(
-                select(DeptModel.name).where(DeptModel.id == index.source_dept_id)
-            )
-        snapshot["dataSourceName"] = source_dept_name
-        self.db.add(
-            IndexLibraryVersionModel(
-                index_id=index.id,
-                version=index.version,
-                change_id=obj.id,
-                change_type=change_type,
-                snapshot=snapshot,
-                effective_from=effective_from,
-            )
+            source_dept_name = await self.db.scalar(select(DeptModel.name).where(DeptModel.id == index.source_dept_id))
+        snapshot = index_version_snapshot(index, dept_pairs, source_dept_name)
+        if before_snapshot is None and change_type in (CHANGE_UPDATE, CHANGE_DELETE) and isinstance(obj.before_data, dict):
+            # 存量指标没有历史版本时，退化为申请提交时的变更前快照
+            before_snapshot = obj.before_data
+        change_reason = str((obj.after_data or {}).get("changeReason") or reason or "").strip()
+        if not change_reason:
+            change_reason = {
+                CHANGE_CREATE: "新增指标",
+                CHANGE_UPDATE: "指标变更",
+                CHANGE_DELETE: "指标废弃",
+            }[change_type]
+        row = IndexLibraryVersionModel(
+            index_id=index.id,
+            version=index.version,
+            change_id=obj.id,
+            change_type=change_type,
+            snapshot=snapshot,
+            before_snapshot=before_snapshot,
+            diff=build_change_description(before_snapshot, snapshot),
+            change_reason=change_reason,
+            operator_id=self.auth.user.id,
+            operator_name=self.auth.user.name,
+            effective_from=effective_from,
         )
+        self.db.add(row)
         await self.db.flush()
+        return row
+
+    async def _previous_version_snapshot(self, index: IndexLibraryModel) -> dict[str, Any] | None:
+        """落地前的当前版本快照（调用时 `index.version` 尚未 +1），用作 before_snapshot。"""
+        snapshot = await self.db.scalar(
+            select(IndexLibraryVersionModel.snapshot)
+            .where(
+                IndexLibraryVersionModel.index_id == index.id,
+                IndexLibraryVersionModel.version == index.version,
+            )
+            .limit(1)
+        )
+        return snapshot if isinstance(snapshot, dict) else None
+
+    @staticmethod
+    def _assert_base_version(obj: IndexChangeModel, index: IndexLibraryModel) -> None:
+        """申请基准版本必须等于指标当前版本，防止旧申请覆盖新版本。"""
+        if obj.base_version is not None and index.version != obj.base_version:
+            raise CustomException(
+                msg=f"指标已更新到 V{index.version}，当前申请基于 V{obj.base_version}，请驳回后重新发起",
+                code=RET.CONFLICT.code,
+            )
 
     async def _reserved_or_new_code(self, after: dict[str, Any], index_type: str) -> str:
         """优先复用提交申请时预留的编号；旧在途申请（无编号）落地时补分配。"""
@@ -506,21 +626,15 @@ class IndexChangeService:
             return code
         return await allocate_index_code(self.db, index_type)
 
-    async def _find_active_by_name(self, name: str) -> IndexLibraryModel | None:
-        stmt = select(IndexLibraryModel).where(
-            IndexLibraryModel.name == name,
-            IndexLibraryModel.status == 0,
-            IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
-        )
-        return (await self.db.execute(stmt)).scalars().first()
-
-    async def _get_index_or_404(self, index_id: int | None) -> IndexLibraryModel:
+    async def _get_index_or_404(self, index_id: int | None, *, for_update: bool = False) -> IndexLibraryModel:
         if index_id is None:
             raise CustomException(msg="审批单缺少指标关联，无法落地", code=RET.BAD_REQUEST.code)
         stmt = select(IndexLibraryModel).where(
             IndexLibraryModel.id == index_id,
             IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         index = (await self.db.execute(stmt)).scalars().first()
         if index is None:
             raise CustomException(msg="指标不存在或已删除", code=RET.NOT_FOUND.code)

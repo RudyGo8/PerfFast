@@ -91,6 +91,15 @@
               <span v-if="record.snapshot?.attribute"> · {{ record.snapshot.attribute }}</span>
               <span v-if="record.snapshot?.code"> · {{ record.snapshot.code }}</span>
             </div>
+            <div
+              v-if="record.operator_name || record.change_reason"
+              class="text-xs text-(--el-text-color-secondary)"
+            >
+              <span v-if="record.operator_name">
+                {{ labels.operator }}：{{ record.operator_name }}
+              </span>
+              <span v-if="record.change_reason"> · {{ record.change_reason }}</span>
+            </div>
           </ElTimelineItem>
         </ElTimeline>
         <ElEmpty v-else :image-size="50" :description="labels.noVersion" />

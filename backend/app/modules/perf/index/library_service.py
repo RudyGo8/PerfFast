@@ -245,6 +245,7 @@ class IndexLibraryService:
             "definition": data.definition,
             "targetRef": data.target_ref,
             "history": data.history,
+            "changeReason": data.change_reason,
         }
         self._assert_required_fields(after)
         obj = await create_change_record(
@@ -276,6 +277,7 @@ class IndexLibraryService:
             "definition": "definition",
             "target_ref": "targetRef",
             "history": "history",
+            "change_reason": "changeReason",
         }
         for source_field, target_field in field_map.items():
             if source_field in payload:
@@ -302,6 +304,7 @@ class IndexLibraryService:
             after_data=after,
             total_rounds=3,
             applied_at=datetime.now(UTC),
+            base_version=index.version,
         )
         return IndexChangeOutSchema.model_validate(obj)
 
@@ -325,6 +328,7 @@ class IndexLibraryService:
                 before_data=before,
                 total_rounds=3,
                 applied_at=datetime.now(UTC),
+                base_version=index.version,
             )
             count += 1
         return count
@@ -343,18 +347,7 @@ class IndexLibraryService:
         return row
 
     async def _assert_no_duplicate_application(self, name: str) -> None:
-        """同名指标不允许重复新增：已在库的直接改，在途申请等审批结束。"""
-        in_library = await self.db.scalar(
-            select(IndexLibraryModel.id)
-            .where(
-                IndexLibraryModel.name == name,
-                IndexLibraryModel.status == 0,
-                IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
-            )
-            .limit(1)
-        )
-        if in_library is not None:
-            raise CustomException(msg="指标库已存在同名指标，请直接修改", code=RET.CONFLICT.code)
+        """同名指标的在途新增申请视为重复请求；审批结束后的同名新增是不同指标，不在此拦截。"""
         existing = await self.db.scalar(
             select(IndexChangeModel.id)
             .where(

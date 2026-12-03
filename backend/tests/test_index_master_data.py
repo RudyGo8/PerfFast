@@ -153,9 +153,6 @@ async def test_code_is_allocated_on_submission_and_reused_on_approval(db, auth) 
     index = await db.scalar(select(IndexLibraryModel).where(IndexLibraryModel.name == "指标甲"))
     assert index is not None and index.code == reserved
 
-    with pytest.raises(CustomException, match="同名指标"):
-        await library.create_application(_create_payload(name="指标甲"))
-
     second = await library.create_application(_create_payload(name="指标乙"))
     assert second.after_data["code"] != reserved
 

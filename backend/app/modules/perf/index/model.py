@@ -113,10 +113,11 @@ class IndexLibraryDeptModel(ModelMixin):
 
 
 class IndexLibraryVersionModel(ModelMixin):
-    """指标版本快照（每次审批通过的内容变更生成一行）。
+    """指标版本快照（正式指标首次生效 V1，之后每次审批落地追加一行）。
 
-    合约模块按 `uuid`（稳定ID）+ `version` 冻结引用；指标库当前版本见
-    `biz_index_library.version`，历史明细从本表按版本倒序读取。
+    对齐 OpenMetadata/Frappe 的版本模型：快照是不可变的历史镜像，含完整指标字段、
+    部门关联、取数源与操作人；`before_snapshot` + `diff` 保留相对上一版本的变更，
+    `change_reason` 记录业务原因。合约按稳定 `uuid` + `version` 冻结引用。
     """
 
     __tablename__: str = "biz_index_library_version"
@@ -142,7 +143,19 @@ class IndexLibraryVersionModel(ModelMixin):
         comment="来源审批单ID",
     )
     change_type: Mapped[str] = mapped_column(String(20), nullable=False, default="create", comment="变更类型（create/update/delete）")
-    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, comment="版本快照（含名称/类型/属性/推荐应用组织/取数源等）")
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, comment="版本快照（完整指标字段/部门/取数源）")
+    before_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None, nullable=True, comment="上一版本快照（V1 为空）")
+    diff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更差异（fieldsAdded/fieldsUpdated/fieldsDeleted）")
+    change_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="变更原因")
+    operator_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="落地操作人ID（审批通过人）",
+    )
+    operator_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="落地操作人姓名快照")
     effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="版本生效时间")
 
 
@@ -174,6 +187,12 @@ class IndexChangeModel(ModelMixin, UserMixin):
     before_data: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更前数据（JSONB）")
     after_data: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更后数据（JSONB）")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", index=True, comment="审批状态")
+    base_version: Mapped[int | None] = mapped_column(
+        Integer,
+        default=None,
+        nullable=True,
+        comment="申请基准版本（更新/废弃时记录指标当前版本，落地前校验）",
+    )
     current_round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前审批轮次")
     total_rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=3, comment="总审批轮次（变更 3 轮 / 收录 1 轮）")
     is_pending_inclusion: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True, comment="是否待确认指标收录（替代旧 pending_index_library 表）")

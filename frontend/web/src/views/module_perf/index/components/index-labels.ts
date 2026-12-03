@@ -19,6 +19,10 @@ const LABELS = {
   expiredAt: { zh: "失效时间", en: "Expired At" },
   versionHistory: { zh: "版本历史", en: "Version History" },
   noVersion: { zh: "暂无版本记录", en: "No version records" },
+  operator: { zh: "操作人", en: "Operator" },
+  changeReason: { zh: "变更原因", en: "Change Reason" },
+  changeReasonPlaceholder: { zh: "选填：说明本次变更原因", en: "Optional: describe this change" },
+  baseVersion: { zh: "基准版本", en: "Base Version" },
 } as const;
 
 export type IndexLabelKey = keyof typeof LABELS;

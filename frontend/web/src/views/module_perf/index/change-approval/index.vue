@@ -98,6 +98,15 @@
           <ElDescriptionsItem :label="t('module_perf.index.change.indexId')">
             {{ detailItem.index_id ?? "—" }}
           </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detailItem.base_version != null" :label="labels.baseVersion">
+            V{{ detailItem.base_version }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem
+            v-if="detailItem.after_data?.changeReason"
+            :label="labels.changeReason"
+          >
+            {{ detailItem.after_data.changeReason }}
+          </ElDescriptionsItem>
         </ElDescriptions>
 
         <div class="mt-4 mb-2 font-medium">{{ t("module_perf.index.change.diffTitle") }}</div>

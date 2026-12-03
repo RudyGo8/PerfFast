@@ -56,6 +56,7 @@ export interface PerfIndexForm extends BaseFormType {
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
+  change_reason?: string | null;
 }
 
 export interface PerfIndexMetaItem {
@@ -82,6 +83,11 @@ export interface PerfIndexVersion extends BaseType {
   change_id?: number | null;
   change_type: "create" | "update" | "delete";
   snapshot: Record<string, any>;
+  before_snapshot?: Record<string, any> | null;
+  diff?: Record<string, any> | null;
+  change_reason?: string | null;
+  operator_id?: number | null;
+  operator_name?: string | null;
   effective_from?: string | null;
 }
 
@@ -105,6 +111,7 @@ export interface PerfIndexChangeItem extends BaseType {
   before_data?: Record<string, any> | null;
   after_data?: Record<string, any> | null;
   status: PerfIndexChangeStatus;
+  base_version?: number | null;
   current_round: number;
   total_rounds: number;
   is_pending_inclusion: boolean;

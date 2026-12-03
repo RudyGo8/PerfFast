@@ -112,6 +112,7 @@ class IndexCreateSchema(_IndexTypeValidated):
     definition: str = Field(..., min_length=1, max_length=5000, description="指标定义&计算公式（必填）")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
+    change_reason: str | None = Field(default=None, max_length=1000, description="变更原因（记录到版本历史）")
 
 
 class IndexUpdateSchema(_IndexTypeValidated):
@@ -128,6 +129,7 @@ class IndexUpdateSchema(_IndexTypeValidated):
     definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
+    change_reason: str | None = Field(default=None, max_length=1000, description="变更原因（记录到版本历史）")
 
 
 class IndexMetaItem(BaseModel):
@@ -161,6 +163,11 @@ class IndexVersionOutSchema(BaseSchema):
     change_id: int | None = Field(default=None, description="来源审批单ID")
     change_type: str = Field(description="变更类型（create/update/delete）")
     snapshot: dict[str, Any] = Field(default_factory=dict, description="版本快照")
+    before_snapshot: dict[str, Any] | None = Field(default=None, description="上一版本快照（V1 为空）")
+    diff: dict[str, Any] | None = Field(default=None, description="变更差异（新增/修改/删除字段）")
+    change_reason: str | None = Field(default=None, description="变更原因")
+    operator_id: int | None = Field(default=None, description="落地操作人ID")
+    operator_name: str | None = Field(default=None, description="落地操作人姓名")
     effective_from: DateTimeStr | None = Field(default=None, description="版本生效时间")
 
 
@@ -173,6 +180,7 @@ class IndexChangeOutSchema(BaseSchema):
     before_data: dict[str, Any] | None = Field(default=None, description="变更前数据")
     after_data: dict[str, Any] | None = Field(default=None, description="变更后数据")
     status: str = Field(description="审批状态")
+    base_version: int | None = Field(default=None, description="申请基准版本（落地前校验）")
     current_round: int = Field(default=1, description="当前审批轮次")
     total_rounds: int = Field(default=3, description="总审批轮次")
     is_pending_inclusion: bool = Field(default=False, description="是否待确认指标收录")

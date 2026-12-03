@@ -417,6 +417,7 @@ const initialForm: PerfIndexForm = {
   definition: undefined,
   target_ref: undefined,
   history: undefined,
+  change_reason: undefined,
 };
 const formData = ref<PerfIndexForm>({ ...initialForm });
 
@@ -477,6 +478,7 @@ function normalizeForm(form: PerfIndexForm): PerfIndexForm {
     name: form.name?.trim(),
     category: form.category?.trim(),
     dept_ids: form.dept_ids ?? [],
+    change_reason: form.change_reason?.trim() || undefined,
   };
 }
 
@@ -582,6 +584,17 @@ const formItems = computed<FormItem[]>(() => [
       placeholder: t("module_perf.index.management.historyPlaceholder"),
       rows: 2,
       maxlength: 5000,
+    },
+  },
+  {
+    key: "change_reason",
+    label: labels.value.changeReason,
+    type: "textarea",
+    span: 24,
+    props: {
+      placeholder: labels.value.changeReasonPlaceholder,
+      rows: 2,
+      maxlength: 1000,
     },
   },
 ]);
