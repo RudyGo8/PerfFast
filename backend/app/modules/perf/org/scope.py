@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.common.enums import RET
+from app.core.admin import is_admin
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
@@ -387,15 +388,6 @@ async def role_dept_grants(
 ) -> set[int]:
     grants = await role_dept_grants_map(auth, db, (role_code,), module, period_id, selected_role_code=selected_role_code)
     return grants.get(role_code, set())
-
-
-async def is_admin(auth: AuthSchema, db: AsyncSession) -> bool:
-    """管理员判定（含 `SUPER_ADMIN` 角色），与 `system.role.service.is_admin_account` 同口径。"""
-    if auth.user and auth.user.is_superuser:
-        return True
-    if not auth.user or not auth.user.id:
-        return False
-    return any(role.code == ROLE_SUPER_ADMIN for role in (await _active_roles(auth, db)).values())
 
 
 async def _identity_scope(

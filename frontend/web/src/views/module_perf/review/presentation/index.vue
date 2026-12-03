@@ -366,7 +366,7 @@ const roleCodes = computed(() =>
 );
 const canScore = computed(
   () =>
-    Boolean(userStore.basicInfo.is_superuser) ||
+    Boolean(userStore.basicInfo.admin_privilege) ||
     ["emt", "coo", "ceo", "president_office_ops"].some((code) => roleCodes.value.includes(code))
 );
 

@@ -171,10 +171,13 @@ async def test_user_list_filters_role_and_responsible_dept_separately(db, super_
         RoleModel(id=3, name="总裁", code="ceo", duty_code="ceo", status=1),
         DeptModel(id=1, name="部门一", code="D1"),
         DeptModel(id=2, name="部门二", code="D2"),
+        DeptModel(id=3, name="部门三", code="D3"),
         UserRolesModel(user_id=1, role_id=1),
         UserRolesModel(user_id=2, role_id=2),
         PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={}),
         PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=2, user_id=2),
+        # user3 只有周期映射授权、没有 sys_user_roles 绑定：角色筛选也应按有效授权命中
+        PeriodRoleGrantModel(period_id=1, dept_id=2, role_id=2, user_id=3),
     ])
     await db.flush()
     crud = UserCRUD(super_auth, db)
@@ -184,11 +187,12 @@ async def test_user_list_filters_role_and_responsible_dept_separately(db, super_
         return set(await db.scalars(select(UserModel.id).where(*conditions)))
 
     assert await visible_ids(role_id=1) == {1}
-    assert await visible_ids(role_id=2) == {2}
+    assert await visible_ids(role_id=2) == {2, 3}, "角色筛选=绑定角色 + 当前周期映射授权"
     assert await visible_ids(employee_no="00002") == {3}
     assert await visible_ids(dept_id=2) == {3}, "所属部门只按 sys_user.dept_id"
     assert await visible_ids(responsible_dept_id=1) == {2}, "责任部门只按当前周期映射授权"
-    assert await visible_ids(responsible_dept_id=2) == set(), "未映射部门不得由所属部门兜底"
+    assert await visible_ids(responsible_dept_id=2) == {3}
+    assert await visible_ids(responsible_dept_id=3) == set(), "未映射部门不得由所属部门兜底"
     assert await visible_ids(dept_id=1, responsible_dept_id=2) == set(), "两个部门筛选独立组合"
 
     # 关键词覆盖姓名、账号、工号三个字段，并与其它条件下拉组合

@@ -21,6 +21,7 @@ from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
@@ -114,7 +115,7 @@ class DataDemandService:
 
     async def create(self, data: DataDemandCreateSchema) -> DataDemandOutSchema:
         """新建数据需求（状态默认「待承接」）。"""
-        if not self.auth.user.is_superuser and not await self._is_admin_role():
+        if not has_admin_privilege(self.auth) and not await self._is_admin_role():
             raise CustomException(msg="当前身份不可新建数据需求", code=RET.FORBIDDEN.code)
         await self._assert_fields(data.model_fields_set)
         await self._ensure_period(period_id=data.period_id)
@@ -336,7 +337,7 @@ class DataDemandService:
         user = self.auth.user
         if not await period_accessible(self.auth, self.db, row.period_id):
             raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
-        if user.id and (user.is_superuser or await self._is_admin_role()):
+        if user.id and (has_admin_privilege(self.auth) or await self._is_admin_role()):
             return
         role_codes = await get_user_role_codes(self.auth, self.db)
         scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION, row.period_id)

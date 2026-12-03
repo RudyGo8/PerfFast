@@ -12,47 +12,6 @@
     </ElAlert>
     <div v-else class="drawer-perm-content flex flex-col flex-1 overflow-hidden">
       <ElContainer class="h-full min-h-0 flex-1">
-        <!-- 数据权限 -->
-        <ElAside>
-          <div
-            class="border-r border-r-(--el-border-color-lighter) b-r-solid h-full p-5 box-border"
-          >
-            <div class="flex items-center">
-              <div class="flex gap-2.5">
-                <div class="w-2.5 bg-(--el-color-primary)"></div>
-                <div>
-                  <span class="text-lg font-semibold">{{ t("roleManagement.genericScope") }}</span>
-                  <ElTooltip placement="right">
-                    <template #content>
-                      <span>授权用户可操作的数据范围</span>
-                    </template>
-                    <ElIcon class="ml-1 inline-block cursor-pointer">
-                      <QuestionFilled />
-                    </ElIcon>
-                  </ElTooltip>
-                </div>
-              </div>
-            </div>
-            <div class="mt-3">
-              <ElForm v-if="systemScopeEnabled" :model="permissionState">
-                <ElFormItem prop="data_scope">
-                  <ElSelect v-model="permissionState.data_scope" :disabled="!ready || loading">
-                    <ElOption :key="1" :label="t('roleManagement.me')" :value="1" />
-                    <ElOption :key="2" :label="t('roleManagement.department')" :value="2" />
-                    <ElOption :key="3" :label="t('roleManagement.all')" :value="3" />
-                  </ElSelect>
-                </ElFormItem>
-              </ElForm>
-              <p v-else-if="ready" class="text-sm text-(--el-text-color-secondary)">
-                {{ t("roleManagement.genericScopeHint") }}
-              </p>
-              <p v-if="hasDuty" class="mt-2 text-sm text-(--el-text-color-secondary)">
-                {{ t("roleManagement.dutyScopeHint") }}
-              </p>
-            </div>
-          </div>
-        </ElAside>
-
         <!-- 菜单权限 -->
         <ElMain>
           <div class="flex gap-2.5">
@@ -99,7 +58,6 @@
 
 <script setup lang="ts">
 import { QuestionFilled } from "@element-plus/icons-vue";
-import { useI18n } from "vue-i18n";
 import RoleAPI, { type permissionDataType } from "@/api/module_system/role";
 import MenuAPI, { type MenuTable } from "@/api/module_system/menu";
 import { DeviceEnum } from "@/enums/settings/device.enum";
@@ -120,7 +78,6 @@ interface Emits {
 
 const emit = defineEmits<Emits>();
 
-const { t } = useI18n();
 const appStore = useAppStore();
 const drawerSize = computed(() => (appStore.device === DeviceEnum.DESKTOP ? "740px" : "90%"));
 
@@ -134,8 +91,6 @@ const drawerVisible = computed({
 const loading = ref(false);
 const loadFailed = ref(false);
 const ready = ref(false);
-const systemScopeEnabled = ref(false);
-const hasDuty = ref(false);
 const rawMenuTree = ref<MenuTable[]>([]);
 const menuCheckedIds = ref<number[]>([]);
 const menuTreeTableRef = ref<InstanceType<typeof FaMenuTreeTable>>();
@@ -159,9 +114,6 @@ const init = async () => {
     const role = roleResponse.data.data;
     const savedMenuIds = role.menus?.map((menu) => menu.id) ?? [];
     rawMenuTree.value = menuResponse.data.data ?? [];
-    systemScopeEnabled.value = role.system_scope_enabled ?? role.category !== "business";
-    hasDuty.value =
-      role.duty_code === undefined ? role.category === "business" : Boolean(role.duty_code);
     permissionState.value = {
       role_ids: [props.roleId],
       menu_ids: savedMenuIds,

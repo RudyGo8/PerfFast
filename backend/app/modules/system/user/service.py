@@ -8,6 +8,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from app.common.enums import RET
 from app.config.setting import settings
+from app.core.admin import has_admin_privilege, is_admin_auth
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.logger import logger
@@ -193,7 +194,7 @@ class UserService:
         return await self.detail(id=id)
 
     async def _validate_employee_number_change(self, employee_no: str | None, user_id: int | None = None) -> None:
-        if not self.auth.user.is_superuser:
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅超级管理员可修改工号", code=RET.FORBIDDEN.code)
         if employee_no is None:
             return
@@ -230,11 +231,11 @@ class UserService:
         if len(users) != len(set(user_ids)):
             raise CustomException(msg="用户不存在", code=RET.NOT_FOUND.code)
         for user in users:
-            if user.is_superuser and (not self.auth.user.is_superuser or user.id != self.auth.user.id):
+            if user.is_superuser and (not is_admin_auth(self.auth) or user.id != self.auth.user.id):
                 raise CustomException(msg="不能修改超级管理员账号", code=RET.FORBIDDEN.code)
             roles = [role for role in user.roles if not business or role.duty_code is None]
             await RoleService(self.auth, self.db).assert_delegation(roles)
-            if business and not self.auth.user.is_superuser and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in user.roles):
+            if business and not is_admin_auth(self.auth) and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in user.roles):
                 raise CustomException(msg="不能修改系统管理账号", code=RET.FORBIDDEN.code)
         return users
 
@@ -340,10 +341,11 @@ class UserService:
         if user.dept:
             user_dict.dept_name = user.dept.name
         user_dict.is_superuser = user.is_superuser
-        # 切换身份后只回显该业务角色：前端 `prems` 会从 roles[].menus 汇总权限，
-        # 若把全部业务角色都返回，按钮级权限会绕过身份收敛。
+        # 管理员全权只在管理员身份生效时成立；切到业务身份后与普通账号一样按该身份收敛。
+        user_dict.is_admin = is_admin_auth(self.auth)
+        user_dict.admin_privilege = has_admin_privilege(self.auth)
         identity_role = (self.auth.identity or {}).get("role_code", "")
-        if not user.is_superuser and user_dict.roles:
+        if not user_dict.admin_privilege and user_dict.roles:
             user_dict.roles = [
                 role for role in user_dict.roles
                 if role.status == 0 and (role.duty_code is None or role.code == identity_role)
@@ -369,7 +371,7 @@ class UserService:
             MenuModel.scope == "web",
             MenuModel.is_deleted == False,  # noqa: E712
         ]
-        if not self.auth.user.is_superuser:
+        if not has_admin_privilege(self.auth):
             menu_ids = set(self.auth.menu_ids)
             if not menu_ids:
                 return []

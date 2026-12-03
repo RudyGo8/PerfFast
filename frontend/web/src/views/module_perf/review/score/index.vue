@@ -455,7 +455,7 @@ const rejectReason = ref("");
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
 );
-const isAdmin = computed(() => Boolean(userStore.basicInfo.is_superuser));
+const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
 const canWriteFields = computed(() =>
   ["indexName", "initialScore", "finalScore", "reviewComment"].every(fieldEditable)
 );

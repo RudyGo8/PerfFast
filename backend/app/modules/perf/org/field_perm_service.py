@@ -15,6 +15,7 @@ from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
@@ -262,7 +263,7 @@ async def effective_field_permissions(db: AsyncSession, auth: AuthSchema, object
     key = (auth.user.id, repr(auth.identity), object_code)
     if key not in cache:
         role_codes = await get_user_role_codes(auth, db)
-        cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes, maintenance=auth.user.is_superuser)
+        cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes, maintenance=has_admin_privilege(auth))
     return cache[key]
 
 

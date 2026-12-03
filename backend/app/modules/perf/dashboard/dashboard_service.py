@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.config.setting import settings
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel
@@ -259,7 +260,7 @@ class DashboardService:
         role_codes: set[str],
     ) -> WorkbenchSchema:
         user = self.auth.user
-        is_admin = user.is_superuser
+        is_admin = has_admin_privilege(self.auth)
         result = WorkbenchSchema(audience="admin" if is_admin else "personal")
         scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT, period_id)
         if not is_admin:
@@ -284,13 +285,13 @@ class DashboardService:
             return result
 
         permissions = set(self.auth.permissions)
-        can_contract = user.is_superuser or "module_perf:contract:query" in permissions
-        can_review = user.is_superuser or "module_perf:review:query" in permissions
+        can_contract = is_admin or "module_perf:contract:query" in permissions
+        can_review = is_admin or "module_perf:review:query" in permissions
         contract_conditions = [
             ContractModel.period_id == period_id,
             ContractModel.is_deleted.is_(False),
         ]
-        can_schedule = user.is_superuser or "module_perf:schedule:query" in permissions
+        can_schedule = is_admin or "module_perf:schedule:query" in permissions
         schedule_rows = (
             (
                 await db.execute(
@@ -583,7 +584,7 @@ class DashboardService:
         """按 `auth.permissions` 过滤快捷入口；超管与通配权限放行全部。"""
         permissions = set(self.auth.permissions or [])
         allow_all = (
-            bool(self.auth.user and self.auth.user.is_superuser)
+            has_admin_privilege(self.auth)
             or "*" in permissions
             or "*:*:*" in permissions
         )

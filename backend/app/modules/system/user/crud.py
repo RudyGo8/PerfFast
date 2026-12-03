@@ -36,9 +36,7 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
                 )
             )
         if role_id is not None:
-            conditions.append(
-                UserModel.id.in_(select(UserRolesModel.user_id).where(UserRolesModel.role_id == role_id))
-            )
+            conditions.append(await self._role_condition(role_id))
         if responsible_dept_id is not None:
             conditions.append(await self._responsible_dept_condition(responsible_dept_id))
 
@@ -67,6 +65,21 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
         )
         conditions.append(or_(UserModel.id.in_(roster), UserModel.id.in_(system_accounts)))
         return conditions
+
+    async def _role_condition(self, role_id: int) -> ColumnElement:
+        """角色筛选与「角色」列同口径：绑定角色 + 当前周期已确认的映射责任授权。"""
+        from app.modules.perf.org_mapping.crud import current_period, period_confirmed
+        from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+
+        bound = select(UserRolesModel.user_id).where(UserRolesModel.role_id == role_id)
+        period = await current_period(self.db)
+        if period is None or not await period_confirmed(self.db, period.id):
+            return UserModel.id.in_(bound)
+        granted = select(PeriodRoleGrantModel.user_id).where(
+            PeriodRoleGrantModel.period_id == period.id,
+            PeriodRoleGrantModel.role_id == role_id,
+        )
+        return or_(UserModel.id.in_(bound), UserModel.id.in_(granted))
 
     async def _responsible_dept_condition(self, dept_id: int) -> ColumnElement:
         """责任部门按当前周期已确认的映射授权过滤，与列表展示的 responsible_depts 同口径。"""

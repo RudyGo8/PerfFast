@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.config.setting import settings
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
@@ -128,7 +129,7 @@ class OrgMappingService:
         return period
 
     async def _can_edit(self, period: PeriodModel | None = None) -> bool:
-        if self.auth.user.is_superuser:
+        if has_admin_privilege(self.auth):
             return period is None or period.status == 0
         scope = await resolve_scope_dept_ids(self.auth, self.db)
         return (

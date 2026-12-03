@@ -149,7 +149,8 @@ class LoginService:
         permissions: list[str] = []
         menu_ids: list[int] = []
         identity_scoped = identity_role_code is not None
-        if not user.is_superuser and hasattr(user, "roles"):
+        # 管理员账号同样按身份收敛：切到业务身份后要用该业务角色的菜单/权限。
+        if hasattr(user, "roles"):
             for role in user.roles:
                 if role and role.status == 0 and not role.is_deleted:
                     inactive_duty = identity_scoped and role.duty_code is not None and role.code != identity_role_code

@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
@@ -388,7 +389,7 @@ class ReviewService:
     ) -> set[str]:
         """校验业务角色；只有非审批类操作允许超级管理员放行。"""
         codes = await self._role_codes()
-        if allow_superuser and self.auth.user and self.auth.user.is_superuser:
+        if allow_superuser and has_admin_privilege(self.auth):
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
@@ -396,7 +397,7 @@ class ReviewService:
 
     def _admin_override(self) -> bool:
         """超级管理员可跨阶段执行非审批类业务操作；审批资格另行校验。"""
-        return bool(self.auth.user and self.auth.user.is_superuser)
+        return has_admin_privilege(self.auth)
 
     async def _assert_review_dept_scope(self, dept_id: int, period_id: int, msg: str) -> None:
         """非全局角色（分管 EMT 等）只能操作本人数据范围内的部门。
@@ -429,7 +430,7 @@ class ReviewService:
             frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP}),
             msg="无权限操作该部门的自评",
         )
-        if (self.auth.user and self.auth.user.is_superuser) or ROLE_PRESIDENT_OFFICE_OPS in codes:
+        if has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes:
             return codes
         scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
         if scope is None or dept_id in scope:
@@ -438,7 +439,7 @@ class ReviewService:
 
     async def _assert_dept_head(self, dept_id: int, period_id: int) -> None:
         codes = await self._role_codes()
-        if self.auth.user.is_superuser or ROLE_PRESIDENT_OFFICE_OPS in codes:
+        if has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes:
             return
         scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
         if ROLE_DEPT_HEAD not in codes or scope is None or dept_id not in scope:
@@ -620,7 +621,7 @@ class ReviewService:
         )
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
-        write_types = None if self.auth.user and self.auth.user.is_superuser else writable_index_types(await self._role_codes())
+        write_types = None if has_admin_privilege(self.auth) else writable_index_types(await self._role_codes())
         groups: dict[str, list[SelfEvalOutSchema]] = {}
         for item in items:
             groups.setdefault(item.index_category or "未分类", []).append(mask_hidden_fields(item, levels, SELF_EVAL_FIELDS))
@@ -653,7 +654,7 @@ class ReviewService:
         codes = await self._assert_self_eval_write(data.dept_id, period.id)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
         # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
-        write_types = None if self.auth.user and self.auth.user.is_superuser else writable_index_types(codes)
+        write_types = None if has_admin_privilege(self.auth) else writable_index_types(codes)
         dept, _profile = await self._get_business_dept(data.dept_id)
 
         rows = (
@@ -1577,7 +1578,7 @@ class SummaryService:
         self, allowed: frozenset[str], msg: str, *, allow_superuser: bool = True,
     ) -> set[str]:
         codes = await self._role_codes()
-        if allow_superuser and self.auth.user and self.auth.user.is_superuser:
+        if allow_superuser and has_admin_privilege(self.auth):
             return codes
         if not codes & set(allowed):
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)

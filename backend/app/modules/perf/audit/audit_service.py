@@ -12,6 +12,7 @@ from sqlalchemy import asc, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.validator import to_local_datetime
@@ -82,7 +83,7 @@ class AuditLogService:
         self.db = db
 
     async def _assert_admin(self) -> None:
-        if not self.auth.user.is_superuser:
+        if not has_admin_privilege(self.auth):
             raise CustomException(msg="仅管理员身份可查询审计日志", code=RET.FORBIDDEN.code)
 
     async def page(

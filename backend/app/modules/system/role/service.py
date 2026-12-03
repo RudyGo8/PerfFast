@@ -5,6 +5,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import is_admin
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalNodeModel
@@ -35,24 +36,6 @@ _PROTECTED_ROLE_CODES = SYSTEM_ADMIN_ROLE_CODES
 _PROTECTED_ROLE_CODES_FOLDED = frozenset(code.casefold() for code in _PROTECTED_ROLE_CODES)
 _FIXED_ROLE_CODES = _PROTECTED_ROLE_CODES | frozenset(ALL_ROLES)
 _RESERVED_ROLE_CODES = frozenset(code.casefold() for code in _FIXED_ROLE_CODES)
-
-
-def is_admin_account(user: Any) -> bool:
-    """管理员判定唯一入口：`is_superuser` 标记，或持有生效的 `SUPER_ADMIN` 角色。
-
-    调用方须已加载 `user.roles`（`get_current_user` 与用户查询都会预加载）；
-    未加载角色时退化为只看标记，不在这里额外查库。
-    """
-    if getattr(user, "is_superuser", False):
-        return True
-    for role in getattr(user, "roles", None) or []:
-        if (
-            getattr(role, "code", None) in SYSTEM_ADMIN_ROLE_CODES
-            and getattr(role, "status", 1) == 0
-            and not getattr(role, "is_deleted", False)
-        ):
-            return True
-    return False
 
 
 async def lock_admin_roles(db: AsyncSession) -> None:
@@ -151,7 +134,7 @@ class RoleService:
         duty = self._fixed_duty(data.code)
         if duty is None:
             self._check_new_code(data.code)
-        elif not await self._is_superuser():
+        elif not await self._is_admin():
             # 绩效职责由角色编码固定给出，放开创建等于允许自建同义角色绕过固定身份。
             raise CustomException(msg="仅系统管理员可以创建绩效角色", code=RET.FORBIDDEN.code)
         if duty is not None and (data.system_scope_enabled or data.data_scope != 1):
@@ -286,7 +269,7 @@ class RoleService:
 
     async def assert_delegation(self, roles: Sequence[RoleModel], incoming_menu_ids: set[int] | None = None) -> None:
         """验证调用者对目标角色及现有、拟授菜单的授权资格，roles 须加载 menus。"""
-        if self.auth.user.is_superuser:
+        if await is_admin(self.auth, self.db):
             return
 
         if any(
@@ -324,30 +307,12 @@ class RoleService:
             raise CustomException(msg=f"角色不存在: {missing}", code=RET.NOT_FOUND.code)
         return roles
 
-    async def _is_superuser(self) -> bool:
-        """超级管理员本人，或显式持有 `SUPER_ADMIN` 角色，才能配置绩效职责与状态。"""
-        if self.auth.user and self.auth.user.is_superuser:
-            return True
-        if not self.auth.user or not self.auth.user.id:
-            return False
-        return bool(
-            await self.db.scalar(
-                select(
-                    select(UserRolesModel.user_id)
-                    .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
-                    .where(
-                        UserRolesModel.user_id == self.auth.user.id,
-                        RoleModel.code == ROLE_SUPER_ADMIN,
-                        RoleModel.is_deleted.is_(False),
-                        RoleModel.status == 0,
-                    )
-                    .exists()
-                )
-            )
-        )
+    async def _is_admin(self) -> bool:
+        """管理员账号资格（`SUPER_ADMIN` 角色查库兜底）。"""
+        return await is_admin(self.auth, self.db)
 
     async def _check_data_scope(self, data_scope: int | None) -> None:
-        if self.auth.user.is_superuser or data_scope in (None, 1):
+        if data_scope in (None, 1) or await is_admin(self.auth, self.db):
             return
         scope = await self.db.scalar(
             select(func.max(RoleModel.data_scope))
@@ -376,7 +341,7 @@ class RoleService:
         changed = [role for role in roles if role.status != status]
         if status != 0 and any(role.code in SYSTEM_ADMIN_ROLE_CODES for role in changed):
             raise CustomException(msg="管理员角色不能停用", code=RET.CONFLICT.code)
-        if any(role.duty_code is not None for role in changed) and not await self._is_superuser():
+        if any(role.duty_code is not None for role in changed) and not await self._is_admin():
             raise CustomException(msg="仅系统管理员可以修改绩效角色状态", code=RET.FORBIDDEN.code)
         if status != 0 and changed:
             await self._assert_no_period_grants([role.id for role in changed], "该角色仍承担周期责任授权，不能停用")

@@ -638,8 +638,8 @@ const userBasicFormItems = computed<FormItem[]>(() => [
     key: "employee_no",
     label: "工号",
     type: "input",
-    hidden: !userStore.basicInfo.is_superuser && !formData.value.employee_no,
-    props: { maxlength: 64, disabled: !userStore.basicInfo.is_superuser, clearable: true },
+    hidden: !userStore.basicInfo.is_admin && !formData.value.employee_no,
+    props: { maxlength: 64, disabled: !userStore.basicInfo.is_admin, clearable: true },
   },
   { key: "name", label: "用户名", type: "input", props: { placeholder: "请输入用户名" } },
   {
@@ -1333,7 +1333,7 @@ function buildBasicUserPayload(creating: boolean): UserForm {
     JSON.stringify(position_ids ?? []) !== JSON.stringify(previous?.position_ids ?? []);
   return {
     ...(creating ? { username, password } : {}),
-    ...(userStore.basicInfo.is_superuser && (creating || employee_no !== previous?.employee_no)
+    ...(userStore.basicInfo.is_admin && (creating || employee_no !== previous?.employee_no)
       ? { employee_no: employee_no || null }
       : {}),
     name,

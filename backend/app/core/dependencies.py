@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
+from app.core.admin import is_admin_identity
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.database import async_db_session
 from app.core.exceptions import CustomException
@@ -194,9 +195,9 @@ async def _authenticate(
         raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
     user = CoreUserSchema.model_validate(user_obj)
 
+    from app.core.admin import is_admin_account
     from app.modules.perf.org.identity_service import IdentityService
     from app.modules.perf.org.scope import EffectiveIdentity
-    from app.modules.system.role.service import is_admin_account
 
     # 管理员身份只在没有业务身份时补位为默认；有业务身份的管理员仍需显式切换。
     auth = AuthSchema(user=user, session_id=session_id, is_admin=is_admin_account(user_obj))
@@ -235,11 +236,6 @@ async def _authenticate(
 _UNIDENTIFIED_ADMIN_PERMISSIONS = frozenset({"module_perf:dashboard:query"})
 
 
-def _is_admin_identity(auth: AuthSchema) -> bool:
-    identity = auth.identity if isinstance(auth.identity, dict) else None
-    return bool(identity and identity.get("kind") == "admin")
-
-
 def _requires_business_permission(permissions: list[str]) -> bool:
     return any(
         perm.startswith("module_perf:") and perm not in _UNIDENTIFIED_ADMIN_PERMISSIONS
@@ -275,7 +271,7 @@ class AuthPermission:
             return auth
 
         if auth.is_admin and (
-            _is_admin_identity(auth) or not _requires_business_permission(self.permissions)
+            is_admin_identity(auth) or not _requires_business_permission(self.permissions)
         ):
             # 管理员全权只在管理员身份显式生效后放开；未生效时仅保留非绩效域与工作台入口。
             return auth

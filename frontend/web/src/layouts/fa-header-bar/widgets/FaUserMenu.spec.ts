@@ -17,8 +17,8 @@ const admin = {
   key: "admin:SUPER_ADMIN:0",
   kind: "admin",
   role_code: "SUPER_ADMIN",
-  role_name: "管理员",
-  label: "管理员（全部数据）",
+  role_name: "系统管理员",
+  label: "系统管理员（全部数据）",
 } as const;
 
 afterEach(() => {

@@ -14,6 +14,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
@@ -182,7 +183,7 @@ class PerfUserService:
 
         # Full replacement is safe only when the caller can manage every affected grant.
         scope = await resolve_scope_dept_ids(self.auth, self.db)
-        if not self.auth.user.is_superuser:
+        if not has_admin_privilege(self.auth):
             existing_codes = {item.role_code for item in before}
             affected_roles = [*roles, *(role for role in user.roles if role.code in existing_codes)]
             await RoleService(self.auth, self.db).assert_delegation(affected_roles)

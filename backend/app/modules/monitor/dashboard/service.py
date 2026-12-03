@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin import is_admin_auth
 from app.core.base_schema import AuthSchema
 from app.modules.system.log.model import LoginLogModel, OperationLogModel
 from app.modules.system.notice.model import NoticeModel
@@ -40,7 +41,7 @@ class DashboardService:
     def _login_scope(auth: AuthSchema) -> list:
         """数据范围：超管看全局，普通用户只看自己的登录记录"""
         base = [LoginLogModel.is_deleted.is_(False), LoginLogModel.status == 1]
-        if not auth.user.is_superuser:
+        if not is_admin_auth(auth):
             base.append(LoginLogModel.username == auth.user.username)
         return base
 
@@ -48,7 +49,7 @@ class DashboardService:
     def _operation_scope(auth: AuthSchema) -> list:
         """数据范围：超管看全局，普通用户只看自己的操作记录"""
         base = [OperationLogModel.is_deleted.is_(False)]
-        if not auth.user.is_superuser:
+        if not is_admin_auth(auth):
             base.append(OperationLogModel.username == auth.user.username)
         return base
 

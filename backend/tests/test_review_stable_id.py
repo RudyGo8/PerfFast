@@ -31,6 +31,8 @@ from app.modules.perf.review.service import (
     calculate_normalized_total,
 )
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 
 @pytest.fixture
@@ -46,12 +48,16 @@ async def db():
 
 
 @pytest.fixture
-def super_auth():
-    return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+def ops_auth():
+    """初审资格按业务角色校验，管理员不能绕过：用总裁办运营身份执行。"""
+    return AuthSchema(user=CoreUserSchema(id=1))
 
 
 async def _seed(db) -> dict[str, int]:
     db.add(PeriodModel(id=1, period_code="TEST-H2", name="2026年下半年", is_current=True))
+    db.add(UserModel(id=1, username="ops", name="运营", password="unused"))
+    db.add(RoleModel(id=1, name="总裁办运营", code="president_office_ops", duty_code="president_office_ops"))
+    db.add(UserRolesModel(user_id=1, role_id=1))
     db.add(DeptModel(id=11, name="室内BU", code="D001", status=0))
     db.add(DeptProfileModel(dept_id=11, dept_type="经营体", head_id=1))
     db.add(
@@ -90,9 +96,9 @@ def test_no_team_total_excludes_team_indicators() -> None:
     assert calculate_no_team_total(pairs).quantize(Decimal("0.01")) == Decimal("85.56")
 
 
-async def test_self_eval_is_located_by_stable_target_id(db, super_auth) -> None:
+async def test_self_eval_is_located_by_stable_target_id(db, ops_auth) -> None:
     ids = await _seed(db)
-    service = ReviewService(super_auth, db)
+    service = ReviewService(ops_auth, db)
 
     listing = await service.list_self_eval(period_code="TEST-H2", dept_id=ids["dept_id"])
     targets_in_order = [item.contract_target_id for group in listing.groups for item in group.items]
@@ -116,9 +122,9 @@ async def test_self_eval_is_located_by_stable_target_id(db, super_auth) -> None:
     assert rows[0].cap_score == Decimal("120.00")
 
 
-async def test_initial_review_computes_total_and_no_team_score(db, super_auth) -> None:
+async def test_initial_review_computes_total_and_no_team_score(db, ops_auth) -> None:
     ids = await _seed(db)
-    service = ReviewService(super_auth, db)
+    service = ReviewService(ops_auth, db)
 
     await service.save_self_eval(
         data=SelfEvalBatchSaveSchema(
@@ -176,9 +182,9 @@ class _Search:
     keyword = None
 
 
-async def test_initial_review_rejects_score_above_cap(db, super_auth) -> None:
+async def test_initial_review_rejects_score_above_cap(db, ops_auth) -> None:
     ids = await _seed(db)
-    service = ReviewService(super_auth, db)
+    service = ReviewService(ops_auth, db)
     await service.save_self_eval(
         data=SelfEvalBatchSaveSchema(
             period_code="TEST-H2",

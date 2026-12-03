@@ -2,6 +2,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin import is_admin_auth
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.system.user.crud import UserCRUD
@@ -54,7 +55,7 @@ class TicketService:
             raise CustomException(msg=f"不允许从{old_label}转换为{new_label}")
 
         user = self.auth.user
-        is_super = user.is_superuser if user else False
+        is_super = is_admin_auth(self.auth)
         is_creator = user and user.id and ticket.created_id == user.id
         is_assignee = user and user.id and ticket.assigned_id == user.id
 

@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from redis.asyncio import Redis
 
 from app.common.response import ResponseSchema, SuccessResponse
+from app.core.admin import is_admin_auth
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, redis_getter, websocket_authenticate
 from app.core.exceptions import CustomException
@@ -46,7 +47,7 @@ _WS_CHAT_PERMISSION = "module_ai:chat:query"
 def _has_chat_permission(auth: AuthSchema) -> bool:
     """校验当前用户是否具备 AI 聊天权限（超管/通配权限直接放行）"""
     user = auth.user
-    if user.id is None or user.is_superuser:
+    if user.id is None or is_admin_auth(auth):
         return True
     permissions = set(auth.permissions or [])
     return "*:*:*" in permissions or _WS_CHAT_PERMISSION in permissions
@@ -374,11 +375,11 @@ async def chat_sse_stream_controller(
             async for chunk in service.chat_query(query=query, model_config=model_config):
                 if chunk:
                     yield f"data: {json.dumps({'type': 'content', 'content': chunk}, ensure_ascii=False)}\n\n"
-            yield f"data: [DONE]\n\n"
+            yield "data: [DONE]\n\n"
         except Exception as e:
             logger.exception("SSE 流式生成异常: {}", e)
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)}, ensure_ascii=False)}\n\n"
-            yield f"data: [DONE]\n\n"
+            yield "data: [DONE]\n\n"
 
     return StreamingResponse(
         event_generator(),

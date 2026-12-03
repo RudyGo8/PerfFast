@@ -152,7 +152,11 @@ async def test_admin_identity_gets_full_scope_but_is_not_the_default(perm_db):
 async def test_confirmed_mapping_without_any_grant_does_not_fall_back(perm_db):
     """映射已确认但责任字段全空时，范围必须是空，不能回落到全局授予。"""
     db = perm_db
-    owner = AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    owner = AuthSchema(
+        user=CoreUserSchema(id=1, is_superuser=True),
+        is_admin=True,
+        identity={"kind": IDENTITY_KIND_ADMIN, "role_code": "SUPER_ADMIN", "dept_id": None},
+    )
     service = OrgMappingService(owner, db)
 
     empty_row = MappingRow.model_validate(
@@ -182,7 +186,11 @@ async def test_confirmed_mapping_without_any_grant_does_not_fall_back(perm_db):
 
 async def test_mapping_confirmation_is_period_scoped(perm_db):
     db = perm_db
-    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), db)
+    service = OrgMappingService(AuthSchema(
+        user=CoreUserSchema(id=1, is_superuser=True),
+        is_admin=True,
+        identity={"kind": IDENTITY_KIND_ADMIN, "role_code": "SUPER_ADMIN", "dept_id": None},
+    ), db)
     row = MappingRow.model_validate(
         {
             "type": "业务",

@@ -3,6 +3,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import is_admin_auth
 from app.core.base_schema import AuthSchema, BatchSetAvailable
 from app.core.exceptions import CustomException
 from app.utils.common_util import (
@@ -81,7 +82,7 @@ class MenuService:
         return traversal_to_tree(menu_dict_list)
 
     async def create(self, data: MenuCreateSchema) -> MenuOutSchema:
-        if not self.auth.user.is_superuser:
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅超级管理员可修改系统菜单", code=RET.FORBIDDEN.code)
         search: dict[str, Any] = {}
         if data.title is not None:
@@ -99,7 +100,7 @@ class MenuService:
         return MenuOutSchema.model_validate(new_menu)
 
     async def update(self, id: int, data: MenuUpdateSchema) -> MenuOutSchema:
-        if not self.auth.user.is_superuser:
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅超级管理员可修改系统菜单", code=RET.FORBIDDEN.code)
         _ = await MenuCRUD(self.auth, self.db).get_or_404(id=id, msg="更新失败，该菜单不存在")
         await self._validate_parent_child_type(data.parent_id, data.type)
@@ -130,7 +131,7 @@ class MenuService:
         return menu_out
 
     async def delete(self, ids: list[int]) -> None:
-        if not self.auth.user.is_superuser:
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅超级管理员可修改系统菜单", code=RET.FORBIDDEN.code)
         if not ids:
             raise CustomException(msg="删除失败，删除对象不能为空")
@@ -147,7 +148,7 @@ class MenuService:
         await MenuCRUD(self.auth, self.db).delete(ids=delete_ids)
 
     async def set_available(self, data: BatchSetAvailable) -> None:
-        if not self.auth.user.is_superuser:
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅超级管理员可修改系统菜单", code=RET.FORBIDDEN.code)
         menu_list = await MenuCRUD(self.auth, self.db).get_list()
         total_ids = []

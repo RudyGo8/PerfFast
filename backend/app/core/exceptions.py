@@ -14,10 +14,11 @@ from app.core.logger import logger
 
 
 def require_superadmin(func):
-    """装饰器：仅超级管理员可调用 Service 方法。
+    """装饰器：仅管理员账号可调用 Service 方法。
 
-    自动校验 ``self.auth.user.is_superuser`` 属性，非超管直接抛出 403。
-    适用于实例方法（``Service(auth).xxx(...)``），由 ``self.auth`` 取认证上下文。
+    通过统一的 ``is_admin_account`` 判定（``is_superuser`` 标记或生效的 ``SUPER_ADMIN`` 角色），
+    非管理员直接抛出 403。适用于实例方法（``Service(auth).xxx(...)``），由 ``self.auth``
+    取认证上下文。
 
     用法:
         class XxxService:
@@ -31,7 +32,9 @@ def require_superadmin(func):
 
     @wraps(func)
     async def wrapper(self, *args, **kwargs):
-        if not self.auth.user or not self.auth.user.is_superuser:
+        from app.core.admin import is_admin_auth
+
+        if not is_admin_auth(self.auth):
             raise CustomException(msg="仅平台管理员可操作")
         return await func(self, *args, **kwargs)
 

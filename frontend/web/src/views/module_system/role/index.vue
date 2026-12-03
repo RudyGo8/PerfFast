@@ -57,30 +57,6 @@
           <template #holder_count>
             {{ detailFormData.holder_count ?? 0 }}
           </template>
-          <template #duty_code>
-            {{ dutyLabel(detailFormData.duty_code, detailFormData.code, detailFormData.category) }}
-          </template>
-          <template #data_scope>
-            <FaStatusTag type="info" :label="generalScopeLabel(detailFormData)" />
-          </template>
-          <template #depts="{ row }">
-            <template
-              v-if="
-                (row as unknown as RoleTable)?.depts &&
-                (row as unknown as RoleTable).depts!.length > 0
-              "
-            >
-              <ElTag
-                v-for="dept in (row as unknown as RoleTable).depts!"
-                :key="dept.id"
-                type="info"
-                :style="'margin-right: 4px; margin-bottom: 4px'"
-              >
-                {{ dept.name }}
-              </ElTag>
-            </template>
-            <span v-else :style="'color: var(--el-text-color-placeholder)'">-</span>
-          </template>
         </FaDescriptions>
       </template>
       <template v-else>
@@ -124,8 +100,6 @@
 </template>
 
 <script setup lang="ts">
-import { h } from "vue";
-import { useI18n } from "vue-i18n";
 import { useCrudForm } from "@/hooks/core/useCrudForm";
 import { confirmToggleStatus } from "@/hooks/core/useConfirm";
 
@@ -139,8 +113,6 @@ import {
 } from "@utils";
 import RoleAPI, {
   CONFIGURABLE_ROLE_DUTIES,
-  type RoleCategory,
-  type RoleDutyCode,
   type RoleType,
   type RoleForm,
   type RoleTable,
@@ -150,7 +122,6 @@ import { useUserStore } from "@stores";
 import type { IObject } from "@/components/modal/types";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
-import StatusTag from "@/components/display/fa-status-tag/index.vue";
 import { ElMessage } from "element-plus";
 import FaPermissonDrawer from "./components/FaPermissonDrawer.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
@@ -160,8 +131,6 @@ defineOptions({
   name: "Role",
   inheritAttrs: false,
 });
-
-const { t } = useI18n();
 
 function normalizeRoleQuery(params: Record<string, unknown>): TablePageQuery {
   const p = cleanEmptyArrayParams({ ...params });
@@ -182,14 +151,6 @@ function isProtectedRole(role: { code: string }) {
   return FIXED_SYSTEM_ROLE_CODES.has(role.code.toUpperCase());
 }
 
-/** 当前表单对应的角色是否为 12 个标准绩效角色（职责由角色编码固定给出）。 */
-const isPerfRole = computed(() => BUILTIN_DUTY_CODES.has(formData.value.code));
-
-function dutyLabel(duty?: RoleDutyCode | null, code?: string, category?: RoleCategory) {
-  const activeDuty = duty === undefined && category === "business" ? code : duty;
-  return activeDuty ? t(`roleManagement.duties.${activeDuty}`) : t("roleManagement.noDuty");
-}
-
 const ROLE_TYPE_LABELS: Record<RoleType, string> = {
   system: "系统角色",
   period: "周期责任角色",
@@ -200,34 +161,6 @@ const ROLE_TYPE_LABELS: Record<RoleType, string> = {
 function roleTypeLabel(row: RoleTable) {
   const type = row.role_type ?? (row.category === "business" ? "function" : "system");
   return ROLE_TYPE_LABELS[type] ?? type;
-}
-
-function generalScopeLabel(row?: Partial<RoleTable>) {
-  const enabled = row?.system_scope_enabled ?? row?.category !== "business";
-  if (!enabled) return t("roleManagement.genericScopeDisabled");
-  const label = { 1: "me", 2: "department", 3: "all" }[row?.data_scope ?? 1];
-  return label ? t(`roleManagement.${label}`) : "—";
-}
-
-function deptsCell(row: RoleTable) {
-  const list = row.depts;
-  if (!list?.length) {
-    return h("span", { style: { color: "var(--el-text-color-placeholder)" } }, "-");
-  }
-  const tags = list.slice(0, 3).map((dept) =>
-    h(StatusTag, {
-      key: dept.id,
-      type: "info",
-      label: dept.name ?? "",
-      style: { marginRight: "4px", marginBottom: "4px" },
-    })
-  );
-  if (list.length > 3) {
-    tags.push(
-      h(StatusTag, { type: "info", label: `+${list.length - 3}`, style: { marginBottom: "4px" } })
-    );
-  }
-  return h("span", { class: "inline-flex flex-wrap items-center" }, tags);
 }
 
 function buildRoleRowActions(
@@ -353,9 +286,6 @@ const roleDetailItems = computed<
   { label: "角色编码", prop: "code" },
   { label: "角色类型", prop: "role_type", slot: "role_type" },
   { label: "持有人数", prop: "holder_count", slot: "holder_count" },
-  { label: t("roleManagement.duty"), prop: "duty_code", slot: "duty_code" },
-  { label: t("roleManagement.genericScope"), prop: "data_scope", slot: "data_scope" },
-  { label: "所属部门", prop: "depts", slot: "depts" },
   {
     label: "状态",
     prop: "status",
@@ -375,9 +305,6 @@ const formData = ref<RoleForm>({
   name: undefined,
   order: 1,
   code: "",
-  duty_code: null,
-  system_scope_enabled: true,
-  data_scope: 1,
   status: 0,
   description: undefined,
 });
@@ -402,22 +329,17 @@ const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
 const roleFormRenderKey = ref(0);
 
 /**
- * 角色接口只接收功能权限相关字段：duty_code 只读（由角色编码固定决定），
- * 绩效角色不接受通用数据范围配置；详情回填的额外字段（menus/depts/holder_count 等）一并剔除。
+ * 角色接口只接收展示与状态字段：duty_code 由后端按编码自动维护，
+ * 通用数据范围不在角色管理里配置；详情回填的额外字段（menus/depts/holder_count 等）一并剔除。
  */
 function toRolePayload(form: RoleForm): RoleForm {
-  const payload: RoleForm = {
+  return {
     code: form.code,
     name: form.name,
     order: form.order,
     status: form.status,
     description: form.description,
   };
-  if (!BUILTIN_DUTY_CODES.has(form.code)) {
-    payload.system_scope_enabled = form.system_scope_enabled;
-    payload.data_scope = form.data_scope;
-  }
-  return payload;
 }
 
 const initialFormData: RoleForm = {
@@ -425,9 +347,6 @@ const initialFormData: RoleForm = {
   name: undefined,
   order: 1,
   code: "",
-  duty_code: null,
-  system_scope_enabled: true,
-  data_scope: 1,
   status: 0,
   description: undefined,
 };
@@ -503,32 +422,6 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
       showWordLimit: true,
     },
   },
-  // 绩效角色的数据范围由组织架构/周期责任解析，不在角色管理里配置
-  ...(isPerfRole.value
-    ? []
-    : [
-        {
-          label: t("roleManagement.genericScopeEnabled"),
-          key: "system_scope_enabled",
-          type: "switch",
-          span: 24,
-          props: { disabled: isProtectedRole(formData.value) },
-        },
-        {
-          label: t("roleManagement.genericScope"),
-          key: "data_scope",
-          type: "select",
-          span: 24,
-          props: {
-            disabled: !formData.value.system_scope_enabled,
-            options: [
-              { label: t("roleManagement.me"), value: 1 },
-              { label: t("roleManagement.department"), value: 2 },
-              { label: t("roleManagement.all"), value: 3 },
-            ],
-          },
-        },
-      ]),
   {
     label: "状态",
     key: "status",
@@ -575,7 +468,7 @@ const {
     apiFn: RoleAPI.listRole,
     apiParams: {
       page_no: 1,
-      page_size: 10,
+      page_size: 20,
     },
     columnsFactory: resolveStatusColumns<RoleTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
@@ -596,25 +489,13 @@ const {
         formatter: (row: RoleTable) => String(row.holder_count ?? 0),
       },
       {
-        prop: "duty_code",
-        label: t("roleManagement.duty"),
-        minWidth: 145,
+        prop: "order",
+        label: "排序",
+        width: 80,
+        align: "right",
         showOverflowTooltip: true,
-        formatter: (row: RoleTable) => dutyLabel(row.duty_code, row.code, row.category),
+        checked: false,
       },
-      {
-        prop: "data_scope",
-        label: t("roleManagement.genericScope"),
-        minWidth: 155,
-        formatter: (row: RoleTable) => generalScopeLabel(row),
-      },
-      {
-        prop: "depts",
-        label: "所属部门",
-        minWidth: 200,
-        formatter: (row: RoleTable) => deptsCell(row),
-      },
-      { prop: "order", label: "排序", width: 80, align: "right", showOverflowTooltip: true },
       {
         prop: "status",
         label: "状态",
@@ -631,12 +512,14 @@ const {
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
+        checked: false,
       },
       {
         prop: "updated_time",
         label: "更新时间",
         width: 168,
         sortable: true,
+        checked: false,
         showOverflowTooltip: true,
       },
       {

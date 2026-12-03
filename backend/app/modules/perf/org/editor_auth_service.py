@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import ALL_EDITOR_MODULES, LEGACY_MODULE_ALIAS
@@ -123,7 +124,7 @@ class EditorAuthService:
         )
         if dept_id is not None:
             statement = statement.where(EditorAuthModel.dept_id == dept_id)
-        if not self.auth.user.is_superuser:
+        if not has_admin_privilege(self.auth):
             scoped_records = []
             pairs = statement.with_only_columns(EditorAuthModel.period_id, EditorAuthModel.module).distinct()
             for period_id, module in await self.db.execute(pairs):

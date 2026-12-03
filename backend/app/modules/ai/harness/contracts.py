@@ -48,11 +48,13 @@ class Principal:
 
     @classmethod
     def from_auth(cls, auth) -> "Principal":
+        from app.core.admin import has_admin_privilege
+
         return cls(
             user_id=auth.user.id,
             username=auth.user.username,
             permissions=frozenset(auth.permissions),
-            is_superuser=auth.user.is_superuser,
+            is_superuser=has_admin_privilege(auth),
         )
 
 

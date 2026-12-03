@@ -278,6 +278,10 @@ class CurrentUserOutSchema(UserOutSchema):
     positions: list[CommonSchema] | None = Field(default=[], description="岗位")
     roles: list[RoleOutSchema] | None = Field(default=[], description="角色")
     menus: list[MenuTreeOutSchema] | None = Field(default=[], description="菜单")
+    is_admin: bool = Field(default=False, description="管理员账号资格（is_superuser 或 SUPER_ADMIN 角色）")
+    admin_privilege: bool = Field(
+        default=False, description="管理员全权是否生效（账号有资格且当前为管理员身份）"
+    )
     gitee_login: str | None = Field(default=None, max_length=32, description="Gitee登录")
     github_login: str | None = Field(default=None, max_length=32, description="Github登录")
     wx_login: str | None = Field(default=None, max_length=32, description="微信登录")

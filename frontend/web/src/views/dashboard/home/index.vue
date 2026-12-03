@@ -67,7 +67,7 @@ const failed = ref(false);
 const isAdmin = computed(() =>
   data.value?.workbench
     ? data.value.workbench.audience === "admin"
-    : Boolean(user.basicInfo.is_superuser)
+    : Boolean(user.basicInfo.admin_privilege)
 );
 
 let requestId = 0;

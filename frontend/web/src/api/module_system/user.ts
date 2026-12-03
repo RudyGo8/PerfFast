@@ -221,6 +221,10 @@ export interface UserInfo extends BaseType {
   position_names?: positionSelectorType["name"][];
   position_ids?: positionSelectorType["id"][];
   is_superuser?: boolean;
+  /** 管理员账号资格（is_superuser 或 SUPER_ADMIN 角色） */
+  is_admin?: boolean;
+  /** 管理员全权是否生效（账号有资格且当前为管理员身份） */
+  admin_privilege?: boolean;
 
   last_login?: string;
   created_by?: CommonType;

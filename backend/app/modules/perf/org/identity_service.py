@@ -234,8 +234,8 @@ class IdentityService:
             key=identity_key(IDENTITY_KIND_ADMIN, ROLE_SUPER_ADMIN),
             kind=IDENTITY_KIND_ADMIN,
             role_code=ROLE_SUPER_ADMIN,
-            role_name="管理员",
-            label="管理员（全部数据）",
+            role_name="系统管理员",
+            label="系统管理员（全部数据）",
         )
 
     async def _granted_roles(self) -> list[_GrantedRole]:

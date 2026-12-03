@@ -74,14 +74,14 @@ const deptName = computed(() => props.info?.dept_name || basicInfo.value?.dept_n
 const periodLabel = computed(() => (te("workbench.period") ? t("workbench.period") : "考核周期"));
 const periodText = computed(() => props.info?.period_name || props.info?.period_code || "");
 const roleText = computed(() => {
-  if (basicInfo.value?.is_superuser) return t("home.superAdmin");
+  if (basicInfo.value?.admin_privilege) return t("home.superAdmin");
   return roles.value.join(" · ") || t("workbench.noRole");
 });
 const canShowIdentity = computed(
   () => props.compact && (roles.value.length > 1 || props.departments.length > 1)
 );
 
-const roleTagType = computed(() => (basicInfo.value?.is_superuser ? "danger" : "primary"));
+const roleTagType = computed(() => (basicInfo.value?.admin_privilege ? "danger" : "primary"));
 
 const now = ref(new Date());
 const greeting = computed(() => {

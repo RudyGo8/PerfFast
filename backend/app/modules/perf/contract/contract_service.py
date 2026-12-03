@@ -37,6 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
@@ -1346,7 +1347,7 @@ class ContractService:
         allowed = {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS}
         if not submit:
             allowed.update({ROLE_EDITOR, ROLE_FINANCE, ROLE_HRBP})
-        if not self.auth.user.is_superuser and not allowed & await get_user_role_codes(self.auth, self.db):
+        if not has_admin_privilege(self.auth) and not allowed & await get_user_role_codes(self.auth, self.db):
             raise CustomException(msg="当前身份无权执行该合约操作", code=RET.FORBIDDEN.code)
         scope = await self._scope(period_id)
         if scope is None or dept_id in scope:
@@ -1355,7 +1356,7 @@ class ContractService:
 
     async def _index_write_types(self) -> frozenset[str] | None:
         """当前身份可写的指标类型；`None` 表示不限。管理员不按类型收窄。"""
-        if self.auth.user and self.auth.user.is_superuser:
+        if has_admin_privilege(self.auth):
             return None
         return writable_index_types(await get_user_role_codes(self.auth, self.db))
 

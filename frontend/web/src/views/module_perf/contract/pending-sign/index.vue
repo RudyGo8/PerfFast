@@ -246,10 +246,10 @@ const signingId = ref<number>();
 
 function canSign(row: PerfContractItem): boolean {
   if (row.sign_status === "sign_initiated") {
-    return Boolean(userStore.basicInfo.is_superuser) || userStore.basicInfo.id === row.party_b_id;
+    return userStore.basicInfo.id === row.party_b_id;
   }
   if (row.sign_status === "party_b_signed") {
-    return Boolean(userStore.basicInfo.is_superuser) || userStore.basicInfo.id === row.party_a_id;
+    return userStore.basicInfo.id === row.party_a_id;
   }
   return false;
 }
