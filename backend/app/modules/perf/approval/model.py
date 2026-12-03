@@ -31,6 +31,7 @@ class ApprovalInstanceModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_approval_instance"
     __table_args__ = (
         UniqueConstraint("biz_type", "biz_id", "round", name="uq_biz_approval_instance"),
+        UniqueConstraint("active_key", name="uq_biz_approval_instance_active"),
         Index("ix_biz_approval_instance_biz_status", "biz_type", "biz_id", "status"),
         {"comment": "审批实例表"},
     )
@@ -71,13 +72,19 @@ class ApprovalInstanceModel(ModelMixin, UserMixin):
         comment="责任部门ID",
     )
     current_node_key: Mapped[str | None] = mapped_column(
-        String(64), default=None, nullable=True, comment="当前节点 key（定义节点）"
+        String(64), default=None, nullable=True, comment="当前节点 key（线性流程兼容；并行以 active_node_keys/node 行为准）"
     )
     definition_snapshot: Mapped[dict | None] = mapped_column(
         JSONType, default=None, nullable=True, comment="启动时的流程定义快照（版本隔离兜底）"
     )
+    active_key: Mapped[str | None] = mapped_column(
+        String(120), default=None, nullable=True, comment="进行中唯一键（pending 时=biz_type:biz_id，终态置空）"
+    )
+    active_node_keys: Mapped[dict | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="并行运行时活动节点 key 集合（P2.2 维护，替代单一 current_node_key）"
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", index=True, comment="流程状态")
-    current_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前节点序号")
+    current_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前节点序号（线性流程兼容；并行以 node 行为准）")
     total_nodes: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="节点总数")
     round: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="提交轮次（驳回重提 +1）")
     submitter_id: Mapped[int | None] = mapped_column(
@@ -99,11 +106,17 @@ class ApprovalInstanceModel(ModelMixin, UserMixin):
 
 
 class ApprovalNodeModel(ModelMixin, UserMixin):
-    """审批节点实例（流程内的一级），同时充当待办来源。"""
+    """审批节点实例（流程内的一级），同时充当待办来源。
+
+    并行运行时同一实例可同时存在多条 `status in (waiting, pending)` 的节点，
+    以 `branch_key` + `parent_node_id` 区分分支；运行态以节点行为准，
+    `instance.current_seq/current_node_key` 只保留给线性流程兼容。
+    """
 
     __tablename__: str = "biz_approval_node"
     __table_args__ = (
         UniqueConstraint("instance_id", "seq", name="uq_biz_approval_node"),
+        UniqueConstraint("instance_id", "node_key", "round", "branch_key", name="uq_biz_approval_node_exec"),
         Index("ix_biz_approval_node_instance_key", "instance_id", "node_key"),
         Index("ix_biz_approval_node_instance_status", "instance_id", "status"),
         {"comment": "审批节点表"},
@@ -121,7 +134,17 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
     node_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, index=True, comment="定义节点 key")
     node_type: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, comment="节点类型（START/APPROVAL/...）")
     approve_mode: Mapped[str | None] = mapped_column(String(10), default=None, nullable=True, comment="审批模式（SINGLE/ANY/ALL）")
-    branch_key: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="并行分支标识")
+    branch_key: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default="", comment="并行分支标识（线性节点为空串）"
+    )
+    parent_node_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_approval_node.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="父节点ID（并行分支的 split 节点）",
+    )
     node_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="节点名称")
     approver_role: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="审批角色码（按角色指派）")
     assignee_id: Mapped[int | None] = mapped_column(
@@ -220,6 +243,7 @@ class WorkflowVersionModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_workflow_version"
     __table_args__ = (
         UniqueConstraint("definition_id", "version_no", name="uq_biz_workflow_version"),
+        UniqueConstraint("definition_id", "version_slot", name="uq_biz_workflow_version_slot"),
         Index("ix_biz_workflow_version_def_status", "definition_id", "status"),
         {"comment": "流程版本表"},
     )
@@ -234,6 +258,9 @@ class WorkflowVersionModel(ModelMixin, UserMixin):
     version_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="版本号（从 1 递增）")
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="draft", index=True, comment="版本状态（draft/published/archived）"
+    )
+    version_slot: Mapped[str | None] = mapped_column(
+        String(20), default=None, nullable=True, comment="唯一槽位（draft/published；archived 为空），约束单一草稿/单一发布"
     )
     schema_version: Mapped[str] = mapped_column(String(20), nullable=False, default="1.0", comment="协议版本")
     definition_json: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict, comment="流程定义文档（JSONB）")

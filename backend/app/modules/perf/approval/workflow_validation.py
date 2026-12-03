@@ -17,7 +17,10 @@ from app.modules.perf.constants import ALL_ROLES, PERIOD_MAPPED_ROLES, ROLE_EDIT
 from .workflow_constants import (
     CONDITION_CONTEXT_FIELDS,
     CONDITION_OPS,
+    HANDLER_BIZ_CREATOR,
+    HANDLER_BUSINESS_OWNER,
     HANDLER_NODE_TYPES,
+    HANDLER_PREVIOUS_ASSIGNEE,
     HANDLER_RELATIONS,
     MAX_CONDITION_DEPTH,
     MAX_CONDITION_ITEMS,
@@ -34,6 +37,7 @@ from .workflow_constants import (
     NODE_TYPE_OPERATIONS,
     NODE_TYPES,
     REJECT_SPECIAL_TARGETS,
+    SKIP_DUPLICATE_NODE_TYPES,
     SUPPORTED_SCHEMA_VERSIONS,
 )
 from .workflow_schema import (
@@ -102,6 +106,7 @@ def validate_definition(
     _check_start_end(nodes, document.edges, issues)
     _check_edges(nodes, document.edges, issues)
     _check_graph(nodes, document.edges, issues)
+    _check_parallel_join(nodes, document.edges, issues)
     _check_conditions(document, issues)
 
     services = set(registered_services)
@@ -185,14 +190,30 @@ def _check_edges(
                     node_key=node.key,
                 )
         else:
-            defaults = [edge for edge in outgoing[node.key] if edge.is_default]
+            branches = outgoing[node.key]
+            defaults = [edge for edge in branches if edge.is_default]
+            priorities = [edge.priority for edge in branches]
+            if len(priorities) != len(set(priorities)):
+                issues.error(
+                    "CONDITION_PRIORITY_DUPLICATE",
+                    f"CONDITION 节点 {node.key} 的分支优先级不能重复",
+                    node_key=node.key,
+                )
             if len(defaults) != 1:
                 issues.error(
                     "CONDITION_DEFAULT",
                     f"CONDITION 节点 {node.key} 必须有且仅有一条默认边，当前 {len(defaults)} 条",
                     node_key=node.key,
                 )
-            for edge in outgoing[node.key]:
+            else:
+                conditional_priorities = [edge.priority for edge in branches if not edge.is_default]
+                if conditional_priorities and defaults[0].priority <= max(conditional_priorities):
+                    issues.error(
+                        "DEFAULT_PRIORITY",
+                        "默认边必须最后匹配，其优先级需大于所有条件边",
+                        edge_key=defaults[0].key,
+                    )
+            for edge in branches:
                 if edge.is_default and edge.condition is not None:
                     issues.error("DEFAULT_WITH_CONDITION", f"默认边 {edge.key} 不能同时配置条件", edge_key=edge.key)
                 if not edge.is_default and edge.condition is None:
@@ -256,6 +277,94 @@ def _check_graph(
         issues.error("GRAPH_CYCLE", f"流程定义必须是 DAG，存在环：{', '.join(cycle_nodes)}")
 
 
+def _check_parallel_join(
+    nodes: dict[str, WorkflowNodeSchema], edges: list[WorkflowEdgeSchema], issues: _Issues
+) -> None:
+    """并行分支必须与唯一 JOIN 配对，且 JOIN 的每条入边都来自该并行网关。
+
+    参考 Flowable 并行网关的汇聚语义：JOIN 等待来自同一 split 的所有分支；
+    SpiffWorkflow 的任务树也要求 split/join 成对，否则分支会永久等待（死锁）。
+    """
+    adjacency: dict[str, list[str]] = defaultdict(list)
+    for edge in edges:
+        if edge.source in nodes and edge.target in nodes:
+            adjacency[edge.source].append(edge.target)
+
+    parallels = [node.key for node in nodes.values() if node.type == NODE_PARALLEL]
+    joins = [node.key for node in nodes.values() if node.type == NODE_JOIN]
+    if not parallels and not joins:
+        return
+
+    starts = [node.key for node in nodes.values() if node.type == NODE_START]
+    if len(starts) != 1:
+        return  # START 缺失已在 _check_start_end 报错
+
+    def reachable(source: str, target: str, blocked: str | None = None) -> bool:
+        if source == blocked:
+            return False
+        stack = [source]
+        seen: set[str] = set()
+        while stack:
+            key = stack.pop()
+            if key == target:
+                return True
+            if key in seen or key == blocked:
+                continue
+            seen.add(key)
+            stack.extend(adjacency[key])
+        return False
+
+    # JOIN -> 最近的并行网关（移除该网关后 START 无法再到达 JOIN）
+    join_parallel: dict[str, str] = {}
+    for join in joins:
+        candidates = [
+            parallel
+            for parallel in parallels
+            if reachable(parallel, join) and not reachable(starts[0], join, blocked=parallel)
+        ]
+        if not candidates:
+            issues.error("JOIN_WITHOUT_PARALLEL", f"JOIN 节点 {join} 未与任何并行网关配对", node_key=join)
+            continue
+        nearest = [
+            parallel
+            for parallel in candidates
+            if not any(other != parallel and reachable(parallel, other) for other in candidates)
+        ]
+        if len(nearest) != 1:
+            issues.error("JOIN_MULTI_PARALLEL", f"JOIN 节点 {join} 同时汇聚多个并行网关", node_key=join)
+            continue
+        join_parallel[join] = nearest[0]
+
+    parallel_joins: dict[str, list[str]] = defaultdict(list)
+    for join, parallel in join_parallel.items():
+        parallel_joins[parallel].append(join)
+
+    for parallel in parallels:
+        matched = parallel_joins.get(parallel, [])
+        if not matched:
+            issues.error("PARALLEL_WITHOUT_JOIN", f"并行网关 {parallel} 没有配对 JOIN", node_key=parallel)
+            continue
+        if len(matched) > 1:
+            issues.error("PARALLEL_MULTI_JOIN", f"并行网关 {parallel} 汇聚到多个 JOIN", node_key=parallel)
+            continue
+        join = matched[0]
+        for edge in edges:
+            if edge.source == parallel and not reachable(edge.target, join):
+                issues.error(
+                    "PARALLEL_BRANCH_UNJOINED",
+                    f"并行分支 {edge.target} 未汇聚到配对的 JOIN {join}",
+                    node_key=parallel,
+                    edge_key=edge.key,
+                )
+            if edge.target == join and not reachable(parallel, edge.source):
+                issues.error(
+                    "JOIN_BRANCH_FOREIGN",
+                    f"JOIN {join} 的入边 {edge.source} 不来自配对并行网关 {parallel}",
+                    node_key=join,
+                    edge_key=edge.key,
+                )
+
+
 def _check_conditions(document: WorkflowDefinitionDocument, issues: _Issues) -> None:
     declared = {variable.name for variable in document.variables}
 
@@ -296,6 +405,21 @@ def _check_conditions(document: WorkflowDefinitionDocument, issues: _Issues) -> 
             walk(edge.condition, node_key=edge.source, edge_key=edge.key, depth=0)
 
 
+def _check_node_operations(node: WorkflowNodeSchema, issues: _Issues) -> None:
+    """操作白名单：未知操作是协议冲突；缺核心操作视为业务规则未明确。"""
+    required = NODE_REQUIRED_OPERATIONS.get(node.type, frozenset())
+    missing = sorted(required - set(node.operations))
+    if missing:
+        issues.warn(
+            "OPERATIONS_INCOMPLETE",
+            f"{node.type} 节点未声明核心操作：{', '.join(missing)}",
+            node_key=node.key,
+        )
+    allowed = NODE_TYPE_OPERATIONS.get(node.type, frozenset())
+    for operation in sorted(set(node.operations) - allowed):
+        issues.error("OPERATION_UNKNOWN", f"{node.type} 节点不支持操作：{operation}", node_key=node.key)
+
+
 def _check_node(
     node: WorkflowNodeSchema,
     nodes: dict[str, WorkflowNodeSchema],
@@ -323,18 +447,15 @@ def _check_node(
                 f"{node.type} 节点不需要 approve_mode，运行时会按 ANY 处理",
                 node_key=node.key,
             )
-        required = NODE_REQUIRED_OPERATIONS.get(node.type, frozenset())
-        missing = sorted(required - set(node.operations))
-        if missing:
-            issues.warn(
-                "OPERATIONS_INCOMPLETE",
-                f"{node.type} 节点未声明核心操作：{', '.join(missing)}",
-                node_key=node.key,
-            )
-        allowed = NODE_TYPE_OPERATIONS.get(node.type, frozenset())
-        unknown = sorted(set(node.operations) - allowed)
-        for operation in unknown:
-            issues.error("OPERATION_UNKNOWN", f"{node.type} 节点不支持操作：{operation}", node_key=node.key)
+        _check_node_operations(node, issues)
+    elif node.type == NODE_CC:
+        if node.handler is None:
+            issues.error("CC_HANDLER_MISSING", "CC 节点必须配置抄送人规则", node_key=node.key)
+        if node.approve_mode is not None:
+            issues.error("APPROVE_MODE_UNEXPECTED", "CC 节点不能配置 approve_mode", node_key=node.key)
+        if node.fields:
+            issues.error("FIELDS_UNEXPECTED", "CC 节点不能声明可编辑字段", node_key=node.key)
+        _check_node_operations(node, issues)
     else:
         if node.handler is not None:
             issues.error("HANDLER_UNEXPECTED", f"{node.type} 节点不能配置处理人规则", node_key=node.key)
@@ -345,7 +466,14 @@ def _check_node(
         if node.fields:
             issues.error("FIELDS_UNEXPECTED", f"{node.type} 节点不能声明可编辑字段", node_key=node.key)
 
-    if node.type in (NODE_START, NODE_END, NODE_CONDITION, NODE_PARALLEL, NODE_JOIN) and node.reject_to is not None:
+    if node.skip_duplicate and node.type not in SKIP_DUPLICATE_NODE_TYPES:
+        issues.error(
+            "SKIP_DUPLICATE_UNSUPPORTED",
+            f"{node.type} 节点不能配置重复审批跳过",
+            node_key=node.key,
+        )
+
+    if node.type in (NODE_START, NODE_END, NODE_CONDITION, NODE_PARALLEL, NODE_JOIN, NODE_CC, NODE_SERVICE) and node.reject_to is not None:
         issues.error("REJECT_UNEXPECTED", f"{node.type} 节点不能配置驳回目标", node_key=node.key)
     if node.reject_to is not None:
         _check_reject_target(node, nodes, edges, issues)
@@ -372,9 +500,6 @@ def _check_node(
         unknown_keys = sorted(set(node.config) - allowed_keys)
         for key in unknown_keys:
             issues.warn("CONFIG_UNKNOWN_KEY", f"{node.type} 节点存在未识别配置：{key}", node_key=node.key)
-
-    if node.type == NODE_CC and node.handler is None:
-        issues.error("CC_HANDLER_MISSING", "CC 节点必须配置抄送人规则", node_key=node.key)
 
     # 条件节点只能引用业务变量/上下文；已由 _check_conditions 统一校验。
 
@@ -419,6 +544,9 @@ def _check_handler(node: WorkflowNodeSchema, issues: _Issues) -> None:
             issues.error("RELATION_UNKNOWN", f"不支持的关系码：{handler.relation}", node_key=node.key)
         if handler.user_ids or handler.role_codes:
             issues.error("HANDLER_PARAM_CONFLICT", "RELATION 模式不能同时提供用户或角色", node_key=node.key)
+    elif handler.mode in {HANDLER_BIZ_CREATOR, HANDLER_BUSINESS_OWNER, HANDLER_PREVIOUS_ASSIGNEE}:
+        if handler.user_ids or handler.role_codes or handler.relation:
+            issues.error("HANDLER_PARAM_CONFLICT", f"{handler.mode} 模式不接受任何参数", node_key=node.key)
     elif handler.mode == "SUBMITTER":
         if handler.user_ids or handler.role_codes or handler.relation:
             issues.error("HANDLER_PARAM_CONFLICT", "SUBMITTER 模式不接受任何参数", node_key=node.key)

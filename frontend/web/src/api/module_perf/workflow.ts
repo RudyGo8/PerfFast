@@ -24,7 +24,10 @@ export type WorkflowHandlerMode =
   | "DEPT_ROLE"
   | "PERIOD_ROLE"
   | "RELATION"
-  | "SUBMITTER";
+  | "SUBMITTER"
+  | "BIZ_CREATOR"
+  | "BUSINESS_OWNER"
+  | "PREVIOUS_ASSIGNEE";
 export type WorkflowDefinitionStatus = "draft" | "enabled" | "disabled";
 export type WorkflowVersionStatus = "draft" | "published" | "archived";
 export type WorkflowConditionOp =
@@ -93,7 +96,6 @@ export interface WorkflowEdge {
 
 export interface WorkflowSettings {
   resubmit_policy?: "allow" | "deny";
-  duplicate_skip?: boolean;
   max_rounds?: number | null;
 }
 
@@ -120,6 +122,7 @@ export interface PerfWorkflowVersion extends BaseType {
   definition_id?: number;
   version_no?: number;
   status?: WorkflowVersionStatus;
+  version_slot?: "draft" | "published" | null;
   schema_version?: string;
   definition_json?: WorkflowDefinitionDocument;
   checksum?: string | null;
@@ -134,6 +137,7 @@ export interface PerfWorkflowVersionSummary extends BaseType {
   definition_id?: number;
   version_no?: number;
   status?: WorkflowVersionStatus;
+  version_slot?: "draft" | "published" | null;
   schema_version?: string;
   checksum?: string | null;
   remark?: string | null;

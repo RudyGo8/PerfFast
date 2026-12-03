@@ -10,10 +10,16 @@ import app.api.v1.routers  # noqa: F401
 from app.common.enums import RET
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.dependencies import AuthPermission
 from app.core.exceptions import CustomException
 from app.modules.perf.approval import engine
 from app.modules.perf.approval.engine import ApprovalNodeSpec, ApprovalOperator
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel
+from app.modules.perf.approval.workflow_constants import (
+    PERM_WORKFLOW_PUBLISH,
+    WORKFLOW_PERMISSIONS,
+)
+from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.approval.workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionUpdateSchema,
@@ -21,8 +27,9 @@ from app.modules.perf.approval.workflow_schema import (
     WorkflowVersionDraftSchema,
 )
 from app.modules.perf.approval.workflow_service import WorkflowDefinitionService
+from app.modules.perf.approval.workflow_validation import validate_definition
 from app.modules.system.user.model import UserModel
-from tests.test_workflow_protocol import contract_flow
+from tests.test_workflow_protocol import contract_prepare_flow, edge, flow, node
 
 
 def auth() -> AuthSchema:
@@ -53,7 +60,7 @@ async def create_definition(db, *, code: str = "contract_target", with_doc: bool
             code=code,
             name="经营合约目标制定",
             biz_type="contract",
-            definition_json=contract_flow() if with_doc else None,
+            definition_json=contract_prepare_flow() if with_doc else None,
         )
     )
 
@@ -65,13 +72,16 @@ async def test_definition_lifecycle_and_version_isolation(workflow_db) -> None:
     assert detail.status == "draft"
     assert len(detail.versions) == 1
     assert detail.versions[0].status == "draft"
+    assert detail.versions[0].version_slot == "draft"
 
     version = await service.get_version(detail.versions[0].id)
     assert version.validation_result is not None
     assert version.validation_result.publishable
+    assert version.version_slot == "draft"
 
     published = await service.publish(version.id)
     assert published.status == "published"
+    assert published.version_slot == "published"
     assert published.checksum and len(published.checksum) == 64
     assert published.published_name == "运营"
 
@@ -81,14 +91,15 @@ async def test_definition_lifecycle_and_version_isolation(workflow_db) -> None:
 
     # 已发布版本不可变
     with pytest.raises(CustomException) as exc:
-        await service.save_draft(version.id, WorkflowVersionDraftSchema(definition_json=contract_flow()))
+        await service.save_draft(version.id, WorkflowVersionDraftSchema(definition_json=contract_prepare_flow()))
     assert exc.value.code == RET.CONFLICT.code
 
     # 基于发布版本创建新草稿，复制而非引用
     draft2 = await service.create_version(detail.id, WorkflowVersionCreateSchema(remark="第二版"))
     assert draft2.version_no == 2
     assert draft2.status == "draft"
-    changed = contract_flow()
+    assert draft2.version_slot == "draft"
+    changed = contract_prepare_flow()
     changed.nodes[0].name = "新的开始节点"
     saved = await service.save_draft(draft2.id, WorkflowVersionDraftSchema(definition_json=changed))
     assert saved.definition_json is not None
@@ -101,6 +112,7 @@ async def test_definition_lifecycle_and_version_isolation(workflow_db) -> None:
 
     first = await service.get_version(version.id)
     assert first.status == "archived"
+    assert first.version_slot is None
     assert first.definition_json is not None
     assert first.definition_json.nodes[0].name == "开始"
 
@@ -186,6 +198,7 @@ async def test_legacy_approval_engine_still_works(workflow_db) -> None:
     )
     assert instance.round == 1
     assert instance.definition_id is None
+    assert instance.active_key == "contract:1"
 
     node = (
         await workflow_db.execute(
@@ -197,6 +210,63 @@ async def test_legacy_approval_engine_still_works(workflow_db) -> None:
 
     approved = await engine.act(workflow_db, instance.id, operator, "approve")
     assert approved.status == "approved"
+    assert approved.active_key is None
+
+
+@pytest.mark.asyncio
+async def test_warning_only_rules_cannot_publish(workflow_db) -> None:
+    """未声明的业务变量只产生 warning，但仍必须停留在草稿。"""
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("branch", "CONDITION", "分支"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
+                {"field": "vars.unknown", "op": "eq", "value": "x"}
+            ]}, priority=10),
+            edge("e3", "branch", "end", is_default=True, priority=999),
+        ],
+    )
+    result = validate_definition(document)
+    assert not result.errors
+    assert "UNDECLARED_VARIABLE" in {issue.code for issue in result.warnings}
+
+    detail = await WorkflowDefinitionService(auth(), workflow_db).create(
+        WorkflowDefinitionCreateSchema(
+            code="warning_flow", name="未明确规则", biz_type="index_change", definition_json=document
+        )
+    )
+    service = WorkflowDefinitionService(auth(), workflow_db)
+    version = await service.get_version(detail.versions[0].id)
+    with pytest.raises(CustomException) as exc:
+        await service.publish(version.id)
+    assert exc.value.code == RET.PARAMERR.code
+    assert (await service.get_version(version.id)).status == "draft"
+
+
+def test_workflow_routes_use_independent_permissions() -> None:
+    required: set[str] = set()
+    for route in WorkflowRouter.routes:
+        for dependency in route.dependant.dependencies:
+            if isinstance(dependency.call, AuthPermission):
+                required.update(dependency.call.permissions)
+    assert required == set(WORKFLOW_PERMISSIONS)
+    assert all(permission.startswith("module_perf:workflow:") for permission in required)
+    assert not any(permission.startswith("module_perf:approval:") for permission in required)
+
+
+@pytest.mark.asyncio
+async def test_business_approval_permission_cannot_manage_workflow() -> None:
+    checker = AuthPermission([PERM_WORKFLOW_PUBLISH])
+    business_auth = AuthSchema(
+        user=CoreUserSchema(id=1),
+        permissions=["module_perf:approval:approve", "module_perf:contract:approve"],
+    )
+    with pytest.raises(CustomException):
+        await checker(business_auth)
 
 
 @pytest.mark.asyncio
@@ -209,7 +279,7 @@ async def test_enable_requires_published_version_and_disable_keeps_it(workflow_d
 
     full = await service.create_version(detail.id, WorkflowVersionCreateSchema())
     await service.save_draft(
-        full.id, WorkflowVersionDraftSchema(definition_json=contract_flow())
+        full.id, WorkflowVersionDraftSchema(definition_json=contract_prepare_flow())
     )
     published = await service.publish(full.id)
     assert published.status == "published"

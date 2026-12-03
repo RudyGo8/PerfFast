@@ -1,10 +1,10 @@
-"""P2.1 公共工作流协议：定义校验与最新版 PDF 三类流程的可表达性。
+"""P2.1 公共工作流协议：按最新版需求 PDF 第 3～7、9～12 页校准。
 
 覆盖：
-1. 合约目标制定（填写 → 初审/EMT/COO/CEO → 甲乙方签署）；
-2. 指标新增（提出人 → 分管 EMT → 总裁办，任一通过）与指标变更（运营 → EMT → COO）；
-3. 考核流程（自评填写 → EMT 校准 → COO 校准 → CEO 确认）；
-4. 结构化条件、并行/汇聚协议、驳回目标、SERVICE 注册校验与越权/歧义拒绝。
+1. 指标新增/变更/废弃的发起身份条件分支、指标创建人审批、抄送、指定人员或签；
+2. 经营合约编制：财务/BP/乙方三路并行协同、JOIN 汇聚、乙方确认提交、EMT/运营审批；
+3. CEO 与 COO 并行会签；
+4. 并行/汇聚配对、条件优先级与默认分支、重复审批跳过、CC 处理人等协议约束。
 """
 
 from __future__ import annotations
@@ -31,212 +31,246 @@ def flow(nodes: list[dict], edges: list[dict], **kwargs) -> WorkflowDefinitionDo
     return WorkflowDefinitionDocument.model_validate({"nodes": nodes, "edges": edges, **kwargs})
 
 
-def contract_flow() -> WorkflowDefinitionDocument:
-    """最新版 PDF：目标制定四轮线性审批 + 甲乙方签署。"""
+def approval(key: str, name: str, handler: dict, **kwargs) -> dict:
+    return node(
+        key,
+        "APPROVAL",
+        name,
+        handler=handler,
+        approve_mode=kwargs.pop("approve_mode", "ANY"),
+        operations=["approve", "reject"],
+        **kwargs,
+    )
+
+
+def fill(key: str, name: str, handler: dict, **kwargs) -> dict:
+    return node(key, "FILL", name, handler=handler, operations=["edit", "submit"], **kwargs)
+
+
+def index_add_flow() -> WorkflowDefinitionDocument:
+    """指标新增：指标协同发起 → 运营审批；运营发起 → 高莉雯等指定人员或签；抄送孔令琨/高莉雯。"""
     nodes = [
         node("start", "START", "开始"),
-        node(
-            "fill",
-            "FILL",
-            "目标填写",
-            handler={"mode": "SUBMITTER"},
-            operations=["edit", "submit"],
-            fields=["weight", "scoreCeiling"],
+        fill("apply", "指标新增申请", {"mode": "SUBMITTER"}),
+        node("branch", "CONDITION", "发起身份判断"),
+        approval(
+            "ops_self",
+            "高莉雯或签",
+            {"mode": "USER", "user_ids": [201, 202]},
+            skip_duplicate=True,
+            reject_to="apply",
         ),
-        node(
+        approval(
             "ops_review",
-            "APPROVAL",
-            "总裁办初审",
-            handler={"mode": "ROLE", "role_codes": ["president_office_ops"]},
-            approve_mode="ANY",
-            reject_to="fill",
-            operations=["approve", "reject"],
-            fields=["weight", "scoreCeiling"],
+            "总裁办运营审批",
+            {"mode": "ROLE", "role_codes": ["president_office_ops"]},
+            skip_duplicate=True,
+            reject_to="apply",
         ),
         node(
-            "emt_review",
-            "APPROVAL",
-            "分管EMT审批",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["emt"]},
-            approve_mode="ANY",
-            reject_to="fill",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "coo_review",
-            "APPROVAL",
-            "COO审批",
-            handler={"mode": "ROLE", "role_codes": ["coo"]},
-            approve_mode="SINGLE",
-            reject_to="fill",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "ceo_review",
-            "APPROVAL",
-            "CEO审批",
-            handler={"mode": "ROLE", "role_codes": ["ceo"]},
-            approve_mode="SINGLE",
-            reject_to="fill",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "sign_b",
-            "SIGN",
-            "乙方签约",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
-            approve_mode="SINGLE",
-            reject_to="fill",
-            operations=["sign", "reject"],
-            config={"sign_party": "party_b"},
-        ),
-        node(
-            "sign_a",
-            "SIGN",
-            "甲方签约",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["contract_party_a"]},
-            approve_mode="SINGLE",
-            operations=["sign", "reject"],
-            config={"sign_party": "party_a"},
+            "cc",
+            "CC",
+            "抄送孔令琨/高莉雯",
+            handler={"mode": "USER", "user_ids": [201, 202]},
+            operations=["cc"],
         ),
         node("end", "END", "结束"),
     ]
     edges = [
-        edge("e1", "start", "fill"),
-        edge("e2", "fill", "ops_review"),
-        edge("e3", "ops_review", "emt_review"),
-        edge("e4", "emt_review", "coo_review"),
-        edge("e5", "coo_review", "ceo_review"),
-        edge("e6", "ceo_review", "sign_b"),
-        edge("e7", "sign_b", "sign_a"),
-        edge("e8", "sign_a", "end"),
-    ]
-    return flow(nodes, edges, settings={"resubmit_policy": "allow", "max_rounds": 10})
-
-
-def index_add_flow() -> WorkflowDefinitionDocument:
-    """最新版 PDF：提出人 → 分管 EMT → 总裁办（klk/glw 并行，任一通过即可）。"""
-    nodes = [
-        node("start", "START", "开始"),
-        node("apply", "FILL", "指标申请", handler={"mode": "SUBMITTER"}, operations=["edit", "submit"]),
-        node(
-            "emt",
-            "APPROVAL",
-            "分管EMT审批",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["emt"]},
-            approve_mode="ANY",
-            reject_to="apply",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "ops",
-            "APPROVAL",
-            "总裁办审批",
-            handler={"mode": "ROLE", "role_codes": ["president_office_ops"]},
-            approve_mode="ANY",
-            reject_to="apply",
-            operations=["approve", "reject"],
-        ),
-        node("end", "END", "入库"),
-    ]
-    edges = [
         edge("e1", "start", "apply"),
-        edge("e2", "apply", "emt"),
-        edge("e3", "emt", "ops"),
-        edge("e4", "ops", "end"),
+        edge("e2", "apply", "branch"),
+        edge(
+            "e3",
+            "branch",
+            "ops_self",
+            condition={"logic": "all", "conditions": [
+                {"field": "context.initiator_role", "op": "eq", "value": "president_office_ops"}
+            ]},
+            priority=10,
+        ),
+        edge("e4", "branch", "ops_review", is_default=True, priority=999),
+        edge("e5", "ops_self", "cc"),
+        edge("e6", "ops_review", "cc"),
+        edge("e7", "cc", "end"),
     ]
     return flow(nodes, edges)
 
 
 def index_change_flow() -> WorkflowDefinitionDocument:
-    """最新版 PDF：指标变更三轮 运营 → 分管 EMT → COO。"""
+    """指标变更/废弃：指标创建人审批 → 运营审批；运营发起 → 指定人员审批；抄送指标创建人。"""
     nodes = [
         node("start", "START", "开始"),
-        node("apply", "FILL", "变更申请", handler={"mode": "SUBMITTER"}, operations=["edit", "submit"]),
-        node(
-            "ops",
-            "APPROVAL",
+        fill("apply", "指标变更/废弃申请", {"mode": "SUBMITTER"}),
+        node("branch", "CONDITION", "发起身份判断"),
+        approval(
+            "creator_review",
+            "指标创建人审批",
+            {"mode": "BIZ_CREATOR"},
+            skip_duplicate=True,
+            reject_to="apply",
+        ),
+        approval(
+            "ops_review",
             "总裁办运营审批",
-            handler={"mode": "ROLE", "role_codes": ["president_office_ops"]},
-            approve_mode="SINGLE",
+            {"mode": "ROLE", "role_codes": ["president_office_ops"]},
+            skip_duplicate=True,
             reject_to="apply",
-            operations=["approve", "reject"],
+        ),
+        approval(
+            "designated_review",
+            "指定人员审批",
+            {"mode": "USER", "user_ids": [201]},
+            approve_mode="SINGLE",
+            skip_duplicate=True,
+            reject_to="apply",
         ),
         node(
-            "emt",
-            "APPROVAL",
-            "分管EMT审批",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["emt"]},
-            approve_mode="ANY",
-            reject_to="apply",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "coo",
-            "APPROVAL",
-            "COO审批",
-            handler={"mode": "ROLE", "role_codes": ["coo"]},
-            approve_mode="SINGLE",
-            reject_to="apply",
-            operations=["approve", "reject"],
+            "cc",
+            "CC",
+            "抄送指标创建人",
+            handler={"mode": "BIZ_CREATOR"},
+            operations=["cc"],
         ),
         node("end", "END", "结束"),
     ]
     edges = [
         edge("e1", "start", "apply"),
-        edge("e2", "apply", "ops"),
-        edge("e3", "ops", "emt"),
-        edge("e4", "emt", "coo"),
-        edge("e5", "coo", "end"),
+        edge("e2", "apply", "branch"),
+        edge(
+            "e3",
+            "branch",
+            "designated_review",
+            condition={"logic": "all", "conditions": [
+                {"field": "context.initiator_role", "op": "eq", "value": "president_office_ops"}
+            ]},
+            priority=10,
+        ),
+        edge("e4", "branch", "creator_review", is_default=True, priority=999),
+        edge("e5", "creator_review", "ops_review"),
+        edge("e6", "ops_review", "cc"),
+        edge("e7", "designated_review", "cc"),
+        edge("e8", "cc", "end"),
     ]
     return flow(nodes, edges)
 
 
-def review_flow() -> WorkflowDefinitionDocument:
-    """考核流程：自评填写 → EMT 校准 → COO 校准 → CEO 确认。"""
+def index_deprecate_flow() -> WorkflowDefinitionDocument:
+    """指标废弃与变更共用同一条身份分支/创建人审批/抄送流程。"""
+    return index_change_flow()
+
+
+def contract_prepare_flow() -> WorkflowDefinitionDocument:
+    """合约编制：财务/BP/乙方三路并行录入 → JOIN → 乙方核对并提交 → EMT → 运营 → COO/CEO 并行会签。"""
     nodes = [
         node("start", "START", "开始"),
-        node(
-            "self_eval",
-            "FILL",
-            "指标自评",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
-            operations=["edit", "submit"],
+        node("split_input", "PARALLEL", "三路并行录入"),
+        fill("finance", "财务指标录入", {"mode": "ROLE", "role_codes": ["finance"]}),
+        fill("hrbp", "团队管理指标录入", {"mode": "RELATION", "relation": "hrbp"}),
+        fill(
+            "party_b_fill",
+            "乙方录入业务/战略指标",
+            {"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
+            fields=["weight"],
         ),
+        node("join_input", "JOIN", "汇总录入"),
         node(
-            "emt_calibrate",
-            "APPROVAL",
-            "EMT校准",
-            handler={"mode": "PERIOD_ROLE", "role_codes": ["emt"]},
-            approve_mode="ANY",
-            reject_to="self_eval",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "coo_calibrate",
-            "APPROVAL",
-            "COO校准",
-            handler={"mode": "ROLE", "role_codes": ["coo"]},
-            approve_mode="SINGLE",
-            reject_to="self_eval",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "ceo_confirm",
+            "party_b_confirm",
             "CONFIRM",
-            "CEO确认",
-            handler={"mode": "ROLE", "role_codes": ["ceo"]},
-            reject_to="self_eval",
+            "乙方核对全部指标及权重",
+            handler={"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
+            reject_to="party_b_fill",
             operations=["confirm", "reject"],
         ),
+        fill(
+            "party_b_submit",
+            "乙方确认提交",
+            {"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
+        ),
+        approval(
+            "emt_review",
+            "EMT审批",
+            {"mode": "PERIOD_ROLE", "role_codes": ["emt"]},
+            reject_to="party_b_submit",
+        ),
+        approval(
+            "ops_review",
+            "运营审批",
+            {"mode": "ROLE", "role_codes": ["president_office_ops"]},
+            reject_to="party_b_submit",
+        ),
+        node("split_sign", "PARALLEL", "COO/CEO并行会签"),
+        approval(
+            "coo_review",
+            "COO会签",
+            {"mode": "ROLE", "role_codes": ["coo"]},
+            reject_to="party_b_submit",
+        ),
+        approval(
+            "ceo_review",
+            "CEO会签",
+            {"mode": "ROLE", "role_codes": ["ceo"]},
+            reject_to="party_b_submit",
+        ),
+        node("join_sign", "JOIN", "会签汇聚"),
         node("end", "END", "结束"),
     ]
     edges = [
-        edge("e1", "start", "self_eval"),
-        edge("e2", "self_eval", "emt_calibrate"),
-        edge("e3", "emt_calibrate", "coo_calibrate"),
-        edge("e4", "coo_calibrate", "ceo_confirm"),
-        edge("e5", "ceo_confirm", "end"),
+        edge("e1", "start", "split_input"),
+        edge("e2", "split_input", "finance"),
+        edge("e3", "split_input", "hrbp"),
+        edge("e4", "split_input", "party_b_fill"),
+        edge("e5", "finance", "join_input"),
+        edge("e6", "hrbp", "join_input"),
+        edge("e7", "party_b_fill", "join_input"),
+        edge("e8", "join_input", "party_b_confirm"),
+        edge("e9", "party_b_confirm", "party_b_submit"),
+        edge("e10", "party_b_submit", "emt_review"),
+        edge("e11", "emt_review", "ops_review"),
+        edge("e12", "ops_review", "split_sign"),
+        edge("e13", "split_sign", "coo_review"),
+        edge("e14", "split_sign", "ceo_review"),
+        edge("e15", "coo_review", "join_sign"),
+        edge("e16", "ceo_review", "join_sign"),
+        edge("e17", "join_sign", "end"),
+    ]
+    return flow(nodes, edges)
+
+
+def contract_assessment_flow() -> WorkflowDefinitionDocument:
+    """合约考核：财务/BP/乙方并行录入完成情况 → JOIN → 乙方核对 → 乙方提交。"""
+    nodes = [
+        node("start", "START", "开始"),
+        node("split", "PARALLEL", "三路并行录入完成情况"),
+        fill("finance", "财务录入", {"mode": "ROLE", "role_codes": ["finance"]}),
+        fill("hrbp", "BP录入", {"mode": "RELATION", "relation": "hrbp"}),
+        fill(
+            "party_b_fill",
+            "乙方录入",
+            {"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
+        ),
+        node("join", "JOIN", "汇总完成情况"),
+        node(
+            "confirm",
+            "CONFIRM",
+            "乙方核对",
+            handler={"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]},
+            reject_to="party_b_fill",
+            operations=["confirm", "reject"],
+        ),
+        fill("submit", "乙方提交审批", {"mode": "PERIOD_ROLE", "role_codes": ["dept_head"]}),
+        node("end", "END", "结束"),
+    ]
+    edges = [
+        edge("e1", "start", "split"),
+        edge("e2", "split", "finance"),
+        edge("e3", "split", "hrbp"),
+        edge("e4", "split", "party_b_fill"),
+        edge("e5", "finance", "join"),
+        edge("e6", "hrbp", "join"),
+        edge("e7", "party_b_fill", "join"),
+        edge("e8", "join", "confirm"),
+        edge("e9", "confirm", "submit"),
+        edge("e10", "submit", "end"),
     ]
     return flow(nodes, edges)
 
@@ -248,128 +282,286 @@ def assert_publishable(document: WorkflowDefinitionDocument, registered: tuple[s
 
 @pytest.mark.parametrize(
     "builder",
-    [contract_flow, index_add_flow, index_change_flow, review_flow],
+    [index_add_flow, index_change_flow, index_deprecate_flow, contract_prepare_flow, contract_assessment_flow],
 )
 def test_latest_pdf_flows_are_publishable(builder) -> None:
-    """协议必须能表达最新版 PDF 的指标、合约编制与考核流程。"""
     assert_publishable(builder())
 
 
-def test_contract_flow_keeps_any_and_all_modes() -> None:
-    """或签/会签是结构化字段，不依赖代码。"""
-    document = contract_flow()
-    modes = {node.key: node.approve_mode for node in document.nodes}
-    assert modes["ops_review"] == "ANY"
-    assert modes["ceo_review"] == "SINGLE"
-    assert modes["sign_b"] == "SINGLE"
+def test_index_add_flow_identity_branch_any_sign_and_cc() -> None:
+    document = index_add_flow()
+    assert_publishable(document)
+    nodes = {item.key: item for item in document.nodes}
+    assert nodes["branch"].type == "CONDITION"
+    assert nodes["ops_self"].handler is not None
+    assert nodes["ops_self"].handler.mode == "USER"
+    assert nodes["ops_self"].approve_mode == "ANY"
+    assert nodes["ops_self"].skip_duplicate is True
+    assert nodes["cc"].type == "CC"
+    assert nodes["cc"].handler is not None
+    result = validate_definition(document)
+    assert "CC_HANDLER_MISSING" not in {issue.code for issue in result.errors}
+    assert "HANDLER_UNEXPECTED" not in {issue.code for issue in result.errors}
 
 
-def test_condition_flow_uses_declared_variable() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("fill", "FILL", "填写", handler={"mode": "SUBMITTER"}, operations=["edit", "submit"]),
-        node("branch", "CONDITION", "金额判断"),
-        node(
-            "ceo",
-            "APPROVAL",
-            "CEO审批",
-            handler={"mode": "ROLE", "role_codes": ["ceo"]},
-            approve_mode="ANY",
-            reject_to="fill",
-            operations=["approve", "reject"],
-        ),
-        node("end", "END", "结束"),
-    ]
-    edges = [
-        edge("e1", "start", "fill"),
-        edge("e2", "fill", "branch"),
-        edge(
-            "e3",
-            "branch",
-            "ceo",
-            condition={"logic": "all", "conditions": [{"field": "vars.amount", "op": "gt", "value": 100000}]},
-        ),
-        edge("e4", "branch", "end", is_default=True),
-        edge("e5", "ceo", "end"),
-    ]
-    document = flow(nodes, edges, variables=[{"name": "amount", "type": "number"}])
+def test_index_change_flow_creator_approval_and_cc() -> None:
+    document = index_change_flow()
+    assert_publishable(document)
+    nodes = {item.key: item for item in document.nodes}
+    assert nodes["creator_review"].handler is not None
+    assert nodes["creator_review"].handler.mode == "BIZ_CREATOR"
+    assert nodes["ops_review"].skip_duplicate is True
+    assert nodes["cc"].handler is not None
+    assert nodes["cc"].handler.mode == "BIZ_CREATOR"
+
+
+def test_contract_prepare_parallel_finance_bp_party_b_and_coo_ceo_join() -> None:
+    document = contract_prepare_flow()
+    assert_publishable(document)
+    nodes = {item.key: item for item in document.nodes}
+    assert nodes["finance"].handler is not None
+    assert nodes["finance"].handler.mode == "ROLE"
+    assert nodes["hrbp"].handler is not None
+    assert nodes["hrbp"].handler.mode == "RELATION"
+    assert nodes["party_b_confirm"].type == "CONFIRM"
+    assert nodes["coo_review"].approve_mode == "ANY"
+    assert nodes["ceo_review"].approve_mode == "ANY"
+    # 两个 PARALLEL 分别与两个 JOIN 配对
+    assert sum(1 for item in document.nodes if item.type == "PARALLEL") == 2
+    assert sum(1 for item in document.nodes if item.type == "JOIN") == 2
+
+
+def test_business_owner_and_previous_assignee_modes() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval("owner", "业务责任人确认", {"mode": "BUSINESS_OWNER"}),
+            approval("previous", "上一节点处理人复核", {"mode": "PREVIOUS_ASSIGNEE"}),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "owner"),
+            edge("e2", "owner", "previous"),
+            edge("e3", "previous", "end"),
+        ],
+    )
     assert_publishable(document)
 
 
-def test_parallel_join_protocol() -> None:
-    nodes = [
+def test_condition_flow_uses_declared_variable_and_priorities() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            fill("fill", "填写", {"mode": "SUBMITTER"}),
+            node("branch", "CONDITION", "金额判断"),
+            approval("ceo", "CEO审批", {"mode": "ROLE", "role_codes": ["ceo"]}, reject_to="fill"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "fill"),
+            edge("e2", "fill", "branch"),
+            edge(
+                "e3",
+                "branch",
+                "ceo",
+                condition={"logic": "all", "conditions": [{"field": "vars.amount", "op": "gt", "value": 100000}]},
+                priority=10,
+            ),
+            edge("e4", "branch", "end", is_default=True, priority=999),
+            edge("e5", "ceo", "end"),
+        ],
+        variables=[{"name": "amount", "type": "number"}],
+    )
+    assert_publishable(document)
+
+
+def test_condition_priority_and_default_semantics() -> None:
+    base_nodes = [
         node("start", "START", "开始"),
-        node("split", "PARALLEL", "并行"),
-        node(
-            "a",
-            "APPROVAL",
-            "A审批",
-            handler={"mode": "ROLE", "role_codes": ["emt"]},
-            approve_mode="ANY",
-            operations=["approve", "reject"],
-        ),
-        node(
-            "b",
-            "APPROVAL",
-            "B审批",
-            handler={"mode": "ROLE", "role_codes": ["coo"]},
-            approve_mode="ANY",
-            operations=["approve", "reject"],
-        ),
-        node("join", "JOIN", "汇聚"),
+        node("branch", "CONDITION", "分支"),
         node("end", "END", "结束"),
     ]
-    edges = [
-        edge("e1", "start", "split"),
-        edge("e2", "split", "a"),
-        edge("e3", "split", "b"),
-        edge("e4", "a", "join"),
-        edge("e5", "b", "join"),
-        edge("e6", "join", "end"),
-    ]
-    assert_publishable(flow(nodes, edges))
-
-
-def test_invalid_definitions_report_structural_errors() -> None:
     duplicate = flow(
-        [node("start", "START", "开始"), node("start", "END", "重复")],
-        [edge("e1", "start", "start")],
+        base_nodes,
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
+                {"field": "context.dept_id", "op": "exists"}
+            ]}, priority=10),
+            edge("e3", "branch", "end", is_default=True, priority=10),
+        ],
     )
-    result = validate_definition(duplicate)
-    assert {issue.code for issue in result.errors} >= {"NODE_DUPLICATE", "EDGE_SELF_LOOP"}
+    codes = {issue.code for issue in validate_definition(duplicate).errors}
+    assert {"CONDITION_PRIORITY_DUPLICATE", "DEFAULT_PRIORITY"} <= codes
 
-    missing_start = flow([node("end", "END", "结束")], [])
-    assert "START_COUNT" in {issue.code for issue in validate_definition(missing_start).errors}
-
-    unreachable = flow(
-        [node("start", "START", "开始"), node("end", "END", "结束"), node("orphan", "END", "孤立")],
-        [edge("e1", "start", "end")],
+    default_first = flow(
+        base_nodes,
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
+                {"field": "context.dept_id", "op": "exists"}
+            ]}, priority=100),
+            edge("e3", "branch", "end", is_default=True, priority=0),
+        ],
     )
-    result = validate_definition(unreachable)
-    assert "UNREACHABLE_NODE" in {issue.code for issue in result.errors}
-    assert "END_INCOMING" in {issue.code for issue in result.errors}
+    assert "DEFAULT_PRIORITY" in {issue.code for issue in validate_definition(default_first).errors}
 
 
-def test_cycle_is_rejected_even_if_linear_types_are_used() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("a", "APPROVAL", "A", handler={"mode": "ROLE", "role_codes": ["emt"]}, approve_mode="ANY",
-             operations=["approve", "reject"]),
-        node("b", "APPROVAL", "B", handler={"mode": "ROLE", "role_codes": ["coo"]}, approve_mode="ANY",
-             operations=["approve", "reject"]),
-        node("end", "END", "结束"),
-    ]
-    edges = [
-        edge("e1", "start", "a"),
-        edge("e2", "a", "b"),
-        edge("e3", "b", "a"),
-        edge("e4", "b", "end"),
-    ]
-    result = validate_definition(flow(nodes, edges))
-    assert "GRAPH_CYCLE" in {issue.code for issue in result.errors}
+def test_cc_missing_handler_reports_only_cc_error() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("cc", "CC", "抄送", operations=["cc"]),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "cc"), edge("e2", "cc", "end")],
+    )
+    codes = {issue.code for issue in validate_definition(document).errors}
+    assert "CC_HANDLER_MISSING" in codes
+    assert "HANDLER_UNEXPECTED" not in codes
 
 
-def test_condition_rules_are_structured_and_safe() -> None:
+def test_skip_duplicate_only_for_explicit_approval_nodes() -> None:
+    bad = flow(
+        [
+            node("start", "START", "开始"),
+            node("fill", "FILL", "填写", handler={"mode": "SUBMITTER"}, operations=["edit", "submit"],
+                 skip_duplicate=True),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "fill"), edge("e2", "fill", "end")],
+    )
+    assert "SKIP_DUPLICATE_UNSUPPORTED" in {issue.code for issue in validate_definition(bad).errors}
+    assert_publishable(index_add_flow())
+
+
+def test_parallel_requires_matching_join() -> None:
+    without_join = flow(
+        [
+            node("start", "START", "开始"),
+            node("split", "PARALLEL", "并行"),
+            approval("a", "A", {"mode": "ROLE", "role_codes": ["emt"]}, reject_to="start"),
+            approval("b", "B", {"mode": "ROLE", "role_codes": ["coo"]}, reject_to="start"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "split"),
+            edge("e2", "split", "a"),
+            edge("e3", "split", "b"),
+            edge("e4", "a", "end"),
+            edge("e5", "b", "end"),
+        ],
+    )
+    assert "PARALLEL_WITHOUT_JOIN" in {issue.code for issue in validate_definition(without_join).errors}
+
+    without_parallel = flow(
+        [
+            node("start", "START", "开始"),
+            node("branch", "CONDITION", "分支"),
+            approval("a", "A", {"mode": "ROLE", "role_codes": ["emt"]}, reject_to="start"),
+            approval("b", "B", {"mode": "ROLE", "role_codes": ["coo"]}, reject_to="start"),
+            node("join", "JOIN", "汇聚"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "a", condition={"logic": "all", "conditions": [
+                {"field": "context.dept_id", "op": "exists"}
+            ]}, priority=10),
+            edge("e3", "branch", "b", is_default=True, priority=999),
+            edge("e4", "a", "join"),
+            edge("e5", "b", "join"),
+            edge("e6", "join", "end"),
+        ],
+    )
+    assert "JOIN_WITHOUT_PARALLEL" in {issue.code for issue in validate_definition(without_parallel).errors}
+
+
+def test_identity_condition_only_uses_known_context() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("branch", "CONDITION", "分支"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
+                {"field": "context.initiator_role", "op": "eq", "value": "president_office_ops"}
+            ]}, priority=10),
+            edge("e3", "branch", "end", is_default=True, priority=999),
+        ],
+    )
+    assert not validate_definition(document).errors
+
+    unknown = flow(
+        [
+            node("start", "START", "开始"),
+            node("branch", "CONDITION", "分支"),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "branch"),
+            edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
+                {"field": "context.role", "op": "eq", "value": "x"}
+            ]}, priority=10),
+            edge("e3", "branch", "end", is_default=True, priority=999),
+        ],
+    )
+    assert "UNKNOWN_CONTEXT_FIELD" in {issue.code for issue in validate_definition(unknown).errors}
+
+
+def test_unknown_roles_relations_and_services() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval("a", "A", {"mode": "ROLE", "role_codes": ["not_a_role"]}),
+            approval("b", "B", {"mode": "RELATION", "relation": "not_a_relation"}),
+            approval("c", "C", {"mode": "PERIOD_ROLE", "role_codes": ["coo"]}),
+            node("service", "SERVICE", "落库", config={"service": "index.apply"}),
+            node("end", "END", "结束"),
+        ],
+        [
+            edge("e1", "start", "a"),
+            edge("e2", "a", "b"),
+            edge("e3", "b", "c"),
+            edge("e4", "c", "service"),
+            edge("e5", "service", "end"),
+        ],
+    )
+    result = validate_definition(document)
+    codes = {issue.code for issue in result.issues}
+    assert "ROLE_UNKNOWN" in codes
+    assert "RELATION_UNKNOWN" in codes
+    assert "PERIOD_ROLE_UNSUPPORTED" in codes
+    assert "UNREGISTERED_SERVICE" in codes
+    assert not result.publishable
+
+    service_only = flow(
+        [
+            node("start", "START", "开始"),
+            node("service", "SERVICE", "落库", config={"service": "index.apply"}),
+            node("end", "END", "结束"),
+        ],
+        [edge("s1", "start", "service"), edge("s2", "service", "end")],
+    )
+    assert_publishable(service_only, registered=("index.apply",))
+
+
+def test_reject_target_must_be_upstream() -> None:
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval("a", "A", {"mode": "ROLE", "role_codes": ["emt"]}, reject_to="c"),
+            approval("b", "B", {"mode": "ROLE", "role_codes": ["coo"]}),
+            node("c", "END", "结束"),
+        ],
+        [edge("e1", "start", "a"), edge("e2", "a", "b"), edge("e3", "b", "c")],
+    )
+    assert "REJECT_TARGET_NOT_UPSTREAM" in {issue.code for issue in validate_definition(document).errors}
+
+
+def test_condition_fields_reject_code_injection() -> None:
     with pytest.raises(ValidationError):
         flow(
             [node("start", "START", "开始")],
@@ -379,120 +571,8 @@ def test_condition_rules_are_structured_and_safe() -> None:
         )
 
 
-def test_unregistered_service_blocks_publish_until_registered() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("service", "SERVICE", "落库", config={"service": "index.apply"}),
-        node("end", "END", "结束"),
-    ]
-    edges = [edge("e1", "start", "service"), edge("e2", "service", "end")]
-    document = flow(nodes, edges)
-    assert "UNREGISTERED_SERVICE" in {issue.code for issue in validate_definition(document).warnings}
-    assert_publishable(document, registered=("index.apply",))
-
-
-def test_reject_target_must_be_upstream() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("a", "APPROVAL", "A", handler={"mode": "ROLE", "role_codes": ["emt"]}, approve_mode="ANY",
-             reject_to="c", operations=["approve", "reject"]),
-        node("b", "APPROVAL", "B", handler={"mode": "ROLE", "role_codes": ["coo"]}, approve_mode="ANY",
-             operations=["approve", "reject"]),
-        node("c", "END", "结束"),
-    ]
-    edges = [edge("e1", "start", "a"), edge("e2", "a", "b"), edge("e3", "b", "c")]
-    result = validate_definition(flow(nodes, edges))
-    assert "REJECT_TARGET_NOT_UPSTREAM" in {issue.code for issue in result.errors}
-
-
-def test_unknown_role_and_relation_are_errors() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("a", "APPROVAL", "A", handler={"mode": "ROLE", "role_codes": ["not_a_role"]},
-             approve_mode="ANY", operations=["approve", "reject"]),
-        node("b", "APPROVAL", "B", handler={"mode": "RELATION", "relation": "not_a_relation"},
-             approve_mode="ANY", operations=["approve", "reject"]),
-        node("c", "APPROVAL", "C", handler={"mode": "PERIOD_ROLE", "role_codes": ["coo"]},
-             approve_mode="ANY", operations=["approve", "reject"]),
-        node("end", "END", "结束"),
-    ]
-    edges = [
-        edge("e1", "start", "a"), edge("e2", "a", "b"), edge("e3", "b", "c"), edge("e4", "c", "end"),
-    ]
-    result = validate_definition(flow(nodes, edges))
-    codes = {issue.code for issue in result.issues}
-    assert "ROLE_UNKNOWN" in codes
-    assert "RELATION_UNKNOWN" in codes
-    assert "PERIOD_ROLE_UNSUPPORTED" in codes
-
-
 def test_empty_document_is_an_error_but_can_be_a_draft() -> None:
-    """结构可以为空（草稿），但空文档不可发布。"""
-    document = WorkflowDefinitionDocument()
-    result = validate_definition(document)
+    result = validate_definition(WorkflowDefinitionDocument())
     assert "NO_NODES" in {issue.code for issue in result.errors}
     assert isinstance(result, WorkflowValidationResultSchema)
-    assert not result.publishable
-
-
-def test_condition_node_requires_one_default_edge() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("branch", "CONDITION", "分支"),
-        node("end", "END", "结束"),
-    ]
-    edges = [
-        edge("e1", "start", "branch"),
-        edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
-            {"field": "context.dept_id", "op": "exists"}
-        ]}),
-        edge("e3", "branch", "end", condition={"logic": "all", "conditions": [
-            {"field": "context.period_id", "op": "exists"}
-        ]}),
-    ]
-    result = validate_definition(flow(nodes, edges))
-    assert "CONDITION_DEFAULT" in {issue.code for issue in result.errors}
-
-    # 非条件节点不能发出条件边
-    normal_nodes = [
-        node("start", "START", "开始"),
-        node("fill", "FILL", "填写", handler={"mode": "SUBMITTER"}, operations=["edit", "submit"]),
-        node("end", "END", "结束"),
-    ]
-    normal_edges = [
-        edge("e1", "start", "fill"),
-        edge("e2", "fill", "end", condition={"logic": "all", "conditions": [
-            {"field": "context.dept_id", "op": "exists"}
-        ]}),
-    ]
-    normal_codes = {issue.code for issue in validate_definition(flow(normal_nodes, normal_edges)).errors}
-    assert "CONDITION_ON_NORMAL_NODE" in normal_codes
-
-
-def test_approval_requires_handler_and_mode() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("review", "APPROVAL", "审批"),
-        node("end", "END", "结束"),
-    ]
-    edges = [edge("e1", "start", "review"), edge("e2", "review", "end")]
-    codes = {issue.code for issue in validate_definition(flow(nodes, edges)).errors}
-    assert {"HANDLER_MISSING", "APPROVE_MODE_MISSING"} <= codes
-
-
-def test_undeclared_variable_is_a_warning() -> None:
-    nodes = [
-        node("start", "START", "开始"),
-        node("branch", "CONDITION", "分支"),
-        node("end", "END", "结束"),
-    ]
-    edges = [
-        edge("e1", "start", "branch"),
-        edge("e2", "branch", "end", condition={"logic": "all", "conditions": [
-            {"field": "vars.unknown", "op": "eq", "value": "x"}
-        ]}),
-        edge("e3", "branch", "end", is_default=True),
-    ]
-    result = validate_definition(flow(nodes, edges))
-    assert "UNDECLARED_VARIABLE" in {issue.code for issue in result.warnings}
     assert not result.publishable

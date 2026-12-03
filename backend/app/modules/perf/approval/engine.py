@@ -59,6 +59,11 @@ _ON_APPROVE_HOOKS: Final[dict[str, ApprovalHook]] = {}
 _ON_REJECT_HOOKS: Final[dict[str, ApprovalHook]] = {}
 
 
+def _active_key(biz_type: str, biz_id: int) -> str:
+    """同一业务对象仅允许一个进行中实例；终态清空该键。"""
+    return f"{biz_type}:{biz_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class ApprovalOperator:
     """操作人上下文。
@@ -204,6 +209,7 @@ async def submit(
         payload_snapshot=payload,
         payload_patch=payload_patch,
         resubmit_policy=resubmit_policy,
+        active_key=_active_key(biz_type, biz_id),
         version=0,
         created_id=submitter.id,
         updated_id=submitter.id,
@@ -298,14 +304,18 @@ async def act(
 
     if action == ACTION_REJECT:
         # 驳回即终态；能否重提由实例上的 resubmit_policy 决定（见 resubmit）
-        await _bump_instance(db, instance, operator, {"status": APPROVAL_REJECTED, "completed_at": now})
+        await _bump_instance(
+            db, instance, operator, {"status": APPROVAL_REJECTED, "completed_at": now, "active_key": None}
+        )
         to_status = APPROVAL_REJECTED
     else:
         next_seq = instance.current_seq + 1
         next_node = await _load_node(db, instance_id=instance.id, seq=next_seq) if next_seq <= instance.total_nodes else None
         if next_node is None:
             # 已无后续节点：流程通过
-            await _bump_instance(db, instance, operator, {"status": APPROVAL_APPROVED, "completed_at": now})
+            await _bump_instance(
+                db, instance, operator, {"status": APPROVAL_APPROVED, "completed_at": now, "active_key": None}
+            )
             to_status = APPROVAL_APPROVED
         else:
             await db.execute(
@@ -357,6 +367,7 @@ async def resubmit(db: AsyncSession, instance_id: int, operator: ApprovalOperato
             "round": instance.round + 1,
             "submitted_at": now,
             "completed_at": None,
+            "active_key": _active_key(instance.biz_type, instance.biz_id),
         },
     )
     for seq_filter, node_status in ((ApprovalNodeModel.seq == 1, NODE_PENDING), (ApprovalNodeModel.seq > 1, NODE_WAITING)):
@@ -407,7 +418,13 @@ async def withdraw(db: AsyncSession, instance_id: int, operator: ApprovalOperato
             ApprovalInstanceModel.status == APPROVAL_PENDING,
             ApprovalInstanceModel.current_seq == 1,
         )
-        .values(status=APPROVAL_WITHDRAWN, completed_at=now, version=version + 1, updated_id=operator.id)
+        .values(
+            status=APPROVAL_WITHDRAWN,
+            completed_at=now,
+            active_key=None,
+            version=version + 1,
+            updated_id=operator.id,
+        )
         .execution_options(synchronize_session="evaluate")
     )
     if result.rowcount != 1:

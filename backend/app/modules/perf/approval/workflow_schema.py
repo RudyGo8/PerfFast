@@ -95,13 +95,25 @@ class WorkflowConditionGroupSchema(BaseModel):
 
 
 class WorkflowHandlerRuleSchema(BaseModel):
-    """动态处理人规则：只允许结构化的人员解析方式，不执行表达式。"""
+    """动态处理人规则：只允许结构化的人员解析方式，不执行表达式。
+
+    `SUBMITTER`=发起人；`BIZ_CREATOR`=业务对象创建人（指标创建人）；
+    `BUSINESS_OWNER`=业务责任人；`PREVIOUS_ASSIGNEE`=上一节点实际处理人。
+    """
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    mode: Literal["USER", "ROLE", "DEPT_ROLE", "PERIOD_ROLE", "RELATION", "SUBMITTER"] = Field(
-        ..., description="处理人解析方式"
-    )
+    mode: Literal[
+        "USER",
+        "ROLE",
+        "DEPT_ROLE",
+        "PERIOD_ROLE",
+        "RELATION",
+        "SUBMITTER",
+        "BIZ_CREATOR",
+        "BUSINESS_OWNER",
+        "PREVIOUS_ASSIGNEE",
+    ] = Field(..., description="处理人解析方式")
     user_ids: list[int] = Field(default_factory=list, description="USER 模式的用户ID")
     role_codes: list[str] = Field(default_factory=list, description="ROLE / DEPT_ROLE / PERIOD_ROLE 的角色码")
     relation: str | None = Field(default=None, max_length=50, description="RELATION 模式的关系码")
@@ -162,14 +174,13 @@ class WorkflowEdgeSchema(BaseModel):
     )
     is_default: bool = Field(default=False, description="条件分支的默认边")
     label: str | None = Field(default=None, max_length=100, description="连线名称")
-    priority: int = Field(default=0, ge=0, le=9999, description="分支匹配顺序")
+    priority: int = Field(default=0, ge=0, le=9999, description="分支匹配顺序（越小越先匹配；default 边必须最后）")
 
 
 class WorkflowDefinitionSettingsSchema(BaseModel):
     """流程级设置。"""
 
     resubmit_policy: Literal["allow", "deny"] = Field(default="allow", description="驳回后是否允许重提")
-    duplicate_skip: bool = Field(default=False, description="全局重复审批跳过默认值")
     max_rounds: int | None = Field(default=None, ge=1, le=100, description="最大执行轮次，留空不限")
 
 
@@ -267,6 +278,7 @@ class WorkflowVersionOutSchema(BaseSchema):
     definition_id: int = Field(..., description="定义ID")
     version_no: int = Field(..., description="版本号")
     status: str = Field(..., description="版本状态（draft/published/archived）")
+    version_slot: str | None = Field(default=None, description="唯一槽位（draft/published；archived 为空）")
     schema_version: str = Field(..., description="协议版本")
     definition_json: WorkflowDefinitionDocument = Field(..., description="流程定义文档")
     checksum: str | None = Field(default=None, description="发布时文档摘要")
@@ -283,6 +295,7 @@ class WorkflowVersionSummarySchema(BaseSchema):
     definition_id: int = Field(..., description="定义ID")
     version_no: int = Field(..., description="版本号")
     status: str = Field(..., description="版本状态（draft/published/archived）")
+    version_slot: str | None = Field(default=None, description="唯一槽位（draft/published；archived 为空）")
     schema_version: str = Field(..., description="协议版本")
     checksum: str | None = Field(default=None, description="发布时文档摘要")
     remark: str | None = Field(default=None, description="版本说明")

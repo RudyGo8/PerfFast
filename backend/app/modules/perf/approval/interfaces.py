@@ -32,7 +32,11 @@ class PersonRef:
 
 @dataclass(frozen=True, slots=True)
 class WorkflowContext:
-    """一次流程实例的业务上下文。"""
+    """一次流程实例的可信业务上下文。
+
+    只能由 `BusinessAdapter.build_context` 从**已落库的实例与业务对象**构建，
+    禁止直接采用客户端提交的字段，否则身份条件分支与处理人解析可被伪造。
+    """
 
     biz_type: str
     biz_id: int
@@ -40,6 +44,9 @@ class WorkflowContext:
     period_id: int | None = None
     dept_id: int | None = None
     submitter: PersonRef = field(default_factory=PersonRef)
+    business_creator: PersonRef | None = None
+    business_owner: PersonRef | None = None
+    previous_assignee: PersonRef | None = None
     variables: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -62,7 +69,11 @@ class PersonResolver(Protocol):
     实现方按 `WorkflowHandlerRuleSchema` 的 mode 解析：
     `USER` 直接取用户；`ROLE` 取角色全员；`DEPT_ROLE` 按实例责任部门；
     `PERIOD_ROLE` / `RELATION` 走当前考核周期人员映射（P1 `org_mapping`）；
-    `SUBMITTER` 取提交人。解析结果写入任务快照，后续人员变动不影响已生成任务。
+    `SUBMITTER` 取发起人；`BIZ_CREATOR` 取业务对象创建人（如指标创建人）；
+    `BUSINESS_OWNER` 取业务责任人；`PREVIOUS_ASSIGNEE` 取上一节点实际处理人。
+
+    解析结果写入任务快照用于**路由与展示**；执行动作时仍须由 `PermissionChecker`
+    基于当前生效身份重新校验，快照本身不构成授权。
     """
 
     async def resolve(
@@ -78,6 +89,11 @@ class PermissionChecker(Protocol):
 
     仅判断当前生效身份（Active Identity）是否可执行 `action`；不负责数据范围查询，
     数据范围仍由业务模块按 P1 的 `scope.py` 过滤。
+
+    **快照与实时校验边界**：`biz_workflow_task.snapshot` 只决定任务当初派给谁、
+    用于展示与追溯；真正执行动作时必须再次调用 `check_task`，校验操作人当前仍持有
+    任务要求的角色/部门/业务关系。人员调岗或角色回收后，即使任务快照仍是本人，
+    也不得继续审批。
     """
 
     async def check(
@@ -90,14 +106,42 @@ class PermissionChecker(Protocol):
         context: WorkflowContext,
     ) -> bool: ...
 
+    async def check_task(
+        self,
+        db: AsyncSession,
+        *,
+        task: TaskSnapshot,
+        operator: PersonRef,
+        action: str,
+        context: WorkflowContext,
+    ) -> bool:
+        """基于任务快照 + 当前身份做实时授权；快照过期或身份失效时返回 False。"""
+        ...
+
 
 class BusinessAdapter(Protocol):
     """业务适配器：流程只负责结构与状态，业务规则由各模块实现。"""
 
     biz_type: ClassVar[str]
 
+    async def build_context(self, db: AsyncSession, instance_id: int) -> WorkflowContext:
+        """从已落库实例与业务对象构建可信上下文（创建人/责任人/上一处理人/变量）。"""
+        ...
+
     async def validate_submit(self, db: AsyncSession, context: WorkflowContext) -> None:
         """启动前校验业务单据（状态、数据完整性）。"""
+        ...
+
+    async def validate_action(
+        self,
+        db: AsyncSession,
+        *,
+        context: WorkflowContext,
+        node: WorkflowNodeSchema,
+        action: str,
+        payload: Mapping[str, Any] | None = None,
+    ) -> None:
+        """节点操作前的业务校验（字段权限、状态、业务规则）；不通过必须抛异常。"""
         ...
 
     async def snapshot(self, db: AsyncSession, context: WorkflowContext) -> dict[str, Any]:
@@ -114,6 +158,23 @@ class BusinessAdapter(Protocol):
         self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema
     ) -> None:
         """节点完成时的业务副作用（如写入初审调整）。"""
+        ...
+
+    async def on_reject(
+        self,
+        db: AsyncSession,
+        *,
+        context: WorkflowContext,
+        node: WorkflowNodeSchema,
+        reason: str | None = None,
+    ) -> None:
+        """驳回时的业务副作用（回退单据状态/释放字段）。"""
+        ...
+
+    async def on_cancel(
+        self, db: AsyncSession, *, context: WorkflowContext, reason: str | None = None
+    ) -> None:
+        """取消/终止时的业务副作用。"""
         ...
 
     async def on_terminal(self, db: AsyncSession, context: WorkflowContext, status: str) -> None:
@@ -157,6 +218,12 @@ class WorkflowEngine(Protocol):
         self, db: AsyncSession, *, instance_id: int, operator: PersonRef, reason: str
     ) -> Any:
         """管理员/业务方强制终止。"""
+        ...
+
+    async def cancel(
+        self, db: AsyncSession, *, instance_id: int, operator: PersonRef, reason: str | None = None
+    ) -> Any:
+        """业务方取消未完成的实例（触发 `BusinessAdapter.on_cancel`）。"""
         ...
 
     async def list_todo(

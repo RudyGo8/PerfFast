@@ -750,6 +750,22 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:workflow:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:workflow:edit"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:workflow:publish"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:workflow:manage"
   }
  ],
  "corrections": [

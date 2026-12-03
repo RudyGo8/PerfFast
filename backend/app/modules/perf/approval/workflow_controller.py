@@ -1,10 +1,12 @@
 """P2.1 流程定义管理 · 路由。
 
-复用公共审批模块已有的权限码，不新增权限体系：
-- 查询：`module_perf:approval:query`
-- 新建/草稿：`module_perf:approval:submit`
-- 发布/启停：`module_perf:approval:approve`
+流程管理与普通业务审批权限完全隔离，使用独立权限码：
+- 查询：`module_perf:workflow:query`
+- 新建/草稿/编辑：`module_perf:workflow:edit`
+- 发布：`module_perf:workflow:publish`
+- 启停：`module_perf:workflow:manage`
 
+拥有合约/指标审批权限不代表可以查看或修改流程定义。
 本批次只提供 API，不开发流程设计器与流程定义页面。
 """
 
@@ -19,6 +21,12 @@ from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryPa
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
 
+from .workflow_constants import (
+    PERM_WORKFLOW_EDIT,
+    PERM_WORKFLOW_MANAGE,
+    PERM_WORKFLOW_PUBLISH,
+    PERM_WORKFLOW_QUERY,
+)
 from .workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionDetailSchema,
@@ -42,7 +50,7 @@ WorkflowRouter = APIRouter(route_class=OperationLogRoute, prefix="/workflow", ta
     response_model=ResponseSchema[PageResultSchema[WorkflowDefinitionOutSchema]],
 )
 async def get_workflow_definition_list_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     page: Annotated[PaginationQueryParam, Depends()],
     search: Annotated[WorkflowDefinitionQueryParam, Query(description="流程定义查询条件")],
@@ -60,7 +68,7 @@ async def get_workflow_definition_list_controller(
     response_model=ResponseSchema[WorkflowDefinitionDetailSchema],
 )
 async def create_workflow_definition_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:submit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_EDIT]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[WorkflowDefinitionCreateSchema, Body(description="流程定义创建参数")],
 ) -> JSONResponse:
@@ -74,7 +82,7 @@ async def create_workflow_definition_controller(
     response_model=ResponseSchema[WorkflowDefinitionDetailSchema],
 )
 async def update_workflow_definition_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:submit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_EDIT]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
     data: Annotated[WorkflowDefinitionUpdateSchema, Body(description="流程定义修改参数")],
@@ -89,7 +97,7 @@ async def update_workflow_definition_controller(
     response_model=ResponseSchema[WorkflowDefinitionOutSchema],
 )
 async def enable_workflow_definition_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:approve"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_MANAGE]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
 ) -> JSONResponse:
@@ -103,7 +111,7 @@ async def enable_workflow_definition_controller(
     response_model=ResponseSchema[WorkflowDefinitionOutSchema],
 )
 async def disable_workflow_definition_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:approve"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_MANAGE]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
 ) -> JSONResponse:
@@ -117,7 +125,7 @@ async def disable_workflow_definition_controller(
     response_model=ResponseSchema[WorkflowDefinitionDetailSchema],
 )
 async def get_workflow_definition_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
 ) -> JSONResponse:
@@ -131,7 +139,7 @@ async def get_workflow_definition_controller(
     response_model=ResponseSchema[list[WorkflowVersionSummarySchema]],
 )
 async def list_workflow_versions_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
 ) -> JSONResponse:
@@ -146,7 +154,7 @@ async def list_workflow_versions_controller(
     response_model=ResponseSchema[WorkflowVersionOutSchema],
 )
 async def create_workflow_version_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:submit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_EDIT]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程定义ID", ge=1)],
     data: Annotated[WorkflowVersionCreateSchema, Body(description="版本创建参数")],
@@ -161,7 +169,7 @@ async def create_workflow_version_controller(
     response_model=ResponseSchema[WorkflowVersionOutSchema],
 )
 async def get_workflow_version_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程版本ID", ge=1)],
 ) -> JSONResponse:
@@ -175,7 +183,7 @@ async def get_workflow_version_controller(
     response_model=ResponseSchema[WorkflowVersionOutSchema],
 )
 async def save_workflow_draft_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:submit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_EDIT]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程版本ID", ge=1)],
     data: Annotated[WorkflowVersionDraftSchema, Body(description="流程草稿参数")],
@@ -190,7 +198,7 @@ async def save_workflow_draft_controller(
     response_model=ResponseSchema[WorkflowValidationResultSchema],
 )
 async def validate_workflow_version_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程版本ID", ge=1)],
 ) -> JSONResponse:
@@ -204,7 +212,7 @@ async def validate_workflow_version_controller(
     response_model=ResponseSchema[WorkflowVersionOutSchema],
 )
 async def publish_workflow_version_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:approval:approve"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_WORKFLOW_PUBLISH]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="流程版本ID", ge=1)],
 ) -> JSONResponse:

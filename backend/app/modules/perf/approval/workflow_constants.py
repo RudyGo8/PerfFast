@@ -57,7 +57,10 @@ HANDLER_ROLE: Final = "ROLE"  # 指定角色（不绑部门）
 HANDLER_DEPT_ROLE: Final = "DEPT_ROLE"  # 按实例责任部门解析角色
 HANDLER_PERIOD_ROLE: Final = "PERIOD_ROLE"  # 按考核周期人员映射解析角色
 HANDLER_RELATION: Final = "RELATION"  # 按人员映射关系解析（如分管 EMT、人力 BP）
-HANDLER_SUBMITTER: Final = "SUBMITTER"  # 提交人本人
+HANDLER_SUBMITTER: Final = "SUBMITTER"  # 发起人本人
+HANDLER_BIZ_CREATOR: Final = "BIZ_CREATOR"  # 业务对象创建人（如指标创建人）
+HANDLER_BUSINESS_OWNER: Final = "BUSINESS_OWNER"  # 业务责任人（如指标协同管理责任人）
+HANDLER_PREVIOUS_ASSIGNEE: Final = "PREVIOUS_ASSIGNEE"  # 上一节点实际处理人
 HANDLER_MODES: Final = (
     HANDLER_USER,
     HANDLER_ROLE,
@@ -65,6 +68,9 @@ HANDLER_MODES: Final = (
     HANDLER_PERIOD_ROLE,
     HANDLER_RELATION,
     HANDLER_SUBMITTER,
+    HANDLER_BIZ_CREATOR,
+    HANDLER_BUSINESS_OWNER,
+    HANDLER_PREVIOUS_ASSIGNEE,
 )
 
 # 与 P1 `PERIOD_MAPPED_ROLES` / 签约身份保持一致，只列人员映射能解析的关系。
@@ -107,13 +113,31 @@ NODE_REQUIRED_OPERATIONS: Final = {
 
 NODE_OPERATIONS: Final = frozenset().union(*NODE_TYPE_OPERATIONS.values())
 
+# 重复审批跳过只允许显式声明在会重复出现的审批/签署节点上。
+SKIP_DUPLICATE_NODE_TYPES: Final = (NODE_APPROVAL, NODE_SIGN)
+
+# 条件分支：数值越小越先匹配；default 边必须最后匹配。
+CONDITION_DEFAULT_PRIORITY: Final = 9999
+
 # ==================== 条件协议 ====================
 CONDITION_OPS: Final = frozenset(
     {"eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "exists", "empty"}
 )
 # 条件只能读取实例上下文或已声明的业务变量，禁止任意表达式/代码。
 CONDITION_CONTEXT_FIELDS: Final = frozenset(
-    {"period_id", "dept_id", "biz_type", "biz_id", "submitter_id"}
+    {
+        "period_id",
+        "dept_id",
+        "biz_type",
+        "biz_id",
+        "submitter_id",
+        "initiator_id",
+        "initiator_role",
+        "initiator_dept_id",
+        "business_creator_id",
+        "business_owner_id",
+        "previous_assignee_id",
+    }
 )
 MAX_CONDITION_DEPTH: Final = 5
 MAX_CONDITION_ITEMS: Final = 50
@@ -203,6 +227,18 @@ EVENT_NODE_COMPLETED: Final = "workflow.node.completed"
 EVENT_TASK_CREATED: Final = "workflow.task.created"
 EVENT_TASK_COMPLETED: Final = "workflow.task.completed"
 EVENT_INSTANCE_FINISHED: Final = "workflow.instance.finished"
+
+# ==================== 权限码（与业务审批权限完全隔离） ====================
+PERM_WORKFLOW_QUERY: Final = "module_perf:workflow:query"
+PERM_WORKFLOW_EDIT: Final = "module_perf:workflow:edit"
+PERM_WORKFLOW_PUBLISH: Final = "module_perf:workflow:publish"
+PERM_WORKFLOW_MANAGE: Final = "module_perf:workflow:manage"
+WORKFLOW_PERMISSIONS: Final = (
+    PERM_WORKFLOW_QUERY,
+    PERM_WORKFLOW_EDIT,
+    PERM_WORKFLOW_PUBLISH,
+    PERM_WORKFLOW_MANAGE,
+)
 
 # ==================== 协议版本与格式 ====================
 DEFINITION_SCHEMA_VERSION: Final = "1.0"

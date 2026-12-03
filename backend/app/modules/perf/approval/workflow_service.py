@@ -267,9 +267,11 @@ class WorkflowDefinitionService:
         ).scalars().all()
         for item in previous:
             item.status = VERSION_ARCHIVED
+            item.version_slot = None
             item.updated_id = actor_id
 
         version.status = VERSION_PUBLISHED
+        version.version_slot = VERSION_PUBLISHED
         version.checksum = self._checksum(version.definition_json)
         version.published_at = now
         version.published_id = actor_id
@@ -310,6 +312,7 @@ class WorkflowDefinitionService:
             definition_id=definition.id,
             version_no=latest + 1,
             status=VERSION_DRAFT,
+            version_slot=VERSION_DRAFT,
             schema_version=document.schema_version,
             definition_json=document.model_dump(mode="json"),
             remark=remark,
@@ -320,7 +323,7 @@ class WorkflowDefinitionService:
         try:
             await self.db.flush()
         except IntegrityError as exc:
-            raise CustomException(msg="版本号冲突，请刷新后重试", code=RET.CONFLICT.code) from exc
+            raise CustomException(msg="版本号或草稿槽位冲突，请刷新后重试", code=RET.CONFLICT.code) from exc
         self._store_validation(version)
         await self.db.flush()
         await self.db.refresh(version)
