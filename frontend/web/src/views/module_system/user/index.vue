@@ -384,11 +384,14 @@ function buildUserReplaceParams(u: UserSearchForm): Record<string, unknown> {
   };
 }
 
+const rosterPeriodCode = "26H2";
+
 function fetchUserTableList(params: Record<string, unknown>) {
   return UserAPI.listUser({
     page_no: 1,
     page_size: 10,
     ...params,
+    roster_period_code: rosterPeriodCode,
     dept_id:
       deptFilterId.value !== undefined && deptFilterId.value !== null && deptFilterId.value !== ""
         ? Number(deptFilterId.value)
@@ -865,7 +868,10 @@ const userExportContentConfig = computed(() => ({
         merged.status = s === "true";
       }
     }
-    const res = await UserAPI.exportUser(merged as unknown as UserPageQuery);
+    const res = await UserAPI.exportUser({
+      ...merged,
+      roster_period_code: rosterPeriodCode,
+    } as UserPageQuery);
     return res.data as Blob;
   },
 }));

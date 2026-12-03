@@ -26,7 +26,7 @@ async def session():
                 UserModel(id=2, username="editor", name="编制人", password="unused"),
                 DeptModel(id=1, name="业务部", code="D01"),
                 PeriodModel(id=1, period_code="26H1", name="上半年"),
-                PeriodModel(id=2, period_code="26H2", name="下半年"),
+                PeriodModel(id=2, period_code="TEST-H2", name="下半年"),
                 PeriodModel(id=3, period_code="27H1", name="已停用周期", status=1),
             ])
             await db.flush()

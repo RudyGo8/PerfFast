@@ -2,7 +2,9 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.base_crud import CRUDBase
 from app.core.base_schema import AuthSchema
@@ -16,6 +18,31 @@ class UserCRUD(CRUDBase[UserModel, UserCreateSchema, UserUpdateSchema]):
 
     def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
         super().__init__(model=UserModel, auth=auth, db=db)
+
+    async def _build_conditions(self, include_deleted: bool = False, **kwargs) -> list[ColumnElement]:
+        roster_period_code = kwargs.pop("roster_period_code", None)
+        roster_dept_filter = kwargs.pop("dept_id", None) if roster_period_code is not None else None
+        conditions = await super()._build_conditions(include_deleted=include_deleted, **kwargs)
+        if roster_period_code is None:
+            return conditions
+
+        from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+        from app.modules.perf.period.model import PeriodModel
+
+        roster = (
+            select(PeriodRoleGrantModel.user_id)
+            .join(PeriodModel, PeriodModel.id == PeriodRoleGrantModel.period_id)
+            .where(PeriodModel.period_code == roster_period_code, PeriodModel.is_deleted.is_(False))
+        )
+        conditions.append(or_(UserModel.id.in_(roster), UserModel.username.in_(("super", "admin", "user"))))
+        if roster_dept_filter is not None:
+            dept_id = roster_dept_filter[1] if isinstance(roster_dept_filter, tuple) else roster_dept_filter
+            mapped_users = roster.where(PeriodRoleGrantModel.dept_id == dept_id)
+            conditions.append(or_(
+                UserModel.dept_id == dept_id,
+                and_(UserModel.dept_id.is_(None), UserModel.id.in_(mapped_users)),
+            ))
+        return conditions
 
     async def create_obj_crud(self, data: UserCreateSchema) -> UserModel | None:
         """创建用户

@@ -32,6 +32,8 @@ from app.modules.system.user.model import UserModel, UserRolesModel
 from .model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from .schema import (
     MAX_ROWS,
+    STRICT_DEPARTMENT_COUNT,
+    STRICT_PERIOD_CODE,
     GrantView,
     MappingIssue,
     MappingPreview,
@@ -114,7 +116,7 @@ class OrgMappingService:
         periods = await self.db.scalars(
             select(PeriodModel).where(PeriodModel.is_deleted.is_(False)).order_by(PeriodModel.is_current.desc(), PeriodModel.start_date.desc(), PeriodModel.period_code.desc())
         )
-        return [PeriodOption(id=period.id, period_code=period.period_code, name=period.name) for period in periods]
+        return [PeriodOption(id=period.id, period_code=period.period_code, name=period.name, is_current=period.is_current) for period in periods]
 
     async def _period(self, period_id: int, lock: bool = False) -> PeriodModel:
         statement = select(PeriodModel).where(PeriodModel.id == period_id, PeriodModel.is_deleted.is_(False))
@@ -170,10 +172,12 @@ class OrgMappingService:
 
     async def preview(self, period_id: int, rows: list[MappingRow]) -> MappingPreview:
         await self._require_editor()
-        await self._period(period_id)
-        return (await self._plan(period_id, rows)).preview
+        period = await self._period(period_id)
+        return (await self._plan(period, rows)).preview
 
-    async def _plan(self, period_id: int, rows: list[MappingRow], lock: bool = False) -> PlannedMapping:
+    async def _plan(self, period: PeriodModel, rows: list[MappingRow], lock: bool = False) -> PlannedMapping:
+        period_id = period.id
+        strict = period.period_code.strip().upper() == STRICT_PERIOD_CODE
         current_rows, current_grants = await self._current(period_id)
         previous = {(grant.dept_id, grant.role_code): grant for grant in current_grants}
         role_query = (
@@ -190,6 +194,8 @@ class OrgMappingService:
         employee_numbers = {normalized(row.dept_head_employee_no) for row in rows if row.dept_head_employee_no}
         employee_numbers.update(value for value in identities if not FEISHU_OPEN_ID.fullmatch(value))
         feishu_open_ids = {value for value in identities if FEISHU_OPEN_ID.fullmatch(value)}
+        resolved_user_ids = {user_id for row in rows for user_id in row.user_ids.values()}
+        resolved_user_ids.update(grant.user_id for grant in current_grants)
         user_query = (
             select(UserModel)
             .where(
@@ -198,7 +204,7 @@ class OrgMappingService:
                 or_(
                     UserModel.employee_no.in_(employee_numbers),
                     UserModel.feishu_open_id.in_(feishu_open_ids),
-                    UserModel.id.in_([grant.user_id for grant in current_grants]),
+                    UserModel.id.in_(resolved_user_ids),
                 ),
             )
             .order_by(UserModel.id)
@@ -218,7 +224,8 @@ class OrgMappingService:
         by_employee: dict[str, list[UserModel]] = defaultdict(list)
         by_feishu: dict[str, list[UserModel]] = defaultdict(list)
         by_department: dict[str, list[DeptModel]] = defaultdict(list)
-        eligible_user_ids = {user.id for user in users}
+        users_by_id = {user.id: user for user in users if not user.is_superuser}
+        eligible_user_ids = set(users_by_id)
         memberships: dict[int, set[int]] = defaultdict(set)
         if eligible_user_ids:
             membership_query = select(UserRolesModel.user_id, UserRolesModel.role_id).where(UserRolesModel.user_id.in_(eligible_user_ids))
@@ -236,9 +243,20 @@ class OrgMappingService:
 
         duplicates = Counter(normalized(row.department) for row in rows)
         issues: list[MappingIssue] = []
+        if strict and len(rows) != STRICT_DEPARTMENT_COUNT:
+            issues.append(MappingIssue(
+                row=0, field="department", code="row_count_mismatch",
+                message=f"26H2 必须包含 {STRICT_DEPARTMENT_COUNT} 个考核部门。",
+            ))
         desired: dict[tuple[int, RoleCode], GrantView] = {}
         resolved: dict[int, int] = {}
         for number, row in enumerate(rows, start=1):
+            if strict:
+                for field in RESPONSIBILITIES.values():
+                    if not normalized(getattr(row, field)):
+                        issues.append(MappingIssue(
+                            row=number, field=field, code="required_responsibility", message="26H2 责任人不能为空。",
+                        ))
             department_key = normalized(row.department)
             dept_matches = by_department[department_key] if department_key else []
             if len(dept_matches) != 1 or duplicates[department_key] > 1:
@@ -257,25 +275,34 @@ class OrgMappingService:
                 source_name = normalized(getattr(row, field))
                 identity = normalized(row.identities.get(role_code))
                 employee = normalized(row.dept_head_employee_no) if role_code == "dept_head" else ""
-                if not any((source_name, identity, employee)):
+                selected = row.user_ids.get(role_code)
+                if not any((source_name, identity, employee, selected)) or (strict and not source_name):
                     continue
                 key = (department.id, role_code)
-                matches = [by_employee[employee]] if employee else []
-                if identity:
+                prior = previous.get(key)
+                if selected is None and not identity and not employee and prior and normalized(prior.user_name) == source_name:
+                    selected = prior.user_id
+                matches = []
+                if selected is not None:
+                    matches.append([users_by_id[selected]] if selected in users_by_id else [])
+                if employee and (selected is None or by_employee[employee] or normalized(users_by_id[selected].employee_no if selected in users_by_id else None)):
+                    matches.append(by_employee[employee])
+                if identity and (not strict or selected is None):
                     matches.append((by_feishu if FEISHU_OPEN_ID.fullmatch(identity) else by_employee)[identity])
                 candidates = {match[0].id: match[0] for match in matches if len(match) == 1}
                 user = next(iter(candidates.values())) if len(candidates) == 1 else None
                 duty_roles = roles_by_duty.get(role_code, [])
                 eligible_role_ids = {role.id for role in duty_roles}
-                prior = previous.get(key)
                 role_id = None
-                if user:
+                if user and user.id in eligible_user_ids:
                     held = memberships[user.id]
                     if prior and prior.user_id == user.id and prior.role_id in held & eligible_role_ids:
                         role_id = prior.role_id
                     if role_id is None:
                         role_id = next((role.id for role in duty_roles if role.id in held and role.code == role_code), None)
-                    if role_id is None:
+                    if strict:
+                        role_id = next((role.id for role in duty_roles if role.code == role_code), None)
+                    elif role_id is None:
                         role_id = next((role.id for role in duty_roles if role.id in held), None)
                 if role_id is None or not matches or any(len(match) != 1 for match in matches) or user is None or (source_name and source_name != normalized(user.name)):
                     issues.append(
@@ -306,7 +333,9 @@ class OrgMappingService:
         added = [new[key] for key in sorted(new.keys() - old.keys())]
         removed = [old[key] for key in sorted(old.keys() - new.keys())]
         grant_list = [new[key] for key in sorted(new)]
-        can_confirm = bool(rows) and not issues
+        can_confirm = bool(rows) and not issues and (
+            not strict or len(grant_list) == STRICT_DEPARTMENT_COUNT * len(RESPONSIBILITIES)
+        )
         payload = {
             "operator": self.auth.user.id,
             "period": period_id,
@@ -332,17 +361,34 @@ class OrgMappingService:
             resolved,
         )
 
+    async def require_complete_26h2(self, period: PeriodModel) -> None:
+        if period.period_code.strip().upper() != STRICT_PERIOD_CODE:
+            return
+        mappings, grants = await self._current(period.id)
+        plan = await self._plan(period, [MappingRow.model_validate(row.source) for row in mappings], lock=True)
+        if not plan.preview.can_confirm or plan.preview.added or plan.preview.removed:
+            raise CustomException(msg="26H2 需要先确认 31 条部门映射和 124 项责任授权", code=RET.CONFLICT.code)
+        for user_id, role_id in {(grant.user_id, grant.role_id) for grant in grants}:
+            if await self.db.get(UserRolesModel, (user_id, role_id)) is None:
+                raise CustomException(msg="26H2 责任角色已失效，请重新核对人员映射", code=RET.CONFLICT.code)
+
     async def confirm(self, period_id: int, rows: list[MappingRow], preview_token: str) -> MappingResult:
         await self._require_editor()
         period = await self._period(period_id, lock=True)
         if period.status != 0:
             raise CustomException(msg="已停用的考核周期不能修改映射", code=RET.FORBIDDEN.code)
-        plan = await self._plan(period_id, rows, lock=True)
+        plan = await self._plan(period, rows, lock=True)
         preview = plan.preview
         if not hmac.compare_digest(preview.preview_token, preview_token):
             raise CustomException(msg="映射或授权已变化，请重新预览", code=RET.CONFLICT.code)
         if not preview.can_confirm:
             raise CustomException(msg="部门或责任人存在未匹配或冲突，请修正后重新预览", code=RET.CONFLICT.code)
+        if period.period_code.strip().upper() == STRICT_PERIOD_CODE:
+            role_pairs = {(grant.user_id, grant.role_id) for grant in preview.grants}
+            for user_id, role_id in sorted(role_pairs):
+                if await self.db.get(UserRolesModel, (user_id, role_id)) is None:
+                    self.db.add(UserRolesModel(user_id=user_id, role_id=role_id))
+            await self.db.flush()
         existing, _ = await self._current(period_id)
         if [row.source for row in existing] != [row.model_dump() for row in rows] or any(row.dept_id != plan.departments[row.row_number] for row in existing):
             await self.db.execute(delete(PeriodOrgMappingModel).where(PeriodOrgMappingModel.period_id == period_id))

@@ -103,3 +103,14 @@ def test_user_legacy_grants_cannot_become_enabled_permissions():
         roles=[SimpleNamespace(code="USER", status=0, is_deleted=False, menus=[leaf])],
     )
     assert LoginService._collect_permissions(user) == ([], [])
+
+
+def test_user_management_can_filter_period_roster(test_client, auth_headers):
+    response = test_client.get(
+        "/system/user/list",
+        headers=auth_headers,
+        params={"roster_period_code": "no-such-period", "page_size": 100},
+    )
+    assert response.status_code == 200, response.text
+    assert {item["username"] for item in response.json()["data"]["items"]} == {"super", "admin", "user"}
+    assert response.json()["data"]["total"] == 3

@@ -46,7 +46,7 @@ from app.modules.perf.constants import (
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, period_accessible, period_dept_scope_filter, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
@@ -441,6 +441,8 @@ class ReviewService:
         period = (await self.db.execute(stmt)).scalars().first()
         if period is None and required:
             raise CustomException(msg=f"考核周期不存在：{period_code}", code=RET.NOT_FOUND.code)
+        if period is not None and not await period_accessible(self.auth, self.db, period.id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         return period
 
     async def _get_business_dept(self, dept_id: int) -> tuple[DeptModel, DeptProfileModel | None]:
@@ -1539,16 +1541,13 @@ class SummaryService:
         return codes
 
     async def _get_period(self, period_code: str | None) -> PeriodModel:
-        if not period_code:
-            stmt = select(PeriodModel).where(PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False))
-            period = (await self.db.execute(stmt)).scalars().first()
-            if period is None:
-                raise CustomException(msg="请先设置当前考核周期", code=RET.NOT_FOUND.code)
-            return period
-        stmt = select(PeriodModel).where(PeriodModel.period_code == period_code, PeriodModel.is_deleted.is_(False))
-        period = (await self.db.execute(stmt)).scalars().first()
+        condition = PeriodModel.period_code == period_code if period_code else PeriodModel.is_current.is_(True)
+        period = await self.db.scalar(select(PeriodModel).where(condition, PeriodModel.is_deleted.is_(False)))
         if period is None:
-            raise CustomException(msg=f"考核周期不存在：{period_code}", code=RET.NOT_FOUND.code)
+            msg = f"考核周期不存在：{period_code}" if period_code else "请先设置当前考核周期"
+            raise CustomException(msg=msg, code=RET.NOT_FOUND.code)
+        if not await period_accessible(self.auth, self.db, period.id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         return period
 
     async def _audit(self, operation_type: str, target_type: str, target_id: int | str | None, target_name: str, change_summary: str, before_data=None, after_data=None) -> None:
@@ -2031,6 +2030,8 @@ class SummaryService:
         ).first()
         if row is None:
             raise CustomException(msg="绩效汇总记录不存在", code=RET.NOT_FOUND.code)
+        if not await period_accessible(self.auth, self.db, row[0].period_id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         return row[0], row[1]
 
     def _derive_row(self, row: PerfSummaryModel, rule: PerfSummaryRuleModel | None, group_avg: Decimal | None) -> None:

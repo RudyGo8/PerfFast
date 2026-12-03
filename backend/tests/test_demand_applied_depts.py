@@ -31,7 +31,7 @@ def super_auth():
 
 
 async def test_applied_depts_snapshot_and_update(db, super_auth):
-    db.add(PeriodModel(id=1, period_code="26H2", name="2026年下半年", is_current=True))
+    db.add(PeriodModel(id=1, period_code="TEST-H2", name="2026年下半年", is_current=True))
     db.add_all(
         [
             DeptModel(id=11, name="室外BU", code="D001", status=0),

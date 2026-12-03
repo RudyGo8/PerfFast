@@ -3,7 +3,7 @@
 语义（与旧系统文档化行为对齐，见 P1 字段权限规格）：
 - 配置维度只有「角色」与「人员」两级，同一条配置对该对象全局生效；
 - 优先级：人员级 > 角色级；同级（多角色 / 多行）取权重最大（最宽松）；
-- 未配置 = `edit`（可见且可编辑）；
+- 未配置按职责基线处理，其余隐藏；
 - 保存是按对象**全量覆盖**，事务边界由 `db_getter` 的请求级事务提供。
 """
 
@@ -20,6 +20,8 @@ from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
     ALL_ROLES,
     LEVEL_EDIT,
+    LEVEL_HIDDEN,
+    LEVEL_READ,
     LEVEL_WEIGHT,
     TARGET_TYPE_ROLE,
     TARGET_TYPE_USER,
@@ -32,6 +34,36 @@ from .field_perm_schema import (
     FieldPermissionOutSchema,
     FieldPermissionSaveSchema,
 )
+
+BASELINE_EDIT_ROLES: Final = {
+    "contract_target": frozenset({"dept_head", "editor", "president_office_ops"}),
+    "self_evaluation": frozenset({"dept_head", "editor", "president_office_ops"}),
+    "score_review": frozenset({"emt", "coo", "president_office_ops"}),
+    "data_collection": frozenset({"data_provider", "editor", "president_office_ops"}),
+    "perf_summary": frozenset({"coo", "ceo", "president_office_ops"}),
+}
+
+
+def _baseline(object_code: str, field: str, roles: Collection[str], maintenance: bool = False) -> str:
+    if maintenance:
+        return LEVEL_EDIT
+    role_set = set(roles)
+    writers = BASELINE_EDIT_ROLES.get(object_code, frozenset())
+    if object_code == "self_evaluation" and field not in {"selfEvalDesc", "itemScore"}:
+        writers = frozenset()
+    elif object_code == "perf_summary" and field not in {"finalScore", "specialNote"}:
+        writers = frozenset()
+    elif object_code == "data_collection" and field not in {"updateNotes", "dataAttachments", "dataLinks", "remark"}:
+        writers = writers - {"data_provider", "editor"}
+    elif object_code == "contract_target":
+        if field == "scoreCeiling":
+            writers = writers & {"president_office_ops"}
+        elif field not in {"indexName", "indexType", "measureDim", "yearTarget", "weight"}:
+            writers = frozenset()
+    if role_set & writers:
+        return LEVEL_EDIT
+    return LEVEL_READ if role_set.intersection(ALL_ROLES) else LEVEL_HIDDEN
+
 
 _LEVEL_BY_WEIGHT: Final[dict[int, str]] = {weight: level for level, weight in LEVEL_WEIGHT.items()}
 
@@ -100,7 +132,7 @@ class FieldPermService:
         return await self.get_list(data.object_code)
 
     async def init_defaults(self) -> FieldPermissionInitOutSchema:
-        """幂等生成默认基线：全部字段 × 8 个业务角色 = edit，已存在的角色配置跳过。"""
+        """幂等物化标准职责基线，已存在的配置跳过。"""
         existing_rows = (
             await self.db.execute(
                 select(
@@ -126,7 +158,7 @@ class FieldPermService:
                             field_code=field["field_code"],
                             target_type=TARGET_TYPE_ROLE,
                             target_value=role_code,
-                            permission_level=LEVEL_EDIT,
+                            permission_level=_baseline(object_code, field["field_code"], {role_code}),
                             created_id=operator_id,
                             updated_id=operator_id,
                         )
@@ -149,6 +181,8 @@ async def get_field_permissions(
     object_code: str,
     user_id: int | None,
     role_codes: Collection[str] | None,
+    *,
+    maintenance: bool = False,
 ) -> dict[str, str]:
     """解析某用户在某业务对象上的字段权限，供 P3/P4 服务端裁剪复用。
 
@@ -159,7 +193,7 @@ async def get_field_permissions(
     - role_codes: 用户已授予的业务角色码集合。
 
     返回:
-    - dict[str, str]: 该对象全部字段的权限级别；未配置的字段返回 `edit`。
+    - dict[str, str]: 该对象全部字段的权限级别；未配置的字段使用标准职责基线。
     """
     field_codes = OBJECT_FIELD_CODES.get(object_code)
     if not field_codes:
@@ -181,7 +215,7 @@ async def get_field_permissions(
             )
         )
     if not conditions:
-        return dict.fromkeys(field_codes, LEVEL_EDIT)
+        return {field: _baseline(object_code, field, (), maintenance) for field in field_codes}
 
     rows = (
         await db.execute(
@@ -201,7 +235,7 @@ async def get_field_permissions(
     role_best: dict[str, int] = {}
     user_best: dict[str, int] = {}
     for field_code, target_type, permission_level in rows:
-        weight = LEVEL_WEIGHT.get(permission_level, LEVEL_WEIGHT[LEVEL_EDIT])
+        weight = LEVEL_WEIGHT.get(permission_level, LEVEL_WEIGHT[LEVEL_HIDDEN])
         best = user_best if target_type == TARGET_TYPE_USER else role_best
         if weight > best.get(field_code, -1):
             best[field_code] = weight
@@ -213,7 +247,7 @@ async def get_field_permissions(
         elif field_code in role_best:
             result[field_code] = _LEVEL_BY_WEIGHT[role_best[field_code]]
         else:
-            result[field_code] = LEVEL_EDIT
+            result[field_code] = _baseline(object_code, field_code, role_codes or (), maintenance)
     return result
 
 
@@ -225,7 +259,7 @@ async def effective_field_permissions(db: AsyncSession, auth: AuthSchema, object
     key = (auth.user.id, repr(auth.identity), object_code)
     if key not in cache:
         role_codes = await get_user_role_codes(auth, db)
-        cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes)
+        cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes, maintenance=auth.user.is_superuser)
     return cache[key]
 
 
@@ -242,6 +276,6 @@ def mask_hidden_fields[T: BaseModel](item: T, levels: dict[str, str], fields: di
 
 
 def assert_editable_fields(levels: dict[str, str], fields: Collection[str]) -> None:
-    forbidden = sorted(field for field in fields if levels.get(field, LEVEL_EDIT) != LEVEL_EDIT)
+    forbidden = sorted(field for field in fields if levels.get(field, LEVEL_HIDDEN) != LEVEL_EDIT)
     if forbidden:
         raise CustomException(msg=f"当前身份不可修改字段：{', '.join(forbidden)}", code=RET.FORBIDDEN.code)

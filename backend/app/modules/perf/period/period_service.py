@@ -16,6 +16,8 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 
+from app.modules.perf.org_mapping.schema import STRICT_PERIOD_CODE
+
 from .model import PeriodModel
 from .period_schema import (
     PeriodCreateSchema,
@@ -83,6 +85,8 @@ class PeriodService:
 
         new_code = payload.get("period_code")
         if new_code is not None and new_code != obj.period_code:
+            if STRICT_PERIOD_CODE in {obj.period_code.strip().upper(), new_code.strip().upper()}:
+                raise CustomException(msg="26H2 周期编码不可变更", code=RET.CONFLICT.code)
             await self._ensure_code_unique(period_code=new_code, exclude_id=id)
 
         # 起止日期可能只改一侧，按「新值优先、否则取现值」合并后再校验区间
@@ -110,6 +114,11 @@ class PeriodService:
         if obj is None:
             raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
 
+        from app.modules.perf.org_mapping.service import OrgMappingService
+
+        if obj.status != 0:
+            raise CustomException(msg="停用的周期不能激活", code=RET.CONFLICT.code)
+        await OrgMappingService(self.auth, self.db).require_complete_26h2(obj)
         user_id = self.auth.user.id
         await self.db.execute(
             update(PeriodModel)

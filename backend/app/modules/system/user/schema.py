@@ -275,6 +275,7 @@ class UserQueryParam(BaseQueryParam, UserByQueryParam):
     - 业务字段：用户名、名称、手机号、邮箱、部门、状态
     """
 
+    roster_period_code: str | None = Field(None, min_length=1, max_length=20, description="限定周期名册及系统账号")
     username: str | None = Field(None, description="用户名", json_schema_extra={"q": "like"})
     name: str | None = Field(None, description="名称", json_schema_extra={"q": "like"})
     mobile: str | None = Field(None, description="手机号", pattern=r"^1[3-9]\d{9}$", json_schema_extra={"q": "eq"})

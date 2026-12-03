@@ -55,7 +55,7 @@ async def mapping_db():
                     DeptModel(id=1, name="组甲", code="team_a"),
                     DeptModel(id=2, name="组乙", code="team_b"),
                     PeriodModel(id=1, name="上半年", period_code="26H1"),
-                    PeriodModel(id=2, name="下半年", period_code="26H2"),
+                    PeriodModel(id=2, name="下半年", period_code="TEST-H2"),
                     RoleModel(id=1, name="负责人", code="dept_head"),
                     RoleModel(id=2, name="EMT", code="emt"),
                     RoleModel(id=3, name="甲方", code="contract_party_a"),
@@ -198,3 +198,74 @@ async def test_unmatched_edit_keeps_existing_grant_until_explicit_removal(mappin
     assert [(grant.role_code, grant.user_id) for grant in third.removed] == [("emt", 2)]
     await service.confirm(2, removal, third.preview_token)
     assert [grant.role_code for grant in (await service.detail(2)).grants] == ["dept_head"]
+
+
+async def test_26h2_blocks_incomplete_mapping_activation_and_old_scope(mapping_db):
+    from app.modules.perf.period.period_service import PeriodService
+
+    period = await mapping_db.get(PeriodModel, 2)
+    period.period_code = "26H2"
+    await mapping_db.flush()
+    admin = AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    service = OrgMappingService(admin, mapping_db)
+    rows = [mapping_row()]
+    preview = await service.preview(2, rows)
+    assert not preview.can_confirm
+    assert {issue.code for issue in preview.issues} >= {"row_count_mismatch", "required_responsibility"}
+    with pytest.raises(CustomException):
+        await service.confirm(2, rows, preview.preview_token)
+    with pytest.raises(CustomException):
+        await PeriodService(admin, mapping_db).set_current(2)
+    assert await resolve_scope_dept_ids(AuthSchema(user=CoreUserSchema(id=1)), mapping_db, period_id=2) == []
+
+
+async def test_unconfigured_field_permissions_are_hidden(mapping_db):
+    from app.modules.perf.org.field_perm_service import assert_editable_fields, get_field_permissions
+
+    levels = await get_field_permissions(mapping_db, "contract_target", 1, {"unconfigured"})
+    assert levels["weight"] == "hidden"
+    with pytest.raises(CustomException):
+        assert_editable_fields({}, {"weight"})
+
+
+async def test_26h2_internal_user_ids_bind_roles_and_activate_only_complete_roster(mapping_db):
+    from app.modules.perf.period.period_service import PeriodService
+
+    period = await mapping_db.get(PeriodModel, 2)
+    period.period_code = "26H2"
+    local = UserModel(id=4, name="本地职能人员", username="local_function", password="unused")
+    outsider = UserModel(id=5, name="映射外人员", username="outside_function", password="unused")
+    ops = RoleModel(id=5, name="运营", code="president_office_ops")
+    mapping_db.add_all([local, outsider, ops, UserRolesModel(user_id=5, role_id=5)])
+    rows = []
+    for index in range(1, 32):
+        name = {1: "组甲", 2: "组乙"}.get(index, f"组{index}")
+        if index > 2:
+            mapping_db.add_all([DeptModel(id=index, name=name, code=f"team{index}"), DeptProfileModel(dept_id=index)])
+        rows.append(mapping_row(
+            department=name, emt=local.name, bp=local.name, contract_party_a=local.name,
+            identities={}, user_ids={"dept_head": 1, "emt": 4, "contract_party_a": 4, "hrbp": 4},
+        ))
+    await mapping_db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
+    service = OrgMappingService(auth, mapping_db)
+    mismatched = [rows[0].model_copy(update={"user_ids": {**rows[0].user_ids, "hrbp": 5}}), *rows[1:]]
+    invalid = await service.preview(2, mismatched)
+    assert not invalid.can_confirm
+    assert any(issue.field == "bp" and issue.code == "identity_unresolved" for issue in invalid.issues)
+
+    preview = await service.preview(2, rows)
+    assert preview.can_confirm and len(preview.grants) == 124
+    await service.confirm(2, rows, preview.preview_token)
+    for role_id in (2, 3, 4):
+        assert await mapping_db.get(UserRolesModel, (4, role_id)) is not None
+
+    result = await PeriodService(auth, mapping_db).set_current(2)
+    assert result.is_current
+    outsider_auth = AuthSchema(
+        user=CoreUserSchema(id=5), identity={"kind": "role", "role_code": "president_office_ops"},
+    )
+    assert await resolve_scope_dept_ids(outsider_auth, mapping_db, period_id=2) == []
+    assert await resolve_scope_dept_ids(outsider_auth, mapping_db, period_id=1) is None
+    repeat = await service.preview(2, rows)
+    assert repeat.can_confirm and repeat.added == repeat.removed == []

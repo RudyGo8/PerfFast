@@ -151,6 +151,7 @@ export interface RegisterForm {
 }
 
 export interface UserPageQuery extends PageQuery, UserByQueryParams {
+  roster_period_code?: string;
   username?: string;
   name?: string;
   mobile?: string;

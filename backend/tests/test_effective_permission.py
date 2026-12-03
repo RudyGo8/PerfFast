@@ -52,7 +52,7 @@ async def perm_db():
                     DeptModel(id=2, name="组乙", code="d2"),
                     DeptModel(id=3, name="组丙", code="d3"),
                     PeriodModel(id=1, name="26H1", period_code="26H1"),
-                    PeriodModel(id=2, name="26H2", period_code="26H2"),
+                    PeriodModel(id=2, name="TEST-H2", period_code="TEST-H2"),
                     RoleModel(id=1, name="部门负责人", code="dept_head"),
                     RoleModel(id=2, name="分管EMT", code="emt"),
                     RoleModel(id=3, name="总裁办运营", code="president_office_ops"),

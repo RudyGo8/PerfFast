@@ -51,7 +51,7 @@ def super_auth():
 
 
 async def _seed(db) -> dict[str, int]:
-    db.add(PeriodModel(id=1, period_code="26H2", name="2026年下半年", is_current=True))
+    db.add(PeriodModel(id=1, period_code="TEST-H2", name="2026年下半年", is_current=True))
     db.add(DeptModel(id=11, name="室内BU", code="D001", status=0))
     db.add(DeptProfileModel(dept_id=11, dept_type="经营体", head_id=1))
     db.add(
@@ -94,13 +94,13 @@ async def test_self_eval_is_located_by_stable_target_id(db, super_auth) -> None:
     ids = await _seed(db)
     service = ReviewService(super_auth, db)
 
-    listing = await service.list_self_eval(period_code="26H2", dept_id=ids["dept_id"])
+    listing = await service.list_self_eval(period_code="TEST-H2", dept_id=ids["dept_id"])
     targets_in_order = [item.contract_target_id for group in listing.groups for item in group.items]
     assert targets_in_order == [101, 102, 103]
 
     await service.save_self_eval(
         data=SelfEvalBatchSaveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[
                 {"contract_target_id": 101, "progress_grade": "completed", "completion_description": "第一条同名指标"},
@@ -122,7 +122,7 @@ async def test_initial_review_computes_total_and_no_team_score(db, super_auth) -
 
     await service.save_self_eval(
         data=SelfEvalBatchSaveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[
                 {"contract_target_id": 101, "progress_grade": "completed", "completion_description": "完成"},
@@ -133,7 +133,7 @@ async def test_initial_review_computes_total_and_no_team_score(db, super_auth) -
     )
     await service.submit_self_eval(
         data=SelfEvalBatchSaveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[
                 {"contract_target_id": 101, "progress_grade": "completed", "completion_description": "完成"},
@@ -143,12 +143,12 @@ async def test_initial_review_computes_total_and_no_team_score(db, super_auth) -
         )
     )
 
-    group = (await service.list_initial_review(period_code="26H2"))[0]
+    group = (await service.list_initial_review(period_code="TEST-H2"))[0]
     assert group.total_weight == Decimal("100.00")
 
     await service.approve_initial_review(
         data=InitialReviewApproveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             scores=[
                 {"contract_target_id": 101, "review_score": Decimal("90"), "review_note": "优秀"},
@@ -170,7 +170,7 @@ async def test_initial_review_computes_total_and_no_team_score(db, super_auth) -
 
 
 class _Search:
-    period_code = "26H2"
+    period_code = "TEST-H2"
     dept_id = None
     stage = None
     keyword = None
@@ -181,14 +181,14 @@ async def test_initial_review_rejects_score_above_cap(db, super_auth) -> None:
     service = ReviewService(super_auth, db)
     await service.save_self_eval(
         data=SelfEvalBatchSaveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[{"contract_target_id": 102, "progress_grade": "completed", "completion_description": "完成"}],
         )
     )
     await service.submit_self_eval(
         data=SelfEvalBatchSaveSchema(
-            period_code="26H2",
+            period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[{"contract_target_id": 102, "progress_grade": "completed", "completion_description": "完成"}],
         )
@@ -196,7 +196,7 @@ async def test_initial_review_rejects_score_above_cap(db, super_auth) -> None:
     with pytest.raises(CustomException):
         await service.approve_initial_review(
             data=InitialReviewApproveSchema(
-                period_code="26H2",
+                period_code="TEST-H2",
                 dept_id=ids["dept_id"],
                 scores=[{"contract_target_id": 102, "review_score": Decimal("101"), "review_note": ""}],
             )

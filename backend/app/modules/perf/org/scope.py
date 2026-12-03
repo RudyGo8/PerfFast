@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import and_, event, false, or_, select, true
+from sqlalchemy import and_, event, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,7 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from app.modules.perf.org_mapping.schema import STRICT_DEPARTMENT_COUNT, STRICT_PERIOD_CODE
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -218,7 +219,8 @@ async def _period_grants(db: AsyncSession, period_id: int) -> tuple[bool, dict[i
         return cached
     confirmed = await db.scalar(select(PeriodOrgMappingModel.period_id).where(PeriodOrgMappingModel.period_id == period_id).limit(1))
     if confirmed is None:
-        result: tuple[bool, dict[int, dict[int, set[int]]]] = (False, {})
+        code = await db.scalar(select(PeriodModel.period_code).where(PeriodModel.id == period_id))
+        result: tuple[bool, dict[int, dict[int, set[int]]]] = ((code or "").strip().upper() == STRICT_PERIOD_CODE, {})
     else:
         rows = (
             await db.execute(
@@ -366,6 +368,27 @@ async def _identity_scope(
     return EffectiveScope(active_codes, sorted(dept_ids), False, identity)
 
 
+async def period_accessible(auth: AuthSchema, db: AsyncSession, period_id: int) -> bool:
+    """26H2 exposes business data only after confirmation and to the confirmed roster."""
+    cache = _scope_cache(db)
+    key = ("strict_period_access", period_id, auth.user.id, auth.user.is_superuser)
+    if key not in cache:
+        code = await db.scalar(select(PeriodModel.period_code).where(PeriodModel.id == period_id))
+        if (code or "").strip().upper() != STRICT_PERIOD_CODE:
+            cache[key] = True
+        else:
+            count = await db.scalar(select(func.count()).select_from(PeriodOrgMappingModel).where(
+                PeriodOrgMappingModel.period_id == period_id,
+            ))
+            _, grants = await _period_grants(db, period_id)
+            expected = STRICT_DEPARTMENT_COUNT * len(PERIOD_MAPPED_ROLES)
+            actual = sum(len(depts) for roles in grants.values() for depts in roles.values())
+            cache[key] = count == STRICT_DEPARTMENT_COUNT and actual == expected and (
+                auth.user.is_superuser or auth.user.id in grants
+            )
+    return cache[key]
+
+
 async def resolve_effective_scope(
     auth: AuthSchema,
     db: AsyncSession,
@@ -381,6 +404,8 @@ async def resolve_effective_scope(
     `dept_ids is None` 表示不限制；`[]` 表示无任何可访问部门。
     """
     if not auth.user or not auth.user.id:
+        return EffectiveScope(frozenset(), [], False, None)
+    if period_id is not None and not await period_accessible(auth, db, period_id):
         return EffectiveScope(frozenset(), [], False, None)
 
     cache = _scope_cache(db)
@@ -450,8 +475,6 @@ async def period_dept_scope_filter(
     if period_id is not None:
         scope = await resolve_scope_dept_ids(auth, db, module, period_id)
         return true() if scope is None else dept_column.in_(scope)
-    if await resolve_scope_dept_ids(auth, db, module) is None:
-        return true()
     periods = await db.scalars(select(PeriodModel.id).where(PeriodModel.is_deleted.is_(False)))
     filters = []
     for pid in periods:

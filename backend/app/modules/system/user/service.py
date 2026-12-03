@@ -70,6 +70,7 @@ class UserService:
             item.role_ids = [r.id for r in user.roles]
             item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
+        await self._fill_roster_department_names(result, search.roster_period_code if search else None)
         return result
 
     async def page(
@@ -96,8 +97,40 @@ class UserService:
             item.system_role_ids = [r.id for r in user.roles if r.duty_code is None]
             item.position_ids = [p.id for p in user.positions]
             items.append(item)
+        await self._fill_roster_department_names(items, search.roster_period_code if search else None)
         page_result.items = items
         return page_result  # type: ignore[return-value]
+
+    async def _fill_roster_department_names(self, items: list[UserOutSchema], period_code: str | None) -> None:
+        """Fill the display-only department name of roster members with no primary department."""
+        if not period_code:
+            return
+        pending = {user.id: [] for user in items if user.dept_id is None}
+        if not pending:
+            return
+
+        from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
+        from app.modules.perf.period.model import PeriodModel
+        from app.modules.system.dept.model import DeptModel
+
+        mapped_departments = (
+            select(PeriodRoleGrantModel.user_id, DeptModel.name)
+            .join(PeriodModel, PeriodModel.id == PeriodRoleGrantModel.period_id)
+            .join(DeptModel, DeptModel.id == PeriodRoleGrantModel.dept_id)
+            .where(
+                PeriodModel.period_code == period_code,
+                PeriodModel.is_deleted.is_(False),
+                DeptModel.is_deleted.is_(False),
+                PeriodRoleGrantModel.user_id.in_(pending),
+            )
+            .distinct()
+            .order_by(PeriodRoleGrantModel.user_id, DeptModel.name)
+        )
+        for user_id, name in await self.db.execute(mapped_departments):
+            pending[user_id].append(name)
+        for user in items:
+            if names := pending.get(user.id):
+                user.dept_name = "、".join(names)
 
     async def create(self, data: UserCreateSchema) -> UserOutSchema:
         if data.is_superuser:

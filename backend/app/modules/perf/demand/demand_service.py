@@ -38,7 +38,7 @@ from app.modules.perf.constants import (
     ROLE_EDITOR,
 )
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
-from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, period_accessible, period_dept_scope_filter, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
@@ -118,6 +118,8 @@ class DataDemandService:
             raise CustomException(msg="当前身份不可新建数据需求", code=RET.FORBIDDEN.code)
         await self._assert_fields(data.model_fields_set)
         await self._ensure_period(period_id=data.period_id)
+        if not await period_accessible(self.auth, self.db, data.period_id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         provider_dept_name = await self._resolve_dept_name(dept_id=data.provider_dept_id)
         owner_name = await self._resolve_owner_name(owner_id=data.owner_id)
         applied_depts = await self._resolve_applied_depts(dept_ids=data.applied_dept_ids)
@@ -184,6 +186,8 @@ class DataDemandService:
 
         if "period_id" in changed:
             await self._ensure_period(period_id=changed["period_id"])
+            if not await period_accessible(self.auth, self.db, changed["period_id"]):
+                raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         if "provider_dept_id" in changed:
             row.provider_dept_name = await self._resolve_dept_name(dept_id=changed["provider_dept_id"])
         if "owner_id" in changed:
@@ -284,7 +288,11 @@ class DataDemandService:
             self.auth, self.db, DataDemandModel.period_id, DataDemandModel.provider_dept_id, MODULE_DATA_COLLECTION,
         )
         if ROLE_DATA_PROVIDER in await get_user_role_codes(self.auth, self.db):
-            scope_filter = or_(scope_filter, DataDemandModel.owner_id == self.auth.user.id)
+            periods = await self.db.scalars(select(PeriodModel.id).where(PeriodModel.is_deleted.is_(False)))
+            own_periods = [pid for pid in periods if await period_accessible(self.auth, self.db, pid)]
+            scope_filter = or_(
+                scope_filter, (DataDemandModel.owner_id == self.auth.user.id) & DataDemandModel.period_id.in_(own_periods),
+            )
         stmt = stmt.where(scope_filter)
         return stmt
 
@@ -326,6 +334,8 @@ class DataDemandService:
     async def _assert_can_edit(self, row: DataDemandModel, fields: Iterable[str]) -> None:
         """写权限校验：管理员不限字段，承接负责人本人只能改填报段。"""
         user = self.auth.user
+        if not await period_accessible(self.auth, self.db, row.period_id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         if user.id and (user.is_superuser or await self._is_admin_role()):
             return
         role_codes = await get_user_role_codes(self.auth, self.db)

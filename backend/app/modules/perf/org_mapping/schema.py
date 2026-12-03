@@ -2,6 +2,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+STRICT_PERIOD_CODE = "26H2"
+STRICT_DEPARTMENT_COUNT = 31
+
 RoleCode = Literal["hrbp", "dept_head", "emt", "contract_party_a"]
 CellText = Annotated[str, Field(max_length=255)]
 IdentityKey = Annotated[str, Field(max_length=64)]
@@ -19,6 +22,7 @@ class MappingRow(BaseModel):
     dept_head_employee_no: CellText
     emt: CellText
     contract_party_a: CellText
+    user_ids: dict[RoleCode, Annotated[int, Field(gt=0)]] = Field(default_factory=dict)
     identities: dict[RoleCode, IdentityKey] = Field(default_factory=dict)
 
 
@@ -66,3 +70,4 @@ class PeriodOption(BaseModel):
     id: int
     period_code: str
     name: str
+    is_current: bool = False

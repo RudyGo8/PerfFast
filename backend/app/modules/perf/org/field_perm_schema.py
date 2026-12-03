@@ -33,7 +33,7 @@ class FieldPermissionItemSchema(BaseModel):
 
     @model_validator(mode="after")
     def validate_target_value(self):
-        """角色级必须是 8 个业务角色码；人员级必须是正整数用户ID。"""
+        """角色级必须是标准业务角色码；人员级必须是正整数用户ID。"""
         if self.target_type == TARGET_TYPE_ROLE:
             if self.target_value not in ALL_ROLES:
                 raise ValueError(f"角色编码必须是业务角色之一: {', '.join(ALL_ROLES)}")
