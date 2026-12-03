@@ -288,7 +288,7 @@ async def test_unconfigured_field_permissions_are_hidden(mapping_db):
         assert_editable_fields({}, {"weight"})
 
 
-async def test_26h2_internal_user_ids_bind_roles_and_activate_only_complete_roster(mapping_db):
+async def test_26h2_internal_user_ids_bind_roles_and_scope_follows_identity(mapping_db):
     from app.modules.perf.period.period_service import PeriodService
 
     period = await mapping_db.get(PeriodModel, 2)
@@ -325,7 +325,8 @@ async def test_26h2_internal_user_ids_bind_roles_and_activate_only_complete_rost
     outsider_auth = AuthSchema(
         user=CoreUserSchema(id=5), identity={"kind": "role", "role_code": "president_office_ops"},
     )
-    assert await resolve_scope_dept_ids(outsider_auth, mapping_db, period_id=2) == []
+    # 26H2 映射只是验收基线，不是访问门禁：全量角色按身份拿全量范围（见 period_accessible）
+    assert await resolve_scope_dept_ids(outsider_auth, mapping_db, period_id=2) is None
     assert await resolve_scope_dept_ids(outsider_auth, mapping_db, period_id=1) is None
     repeat = await service.preview(2, rows)
     assert repeat.can_confirm and repeat.added == repeat.removed == []
