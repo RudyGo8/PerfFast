@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
@@ -24,6 +24,7 @@ from .constants import (
     CHANGE_DELETE,
     CHANGE_UPDATE,
     INDEX_ATTRIBUTES,
+    INDEX_DEPTS_GENERAL,
     INDEX_TYPES,
     index_type_filter_values,
     normalize_index_type,
@@ -71,7 +72,13 @@ class IndexLibraryService:
             if search.status is not None:
                 conditions.append(IndexLibraryModel.status == search.status)
             if search.dept_id is not None:
-                conditions.append(IndexLibraryModel.id.in_(select(IndexLibraryDeptModel.index_id).where(IndexLibraryDeptModel.dept_id == search.dept_id)))
+                # 「通用」指标适用于全部部门，按部门筛选时一并命中
+                conditions.append(
+                    or_(
+                        IndexLibraryModel.id.in_(select(IndexLibraryDeptModel.index_id).where(IndexLibraryDeptModel.dept_id == search.dept_id)),
+                        IndexLibraryModel.depts == INDEX_DEPTS_GENERAL,
+                    )
+                )
 
         total = (await self.db.execute(select(func.count()).select_from(IndexLibraryModel).where(*conditions))).scalar() or 0
         stmt = select(IndexLibraryModel).where(*conditions).order_by(IndexLibraryModel.sort_order.asc(), IndexLibraryModel.name.asc()).offset((page_no - 1) * page_size).limit(page_size)

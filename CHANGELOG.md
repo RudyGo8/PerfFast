@@ -31,8 +31,10 @@
 - 版本号统一由根目录 `VERSION` 提供，不再在 `.env` 中重复定义。
 - 移除仓库内的演示页与示例数据，首页只保留真实数据。
 - 默认分支改为 `main`（脚手架主线），新增 `master` 承载上游 FastapiAdmin 基线。
+- 指标库按业务 V5 定稿更新为 39 条：编号改为「类型码 B/F/T + 3 位流水」，新增交付计划履约中心等 3 个一级部门。
 
 ### 升级注意
 
 - 拉取后必须执行 `uv sync --extra mysql`，否则后端因缺数据库驱动无法启动。
 - 需要执行数据库迁移：`uv run main.py upgrade --env=dev`。
+- 指标库数据需在目标库执行 `uv run python -m scripts.import_index_v5 --apply`，否则仍是旧指标。

@@ -425,22 +425,22 @@ class IndexChangeService:
         await self.db.flush()
 
     async def _next_code(self, index_type: str) -> str:
-        """按指标类型生成短编号（如 `YW-0001`）。位数与母子指标规则待确认（M04-Q）。"""
+        """按指标类型生成短编号（R01：类型码 + 3 位流水，如 `B001`）；废弃编号不复用。"""
         prefix = INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
         last_code = await self.db.scalar(
             select(IndexLibraryModel.code)
-            .where(IndexLibraryModel.code.like(f"{prefix}-%"))
+            .where(IndexLibraryModel.code.like(f"{prefix}%"))
             .order_by(IndexLibraryModel.code.desc())
             .limit(1)
         )
         seq = 1
-        if last_code:
+        if last_code and str(last_code).startswith(prefix):
             try:
-                seq = int(str(last_code).rsplit("-", 1)[-1]) + 1
+                seq = int(str(last_code)[len(prefix) :]) + 1
             except ValueError:
                 seq = 1
         while True:
-            candidate = f"{prefix}-{seq:0{INDEX_CODE_SEQ_WIDTH}d}"
+            candidate = f"{prefix}{seq:0{INDEX_CODE_SEQ_WIDTH}d}"
             exists = await self.db.scalar(
                 select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.code == candidate)
             )

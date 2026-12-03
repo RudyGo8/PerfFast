@@ -107,3 +107,19 @@ uv run python -m scripts.etl_p2_audit_demand  --apply --target-url "$TARGET"
 
 `--include-demo` 会把 `biz_cross_review` 提到 2、`biz_perf_summary` 提到 30、`biz_audit_log` 提到 57。
 第二次执行所有表 `新增` 应为 0（review 的 upsert 只会同值更新），`uuid` 集合与 md5 指纹不变。
+
+## V5 指标库导入（业务 Excel）
+
+`docs/business/经营合约指标库 v5.xlsx` 是业务确认的指标库定稿（39 条），用 `import_index_v5` 整库替换：
+
+```bash
+cd backend
+uv run python -m scripts.import_index_v5 --dry-run
+uv run python -m scripts.import_index_v5 --apply
+```
+
+- 39 条成为唯一有效指标，其余旧指标**逻辑删除**；名称命中的旧行原地更新（保留主键/uuid）。
+- 编号直接落 Excel 的 R01 规则（B/F/T + 3 位流水），审批新增沿用同一规则。
+- Excel 无分类列，按类型映射：业务→通用业务、财务→财务经营、团队→团队建设。
+- 缺的 3 个一级部门（交付计划履约中心 / 国内自行车运营中心 / 战略采购中心）自动补 `sys_dept` + `biz_dept_profile`。
+- 历史使用频次不落库，页面按已签约经营合约实时统计；重复执行结果不变。

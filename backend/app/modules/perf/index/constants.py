@@ -17,16 +17,19 @@ INDEX_TYPE_ALIAS: Final = {INDEX_TYPE_LEGACY: "团队管理指标"}
 # 3 类指标属性（导航P1：指标库不锁定，录入时选填）。
 INDEX_ATTRIBUTES: Final = ("底限型", "权重指标", "红黑榜")
 
-# 指标编号前缀：按指标类型编号，审批通过入指标库时生成（导航P2「提交时自动生成」）。
-# 具体编号位数/母指标子指标层级规则尚未确认（M04-Q），这里用 4 位流水号。
+# 指标编号：V5 定稿规则 R01（B=业务 / F=财务 / T=团队管理 + 3 位流水，总长 4 位）。
+# R01 未定义战略指标，用 S；未知类型用 X，均保证不超过 4 位。
 INDEX_CODE_PREFIX: Final = {
-    "战略指标": "ZL",
-    "财务指标": "CW",
-    "业务指标": "YW",
-    "团队管理指标": "TD",
+    "战略指标": "S",
+    "财务指标": "F",
+    "业务指标": "B",
+    "团队管理指标": "T",
 }
-INDEX_CODE_DEFAULT_PREFIX: Final = "QT"
-INDEX_CODE_SEQ_WIDTH: Final = 4
+INDEX_CODE_DEFAULT_PREFIX: Final = "X"
+INDEX_CODE_SEQ_WIDTH: Final = 3
+
+# 推荐应用组织「通用」：适用于全部考核部门，不写 biz_index_library_dept 关联。
+INDEX_DEPTS_GENERAL: Final = "通用"
 
 
 def normalize_index_type(value: str | None) -> str:

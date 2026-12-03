@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -84,7 +85,7 @@ def test_index_approval_generates_code_attribute_and_version_snapshot(test_clien
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
     assert detail["index_type"] == "团队管理指标"
     assert detail["attribute"] == "权重指标"
-    assert detail["code"].startswith("TD-")
+    assert re.fullmatch(r"T\d{3}", detail["code"])
     assert detail["version"] == 1
     assert detail["usage_count"] == 0
     assert detail["effective_at"]
