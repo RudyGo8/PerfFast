@@ -63,6 +63,7 @@ def _humanize_job_error(detail: Any) -> str:
 # start，同一任务会被重复调度执行。仅持有锁的进程运行调度器并周期续期，其余进程
 # 周期争抢——持有者崩溃（锁过期）后自动接管。
 SCHEDULER_LOCK_KEY = "perffast:scheduler:lock"
+WORKFLOW_OUTBOX_JOB_ID = "workflow-outbox"
 SCHEDULER_LOCK_TTL = 30  # 锁有效期（秒）；须大于续期间隔，否则锁在续期前就过期
 SCHEDULER_RENEW_INTERVAL = 10  # 持有者续期间隔
 SCHEDULER_POLL_INTERVAL = 5  # 候选进程争抢间隔；越小接管越快，Redis 压力越大
@@ -293,6 +294,17 @@ class SchedulerUtil:
         """本地启动调度器（幂等）。"""
         if scheduler.running:
             return
+        from app.modules.perf.approval.workflow_notification import deliver_workflow_outbox
+
+        scheduler.add_job(
+            deliver_workflow_outbox,
+            trigger=IntervalTrigger(seconds=15),
+            id=WORKFLOW_OUTBOX_JOB_ID,
+            name="工作流 Outbox 投递",
+            jobstore="memory",
+            max_instances=1,
+            replace_existing=True,
+        )
         scheduler.start()
         scheduler.add_listener(cls._dispatch_job_event, EVENT_ALL)
         scheduler.resume()
@@ -409,6 +421,12 @@ class SchedulerUtil:
         if not job_id:
             return
 
+        if job_id == WORKFLOW_OUTBOX_JOB_ID and (
+            event.code == EVENT_JOB_SUBMITTED
+            or (event.code == EVENT_JOB_EXECUTED and getattr(event, "retval", None) == 0)
+        ):
+            return
+
         if event.code == EVENT_JOB_EXECUTED:
             logger.info(f"任务 {job_id} 执行成功")
             cls._finish_job_record(job_id=job_id, status=JOB_STATUS_SUCCESS, detail=getattr(event, "retval", None))
@@ -505,7 +523,9 @@ class SchedulerUtil:
 
     @classmethod
     def clear_jobs(cls) -> None:
-        scheduler.remove_all_jobs()
+        for job in scheduler.get_jobs():
+            if job.id != WORKFLOW_OUTBOX_JOB_ID:
+                job.remove()
 
     @classmethod
     def print_jobs(cls, jobstore: str | None = None) -> str:
@@ -629,6 +649,14 @@ class SchedulerUtil:
         return str(args[1])
 
     @classmethod
+    def describe_job_schedulability(cls, job: Job) -> tuple[bool, str | None]:
+        from app.modules.perf.approval.workflow_notification import deliver_workflow_outbox
+
+        if getattr(job, "func", None) is deliver_workflow_outbox:
+            return True, None
+        return cls.describe_schedulability(cls.job_code_block(job))
+
+    @classmethod
     def iter_unschedulable_jobs(cls) -> list[tuple[str, str, str]]:
         """列出调度器中「已注册但当前不可执行」的任务：[(job_id, job_name, reason)]。
 
@@ -639,7 +667,7 @@ class SchedulerUtil:
         """
         result: list[tuple[str, str, str]] = []
         for job in cls.get_jobs():
-            schedulable, reason = cls.describe_schedulability(cls.job_code_block(job))
+            schedulable, reason = cls.describe_job_schedulability(job)
             if not schedulable and reason:
                 result.append((str(job.id), str(job.name or ""), reason))
         return result

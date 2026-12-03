@@ -282,11 +282,7 @@ async def publish(db, document, code: str) -> None:
 
 
 def engine_for(auth: AuthSchema, adapter: IdentityAdapter) -> WorkflowRuntimeEngine:
-    return WorkflowRuntimeEngine(
-        resolver=WorkflowPersonResolver(),
-        checker=WorkflowPermissionChecker(auth),
-        adapters={"demo": adapter},
-    )
+    return WorkflowRuntimeEngine.for_auth(auth, adapters={"demo": adapter})
 
 
 async def start_flow(db, *, code: str, adapter: IdentityAdapter, auth: AuthSchema, submitter: int):
@@ -300,6 +296,141 @@ async def start_flow(db, *, code: str, adapter: IdentityAdapter, auth: AuthSchem
         period_id=adapter.period_id,
         dept_id=adapter.dept_id,
     )
+
+
+async def test_task_replay_rechecks_current_identity(identity_db):
+    db = identity_db
+    await publish(db, emt_approval_flow(), "p23_task_replay")
+    adapter = IdentityAdapter(biz_id=1013)
+    instance = await start_flow(
+        db, code="p23_task_replay", adapter=adapter, auth=auth_for(OPS, "president_office_ops"), submitter=OPS
+    )
+    request = {
+        "task_id": instance.tasks[0].id,
+        "operator": PersonRef(user_id=EMT),
+        "action": "approve",
+        "idempotency_key": "replay-task",
+    }
+    as_emt = engine_for(auth_for(EMT, "emt"), adapter)
+    await as_emt.act(db, **request)
+    assert (await as_emt.act(db, **request)).status == "approved"
+
+    as_head = engine_for(auth_for(EMT, "dept_head", 3), adapter)
+    with pytest.raises(CustomException) as denied:
+        await as_head.act(db, **request)
+    assert denied.value.code == RET.FORBIDDEN.code
+
+
+async def test_submit_replay_rechecks_current_department(identity_db):
+    db = identity_db
+    await publish(db, dept_head_fill_flow(), "p23_submit_replay")
+    adapter = IdentityAdapter(biz_id=1014)
+    request = {
+        "definition_code": "p23_submit_replay",
+        "biz_type": "demo",
+        "biz_id": 1014,
+        "submitter": PersonRef(user_id=HEAD),
+        "period_id": 2,
+        "dept_id": 1,
+        "idempotency_key": "replay-submit",
+    }
+    first = await engine_for(auth_for(HEAD, "dept_head", 1), adapter).start(db, **request)
+    assert first.status == "pending"
+
+    with pytest.raises(CustomException) as denied:
+        await engine_for(auth_for(HEAD, "dept_head", 2), adapter).start(db, **request)
+    assert denied.value.code == RET.FORBIDDEN.code
+
+
+async def test_runtime_preserves_adapter_field_permission_object(identity_db):
+    db = identity_db
+    await publish(db, field_flow({"mode": "ROLE", "role_codes": ["finance"]}, ["indexName"]), "p23_runtime_fields")
+    adapter = IdentityAdapter(biz_id=1015, variables={"field_object": "contract_target"})
+    instance = await start_flow(
+        db, code="p23_runtime_fields", adapter=adapter, auth=auth_for(OPS, "president_office_ops"), submitter=OPS
+    )
+
+    with pytest.raises(CustomException) as denied:
+        await engine_for(auth_for(FINANCE, "finance"), adapter).act(
+            db, task_id=instance.tasks[0].id, operator=PersonRef(user_id=FINANCE), action="edit"
+        )
+    assert denied.value.code == RET.FORBIDDEN.code
+
+
+async def test_start_rejects_scope_mismatching_the_business_object(identity_db):
+    db = identity_db
+    await publish(db, dept_head_fill_flow(), "p23_scope_mismatch")
+    adapter = IdentityAdapter(biz_id=1016, dept_id=1)
+    with pytest.raises(CustomException) as denied:
+        await engine_for(auth_for(HEAD, "dept_head", 1), adapter).start(
+            db,
+            definition_code="p23_scope_mismatch",
+            biz_type="demo",
+            biz_id=1016,
+            submitter=PersonRef(user_id=HEAD),
+            period_id=2,
+            dept_id=2,
+        )
+    assert denied.value.code == RET.FORBIDDEN.code
+
+
+async def test_start_records_adapter_scope_when_request_omits_it(identity_db):
+    db = identity_db
+    await publish(db, dept_head_fill_flow(), "p23_scope_defaults")
+    adapter = IdentityAdapter(biz_id=1017, dept_id=1, period_id=2)
+    instance = await engine_for(auth_for(HEAD, "dept_head", 1), adapter).start(
+        db, definition_code="p23_scope_defaults", biz_type="demo", biz_id=1017, submitter=PersonRef(user_id=HEAD)
+    )
+    assert (instance.dept_id, instance.period_id) == (1, 2)
+
+
+async def test_registered_adapter_is_available_to_request_scoped_engines(identity_db):
+    db = identity_db
+    await publish(db, dept_head_fill_flow(), "p23_registered_adapter")
+    auth = auth_for(HEAD, "dept_head", 1)
+    registration = WorkflowRuntimeEngine()
+    registration.register_adapter(IdentityAdapter(biz_id=1019))
+    request = {
+        "definition_code": "p23_registered_adapter", "biz_type": "demo", "biz_id": 1019,
+        "submitter": PersonRef(user_id=HEAD),
+    }
+    try:
+        with pytest.raises(CustomException) as unregistered:
+            await WorkflowRuntimeEngine.for_auth(auth, adapters={}).start(db, **request)
+        assert unregistered.value.code == RET.SERVERERR.code
+
+        instance = await WorkflowRuntimeEngine.for_auth(auth).start(db, **request)
+        assert instance.tasks[0].assignee_id == HEAD
+    finally:
+        registration.adapters.pop("demo")
+
+
+async def test_task_allows_one_person_to_use_either_matching_candidate_duty(identity_db):
+    db = identity_db
+    db.add(UserRolesModel(user_id=OPS, role_id=ROLE_IDS["finance"]))
+    await db.flush()
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            approval(
+                "review", "审批", {"mode": "ROLE", "role_codes": ["president_office_ops", "finance"]},
+                approve_mode="ANY",
+            ),
+            node("end", "END", "结束"),
+        ],
+        [edge("e1", "start", "review"), edge("e2", "review", "end")],
+    )
+    await publish(db, document, "p23_multiple_candidate_duties")
+    adapter = IdentityAdapter(biz_id=1018)
+    instance = await start_flow(
+        db, code="p23_multiple_candidate_duties", adapter=adapter, auth=auth_for(OPS, "president_office_ops"),
+        submitter=OPS,
+    )
+    task = next(task for task in instance.tasks if task.assignee_id == OPS)
+    result = await engine_for(auth_for(OPS, "finance"), adapter).act(
+        db, task_id=task.id, operator=PersonRef(user_id=OPS), action="approve"
+    )
+    assert result.status == "approved"
 
 
 def dept_head_fill_flow():
@@ -478,7 +609,7 @@ async def test_all_thirteen_roles_follow_least_privilege(identity_db):
         operator=PersonRef(user_id=EDITOR),
         node=fill_node,
         action="edit",
-        context=context_for(variables={"field_object": "contract_target"}),
+        context=context_for(variables={"module": "contract", "field_object": "contract_target"}),
     )
     approval_node = WorkflowNodeSchema(
         key="approve",
@@ -650,6 +781,24 @@ async def test_editor_can_only_save_within_grant(identity_db):
     await db.flush()
     assert not await checker.check_task(
         db, task=snapshot, operator=PersonRef(user_id=EDITOR), action="edit", context=context
+    )
+
+
+@pytest.mark.parametrize(("action", "variables"), [("comment", {"module": "contract"}), ("edit", {})])
+async def test_editor_requires_a_save_action_with_a_known_module(identity_db, action, variables):
+    editor_node = WorkflowNodeSchema(
+        key="fill",
+        type="FILL",
+        name="填报",
+        handler={"mode": "DEPT_ROLE", "role_codes": ["editor"]},
+        operations=["edit", "comment"],
+    )
+    assert not await WorkflowPermissionChecker(auth_for(EDITOR, "editor", 1)).check(
+        identity_db,
+        operator=PersonRef(user_id=EDITOR),
+        node=editor_node,
+        action=action,
+        context=context_for(variables=variables),
     )
 
 

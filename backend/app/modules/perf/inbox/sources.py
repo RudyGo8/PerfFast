@@ -15,18 +15,22 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import DateTime, Integer, String, and_, case, cast, func, literal, or_, select
+from pydantic import ValidationError
+from sqlalchemy import DateTime, Integer, String, and_, any_, case, cast, func, literal, or_, select, type_coerce
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
     ApprovalLogModel,
@@ -36,6 +40,9 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
 )
 from app.modules.perf.approval.workflow_constants import (
+    ACTION_CONFIRM,
+    ACTION_EDIT,
+    ACTION_SIGN,
     EVENT_CC_SENT,
     INSTANCE_PENDING,
     INSTANCE_TERMINATED,
@@ -43,6 +50,10 @@ from app.modules.perf.approval.workflow_constants import (
     NODE_STATUS_WAITING,
     TASK_PENDING,
 )
+from app.modules.perf.approval.workflow_identity import WorkflowPermissionChecker
+from app.modules.perf.approval.workflow_registry import workflow_adapters
+from app.modules.perf.approval.workflow_runtime import build_workflow_context
+from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.constants import (
     ACTION_APPROVE,
@@ -60,6 +71,7 @@ from app.modules.perf.constants import (
     ROLE_CONTRACT_PARTY_A,
     ROLE_COO,
     ROLE_DEPT_HEAD,
+    ROLE_EDITOR,
     ROLE_EMT,
     ROLE_PRESIDENT_OFFICE_OPS,
 )
@@ -92,15 +104,14 @@ from app.modules.perf.index.constants import (
     STATUS_PENDING_OPS,
 )
 from app.modules.perf.index.model import IndexChangeModel
-from app.modules.perf.org.scope import period_dept_scope_filter
+from app.modules.perf.org.scope import DEPT_GRANTED_ROLES, EffectiveIdentity, period_dept_scope_filter
 from app.modules.perf.review.model import ScoreReviewModel
 from app.modules.system.user.model import UserModel
 
 from .constants import (
     ACTION_LOCK_REASON,
-    BUSINESS_OWNED_TYPES,
-    CC_SCAN_LIMIT,
     INBOX_ACTIONS_ENABLED,
+    KIND_CC,
     KIND_DONE,
     KIND_INITIATED,
     KIND_TODO,
@@ -141,6 +152,7 @@ class InboxContext:
     db: AsyncSession
     user_id: int
     role_codes: frozenset[str]
+    runtime_identity: tuple[EffectiveIdentity, str] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +191,8 @@ def item_select(
     round_no: Any = None,
     total_rounds: Any = None,
     instance_id: Any = None,
+    task_id: Any = None,
+    outbox_id: Any = None,
     node_label: Any = None,
 ) -> Select:
     """构造统一列；缺失列显式给出带类型的 NULL，保证 UNION ALL 类型一致。
@@ -198,6 +212,8 @@ def item_select(
         _text(biz_type).label("biz_type"),
         _int(biz_id).label("biz_id"),
         optional(instance_id, Integer()).label("instance_id"),
+        optional(task_id, Integer()).label("task_id"),
+        optional(outbox_id, Integer()).label("outbox_id"),
         _text(title).label("title"),
         optional(period_id, Integer()).label("period_id"),
         optional(dept_id, Integer()).label("dept_id"),
@@ -241,6 +257,7 @@ ACTION_LABELS: Final[dict[str, str]] = {
     "sign_b": "乙方签署",
     "sign_a": "甲方签署",
     "confirm": "确认",
+    "edit": "编辑",
     "withdraw": "撤回",
     "cancel": "取消",
     "terminate": "终止",
@@ -765,71 +782,37 @@ class ScoreReviewSource:
                 conditions.append(ScoreReviewModel.id == biz_id)
             return [self._select(conditions)]
         if kind == KIND_DONE:
-            selects: list[Select] = []
-            actor = or_(
-                ScoreReviewModel.emt_reviewer_id == ctx.user_id,
-                ScoreReviewModel.coo_reviewer_id == ctx.user_id,
+            emt_reviewer = ScoreReviewModel.emt_reviewer_id == ctx.user_id
+            coo_reviewer = ScoreReviewModel.coo_reviewer_id == ctx.user_id
+            review_time = case(
+                (coo_reviewer, func.coalesce(ScoreReviewModel.coo_reviewed_at, ScoreReviewModel.updated_time)),
+                (emt_reviewer, func.coalesce(ScoreReviewModel.emt_reviewed_at, ScoreReviewModel.updated_time)),
             )
-            conditions = [ScoreReviewModel.is_deleted.is_(False), actor]
-            if biz_id is not None:
-                conditions.append(ScoreReviewModel.id == biz_id)
-            selects.append(
-                self._select(
-                    conditions,
-                    acted_at=case(
-                        (
-                            ScoreReviewModel.coo_reviewer_id == ctx.user_id,
-                            ScoreReviewModel.coo_reviewed_at,
-                        ),
-                        else_=ScoreReviewModel.emt_reviewed_at,
-                    ),
-                )
-            )
-            # 驳回不写 reviewer 字段（原服务只在通过时回填），用审计日志补全「我的已办」。
-            # 已通过/已记录评审人的行排除，避免同一单据重复出现。
-            rejected = (
-                select(
-                    ScoreReviewModel,
-                    func.max(AuditLogModel.operated_time).label("acted_at"),
-                )
-                .join(
-                    AuditLogModel,
-                    and_(
-                        AuditLogModel.target_type == "score_review",
-                        AuditLogModel.target_id == cast(ScoreReviewModel.id, String()),
-                        AuditLogModel.operation_type == ACTION_REJECT,
-                        AuditLogModel.operator_id == ctx.user_id,
-                    ),
-                )
+            audit = (
+                select(AuditLogModel.target_id, func.max(AuditLogModel.operated_time).label("acted_at"))
                 .where(
-                    ScoreReviewModel.is_deleted.is_(False),
+                    AuditLogModel.target_type == "score_review",
+                    AuditLogModel.operation_type.in_((ACTION_APPROVE, ACTION_REJECT)),
+                    AuditLogModel.operator_id == ctx.user_id,
                     AuditLogModel.is_deleted.is_(False),
-                    ScoreReviewModel.emt_reviewer_id.is_(None),
-                    ScoreReviewModel.coo_reviewer_id.is_(None),
                 )
-                .group_by(ScoreReviewModel.id)
+                .group_by(AuditLogModel.target_id)
                 .subquery()
             )
-            rejected_conditions: list[Any] = []
+            conditions = [
+                ScoreReviewModel.is_deleted.is_(False),
+                or_(emt_reviewer, coo_reviewer, audit.c.target_id.is_not(None)),
+            ]
             if biz_id is not None:
-                rejected_conditions.append(rejected.c.id == biz_id)
-            selects.append(
-                item_select(
-                    biz_type=literal("review", String()),
-                    biz_id=rejected.c.id,
-                    title=_concat(rejected.c.dept_name, literal(" 经营合约得分评审", String())),
-                    status=rejected.c.status,
-                    submitted_at=rejected.c.created_time,
-                    sort_time=rejected.c.acted_at,
-                    acted_at=rejected.c.acted_at,
-                    period_id=rejected.c.period_id,
-                    dept_id=rejected.c.dept_id,
-                    dept_name=rejected.c.dept_name,
-                    round_no=literal(1, Integer()),
-                    total_rounds=literal(2, Integer()),
-                ).where(*rejected_conditions)
+                conditions.append(ScoreReviewModel.id == biz_id)
+            acted_at = case(
+                (audit.c.acted_at > review_time, audit.c.acted_at),
+                else_=func.coalesce(review_time, audit.c.acted_at),
             )
-            return selects
+            return [
+                self._select(conditions, acted_at=acted_at)
+                .outerjoin(audit, audit.c.target_id == cast(ScoreReviewModel.id, String()))
+            ]
         return []
 
     @staticmethod
@@ -895,52 +878,30 @@ ENGINE_STATUS_META: Final[dict[str, StatusMeta]] = {
 
 
 class WorkflowEngineSource:
-    """通用审批引擎（既有 `biz_approval_*` + P2.2 `biz_workflow_*`）。
+    """投影线性审批节点、运行任务和流程实例。"""
 
-    业务模块自维护的类型由各自适配器提供，这里排除，避免同一对象重复出现。
-    """
-
-    meta = FlowMeta(
-        biz_type="workflow",
-        label="工作流",
-        detail_path=None,
-        statuses=ENGINE_STATUS_META,
-    )
-
-    async def selects(self, ctx: InboxContext, kind: str, biz_id: int | None = None) -> list[Select]:
-        excluded = tuple(BUSINESS_OWNED_TYPES)
+    async def selects(
+        self, ctx: InboxContext, kind: str, *, biz_type: str | None = None,
+        biz_id: int | None = None, instance_id: int | None = None,
+    ) -> list[Select]:
         if kind == KIND_TODO:
-            return [
-                select_
-                for select_ in (
-                    self._legacy_todo(ctx, excluded, biz_id),
-                    self._runtime_todo(ctx, excluded, biz_id),
-                )
-                if select_ is not None
-            ]
+            return [self._legacy_todo(ctx), await self._runtime_todo(
+                ctx, biz_type=biz_type, biz_id=biz_id, instance_id=instance_id,
+            )]
         if kind == KIND_DONE:
-            return [self._done(ctx, excluded, biz_id)]
+            return [self._done(ctx)]
         if kind == KIND_INITIATED:
-            return [self._initiated(ctx, excluded, biz_id)]
+            return [self._instance_select().where(ApprovalInstanceModel.submitter_id == ctx.user_id)]
+        if kind == KIND_CC:
+            return [self._cc(ctx)]
         return []
 
-    def _legacy_todo(self, ctx: InboxContext, excluded: tuple[str, ...], biz_id: int | None) -> Select | None:
+    def _legacy_todo(self, ctx: InboxContext) -> Select:
         matched = ApprovalNodeModel.assignee_id == ctx.user_id
         if ctx.role_codes:
             matched = or_(matched, ApprovalNodeModel.approver_role.in_(ctx.role_codes))
-        conditions = [
-            ApprovalInstanceModel.status == APPROVAL_PENDING,
-            ApprovalInstanceModel.is_deleted.is_(False),
-            ApprovalNodeModel.status == NODE_STATUS_PENDING,
-            ApprovalNodeModel.is_deleted.is_(False),
-            ApprovalInstanceModel.biz_type.notin_(excluded),
-            matched,
-        ]
-        if biz_id is not None:
-            conditions.append(ApprovalInstanceModel.biz_id == biz_id)
         return (
             self._instance_select(node_label=func.coalesce(ApprovalNodeModel.node_name, ApprovalNodeModel.node_code))
-            .select_from(ApprovalInstanceModel)
             .join(
                 ApprovalNodeModel,
                 and_(
@@ -948,82 +909,201 @@ class WorkflowEngineSource:
                     ApprovalNodeModel.seq == ApprovalInstanceModel.current_seq,
                 ),
             )
-            .where(*conditions)
-        )
-
-    def _runtime_todo(self, ctx: InboxContext, excluded: tuple[str, ...], biz_id: int | None) -> Select | None:
-        matched = WorkflowTaskModel.assignee_id == ctx.user_id
-        if ctx.role_codes:
-            matched = or_(
+            .where(
+                ApprovalInstanceModel.status == APPROVAL_PENDING,
+                ~self._has_runtime_definition(),
+                ~select(WorkflowTaskModel.id)
+                .where(WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+                .exists(),
+                ApprovalNodeModel.status == NODE_STATUS_PENDING,
+                ApprovalNodeModel.is_deleted.is_(False),
                 matched,
-                and_(WorkflowTaskModel.assignee_id.is_(None), WorkflowTaskModel.assignee_role.in_(ctx.role_codes)),
             )
-        conditions = [
-            ApprovalInstanceModel.status == INSTANCE_PENDING,
-            ApprovalInstanceModel.is_deleted.is_(False),
-            WorkflowTaskModel.status == TASK_PENDING,
-            WorkflowTaskModel.round == ApprovalInstanceModel.round,
-            WorkflowTaskModel.is_deleted.is_(False),
-            ApprovalInstanceModel.biz_type.notin_(excluded),
-            matched,
-        ]
-        if biz_id is not None:
-            conditions.append(ApprovalInstanceModel.biz_id == biz_id)
-        return (
-            self._instance_select(node_label=func.coalesce(ApprovalNodeModel.node_name, ApprovalNodeModel.node_code))
-            .select_from(ApprovalInstanceModel)
-            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
-            .join(ApprovalNodeModel, ApprovalNodeModel.id == WorkflowTaskModel.node_id)
-            .where(*conditions)
         )
 
-    def _done(self, ctx: InboxContext, excluded: tuple[str, ...], biz_id: int | None) -> Select:
+    @staticmethod
+    def _has_runtime_definition() -> Any:
+        return or_(
+            ApprovalInstanceModel.definition_id.is_not(None),
+            ApprovalInstanceModel.definition_version_id.is_not(None),
+            ApprovalInstanceModel.definition_snapshot.is_not(None),
+        )
+
+    async def _runtime_todo(
+        self, ctx: InboxContext, *, biz_type: str | None = None, biz_id: int | None = None,
+        instance_id: int | None = None,
+    ) -> Select:
+        task = WorkflowTaskModel
+        if ctx.runtime_identity is None:
+            # 兼容早期无定义版本的任务数据。正式运行实例要求有效的会话身份。
+            matched = and_(
+                ~self._has_runtime_definition(),
+                ctx.auth.identity is None,
+                or_(task.assignee_id == ctx.user_id,
+                    and_(task.assignee_id.is_(None), task.assignee_role.in_(ctx.role_codes))),
+            )
+        else:
+            identity, duty = ctx.runtime_identity
+            matched = or_(
+                and_(task.assignee_id == ctx.user_id, or_(
+                    self._has_runtime_definition(), task.assignee_role.is_(None), task.assignee_role == duty,
+                )),
+                and_(task.assignee_id.is_(None), task.candidate_key == f"role:{duty}"),
+            )
+            if identity.dept_id is not None:
+                matched = and_(matched, ApprovalInstanceModel.dept_id == identity.dept_id)
+            if duty in DEPT_GRANTED_ROLES:
+                matched = and_(matched, await period_dept_scope_filter(
+                    ctx.auth, ctx.db, ApprovalInstanceModel.period_id, ApprovalInstanceModel.dept_id,
+                ))
+        pending = (
+            self._instance_select(
+                task_id=WorkflowTaskModel.id,
+                node_label=func.coalesce(ApprovalNodeModel.node_name, ApprovalNodeModel.node_code),
+            )
+            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+            .join(
+                ApprovalNodeModel,
+                and_(
+                    ApprovalNodeModel.id == WorkflowTaskModel.node_id,
+                    ApprovalNodeModel.instance_id == ApprovalInstanceModel.id,
+                    ApprovalNodeModel.round == WorkflowTaskModel.round,
+                ),
+            )
+            .where(
+                ApprovalInstanceModel.status == INSTANCE_PENDING,
+                ApprovalNodeModel.status == NODE_STATUS_PENDING,
+                ApprovalNodeModel.is_deleted.is_(False),
+                WorkflowTaskModel.status == TASK_PENDING,
+                WorkflowTaskModel.round == ApprovalInstanceModel.round,
+                WorkflowTaskModel.is_deleted.is_(False),
+                matched,
+            )
+        )
+
+        if biz_type:
+            pending = pending.where(ApprovalInstanceModel.biz_type == biz_type)
+        if biz_id is not None:
+            pending = pending.where(ApprovalInstanceModel.biz_id == biz_id)
+        if instance_id is not None:
+            pending = pending.where(ApprovalInstanceModel.id == instance_id)
+        if ctx.runtime_identity is None:
+            return pending
+
+        defined = self._has_runtime_definition()
+        live_task_ids = await self._live_runtime_tasks(ctx, pending.where(defined), ctx.runtime_identity[1])
+        if ctx.db.get_bind().dialect.name == "postgresql":
+            matches_live_task = task.id == any_(literal(live_task_ids, ARRAY(Integer())))
+        else:
+            matches_live_task = task.id.in_(live_task_ids)
+        return pending.where(or_(~defined, matches_live_task))
+
+    @staticmethod
+    async def _live_runtime_tasks(ctx: InboxContext, pending: Select, duty: str) -> list[int]:
+        """重新解析 SQL 初筛命中的候选人；校验结果先于最终计数与分页。"""
+        candidates = (
+            await ctx.db.execute(pending.with_only_columns(
+                WorkflowTaskModel.id, ApprovalNodeModel.node_key, ApprovalInstanceModel,
+                maintain_column_froms=True,
+            ))
+        ).all()
+        checker = WorkflowPermissionChecker(ctx.auth)
+        operator = PersonRef(user_id=ctx.user_id)
+        definitions: dict[int, WorkflowDefinitionDocument | None] = {}
+        contexts: dict[int, WorkflowContext] = {}
+        visible: list[int] = []
+        for task_id, node_key, instance in candidates:
+            if instance.id not in definitions:
+                try:
+                    definitions[instance.id] = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot)
+                except ValidationError:
+                    definitions[instance.id] = None
+            document = definitions[instance.id]
+            node = next((node for node in document.nodes if node.key == node_key), None) if document else None
+            if node is None or node.handler is None:
+                continue
+            adapter = workflow_adapters.get(instance.biz_type)
+            try:
+                if instance.id not in contexts:
+                    if adapter is not None:
+                        contexts[instance.id] = await build_workflow_context(ctx.db, adapter, instance)
+                    else:
+                        # 适配器缺席时，仅使用仓库通用的、已落库的流程字段解析候选人。
+                        contexts[instance.id] = WorkflowContext(
+                            biz_type=instance.biz_type, biz_id=instance.biz_id,
+                            period_id=instance.period_id, dept_id=instance.dept_id,
+                            submitter=PersonRef(user_id=instance.submitter_id),
+                        )
+                context = contexts[instance.id]
+                if duty == ROLE_EDITOR:
+                    # 模块和字段权限由适配器确定，编辑者必须能执行节点的编辑操作。
+                    allowed = adapter is not None and await checker.check(
+                        ctx.db, operator=operator, node=node, action=ACTION_EDIT, context=context,
+                    )
+                else:
+                    people = await checker.resolver.resolve(ctx.db, node.handler, context)
+                    allowed = any(
+                        person.user_id == ctx.user_id and (person.role_code is None or person.role_code == duty)
+                        for person in people
+                    )
+            except CustomException:
+                continue
+            if allowed:
+                visible.append(task_id)
+        return visible
+
+    def _done(self, ctx: InboxContext) -> Select:
         acted = (
             select(
-                ApprovalLogModel.instance_id.label("instance_id"),
+                ApprovalLogModel.instance_id,
                 func.max(ApprovalLogModel.created_time).label("acted_at"),
             )
             .where(
                 ApprovalLogModel.operator_id == ctx.user_id,
-                ApprovalLogModel.action.in_((ACTION_APPROVE, ACTION_REJECT)),
+                ApprovalLogModel.action.in_((ACTION_APPROVE, ACTION_REJECT, ACTION_SIGN, ACTION_CONFIRM)),
                 ApprovalLogModel.is_deleted.is_(False),
             )
             .group_by(ApprovalLogModel.instance_id)
             .subquery()
         )
-        conditions = [
-            ApprovalInstanceModel.is_deleted.is_(False),
-            ApprovalInstanceModel.biz_type.notin_(excluded),
-        ]
-        if biz_id is not None:
-            conditions.append(ApprovalInstanceModel.biz_id == biz_id)
-        return (
-            self._instance_select(acted_at=acted.c.acted_at, sort_time=acted.c.acted_at)
-            .select_from(ApprovalInstanceModel)
-            .join(acted, acted.c.instance_id == ApprovalInstanceModel.id)
-            .where(*conditions)
+        return self._instance_select(acted_at=acted.c.acted_at, sort_time=acted.c.acted_at).join(
+            acted, acted.c.instance_id == ApprovalInstanceModel.id
         )
 
-    def _initiated(self, ctx: InboxContext, excluded: tuple[str, ...], biz_id: int | None) -> Select:
-        conditions = [
-            ApprovalInstanceModel.is_deleted.is_(False),
-            ApprovalInstanceModel.submitter_id == ctx.user_id,
-            ApprovalInstanceModel.biz_type.notin_(excluded),
-        ]
-        if biz_id is not None:
-            conditions.append(ApprovalInstanceModel.biz_id == biz_id)
-        return self._instance_select().where(*conditions)
+    def _cc(self, ctx: InboxContext) -> Select:
+        outbox = WorkflowOutboxModel
+        received_at = func.coalesce(outbox.created_time, ApprovalInstanceModel.submitted_at)
+        return (
+            self._instance_select(
+                status=literal(KIND_CC),
+                submitted_at=received_at,
+                sort_time=received_at,
+                node_label=outbox.payload["node_key"].as_string(),
+                outbox_id=outbox.id,
+            )
+            .join(outbox, outbox.aggregate_id == cast(ApprovalInstanceModel.id, String()))
+            .where(
+                outbox.aggregate_type == "instance",
+                outbox.event_type == EVENT_CC_SENT,
+                outbox.is_deleted.is_(False),
+                _cc_recipient_filter(ctx),
+            )
+        )
 
     @staticmethod
     def _instance_select(
-        *, node_label: Any = None, acted_at: Any = None, sort_time: Any = None
+        *, node_label: Any = None, acted_at: Any = None, sort_time: Any = None,
+        submitted_at: Any = None, status: Any = None, task_id: Any = None, outbox_id: Any = None,
     ) -> Select:
-        submitted = ApprovalInstanceModel.submitted_at
+        submitted = ApprovalInstanceModel.submitted_at if submitted_at is None else submitted_at
         return item_select(
             biz_type=ApprovalInstanceModel.biz_type,
             biz_id=ApprovalInstanceModel.biz_id,
-            title=func.coalesce(ApprovalInstanceModel.biz_title, ApprovalInstanceModel.biz_type),
-            status=ApprovalInstanceModel.status,
+            title=func.coalesce(
+                func.nullif(ApprovalInstanceModel.biz_title, ""),
+                _concat(ApprovalInstanceModel.biz_type, literal("#"), _text(ApprovalInstanceModel.biz_id)),
+            ),
+            status=ApprovalInstanceModel.status if status is None else status,
             submitted_at=submitted,
             sort_time=sort_time if sort_time is not None else submitted,
             acted_at=acted_at,
@@ -1034,7 +1114,9 @@ class WorkflowEngineSource:
             total_rounds=ApprovalInstanceModel.total_nodes,
             instance_id=ApprovalInstanceModel.id,
             node_label=node_label,
-        )
+            task_id=task_id,
+            outbox_id=outbox_id,
+        ).select_from(ApprovalInstanceModel).where(ApprovalInstanceModel.is_deleted.is_(False))
 
     async def detail(
         self,
@@ -1075,9 +1157,15 @@ class WorkflowEngineSource:
                 .order_by(ApprovalLogModel.id.asc())
             )
         ).scalars().all()
-        await self._assert_visible(ctx, instance, tasks, logs)
-
-        active_nodes = [node for node in nodes if node.round == instance.round and node.status in (NODE_STATUS_WAITING, NODE_STATUS_PENDING)]
+        runtime = bool(instance.definition_id or instance.definition_version_id or instance.definition_snapshot or tasks)
+        active_nodes = [
+            node for node in nodes
+            if instance.status == INSTANCE_PENDING
+            and (
+                (runtime and node.round == instance.round and node.status in (NODE_STATUS_WAITING, NODE_STATUS_PENDING))
+                or (not runtime and node.seq == instance.current_seq and node.status == NODE_STATUS_PENDING)
+            )
+        ]
         handler_names = await self._handler_names(ctx, active_nodes)
         node_names = {
             (node.node_key or node.node_code): (node.node_name or node.node_code) for node in nodes
@@ -1117,12 +1205,18 @@ class WorkflowEngineSource:
                     state="rejected" if log.action == ACTION_REJECT else "done",
                 )
             )
-        actions = self._actions(ctx, active_nodes, tasks)
+        eligible_node_ids: set[int] = set()
+        if runtime and active_nodes:
+            pending = await self._runtime_todo(ctx, instance_id=instance.id)
+            eligible_task_ids = {row.task_id for row in await ctx.db.execute(pending)}
+            eligible_node_ids = {task.node_id for task in tasks if task.id in eligible_task_ids}
+        actions = self._actions(active_nodes, eligible_node_ids)
         definition_name = await self._definition_name(ctx, instance.definition_id)
+        source = get_business_source(instance.biz_type)
         item = InboxItemSchema(
-            key=f"{instance.biz_type}:{instance.biz_id}:{instance.id}",
+            key=f"instance:{instance.id}",
             biz_type=instance.biz_type,
-            biz_type_label=instance.biz_type,
+            biz_type_label=source.meta.label if source is not None else instance.biz_type,
             biz_id=instance.biz_id,
             instance_id=instance.id,
             title=instance.biz_title or f"{instance.biz_type}#{instance.biz_id}",
@@ -1180,38 +1274,6 @@ class WorkflowEngineSource:
             raise CustomException(msg="流程实例不存在", code=RET.NOT_FOUND.code)
         return row
 
-    async def _assert_visible(
-        self,
-        ctx: InboxContext,
-        instance: ApprovalInstanceModel,
-        tasks: Sequence[WorkflowTaskModel],
-        logs: Sequence[ApprovalLogModel],
-    ) -> None:
-        """可见性 = 参与人：提交人 / 处理人（含角色候选人）/ 操作过 / 抄送对象。"""
-        if instance.submitter_id == ctx.user_id:
-            return
-        if any(log.operator_id == ctx.user_id for log in logs):
-            return
-        for task in tasks:
-            if task.assignee_id == ctx.user_id:
-                return
-            if task.assignee_id is None and task.assignee_role and task.assignee_role in ctx.role_codes:
-                return
-        cc_rows = (
-            await ctx.db.execute(
-                select(WorkflowOutboxModel.payload).where(
-                    WorkflowOutboxModel.event_type == EVENT_CC_SENT,
-                    WorkflowOutboxModel.aggregate_id == str(instance.id),
-                    WorkflowOutboxModel.is_deleted.is_(False),
-                )
-            )
-        ).scalars().all()
-        for payload in cc_rows:
-            recipients = (payload or {}).get("recipients") or []
-            if any(str(item.get("user_id")) == str(ctx.user_id) for item in recipients):
-                return
-        raise CustomException(msg="无权查看该流程", code=RET.FORBIDDEN.code)
-
     async def _handler_names(
         self, ctx: InboxContext, nodes: Sequence[ApprovalNodeModel]
     ) -> dict[int, list[str]]:
@@ -1240,26 +1302,16 @@ class WorkflowEngineSource:
 
     @staticmethod
     def _actions(
-        ctx: InboxContext,
         active_nodes: Sequence[ApprovalNodeModel],
-        tasks: Sequence[WorkflowTaskModel],
+        eligible_node_ids: set[int],
     ) -> list[InboxActionSchema]:
         actions: list[InboxActionSchema] = []
         seen: set[str] = set()
         for node in active_nodes:
-            candidate = any(
-                task.node_id == node.id
-                and task.status == TASK_PENDING
-                and (
-                    task.assignee_id == ctx.user_id
-                    or (task.assignee_id is None and task.assignee_role in ctx.role_codes)
-                )
-                for task in tasks
-            )
-            if not candidate:
+            if node.id not in eligible_node_ids:
                 continue
             for operation in (node.operation_whitelist or {}).get("operations") or []:
-                if operation in {"approve", "reject", "sign", "confirm"} and operation not in seen:
+                if operation in {"approve", "reject", "sign", "confirm", ACTION_EDIT} and operation not in seen:
                     seen.add(operation)
                     actions.append(_action(operation, _action_label(operation)))
         return actions
@@ -1276,57 +1328,25 @@ class WorkflowEngineSource:
 
 
 # ==================== 抄送（Outbox）====================
-@dataclass(frozen=True, slots=True)
-class CcEvent:
-    """一条抄送事件；payload 内是收件人快照。"""
+def _cc_recipient_filter(ctx: InboxContext) -> Any:
+    payload = WorkflowOutboxModel.payload
+    dialect = ctx.db.get_bind().dialect.name
+    recipients = [{"recipients": [{"user_id": user_id}]} for user_id in (ctx.user_id, str(ctx.user_id))]
+    if dialect == "postgresql":
+        return or_(*(type_coerce(payload, JSONB()).contains(recipient) for recipient in recipients))
+    if dialect in {"mysql", "mariadb"}:
+        return or_(*(func.json_contains(payload, json.dumps(recipient)) == 1 for recipient in recipients))
 
-    outbox_id: int
-    instance_id: int
-    node_key: str | None
-    created_at: datetime | None
-
-
-async def load_cc_events(ctx: InboxContext) -> list[CcEvent]:
-    """读取最近的 CC 事件并在内存中按收件人过滤。
-
-    事件量小（仅 CC 节点产生），扫描窗口有上限；不使用 JSON 文本匹配，
-    避免依赖各数据库 JSON 序列化后的空白格式。
-    """
-    rows = (
-        await ctx.db.execute(
-            select(
-                WorkflowOutboxModel.id,
-                WorkflowOutboxModel.aggregate_id,
-                WorkflowOutboxModel.payload,
-                WorkflowOutboxModel.created_time,
-            )
-            .where(
-                WorkflowOutboxModel.event_type == EVENT_CC_SENT,
-                WorkflowOutboxModel.is_deleted.is_(False),
-            )
-            .order_by(WorkflowOutboxModel.id.desc())
-            .limit(CC_SCAN_LIMIT)
-        )
-    ).all()
-    events: list[CcEvent] = []
-    for row in rows:
-        payload = dict(row.payload or {})
-        recipients = payload.get("recipients") or []
-        if not any(str(item.get("user_id")) == str(ctx.user_id) for item in recipients):
-            continue
-        try:
-            instance_id = int(row.aggregate_id)
-        except (TypeError, ValueError):
-            continue
-        events.append(
-            CcEvent(
-                outbox_id=row.id,
-                instance_id=instance_id,
-                node_key=payload.get("node_key"),
-                created_at=row.created_time,
-            )
-        )
-    return events
+    # SQLite JSON1 展开收件人数组。仅对 JSON 对象取 user_id，兼容旧事件中的字符串 ID。
+    entry = func.json_each(payload, "$.recipients").table_valued("value", "type")
+    recipient = case((entry.c.type == "object", entry.c.value), else_="{}")
+    return and_(
+        func.json_type(payload, "$.recipients") == "array",
+        select(literal(1)).select_from(entry).where(
+            func.json_type(recipient, "$.user_id").in_(("integer", "text")),
+            cast(func.json_extract(recipient, "$.user_id"), String()) == str(ctx.user_id),
+        ).exists(),
+    )
 
 
 # ==================== 详情辅助 ====================
@@ -1451,7 +1471,8 @@ async def _review_timeline(
     return timeline
 
 
-def _contract_summary(contract: ContractModel) -> list[InboxSummaryFieldSchema]:    return [
+def _contract_summary(contract: ContractModel) -> list[InboxSummaryFieldSchema]:
+    return [
         InboxSummaryFieldSchema(label="考核部门", value=contract.dept_name or "—"),
         InboxSummaryFieldSchema(label="部门负责人", value=contract.party_b_name or contract.owner_name or "—"),
         InboxSummaryFieldSchema(label="分管EMT", value=contract.emt_name or "—"),
@@ -1565,7 +1586,6 @@ def get_business_source(biz_type: str) -> Any | None:
 __all__ = [
     "BUSINESS_SOURCES",
     "BUSINESS_SOURCE_BY_TYPE",
-    "CcEvent",
     "ContractApprovalSource",
     "ContractSignSource",
     "ENGINE_SOURCE",
@@ -1579,5 +1599,4 @@ __all__ = [
     "WorkflowEngineSource",
     "get_business_source",
     "item_select",
-    "load_cc_events",
 ]

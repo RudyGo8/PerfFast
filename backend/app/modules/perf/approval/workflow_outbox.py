@@ -34,6 +34,7 @@ class OutboxEvent:
     payload: Mapping[str, Any]
     dedup_key: str
     attempt: int
+    submitter_id: int | None = None
 
 
 OutboxHandler = Callable[[AsyncSession, OutboxEvent], Awaitable[None]]
@@ -46,6 +47,7 @@ _EVENT_COLUMNS = (
     WorkflowOutboxModel.dedup_key,
     WorkflowOutboxModel.attempts,
     WorkflowOutboxModel.version,
+    WorkflowOutboxModel.created_id,
 )
 
 
@@ -93,6 +95,7 @@ class WorkflowOutboxPublisher:
                 payload=dict(row.payload or {}),
                 dedup_key=row.dedup_key,
                 attempt=row.attempts + 1,
+                submitter_id=row.created_id,
             )
             try:
                 async with db.begin_nested():

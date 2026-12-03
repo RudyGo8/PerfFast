@@ -18,7 +18,7 @@ import hashlib
 import json
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 
 from .interfaces import (
@@ -75,6 +76,7 @@ from .workflow_constants import (
     EVENT_NODE_COMPLETED,
     EVENT_SERVICE_COMPLETED,
     EVENT_TASK_COMPLETED,
+    EVENT_TASK_CREATED,
     INSTANCE_APPROVED,
     INSTANCE_PENDING,
     INSTANCE_REJECTED,
@@ -108,6 +110,8 @@ from .workflow_constants import (
     TASK_SKIPPED,
     VERSION_PUBLISHED,
 )
+from .workflow_identity import WorkflowPermissionChecker, WorkflowPersonResolver
+from .workflow_registry import workflow_adapters, workflow_services
 from .workflow_schema import (
     WorkflowConditionGroupSchema,
     WorkflowConditionSchema,
@@ -139,10 +143,48 @@ class _Token:
     parent_node_id: int | None = None
 
 
+async def build_workflow_context(
+    db: AsyncSession,
+    adapter: BusinessAdapter,
+    instance: ApprovalInstanceModel,
+    variables: Mapping[str, Any] | None = None,
+) -> WorkflowContext:
+    """由业务适配器构建可信上下文；流程变量不能覆盖权限相关字段。
+
+    待办中心等只读消费者复用同一函数，保证读取与执行使用同一身份口径。
+    """
+    context = await adapter.build_context(db, instance.id)
+    if (
+        (instance.dept_id is not None and instance.dept_id != context.dept_id)
+        or (instance.period_id is not None and instance.period_id != context.period_id)
+    ):
+        raise CustomException(msg="流程周期或责任部门与业务对象不一致", code=RET.FORBIDDEN.code)
+    stored = instance.payload_snapshot or {}
+    merged = dict(stored.get("variables") or {})
+    if variables:
+        merged.update(variables)
+    # 权限参数只由业务适配器提供，流程变量不能覆盖或补充。
+    merged.pop("module", None)
+    merged.pop("field_object", None)
+    merged.update(context.variables)
+    submitter = context.submitter
+    if submitter.user_id != instance.submitter_id:
+        submitter = PersonRef(user_id=instance.submitter_id)
+
+    return replace(
+        context,
+        submitter=submitter,
+        variables=merged,
+        biz_type=context.biz_type or instance.biz_type,
+        biz_id=context.biz_id or instance.biz_id,
+    )
+
+
 class WorkflowRuntimeEngine:
     """持久化工作流运行引擎。
 
     依赖通过构造器注入；生产环境必须同时提供 resolver 与 checker，否则拒绝任何执行。
+    默认使用与流程定义管理共享的服务注册表，显式注入的 services 仅用于当前引擎。
     """
 
     def __init__(
@@ -155,8 +197,26 @@ class WorkflowRuntimeEngine:
     ) -> None:
         self.resolver = resolver
         self.checker = checker
-        self.adapters = dict(adapters or {})
-        self.services = dict(services or {})
+        # 未显式传入时直接引用全局注册表，业务模块注册一次即可被请求级引擎复用。
+        self.adapters = workflow_adapters if adapters is None else dict(adapters)
+        self.services = workflow_services if services is None else dict(services)
+
+    @classmethod
+    def for_auth(
+        cls,
+        auth: AuthSchema,
+        *,
+        adapters: Mapping[str, BusinessAdapter] | None = None,
+        services: Mapping[str, ServiceHandler] | None = None,
+    ) -> WorkflowRuntimeEngine:
+        """使用当前请求的会话身份构造运行引擎。"""
+        resolver = WorkflowPersonResolver()
+        return cls(
+            resolver=resolver,
+            checker=WorkflowPermissionChecker(auth, resolver),
+            adapters=adapters,
+            services=services,
+        )
 
     def register_adapter(self, adapter: BusinessAdapter) -> None:
         self.adapters[adapter.biz_type] = adapter
@@ -243,7 +303,12 @@ class WorkflowRuntimeEngine:
         except IntegrityError as exc:
             raise CustomException(msg="该业务对象已有进行中的流程", code=RET.CONFLICT.code) from exc
 
-        context = await self._build_context(db, adapter, instance, merged_variables, submitter)
+        context = await self._build_context(db, adapter, instance, merged_variables)
+        # 请求未显式传入时，以业务适配器提供的周期/责任部门为准并落库。
+        if instance.dept_id is None:
+            instance.dept_id = context.dept_id
+        if instance.period_id is None:
+            instance.period_id = context.period_id
         await self._assert_instance_permission(
             db, action=ACTION_SUBMIT, operator=submitter, context=context
         )
@@ -309,7 +374,7 @@ class WorkflowRuntimeEngine:
         )
         if idempotency_key:
             replayed = await self._idempotent_replay(
-                db, key=idempotency_key, operator=operator, action=action, request_hash=request_hash
+                db, key=idempotency_key, operator=operator, action=action, request_hash=request_hash, task_id=task_id
             )
             if replayed is not None:
                 return replayed
@@ -328,19 +393,10 @@ class WorkflowRuntimeEngine:
         document = await self._document(instance)
         node_def = self._node_def(document, node.node_key)
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
+        context = await self._build_context(db, adapter, instance, None)
 
-        snapshot = TaskSnapshot(
-            task_id=task.id,
-            node_key=node.node_key or "",
-            candidate_key=task.candidate_key,
-            assignee_id=task.assignee_id,
-            assignee_name=task.assignee_name,
-            assignee_role=task.assignee_role,
-            round=task.round,
-        )
         await self._assert_task_permission(
-            db, task=snapshot, operator=operator, action=action, context=context
+            db, task=self._task_snapshot(task, node), operator=operator, action=action, context=context
         )
         allowed = (node.operation_whitelist or {}).get("operations") or []
         if action not in allowed:
@@ -463,7 +519,7 @@ class WorkflowRuntimeEngine:
         if instance.submitter_id != operator.user_id:
             raise CustomException(msg="仅提交人可重新提交", code=RET.FORBIDDEN.code)
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
+        context = await self._build_context(db, adapter, instance, None)
         await self._assert_instance_permission(db, action=ACTION_RESUBMIT, operator=operator, context=context)
         await adapter.validate_submit(db, context)
 
@@ -549,7 +605,7 @@ class WorkflowRuntimeEngine:
         if acted:
             raise CustomException(msg="审批已推进，无法撤回", code=RET.CONFLICT.code)
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
+        context = await self._build_context(db, adapter, instance, None)
         await self._assert_instance_permission(db, action=ACTION_WITHDRAW, operator=operator, context=context)
         await self._cancel_active(db, instance, operator, status=NODE_STATUS_CANCELLED, task_status=TASK_CANCELLED)
         await self._terminate_instance(
@@ -599,7 +655,7 @@ class WorkflowRuntimeEngine:
         if instance.status != INSTANCE_PENDING:
             raise CustomException(msg="流程已结束，无法取消", code=RET.CONFLICT.code)
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
+        context = await self._build_context(db, adapter, instance, None)
         await self._assert_instance_permission(db, action=ACTION_CANCEL, operator=operator, context=context)
         await self._cancel_active(db, instance, operator, status=NODE_STATUS_CANCELLED, task_status=TASK_CANCELLED)
         await self._terminate_instance(
@@ -649,7 +705,7 @@ class WorkflowRuntimeEngine:
         self._require_dependencies()
         instance = await self._lock_instance(db, instance_id)
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
+        context = await self._build_context(db, adapter, instance, None)
         await self._assert_instance_permission(db, action=ACTION_ARCHIVE, operator=operator, context=context)
         if instance.status not in {INSTANCE_APPROVED, INSTANCE_REJECTED, INSTANCE_WITHDRAWN, INSTANCE_TERMINATED}:
             raise CustomException(msg="仅终态流程可归档", code=RET.CONFLICT.code)
@@ -667,8 +723,7 @@ class WorkflowRuntimeEngine:
         if instance.status != INSTANCE_PENDING:
             return await self.detail(db, instance.id)
         adapter = self._adapter(instance.biz_type)
-        fallback = PersonRef(user_id=instance.submitter_id, name=None)
-        context = await self._build_context(db, adapter, instance, None, fallback)
+        context = await self._build_context(db, adapter, instance, None)
         document = await self._document(instance)
         waiting = (
             await db.execute(
@@ -1127,7 +1182,7 @@ class WorkflowRuntimeEngine:
         self._queue_next(queue, document, node_def, branch_key, parent_id)
         if queue:
             adapter = self._adapter(instance.biz_type)
-            context = await self._build_context(db, adapter, instance, None, PersonRef())
+            context = await self._build_context(db, adapter, instance, None)
             await self._run_tokens(
                 db, instance=instance, document=document, tokens=list(queue), context=context, operator=None
             )
@@ -1307,6 +1362,13 @@ class WorkflowRuntimeEngine:
             await db.flush()
         except IntegrityError as exc:
             raise CustomException(msg="任务已生成，请勿重复执行", code=RET.CONFLICT.code) from exc
+        await self._emit(
+            db,
+            event_type=EVENT_TASK_CREATED,
+            instance=instance,
+            payload={"task_id": task.id, "node_id": node.id, "recipient_id": task.assignee_id},
+            dedup_key=f"task:{task.id}:created",
+        )
         return task
 
     async def _complete_node(
@@ -1459,23 +1521,8 @@ class WorkflowRuntimeEngine:
         adapter: BusinessAdapter,
         instance: ApprovalInstanceModel,
         variables: Mapping[str, Any] | None,
-        fallback: PersonRef,
     ) -> WorkflowContext:
-        context = await adapter.build_context(db, instance.id)
-        stored = instance.payload_snapshot or {}
-        merged = dict(stored.get("variables") or {})
-        if variables:
-            merged.update(variables)
-        submitter = context.submitter if context.submitter.user_id else fallback
-        from dataclasses import replace
-
-        return replace(
-            context,
-            submitter=submitter,
-            variables=merged,
-            biz_type=context.biz_type or instance.biz_type,
-            biz_id=context.biz_id or instance.biz_id,
-        )
+        return await build_workflow_context(db, adapter, instance, variables)
 
     async def _document(self, instance: ApprovalInstanceModel) -> WorkflowDefinitionDocument:
         raw = instance.definition_snapshot
@@ -1582,9 +1629,7 @@ class WorkflowRuntimeEngine:
         instance.version += 1
         await db.flush()
         adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(
-            db, adapter, instance, None, PersonRef(user_id=instance.submitter_id)
-        )
+        context = await self._build_context(db, adapter, instance, None)
         await adapter.on_terminal(db, context, INSTANCE_APPROVED)
         await self._emit(
             db,
@@ -1670,7 +1715,14 @@ class WorkflowRuntimeEngine:
         await db.flush()
 
     async def _idempotent_replay(
-        self, db: AsyncSession, *, key: str, operator: PersonRef, action: str, request_hash: str
+        self,
+        db: AsyncSession,
+        *,
+        key: str,
+        operator: PersonRef,
+        action: str,
+        request_hash: str,
+        task_id: int | None = None,
     ) -> WorkflowRuntimeInstanceOutSchema | None:
         """命中幂等键时先校验绑定关系与访问资格，再返回首次结果。
 
@@ -1686,13 +1738,26 @@ class WorkflowRuntimeEngine:
             return None
         stored = log.detail if isinstance(log.detail, dict) else {}
         if (
-            log.operator_id != operator.user_id
+            log.is_deleted
+            or log.operator_id != operator.user_id
             or log.action != action
+            or log.task_id != task_id
             or stored.get("request_hash") != request_hash
         ):
             raise CustomException(msg="幂等键已被其他请求使用", code=RET.CONFLICT.code)
         instance = await self._load_instance(db, log.instance_id)
-        await self._assert_instance_access(db, instance, operator=operator, action=log.action)
+        adapter = self._adapter(instance.biz_type)
+        context = await self._build_context(db, adapter, instance, None)
+        if task_id is not None:
+            task = await self._load_task(db, task_id)
+            node = await self._load_node(db, task.node_id)
+            if task.instance_id != instance.id or node.id != log.node_id or task.round != log.round:
+                raise CustomException(msg="无权处理该任务", code=RET.FORBIDDEN.code)
+            await self._assert_task_permission(
+                db, task=self._task_snapshot(task, node), operator=operator, action=action, context=context, replay=True
+            )
+        else:
+            await self._assert_instance_permission(db, action=action, operator=operator, context=context)
         return await self.detail(db, instance.id)
 
     @staticmethod
@@ -1714,32 +1779,6 @@ class WorkflowRuntimeEngine:
             material["request"] = extra
         canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(canonical.encode()).hexdigest()
-
-    async def _assert_instance_access(
-        self, db: AsyncSession, instance: ApprovalInstanceModel, *, operator: PersonRef, action: str
-    ) -> None:
-        """幂等回放的数据访问校验：提交人、任务处理人，或校验器当前仍允许该动作。"""
-        if instance.submitter_id == operator.user_id:
-            return
-        owns = (
-            await db.execute(
-                select(WorkflowTaskModel.id)
-                .where(
-                    WorkflowTaskModel.instance_id == instance.id,
-                    WorkflowTaskModel.assignee_id == operator.user_id,
-                )
-                .limit(1)
-            )
-        ).scalar()
-        if owns is not None:
-            return
-        if self.checker is None:
-            raise CustomException(msg="未注入权限校验器，拒绝访问", code=RET.SERVERERR.code)
-        adapter = self._adapter(instance.biz_type)
-        context = await self._build_context(db, adapter, instance, None, operator)
-        if await self.checker.check_instance(db, operator=operator, action=action, context=context):
-            return
-        raise CustomException(msg="无权查看该流程", code=RET.FORBIDDEN.code)
 
     def _resolve_reject_target(
         self, document: WorkflowDefinitionDocument, target: str | None, rejected_key: str | None
@@ -1833,12 +1872,31 @@ class WorkflowRuntimeEngine:
                 code=RET.SERVERERR.code,
             )
 
+    @staticmethod
+    def _task_snapshot(task: WorkflowTaskModel, node: ApprovalNodeModel) -> TaskSnapshot:
+        return TaskSnapshot(
+            task_id=task.id,
+            node_key=node.node_key or "",
+            candidate_key=task.candidate_key,
+            assignee_id=task.assignee_id,
+            assignee_name=task.assignee_name,
+            assignee_role=task.assignee_role,
+            round=task.round,
+        )
+
     async def _assert_task_permission(
-        self, db: AsyncSession, *, task: TaskSnapshot, operator: PersonRef, action: str, context: WorkflowContext
+        self,
+        db: AsyncSession,
+        *,
+        task: TaskSnapshot,
+        operator: PersonRef,
+        action: str,
+        context: WorkflowContext,
+        replay: bool = False,
     ) -> None:
         assert self.checker is not None
         allowed = await self.checker.check_task(
-            db, task=task, operator=operator, action=action, context=context
+            db, task=task, operator=operator, action=action, context=context, replay=replay
         )
         if not allowed:
             raise CustomException(msg="无权处理该任务", code=RET.FORBIDDEN.code)
@@ -1935,4 +1993,4 @@ class WorkflowRuntimeEngine:
         return sorted(innermost or candidates)[0]
 
 
-__all__ = ["WorkflowRuntimeEngine"]
+__all__ = ["WorkflowRuntimeEngine", "build_workflow_context"]

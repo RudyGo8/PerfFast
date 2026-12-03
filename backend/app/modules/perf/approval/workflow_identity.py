@@ -55,7 +55,6 @@ from .interfaces import PersonRef, TaskSnapshot, WorkflowContext
 from .model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowTaskModel
 from .workflow_constants import (
     ACTION_CANCEL,
-    ACTION_COMMENT,
     ACTION_EDIT,
     ACTION_RESUBMIT,
     ACTION_SUBMIT,
@@ -401,6 +400,13 @@ class WorkflowPermissionChecker:
         self.auth = auth
         self.resolver = resolver or WorkflowPersonResolver()
 
+    async def active_identity(
+        self, db: AsyncSession, *, operator: PersonRef
+    ) -> tuple[EffectiveIdentity, str] | None:
+        """查询当前仍有效的业务身份与职责，供待办的读取范围筛选。"""
+        actor = await self._actor(db, operator)
+        return (actor[1], actor[2]) if actor is not None else None
+
     async def check(
         self,
         db: AsyncSession,
@@ -426,6 +432,7 @@ class WorkflowPermissionChecker:
         operator: PersonRef,
         action: str,
         context: WorkflowContext,
+        replay: bool = False,
     ) -> bool:
         actor = await self._actor(db, operator)
         if actor is None:
@@ -436,8 +443,8 @@ class WorkflowPermissionChecker:
         if (
             task_row is None
             or task_row.is_deleted
-            or task_row.status != TASK_PENDING
             or task_row.round != task.round
+            or (not replay and task_row.status != TASK_PENDING)
         ):
             return False
         # 人员任务必须是本人；角色任务必须仍持有该职责（协议允许 assignee 为空）。
@@ -450,13 +457,18 @@ class WorkflowPermissionChecker:
         if (
             instance is None
             or instance.is_deleted
-            or instance.status != INSTANCE_PENDING
-            or instance.round != task_row.round
             or not self._context_matches(instance, context)
+            or (not replay and (instance.status != INSTANCE_PENDING or instance.round != task_row.round))
         ):
             return False
         node_row = await db.get(ApprovalNodeModel, task_row.node_id)
-        if node_row is None or node_row.is_deleted or node_row.status != NODE_STATUS_PENDING:
+        if (
+            node_row is None
+            or node_row.is_deleted
+            or node_row.instance_id != instance.id
+            or node_row.round != task_row.round
+            or (not replay and node_row.status != NODE_STATUS_PENDING)
+        ):
             return False
 
         document = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot or {})
@@ -512,7 +524,7 @@ class WorkflowPermissionChecker:
     # ------------------------------------------------------------------ #
     async def _actor(
         self, db: AsyncSession, operator: PersonRef
-    ) -> tuple[UserModel, EffectiveIdentity, str | None] | None:
+    ) -> tuple[UserModel, EffectiveIdentity, str] | None:
         """返回 (当前用户, 生效身份, 身份职责)；任何一层不成立都拒绝。"""
         if not operator.user_id or not self.auth.user or operator.user_id != self.auth.user.id:
             return None
@@ -554,9 +566,15 @@ class WorkflowPermissionChecker:
         duty: str,
         context: WorkflowContext,
     ) -> PersonRef | None:
-        """重新解析当前候选人；快照里的人不在候选人中即视为授权已失效。"""
+        """重新解析当前候选人；快照里的人不在候选人中即视为授权已失效。
+
+        同一用户可能同时命中多个候选职责，以当前生效职责为准匹配，而不是取首个。
+        """
         for person in await self.resolver.resolve(db, rule, context):
-            if person.user_id == user_id or (person.user_id is None and person.role_code == duty):
+            if person.user_id is None:
+                if person.role_code == duty:
+                    return person
+            elif person.user_id == user_id and (person.role_code is None or person.role_code == duty):
                 return person
         return None
 
@@ -621,13 +639,15 @@ class WorkflowPermissionChecker:
     ) -> bool:
         if duty != ROLE_EDITOR:
             return True
-        if action not in {ACTION_EDIT, ACTION_COMMENT}:
+        if action != ACTION_EDIT or context.dept_id is None:
             return False
-        if context.dept_id is None:
+        module = WorkflowPersonResolver.editor_module(context)
+        if module is None:
             return False
         stmt = select(EditorAuthModel.id).where(
             EditorAuthModel.user_id == user_id,
             EditorAuthModel.dept_id == context.dept_id,
+            EditorAuthModel.module == module,
             EditorAuthModel.status == 0,
             EditorAuthModel.is_deleted.is_(False),
         )
@@ -636,9 +656,6 @@ class WorkflowPermissionChecker:
             if context.period_id is None
             else or_(EditorAuthModel.period_id.is_(None), EditorAuthModel.period_id == context.period_id)
         )
-        module = WorkflowPersonResolver.editor_module(context)
-        if module is not None:
-            stmt = stmt.where(EditorAuthModel.module == module)
         return await db.scalar(stmt.limit(1)) is not None
 
 

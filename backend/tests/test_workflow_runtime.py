@@ -11,9 +11,13 @@ from app.common.enums import RET
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.approval import engine as legacy_approval
+from app.modules.perf.approval.engine import ApprovalNodeSpec, ApprovalOperator
 from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
     ApprovalLogModel,
+    ApprovalNodeModel,
     WorkflowDefinitionModel,
     WorkflowOutboxModel,
     WorkflowTaskModel,
@@ -71,7 +75,7 @@ class FakeChecker:
     async def check(self, db, *, operator, node, action, context):
         return True
 
-    async def check_task(self, db, *, task, operator, action, context):
+    async def check_task(self, db, *, task, operator, action, context, replay=False):
         self.actions.append(("task", action))
         return True
 
@@ -243,6 +247,74 @@ async def test_serial_start_and_approve(runtime_db) -> None:
     assert {log.action for log in logs} >= {"submit", "approve"}
     outbox = (await runtime_db.execute(select(WorkflowOutboxModel))).scalars().all()
     assert {event.event_type for event in outbox} >= {"workflow.instance.started", "workflow.instance.finished"}
+    task_created = [event for event in outbox if event.event_type == "workflow.task.created"]
+    assert {event.dedup_key for event in task_created} == {f"task:{task.id}:created" for task in result.tasks}
+    assert {tuple(event.payload[key] for key in ("task_id", "node_id", "recipient_id")) for event in task_created} == {
+        (task.id, task.node_id, task.assignee_id) for task in result.tasks
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["detail", "act", "withdraw", "resubmit", "todo"])
+async def test_legacy_approval_rejects_runtime_instances(runtime_db, operation):
+    runtime, instance = await start_engine(runtime_db, serial_flow())
+    operator = ApprovalOperator(id=1)
+    if operation == "resubmit":
+        await runtime.act(runtime_db, task_id=instance.tasks[0].id, operator=PersonRef(user_id=1), action="reject")
+    if operation in {"act", "todo"}:
+        row = await runtime_db.get(ApprovalNodeModel, instance.tasks[0].node_id)
+        row.assignee_id = operator.id
+        await runtime_db.flush()
+    if operation == "todo":
+        assert await legacy_approval.list_todo(runtime_db, operator=operator) == []
+        return
+
+    with pytest.raises(CustomException) as denied:
+        if operation == "detail":
+            await legacy_approval.get_detail(runtime_db, instance.id)
+        elif operation == "act":
+            await legacy_approval.act(runtime_db, instance.id, operator, "approve")
+        elif operation == "withdraw":
+            await legacy_approval.withdraw(runtime_db, instance.id, operator)
+        else:
+            await legacy_approval.resubmit(runtime_db, instance.id, operator)
+    assert denied.value.code == RET.NOT_FOUND.code
+
+
+@pytest.mark.asyncio
+async def test_legacy_approval_excludes_runtime_task_without_definition(runtime_db):
+    _, instance = await start_engine(runtime_db, serial_flow())
+    stored = await runtime_db.get(ApprovalInstanceModel, instance.id)
+    stored.definition_id = None
+    stored.definition_version_id = None
+    stored.definition_snapshot = None
+    await runtime_db.flush()
+
+    with pytest.raises(CustomException) as denied:
+        await legacy_approval.get_detail(runtime_db, instance.id)
+    assert denied.value.code == RET.NOT_FOUND.code
+
+
+@pytest.mark.asyncio
+async def test_legacy_resubmit_requires_original_submitter(runtime_db):
+    submitter, reviewer = ApprovalOperator(id=1), ApprovalOperator(id=2)
+    instance = await legacy_approval.submit(
+        runtime_db,
+        biz_type="demo",
+        biz_id=1,
+        nodes=[ApprovalNodeSpec(node_code="review", assignee_id=reviewer.id)],
+        submitter=submitter,
+    )
+    await legacy_approval.act(runtime_db, instance.id, reviewer, "reject")
+    with pytest.raises(CustomException) as denied:
+        await legacy_approval.resubmit(runtime_db, instance.id, reviewer)
+    assert denied.value.code == RET.FORBIDDEN.code
+
+    retried = await legacy_approval.resubmit(runtime_db, instance.id, submitter)
+    assert retried.status == "pending"
+    assert retried.round == 2
+    todo = await legacy_approval.list_todo(runtime_db, operator=reviewer)
+    assert [item.id for item, _ in todo] == [instance.id]
 
 
 @pytest.mark.asyncio

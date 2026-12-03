@@ -89,7 +89,7 @@ import { useTable } from "@/hooks/core/useTable";
 import WorkflowDesigner from "./WorkflowDesigner.vue";
 import { workflowPermissions } from "./model";
 
-defineOptions({ name: "ModulePerfWorkflow", inheritAttrs: false });
+defineOptions({ name: "ModulePerfWorkflowDesigner", inheritAttrs: false });
 
 const { t } = useI18n();
 const msg = (key: string) => t(`module_perf.workflow.${key}`);

@@ -114,8 +114,9 @@ class PermissionChecker(Protocol):
         operator: PersonRef,
         action: str,
         context: WorkflowContext,
+        replay: bool = False,
     ) -> bool:
-        """基于任务快照 + 当前身份做实时授权；快照过期或身份失效时返回 False。"""
+        """基于任务快照与当前身份授权。已匹配幂等记录时允许检查历史任务。"""
         ...
 
     async def check_instance(

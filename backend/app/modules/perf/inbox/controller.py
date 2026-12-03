@@ -14,6 +14,7 @@ from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
+from app.modules.perf.approval.workflow_notification import workflow_notification_revision
 
 from .constants import PERM_INBOX_QUERY
 from .schema import (
@@ -57,7 +58,7 @@ async def get_inbox_detail_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     biz_type: Annotated[str, Query(description="业务类型")],
     biz_id: Annotated[int, Query(ge=1, description="业务单据ID")],
-    instance_id: Annotated[int | None, Query(ge=1, description="引擎实例ID（引擎来源必填）")] = None,
+    instance_id: Annotated[int | None, Query(ge=1, description="引擎实例ID（指定具体实例）")] = None,
 ) -> JSONResponse:
     result = await InboxService(auth, db).detail(biz_type, biz_id, instance_id=instance_id)
     return SuccessResponse(data=result, msg="查询流程详情成功")
@@ -74,6 +75,19 @@ async def get_inbox_counts_controller(
 ) -> JSONResponse:
     result = await InboxService(auth, db).counts()
     return SuccessResponse(data=result, msg="查询待办数量成功")
+
+
+@InboxRouter.get(
+    "/notification-revision",
+    summary="查询当前收件人的工作流投递标记",
+    response_model=ResponseSchema[int],
+)
+async def get_inbox_notification_revision_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    revision = await workflow_notification_revision(db, auth.user.id)
+    return SuccessResponse(data=revision)
 
 
 @InboxRouter.get(

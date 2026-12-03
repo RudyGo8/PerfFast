@@ -3,7 +3,7 @@
 
   - 数据由后端统一投影：业务模块（合约审批/合约签署/指标变更/得分评审）与通用引擎
     共用同一分页与权限口径；计数与列表同源，避免两处维护待办口径。
-  - 页面只读：审批动作由后端返回 `actions` 决定，P2.2/P2.3 完成前统一禁用；
+  - 页面只读，审批在原业务入口处理；
     业务明细通过「打开业务页面」回原模块查看，敏感字段仍走原数据权限。
 -->
 <template>
@@ -68,6 +68,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
+import { useIntervalFn } from "@vueuse/core";
 import { computed, h, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElTag } from "element-plus";
@@ -346,6 +347,36 @@ async function loadCounts() {
     counts.value = null;
   }
 }
+
+let notificationRevision: number | undefined;
+let checkingRevision = false;
+const {
+  isActive: pollingNotifications,
+  pause: stopNotifications,
+  resume: startNotifications,
+} = useIntervalFn(checkNotifications, 30_000, { immediate: false, immediateCallback: true });
+
+async function checkNotifications() {
+  if (document.hidden || checkingRevision) return;
+  checkingRevision = true;
+  try {
+    const revision = (await PerfInboxAPI.notificationRevision()).data.data;
+    const changed = notificationRevision !== undefined && notificationRevision !== revision;
+    notificationRevision = revision;
+    if (changed && pollingNotifications.value) await Promise.all([loadCounts(), refreshData()]);
+  } catch {
+    // 短暂的轮询失败交给下一轮，当前列表仍可手动刷新。
+  } finally {
+    checkingRevision = false;
+  }
+}
+
+function resumeNotifications() {
+  if (!pollingNotifications.value) startNotifications();
+}
+onMounted(resumeNotifications);
+onActivated(resumeNotifications);
+onDeactivated(stopNotifications);
 
 async function loadMeta() {
   try {

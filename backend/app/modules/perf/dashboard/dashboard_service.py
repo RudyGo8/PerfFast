@@ -51,7 +51,7 @@ from app.modules.perf.contract.contract_service import (
     STATUS_DRAFT,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
-from app.modules.perf.inbox.constants import BUSINESS_OWNED_TYPES, KIND_TODO
+from app.modules.perf.inbox.constants import KIND_TODO
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel, ScheduleModel
@@ -106,12 +106,6 @@ PROCESS_STAGES: Final[tuple[tuple[str, str, tuple[str, ...] | None], ...]] = (
 
 # 未登记详情页的待办（引擎实例等）回落到工作台
 DEFAULT_TODO_PATH: Final = "/dashboard"
-
-# 业务模块（合约 / 指标变更 / 得分评审）自维护状态机、从不写通用审批引擎，其待办由
-# `perf/inbox` 的业务适配器投影；引擎侧排除这些类型，两条路径按类型互斥，不重复计数。
-# 保留旧名导出：既有测试与调用方按该名字断言互斥集合。
-BUSINESS_TODO_TYPES: Final[frozenset[str]] = BUSINESS_OWNED_TYPES
-
 
 def _derive_process_status(statuses: list[str]) -> ProcessStatus:
     """由阶段下所有排期任务状态推导阶段状态。
@@ -677,7 +671,7 @@ class DashboardService:
         """待办统一走 `perf/inbox`：与待办中心列表使用同一查询构造与权限口径。
 
         业务模块（合约审批 / 合约签署 / 指标变更 / 得分评审）由业务适配器投影，
-        通用引擎由引擎来源投影，同一业务对象在引擎侧被排除，不会重复计数。
+        通用引擎由引擎来源投影，已接入引擎的单据按实例和任务计数。
         总数取未截断值，明细只取前 `limit` 条。
         """
         page = await InboxService(self.auth, db, role_codes=role_codes).page(

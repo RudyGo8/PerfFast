@@ -27,6 +27,7 @@ from .workflow_constants import (
     PERM_WORKFLOW_PUBLISH,
     PERM_WORKFLOW_QUERY,
 )
+from .workflow_registry import workflow_services
 from .workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionDetailSchema,
@@ -42,6 +43,16 @@ from .workflow_schema import (
 from .workflow_service import WorkflowDefinitionService
 
 WorkflowRouter = APIRouter(route_class=OperationLogRoute, prefix="/workflow", tags=["公共工作流"])
+
+
+@WorkflowRouter.get(
+    "/service-keys",
+    summary="查询流程节点可用的服务键",
+    response_model=ResponseSchema[list[str]],
+    dependencies=[Security(AuthPermission([PERM_WORKFLOW_QUERY]))],
+)
+async def list_workflow_service_keys_controller() -> JSONResponse:
+    return SuccessResponse(data=sorted(workflow_services), msg="查询流程服务键成功")
 
 
 @WorkflowRouter.get(

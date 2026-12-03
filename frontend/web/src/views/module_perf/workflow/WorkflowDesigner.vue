@@ -15,7 +15,7 @@
         >
           v{{ version.version_no }} · {{ msg(version.status) }}
         </ElTag>
-        <ElText v-if="documentDirty" type="warning" size="small">{{ msg("unsaved") }}</ElText>
+        <ElText v-if="dirty" type="warning" size="small">{{ msg("unsaved") }}</ElText>
       </div>
       <div v-if="definition" class="flex flex-wrap items-center gap-2">
         <ElSelect
@@ -47,7 +47,7 @@
           v-if="version?.status === 'draft' && canPublish"
           v-hasPerm="workflowPermissions.publish"
           type="primary"
-          :disabled="documentDirty"
+          :disabled="dirty"
           @click="publish"
           >{{ msg("publish") }}</ElButton
         >
@@ -162,6 +162,7 @@
             :document="graph.document"
             :node="selectedNode"
             :edge="selectedEdge"
+            :registered-service-keys="registeredServiceKeys"
             :readonly="!editable || busy"
             @node="updateNode"
             @edge="commit(updateEdge(graph, $event))"
@@ -204,6 +205,7 @@ import {
   nodeTypes,
   removeElement,
   serializeDefinition,
+  serializeLayout,
   updateEdge,
   workflowPermissions,
   type Selection,
@@ -229,14 +231,19 @@ const draftVersion = computed(() =>
 );
 const graph = shallowRef<WorkflowGraph>();
 const canvas = ref<InstanceType<typeof WorkflowCanvas>>();
-const sessionLayouts = new Map<number, WorkflowGraph["positions"]>();
+const registeredServiceKeys = ref<string[]>([]);
 const undoStack = shallowRef<WorkflowGraph[]>([]);
 const redoStack = shallowRef<WorkflowGraph[]>([]);
 const selection = ref<Selection>();
 const savedDocument = ref("");
+const savedLayout = ref("");
 const documentDirty = computed(
   () => graph.value != null && serializeDefinition(graph.value) !== savedDocument.value
 );
+const layoutDirty = computed(
+  () => editable.value && graph.value != null && serializeLayout(graph.value) !== savedLayout.value
+);
+const dirty = computed(() => documentDirty.value || layoutDirty.value);
 const busy = ref(false);
 const loadError = ref(false);
 const validationVisible = ref(false);
@@ -280,13 +287,12 @@ function setValidation(result: PerfWorkflowValidationResult) {
   validationVisible.value = true;
 }
 function resetVersion(item?: PerfWorkflowVersion) {
-  const previousId = version.value?.id;
-  if (previousId && graph.value) sessionLayouts.set(previousId, graph.value.positions);
   version.value = item;
   graph.value = item?.definition_json
-    ? createGraph(item.definition_json, item.id ? sessionLayouts.get(item.id) : undefined)
+    ? createGraph(item.definition_json, item.layout_json ?? undefined)
     : undefined;
   savedDocument.value = graph.value ? serializeDefinition(graph.value) : "";
+  savedLayout.value = graph.value ? serializeLayout(graph.value) : "";
   selection.value = undefined;
   undoStack.value = [];
   redoStack.value = [];
@@ -309,7 +315,11 @@ async function load() {
   loadError.value = false;
   await requestAction(async () => {
     try {
-      await refreshDefinition();
+      const [, catalog] = await Promise.all([
+        refreshDefinition(),
+        PerfWorkflowAPI.listServiceKeys(),
+      ]);
+      registeredServiceKeys.value = catalog.data.data;
       const id = draftVersion.value?.id ?? definition.value?.versions?.[0]?.id;
       resetVersion(id ? (await PerfWorkflowAPI.getVersion(id)).data.data : undefined);
     } catch {
@@ -326,9 +336,7 @@ async function confirm(message: string) {
   }
 }
 function hasPendingChanges() {
-  return (
-    documentDirty.value || Boolean(document.activeElement?.closest("[data-workflow-pending=true]"))
-  );
+  return dirty.value || Boolean(document.activeElement?.closest("[data-workflow-pending=true]"));
 }
 function mayLeave() {
   if (busy.value) return false;
@@ -370,11 +378,16 @@ async function saveDraft() {
     return;
   }
   await requestAction(async () => {
-    const saved = (await PerfWorkflowAPI.saveDraft(id, { definition_json: current.document })).data
-      .data;
+    const saved = (
+      await PerfWorkflowAPI.saveDraft(id, {
+        definition_json: current.document,
+        layout_json: current.positions,
+      })
+    ).data.data;
     version.value = saved;
     graph.value = { ...current, document: saved.definition_json ?? current.document };
     savedDocument.value = serializeDefinition(graph.value);
+    savedLayout.value = serializeLayout(graph.value);
     if (saved.validation_result) setValidation(saved.validation_result);
     ElMessage.success(msg("saved"));
   });
@@ -394,7 +407,7 @@ async function validate() {
 }
 async function publish() {
   const id = version.value?.id;
-  if (!id || version.value?.status !== "draft" || !canPublish.value || documentDirty.value) return;
+  if (!id || version.value?.status !== "draft" || !canPublish.value || dirty.value) return;
   await requestAction(async () => {
     const result = (await PerfWorkflowAPI.validateVersion(id)).data.data;
     setValidation(result);
@@ -422,7 +435,7 @@ function commit(next: WorkflowGraph, layoutOnly = false) {
   const current = graph.value;
   if (
     serializeDefinition(current) === serializeDefinition(next) &&
-    JSON.stringify(current.positions) === JSON.stringify(next.positions)
+    serializeLayout(current) === serializeLayout(next)
   )
     return;
   undoStack.value = [...undoStack.value.slice(-79), current];

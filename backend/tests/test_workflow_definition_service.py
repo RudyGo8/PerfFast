@@ -20,6 +20,7 @@ from app.modules.perf.approval.workflow_constants import (
     WORKFLOW_PERMISSIONS,
 )
 from app.modules.perf.approval.workflow_controller import WorkflowRouter
+from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.approval.workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionUpdateSchema,
@@ -135,6 +136,73 @@ async def test_definition_lifecycle_and_version_isolation(workflow_db) -> None:
     assert active is not None
     assert active.version_no == 2
     assert instance.definition_version_id == version.id
+
+
+@pytest.mark.asyncio
+async def test_draft_layout_is_persisted_separately_and_copied_to_next_version(workflow_db) -> None:
+    service = WorkflowDefinitionService(auth(), workflow_db)
+    detail = await create_definition(workflow_db)
+    version_id = detail.versions[0].id
+    document = contract_prepare_flow()
+    layout = {"start": {"x": 17.5, "y": -38.0}}
+    await service.save_draft(
+        version_id,
+        WorkflowVersionDraftSchema.model_validate(
+            {
+                "definition_json": document,
+                "layout_json": {**layout, "removed": {"x": 5, "y": 5}},
+            }
+        ),
+    )
+    workflow_db.expire_all()
+    version = await service.get_version(version_id)
+    assert version.model_dump(mode="json").get("layout_json") == layout
+    assert version.definition_json == document
+
+    await service.save_draft(version_id, WorkflowVersionDraftSchema(definition_json=document))
+    published = await service.publish(version_id)
+    assert published.model_dump(mode="json").get("layout_json") == layout
+    draft = await service.create_version(version.definition_id, WorkflowVersionCreateSchema())
+    assert draft.model_dump(mode="json").get("layout_json") == layout
+    await service.save_draft(
+        draft.id,
+        WorkflowVersionDraftSchema.model_validate(
+            {"definition_json": document, "layout_json": {"start": {"x": 22, "y": 2}}}
+        ),
+    )
+    assert (await service.publish(draft.id)).checksum == published.checksum
+
+
+@pytest.mark.asyncio
+async def test_definition_publish_uses_the_default_runtime_service_registry(workflow_db) -> None:
+    class TestHandler:
+        async def execute(self, db, *, context, node, payload, idempotency_key):
+            return None
+
+    service_key = "tests.workflow.apply"
+    runtime = WorkflowRuntimeEngine()
+    document = flow(
+        [
+            node("start", "START", "开始"),
+            node("service", "SERVICE", "处理", config={"service": service_key}),
+            node("end", "END", "结束"),
+        ],
+        [edge("before", "start", "service"), edge("after", "service", "end")],
+    )
+    service = WorkflowDefinitionService(auth(), workflow_db)
+    detail = await service.create(
+        WorkflowDefinitionCreateSchema(
+            code="registered_flow", name="已注册服务", biz_type="contract", definition_json=document
+        )
+    )
+    version_id = detail.versions[0].id
+    assert not (await service.validate(version_id)).publishable
+    runtime.register_service(service_key, TestHandler())
+    try:
+        assert (await service.validate(version_id)).publishable
+        assert (await service.publish(version_id)).status == "published"
+    finally:
+        runtime.services.pop(service_key)
 
 
 @pytest.mark.asyncio

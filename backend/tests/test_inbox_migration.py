@@ -103,3 +103,38 @@ def test_inbox_migration_seeds_menu_permissions_and_indexes() -> None:
                 assert expected <= names
     finally:
         engine.dispose()
+
+
+def test_integration_mounts_designer_with_same_permission_and_existing_grants() -> None:
+    integration = importlib.import_module("app.alembic.versions.2026_12_09_workflow_integration")
+    engine = sa.create_engine("sqlite://")
+    try:
+        with engine.begin() as conn:
+            _create_schema(conn)
+            permissions = ("query", "edit", "publish", "manage")
+            for menu_id, permission in enumerate(permissions, start=10):
+                conn.execute(
+                    sa.text("""
+                        INSERT INTO sys_menu
+                            (id, name, type, "order", permission, parent_id, uuid, created_time, updated_time)
+                        VALUES (:id, :perm, 3, 1, :perm, 1, :perm, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """),
+                    {"id": menu_id, "perm": f"module_perf:workflow:{permission}"},
+                )
+            with Operations.context(MigrationContext.configure(conn)):
+                inbox_migration.upgrade()
+            conn.execute(sa.text("INSERT INTO sys_role_menus (role_id, menu_id) VALUES (2, 10), (2, 11)"))
+            integration._configure_designer(conn, mounted=True)
+            designer = conn.execute(sa.text(
+                "SELECT id, type, component_path, parent_id FROM sys_menu WHERE route_name = 'ModulePerfWorkflowDesigner'"
+            )).one()
+            assert tuple(designer) == (10, 2, "module_perf/workflow/index", 1)
+            assert conn.scalars(sa.text("SELECT parent_id FROM sys_menu WHERE id IN (11, 12, 13)")).all() == [10, 10, 10]
+            assert conn.scalars(sa.text(
+                "SELECT menu_id FROM sys_role_menus WHERE role_id = 2 AND menu_id IN (1, 10, 11) ORDER BY menu_id"
+            )).all() == [1, 10, 11]
+            assert conn.scalar(sa.text("SELECT COUNT(*) FROM sys_role_menus WHERE role_id = 1 AND menu_id = 1")) == 1
+            integration._configure_designer(conn, mounted=False)
+            assert conn.scalars(sa.text("SELECT parent_id FROM sys_menu WHERE id IN (11, 12, 13)")).all() == [1, 1, 1]
+    finally:
+        engine.dispose()

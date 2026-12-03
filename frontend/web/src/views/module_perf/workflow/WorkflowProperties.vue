@@ -181,7 +181,7 @@
         :model-value="serviceKey"
         :aria-label="msg('registeredService')"
         :disabled="readonly || !registeredServiceKeys.length"
-        :placeholder="msg('noServices')"
+        :placeholder="msg(registeredServiceKeys.length ? 'registeredService' : 'noServices')"
         clearable
         @update:model-value="changeService"
       >
@@ -316,7 +316,6 @@ import {
   handlerModes,
   newCondition,
   nodeOperations,
-  registeredServiceKeys,
   relations,
 } from "./model";
 
@@ -324,6 +323,7 @@ const props = defineProps<{
   document: WorkflowDefinitionDocument;
   node?: WorkflowNode;
   edge?: WorkflowEdge;
+  registeredServiceKeys: string[];
   readonly: boolean;
 }>();
 const emit = defineEmits<{
@@ -458,6 +458,6 @@ function setConfig(key: string, value: unknown) {
   patchNode({ config: { ...props.node?.config, [key]: value } });
 }
 function changeService(key?: string) {
-  if (!key || registeredServiceKeys.includes(key)) setConfig("service", key || null);
+  if (!key || props.registeredServiceKeys.includes(key)) setConfig("service", key || null);
 }
 </script>

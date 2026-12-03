@@ -11,9 +11,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field, field_validator, model_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.validator import DateTimeStr
@@ -263,12 +263,24 @@ class WorkflowVersionCreateSchema(BaseModel):
     remark: str | None = Field(default=None, max_length=500, description="版本说明")
 
 
+class WorkflowNodePositionSchema(BaseModel):
+    x: FiniteFloat
+    y: FiniteFloat
+
+
+WorkflowVersionLayout = Annotated[
+    dict[Annotated[str, Field(pattern=NODE_KEY_PATTERN)], WorkflowNodePositionSchema],
+    Field(max_length=MAX_NODES),
+]
+
+
 class WorkflowVersionDraftSchema(BaseModel):
     """保存草稿文档。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     definition_json: WorkflowDefinitionDocument = Field(..., description="流程定义文档")
+    layout_json: WorkflowVersionLayout | None = Field(default=None, description="设计器节点坐标")
     remark: str | None = Field(default=None, max_length=500, description="版本说明")
 
 
@@ -281,6 +293,7 @@ class WorkflowVersionOutSchema(BaseSchema):
     version_slot: str | None = Field(default=None, description="唯一槽位（draft/published；archived 为空）")
     schema_version: str = Field(..., description="协议版本")
     definition_json: WorkflowDefinitionDocument = Field(..., description="流程定义文档")
+    layout_json: WorkflowVersionLayout | None = Field(default=None, description="设计器节点坐标")
     checksum: str | None = Field(default=None, description="发布时文档摘要")
     remark: str | None = Field(default=None, description="版本说明")
     validation_result: WorkflowValidationResultSchema | None = Field(default=None, description="最近一次校验结果")

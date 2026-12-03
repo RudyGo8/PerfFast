@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf/inbox";
 
@@ -130,6 +131,14 @@ const PerfInboxAPI = {
       url: `${API_PATH}/counts`,
       method: "get",
     });
+  },
+
+  notificationRevision() {
+    return request<ApiResponse<number>>({
+      url: `${API_PATH}/notification-revision`,
+      method: "get",
+      showErrorMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   meta() {

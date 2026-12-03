@@ -37,6 +37,8 @@ from app.modules.perf.approval.workflow_schema import (
     WorkflowVersionDraftSchema,
 )
 from app.modules.perf.approval.workflow_service import WorkflowDefinitionService
+from app.modules.perf.period.model import PeriodModel
+from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
 from tests.test_workflow_protocol import approval, edge, flow, node
 from tests.test_workflow_runtime import (
@@ -49,7 +51,7 @@ from tests.test_workflow_runtime import (
 )
 
 pytestmark = [
-    pytest.mark.asyncio(loop_scope="module"),
+    pytest.mark.asyncio(loop_scope="session"),
     pytest.mark.skipif(
         os.getenv("AI_INTEGRATION_PG") != "1",
         reason="需要真实 PostgreSQL：设置 AI_INTEGRATION_PG=1 后运行",
@@ -79,6 +81,10 @@ async def ensure_users() -> None:
         for user_id, name in ((9001, "PG测试"), (9002, "财务"), (9003, "乙方")):
             if user_id not in existing:
                 db.add(UserModel(id=user_id, name=name, username=f"pg_{user_id}", password="unused"))
+        if await db.get(DeptModel, 1) is None:
+            db.add(DeptModel(id=1, name="PG测试部", code="pg_test_dept", status=0))
+        if await db.get(PeriodModel, 1) is None:
+            db.add(PeriodModel(id=1, period_code="PG26H2", name="PG测试周期"))
 
 
 async def prepare_flow(document, *, code: str) -> None:

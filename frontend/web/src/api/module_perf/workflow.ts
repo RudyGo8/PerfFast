@@ -108,6 +108,8 @@ export interface WorkflowDefinitionDocument {
   settings?: WorkflowSettings;
 }
 
+export type WorkflowVersionLayout = Record<string, { x: number; y: number }>;
+
 export interface PerfWorkflowDefinition extends BaseType {
   code?: string;
   name?: string;
@@ -125,6 +127,7 @@ export interface PerfWorkflowVersion extends BaseType {
   version_slot?: "draft" | "published" | null;
   schema_version?: string;
   definition_json?: WorkflowDefinitionDocument;
+  layout_json?: WorkflowVersionLayout | null;
   checksum?: string | null;
   remark?: string | null;
   validation_result?: PerfWorkflowValidationResult | null;
@@ -181,10 +184,18 @@ export interface PerfWorkflowDefinitionForm extends BaseFormType {
 
 export interface PerfWorkflowVersionForm {
   definition_json: WorkflowDefinitionDocument;
+  layout_json?: WorkflowVersionLayout | null;
   remark?: string | null;
 }
 
 const PerfWorkflowAPI = {
+  listServiceKeys() {
+    return request<ApiResponse<string[]>>({
+      url: `${API_PATH}/service-keys`,
+      method: "get",
+    });
+  },
+
   listDefinitions(query: PerfWorkflowDefinitionQuery) {
     return request<ApiResponse<PageResult<PerfWorkflowDefinition>>>({
       url: `${API_PATH}/definition/list`,

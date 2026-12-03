@@ -19,10 +19,10 @@ ANY 或签、ALL 会签、串并行与动态处理人提供结构；现有 3 表
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.base_model import JSONType, ModelMixin, UserMixin
+from app.core.base_model import JSONType, MappedBase, ModelMixin, UserMixin
 
 
 class ApprovalInstanceModel(ModelMixin, UserMixin):
@@ -149,7 +149,7 @@ class ApprovalNodeModel(ModelMixin, UserMixin):
     node_type: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, comment="节点类型（START/APPROVAL/...）")
     approve_mode: Mapped[str | None] = mapped_column(String(10), default=None, nullable=True, comment="审批模式（SINGLE/ANY/ALL）")
     branch_key: Mapped[str] = mapped_column(
-        String(512), nullable=False, default="", server_default="", comment="并行分支路径（线性节点为空串）"
+        String(512), nullable=False, default="", server_default=text("''"), comment="并行分支路径（线性节点为空串）"
     )
     reject_to: Mapped[str | None] = mapped_column(
         String(64), default=None, nullable=True, comment="节点定义中的驳回目标快照"
@@ -287,6 +287,7 @@ class WorkflowVersionModel(ModelMixin, UserMixin):
     )
     schema_version: Mapped[str] = mapped_column(String(20), nullable=False, default="1.0", comment="协议版本")
     definition_json: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict, comment="流程定义文档（JSONB）")
+    layout_json: Mapped[dict | None] = mapped_column(JSONType, nullable=True, comment="流程设计器节点布局")
     checksum: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="发布时文档 SHA-256")
     validation_result: Mapped[dict | None] = mapped_column(JSONType, default=None, nullable=True, comment="最近一次校验结果")
     remark: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, comment="版本说明")
@@ -377,3 +378,18 @@ class WorkflowOutboxModel(ModelMixin, UserMixin):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="投递时间")
     last_error: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="最近一次失败原因")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="乐观锁版本号")
+
+
+class WorkflowNotificationModel(MappedBase):
+    """仅收件人可消费的站内通知，事件与收件人组合唯一。"""
+
+    __tablename__ = "biz_workflow_notification"
+    __table_args__ = {"comment": "流程事件站内通知"}
+
+    outbox_id: Mapped[int] = mapped_column(
+        ForeignKey("biz_workflow_outbox.id", ondelete="CASCADE"), primary_key=True
+    )
+    recipient_id: Mapped[int] = mapped_column(
+        ForeignKey("sys_user.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

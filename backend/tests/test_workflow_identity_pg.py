@@ -53,7 +53,7 @@ from tests.test_workflow_identity import (
 )
 
 pytestmark = [
-    pytest.mark.asyncio(loop_scope="module"),
+    pytest.mark.asyncio(loop_scope="session"),
     pytest.mark.skipif(
         os.getenv("AI_INTEGRATION_PG") != "1",
         reason="需要真实 PostgreSQL：设置 AI_INTEGRATION_PG=1 后运行",
@@ -91,7 +91,7 @@ class PgData:
         return f"p23pg_{self.suffix}"
 
 
-@pytest_asyncio.fixture(scope="module", loop_scope="module")
+@pytest_asyncio.fixture(scope="module", loop_scope="session")
 async def pg():
     suffix = uuid.uuid4().hex[:8]
     data = PgData(suffix=suffix, dept_ids=(0, 0), period_a=0, period_b=0, roles={}, users={})

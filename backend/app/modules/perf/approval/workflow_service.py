@@ -32,6 +32,7 @@ from .workflow_constants import (
     VERSION_DRAFT,
     VERSION_PUBLISHED,
 )
+from .workflow_registry import workflow_services
 from .workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionDetailSchema,
@@ -205,7 +206,9 @@ class WorkflowDefinitionService:
             if base is not None
             else WorkflowDefinitionDocument()
         )
-        version = await self._create_version(definition, document, remark=data.remark)
+        version = await self._create_version(
+            definition, document, remark=data.remark, layout=deepcopy(base.layout_json) if base else None
+        )
         return WorkflowVersionOutSchema.model_validate(version)
 
     async def get_version(self, id: int) -> WorkflowVersionOutSchema:
@@ -219,6 +222,16 @@ class WorkflowDefinitionService:
         self._ensure_draft(version)
         version.definition_json = data.definition_json.model_dump(mode="json")
         version.schema_version = data.definition_json.schema_version
+        layout = (
+            data.model_dump(mode="json", include={"layout_json"})["layout_json"]
+            if "layout_json" in data.model_fields_set
+            else version.layout_json
+        )
+        if layout is None:
+            version.layout_json = None
+        else:
+            node_keys = {node.key for node in data.definition_json.nodes}
+            version.layout_json = {key: position for key, position in layout.items() if key in node_keys}
         if data.remark is not None:
             version.remark = data.remark
         version.updated_id = self._actor()[0]
@@ -299,6 +312,7 @@ class WorkflowDefinitionService:
         document: WorkflowDefinitionDocument,
         *,
         remark: str | None,
+        layout: dict | None = None,
     ) -> WorkflowVersionModel:
         latest = (
             await self.db.execute(
@@ -315,6 +329,7 @@ class WorkflowDefinitionService:
             version_slot=VERSION_DRAFT,
             schema_version=document.schema_version,
             definition_json=document.model_dump(mode="json"),
+            layout_json=layout,
             remark=remark,
             created_id=actor_id,
             updated_id=actor_id,
@@ -400,7 +415,7 @@ class WorkflowDefinitionService:
                     )
                 ]
             )
-        return validate_definition(document)
+        return validate_definition(document, registered_services=workflow_services)
 
     def _store_validation(self, version: WorkflowVersionModel) -> None:
         version.validation_result = self._validate_row(version).model_dump(mode="json")

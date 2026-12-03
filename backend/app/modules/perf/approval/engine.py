@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import and_, event, func, or_, select, update
+from sqlalchemy import JSON, ColumnElement, and_, event, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -46,7 +46,7 @@ from app.modules.perf.constants import (
     RESUBMIT_DENY,
 )
 
-from .model import ApprovalInstanceModel, ApprovalLogModel, ApprovalNodeModel
+from .model import ApprovalInstanceModel, ApprovalLogModel, ApprovalNodeModel, WorkflowTaskModel
 
 # `constants.NODE_*` 只定义了 pending/approved/rejected/skipped。流程需要显式区分
 # 「还没轮到」与「等待处理」，两者的待办语义相反，故在引擎内补一个 waiting 状态。
@@ -345,12 +345,14 @@ async def act(
 
 
 async def resubmit(db: AsyncSession, instance_id: int, operator: ApprovalOperator) -> ApprovalInstanceModel:
-    """驳回后重新提交：仅 `status='rejected'` 且 `resubmit_policy='allow'` 时可用。
+    """驳回后由原提交人重提：仅 `status='rejected'` 且 `resubmit_policy='allow'` 时可用。
 
     轮次 `round + 1`（与 `submit` 的轮次口径一致），节点状态重置为「首节点 pending、其余 waiting」，
     清空上一轮的审批意见（历史意见仍完整保留在流水里），实例重新进入 `pending`。
     """
     instance = await _load_instance(db, instance_id)
+    if instance.submitter_id != operator.id:
+        raise CustomException(msg="仅提交人本人可重新提交审批", code=RET.FORBIDDEN.code)
     if instance.status != APPROVAL_REJECTED:
         raise CustomException(msg="仅已驳回的审批流程可重新提交", code=RET.CONFLICT.code)
     if instance.resubmit_policy != RESUBMIT_ALLOW:
@@ -491,6 +493,7 @@ async def list_todo(
         .where(
             ApprovalInstanceModel.status == APPROVAL_PENDING,
             ApprovalInstanceModel.is_deleted.is_(False),
+            legacy_instance_filter(),
             ApprovalNodeModel.status == NODE_PENDING,
             ApprovalNodeModel.is_deleted.is_(False),
         )
@@ -518,15 +521,26 @@ async def _load_node(db: AsyncSession, *, instance_id: int, seq: int) -> Approva
 
 
 async def _load_instance(db: AsyncSession, instance_id: int) -> ApprovalInstanceModel:
-    """按主键取实例，不存在抛 404。"""
+    """按主键取旧审批实例。"""
     stmt = select(ApprovalInstanceModel).where(
         ApprovalInstanceModel.id == instance_id,
         ApprovalInstanceModel.is_deleted.is_(False),
+        legacy_instance_filter(),
     )
     instance = (await db.execute(stmt)).scalars().first()
     if instance is None:
         raise CustomException(msg="审批实例不存在", code=RET.NOT_FOUND.code)
     return instance
+
+
+def legacy_instance_filter() -> ColumnElement[bool]:
+    """旧审批无定义来源或运行任务；外键被清空的运行实例仍按运行数据识别。"""
+    return and_(
+        ApprovalInstanceModel.definition_id.is_(None),
+        ApprovalInstanceModel.definition_version_id.is_(None),
+        or_(ApprovalInstanceModel.definition_snapshot.is_(None), ApprovalInstanceModel.definition_snapshot == JSON.NULL),
+        ~select(WorkflowTaskModel.id).where(WorkflowTaskModel.instance_id == ApprovalInstanceModel.id).exists(),
+    )
 
 
 def _check_operator(node: ApprovalNodeModel, operator: ApprovalOperator) -> None:

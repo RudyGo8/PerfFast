@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowDefinitionDocument } from "@/api/module_perf/workflow";
-import { createGraph, removeElement, serializeDefinition, updateEdge } from "./model";
+import {
+  createGraph,
+  removeElement,
+  serializeDefinition,
+  serializeLayout,
+  updateEdge,
+} from "./model";
 
 const document: WorkflowDefinitionDocument = {
   schema_version: "1.0",
@@ -53,13 +59,20 @@ describe("workflow designer document", () => {
     expect(JSON.parse(serializeDefinition(graph))).toEqual(document);
   });
 
-  it("keeps session coordinates for nodes present in the loaded version", () => {
+  it("keeps saved coordinates for nodes present in the loaded version", () => {
     const graph = createGraph(document, {
       branch: { x: 12, y: 34 },
       removed: { x: 52, y: 14 },
     });
     expect(graph.positions.branch).toEqual({ x: 12, y: 34 });
     expect(graph.positions.removed).toBeUndefined();
+  });
+
+  it("compares layouts independently of the order of node keys and coordinates", () => {
+    const graph = createGraph(document);
+    const entries = Object.entries(graph.positions).reverse();
+    const reordered = Object.fromEntries(entries.map(([key, { x, y }]) => [key, { y, x }]));
+    expect(serializeLayout({ ...graph, positions: reordered })).toEqual(serializeLayout(graph));
   });
 
   it("chooses a free priority when dropping default status", () => {

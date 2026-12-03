@@ -12,7 +12,7 @@ from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel
 from app.modules.perf.contract.contract_service import SIGN_BOTH, SIGN_UNSIGNED, STATUS_CEO_APPROVED
 from app.modules.perf.contract.model import ContractModel
-from app.modules.perf.dashboard.dashboard_service import BUSINESS_TODO_TYPES, DashboardService
+from app.modules.perf.dashboard.dashboard_service import DashboardService
 from app.modules.perf.inbox.constants import KIND_TODO
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.period.model import PeriodModel
@@ -61,11 +61,6 @@ def super_auth():
     return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
 
 
-def test_business_todo_types_match_business_paths():
-    # 引擎排除的类型必须与业务待办路径一一对应，两条路径才能按类型互斥、不重复计数。
-    assert BUSINESS_TODO_TYPES == frozenset({"contract", "index_change", "review"})
-
-
 async def test_contract_count_includes_drafts(db, super_auth):
     # 工作台「本周期经营合约数」与合约总表同口径：含草稿，不再排除 draft。
     db.add(PeriodModel(id=1, period_code="26H1", name="26H1", is_current=True))
@@ -83,8 +78,7 @@ async def test_contract_count_includes_drafts(db, super_auth):
     assert pending == 0
 
 
-async def test_engine_todos_exclude_business_owned_types(db, super_auth):
-    # 合约等待办由业务表聚合；引擎即使存在同类型实例也不得重复计入。
+async def test_engine_todos_include_registered_business_types(db, super_auth):
     db.add_all(
         [
             ApprovalInstanceModel(id=1, biz_type="contract", biz_id=10, status="pending", current_seq=1),
@@ -97,5 +91,9 @@ async def test_engine_todos_exclude_business_owned_types(db, super_auth):
 
     page = await InboxService(super_auth, db, role_codes=set()).page(KIND_TODO, page_no=1, page_size=5)
 
-    assert page.total == 1
-    assert [item.biz_type for item in page.items] == ["custom_flow"]
+    total, dashboard_items = await DashboardService(super_auth, db)._load_todos(db, limit=1, role_codes=set())
+
+    assert total == page.total == 2
+    assert {(item.biz_type, item.instance_id) for item in page.items} == {("contract", 1), ("custom_flow", 2)}
+    assert len(dashboard_items) == 1
+    assert dashboard_items[0].biz_id == page.items[0].biz_id

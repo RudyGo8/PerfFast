@@ -17,15 +17,6 @@ KIND_INITIATED: Final = "initiated"
 KIND_CC: Final = "cc"
 INBOX_KINDS: Final = (KIND_TODO, KIND_DONE, KIND_INITIATED, KIND_CC)
 
-# 业务模块自维护审批状态、不写通用引擎，这些类型由业务适配器投影，引擎侧排除，
-# 保证同一业务对象不会在统一列表里重复出现。
-BUSINESS_OWNED_TYPES: Final = frozenset({"contract", "index_change", "review"})
-
-# P2.2 Fix 与 P2.3 实时权限校验未完成前，不开放正式审批动作：
-# 后端仍返回「当前可执行动作」供前端展示，但一律置为不可用，避免绕过原业务校验。
+# 统一收件箱只读，流程处理走原业务入口。
 INBOX_ACTIONS_ENABLED: Final = False
-ACTION_LOCK_REASON: Final = "审批动作待 P2.2 运行引擎整改与 P2.3 实时权限校验接入后开放"
-
-# 抄送记录来自 P2.2 Outbox 的 `workflow.cc.sent` 事件（payload 内是收件人快照）。
-# 事件量小且按主键倒序扫描，限制扫描窗口避免随历史增长无限放大。
-CC_SCAN_LIMIT: Final = 1000
+ACTION_LOCK_REASON: Final = "请前往原业务入口处理该流程"

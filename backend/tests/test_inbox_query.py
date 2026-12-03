@@ -2,7 +2,7 @@
 
 覆盖口径：
 - 待办 / 已办 / 我发起的 / 抄送我的四类查询与计数同口径；
-- 业务表与引擎任务按类型互斥，不重复计数；
+- 业务表与引擎任务按单据互斥，不重复计数；
 - 分页与筛选在服务端完成，查询次数不随页大小增长；
 - 详情返回当前节点、审批轨迹与「动作锁定」（P2.2/P2.3 未完成前不开放写操作）。
 """
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
     ApprovalLogModel,
@@ -24,6 +25,7 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
 )
 from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT
+from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
 from app.modules.perf.dashboard.dashboard_service import DashboardService
@@ -31,8 +33,12 @@ from app.modules.perf.inbox.constants import KIND_CC, KIND_DONE, KIND_INITIATED,
 from app.modules.perf.inbox.schema import InboxQueryParam
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.index.model import IndexChangeModel
+from app.modules.perf.org.model import EditorAuthModel, UserRoleDeptModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.review.model import ScoreReviewModel
+from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 BASE = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 EMT_ID = 10
@@ -420,3 +426,227 @@ async def test_workbench_count_uses_the_same_source(db, super_auth):
     assert dashboard_total == inbox_total
     assert len(items) == 5
     assert all(item.path for item in items)
+
+
+async def test_engine_owns_only_its_exact_business_object(db, super_auth):
+    await _seed(db)
+    for instance_id, biz_id in [(3, 1), (4, 999)]:
+        db.add(ApprovalInstanceModel(id=instance_id, biz_type="contract", biz_id=biz_id,
+                                     biz_title="引擎合约", submitter_id=OWNER_ID))
+        db.add(ApprovalNodeModel(instance_id=instance_id, seq=1, node_code="a", node_name="引擎结转",
+                                 status="pending", assignee_id=EMT_ID))
+    await db.flush()
+
+    service = _service(db, super_auth, {"emt", "president_office_ops"})
+    page = await service.page(KIND_TODO, search=InboxQueryParam(flow_type="contract"))
+    assert {(item.biz_id, item.instance_id) for item in page.items} == {(1, 3), (2, None), (999, 4)}
+    detail = await service.detail("contract", 1, instance_id=3)
+    assert detail.item.title == "引擎合约"
+    assert detail.item.instance_id == 3
+    assert (await service.detail("contract", 999)).item.instance_id == 4
+    with pytest.raises(Exception, match="无权"):
+        await service.detail("contract", 1, instance_id=4)
+
+
+async def test_parallel_todos_have_distinct_keys_and_stable_pages(db, super_auth):
+    await _seed(db)
+    db.add_all([
+        ApprovalNodeModel(id=3, instance_id=2, seq=2, node_code="parallel", node_name="并行审批", status="pending"),
+        ApprovalNodeModel(id=4, instance_id=2, seq=3, node_code="closed", node_name="旧节点", status="approved"),
+        WorkflowTaskModel(id=3, instance_id=2, node_id=3, candidate_key=f"user:{EMT_ID}", assignee_id=EMT_ID),
+        WorkflowTaskModel(id=4, instance_id=2, node_id=4, candidate_key=f"user:{EMT_ID}", assignee_id=EMT_ID),
+    ])
+    await db.flush()
+    service = _service(db, super_auth, {"emt"})
+    search = InboxQueryParam(flow_type="runtime_flow")
+    first = await service.page(KIND_TODO, page_no=1, page_size=1, search=search)
+    second = await service.page(KIND_TODO, page_no=2, page_size=1, search=search)
+    assert first.total == second.total == 2
+    assert {first.items[0].key, second.items[0].key} == {"task:1", "task:3"}
+    assert (await service.counts()).todo == 6
+    assert (await service.page(KIND_DONE, search=search)).items[0].key == "instance:2"
+
+
+async def test_detail_requires_current_task_or_actual_participation(db, super_auth):
+    await _seed(db)
+    db.add_all([
+        WorkflowTaskModel(instance_id=2, node_id=2, candidate_key="role:ceo", assignee_role="ceo", status="cancelled"),
+        ApprovalLogModel(instance_id=2, node_code="approve", action="comment", operator_id=98),
+    ])
+    await db.flush()
+    for user_id, roles in [(99, {"ceo"}), (98, set())]:
+        auth = AuthSchema(user=CoreUserSchema(id=user_id))
+        service = _service(db, auth, roles)
+        assert (await service.page(KIND_TODO)).total == 0
+        assert (await service.page(KIND_DONE)).total == 0
+        with pytest.raises(Exception, match="无权"):
+            await service.detail("runtime_flow", 200, instance_id=2)
+
+
+async def test_cc_filters_before_pagination_across_full_history(db, super_auth):
+    await _seed(db)
+    db.add(WorkflowOutboxModel(aggregate_type="instance", aggregate_id="2", event_type=EVENT_CC_SENT,
+                               payload={"node_key": "cc_old", "recipients": [{"user_id": str(EMT_ID)}]},
+                               dedup_key="cc:older", created_time=BASE))
+    await db.flush()
+    db.add_all([
+        WorkflowOutboxModel(aggregate_type="instance", aggregate_id="2", event_type=EVENT_CC_SENT,
+                           payload={"recipients": [{"user_id": OWNER_ID}]}, dedup_key=f"other:{i}")
+        for i in range(1001)
+    ])
+    db.add_all([
+        WorkflowOutboxModel(aggregate_type="instance", aggregate_id="999", event_type=EVENT_CC_SENT,
+                           payload={"recipients": [{"user_id": EMT_ID}]}, dedup_key="cc:missing"),
+        WorkflowOutboxModel(aggregate_type="definition", aggregate_id="2", event_type=EVENT_CC_SENT,
+                           payload={"recipients": [{"user_id": EMT_ID}]}, dedup_key="cc:wrong_aggregate"),
+    ])
+    await db.flush()
+    service = _service(db, super_auth, {"emt"})
+    first = await service.page(KIND_CC, page_size=1)
+    second = await service.page(KIND_CC, page_no=2, page_size=1, search=InboxQueryParam(keyword="运行引擎"))
+    assert first.total == second.total == (await service.counts()).cc == 2
+    assert first.has_next is True
+    assert second.has_next is False
+    assert first.items[0].node_label == "cc"
+    assert second.items[0].node_label == "cc_old"
+    assert first.items[0].key != second.items[0].key
+
+
+async def test_runtime_pending_task_requires_current_identity_and_duty(db):
+    await _seed(db)
+    finance = RoleModel(id=90, code="finance", name="财务")
+    db.add_all([finance, RoleModel(id=91, code="ceo", name="首席执行官"),
+                UserModel(id=90, name="财务甲", username="test_inbox_finance", password="unused")])
+    await db.flush()
+    db.add_all([UserRolesModel(user_id=90, role_id=90), UserRolesModel(user_id=90, role_id=91)])
+    instance = await db.get(ApprovalInstanceModel, 2)
+    instance.definition_snapshot = {"nodes": [{
+        "key": "approve", "type": "APPROVAL", "name": "经理审批",
+        "handler": {"mode": "ROLE", "role_codes": ["finance"]}, "operations": ["approve", "reject"],
+    }]}
+    db.add(WorkflowTaskModel(instance_id=2, node_id=2, candidate_key="user:90", assignee_id=90,
+                             assignee_role="finance"))
+    await db.flush()
+
+    def service(role):
+        auth = AuthSchema(user=CoreUserSchema(id=90), identity={"kind": "role", "role_code": role})
+        return InboxService(auth, db)
+
+    allowed = service("finance")
+    assert (await allowed.page(KIND_TODO)).total == (await allowed.counts()).todo == 1
+    assert (await allowed.detail("runtime_flow", 200, instance_id=2)).item.instance_id == 2
+
+    wrong_identity = service("ceo")
+    assert (await wrong_identity.page(KIND_TODO, search=InboxQueryParam(flow_type="runtime_flow"))).total == 0
+    with pytest.raises(Exception, match="无权"):
+        await wrong_identity.detail("runtime_flow", 200, instance_id=2)
+
+    finance.status = 1
+    await db.flush()
+    assert (await allowed.page(KIND_TODO)).total == (await allowed.counts()).todo == 0
+    with pytest.raises(Exception, match="无权"):
+        await allowed.detail("runtime_flow", 200, instance_id=2)
+
+
+async def test_sign_and_confirm_history_remains_one_completed_instance(db, super_auth):
+    await _seed(db)
+    db.add(ApprovalInstanceModel(id=3, biz_type="runtime_flow", biz_id=201, status="approved"))
+    db.add_all([
+        ApprovalLogModel(instance_id=3, node_code="sign", action="sign", operator_id=EMT_ID),
+        ApprovalLogModel(instance_id=3, node_code="confirm", action="confirm", operator_id=EMT_ID),
+    ])
+    await db.flush()
+    service = _service(db, super_auth, {"emt"})
+    done = await service.page(KIND_DONE, search=InboxQueryParam(flow_type="runtime_flow"))
+    assert {item.key for item in done.items} == {"instance:2", "instance:3"}
+    assert done.total == 2
+    assert (await service.detail("runtime_flow", 201)).item.instance_id == 3
+
+
+async def test_review_rejection_is_visible_after_other_reviewer_approved(db, super_auth):
+    await _seed(db)
+    review = await db.get(ScoreReviewModel, 1)
+    review.status = "rejected"
+    review.emt_reviewer_id = OWNER_ID
+    review.emt_reviewed_at = BASE
+    db.add(AuditLogModel(
+        operator_id=EMT_ID, operator_name="评审甲", operation_module="review", operation_type="reject",
+        target_type="score_review", target_id="1", target_name="研发部", change_summary="COO 驳回",
+        operated_time=BASE + timedelta(days=1),
+    ))
+    await db.flush()
+    service = _service(db, super_auth, set())
+    done = await service.page(KIND_DONE, search=InboxQueryParam(flow_type="review"))
+    assert [item.biz_id for item in done.items] == [1]
+    assert (await service.detail("review", 1)).timeline[-1].action == "reject"
+
+
+async def test_runtime_snapshot_assignee_loses_visibility_when_dept_grant_removed(db):
+    await _seed(db)
+    db.add_all([RoleModel(id=90, code="finance", name="财务"),
+                UserModel(id=90, name="财务甲", username="test_inbox_finance", password="unused")])
+    await db.flush()
+    grant = UserRoleDeptModel(user_id=90, role_id=90, dept_id=2)
+    db.add_all([UserRolesModel(user_id=90, role_id=90), grant])
+    instance = await db.get(ApprovalInstanceModel, 2)
+    instance.dept_id = 2
+    instance.definition_snapshot = {"nodes": [{
+        "key": "approve", "type": "APPROVAL", "name": "经理审批",
+        "handler": {"mode": "DEPT_ROLE", "role_codes": ["finance"]}, "operations": ["approve", "reject"],
+    }]}
+    db.add(WorkflowTaskModel(instance_id=2, node_id=2, candidate_key="user:90", assignee_id=90, assignee_role="finance"))
+    await db.flush()
+
+    auth = AuthSchema(user=CoreUserSchema(id=90), identity={"kind": "role", "role_code": "finance"})
+    service = InboxService(auth, db)
+    assert (await service.page(KIND_TODO)).total == (await service.counts()).todo == 1
+    assert (await service.detail("runtime_flow", 200, instance_id=2)).item.instance_id == 2
+
+    grant.is_deleted = True
+    await db.flush()
+    assert (await service.page(KIND_TODO)).total == (await service.counts()).todo == 0
+    with pytest.raises(Exception, match="无权"):
+        await service.detail("runtime_flow", 200, instance_id=2)
+
+
+async def test_editor_todo_requires_trusted_edit_scope(db, monkeypatch):
+    await _seed(db)
+    db.add_all([DeptModel(id=2, name="研发部", code="test_inbox_dept_2", status=0),
+                RoleModel(id=90, code="editor", name="编制人"),
+                UserModel(id=90, name="编制甲", username="test_inbox_editor", password="unused")])
+    await db.flush()
+    grant = EditorAuthModel(user_id=90, dept_id=2, period_id=1, module="contract", status=0)
+    db.add_all([UserRolesModel(user_id=90, role_id=90), grant])
+    instance = await db.get(ApprovalInstanceModel, 2)
+    instance.dept_id = 2
+    instance.period_id = 1
+    instance.definition_snapshot = {"nodes": [{
+        "key": "approve", "type": "FILL", "name": "辅助编制",
+        "handler": {"mode": "DEPT_ROLE", "role_codes": ["editor"]}, "operations": ["edit"],
+    }]}
+    node = await db.get(ApprovalNodeModel, 2)
+    node.operation_whitelist = {"operations": ["edit"]}
+    db.add(WorkflowTaskModel(instance_id=2, node_id=2, candidate_key="user:90", assignee_id=90, assignee_role="editor"))
+    await db.flush()
+
+    class Adapter:
+        async def build_context(self, db, instance_id):
+            return WorkflowContext(
+                biz_type="runtime_flow", biz_id=200, period_id=1, dept_id=2,
+                submitter=PersonRef(user_id=OWNER_ID), variables={"module": "contract"},
+            )
+
+    auth = AuthSchema(user=CoreUserSchema(id=90), identity={"kind": "dept", "role_code": "editor", "dept_id": 2})
+    service = InboxService(auth, db)
+    assert (await service.page(KIND_TODO)).total == 0
+
+    monkeypatch.setitem(workflow_adapters, "runtime_flow", Adapter())
+    assert (await service.page(KIND_TODO)).total == (await service.counts()).todo == 1
+    actions = (await service.detail("runtime_flow", 200, instance_id=2)).actions
+    assert [(action.action, action.enabled) for action in actions] == [("edit", False)]
+
+    grant.module = "data_collection"
+    await db.flush()
+    assert (await service.page(KIND_TODO)).total == (await service.counts()).todo == 0
+    with pytest.raises(Exception, match="无权"):
+        await service.detail("runtime_flow", 200, instance_id=2)

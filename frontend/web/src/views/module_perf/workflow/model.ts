@@ -77,9 +77,6 @@ export const conditionOps: WorkflowConditionOp[] = [
 export const fieldPathPattern = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 export const nodeSize = { width: 168, height: 58 };
 
-// P2.1 validates against an empty service registry in this baseline.
-export const registeredServiceKeys: readonly string[] = [];
-
 export type Selection = { kind: "node" | "edge"; key: string };
 export interface WorkflowGraph {
   document: WorkflowDefinitionDocument;
@@ -101,8 +98,7 @@ export function createGraph(
   const positions = layoutDefinition(document);
   if (previous) {
     for (const key of Object.keys(positions)) {
-      const position = previous[key];
-      if (position) positions[key] = { ...position };
+      if (Object.hasOwn(previous, key)) positions[key] = { ...previous[key]! };
     }
   }
   return {
@@ -113,6 +109,14 @@ export function createGraph(
 
 export function serializeDefinition(graph: WorkflowGraph) {
   return JSON.stringify(graph.document);
+}
+
+export function serializeLayout(graph: WorkflowGraph) {
+  return JSON.stringify(
+    Object.keys(graph.positions)
+      .sort()
+      .map((key) => [key, graph.positions[key]?.x, graph.positions[key]?.y])
+  );
 }
 
 export const unconfiguredConditionField = "context.__configure_field__";
