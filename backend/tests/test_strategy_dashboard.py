@@ -1,5 +1,7 @@
 """战略驾驶舱的季度统计与懒加载口径。"""
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -82,8 +84,11 @@ def test_dashboard_routes_return_summary_children_and_detail(test_client, auth_h
         assert response.json()["code"] == 0, response.text
         return response.json()["data"]
 
-    theme = data("POST", "", json={"name": "驾驶舱接口测试主题", "overview": "概述"})
-    initiative = data("POST", "/l1", json={"name": "驾驶舱接口测试策略", "strategy_id": theme["id"]})
+    # 名称带随机后缀：同一年度不允许同名战略，固定名称会让重复运行因残留数据 409
+    marker = f"P4DASH-{uuid4().hex[:8]}"
+    # 年度必须与下面查询的周期一致：dashboard 按战略年度过滤（含 year IS NULL）
+    theme = data("POST", "", json={"name": f"{marker}-主题", "overview": "概述", "year": 2035})
+    initiative = data("POST", "/l1", json={"name": f"{marker}-策略", "strategy_id": theme["id"]})
     period = {"period": "2035年度", "quarter": "q3"}
     overview = data("GET", "/dashboard", params={**period, "include_options": True})
     assert overview["quarter"] == "q3"
@@ -96,3 +101,7 @@ def test_dashboard_routes_return_summary_children_and_detail(test_client, auth_h
     ]
     detail = data("GET", f"/dashboard/detail/theme/{theme['id']}", params=period)
     assert detail["summary"] == "概述"
+
+    # 自清理：先删下级再删战略，避免污染后续运行
+    data("DELETE", f"/l1/{initiative['id']}")
+    data("DELETE", f"/{theme['id']}")

@@ -24,6 +24,7 @@ from app.utils.password_util import PwdUtil
 MULTI_USER = "identity_multi"
 MULTI_PASSWORD = "Identity@123"
 PLAIN_USER = "identity_plain"
+AUDIT_USER = "identity_audit"
 PLAIN_PASSWORD = "Plain@12345"
 DEPT_CODE = "E2E-IDENT"
 
@@ -63,6 +64,19 @@ async def _seed_user(
         await engine.dispose()
 
 
+async def _set_created_by(username: str, admin: str = "super") -> None:
+    """把用户的 created_id 指向真实管理员，覆盖审计关系的序列化路径。"""
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db, db.begin():
+            admin_user = (await db.execute(select(UserModel).where(UserModel.username == admin))).scalars().first()
+            user = (await db.execute(select(UserModel).where(UserModel.username == username))).scalars().first()
+            assert admin_user is not None and user is not None
+            user.created_id = admin_user.id
+    finally:
+        await engine.dispose()
+
+
 def _login(test_client: TestClient, username: str, password: str) -> dict[str, str]:
     response = test_client.post("/system/auth/login", data={"username": username, "password": password})
     assert response.status_code == 200, response.text
@@ -84,6 +98,17 @@ def test_plain_user_can_login_but_has_no_business_permission(test_client: TestCl
     identity = test_client.get("/perf/user/identity/options", headers=headers)
     assert identity.status_code == 200, identity.text
     assert identity.json()["data"]["items"] == []
+
+
+def test_current_info_serializes_audit_user(test_client: TestClient) -> None:
+    """回归：created_by 未 eager-load 时，异步会话序列化会抛 MissingGreenlet（运营账号登录 400）。"""
+    asyncio.run(_seed_user(username=AUDIT_USER, password=PLAIN_PASSWORD, role_codes=[], with_head_profile=False))
+    asyncio.run(_set_created_by(AUDIT_USER))
+    headers = _login(test_client, AUDIT_USER, PLAIN_PASSWORD)
+
+    current = test_client.get("/system/user/current/info", headers=headers)
+    assert current.status_code == 200, current.text
+    assert (current.json()["data"]["created_by"] or {}).get("name")
 
 
 def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> None:

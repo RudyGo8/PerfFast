@@ -131,7 +131,12 @@ def normalize_risk_status(risk: str | None) -> str:
 
 
 
-STRATEGY_EDIT_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_STRATEGY_ADMIN})
+# 战略主数据（战略主题 / 一级策略 / 二级策略）维护角色。
+STRATEGY_MASTER_DATA_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_STRATEGY_ADMIN})
+# 季度进度填报角色。PDF 要求由「一级策略承接人或其指定填写人」填报，但一级策略的
+# 指定填写人字段尚未入库（Excel 一列填 35/35，为多人员文本），无法按人授权；
+# 在字段与授权规则确认前维持「主数据维护角色可填报」，不放宽到承接人/编辑者。
+STRATEGY_TRACKING_FILL_ROLES = STRATEGY_MASTER_DATA_ROLES
 TRACKING_VALUES = tuple(StrategyTrackingSnapshotSchema.model_fields)
 UNIQUE_STRATEGY_NAMES = frozenset({
     "uq_strategy_year_name_active", "uq_strategy_l1_parent_name_active", "uq_strategy_l2_parent_name_active",
@@ -178,14 +183,26 @@ class StrategyService:
         self.auth = auth
         self.db = db
 
-    async def _can_maintain(self) -> bool:
+    async def _has_role(self, roles: frozenset[str]) -> bool:
         return has_admin_privilege(self.auth) or bool(
-            (await get_user_role_codes(self.auth, self.db)) & STRATEGY_EDIT_ROLES
+            (await get_user_role_codes(self.auth, self.db)) & roles
         )
+
+    async def _can_maintain(self) -> bool:
+        """战略主数据维护权（新增/修改/删除战略三表）。"""
+        return await self._has_role(STRATEGY_MASTER_DATA_ROLES)
+
+    async def _can_fill_tracking(self) -> bool:
+        """季度进度填报权（详见 STRATEGY_TRACKING_FILL_ROLES 的待确认说明）。"""
+        return await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
 
     async def _require_maintainer(self) -> None:
         if not await self._can_maintain():
             raise CustomException(msg="当前身份仅可查看战略数据", code=RET.FORBIDDEN.code)
+
+    async def _require_tracking_writer(self) -> None:
+        if not await self._can_fill_tracking():
+            raise CustomException(msg="当前身份不可填报季度进度", code=RET.FORBIDDEN.code)
 
     async def _flush_strategy(self) -> None:
         try:
@@ -721,7 +738,7 @@ class StrategyService:
         分页与数据范围过滤全部下推到 SQL，避免先全量装载再在内存切片。
         季度省略时按仪表盘同一口径回落到本周期最近填报季度，保证三个页面打开时看到同一份数据。
         """
-        editable = await self._can_maintain()
+        editable = await self._can_fill_tracking()
         scope = None if editable else await resolve_scope_dept_ids(self.auth, self.db)
         user_id = self.auth.user.id
         quarter = search.quarter or await self._latest_quarter(search.period)
@@ -842,7 +859,7 @@ class StrategyService:
 
     async def tracking_save(self, data: StrategyTrackingSaveSchema) -> int:
         """在同一事务内锁定一级策略、校验整批并只为实际变更保留历史。"""
-        await self._require_maintainer()
+        await self._require_tracking_writer()
         user_id = self.auth.user.id
         l1_ids = {item.strategy_l1_id for item in data.items}
         keys = {(item.strategy_l1_id, item.period, item.quarter) for item in data.items}
@@ -932,7 +949,7 @@ class StrategyService:
         if row is None:
             raise CustomException(msg="跟踪记录不存在", code=RET.NOT_FOUND.code)
         historical_scope = None
-        if not await self._can_maintain():
+        if not await self._can_fill_tracking():
             scope = await resolve_scope_dept_ids(self.auth, self.db)
             l1 = await self._get_l1_or_404(row.strategy_l1_id)
             if scope is not None and l1.owner_id != self.auth.user.id:

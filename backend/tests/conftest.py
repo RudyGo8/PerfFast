@@ -50,6 +50,11 @@ if not _INTEGRATION_MODE:
     settings.DATABASE_NAME = _TEST_DB_PATH
     settings.POOL_SIZE = 1
     settings.MAX_OVERFLOW = 1
+else:
+    # 集成模式下 TestClient 在独立线程/事件循环里跑应用，池化连接跨循环复用会报
+    # "Future attached to a different loop"；连接池置 0 走 NullPool，连接在当次循环内关闭。
+    settings.POOL_SIZE = 0
+    settings.MAX_OVERFLOW = 0
 settings.CAPTCHA_ENABLE = False  # 测试环境关闭验证码
 
 # ============================================================

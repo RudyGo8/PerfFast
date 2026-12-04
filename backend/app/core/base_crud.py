@@ -32,6 +32,24 @@ _OPERATOR_MAP: dict[str, str] = {
 }
 
 
+def audit_loader_options(model: type, *, exclude: set[str] | None = None) -> list[Any]:
+    """审计关系的 eager-loading 选项。
+
+    异步会话下访问未预加载的关系会触发惰性 IO 并抛 MissingGreenlet，
+    因此任何自定义 select 都要带上这两个 joinedload；BaseCRUD 内部查询
+    通过 `_loader_options` 自动应用，绕过 BaseCRUD 的查询需显式调用本函数。
+    """
+    mapper = sa_inspect(model)
+    skip = exclude or set()
+    options: list[Any] = []
+    for attr_name in ("created_by", "updated_by"):
+        if attr_name in skip or attr_name not in mapper.relationships:
+            continue
+        if hasattr(model, attr_name):
+            options.append(joinedload(getattr(model, attr_name)))
+    return options
+
+
 class CRUDBase[ModelType: ModelMixin, CreateSchemaType, UpdateSchemaType]:
     """事务边界在 HTTP 层（db_getter 有 session.begin()），CRUD 只 flush 不 commit。
 
@@ -463,11 +481,5 @@ class CRUDBase[ModelType: ModelMixin, CreateSchemaType, UpdateSchemaType]:
                 options.append(opt)
 
         # 自动预加载审计关系：常见列表页都要展示创建人/更新人，统一处理避免 N+1
-        for audit_attr in ["created_by", "updated_by"]:
-            if audit_attr not in processed_attrs and audit_attr in mapper.relationships:
-                prop = mapper.relationships[audit_attr]
-                if hasattr(self.model, audit_attr):
-                    attr = getattr(self.model, audit_attr)
-                    options.append(joinedload(attr))
-
+        options.extend(audit_loader_options(self.model, exclude=processed_attrs))
         return options

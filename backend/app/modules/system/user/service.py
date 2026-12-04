@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.admin import has_admin_privilege, is_admin_auth
+from app.core.base_crud import audit_loader_options
 from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.logger import logger
@@ -331,6 +332,10 @@ class UserService:
                     selectinload(UserModel.positions),
                     selectinload(UserModel.roles).selectinload(RoleModel.menus),
                     selectinload(UserModel.roles).selectinload(RoleModel.depts),
+                    # 角色同样带审计字段，响应会序列化 role.created_by/updated_by
+                    selectinload(UserModel.roles).selectinload(RoleModel.created_by),
+                    selectinload(UserModel.roles).selectinload(RoleModel.updated_by),
+                    *audit_loader_options(UserModel),
                 )
                 .where(UserModel.id == user_id, UserModel.is_deleted == False)  # noqa: E712
             )
