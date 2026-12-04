@@ -33,6 +33,17 @@ GRADES = {
 }
 RISKS = {"进度正常": "normal", "进度超前": "normal", "进度预警": "warning", "进度风险": "risk"}
 
+# 仅在**同一行其它列给出正式部门名**时启用（证据见 XLSX【二级策略】H/I 列）：
+# - PPMO 行的「对应签订经营合约部门」均为「产品与项目管理办公室」；
+# - *产品线 行的合约部门均为对应的 *业务线，部门表只有业务线；
+# - 品牌管理中心 行合约部门为「品牌管理中心」，承接列是「品牌管理中心 + 附注」。
+# 其余 BU/产品部/流程组织在 sys_dept 无对应一级部门，保持未匹配，不臆测。
+DEPT_ALIASES = {
+    "PPMO": "产品与项目管理办公室",
+    "电子变速系统产品线": "电子变速系统业务线",
+    "功率计与轮组产品线": "功率计与轮组业务线",
+}
+
 
 def key(value: str | None) -> str:
     return " ".join(normalize("NFKC", value or "").split())
@@ -45,6 +56,19 @@ def cell_text(value) -> str | None:
 def unique_by_name(rows):
     counts = Counter(key(row.name) for row in rows)
     return {key(row.name): row for row in rows if counts[key(row.name)] == 1}
+
+
+def match_dept(token: str, depts: dict[str, "DeptModel"]) -> str | None:
+    """科室名解析：精确 → 有证据的别名 → 部门名后接附注（「品牌管理中心 其中…」）。"""
+    if token in depts:
+        return token
+    alias = DEPT_ALIASES.get(token)
+    if alias and key(alias) in depts:
+        return key(alias)
+    for name in depts:
+        if token.startswith(name) and token[len(name):len(name) + 1].isspace():
+            return name
+    return None
 
 
 def read_source(path: Path, year: int):
@@ -64,10 +88,11 @@ def read_source(path: Path, year: int):
         book.close()
 
 
-async def reconcile(path: Path, year: int, apply: bool) -> Counter:
+async def reconcile(path: Path, year: int, apply: bool) -> tuple[Counter, Counter]:
     ImportUtil.find_models(MappedBase)
     themes, level1, level2 = read_source(path, year)
     touched: Counter = Counter()
+    unmatched: Counter = Counter()
     async with async_db_session() as db:
         roots = unique_by_name(
             list(
@@ -194,15 +219,21 @@ async def reconcile(path: Path, year: int, apply: bool) -> Counter:
                 if (child.id, relation) in existing_relations:
                     continue
                 names = {key(name) for name in re.split(r"[,，、\n]+", item.get(field) or "") if name.strip()}
-                touched["unmatched_dept_values"] += len(names - depts.keys())
-                for name in sorted(names & depts.keys()):
+                matched = set()
+                for name in names:
+                    dept_key = match_dept(name, depts)
+                    if dept_key is None:
+                        unmatched[name] += 1
+                    else:
+                        matched.add(dept_key)
+                for name in sorted(matched):
                     db.add(StrategyL2DeptModel(strategy_l2_id=child.id, dept_id=depts[name].id, relation=relation))
                     touched[relation] += 1
         if apply:
             await db.commit()
         else:
             await db.rollback()
-    return touched
+    return touched, unmatched
 
 
 if __name__ == "__main__":
@@ -211,4 +242,9 @@ if __name__ == "__main__":
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    print(dict(asyncio.run(reconcile(args.workbook, args.year, args.apply))))
+    touched, unmatched = asyncio.run(reconcile(args.workbook, args.year, args.apply))
+    print(dict(touched))
+    if unmatched:
+        print(f"未匹配部门名（{sum(unmatched.values())} 处 / {len(unmatched)} 种）：")
+        for name, count in unmatched.most_common():
+            print(f"  {count:3d}  {name}")

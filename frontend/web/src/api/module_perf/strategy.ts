@@ -49,9 +49,20 @@ export interface PerfStrategyDeptRef {
   relation: "host" | "contract";
 }
 
-/** 二级策略（承接层，旧库没有进度/风险字段） */
-export interface PerfStrategyL2 extends BaseType {
+/** 二级策略绑定的 P3 正式指标引用（与合约引用契约同字段） */
+export interface PerfStrategyIndexRef {
+  id: number;
+  uuid: string;
+  version: number;
+  code: string | null;
+  name: string;
+  usable: boolean;
+}
+
+/** 二级策略（承接层，旧库没有进度/风险字段）。`index` 与表格行号字段冲突，显式排除。 */
+export interface PerfStrategyL2 extends Omit<BaseType, "index"> {
   index_id?: number | null;
+  index?: PerfStrategyIndexRef | null;
   level1_id: number;
   name: string;
   annual_target?: string | null;
@@ -151,11 +162,15 @@ export interface PerfStrategyTrackingItem extends BaseType {
   milestone_note?: string | null;
   recorded: boolean;
   editable: boolean;
+  updated_by_name?: string | null;
+  level2_count: number;
+  index_bound_count: number;
 }
 
 export interface PerfStrategyTrackingQuery extends PageQuery {
   period: string;
-  quarter: PerfTrackingQuarter;
+  /** 省略时后端按仪表盘口径回落到本周期最近填报季度 */
+  quarter?: PerfTrackingQuarter;
   dept_id?: number;
 }
 
@@ -175,6 +190,23 @@ export interface PerfStrategyTrackingSaveItem {
   dept_name?: string | null;
 }
 
+export interface PerfStrategyTrackingChange {
+  field: keyof Pick<
+    PerfStrategyTrackingItem,
+    | "quarterly_target"
+    | "quarterly_actual"
+    | "progress_grade"
+    | "progress_percent"
+    | "risk_status"
+    | "risk_description"
+    | "milestone_note"
+    | "dept_id"
+    | "dept_name"
+  >;
+  before: string | number | null;
+  after: string | number | null;
+}
+
 export interface PerfStrategyTrackingVersion {
   revision: number;
   snapshot: Pick<
@@ -189,8 +221,10 @@ export interface PerfStrategyTrackingVersion {
     | "dept_id"
     | "dept_name"
   >;
+  changes: PerfStrategyTrackingChange[];
   updated_at: string;
   updated_by: number | null;
+  updated_by_name?: string | null;
 }
 
 /** 战略支撑度记录（G1） */

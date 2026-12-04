@@ -76,6 +76,7 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategySupportOutSchema,
     StrategySupportQueryParam,
     StrategySupportSaveSchema,
+    StrategyTrackingFieldChangeSchema,
     StrategyTrackingHistorySchema,
     StrategyTrackingOutSchema,
     StrategyTrackingQueryParam,
@@ -267,6 +268,7 @@ class StrategyService:
         for row in l2_rows:
             l2_by_l1[row.level1_id].append(row)
         dept_map = await self._l2_dept_map([row.id for row in l2_rows])
+        index_map = await self._l2_index_map([row.id for row in l2_rows])
 
         return [
             self._build_strategy_node(
@@ -275,6 +277,7 @@ class StrategyService:
                 latest_tracking,
                 l2_by_l1=l2_by_l1,
                 dept_map=dept_map,
+                index_map=index_map,
             )
             for row in strategies
         ]
@@ -554,6 +557,7 @@ class StrategyService:
         latest_tracking: dict[int, StrategyL1TrackingModel],
         l2_by_l1: dict[int, list[StrategyL2Model]] | None = None,
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
+        index_map: dict[int, StrategyIndexRefSchema] | None = None,
     ) -> StrategyOutSchema:
         """组装战略节点：进度取下属一级策略平均，风险取最高严重度（妙搭同口径）。"""
         percents = [latest_tracking[item.id].progress_percent if item.id in latest_tracking else 0 for item in own_l1]
@@ -571,7 +575,9 @@ class StrategyService:
         node.progress_grade = progress_grade_from_percent(average)
         node.risk_status = risk
         node.children = [
-            self._build_l1_node(item, (l2_by_l1 or {}).get(item.id, []), latest_tracking.get(item.id), dept_map)
+            self._build_l1_node(
+                item, (l2_by_l1 or {}).get(item.id, []), latest_tracking.get(item.id), dept_map, index_map
+            )
             for item in own_l1
         ]
         return node
@@ -582,6 +588,7 @@ class StrategyService:
         l2_rows: list[StrategyL2Model],
         latest: StrategyL1TrackingModel | None,
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
+        index_map: dict[int, StrategyIndexRefSchema] | None = None,
     ) -> StrategyL1OutSchema:
         node = self._l1_out(row)
         node.progress_grade = latest.progress_grade if latest else "not_started"
@@ -599,6 +606,7 @@ class StrategyService:
         for item in l2_rows:
             child = StrategyL2OutSchema.model_validate(item)
             child.depts = (dept_map or {}).get(item.id, [])
+            child.index = (index_map or {}).get(item.id)
             children.append(child)
         node.children = children
         return node
@@ -625,6 +633,29 @@ class StrategyService:
             )
         return result
 
+    async def _l2_index_map(self, l2_ids: list[int]) -> dict[int, StrategyIndexRefSchema]:
+        """批量取二级策略已绑定的正式指标；失效指标保留引用并标记 `usable=False`。"""
+        if not l2_ids:
+            return {}
+        rows = (
+            await self.db.execute(
+                select(
+                    StrategyL2Model.id, IndexLibraryModel,
+                    and_(*usable_index_conditions(datetime.now(UTC))).label("usable"),
+                )
+                .outerjoin(IndexLibraryModel, IndexLibraryModel.id == StrategyL2Model.index_id)
+                .where(StrategyL2Model.id.in_(l2_ids))
+            )
+        ).all()
+        return {
+            l2_id: StrategyIndexRefSchema(
+                id=index.id, uuid=index.uuid, version=index.version,
+                code=index.code, name=index.name, usable=bool(usable),
+            )
+            for l2_id, index, usable in rows
+            if index is not None
+        }
+
     # ==================== 季度跟踪 ====================
 
     async def tracking_periods(self) -> list[str]:
@@ -638,6 +669,26 @@ class StrategyService:
             StrategyModel.is_deleted.is_(False), StrategyModel.status == "active", StrategyModel.year.is_not(None),
         ).distinct())
         return {f"{year}年度" for year in years}
+
+    async def _latest_quarter(self, period: str | None) -> TrackedQuarter:
+        """与 `_dashboard_period` 相同的季度回落规则：最近有填报的季度优先，其次全年，最后 Q1。"""
+        stmt = select(StrategyL1TrackingModel.quarter).where(StrategyL1TrackingModel.is_deleted.is_(False))
+        if period:
+            stmt = stmt.where(StrategyL1TrackingModel.period == period)
+        quarters = set(await self.db.scalars(stmt.distinct()))
+        for quarter in reversed(DASHBOARD_QUARTERS):
+            if quarter in quarters:
+                return quarter
+        return "year" if "year" in quarters else "q1"
+
+    async def _user_name_map(self, user_ids: set[int | None]) -> dict[int, str]:
+        ids = {user_id for user_id in user_ids if user_id}
+        if not ids:
+            return {}
+        rows = (await self.db.execute(
+            select(UserModel.id, UserModel.name).where(UserModel.id.in_(ids)),
+        )).all()
+        return dict(rows)
 
     @staticmethod
     def _host_dept_matches(dept_ids: list[int] | set[int]):
@@ -661,15 +712,17 @@ class StrategyService:
         """季度跟踪分页列表：所有 active 一级策略都出现，未填报行用季度目标兜底。
 
         分页与数据范围过滤全部下推到 SQL，避免先全量装载再在内存切片。
+        季度省略时按仪表盘同一口径回落到本周期最近填报季度，保证三个页面打开时看到同一份数据。
         """
         editable = await self._can_maintain()
         scope = None if editable else await resolve_scope_dept_ids(self.auth, self.db)
         user_id = self.auth.user.id
+        quarter = search.quarter or await self._latest_quarter(search.period)
 
         join_conditions = (
             StrategyL1TrackingModel.strategy_l1_id == StrategyL1Model.id,
             StrategyL1TrackingModel.period == search.period,
-            StrategyL1TrackingModel.quarter == search.quarter,
+            StrategyL1TrackingModel.quarter == quarter,
             StrategyL1TrackingModel.is_deleted.is_(False),
         )
         conditions = [
@@ -716,14 +769,38 @@ class StrategyService:
         ).all()
 
         items: list[StrategyTrackingOutSchema] = []
+        l1_ids = [l1.id for l1, _, _ in rows]
+        index_stats = {
+            row[0]: (row[1], row[2])
+            for row in (await self.db.execute(
+                select(
+                    StrategyL2Model.level1_id,
+                    func.count(),
+                    func.count().filter(StrategyL2Model.index_id.is_not(None)),
+                )
+                .where(
+                    StrategyL2Model.level1_id.in_(l1_ids),
+                    StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active",
+                )
+                .group_by(StrategyL2Model.level1_id)
+            )).all()
+        } if l1_ids else {}
+        user_names = await self._user_name_map({
+            tracking.updated_id or tracking.created_id
+            for _, _, tracking in rows if tracking is not None
+        })
         for l1, strategy_name, tracking in rows:
             default_target = (
-                getattr(l1, f"{search.quarter}_target") if search.quarter in ("q1", "q2", "q3", "q4") else l1.annual_target
+                getattr(l1, f"{quarter}_target") if quarter in ("q1", "q2", "q3", "q4") else l1.annual_target
             )
+            level2_count, index_bound_count = index_stats.get(l1.id, (0, 0))
             items.append(
                 StrategyTrackingOutSchema(
                     id=tracking.id if tracking else None,
                     uuid=tracking.uuid if tracking else None,
+                    created_time=tracking.created_time if tracking else None,
+                    updated_time=tracking.updated_time if tracking else None,
+                    updated_by_name=user_names.get(tracking.updated_id or tracking.created_id) if tracking else None,
                     strategy_l1_id=l1.id,
                     strategy_l1_name=l1.name,
                     strategy_name=strategy_name,
@@ -732,7 +809,7 @@ class StrategyService:
                     dept_id=tracking.dept_id if tracking else None,
                     dept_name=tracking.dept_name if tracking else None,
                     period=search.period,
-                    quarter=search.quarter,
+                    quarter=quarter,
                     quarterly_target=tracking.quarterly_target if tracking and tracking.quarterly_target else default_target,
                     quarterly_actual=tracking.quarterly_actual if tracking else None,
                     progress_grade=tracking.progress_grade if tracking else "not_started",
@@ -743,6 +820,8 @@ class StrategyService:
                     revision=tracking.revision if tracking else 0,
                     recorded=tracking is not None,
                     editable=editable,
+                    level2_count=level2_count,
+                    index_bound_count=index_bound_count,
                 )
             )
 
@@ -861,17 +940,39 @@ class StrategyService:
         versions = await self.db.scalars(select(StrategyTrackingRevisionModel).where(
             StrategyTrackingRevisionModel.tracking_id == id, StrategyTrackingRevisionModel.is_deleted.is_(False),
         ).order_by(StrategyTrackingRevisionModel.revision.desc()))
+        entries = [
+            (row.revision, StrategyTrackingSnapshotSchema.model_validate(row, from_attributes=True),
+             row.updated_time, row.updated_id or row.created_id),
+            *((version.revision, StrategyTrackingSnapshotSchema.model_validate(version.snapshot),
+               version.created_time, version.created_id)
+              for version in versions if historical_scope is None or version.snapshot.get("dept_id") in historical_scope),
+        ]
+        user_names = await self._user_name_map({updated_by for *_rest, updated_by in entries})
         return [
             StrategyTrackingHistorySchema(
-                revision=row.revision,
-                snapshot=StrategyTrackingSnapshotSchema.model_validate(row, from_attributes=True),
-                updated_at=row.updated_time, updated_by=row.updated_id or row.created_id,
-            ),
-            *(StrategyTrackingHistorySchema(
-                revision=version.revision, snapshot=StrategyTrackingSnapshotSchema.model_validate(version.snapshot),
-                updated_at=version.created_time, updated_by=version.created_id,
-            ) for version in versions if historical_scope is None or version.snapshot.get("dept_id") in historical_scope),
+                revision=revision,
+                snapshot=snapshot,
+                changes=self._tracking_changes(entries[index + 1][1], snapshot) if index + 1 < len(entries) else [],
+                updated_at=updated_at,
+                updated_by=updated_by,
+                updated_by_name=user_names.get(updated_by) if updated_by else None,
+            )
+            for index, (revision, snapshot, updated_at, updated_by) in enumerate(entries)
         ]
+
+    @staticmethod
+    def _tracking_changes(
+        before: StrategyTrackingSnapshotSchema, after: StrategyTrackingSnapshotSchema,
+    ) -> list[StrategyTrackingFieldChangeSchema]:
+        """相邻版本字段差异；部门名称仅是 ID 的快照，部门未变时不单独计数。"""
+        changes: list[StrategyTrackingFieldChangeSchema] = []
+        for field in TRACKING_VALUES:
+            old, new = getattr(before, field), getattr(after, field)
+            if field == "dept_name" and before.dept_id == after.dept_id:
+                continue
+            if old != new:
+                changes.append(StrategyTrackingFieldChangeSchema(field=field, before=old, after=new))
+        return changes
 
     async def _dept_name_map(self, dept_ids: set[int]) -> dict[int, str]:
         if not dept_ids:
@@ -1183,6 +1284,7 @@ class StrategyService:
     async def _l2_out(self, row: StrategyL2Model) -> StrategyL2OutSchema:
         out = StrategyL2OutSchema.model_validate(row)
         out.depts = (await self._l2_dept_map([row.id])).get(row.id, [])
+        out.index = (await self._l2_index_map([row.id])).get(row.id)
         return out
 
     async def _l2_dept_ids(self, l2_id: int) -> dict[str, list[int]]:

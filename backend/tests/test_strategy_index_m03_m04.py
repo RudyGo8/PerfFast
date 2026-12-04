@@ -213,11 +213,11 @@ def test_index_meta_exposes_attributes_and_canonical_types(test_client, auth_hea
 # ============================ M03 战略管理 ============================
 
 
-def _create_strategy_chain(test_client, headers, dept_id: int) -> tuple[int, int, int]:
+def _create_strategy_chain(test_client, headers, dept_id: int, year: int | None = None) -> tuple[int, int, int]:
     strategy = _data(
         test_client.post(
             f"{BASE}/perf/strategy",
-            json={"name": _unique("回归-战略"), "theme": "回归主题", "status": "active"},
+            json={"name": _unique("回归-战略"), "theme": "回归主题", "status": "active", "year": year},
             headers=headers,
         ),
     )
@@ -291,9 +291,8 @@ def test_strategy_delete_requires_empty_children(test_client, auth_headers):
 
 def test_tracking_page_paginates_and_batch_save_is_idempotent(test_client, auth_headers):
     dept_id = _create_dept(test_client, auth_headers, _unique("回归部门"))
-    _, l1_id, _ = _create_strategy_chain(test_client, auth_headers, dept_id)
-
-    period = "2099年度"
+    strategy_id, l1_id, l2_id = _create_strategy_chain(test_client, auth_headers, dept_id, year=2025)
+    period = "2025年度"
     item = {
         "strategy_l1_id": l1_id,
         "period": period,
@@ -305,26 +304,32 @@ def test_tracking_page_paginates_and_batch_save_is_idempotent(test_client, auth_
         "risk_status": "normal",
         "dept_id": dept_id,
     }
-    saved = _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
-    assert saved["saved_count"] == 1
-    # 重复保存同一键 → 更新而不是新增
-    _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
+    try:
+        saved = _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
+        assert saved["saved_count"] == 1
+        # 重复保存同一键 → 更新而不是新增
+        _data(test_client.post(f"{BASE}/perf/strategy/tracking/save", json={"items": [item]}, headers=auth_headers))
 
-    page = _data(
-        test_client.get(
-            f"{BASE}/perf/strategy/tracking?period={period}&quarter=q1&dept_id={dept_id}&page_no=1&page_size=1",
+        page = _data(
+            test_client.get(
+                f"{BASE}/perf/strategy/tracking?period={period}&quarter=q1&dept_id={dept_id}&page_no=1&page_size=1",
+                headers=auth_headers,
+            )
+        )
+        assert page["total"] == 1
+        assert len(page["items"]) == 1
+        row = page["items"][0]
+        assert row["recorded"] is True
+        assert row["quarterly_actual"] == "达成"
+
+        dup = test_client.post(
+            f"{BASE}/perf/strategy/tracking/save",
+            json={"items": [item, item]},
             headers=auth_headers,
         )
-    )
-    assert page["total"] == 1
-    assert len(page["items"]) == 1
-    row = page["items"][0]
-    assert row["recorded"] is True
-    assert row["quarterly_actual"] == "达成"
-
-    dup = test_client.post(
-        f"{BASE}/perf/strategy/tracking/save",
-        json={"items": [item, item]},
-        headers=auth_headers,
-    )
-    assert dup.status_code == 422
+        assert dup.status_code == 422
+    finally:
+        # 2025 年数据不会抢占默认周期（默认取最新年度）；用例结束仍软删，避免污染同文件其它用例
+        test_client.delete(f"{BASE}/perf/strategy/l2/{l2_id}", headers=auth_headers)
+        test_client.delete(f"{BASE}/perf/strategy/l1/{l1_id}", headers=auth_headers)
+        test_client.delete(f"{BASE}/perf/strategy/{strategy_id}", headers=auth_headers)
