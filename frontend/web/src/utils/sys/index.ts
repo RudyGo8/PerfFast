@@ -1,8 +1,9 @@
 /** System helpers (flattened). */
 
-import type { App } from "vue";
+import { h, type App, type VNode } from "vue";
+import DOMPurify from "dompurify";
 import mitt, { type Emitter } from "mitt";
-import VersionAPI from "@/api/module_system/version";
+import VersionAPI, { type VersionTable } from "@/api/module_system/version";
 import { ElNotification } from "element-plus";
 import { useUserStore } from "@stores";
 import { Auth, StorageConfig } from "@utils";
@@ -127,8 +128,7 @@ export function initErrorHandle(app: App) {
  * 1. 跳过 1.0.0 版本（无需升级的基版本）
  * 2. 首次访问 → 写入当前版本号，不升级
  * 3. 版本相同 → 无需升级
- * 4. 版本不同 + 存在旧数据 → 执行升级（展示通知、清理旧 key、按需登出）
- * 5. 版本不同 + 无旧数据 → 仅更新版本号
+ * 4. 版本不同 → 执行升级（展示通知、清理旧 key、按需登出）
  */
 class VersionManager {
   /** 轮询间隔（毫秒） */
@@ -147,7 +147,7 @@ class VersionManager {
   }
 
   private normalizeVersion(version: string): string {
-    return version.replace(/^v/, "");
+    return version.trim().replace(/^v/i, "");
   }
 
   private getStoredVersion(): string | null {
@@ -171,7 +171,9 @@ class VersionManager {
   }
 
   private findLegacyStorage(): { oldSysKey: string | null; oldVersionKeys: string[] } {
-    const storageKeys = Object.keys(localStorage);
+    const storageKeys = Object.keys(localStorage).filter(
+      (key) => key !== StorageConfig.VERSION_KEY
+    );
     const currentVersionPrefix = StorageConfig.generateStorageKey("").slice(0, -1);
 
     const oldSysKey =
@@ -190,60 +192,51 @@ class VersionManager {
     return { oldSysKey, oldVersionKeys };
   }
 
-  private async fetchUpgradeVersions(): Promise<
-    { version: string; title: string; requireReLogin: boolean }[]
-  > {
+  private async fetchUpgradeVersions(): Promise<VersionTable[] | null> {
     try {
       const response = await VersionAPI.getPublishedVersions();
-      return (response.data.data ?? []).map((v) => ({
-        version: v.version ?? "",
-        title: v.title ?? "",
-        requireReLogin: v.require_re_login ?? false,
-      }));
+      return response.data.data ?? [];
     } catch {
-      return [];
+      return null;
     }
   }
 
-  private shouldRequireReLogin(
-    storedVersion: string,
-    versions: { version: string; requireReLogin: boolean }[]
-  ): boolean {
+  private shouldRequireReLogin(storedVersion: string, versions: VersionTable[]): boolean {
     const normalizedCurrent = this.normalizeVersion(StorageConfig.CURRENT_VERSION);
     const normalizedStored = this.normalizeVersion(storedVersion);
 
     return versions.some((item) => {
-      const itemVersion = this.normalizeVersion(item.version);
+      const itemVersion = this.normalizeVersion(item.version ?? "");
       return (
-        item.requireReLogin && itemVersion > normalizedStored && itemVersion <= normalizedCurrent
+        item.require_re_login && itemVersion > normalizedStored && itemVersion <= normalizedCurrent
       );
     });
   }
 
-  private buildUpgradeMessage(requireReLogin: boolean, latestTitle: string): string {
-    const messageParts = [
-      `<p style="color: var(--fa-gray-800) !important; padding-bottom: 5px;">`,
-      `系统已升级到 ${StorageConfig.CURRENT_VERSION} 版本，此次更新带来了以下改进：`,
-      `</p>`,
-      latestTitle,
-    ];
+  private buildUpgradeMessage(requireReLogin: boolean, version?: VersionTable): VNode {
+    const messageParts = [h("p", `系统已升级到 ${StorageConfig.CURRENT_VERSION} 版本。`)];
 
+    if (version?.title) {
+      messageParts.push(h("p", { style: { fontWeight: "600" } }, version.title));
+    }
+    if (version?.content) {
+      messageParts.push(h("div", { innerHTML: DOMPurify.sanitize(version.content) }));
+    }
     if (requireReLogin) {
       messageParts.push(
-        `<p style="color: var(--theme-color); padding-top: 5px;">升级完成，请重新登录后继续使用。</p>`
+        h("p", { style: { paddingTop: "5px" } }, "升级完成，请重新登录后继续使用。")
       );
     }
 
-    return messageParts.join("");
+    return h("div", messageParts);
   }
 
-  private showUpgradeNotification(message: string): void {
+  private showUpgradeNotification(message: VNode): void {
     ElNotification({
       title: "系统升级公告",
       message,
       duration: 0,
       type: "success",
-      dangerouslyUseHTMLString: true,
     });
   }
 
@@ -274,13 +267,18 @@ class VersionManager {
   ): Promise<void> {
     try {
       const versions = await this.fetchUpgradeVersions();
-      if (!versions.length) {
-        console.warn("[Upgrade] 升级日志列表为空");
+      if (versions === null) {
+        console.warn("[Upgrade] 升级日志读取失败，保留状态等待重试");
         return;
       }
 
       const requireReLogin = this.shouldRequireReLogin(storedVersion, versions);
-      const message = this.buildUpgradeMessage(requireReLogin, versions[0]!.title);
+      const currentVersion = versions.find(
+        (item) =>
+          this.normalizeVersion(item.version ?? "") ===
+          this.normalizeVersion(StorageConfig.CURRENT_VERSION)
+      );
+      const message = this.buildUpgradeMessage(requireReLogin, currentVersion);
 
       this.showUpgradeNotification(message);
       this.setStoredVersion(StorageConfig.CURRENT_VERSION);
@@ -312,12 +310,6 @@ class VersionManager {
     }
 
     const legacyStorage = this.findLegacyStorage();
-    if (!legacyStorage.oldSysKey && legacyStorage.oldVersionKeys.length === 0) {
-      this.setStoredVersion(StorageConfig.CURRENT_VERSION);
-      console.info("[Upgrade] 无旧数据，已更新版本号");
-      return;
-    }
-
     await this.executeUpgrade(storedVersion!, legacyStorage);
   }
 

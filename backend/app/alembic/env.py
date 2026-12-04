@@ -8,9 +8,10 @@ from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.alembic.filters import include_name, include_object
 from app.config.path_conf import ALEMBIC_VERSION_DIR
 from app.config.setting import settings
-from app.core.base_model import MappedBase, is_active_table
+from app.core.base_model import MappedBase
 from app.core.logger import logger
 from app.utils.import_util import ImportUtil
 
@@ -80,27 +81,6 @@ def run_migrations_online() -> None:
                 logger.info("❎️ 未检测到模型变更，不生成迁移文件")
             else:
                 logger.info("✅️ 检测到模型变更，生成迁移文件")
-
-        def include_name(name, type_, parent_names) -> bool:
-            # 只对 MappedBase 中存在的表做 autogenerate 对比（官方推荐范式：
-            # 用 schema_qualified_table_name 全名匹配），自动忽略数据库中的
-            # 非模型表（apscheduler_jobs、alembic_version 及未来新增的任何非模型表），
-            # 避免被误判为多余表而生成 DROP。注意 include_name 仅作用于反射侧对象。
-            if type_ == "table":
-                table = target_metadata.tables.get(parent_names["schema_qualified_table_name"])
-                return table is not None and is_active_table(table)
-            return True
-
-        def include_object(obj, name, type_, reflected, compare_to) -> bool:
-            # 依赖未启用扩展的表（如 pgvector 向量表）两侧都不参与对账，
-            # 既不生成 create_table，也不会把存量向量表误判为多余而 DROP
-            if type_ == "table" and not is_active_table(obj):
-                return False
-            # 代码生成插件使用物理表，迁移由 codegen 单独生成空迁移控制；
-            # 不参与自动 autogenerate，避免生成 create_table/alter 冲突迁移。
-            if type_ == "table" and getattr(obj, "info", {}).get("generated_plugin"):
-                return False
-            return True
 
         context.configure(
             connection=connection,

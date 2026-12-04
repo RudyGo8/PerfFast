@@ -101,7 +101,7 @@ class InitializeData:
         else:
             # 先把数据库带到最新版本，否则 autogenerate 会因
             # "Target database is not up to date" 无法对比模型与库结构
-            await InitializeData.__clear_unresolvable_alembic_version(alembic_cfg)
+            await InitializeData.__align_alembic_version(alembic_cfg)
             await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
             logger.info("✅ 数据库迁移已应用（alembic upgrade head）")
 
@@ -117,30 +117,87 @@ class InitializeData:
                 logger.info("✅ dev 环境自动迁移检查完成（模型无变更）")
 
     @staticmethod
-    async def __clear_unresolvable_alembic_version(alembic_cfg) -> None:
-        """清掉数据库里无法被仓库迁移脚本解析的版本号（僵尸 revision）。
+    async def __align_alembic_version(alembic_cfg) -> None:
+        """校正库内迁移版本记录，避免存量库被当作空库重放基线建表语句。
 
-        本仓库不提交迁移历史（versions/ 仅保留 __init__.py），库里却可能残留早前
-        dev 自动生成、随后被当作未跟踪文件清理掉的迁移版本号。此时 upgrade 会抛
-        "Can't locate revision identified by 'xxx'"，让整个后端启动失败。
-        这里只删除解析不了的版本号，保留可解析的，交由后续自动迁移按当前模型重新对齐。
+        `alembic_version` 会出现两类异常记录：
+        - 版本号在仓库里找不到（切分支后脚本不在当前 checkout，或 dev 自动生成
+          但未提交、随后被清理的迁移）；
+        - 记录为空（从 dump 恢复的库，或旧逻辑直接删掉了唯一记录）。
+        两类都不能直接 `upgrade`：Alembic 会从基线迁移开始重放全部 DDL，在存量库上
+        报 DuplicateTableError。这里先按实际库结构判定，再决定是否校正版本记录：
+
+        - 结构与模型一致（注释差异不算）：说明缺失脚本对应的 DDL 已全部落地，
+          把版本记录校正到当前 head，并输出告警与判定依据；
+        - 结构有差异：中止启动，提示恢复缺失脚本或人工核对，绝不静默改写版本记录。
         """
+        from alembic import command
         from alembic.script import ScriptDirectory
         from sqlalchemy import text
 
-        known = {script.revision for script in ScriptDirectory.from_config(alembic_cfg).walk_revisions()}
-        async with async_engine.begin() as conn:
+        script = ScriptDirectory.from_config(alembic_cfg)
+        known = {revision.revision for revision in script.walk_revisions()}
+        async with async_engine.connect() as conn:
             has_version_table = await conn.run_sync(lambda sync_conn: inspect(sync_conn).has_table("alembic_version"))
-            if not has_version_table:
-                return
-            current = {row[0] for row in await conn.execute(text("select version_num from alembic_version"))}
-            stale = current - known
-            if not stale:
-                return
-            for rev in stale:
-                await conn.execute(text("delete from alembic_version where version_num = :rev"), {"rev": rev})
-            hint = "；仓库存在迁移历史时请手动核对是否需要 alembic stamp" if known else ""
-            logger.warning(f"⚠️ 已清理无法解析的迁移版本记录 {sorted(stale)}（对应脚本已不存在）{hint}")
+            current = (
+                {row[0] for row in await conn.execute(text("select version_num from alembic_version"))}
+                if has_version_table
+                else set()
+            )
+        stale = current - known
+        if current and not stale:
+            return
+
+        diff = await InitializeData.__structural_diff()
+        if diff:
+            detail = "；".join(str(item) for item in diff[:3])
+            raise RuntimeError(
+                f"数据库迁移版本记录异常：alembic_version={sorted(current) or '空'}，"
+                f"其中无法在当前代码库解析的版本为 {sorted(stale) or '无'}；"
+                f"同时库结构与模型存在 {len(diff)} 处差异：{detail}。"
+                "已中止启动且未修改数据库。请恢复缺失的迁移脚本，或人工核对后用 alembic stamp 校正版本记录。"
+            )
+
+        if has_version_table:
+            async with async_engine.begin() as conn:
+                await conn.execute(text("delete from alembic_version"))
+        await asyncio.to_thread(command.stamp, alembic_cfg, "head")
+        logger.warning(
+            f"⚠️ 数据库迁移版本记录 {sorted(current) or '为空'} 与当前代码库不一致"
+            f"（无法解析：{sorted(stale) or '无'}）；库结构与模型比对无差异，已按事实校正为 head {script.get_heads()}"
+        )
+
+    @staticmethod
+    async def __structural_diff() -> list:
+        """库结构与模型的结构性差异（忽略注释差异，注释不影响版本判定）。"""
+        from alembic.autogenerate import compare_metadata
+        from alembic.runtime.migration import MigrationContext
+
+        from app.alembic.filters import include_name, include_object
+
+        def is_comment_diff(item) -> bool:
+            # compare_metadata 的元素可能是单个 op 元组，也可能是按表分组的 op 列表
+            if isinstance(item, str):
+                return item.endswith("comment")
+            if isinstance(item, (list, tuple)) and item:
+                if isinstance(item[0], str):
+                    return item[0].endswith("comment")
+                return all(is_comment_diff(child) for child in item)
+            return False
+
+        def _compare(sync_conn) -> list:
+            context = MigrationContext.configure(
+                sync_conn,
+                opts={
+                    "compare_server_default": True,
+                    "include_name": include_name,
+                    "include_object": include_object,
+                },
+            )
+            return [op for op in compare_metadata(context, MappedBase.metadata) if not is_comment_diff(op)]
+
+        async with async_engine.connect() as conn:
+            return await conn.run_sync(_compare)
 
     @staticmethod
     def __autogen_migration(alembic_cfg) -> bool | None:
