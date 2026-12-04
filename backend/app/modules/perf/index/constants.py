@@ -66,6 +66,7 @@ def index_code_prefix(index_type: str | None) -> str:
     """指标类型 → 编号前缀（未知类型落到 X，保证编号长度稳定）。"""
     return INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
 
+
 CHANGE_CREATE: Final = "create"
 CHANGE_UPDATE: Final = "update"
 CHANGE_DELETE: Final = "delete"
@@ -74,11 +75,19 @@ STATUS_PENDING: Final = "pending"
 STATUS_PENDING_OPS: Final = "pending_ops"
 STATUS_PENDING_EMT: Final = "pending_emt"
 STATUS_PENDING_COO: Final = "pending_coo"
+# 公共工作流引擎管理的申请：实例在途时使用，旧三轮字段不再推进。
+STATUS_PENDING_WORKFLOW: Final = "pending_workflow"
 STATUS_APPROVED: Final = "approved"
 STATUS_REJECTED: Final = "rejected"
+STATUS_WITHDRAWN: Final = "withdrawn"
 
-# 审批进行中的三个状态（待办 / 轮次判断共用）
-CHANGE_ACTIVE_STATUSES: Final = (STATUS_PENDING_OPS, STATUS_PENDING_EMT, STATUS_PENDING_COO)
+# 审批进行中的状态（在途查重 / 待办判断共用）
+CHANGE_ACTIVE_STATUSES: Final = (
+    STATUS_PENDING_OPS,
+    STATUS_PENDING_EMT,
+    STATUS_PENDING_COO,
+    STATUS_PENDING_WORKFLOW,
+)
 
 # 待确认指标库：库内状态 → 对外 4 态（pending/in_approval/approved/rejected）
 PENDING_STATUS_MAP: Final[dict[str, str]] = {

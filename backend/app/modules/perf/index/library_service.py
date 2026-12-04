@@ -36,6 +36,8 @@ from .constants import (
     INDEX_ATTRIBUTES,
     INDEX_DEPTS_GENERAL,
     INDEX_TYPES,
+    STATUS_PENDING_OPS,
+    STATUS_PENDING_WORKFLOW,
     index_type_filter_values,
     normalize_index_name,
     normalize_index_type,
@@ -54,6 +56,12 @@ from .schema import (
     IndexQueryParam,
     IndexUpdateSchema,
     IndexVersionOutSchema,
+)
+from .workflow_adapter import (
+    approval_round_count,
+    current_period_id,
+    enabled_index_workflow,
+    start_index_change_workflow,
 )
 
 
@@ -274,6 +282,7 @@ class IndexLibraryService:
 
         dept_names = await validate_index_depts(self.db, data.dept_ids)
         source_dept_name = await validate_source_dept(self.db, data.source_dept_id)
+        workflow = await enabled_index_workflow(self.db)
         after: dict[str, Any] = {
             "code": await allocate_index_code(self.db, data.index_type),
             "name": data.name,
@@ -298,7 +307,8 @@ class IndexLibraryService:
             change_type=CHANGE_CREATE,
             index_name=data.name,
             after_data=after,
-            total_rounds=3,
+            total_rounds=approval_round_count(workflow[1]) if workflow else 3,
+            status=STATUS_PENDING_WORKFLOW if workflow else STATUS_PENDING_OPS,
             applied_at=datetime.now(UTC),
             name_norm=name_norm,
             request_id=data.request_id,
@@ -307,6 +317,15 @@ class IndexLibraryService:
             duplicate_confirmed=bool(duplicate.matches and data.duplicate_confirmed),
             duplicate_matches=[match.model_dump() for match in duplicate.matches] if duplicate.matches else None,
         )
+        if workflow is not None:
+            await start_index_change_workflow(
+                self.db,
+                self.auth,
+                obj,
+                definition_code=workflow[0].code,
+                dept_id=data.source_dept_id,
+                period_id=await current_period_id(self.db),
+            )
         return IndexChangeOutSchema.model_validate(obj)
 
     async def update_application(self, id: int, data: IndexUpdateSchema) -> IndexChangeOutSchema:

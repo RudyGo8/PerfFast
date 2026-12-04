@@ -119,6 +119,7 @@ async def _seed(db) -> None:
             # 指标变更：运营待办 + EMT 待办
             IndexChangeModel(
                 id=1,
+                change_no="IC000001",
                 change_type="create",
                 index_name="客户满意度",
                 status="pending_ops",
@@ -130,6 +131,7 @@ async def _seed(db) -> None:
             ),
             IndexChangeModel(
                 id=2,
+                change_no="IC000002",
                 change_type="update",
                 index_name="交付及时率",
                 status="pending_emt",

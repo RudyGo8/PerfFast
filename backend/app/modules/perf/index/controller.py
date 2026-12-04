@@ -27,6 +27,7 @@ from .schema import (
     IndexOutSchema,
     IndexQueryParam,
     IndexRejectSchema,
+    IndexResubmitSchema,
     IndexUpdateSchema,
     IndexVersionOutSchema,
     PendingIndexCreateSchema,
@@ -169,6 +170,20 @@ async def reject_index_change_controller(
 ) -> JSONResponse:
     result: IndexChangeOutSchema = await IndexChangeService(auth, db).reject(id=data.id, round_no=data.round, reason=data.reason)
     return SuccessResponse(data=result, msg="审批驳回成功")
+
+
+@PerfIndexRouter.post(
+    "/change/resubmit",
+    summary="指标变更审批重新提交",
+    response_model=ResponseSchema[IndexChangeOutSchema],
+)
+async def resubmit_index_change_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexResubmitSchema, Body(description="重新提交参数")],
+) -> JSONResponse:
+    result: IndexChangeOutSchema = await IndexChangeService(auth, db).resubmit(id=data.id)
+    return SuccessResponse(data=result, msg="重新提交成功")
 
 
 # ============================ 待确认指标库 ============================

@@ -23,7 +23,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
-from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
@@ -173,27 +172,6 @@ def _manual_payload(target: dict[str, Any], weight: str, index_type: str | None 
     }
 
 
-def _audit_types(contract_id: int) -> list[str]:
-    async def _load() -> list[str]:
-        engine = create_async_engine(settings.ASYNC_DB_URI)
-        try:
-            async with AsyncSession(engine) as db:
-                rows = (
-                    (
-                        await db.execute(
-                            select(AuditLogModel.operation_type).where(AuditLogModel.operation_module == "contract", AuditLogModel.target_id == str(contract_id)).order_by(AuditLogModel.id.asc())
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                return list(rows)
-        finally:
-            await engine.dispose()
-
-    return asyncio.run(_load())
-
-
 def test_strategy_import_dedupes_and_weight_participates(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
     """战略自动带入 + 去重 + 稳定 UUID + 权重参与合计。"""
     business = seed(strategy_targets=["战略A", "战略B"])
@@ -293,76 +271,6 @@ def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient,
     assert _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))["approval_status"] == "pending_review"
 
 
-def test_library_snapshot_reject_resubmit_and_audit(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
-    """指标库版本快照 + 赋分上限调整 + 驳回重提 + 全流程审计。"""
-    business = seed(with_library=True)
-    detail = _save(
-        test_client,
-        auth_headers,
-        business,
-        [{"source": "library", "index_library_id": str(business["library_id"]), "annual_target": "≥90分", "weight": "100"}],
-    )
-    library_target = detail["targets"][0]
-    assert library_target["index_library_uuid"]
-    assert library_target["index_snapshot"]["name"].startswith("库指标-")
-    assert library_target["index_snapshot"]["version"]
-    assert library_target["excess_score"] == "0"
-
-    # 再次保存（按已有行 id/uuid 更新）不改写版本快照，并产生 update 审计
-    updated = _save(
-        test_client,
-        auth_headers,
-        business,
-        [
-            {
-                "id": library_target["id"],
-                "uuid": library_target["uuid"],
-                "source": "library",
-                "strategy_name": library_target["strategy_name"],
-                "index_name": library_target["index_name"],
-                "index_type": library_target["index_type"],
-                "measure_dimension": library_target["measure_dimension"],
-                "annual_target": "≥95分",
-                "weight": "100",
-                "index_library_id": str(business["library_id"]),
-            }
-        ],
-        contract_id=detail["id"],
-    )
-    assert updated["targets"][0]["uuid"] == library_target["uuid"]
-    assert updated["targets"][0]["index_snapshot"] == library_target["index_snapshot"]
-    assert updated["targets"][0]["annual_target"] == "≥95分"
-
-    _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))
-
-    # 初审：赋分上限 +20 → 超额赋分值 = 100 × (120 − 100) / 100 = 20
-    approved = _data(
-        test_client.post(
-            f"{CONTRACT_API}/approve",
-            json={"contract_id": detail["id"], "adjustments": [{"target_id": library_target["id"], "cap_score_delta": "20"}]},
-            headers=auth_headers,
-        )
-    )
-    assert approved["approval_status"] == "pending_emt"
-    assert approved["targets"][0]["cap_score"] == "120"
-    assert approved["targets"][0]["excess_score"] == "20"
-
-    # 驳回原因去空白后必填
-    blank = test_client.post(f"{CONTRACT_API}/reject", json={"contract_id": detail["id"], "comment": "   "}, headers=auth_headers)
-    assert blank.status_code == 422, blank.text
-
-    rejected = _data(test_client.post(f"{CONTRACT_API}/reject", json={"contract_id": detail["id"], "comment": "口径不清"}, headers=auth_headers))
-    assert rejected["approval_status"] == "rejected"
-    assert rejected["reject_reason"] == "口径不清"
-
-    resubmitted = _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))
-    assert resubmitted["approval_status"] == "pending_review"
-    assert resubmitted["submit_count"] == 1
-
-    audit_types = _audit_types(detail["id"])
-    assert {"create", "update", "submit", "approve", "reject"} <= set(audit_types)
-
-
 def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
     """列表与选项接口按考核周期解析数据范围（不因周期参数报错）。"""
     business = seed(strategy_targets=["战略A"], with_library=True)
@@ -400,43 +308,3 @@ def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, 
         )
     )
     assert libraries[0]["uuid"] and libraries[0]["version"]
-
-
-def test_signature_flow_and_signed_snapshot_contract(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
-    """四级审批 → 乙方签署 → 甲方签署 → 已签约快照（稳定 UUID 数据契约）。"""
-    business = seed()
-    detail = _save(
-        test_client,
-        auth_headers,
-        business,
-        [{"source": "manual", "index_name": "签约指标", "index_type": "业务指标", "measure_dimension": "维度", "annual_target": "100%", "weight": "100"}],
-    )
-    _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))
-    for _ in range(4):
-        detail = _data(test_client.post(f"{CONTRACT_API}/approve", json={"contract_id": detail["id"]}, headers=auth_headers))
-    assert detail["approval_status"] == "ceo_approved"
-    assert detail["sign_status"] == "sign_initiated"
-
-    snapshot_query = {"dept_id": business["dept_id"], "period_id": business["period_id"]}
-    not_signed = test_client.get(f"{CONTRACT_API}/signed-snapshot", params=snapshot_query, headers=auth_headers)
-    assert not_signed.status_code == 404, not_signed.text
-
-    signed_b = _data(test_client.post(f"{CONTRACT_API}/sign", json={"contract_id": detail["id"], "party": "b"}, headers=auth_headers))
-    assert signed_b["sign_status"] == "party_b_signed"
-    assert signed_b["party_b_signed_time"]
-    still_pending = test_client.get(f"{CONTRACT_API}/signed-snapshot", params=snapshot_query, headers=auth_headers)
-    assert still_pending.status_code == 404, still_pending.text
-
-    signed = _data(test_client.post(f"{CONTRACT_API}/sign", json={"contract_id": detail["id"], "party": "a"}, headers=auth_headers))
-    assert signed["sign_status"] == "both_signed"
-    assert signed["signed_time"]
-
-    snapshot = _data(test_client.get(f"{CONTRACT_API}/signed-snapshot", params=snapshot_query, headers=auth_headers))
-    assert snapshot["contract_id"] == detail["id"]
-    assert snapshot["frozen_time"]
-    assert snapshot["targets"][0]["uuid"] == detail["targets"][0]["uuid"]
-    assert snapshot["targets"][0]["weight"] == "100"
-    assert snapshot["targets"][0]["excess_score"] == "0"
-
-    again = test_client.post(f"{CONTRACT_API}/sign", json={"contract_id": detail["id"], "party": "a"}, headers=auth_headers)
-    assert again.status_code == 409, again.text

@@ -357,7 +357,7 @@ async def test_landing_is_idempotent_by_application_id(db, auth) -> None:
     # 同一申请重复落地：走申请ID幂等返回，不再生成指标或版本
     again = await changes.approve(int(created.id), None)
     assert again.status == "approved"
-    await changes._apply_create(row)
+    await changes._apply_create(row, auth.user)
     await db.flush()
     assert await db.scalar(select(func.count()).select_from(IndexLibraryModel)) == 1
     assert await db.scalar(
@@ -378,7 +378,7 @@ async def test_update_and_delete_landing_are_idempotent_by_application_id(db, au
     assert update_row is not None
     await db.refresh(index)
     assert index.version == 2
-    await changes._apply_update(update_row)
+    await changes._apply_update(update_row, auth.user)
     await db.flush()
     await db.refresh(index)
     assert index.version == 2  # 同一申请二次落地不再推进版本
@@ -393,7 +393,7 @@ async def test_update_and_delete_landing_are_idempotent_by_application_id(db, au
     assert delete_row is not None
     await db.refresh(index)
     assert index.version == 3 and index.status == 1
-    await changes._apply_delete(delete_row)
+    await changes._apply_delete(delete_row, auth.user)
     await db.flush()
     await db.refresh(index)
     assert index.version == 3 and index.status == 1

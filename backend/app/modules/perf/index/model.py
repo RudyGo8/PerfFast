@@ -58,7 +58,7 @@ class IndexLibraryModel(ModelMixin, UserMixin):
         nullable=True,
         unique=True,
         index=True,
-        comment="来源审批单ID（按申请幂等落地，同一申请只生成一个指标）",
+        comment="来源审批单ID（按申请幂等落地）",
     )
     effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="生效时间")
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, nullable=True, comment="失效时间")
@@ -153,9 +153,9 @@ class IndexLibraryVersionModel(ModelMixin):
         comment="来源审批单ID",
     )
     change_type: Mapped[str] = mapped_column(String(20), nullable=False, default="create", comment="变更类型（create/update/delete）")
-    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, comment="版本快照（完整指标字段/部门/取数源）")
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, comment="版本快照（含名称/类型/属性/推荐应用组织/取数源等）")
     before_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None, nullable=True, comment="上一版本快照（V1 为空）")
-    diff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更差异（fieldsAdded/fieldsUpdated/fieldsDeleted）")
+    diff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None, nullable=True, comment="变更差异（新增/修改/删除字段）")
     change_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="变更原因")
     operator_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -209,7 +209,7 @@ class IndexChangeModel(ModelMixin, UserMixin):
         Integer,
         default=None,
         nullable=True,
-        comment="申请基准版本（更新/废弃时记录指标当前版本，落地前校验）",
+        comment="申请基准版本（更新/废弃时记录指标当前版本）",
     )
     duplicate_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="同名指标是否已明确确认继续新增")
     duplicate_matches: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=None, nullable=True, comment="确认继续新增时的同名指标快照")

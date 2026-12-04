@@ -244,6 +244,7 @@ class IndexChangeOutSchema(BaseSchema):
     applicant_name: str | None = Field(default=None, description="申请人姓名快照")
     applicant_dept_name: str | None = Field(default=None, description="申请人部门快照")
     applicant_role_names: list[str] | None = Field(default=None, description="申请人发起时的业务角色快照")
+    workflow_instance_id: int | None = Field(default=None, description="公共工作流实例ID（未接入时为 null）")
 
 
 class IndexChangeQueryParam(BaseModel):
@@ -270,6 +271,12 @@ class IndexRejectSchema(BaseModel):
     id: int = Field(..., ge=1, description="审批单ID")
     round: int | None = Field(default=None, ge=1, le=3, description="前端看到的审批轮次（可选，用于并发校验）")
     reason: str = Field(..., min_length=1, max_length=1000, description="驳回原因")
+
+
+class IndexResubmitSchema(BaseModel):
+    """公共流程驳回后的重提参数。"""
+
+    id: int = Field(..., ge=1, description="审批单ID")
 
 
 class PendingIndexOutSchema(BaseSchema):
@@ -413,6 +420,7 @@ __all__ = [
     "IndexOutSchema",
     "IndexQueryParam",
     "IndexRejectSchema",
+    "IndexResubmitSchema",
     "IndexUpdateSchema",
     "IndexVersionOutSchema",
     "PendingIndexCreateSchema",

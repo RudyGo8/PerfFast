@@ -141,7 +141,14 @@
         </ElTable>
 
         <div class="mt-5 mb-2 font-medium">{{ t("module_perf.index.change.timeline") }}</div>
-        <ElTimeline>
+        <ElAlert
+          v-if="detailItem.workflow_instance_id"
+          :title="t('module_perf.index.change.workflowTimelineHint')"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+        <ElTimeline v-else>
           <ElTimelineItem
             v-for="round in rounds"
             :key="round.no"
@@ -209,6 +216,14 @@
           <ElButton @click="detailVisible = false">{{
             t("module_perf.index.common.cancel")
           }}</ElButton>
+          <ElButton
+            v-if="canResubmit"
+            type="warning"
+            :loading="actionLoading"
+            @click="handleResubmit"
+          >
+            {{ t("module_perf.index.change.resubmit") }}
+          </ElButton>
           <template v-if="canAct">
             <ElButton type="danger" plain :loading="actionLoading" @click="openReject">
               {{ t("module_perf.index.change.reject") }}
@@ -263,9 +278,11 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
+import { useUserStore } from "@stores";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { renderTableOperationCell, resolveStatusColumns, type TableOperationAction } from "@utils";
 import {
+  ElAlert,
   ElButton,
   ElDescriptions,
   ElDescriptionsItem,
@@ -285,6 +302,7 @@ import {
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
 const { hasAuth } = useAuth();
+const userStore = useUserStore();
 
 type TabName = "all" | "create" | "update" | "delete" | "inclusion";
 
@@ -323,8 +341,10 @@ const statusOptions = computed(() => [
   { label: t("module_perf.index.change.statusPendingOps"), value: "pending_ops" },
   { label: t("module_perf.index.change.statusPendingEmt"), value: "pending_emt" },
   { label: t("module_perf.index.change.statusPendingCoo"), value: "pending_coo" },
+  { label: t("module_perf.index.change.statusPendingWorkflow"), value: "pending_workflow" },
   { label: t("module_perf.index.change.statusApproved"), value: "approved" },
   { label: t("module_perf.index.change.statusRejected"), value: "rejected" },
+  { label: t("module_perf.index.change.statusWithdrawn"), value: "withdrawn" },
 ]);
 
 const searchItems = computed<SearchFormItem[]>(() => [
@@ -473,8 +493,10 @@ const {
           pending_ops: { type: "warning", text: statusLabel("pending_ops") },
           pending_emt: { type: "warning", text: statusLabel("pending_emt") },
           pending_coo: { type: "warning", text: statusLabel("pending_coo") },
+          pending_workflow: { type: "warning", text: statusLabel("pending_workflow") },
           approved: { type: "success", text: statusLabel("approved") },
           rejected: { type: "danger", text: statusLabel("rejected") },
+          withdrawn: { type: "info", text: statusLabel("withdrawn") },
         },
       },
       {
@@ -522,6 +544,35 @@ const canAct = computed(() => {
   if (!item) return false;
   return item.status.startsWith("pending_") && hasAuth("module_perf:index:approve");
 });
+
+const canResubmit = computed(() => {
+  const item = detailItem.value;
+  return (
+    item?.status === "rejected" &&
+    !!item.workflow_instance_id &&
+    item.applicant_id === userStore.basicInfo.id &&
+    hasAuth("module_perf:index:add")
+  );
+});
+
+async function handleResubmit() {
+  const item = detailItem.value;
+  if (!item?.id) return;
+  try {
+    await confirmAction(
+      t("module_perf.index.change.resubmitConfirm", { name: item.index_name || "" })
+    );
+    actionLoading.value = true;
+    const res = await PerfIndexAPI.resubmitChange({ id: Number(item.id) });
+    detailItem.value = res.data.data;
+    ElMessage.success(t("module_perf.index.change.resubmitSuccess"));
+    await refreshUpdate();
+  } catch {
+    // 用户取消或请求失败（拦截器已提示）
+  } finally {
+    actionLoading.value = false;
+  }
+}
 
 async function openDetail(row: PerfIndexChangeItem) {
   if (row.id == null) return;
@@ -722,15 +773,17 @@ function statusLabel(status: PerfIndexChangeStatus): string {
     pending_ops: t("module_perf.index.change.statusPendingOps"),
     pending_emt: t("module_perf.index.change.statusPendingEmt"),
     pending_coo: t("module_perf.index.change.statusPendingCoo"),
+    pending_workflow: t("module_perf.index.change.statusPendingWorkflow"),
     approved: t("module_perf.index.change.statusApproved"),
     rejected: t("module_perf.index.change.statusRejected"),
+    withdrawn: t("module_perf.index.change.statusWithdrawn"),
   }[status];
 }
 
 function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success" | "danger" {
   if (status === "approved") return "success";
   if (status === "rejected") return "danger";
-  if (status === "pending") return "info";
+  if (status === "pending" || status === "withdrawn") return "info";
   return "warning";
 }
 </script>

@@ -102,6 +102,8 @@ from app.modules.perf.index.constants import (
     STATUS_APPROVED,
     STATUS_PENDING,
     STATUS_PENDING_OPS,
+    STATUS_PENDING_WORKFLOW,
+    STATUS_WITHDRAWN,
 )
 from app.modules.perf.index.model import IndexChangeModel
 from app.modules.perf.org.scope import DEPT_GRANTED_ROLES, EffectiveIdentity, period_dept_scope_filter
@@ -574,8 +576,10 @@ INDEX_STATUS_META: Final[dict[str, StatusMeta]] = {
     STATUS_PENDING_OPS: StatusMeta("待总裁办运营审批", "总裁办运营审批"),
     STATUS_PENDING_EMT: StatusMeta("待分管EMT审批", "分管EMT审批"),
     STATUS_PENDING_COO: StatusMeta("待COO审批", "COO审批"),
+    STATUS_PENDING_WORKFLOW: StatusMeta("审批中", "公共流程审批"),
     STATUS_APPROVED: StatusMeta("审批通过", "审批完成"),
     STATUS_REJECTED: StatusMeta("已驳回", "审批驳回"),
+    STATUS_WITHDRAWN: StatusMeta("已撤回", "流程撤回"),
 }
 
 INDEX_TODO_STATUS_BY_ROLE: Final[dict[str, str]] = {

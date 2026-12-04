@@ -147,8 +147,10 @@ export type PerfIndexChangeStatus =
   | "pending_ops"
   | "pending_emt"
   | "pending_coo"
+  | "pending_workflow"
   | "approved"
-  | "rejected";
+  | "rejected"
+  | "withdrawn";
 
 /** 指标变更审批单 */
 export interface PerfIndexChangeItem extends BaseType {
@@ -184,6 +186,8 @@ export interface PerfIndexChangeItem extends BaseType {
   applicant_name?: string | null;
   applicant_dept_name?: string | null;
   applicant_role_names?: string[] | null;
+  /** 公共工作流实例ID（对象由公共引擎审批；为空表示旧三轮流程） */
+  workflow_instance_id?: number | null;
 }
 
 export interface PerfIndexChangeQuery extends PageQuery {
@@ -355,6 +359,14 @@ const PerfIndexAPI = {
   rejectChange(body: PerfIndexRejectForm) {
     return request<ApiResponse<PerfIndexChangeItem>>({
       url: `${API_PATH}/change/reject`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  resubmitChange(body: { id: number }) {
+    return request<ApiResponse<PerfIndexChangeItem>>({
+      url: `${API_PATH}/change/resubmit`,
       method: "post",
       data: body,
     });
