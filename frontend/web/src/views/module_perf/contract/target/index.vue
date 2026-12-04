@@ -435,13 +435,22 @@
           <span class="font-medium">{{ t("module_perf.contractTarget.footerTotal") }}</span>
           <span
             class="font-semibold"
-            :class="weightWarning ? 'text-(--el-color-danger)' : 'text-(--el-color-success)'"
+            :class="
+              weightWarning || missingWeightRows.length
+                ? 'text-(--el-color-danger)'
+                : 'text-(--el-color-success)'
+            "
           >
             {{ fieldVisible("weight") ? `${weightTotalStr}%` : "—" }}
             <span v-if="weightWarning" class="ml-1 font-normal">
               {{ weightDiffText }}
             </span>
           </span>
+        </div>
+        <div v-if="missingWeightRows.length" class="text-(--el-color-danger)">
+          {{
+            t("module_perf.contractTarget.weightMissing", { rows: missingWeightRows.join(", ") })
+          }}
         </div>
         <div class="text-(--el-text-color-secondary)">
           {{ t("module_perf.contractTarget.matrixHint") }}
@@ -823,6 +832,7 @@ const optionsLoading = ref(true);
 const strategyMergedKey = ref("");
 let tempSeq = 0;
 let loadSeq = 0;
+let savedTargets = "";
 /** 已加载 / 加载中的「部门-周期」组合：避免初始化阶段 watch 与 onMounted 重复请求同一张表 */
 const loadedKey = ref("");
 let loadingKey = "";
@@ -954,6 +964,11 @@ function round2(value: number): number {
 const weightTotal = computed(() =>
   round2(rows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
 );
+const missingWeightRows = computed(() =>
+  fieldVisible("weight")
+    ? rows.value.flatMap((row, index) => (weightOf(row) === null ? [index + 1] : []))
+    : []
+);
 const weightWarning = computed(
   () => fieldVisible("weight") && Math.abs(weightTotal.value - 100) > 0.01
 );
@@ -996,6 +1011,7 @@ function resetFromSheet(
     weight: target.weight ?? "",
     cap_score: target.cap_score ?? "",
   }));
+  savedTargets = JSON.stringify(buildTargetsPayload());
 }
 
 async function loadOptions(): Promise<void> {
@@ -1270,8 +1286,18 @@ async function handleSubmit(): Promise<void> {
     ElMessage.warning(t("module_perf.contractTarget.saveFirst"));
     return;
   }
+  if (missingWeightRows.value.length) {
+    ElMessage.error(
+      t("module_perf.contractTarget.weightMissing", { rows: missingWeightRows.value.join(", ") })
+    );
+    return;
+  }
   if (weightWarning.value) {
     ElMessage.error(t("module_perf.contractTarget.weightMust100", { total: weightTotalStr.value }));
+    return;
+  }
+  if (JSON.stringify(buildTargetsPayload()) !== savedTargets) {
+    ElMessage.warning(t("module_perf.contractTarget.saveFirst"));
     return;
   }
   try {
@@ -1293,8 +1319,8 @@ async function handleSubmit(): Promise<void> {
     const res = await PerfContractAPI.submitTarget({ contract_id: contractId });
     resetFromSheet(res.data.data, res.data.data?.targets ?? []);
     ElMessage.success(t("module_perf.contractTarget.submitSuccess"));
-  } catch (error: unknown) {
-    ElMessage.error(resolveError(error, t("module_perf.contractTarget.submitFailed")));
+  } catch {
+    // 请求拦截器会显示服务端给出的提交失败原因。
   } finally {
     submitting.value = false;
   }

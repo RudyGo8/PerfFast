@@ -39,3 +39,22 @@ describe("department deletion conflicts", () => {
     expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith(message);
   });
 });
+
+it("shows the contract submission validation message from an HTTP 400 response", async () => {
+  vi.mocked(ElMessage.error).mockClear();
+  const message = "指标权重合计必须等于 100，当前存在未填写权重的指标";
+  const adapter: AxiosAdapter = async (config) => {
+    throw new AxiosError("Bad Request", "ERR_BAD_REQUEST", config, undefined, {
+      status: 400,
+      statusText: "Bad Request",
+      headers: new AxiosHeaders(),
+      config,
+      data: { code: 4103, msg: message },
+    });
+  };
+
+  await expect(
+    request.post("/perf/contract/target/submit", { contract_id: 1 }, { adapter })
+  ).rejects.toThrow(message);
+  expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith(message);
+});
