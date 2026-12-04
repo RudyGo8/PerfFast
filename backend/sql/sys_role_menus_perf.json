@@ -951,6 +951,10 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:index:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:edit"
   }
  ],
  "corrections": [
@@ -990,6 +994,11 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "date": "2026-12-04",
+   "change": "为 strategy_admin 追加 module_perf:strategy:edit",
+   "reason": "PDF 要求季度跟踪由战略管理角色按季度更新；tracking/save 由 AuthPermission([\"module_perf:strategy:edit\"]) 把门，此前该角色只有 maintain，导致 HTTP 403。"
   }
  ]
 }

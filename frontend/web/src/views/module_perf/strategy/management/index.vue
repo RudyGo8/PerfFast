@@ -75,6 +75,9 @@
             :label="t(`module_perf.strategy.risk.${item}`)"
           />
         </ElSelect>
+        <ElCheckbox v-model="includeInactive" @change="reload">
+          {{ label("includeInactive") }}
+        </ElCheckbox>
         <ElButton :icon="RefreshLeft" @click="resetFilters">{{ label("reset") }}</ElButton>
       </div>
     </ElCard>
@@ -121,7 +124,12 @@
             <span class="node-name">{{ row.name }}</span>
           </span>
         </template>
-        <template #owner_name="{ row }">{{ row.owner_name || "—" }}</template>
+        <template #owner_name="{ row }">
+          <span>{{ row.owner_name || "—" }}</span>
+          <ElTag v-if="row.status === 'inactive'" size="small" type="info" effect="plain">
+            {{ label("statusInactive") }}
+          </ElTag>
+        </template>
         <template #dept_name="{ row }">{{ row.dept_name || "—" }}</template>
         <template #annual_target="{ row }">{{ row.annual_target || "—" }}</template>
         <template #progress="{ row }">
@@ -136,7 +144,7 @@
           <span v-else class="muted">—</span>
         </template>
         <template #risk="{ row }">
-          <ElTag v-if="row.level === 'l1' && !row.latest" size="small" type="info" effect="plain">
+          <ElTag v-if="row.level === 'l1' && !isReported(row)" size="small" type="info" effect="plain">
             {{ t("module_perf.strategy.dashboard.not_reported") }}
           </ElTag>
           <ElTag
@@ -316,6 +324,8 @@ interface ManageRow {
   overview: string | null;
   progress_percent: number | null;
   risk_status: PerfStrategyRiskStatus | null;
+  status: string;
+  reported: boolean | null;
   latest: PerfTrackingBrief | null;
   depts: PerfStrategyDeptRef[];
   children?: ManageRow[];
@@ -357,6 +367,7 @@ const owner = ref<string>();
 const dept = ref<string>();
 const keyword = ref("");
 const risk = ref<PerfStrategyRiskStatus>();
+const includeInactive = ref(false);
 const loading = ref(false);
 const error = ref("");
 const drawerOpen = ref(false);
@@ -384,6 +395,8 @@ function toRow(node: PerfStrategyNode): ManageRow {
     overview: node.overview ?? null,
     progress_percent: node.progress_percent ?? null,
     risk_status: node.risk_status ?? null,
+    status: node.status ?? "active",
+    reported: null,
     latest: null,
     depts: [],
     children,
@@ -410,6 +423,8 @@ function toL1Row(node: PerfStrategyL1): ManageRow {
     overview: null,
     progress_percent: node.progress_percent ?? null,
     risk_status: node.risk_status ?? null,
+    status: node.status ?? "active",
+    reported: node.reported ?? null,
     latest: node.latest_tracking ?? null,
     depts: [],
     children,
@@ -437,6 +452,8 @@ function toL2Row(node: PerfStrategyL2): ManageRow {
     overview: null,
     progress_percent: null,
     risk_status: null,
+    status: node.status ?? "active",
+    reported: null,
     latest: null,
     depts,
     record: node,
@@ -631,6 +648,7 @@ async function reload() {
       level,
       level1_owner: owner.value,
       dept_name: dept.value,
+      include_inactive: includeInactive.value,
     });
     if (id !== requestId) return;
     tree.value = res.data.data;
@@ -644,9 +662,14 @@ async function reload() {
   }
 }
 
+function isReported(row: ManageRow) {
+  return row.reported ?? Boolean(row.latest);
+}
+
 function resetFilters() {
   keyword.value = "";
   risk.value = undefined;
+  includeInactive.value = false;
   owner.value = undefined;
   dept.value = undefined;
   quarter.value = undefined;

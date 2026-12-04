@@ -84,6 +84,7 @@ interface EditorForm {
   q4_progress_desc?: string;
   overall_progress?: PerfStrategyProgressGrade;
   risk_status?: PerfStrategyRiskStatus;
+  status?: "active" | "inactive";
   host_dept_ids?: number[];
   contract_dept_ids?: number[];
 }
@@ -206,6 +207,18 @@ const formItems = computed<FormItem[]>(() => {
     span: 12,
     props: { min: 0, controlsPosition: "right" },
   };
+  const statusItem: FormItem = {
+    key: "status",
+    label: t("module_perf.strategy.manage.status"),
+    type: "select",
+    span: 12,
+    props: {
+      options: [
+        { value: "active", label: t("module_perf.strategy.manage.statusActive") },
+        { value: "inactive", label: t("module_perf.strategy.manage.statusInactive") },
+      ],
+    },
+  };
   const nameItem = (maxlength: number): FormItem => ({
     key: "name",
     label: labels.value.name,
@@ -241,6 +254,7 @@ const formItems = computed<FormItem[]>(() => {
       },
       userSelect("leader_id", t("module_perf.strategy.manage.leader")),
       sortItem,
+      statusItem,
       {
         key: "overview",
         label: t("module_perf.strategy.manage.overview"),
@@ -290,6 +304,7 @@ const formItems = computed<FormItem[]>(() => {
       userSelect("owner_id", t("module_perf.strategy.manage.level1Owner")),
       userSelect("leader_id", t("module_perf.strategy.manage.level1Leader")),
       sortItem,
+      statusItem,
     ];
   }
   return [
@@ -319,6 +334,7 @@ const formItems = computed<FormItem[]>(() => {
     deptSelect("host_dept_ids", labels.value.hostDepts),
     deptSelect("contract_dept_ids", labels.value.contractDepts),
     sortItem,
+    statusItem,
   ];
 });
 
@@ -391,6 +407,7 @@ function buildForm(params: EditorParams): EditorForm {
     q4_progress_desc: row.q4_progress_desc ?? undefined,
     overall_progress: row.overall_progress ?? "not_started",
     risk_status: row.risk_status ?? "normal",
+    status: row.status === "inactive" ? "inactive" : "active",
     host_dept_ids: depts.filter((item) => item.relation === "host").map((item) => item.dept_id),
     contract_dept_ids: depts
       .filter((item) => item.relation === "contract")

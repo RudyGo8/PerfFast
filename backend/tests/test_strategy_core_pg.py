@@ -36,6 +36,7 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategyTrackingQueryParam,
     StrategyTrackingSaveSchema,
     StrategyTreeQueryParam,
+    StrategyUpdateSchema,
 )
 from app.modules.perf.strategy.strategy_service import StrategyService
 from app.modules.system.auth.service import LoginService
@@ -348,3 +349,29 @@ async def test_strategy_management_options_and_tree_contract(pg):
         assert l2_nodes and all(isinstance(node.depts, list) for node in l2_nodes)
         # 只读角色可读树，但不能维护
         assert await reader.tree(StrategyTreeQueryParam(year=2026, level="strategy_only"))
+
+
+async def test_inactive_strategy_is_hidden_then_reenabled_with_reported_flag(pg):
+    """停用后默认不可见，维护入口带出后可重新启用；未填报由 reported 显式标记。"""
+    _, sessions = pg
+    async with sessions() as db:
+        ops, _, _, _ = await _principals(db)
+        manager = StrategyService(_auth(ops, "president_office_ops"), db)
+        marker = f"P42-{uuid4().hex}"
+        root = await manager.create_strategy(StrategyCreateSchema(name=marker, year=2097))
+        await manager.create_l1(StrategyL1CreateSchema(strategy_id=root.id, name=marker))
+
+        active_tree = await manager.tree(StrategyTreeQueryParam(year=2097))
+        node = next(item for item in active_tree if item.id == root.id)
+        assert node.children[0].reported is False
+
+        await manager.update_strategy(root.id, StrategyUpdateSchema(status="inactive"))
+        assert not [item for item in await manager.tree(StrategyTreeQueryParam(year=2097)) if item.id == root.id]
+
+        maintained = await manager.tree(StrategyTreeQueryParam(year=2097, include_inactive=True))
+        hidden = next(item for item in maintained if item.id == root.id)
+        assert hidden.status == "inactive" and hidden.children[0].reported is False
+
+        await manager.update_strategy(root.id, StrategyUpdateSchema(status="active"))
+        assert [item for item in await manager.tree(StrategyTreeQueryParam(year=2097)) if item.id == root.id]
+        await db.rollback()

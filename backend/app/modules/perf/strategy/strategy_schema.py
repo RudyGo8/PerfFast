@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -79,10 +79,22 @@ class StrategyUserOptionSchema(BaseModel):
     dept_name: str | None = Field(default=None, description="所属部门名称")
 
 
+class StrategyIndexRefSchema(BaseModel):
+    """二级策略绑定的 P3 正式指标引用（与合约引用契约共用字段）。"""
+
+    id: int
+    uuid: str
+    version: int
+    code: str | None = None
+    name: str
+    usable: bool
+
+
 class StrategyL2OutSchema(BaseSchema):
     """二级策略（承接层）。进度与风险字段在旧库中不存在，响应里也不伪造。"""
 
     index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
+    index: StrategyIndexRefSchema | None = Field(default=None, description="已绑定的正式指标（含可用状态）")
     level1_id: int = Field(..., description="所属一级策略ID")
     name: str = Field(..., description="二级策略名称")
     annual_target: str | None = Field(default=None, description="年度目标")
@@ -134,6 +146,7 @@ class StrategyL1OutSchema(BaseSchema):
     leader_name: str | None = Field(default=None, description="分管领导姓名快照")
     sort_order: int = Field(default=0, description="排序")
     status: str = Field(default="active", description="状态")
+    reported: bool | None = Field(default=None, description="本期是否有季度跟踪记录（仅树接口返回）")
     latest_tracking: TrackingBriefOutSchema | None = Field(default=None, description="最近一条季度跟踪")
     children: list[StrategyL2OutSchema] = Field(default_factory=list, description="二级策略")
 
@@ -153,15 +166,6 @@ class StrategyOutSchema(BaseSchema):
     progress_percent: int = Field(default=0, description="战略进度百分比（下属一级策略平均）")
     risk_status: str = Field(default="normal", description="战略风险（下属一级策略最高风险）")
     children: list[StrategyL1OutSchema] = Field(default_factory=list, description="一级策略")
-
-
-class StrategyIndexRefSchema(BaseModel):
-    id: int
-    uuid: str
-    version: int
-    code: str | None = None
-    name: str
-    usable: bool
 
 
 class StrategyContractOptionSchema(BaseModel):
@@ -333,6 +337,7 @@ class StrategyTreeQueryParam(BaseModel):
     strategy_owner: str | None = Field(default=None, max_length=100, description="战略主将姓名")
     level1_owner: str | None = Field(default=None, max_length=100, description="一级策略主将姓名")
     dept_name: str | None = Field(default=None, max_length=200, description="二级策略承接部门名称（模糊匹配）")
+    include_inactive: bool = Field(default=False, description="包含已停用的战略与策略（维护页用于重新启用）")
 
 
 DashboardState = Literal["normal", "attention", "warning", "risk", "severe", "closed", "not_reported"]
@@ -421,13 +426,16 @@ class StrategyTrackingOutSchema(BaseSchema):
     revision: int | None = Field(default=None, description="当前跟踪版本")
     recorded: bool = Field(default=False, description="本季是否已有跟踪记录")
     editable: bool = Field(default=False, description="当前用户是否可编辑该行")
+    updated_by_name: str | None = Field(default=None, description="最近更新人姓名")
+    level2_count: int = Field(default=0, description="下属启用二级策略数")
+    index_bound_count: int = Field(default=0, description="已关联正式战略指标的二级策略数")
 
 
 class StrategyTrackingQueryParam(BaseModel):
-    """季度跟踪查询条件。"""
+    """季度跟踪查询条件。`quarter` 省略时按仪表盘口径回落到本周期最近的已填报季度。"""
 
     period: str = Field(..., min_length=1, max_length=50, description="考核周期")
-    quarter: str = Field(default="q1", max_length=20, description="季度（q1/q2/q3/q4/year）")
+    quarter: str | None = Field(default=None, max_length=20, description="季度（q1/q2/q3/q4/year）")
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
 
     @field_validator("period")
@@ -440,8 +448,8 @@ class StrategyTrackingQueryParam(BaseModel):
 
     @field_validator("quarter")
     @classmethod
-    def validate_quarter(cls, value: str) -> str:
-        return normalize_quarter(value)
+    def validate_quarter(cls, value: str | None) -> str | None:
+        return normalize_quarter(value) if value else None
 
 
 class StrategyTrackingListQuery(StrategyTrackingQueryParam, PaginationQueryParam):
@@ -507,11 +515,23 @@ class StrategyTrackingSnapshotSchema(BaseModel):
     dept_name: str | None = None
 
 
+class StrategyTrackingFieldChangeSchema(BaseModel):
+    """相邻两个跟踪版本之间的字段差异（对齐 OpenMetadata ChangeDescription 的三类字段）。"""
+
+    field: str = Field(..., description="字段名")
+    before: Any = Field(default=None, description="上一版本值")
+    after: Any = Field(default=None, description="当前版本值")
+
+
 class StrategyTrackingHistorySchema(BaseModel):
     revision: int
     snapshot: StrategyTrackingSnapshotSchema
+    changes: list[StrategyTrackingFieldChangeSchema] = Field(
+        default_factory=list, description="相对上一版本的字段差异；首个版本为空"
+    )
     updated_at: DateTimeStr
     updated_by: int | None = None
+    updated_by_name: str | None = None
 
 
 
@@ -608,6 +628,7 @@ __all__ = [
     "StrategySupportSaveSchema",
     "StrategyTrackingOutSchema",
     "StrategyTrackingQueryParam",
+    "StrategyTrackingFieldChangeSchema",
     "StrategyTrackingSaveItemSchema",
     "StrategyTrackingSaveResultSchema",
     "StrategyTrackingSaveSchema",
