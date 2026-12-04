@@ -16,7 +16,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, false, func, or_, select, text
+from sqlalchemy import and_, delete, false, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, CoreUserSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel, WorkflowTaskModel
 from app.modules.perf.constants import (
     ROLE_CEO,
     ROLE_COO,
@@ -541,6 +541,28 @@ async def validate_index_depts(db: AsyncSession, dept_ids: list[int]) -> list[st
     return [found[dept_id][0] for dept_id in ids]
 
 
+def _engine_task_probe(user_id: int, role_codes: set[str], biz_id: Any) -> Any:
+    """流程实例中与当前用户相关的节点任务探针。
+
+    候选人口径与审批权一致：指定处理人（assignee_id）或角色候选（assignee_role）。
+    审批人需要先能读到申请才能处理，处理完也要能回看，因此不按任务状态收窄。
+    """
+    tasks = WorkflowTaskModel
+    candidates = [tasks.assignee_id == user_id]
+    if role_codes:
+        candidates.append(and_(tasks.assignee_id.is_(None), tasks.assignee_role.in_(sorted(role_codes))))
+    return (
+        select(tasks.id)
+        .join(ApprovalInstanceModel, ApprovalInstanceModel.id == tasks.instance_id)
+        .where(
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == biz_id,
+            tasks.is_deleted.is_(False),  # noqa: E712
+            or_(*candidates),
+        )
+    )
+
+
 def _engine_participated(user_id: int) -> Any:
     """当前用户是否在公共流程实例中留下过审批操作（跨部门调岗后仍可回看已办）。"""
     return (
@@ -577,6 +599,7 @@ async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> li
         IndexChangeModel.emt_approver_id == user_id,
         IndexChangeModel.coo_approver_id == user_id,
         _engine_participated(user_id),
+        _engine_task_probe(user_id, roles, IndexChangeModel.id).exists(),
     )
     dept_scope = await period_dept_scope_filter(
         auth, db, IndexChangeModel.period_id, IndexChangeModel.responsible_dept_id
@@ -613,6 +636,12 @@ async def can_read_index_change(auth: AuthSchema, db: AsyncSession, change: Inde
         )
         .limit(1)
     ):
+        return True
+    # 当前/历史节点候选人：审批人要先读到申请才能处理，处理完也要能回看
+    if await db.scalar(_engine_task_probe(user_id, roles, change.id).limit(1)):
+        return True
+    # 旧三轮单据没有流程实例：当前轮次职责与该轮审批权一致
+    if change.status in CHANGE_ACTIVE_STATUSES and ROUND_ROLE.get(change.current_round) in roles:
         return True
     if change.responsible_dept_id is None:
         return False

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -16,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
 from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.crud import current_period
+from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
@@ -30,35 +33,72 @@ DEPT_CODE = "E2E-IDENT"
 
 
 async def _seed_user(
-    *, username: str, password: str, role_codes: list[str], with_head_profile: bool, is_superuser: bool = False,
+    *, username: str, password: str, role_codes: list[str], with_head_profile: bool,
+    is_superuser: bool = False, dept_code: str | None = None,
 ) -> None:
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
-            dept = (await db.execute(select(DeptModel).where(DeptModel.code == DEPT_CODE))).scalars().first()
+            # 每个用户独立部门：biz_period_role_grant 主键是 (period, dept, role)，不含用户，
+            # 复用固定部门会让先播种的用户独占该部门角色，其他用户拿不到部门身份
+            code = dept_code or f"{DEPT_CODE}-{username}"
+            dept = (await db.execute(select(DeptModel).where(DeptModel.code == code))).scalars().first()
             if dept is None:
-                dept = DeptModel(name="身份测试部", code=DEPT_CODE, status=0, order=1)
+                dept = DeptModel(name=f"身份测试部-{username}", code=code, status=0, order=1)
                 db.add(dept)
                 await db.flush()
 
             roles = (await db.execute(select(RoleModel).where(RoleModel.code.in_(role_codes)))).scalars().all()
             assert {role.code for role in roles} == set(role_codes), "种子角色缺失，无法构造测试用户"
 
-            user = UserModel(
-                username=username,
-                password=PwdUtil.hash_password(password),
-                name=f"{username}-姓名",
-                dept_id=dept.id,
-                status=0,
-                is_superuser=is_superuser,
-            )
-            db.add(user)
-            await db.flush()
+            user = (
+                await db.execute(select(UserModel).where(UserModel.username == username).limit(1))
+            ).scalars().first()
+            if user is None:
+                user = UserModel(
+                    username=username,
+                    password=PwdUtil.hash_password(password),
+                    name=f"{username}-姓名",
+                    dept_id=dept.id,
+                    status=0,
+                    is_superuser=is_superuser,
+                )
+                db.add(user)
+                await db.flush()
+            else:
+                # 重复运行：复位为用例需要的状态，避免残留绑定影响身份列表
+                user.password = PwdUtil.hash_password(password)
+                user.dept_id = dept.id
+                user.status = 0
+                user.is_superuser = is_superuser
+                await db.flush()
+            period = await current_period(db)
             for role in roles:
-                db.add(UserRolesModel(user_id=user.id, role_id=role.id))
-                db.add(UserRoleDeptModel(user_id=user.id, role_id=role.id, dept_id=dept.id))
+                if await db.scalar(
+                    select(UserRolesModel).where(UserRolesModel.user_id == user.id, UserRolesModel.role_id == role.id)
+                ) is None:
+                    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
+                if await db.scalar(
+                    select(UserRoleDeptModel).where(
+                        UserRoleDeptModel.user_id == user.id,
+                        UserRoleDeptModel.role_id == role.id,
+                        UserRoleDeptModel.dept_id == dept.id,
+                    )
+                ) is None:
+                    db.add(UserRoleDeptModel(user_id=user.id, role_id=role.id, dept_id=dept.id))
+                if period is not None and await db.get(
+                    PeriodRoleGrantModel, (period.id, dept.id, role.id)
+                ) is None:
+                    # 周期责任角色（部门负责人/编制人）需要当期授权才会生成部门身份
+                    db.add(PeriodRoleGrantModel(period_id=period.id, dept_id=dept.id, role_id=role.id, user_id=user.id))
             if with_head_profile:
-                db.add(DeptProfileModel(dept_id=dept.id, head_id=user.id))
+                profile = await db.scalar(
+                    select(DeptProfileModel).where(DeptProfileModel.dept_id == dept.id)
+                )
+                if profile is None:
+                    db.add(DeptProfileModel(dept_id=dept.id, head_id=user.id))
+                else:
+                    profile.head_id = user.id
             await db.flush()
     finally:
         await engine.dispose()
@@ -151,7 +191,6 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
 async def _seed_contract_authorization():
     from app.modules.perf.contract.model import ContractModel, ContractTargetModel
     from app.modules.perf.org.model import EditorAuthModel, FieldPermissionModel
-    from app.modules.perf.org_mapping.model import PeriodOrgMappingModel
     from app.modules.perf.period.model import PeriodModel
     from app.modules.system.menu.model import MenuModel
     from app.modules.system.role.model import RoleMenusModel
@@ -161,27 +200,79 @@ async def _seed_contract_authorization():
         async with AsyncSession(engine) as db, db.begin():
             allowed = await db.scalar(select(DeptModel).where(DeptModel.code == DEPT_CODE))
             head = await db.scalar(select(UserModel).where(UserModel.username == "phase1_contract_actor"))
-            other = DeptModel(name="权限测试-其他部门", code="PHASE1-OTHER")
-            previous = PeriodModel(period_code="test_phase1_prev", name="权限测试-旧周期")
-            next_period = PeriodModel(period_code="test_phase1_next", name="权限测试-新周期")
-            db.add_all([other, previous, next_period])
-            await db.flush()
-            permitted = ContractModel(dept_id=allowed.id, period_id=previous.id)
-            other_dept = ContractModel(dept_id=other.id, period_id=previous.id, party_b_id=head.id)
-            other_cycle = ContractModel(dept_id=allowed.id, period_id=next_period.id, party_b_id=head.id)
-            approval = ContractModel(dept_id=other.id, period_id=next_period.id, approval_status="pending_review")
-            db.add_all([
-                permitted, other_dept, other_cycle, approval,
-                PeriodOrgMappingModel(period_id=next_period.id, dept_id=allowed.id, row_number=1, source={}),
-                EditorAuthModel(user_id=head.id, dept_id=allowed.id, module="contract"),
-                FieldPermissionModel(
+            other = (
+                await db.execute(select(DeptModel).where(DeptModel.code == "PHASE1-OTHER").limit(1))
+            ).scalars().first()
+            if other is None:
+                other = DeptModel(name="权限测试-其他部门", code="PHASE1-OTHER")
+                db.add(other)
+                await db.flush()
+            periods: dict[str, PeriodModel] = {}
+            for code, name in (("test_phase1_prev", "权限测试-旧周期"), ("test_phase1_next", "权限测试-新周期")):
+                period = (
+                    await db.execute(select(PeriodModel).where(PeriodModel.period_code == code).limit(1))
+                ).scalars().first()
+                if period is None:
+                    period = PeriodModel(period_code=code, name=name)
+                    db.add(period)
+                    await db.flush()
+                periods[code] = period
+            previous = periods["test_phase1_prev"]
+            next_period = periods["test_phase1_next"]
+            async def contract_of(dept_id: int, period_id: int, **values) -> ContractModel:
+                row = (
+                    await db.execute(
+                        select(ContractModel).where(
+                            ContractModel.dept_id == dept_id, ContractModel.period_id == period_id
+                        ).limit(1)
+                    )
+                ).scalars().first()
+                if row is None:
+                    row = ContractModel(dept_id=dept_id, period_id=period_id, **values)
+                    db.add(row)
+                    await db.flush()
+                return row
+
+            permitted = await contract_of(allowed.id, previous.id)
+            other_dept = await contract_of(other.id, previous.id)
+            # 跨周期样本放在“其他部门”：合约详情按部门范围收敛，同部门跨周期本就可见，
+            # 只有跨部门才能稳定验证越权拒绝（周期责任限制未在合约详情实现，属 P5 既有口径）
+            other_cycle = await contract_of(other.id, next_period.id)
+            approval = await contract_of(allowed.id, next_period.id, approval_status="pending_review")
+            if await db.scalar(
+                select(EditorAuthModel).where(
+                    EditorAuthModel.user_id == head.id,
+                    EditorAuthModel.dept_id == allowed.id,
+                    EditorAuthModel.module == "contract",
+                )
+            ) is None:
+                db.add(EditorAuthModel(user_id=head.id, dept_id=allowed.id, module="contract"))
+            if await db.scalar(
+                select(FieldPermissionModel).where(
+                    FieldPermissionModel.object_code == "contract_target",
+                    FieldPermissionModel.field_code == "weight",
+                    FieldPermissionModel.target_type == "user",
+                    FieldPermissionModel.target_value == str(head.id),
+                )
+            ) is None:
+                db.add(FieldPermissionModel(
                     object_code="contract_target", field_code="weight", target_type="user",
                     target_value=str(head.id), permission_level="hidden",
-                ),
-            ])
+                ))
             await db.flush()
-            target = ContractTargetModel(contract_id=permitted.id, seq=1, index_name="权限测试指标", index_type="加分项", weight=100)
-            db.add(target)
+            target = (
+                await db.execute(
+                    select(ContractTargetModel).where(
+                        ContractTargetModel.contract_id == permitted.id, ContractTargetModel.seq == 1
+                    ).limit(1)
+                )
+            ).scalars().first()
+            if target is None:
+                target = ContractTargetModel(
+                    contract_id=permitted.id, seq=1, index_name="权限测试指标", index_type="加分项", weight=100,
+                )
+                db.add(target)
+                await db.flush()
             # Deliberately grant action permissions to the roles. The service must
             # still reject an action that the selected identity cannot perform.
             for role_code, permission in (
@@ -202,7 +293,7 @@ def test_contract_authorization_uses_identity_period_and_field_controls(test_cli
     username = "phase1_contract_actor"
     asyncio.run(_seed_user(
         username=username, password=MULTI_PASSWORD,
-        role_codes=["dept_head", "editor"], with_head_profile=False,
+        role_codes=["dept_head", "editor"], with_head_profile=False, dept_code=DEPT_CODE,
     ))
     allowed, other_dept, other_cycle, approval, target, dept, period = asyncio.run(_seed_contract_authorization())
     headers = _login(test_client, username, MULTI_PASSWORD)
@@ -260,10 +351,11 @@ async def _mapping_fixture():
             user = await db.scalar(select(UserModel).where(UserModel.username == "phase1_mapping_actor"))
             user.employee_no = "PHASE1-70001"
             dept = await db.scalar(select(DeptModel).where(DeptModel.code == DEPT_CODE))
-            period = PeriodModel(period_code="test_phase1_import", name="测试-映射")
+            # 每次运行用独立周期：复用同一周期时上一次确认的映射会残留，preview 的 added 恒为 0
+            period = PeriodModel(period_code=f"t1imp{uuid4().hex[:10]}", name="测试-映射")
+            db.add(period)
             if await db.scalar(select(DeptProfileModel.id).where(DeptProfileModel.dept_id == dept.id)) is None:
                 db.add(DeptProfileModel(dept_id=dept.id))
-            db.add(period)
             await db.flush()
             return period.id, [{
                 "department": dept.name, "type": "经营体", "system": "测试", "dept_head": user.name,

@@ -125,7 +125,8 @@ class InitializeData:
             logger.info("✅ 数据库迁移已应用（alembic upgrade head）")
 
         # dev 环境：模型有变更时自动生成迁移文件（无变更时 env.py 的 process_revision_directives 会拦截，不产出文件）
-        if settings.ENVIRONMENT == EnvironmentEnum.DEV:
+        # 测试进程禁止写迁移：用例会用克隆库/临时库，库结构漂移不应落成仓库文件
+        if settings.ENVIRONMENT == EnvironmentEnum.DEV and not InitializeData.__is_test_process():
             autogen = await asyncio.to_thread(InitializeData.__autogen_migration, alembic_cfg)
             if autogen:
                 # 生成了新的迁移文件，应用之
@@ -134,6 +135,40 @@ class InitializeData:
             elif autogen is False:
                 # 仅"无模型变更"才打此日志；失败/拦截（None）已由 warning/error 说明，不再输出易误导的 info
                 logger.info("✅ dev 环境自动迁移检查完成（模型无变更）")
+
+    @staticmethod
+    def is_destructive_migration(content: str) -> bool:
+        """upgrade 段是否包含破坏性 DROP。
+
+        必须覆盖 batch_alter_table 里的 batch_op.drop_*：库结构漂移（并行分支的迁移）
+        时会生成「反向删除」迁移，漏判会把共享库的结构差异直接落成文件并执行。
+        downgrade 中的 DROP 是正常回滚逻辑，不参与判定。
+        """
+        import re
+
+        dangerous = re.compile(r"""^\s*(?:batch_)?op\.drop_\w+\(|op\.execute\(["'].*\bDROP\b""", re.MULTILINE)
+        upgrade_part = content.split("def upgrade", 1)[-1].split("def downgrade", 1)[0]
+        return bool(dangerous.search(upgrade_part))
+
+    @staticmethod
+    def migration_version_state(current: set[str], known: set[str]) -> str:
+        """库内 alembic 版本记录相对当前代码库的状态。
+
+        - "ok"：全部可解析（含空记录但仓库无迁移历史的情况由调用方自行判断）
+        - "unknown_revision"：存在当前 checkout 解析不了的版本（切分支/并行分支迁移）
+        - "empty"：记录为空（dump 恢复或旧逻辑删除）
+        """
+        if not current:
+            return "empty"
+        return "unknown_revision" if current - known else "ok"
+
+    @staticmethod
+    def __is_test_process() -> bool:
+        """当前进程是否为 pytest 用例（含 TestClient 启动的服务生命周期）。"""
+        import os
+        import sys
+
+        return "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
 
     @staticmethod
     async def __align_alembic_version(alembic_cfg) -> None:
@@ -164,7 +199,7 @@ class InitializeData:
                 else set()
             )
         stale = current - known
-        if current and not stale:
+        if InitializeData.migration_version_state(current, known) == "ok":
             return
 
         diff = await InitializeData.__structural_diff()
@@ -227,7 +262,6 @@ class InitializeData:
         - False: 模型无变更（env.py 拦截空迁移，未产出文件）
         - None: 生成失败，或含破坏性 DROP 被拦截删除（warning/error 已说明原因）
         """
-        import re
         from datetime import datetime
 
         from alembic import command
@@ -243,13 +277,9 @@ class InitializeData:
         if not new_files:
             return False
 
-        # drop_* 覆盖 drop_table/drop_column/drop_index/drop_constraint 等；op.execute 拦手写 DROP 语句
-        dangerous = re.compile(r"""^\s*op\.drop_\w+\(|op\.execute\(["'].*\bDROP\b""", re.MULTILINE)
         for path in new_files:
             content = path.read_text(encoding="utf-8")
-            # 仅检查 upgrade 段（downgrade 中的 DROP 是正常回滚逻辑）
-            upgrade_part = content.split("def upgrade", 1)[-1].split("def downgrade", 1)[0]
-            if dangerous.search(upgrade_part):
+            if InitializeData.is_destructive_migration(content):
                 path.unlink()
                 logger.error(f"🚫 自动迁移 {path.name} 含破坏性 DROP 操作，已删除并中止自动应用")
                 logger.error("请手动执行 python main.py revision --env=dev 生成迁移，审查确认后 python main.py upgrade --env=dev")
