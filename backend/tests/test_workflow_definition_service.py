@@ -60,7 +60,7 @@ async def create_definition(db, *, code: str = "contract_target", with_doc: bool
         WorkflowDefinitionCreateSchema(
             code=code,
             name="经营合约目标制定",
-            biz_type="contract",
+            biz_type="demo",
             definition_json=contract_prepare_flow() if with_doc else None,
         )
     )
@@ -119,7 +119,7 @@ async def test_definition_lifecycle_and_version_isolation(workflow_db) -> None:
 
     # 版本隔离：既有实例仍锁定 v1，新实例解析到 v2
     instance = ApprovalInstanceModel(
-        biz_type="contract",
+        biz_type="demo",
         biz_id=99,
         status="approved",
         current_seq=1,
@@ -192,7 +192,7 @@ async def test_definition_publish_uses_the_default_runtime_service_registry(work
     service = WorkflowDefinitionService(auth(), workflow_db)
     detail = await service.create(
         WorkflowDefinitionCreateSchema(
-            code="registered_flow", name="已注册服务", biz_type="contract", definition_json=document
+            code="registered_flow", name="已注册服务", biz_type="demo", definition_json=document
         )
     )
     version_id = detail.versions[0].id

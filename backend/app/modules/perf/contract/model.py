@@ -1,11 +1,17 @@
 """绩效业务 · 经营合约模型。
 
 旧系统把目标存在 `contracts.targets_detail` JSONB 里，关系表 `targets` 已断链
-（两行 `contract_id` 全部指向不存在的合约，见迁移方案 §7.4 #1）。新系统拆三张表：
+（两行 `contract_id` 全部指向不存在的合约，见迁移方案 §7.4 #1）。新系统拆四张表：
 
 - `biz_contract`：合约主体与状态机（审批 7 态 + 签约 4 态，两套状态相互独立）；
 - `biz_contract_target`：目标行，由 JSONB 解析重建，来源 `source` 决定前端锁定矩阵；
-- `biz_contract_approval`：审批/签约流水（提交、重提、4 级审批、双签）。
+- `biz_contract_approval`：审批/签约流水（提交、重提、4 级审批、双签）；
+- `biz_contract_version`：签约冻结的不可变快照（V1），后续合约调整追加 V2+。
+
+版本模型对齐 Frappe `Version`（追加不可变的历史记录）与 OpenMetadata `EntityHistory`
+（版本号 + 变更说明）：快照是签约时刻的完整镜像，历史合约与自评只读快照，不回头
+关联可变的指标库/战略数据（方案 §4.10.3）。目标行 `uuid` 是跨模块稳定引用键，
+保存/驳回/重提/签约都不换行，冻结快照同时保留 `id` 与 `uuid` 供下游对账。
 
 合约与目标用 `ModelMixin.uuid` 承担迁移键：迁移脚本把旧 `contracts.id` / `targets_detail[].id`
 原样写入，重复执行按 uuid 幂等 upsert；业务接口对外只用 int 主键。
@@ -23,6 +29,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,6 +80,9 @@ class ContractModel(ModelMixin, UserMixin):
     )
     submit_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, comment="提交轮次（驳回重提 +1）"
+    )
+    version_no: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0", comment="当前冻结版本号（0=未冻结）"
     )
     reject_reason: Mapped[str | None] = mapped_column(
         Text, default=None, nullable=True, comment="最近一次驳回原因"
@@ -132,6 +142,15 @@ class ContractTargetModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_contract_target"
     __table_args__ = (
         UniqueConstraint("contract_id", "seq", name="uq_biz_contract_target_seq"),
+        # 战略承接自动带入的幂等键：同一合约同一二级策略只能有一行，并发保存也不会重复导入
+        Index(
+            "uq_biz_contract_target_strategy",
+            "contract_id",
+            "strategy_level2_id",
+            unique=True,
+            postgresql_where=text("source = 'strategy' AND NOT is_deleted"),
+            sqlite_where=text("source = 'strategy' AND NOT is_deleted"),
+        ),
         {"comment": "经营合约目标表"},
     )
 
@@ -224,7 +243,11 @@ class ContractApprovalModel(ModelMixin, UserMixin):
     """合约审批/签约流水（时间轴数据源）。"""
 
     __tablename__: str = "biz_contract_approval"
-    __table_args__ = ({"comment": "目标制定流水表"},)
+    __table_args__ = (
+        # 详情时间轴按 (contract_id, operated_time) 排序，避免全表排序
+        Index("ix_biz_contract_approval_timeline", "contract_id", "operated_time"),
+        {"comment": "目标制定流水表"},
+    )
 
     contract_id: Mapped[int] = mapped_column(
         Integer,
@@ -265,3 +288,45 @@ class ContractApprovalModel(ModelMixin, UserMixin):
     operated_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, comment="操作时间"
     )
+
+
+class ContractVersionModel(ModelMixin, UserMixin):
+    """经营合约冻结版本（签约时写入 V1，合约调整审批通过后追加 V2+）。
+
+    对齐 Frappe `Version` 与 OpenMetadata `EntityHistory`：历史版本只追加、不修改，
+    `snapshot` 是完整合约镜像（主体 + 目标 + 意见 + 合计），下游（自评/评分/审计）
+    只读快照，不回头关联可变的指标库与战略数据。`contract.version_no` 指向当前版本。
+    """
+
+    __tablename__: str = "biz_contract_version"
+    __table_args__ = (
+        UniqueConstraint("contract_id", "version_no", name="uq_biz_contract_version"),
+        Index("ix_biz_contract_version_contract", "contract_id", "created_time"),
+        {"comment": "经营合约版本表"},
+    )
+
+    contract_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_contract.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="合约ID",
+    )
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="版本号（从 1 递增）")
+    version_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="signed", comment="版本类型（signed/amended）"
+    )
+    snapshot_origin: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="signing",
+        server_default="signing",
+        comment="快照来源（signing=真实签约时写入；backfill=历史重建）",
+    )
+    reason: Mapped[str | None] = mapped_column(
+        Text, default=None, nullable=True, comment="版本原因（签约/调整说明）"
+    )
+    operator_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", comment="操作人姓名快照"
+    )
+    snapshot: Mapped[dict] = mapped_column(JSONType, nullable=False, comment="合约完整快照")

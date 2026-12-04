@@ -1,0 +1,117 @@
+"""经营合约纯逻辑不变式（不碰数据库，默认测试集可直接运行）。"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from app.common.enums import RET
+from app.core.exceptions import CustomException
+from app.modules.perf.contract.contract_schema import ContractSignedOutSchema
+from app.modules.perf.contract.contract_service import ContractService, _excess_score
+from app.modules.perf.contract.model import ContractTargetModel
+
+
+def _target(index_name: str | None, annual_target: str | None) -> ContractTargetModel:
+    return ContractTargetModel(index_name=index_name, annual_target=annual_target)
+
+
+def test_weight_total_requires_complete_and_exact() -> None:
+    ContractService._check_weight_total([Decimal("60"), Decimal("40")], require_complete=True)
+    ContractService._check_weight_total([Decimal("60"), None], require_complete=False)
+    ContractService._check_weight_total([None, None], require_complete=False)
+
+    with pytest.raises(CustomException):
+        ContractService._check_weight_total([Decimal("60"), None], require_complete=True)
+    with pytest.raises(CustomException) as over:
+        ContractService._check_weight_total([Decimal("60"), Decimal("45")], require_complete=True)
+    assert "100" in over.value.msg
+    # 容差内（99.995）视为 100
+    ContractService._check_weight_total([Decimal("59.995"), Decimal("40")], require_complete=True)
+
+
+def test_submit_requires_target_value() -> None:
+    ContractService._check_targets_ready([_target("指标A", "100%")])
+    for empty in ("", "—", "-", None):
+        with pytest.raises(CustomException) as exc:
+            ContractService._check_targets_ready([_target("指标A", empty)])
+        assert exc.value.code == RET.PARAMERR.code and "年度目标值" in exc.value.msg
+    with pytest.raises(CustomException) as missing_name:
+        ContractService._check_targets_ready([_target("  ", "100%")])
+    assert "指标名称" in missing_name.value.msg
+
+
+def test_excess_score_formula() -> None:
+    assert _excess_score(Decimal("10"), Decimal("130")) == Decimal("3.00")
+    assert _excess_score(Decimal("5"), Decimal("100")) == Decimal("0.00")
+    assert _excess_score(None, Decimal("120")) is None
+
+
+def test_signed_snapshot_payload_round_trip() -> None:
+    """冻结快照与读取契约同构：直接由快照 JSON 还原出参模型。"""
+    payload = {
+        "contract_id": 1,
+        "contract_uuid": "c-uuid",
+        "period_id": 3,
+        "period_code": "26H2",
+        "dept_id": 13,
+        "dept_name": "品牌管理中心",
+        "dept_type": "经营体",
+        "owner_name": "王鑫",
+        "party_a_id": 4,
+        "party_a_name": "李准",
+        "party_b_id": 27,
+        "party_b_name": "王鑫",
+        "signed_time": "2026-12-05 10:00:00",
+        "frozen_time": "2026-12-05 10:00:00",
+        "version_no": 1,
+        "targets": [
+            {
+                "id": 9,
+                "uuid": "t-uuid",
+                "seq": 1,
+                "source": "manual",
+                "index_name": "指标A",
+                "index_type": "业务指标",
+                "weight": "100",
+                "cap_score": "100",
+                "excess_score": "0.00",
+                "review_opinion": "初审：口径已确认",
+            }
+        ],
+    }
+    out = ContractSignedOutSchema.model_validate(payload)
+    assert out.version_no == 1
+    assert out.targets[0].uuid == "t-uuid" and out.targets[0].id == 9
+    assert out.targets[0].weight == "100"
+    assert out.targets[0].review_opinion == "初审：口径已确认"
+
+
+def test_contract_chain_template_is_the_confirmed_four_round_chain() -> None:
+    from app.modules.perf.approval.workflow_schema import WorkflowHandlerRuleSchema
+    from app.modules.perf.contract.workflow import (
+        contract_chain_issues,
+        contract_workflow_document,
+    )
+
+    document = contract_workflow_document()
+    assert contract_chain_issues(document) == []
+    assert [node.key for node in document.nodes] == [
+        "start",
+        "ops_review",
+        "emt_review",
+        "coo_review",
+        "ceo_review",
+        "end",
+    ]
+
+    tampered = document.model_copy(
+        update={"nodes": [node.model_copy(update={"handler": WorkflowHandlerRuleSchema(mode="ROLE", role_codes=["coo"])}) if node.key == "emt_review" else node for node in document.nodes]}
+    )
+    issues = contract_chain_issues(tampered)
+    assert issues and "处理人" in issues[0]
+
+    without_ceo = document.model_copy(update={"nodes": [node for node in document.nodes if node.key != "ceo_review"]})
+    issues = contract_chain_issues(without_ceo)
+    assert issues

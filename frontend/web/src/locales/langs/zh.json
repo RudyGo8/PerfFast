@@ -1645,7 +1645,8 @@
       "actionFailed": "操作失败，请稍后重试",
       "node": {
         "submit": "提交",
-        "sign": "签约"
+        "sign": "签约",
+        "system": "系统"
       },
       "action": {
         "submit": "提交",
@@ -1653,7 +1654,8 @@
         "approve": "通过",
         "reject": "驳回",
         "sign_b": "乙方签署",
-        "sign_a": "甲方签署"
+        "sign_a": "甲方签署",
+        "legacy_reset": "兼容重置"
       }
     },
     "pendingSign": {

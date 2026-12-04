@@ -340,7 +340,7 @@ class ContractApprovalSource:
                     ctx.auth, ctx.db, ContractModel.period_id, ContractModel.dept_id, MODULE_CONTRACT
                 ),
             ]
-            # 与合约服务 `_assert_node_role` 同口径：EMT 只能审批自己分管部门的合约。
+            # 与 P2 EMT 任务同口径：EMT 只能看到自己分管部门的待审合约。
             if ROLE_EMT in ctx.role_codes:
                 conditions.append(
                     or_(ContractModel.approval_status != STATUS_PENDING_EMT, ContractModel.emt_id == ctx.user_id)

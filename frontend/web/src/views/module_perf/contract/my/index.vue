@@ -237,6 +237,7 @@ const NODE_LABEL: Record<string, string> = {
   coo: "module_perf.contractApproval.chain.coo",
   ceo: "module_perf.contractApproval.chain.ceo",
   sign: "module_perf.contractApproval.node.sign",
+  system: "module_perf.contractApproval.node.system",
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -246,6 +247,7 @@ const ACTION_LABEL: Record<string, string> = {
   reject: "module_perf.contractApproval.action.reject",
   sign_b: "module_perf.contractApproval.action.sign_b",
   sign_a: "module_perf.contractApproval.action.sign_a",
+  legacy_reset: "module_perf.contractApproval.action.legacy_reset",
 };
 
 const periods = ref<PerfContractPeriodOption[]>([]);

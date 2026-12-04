@@ -4,9 +4,11 @@
 `client/src/pages/contract-target/ContractTargetPage.tsx`（1678 行）。本文件按项目规范重写为
 异步 SQLAlchemy，口径不变：
 
-1. **状态机**：`draft` ⇄ `rejected` →（提交/重提）`pending_review` → `pending_emt` → `pending_coo`
-   → `pending_ceo` → `ceo_approved`；签约状态独立：`unsigned` → `sign_initiated` → `party_b_signed`
-   → `both_signed`。任一级可驳回，驳回后原单据可重新保存并重提（`submit_count + 1`）。
+1. **审批由 P2 流程实例驱动**：`draft` ⇄ `rejected` →（提交/重提）`pending_review` → `pending_emt`
+   → `pending_coo` → `pending_ceo` → `ceo_approved`，这些状态只是 P2 节点进入事件的投影
+   （见 `workflow_adapter.py`），服务层不再自行推进审批；签约状态独立：
+   `unsigned` → `sign_initiated` → `party_b_signed` → `both_signed`。驳回后原单据可重新保存
+   并重提（`submit_count + 1`），流程从初审重新开始。
 2. **权重不变式（G6 修复点）**：
    - 目标页保存草稿时，若所有目标都已填权重，则合计必须 = 100（存在未填权重时允许存草稿）；
    - 提交/重提时必须 = 100（复刻 `validateSubmitRequirements`）；
@@ -20,8 +22,15 @@
    `index_library_uuid` 与 `index_snapshot`（名称/定义/类型/取数源/版本），库条目后续变更不回写。
 5. **数据范围**：统一走 `resolve_scope_dept_ids(auth, db, MODULE_CONTRACT, period_id)`，来源为
    部门负责人 + 编制授权；指定周期时按该周期人员映射解析。`None` 表示全量，空列表表示无权限。
-6. **并发与审计**：状态流转 `UPDATE ... WHERE approval_status = 期望值` + 写路径行锁，影响行数
-   为 0 时返回 409；保存/提交/审批/驳回/签约均写 `biz_audit_log` 行级快照。
+6. **并发与审计**：审批并发由 P2 引擎的实例/任务行锁与乐观锁兜底；签约仍用
+   `UPDATE ... WHERE sign_status = 期望值` 防并发。保存/提交/审批/驳回/签约均写
+   `biz_audit_log` 行级快照，审批时间轴写 `biz_contract_approval` 供页面与待办读取。
+7. **与 P2 的边界**：四级审批链（运营→分管EMT→COO→CEO）通过版本化流程模板表达
+   （`workflow.py` 生成、`contract_approval` 发布），由 `ContractWorkflowAdapter` 接入
+   `WorkflowRuntimeEngine`；P2 只新增「发布前业务校验器」注册钩子，引擎本身未改。
+   偏离已确认链路的模板只能存草稿、禁止发布，运行期 `require_contract_workflow` 再次校验。
+8. **签署冻结**：甲乙双签完成后写入 `biz_contract_version`（V1 完整快照，只追加不修改），
+   `signed_snapshot` 与后续自评优先读快照，目标 `uuid`/`id` 在保存、驳回、重提、签约后不变。
 
 事务边界在 HTTP 层（`db_getter`），本层只 `flush`，不 `commit`。
 """
@@ -40,6 +49,10 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.approval.interfaces import PersonRef
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowTaskModel
+from app.modules.perf.approval.workflow_constants import INSTANCE_PENDING, TASK_PENDING
+from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
     ACTION_APPROVE,
@@ -61,9 +74,7 @@ from app.modules.perf.constants import (
     NODE_EMT,
     NODE_REVIEW,
     OBJECT_CONTRACT_TARGET,
-    ROLE_CEO,
     ROLE_CONTRACT_PARTY_A,
-    ROLE_COO,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
     ROLE_EMT,
@@ -92,6 +103,7 @@ from .contract_schema import (
     ContractApproveSchema,
     ContractDeptOptionSchema,
     ContractDetailOutSchema,
+    ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
     ContractOptionsOutSchema,
     ContractOutSchema,
@@ -111,19 +123,27 @@ from .contract_schema import (
     ContractTargetOutSchema,
     ContractTargetSaveSchema,
     ContractTargetSheetOutSchema,
+    ContractVersionOutSchema,
     decimal_to_str,
     parse_decimal,
 )
-from .model import ContractApprovalModel, ContractModel, ContractTargetModel
+from .model import ContractApprovalModel, ContractModel, ContractTargetModel, ContractVersionModel
 
-# ==================== 审批状态 ====================
-STATUS_DRAFT = "draft"
-STATUS_PENDING_REVIEW = "pending_review"
-STATUS_PENDING_EMT = "pending_emt"
-STATUS_PENDING_COO = "pending_coo"
-STATUS_PENDING_CEO = "pending_ceo"
-STATUS_CEO_APPROVED = "ceo_approved"
-STATUS_REJECTED = "rejected"
+# 审批状态由 P2 流程节点投影；这里 re-export 供待办/评价等模块继续按旧路径导入
+from .workflow import (
+    CONTRACT_BIZ_TYPE,
+    CONTRACT_STATUS_NODE_KEY,
+    CONTRACT_WORKFLOW_CODE,
+    STATUS_CEO_APPROVED,
+    STATUS_DRAFT,
+    STATUS_PENDING_CEO,
+    STATUS_PENDING_COO,
+    STATUS_PENDING_EMT,
+    STATUS_PENDING_REVIEW,
+    STATUS_REJECTED,
+    require_contract_workflow,
+)
+from .workflow_adapter import ContractWorkflowAdapter  # noqa: F401  (注册 biz_type=contract 适配器)
 
 EDITABLE_STATUSES = frozenset({STATUS_DRAFT, STATUS_REJECTED})
 PENDING_STATUSES = (STATUS_PENDING_REVIEW, STATUS_PENDING_EMT, STATUS_PENDING_COO, STATUS_PENDING_CEO)
@@ -135,19 +155,6 @@ STATUS_NODE: dict[str, str] = {
     STATUS_PENDING_EMT: NODE_EMT,
     STATUS_PENDING_COO: NODE_COO,
     STATUS_PENDING_CEO: NODE_CEO,
-}
-# 节点通过后的下一状态
-NODE_NEXT_STATUS: dict[str, str] = {
-    NODE_REVIEW: STATUS_PENDING_EMT,
-    NODE_EMT: STATUS_PENDING_COO,
-    NODE_COO: STATUS_PENDING_CEO,
-    NODE_CEO: STATUS_CEO_APPROVED,
-}
-NODE_ROLE: dict[str, str] = {
-    NODE_REVIEW: ROLE_PRESIDENT_OFFICE_OPS,
-    NODE_EMT: ROLE_EMT,
-    NODE_COO: ROLE_COO,
-    NODE_CEO: ROLE_CEO,
 }
 NODE_LABEL: dict[str, str] = {
     NODE_REVIEW: "总裁办运营初审",
@@ -180,8 +187,10 @@ TARGET_SOURCES = frozenset({SOURCE_STRATEGY, SOURCE_LIBRARY, SOURCE_AI, SOURCE_M
 # 审批/签约流水节点
 NODE_SUBMIT = "submit"
 NODE_SIGN = "sign"
+NODE_SYSTEM = "system"
 ACTION_SIGN_B = "sign_b"
 ACTION_SIGN_A = "sign_a"
+ACTION_LEGACY_RESET = "legacy_reset"
 
 # 权重不变式：四类指标合计必须 100，容差 0.01（与源系统 `Math.abs(total - 100) > 0.01` 一致）
 WEIGHT_TARGET = Decimal("100")
@@ -191,6 +200,15 @@ DEFAULT_CAP_SCORE = Decimal("100")
 MAX_CAP_SCORE = Decimal("150")
 # 团队管理指标合计权重上限（XLSX·H2合约·AT305「团队管理指标不能超过10%」）
 TEAM_WEIGHT_LIMIT = Decimal("10")
+# 提交时视为「未填写」的目标值（需求 4.2.2：目标值为空或为「—」不允许提交）
+EMPTY_TARGET_VALUES = frozenset({"", "—", "-"})
+
+# 合约业务操作的角色门禁：保存草稿含辅助编辑者与财务/人力BP（字段范围另行收窄），
+# 提交只认被考核人与总裁办运营（需求「权限管理」矩阵）。
+CONTRACT_EDIT_ROLES = frozenset(
+    {ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP}
+)
+CONTRACT_SUBMIT_ROLES = frozenset({ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
 
 
 TARGET_FIELD_ALIASES = {
@@ -390,6 +408,11 @@ class ContractService:
         field_permissions = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
         write_types = await self._index_write_types()
         policy = sorted(write_types) if write_types is not None else None
+        can_edit, can_submit = await self._capabilities(
+            dept_id=dept_id,
+            period_id=period_id,
+            approval_status=contract.approval_status if contract is not None else STATUS_DRAFT,
+        )
         if contract is not None:
             detail = await self._to_detail(contract)
             return ContractTargetSheetOutSchema(
@@ -397,6 +420,8 @@ class ContractService:
                 targets=detail.targets,
                 field_permissions=field_permissions,
                 index_write_types=policy,
+                can_edit=can_edit,
+                can_submit=can_submit,
                 dept=await self._dept_option(dept_id),
                 period=self._period_option(period),
             )
@@ -405,6 +430,8 @@ class ContractService:
             targets=[],
             field_permissions=field_permissions,
             index_write_types=policy,
+            can_edit=can_edit,
+            can_submit=can_submit,
             dept=await self._dept_option(dept.id),
             period=self._period_option(period),
         )
@@ -413,8 +440,9 @@ class ContractService:
         """已签约合约与指标明细数据契约（评价模块取数入口）。
 
         只返回**双方签署完成**（`both_signed`）的合约：此时目标行已不可编辑，`signed_time`
-        即冻结时间；指标明细以 `uuid` 为稳定主键，供 `biz_self_eval` 等下游表引用，
-        不再依赖名称字符串匹配（名称可重复、可改名）。
+        即冻结时间；优先读取签约时冻结的版本快照（历史版本仅追加、不回写），没有版本行的
+        历史合约回落到实时目标行。指标明细以 `uuid` 为稳定主键，供 `biz_self_eval`
+        等下游表引用，不再依赖名称字符串匹配（名称可重复、可改名）。
         """
         resolved_period_id = await self._resolve_period_id(period_id=period_id, period_code=period_code)
         if resolved_period_id is None:
@@ -425,8 +453,139 @@ class ContractService:
             raise CustomException(msg="该部门本期不存在已签署完成的合约", code=RET.NOT_FOUND.code)
 
         period = await self._get_period(contract.period_id)
-        targets = await self._targets(contract.id)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        version = await self._latest_version(contract.id)
+        if version is not None:
+            out = ContractSignedOutSchema.model_validate(version.snapshot)
+            out.period_code = period.period_code
+            out.version_no = version.version_no
+            # 以版本行作为来源事实，避免历史快照 JSON 缺少标记时被误认为真实签约快照
+            out.snapshot_origin = version.snapshot_origin
+        else:
+            out = self._signed_out(
+                contract=contract,
+                period=period,
+                targets=await self._targets(contract.id),
+                version_no=contract.version_no,
+                snapshot_origin="live",
+            )
+        out.targets = [mask_hidden_fields(target, levels, TARGET_FIELD_ALIASES) for target in out.targets]
+        return out
+
+    async def versions(self, id: int) -> list[ContractVersionOutSchema]:
+        """合约冻结版本历史（新版本在前），供合约调整与历史追溯核对。"""
+        contract = await self._get_contract(id)
+        await self._assert_visible(contract)
+        rows = (
+            await self.db.execute(
+                select(ContractVersionModel)
+                .where(
+                    ContractVersionModel.contract_id == contract.id,
+                    ContractVersionModel.is_deleted.is_(False),
+                )
+                .order_by(ContractVersionModel.version_no.desc())
+            )
+        ).scalars().all()
+        return [ContractVersionOutSchema.model_validate(row) for row in rows]
+
+    async def backfill_signed_versions(self, *, dry_run: bool = True) -> int:
+        """为历史已签约但缺版本快照的合约补齐 V1（幂等）。
+
+        自评与评分在签约后只应读冻结快照；存量合约若在快照上线前签署，
+        在此补一份与当时实时目标一致的 V1，避免继续依赖可变行。
+        """
+        contracts = (
+            await self.db.execute(
+                select(ContractModel).where(
+                    ContractModel.sign_status == SIGN_BOTH,
+                    ContractModel.is_deleted.is_(False),
+                )
+            )
+        ).scalars().all()
+        pending = 0
+        for contract in contracts:
+            latest = await self._latest_version(contract.id)
+            if latest is not None:
+                if contract.version_no != latest.version_no and not dry_run:
+                    contract.version_no = latest.version_no
+                continue
+            pending += 1
+            if not dry_run:
+                # 无版本行时当前指针视为未冻结，从 V1 重新建立
+                contract.version_no = 0
+                await self._freeze_contract_version(
+                    contract,
+                    version_type="signed",
+                    snapshot_origin="backfill",
+                    reason="历史签约合约版本快照补齐（按当前目标重建，非签约时快照）",
+                )
+        if not dry_run:
+            await self.db.flush()
+        return pending
+
+    async def _latest_version(self, contract_id: int) -> ContractVersionModel | None:
+        return (
+            await self.db.execute(
+                select(ContractVersionModel)
+                .where(
+                    ContractVersionModel.contract_id == contract_id,
+                    ContractVersionModel.is_deleted.is_(False),
+                )
+                .order_by(ContractVersionModel.version_no.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    async def _freeze_contract_version(
+        self,
+        contract: ContractModel,
+        *,
+        version_type: str = "signed",
+        snapshot_origin: str = "signing",
+        reason: str | None = None,
+    ) -> ContractVersionModel:
+        """写入不可变版本快照并把合约指向新版本（与签约状态流转同一事务）。
+
+        `snapshot_origin` 区分真实签约时写入的快照与历史重建快照：
+        `signing` 只能由双签终态调用，`backfill` 仅由历史补齐脚本使用。
+        """
+        if snapshot_origin not in {"signing", "backfill"}:
+            raise CustomException(msg="快照来源只能是 signing 或 backfill", code=RET.PARAMERR.code)
+        period = await self._get_period(contract.period_id)
+        version_no = contract.version_no + 1
+        payload = self._signed_payload(
+            contract=contract,
+            period=period,
+            targets=await self._targets(contract.id),
+            version_no=version_no,
+            snapshot_origin=snapshot_origin,
+        )
+        version = ContractVersionModel(
+            contract_id=contract.id,
+            version_no=version_no,
+            version_type=version_type,
+            snapshot_origin=snapshot_origin,
+            reason=reason,
+            operator_name=self._operator_name(),
+            snapshot=payload,
+            created_id=self._user_id(),
+            updated_id=self._user_id(),
+        )
+        self.db.add(version)
+        contract.version_no = version_no
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+        return version
+
+    def _signed_out(
+        self,
+        *,
+        contract: ContractModel,
+        period: PeriodModel,
+        targets: list[ContractTargetModel],
+        version_no: int,
+        snapshot_origin: str,
+    ) -> ContractSignedOutSchema:
         return ContractSignedOutSchema(
             contract_id=contract.id,
             contract_uuid=contract.uuid,
@@ -442,12 +601,34 @@ class ContractService:
             party_b_name=contract.party_b_name,
             signed_time=contract.signed_time,
             frozen_time=contract.signed_time,
-            targets=[mask_hidden_fields(self._signed_target(target), levels, TARGET_FIELD_ALIASES) for target in targets],
+            version_no=version_no,
+            snapshot_origin=snapshot_origin,
+            targets=[self._signed_target(target) for target in targets],
         )
+
+    def _signed_payload(
+        self,
+        *,
+        contract: ContractModel,
+        period: PeriodModel,
+        targets: list[ContractTargetModel],
+        version_no: int,
+        snapshot_origin: str,
+    ) -> dict[str, Any]:
+        """版本快照载荷：字段名与 `ContractSignedOutSchema` 一致，读写共用一份契约。"""
+        payload = self._signed_out(
+            contract=contract,
+            period=period,
+            targets=targets,
+            version_no=version_no,
+            snapshot_origin=snapshot_origin,
+        ).model_dump(mode="json")
+        return payload
 
     @staticmethod
     def _signed_target(target: ContractTargetModel) -> ContractSignedTargetOutSchema:
         return ContractSignedTargetOutSchema(
+            id=target.id,
             uuid=target.uuid,
             seq=target.seq,
             source=target.source,
@@ -462,6 +643,10 @@ class ContractService:
             strategy_level2_id=target.strategy_level2_id,
             index_library_uuid=target.index_library_uuid,
             index_snapshot=target.index_snapshot,
+            review_opinion=target.review_opinion,
+            emt_opinion=target.emt_opinion,
+            coo_opinion=target.coo_opinion,
+            ceo_opinion=target.ceo_opinion,
         )
 
     # ==================== 写：目标整表保存 ====================
@@ -498,11 +683,11 @@ class ContractService:
                 raise CustomException(msg="仅草稿或已驳回状态的合约可编辑", code=RET.CONFLICT.code)
             contract.updated_id = self._user_id()
 
-        before = None if created else self._contract_snapshot(contract, await self._targets(contract.id))
-        await self._sync_targets(contract=contract, items=data.targets)
+        existing = [] if created else await self._targets(contract.id)
+        before = None if created else self._contract_snapshot(contract, existing)
+        targets = await self._sync_targets(contract=contract, items=data.targets, existing_rows=existing)
         await self.db.flush()
         await self.db.refresh(contract)
-        targets = await self._targets(contract.id)
         await record_audit_log(
             self.db,
             operator_id=self._user_id(),
@@ -520,65 +705,116 @@ class ContractService:
             before_data=before,
             after_data=self._contract_snapshot(contract, targets),
         )
-        return await self._to_detail(contract)
+        return await self._to_detail(contract, targets=targets)
 
     # ==================== 写：提交 / 重提 ====================
 
     async def submit(self, data: ContractSubmitSchema) -> ContractDetailOutSchema:
-        """提交审批：`draft` / `rejected` → `pending_review`，驳回后重提轮次 +1。
+        """提交审批：由 P2 流程实例推进，`draft` / `rejected` → 待初审，驳回后轮次 +1。
 
-        提交前补齐部门本期新出现的战略承接指标，再校验权重齐备（=100）与团队管理指标 ≤10%。
+        业务校验（目标值、权重齐备 = 100、团队管理指标 ≤10%）在启动流程前完成；
+        状态流转由 `ContractWorkflowAdapter` 在节点进入时投影回合约，服务层不再维护
+        第二套审批推进逻辑。
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_dept_writable(contract.dept_id, contract.period_id, submit=True)
         if contract.approval_status not in EDITABLE_STATUSES:
             raise CustomException(msg="仅草稿或已驳回状态的合约可提交", code=RET.CONFLICT.code)
-
-        await self._ensure_strategy_targets(contract)
-        targets = await self._targets(contract.id)
+        targets = await self._ensure_strategy_targets(contract)
         if not targets:
             raise CustomException(msg="至少需要 1 个指标才能提交", code=RET.PARAMERR.code)
         if not all((contract.emt_id, contract.party_a_id, contract.party_b_id)):
             await self._fill_missing_parties(contract)
         if not contract.emt_id:
             raise CustomException(msg="分管 EMT 不能为空", code=RET.PARAMERR.code)
+        if not contract.party_b_id:
+            raise CustomException(msg="被考核人（乙方）不能为空", code=RET.PARAMERR.code)
 
-        # G6 第二道闸：提交时权重必须齐备且合计 = 100；团队管理指标合计 ≤10%
+        # 提交前逐条校验目标值（需求 4.2.2）+ G6 权重齐备且合计 = 100 + 团队管理指标 ≤10%
+        self._check_targets_ready(targets)
         self._check_weight_total([target.weight for target in targets], require_complete=True)
         self._check_team_weight(targets)
+        if has_admin_privilege(self.auth):
+            raise CustomException(msg="提交审批需切换到被考核人身份", code=RET.FORBIDDEN.code)
+        if contract.party_b_id != self._user_id():
+            raise CustomException(msg="仅被考核人本人可提交经营合约审批", code=RET.FORBIDDEN.code)
+        # 流程必须已发布且等于已确认的四级审批链，避免运行未确认规则
+        await require_contract_workflow(self.db)
 
         resubmit = contract.approval_status == STATUS_REJECTED
-        return await self._transition(
-            contract=contract,
-            from_status=contract.approval_status,
-            values={
-                "approval_status": STATUS_PENDING_REVIEW,
-                "submitted_time": datetime.now(UTC),
-                "submit_count": contract.submit_count + (1 if resubmit else 0),
-                "reject_reason": None,
-            },
+        before = self._contract_snapshot(contract, targets)
+        if resubmit:
+            contract.submit_count += 1
+        contract.submitted_time = datetime.now(UTC)
+        contract.reject_reason = None
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+
+        engine = WorkflowRuntimeEngine.for_auth(self.auth)
+        if resubmit:
+            instance = await self._last_instance(contract.id)
+            if instance is None:
+                raise CustomException(msg="该合约未接入公共审批流程，无法重新提交", code=RET.CONFLICT.code)
+            await engine.resubmit(
+                self.db,
+                instance_id=instance.id,
+                operator=self._operator(),
+                idempotency_key=f"contract:{contract.id}:resubmit:{contract.submit_count}",
+            )
+        else:
+            await engine.start(
+                self.db,
+                definition_code=CONTRACT_WORKFLOW_CODE,
+                biz_type=CONTRACT_BIZ_TYPE,
+                biz_id=contract.id,
+                submitter=self._submitter(contract),
+                biz_title=f"{contract.dept_name} 经营合约目标审批",
+                period_id=contract.period_id,
+                dept_id=contract.dept_id,
+                idempotency_key=f"contract:{contract.id}:submit:{contract.submit_count}",
+            )
+
+        await self._append_approval_record(
+            contract,
             node=NODE_SUBMIT,
             action=ACTION_RESUBMIT if resubmit else ACTION_SUBMIT,
             comment=data.comment or ("重新提交审批" if resubmit else "提交审批"),
-            audit_type=AUDIT_TYPE_SUBMIT,
-            audit_summary=f"{'重新提交' if resubmit else '提交'}合约审批：{contract.dept_name}（第 {contract.submit_count + (1 if resubmit else 0) + 1} 轮）",
         )
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_SUBMIT,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"{'重新提交' if resubmit else '提交'}合约审批：{contract.dept_name}（第 {contract.submit_count + 1} 轮）",
+            before_data=before,
+            after_data=self._contract_snapshot(contract),
+        )
+        await self.db.flush()
+        return await self._to_detail(contract)
 
     # ==================== 写：审批通过 / 驳回 ====================
 
     async def approve(self, data: ContractApproveSchema) -> ContractDetailOutSchema:
-        """当前节点审批通过。
+        """当前节点审批通过：业务校验交给 P2 任务，意见/初审调整在本事务内先落库。
 
+        - 任务归属与节点角色由 P2 `WorkflowPermissionChecker` 实时校验，不再另写一套；
         - 初审节点：可携带目标调整；**无论是否调整**都重新校验权重合计 = 100（G6）；
-        - CEO 节点通过后自动发起签约（`sign_initiated`）。
+        - CEO 节点通过后由引擎终态回调把签约状态置为 `sign_initiated`。
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
         node = STATUS_NODE.get(contract.approval_status)
         if node is None:
             raise CustomException(msg="当前状态不可审批", code=RET.CONFLICT.code)
-        await self._assert_node_role(contract=contract, node=node)
+        if has_admin_privilege(self.auth):
+            raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
+        task = await self._pending_task(contract)
 
+        before = self._contract_snapshot(contract)
         await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
         adjustments = await self._apply_adjustments(contract=contract, node=node, items=data.adjustments or [])
         if node == NODE_REVIEW:
@@ -587,39 +823,231 @@ class ContractService:
             self._check_weight_total([target.weight for target in targets], require_complete=True)
             self._check_team_weight(targets)
 
-        values: dict[str, Any] = {"approval_status": NODE_NEXT_STATUS[node]}
-        if node == NODE_CEO:
-            values["sign_status"] = SIGN_INITIATED
-        return await self._transition(
-            contract=contract,
-            from_status=contract.approval_status,
-            values=values,
+        comment = data.comment or f"{NODE_LABEL[node]}通过"
+        await WorkflowRuntimeEngine.for_auth(self.auth).act(
+            self.db,
+            task_id=task.id,
+            operator=self._operator(),
+            action=ACTION_APPROVE,
+            comment=comment,
+            idempotency_key=f"contract:{contract.id}:act:{task.id}:approve",
+        )
+        await self._append_approval_record(
+            contract,
             node=node,
             action=ACTION_APPROVE,
-            comment=data.comment or f"{NODE_LABEL[node]}通过",
+            comment=comment,
             adjustments=adjustments or None,
-            audit_type=AUDIT_TYPE_APPROVE,
-            audit_summary=f"{NODE_LABEL[node]}通过：{contract.dept_name}" + (f"（调整 {len(adjustments)} 项目标）" if adjustments else ""),
         )
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_APPROVE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"{NODE_LABEL[node]}通过：{contract.dept_name}" + (f"（调整 {len(adjustments)} 项目标）" if adjustments else ""),
+            before_data=before,
+            after_data=self._contract_snapshot(contract, adjustments=adjustments or None),
+        )
+        await self.db.flush()
+        return await self._to_detail(contract)
 
     async def reject(self, data: ContractRejectSchema) -> ContractDetailOutSchema:
-        """驳回：任一级 → `rejected`，原因写入 `reject_reason` 供目标页展示。"""
+        """驳回：由 P2 任务推进，流程回调把合约置为 `rejected` 并写入驳回原因。"""
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
         node = STATUS_NODE.get(contract.approval_status)
         if node is None:
             raise CustomException(msg="当前状态不可驳回", code=RET.CONFLICT.code)
-        await self._assert_node_role(contract=contract, node=node)
-        return await self._transition(
-            contract=contract,
-            from_status=contract.approval_status,
-            values={"approval_status": STATUS_REJECTED, "reject_reason": data.comment},
-            node=node,
+        if has_admin_privilege(self.auth):
+            raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
+        task = await self._pending_task(contract)
+
+        before = self._contract_snapshot(contract)
+        await WorkflowRuntimeEngine.for_auth(self.auth).act(
+            self.db,
+            task_id=task.id,
+            operator=self._operator(),
             action=ACTION_REJECT,
             comment=data.comment,
-            audit_type=AUDIT_TYPE_REJECT,
-            audit_summary=f"{NODE_LABEL[node]}驳回：{contract.dept_name}（{data.comment}）",
+            idempotency_key=f"contract:{contract.id}:act:{task.id}:reject",
         )
+        await self._append_approval_record(contract, node=node, action=ACTION_REJECT, comment=data.comment)
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_REJECT,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"{NODE_LABEL[node]}驳回：{contract.dept_name}（{data.comment}）",
+            before_data=before,
+            after_data=self._contract_snapshot(contract),
+        )
+        await self.db.flush()
+        return await self._to_detail(contract)
+
+    # ==================== 写：历史在途合约兼容 ====================
+
+    async def reset_legacy_in_flight(self, data: ContractLegacyResetSchema) -> ContractDetailOutSchema:
+        """把接入 P2 前已提交、但没有流程实例的存量合约退回草稿，由被考核人重新提交。
+
+        兼容范围仅限「审批状态在途 + 无进行中的 P2 实例」。操作只允许退回 `draft`，
+        不允许写成任何通过/待审状态，也不补造审批记录；已接入 P2 的合约必须走正常
+        审批或撤回，避免绕过工作流引擎直接篡改审批状态。轮次 +1，时间轴与审计留痕。
+        """
+        contract = await self._get_contract(data.contract_id, for_update=True)
+        if contract.approval_status not in IN_APPROVAL_STATUSES:
+            raise CustomException(msg="仅审批中的历史在途合约可执行兼容重置", code=RET.CONFLICT.code)
+        if await self._pending_instance(contract.id) is not None:
+            raise CustomException(
+                msg="该合约已接入公共审批流程，请使用正常审批或撤回，不允许重置",
+                code=RET.CONFLICT.code,
+            )
+        if not has_admin_privilege(self.auth):
+            roles = await get_user_role_codes(self.auth, self.db)
+            if ROLE_PRESIDENT_OFFICE_OPS not in roles:
+                raise CustomException(msg="仅总裁办运营或管理员可重置历史在途合约", code=RET.FORBIDDEN.code)
+
+        before = self._contract_snapshot(contract)
+        previous = contract.approval_status
+        previous_label = NODE_LABEL.get(STATUS_NODE.get(previous, ""), previous)
+        contract.approval_status = STATUS_DRAFT
+        contract.reject_reason = None
+        contract.submit_count += 1
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+        await self._append_approval_record(
+            contract,
+            node=NODE_SYSTEM,
+            action=ACTION_LEGACY_RESET,
+            comment=f"兼容重置（{previous_label} → 草稿），重新提交后从初审开始：{data.reason}",
+        )
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"历史在途合约兼容重置：{contract.dept_name}（{previous} → draft，{data.reason}）",
+            before_data=before,
+            after_data=self._contract_snapshot(contract),
+        )
+        await self.db.flush()
+        return await self._to_detail(contract)
+
+    # ==================== P2 流程辅助 ====================
+
+    def _operator(self) -> PersonRef:
+        identity = self.auth.identity if isinstance(self.auth.identity, dict) else {}
+        return PersonRef(
+            user_id=self._user_id(),
+            name=self._operator_name(),
+            role_code=identity.get("role_code"),
+            dept_id=identity.get("dept_id"),
+        )
+
+    @staticmethod
+    def _submitter(contract: ContractModel) -> PersonRef:
+        return PersonRef(
+            user_id=contract.party_b_id,
+            name=contract.party_b_name,
+            role_code=ROLE_DEPT_HEAD,
+            dept_id=contract.dept_id,
+        )
+
+    async def _last_instance(self, contract_id: int) -> ApprovalInstanceModel | None:
+        return (
+            await self.db.execute(
+                select(ApprovalInstanceModel)
+                .where(
+                    ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                    ApprovalInstanceModel.biz_id == contract_id,
+                    ApprovalInstanceModel.is_deleted.is_(False),
+                )
+                .order_by(ApprovalInstanceModel.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    async def _pending_instance(self, contract_id: int) -> ApprovalInstanceModel | None:
+        return (
+            await self.db.execute(
+                select(ApprovalInstanceModel)
+                .where(
+                    ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                    ApprovalInstanceModel.biz_id == contract_id,
+                    ApprovalInstanceModel.status == INSTANCE_PENDING,
+                    ApprovalInstanceModel.is_deleted.is_(False),
+                )
+                .order_by(ApprovalInstanceModel.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    async def _pending_task(self, contract: ContractModel) -> WorkflowTaskModel:
+        """当前用户在当前节点的待办；节点是否轮到本人最终仍由 P2 权限校验器复核。"""
+        instance = await self._pending_instance(contract.id)
+        if instance is None:
+            raise CustomException(
+                msg="该合约没有进行中的审批流程；若为接入公共流程前的历史数据，请由总裁办运营执行兼容重置",
+                code=RET.CONFLICT.code,
+            )
+        task = (
+            await self.db.execute(
+                select(WorkflowTaskModel)
+                .where(
+                    WorkflowTaskModel.instance_id == instance.id,
+                    WorkflowTaskModel.round == instance.round,
+                    WorkflowTaskModel.status == TASK_PENDING,
+                    WorkflowTaskModel.assignee_id == self._user_id(),
+                    WorkflowTaskModel.is_deleted.is_(False),
+                )
+                .order_by(WorkflowTaskModel.id)
+                .limit(1)
+            )
+        ).scalars().first()
+        if task is None:
+            raise CustomException(msg="您没有该合约当前节点的待办", code=RET.FORBIDDEN.code)
+        node_key = CONTRACT_STATUS_NODE_KEY.get(contract.approval_status)
+        node = await self.db.get(ApprovalNodeModel, task.node_id)
+        if node_key is None or node is None or node.node_key != node_key:
+            raise CustomException(msg="合约状态与流程节点不一致，请刷新后重试", code=RET.CONFLICT.code)
+        return task
+
+    async def _append_approval_record(
+        self,
+        contract: ContractModel,
+        *,
+        node: str,
+        action: str,
+        comment: str | None,
+        adjustments: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.db.add(
+            ContractApprovalModel(
+                contract_id=contract.id,
+                round=contract.submit_count + 1,
+                node=node,
+                action=action,
+                operator_id=self._user_id(),
+                operator_name=self._operator_name(),
+                comment=comment,
+                adjustments=adjustments,
+                operated_time=datetime.now(UTC),
+                created_id=self._user_id(),
+                updated_id=self._user_id(),
+            )
+        )
+        await self.db.flush()
 
     # ==================== 写：双签 ====================
 
@@ -658,7 +1086,8 @@ class ContractService:
             comment="乙方签署" if data.party == "b" else "甲方签署，合约生效",
             sign_from=contract.sign_status,
             audit_type=AUDIT_TYPE_SIGN,
-            audit_summary=("乙方签署：" if data.party == "b" else "甲方签署（合约生效）：") + contract.dept_name,
+            audit_summary=("乙方签署：" if data.party == "b" else "甲方签署（合约生效，生成版本快照）：") + contract.dept_name,
+            freeze_version=data.party == "a",
         )
 
     # ==================== 目标同步与校验 ====================
@@ -689,49 +1118,63 @@ class ContractService:
         await self.db.flush()
         return contract
 
-    async def _ensure_strategy_targets(self, contract: ContractModel) -> None:
+    async def _ensure_strategy_targets(
+        self,
+        contract: ContractModel,
+        existing_rows: list[ContractTargetModel] | None = None,
+    ) -> list[ContractTargetModel]:
         """按部门战略承接补齐缺失的战略指标行（去重键 = 二级策略 ID）。
 
         新合约首次保存、提交审批前都会执行；已存在的战略行不覆盖（保持首次带入时的快照），
         未出现在本次入参里的战略行也不会被删除。战略指标权重可填（00-总体架构 §11.3）。
+        `existing_rows` 传入时复用调用方已加载的目标行，避免同一次保存重复查询。
         """
-        existing_keys = {row.strategy_level2_id for row in await self._targets(contract.id) if row.source == SOURCE_STRATEGY}
+        rows = existing_rows if existing_rows is not None else await self._targets(contract.id)
+        existing_keys = {row.strategy_level2_id for row in rows if row.source == SOURCE_STRATEGY}
         dept = await self._get_dept(contract.dept_id)
         added = 0
         for strategy, level1_name in await self._strategy_rows(dept, contract.period_id):
             if str(strategy.id) in existing_keys or strategy.uuid in existing_keys:
                 continue
             added += 1
-            self.db.add(
-                ContractTargetModel(
-                    contract_id=contract.id,
-                    seq=-(900000 + added),
-                    source=SOURCE_STRATEGY,
-                    strategy_name=level1_name or "",
-                    index_name=strategy.name,
-                    index_type=INDEX_TYPE_STRATEGY,
-                    measure_dimension=strategy.measurement_dimension,
-                    annual_target=strategy.annual_target,
-                    weight=None,
-                    cap_score=DEFAULT_CAP_SCORE,
-                    strategy_level2_id=str(strategy.id),
-                    created_id=self._user_id(),
-                    updated_id=self._user_id(),
-                )
+            row = ContractTargetModel(
+                contract_id=contract.id,
+                seq=-(900000 + added),
+                source=SOURCE_STRATEGY,
+                strategy_name=level1_name or "",
+                index_name=strategy.name,
+                index_type=INDEX_TYPE_STRATEGY,
+                measure_dimension=strategy.measurement_dimension,
+                annual_target=strategy.annual_target,
+                weight=None,
+                cap_score=DEFAULT_CAP_SCORE,
+                strategy_level2_id=str(strategy.id),
+                created_id=self._user_id(),
+                updated_id=self._user_id(),
             )
+            self.db.add(row)
+            rows.append(row)
         if added:
             await self.db.flush()
+        return rows
 
-    async def _sync_targets(self, *, contract: ContractModel, items: list[ContractTargetInSchema]) -> None:
+    async def _sync_targets(
+        self,
+        *,
+        contract: ContractModel,
+        items: list[ContractTargetInSchema],
+        existing_rows: list[ContractTargetModel] | None = None,
+    ) -> list[ContractTargetModel]:
         """整表同步目标行：按 id / uuid / 二级战略ID 匹配已有行，无匹配则新增。
 
         - 稳定明细 ID：`uuid` 与 `id` 等价定位同一行；同一 uuid 永远不删旧建新；
         - 去重：战略指标以 `strategy_level2_id` 为业务键，重复行（含同一次入参内重复）直接拒绝；
         - 顺序：先把所有已有行挪到负数临时 seq 再统一编号，避免 (contract_id, seq) 唯一键冲突；
         - 删除：入参中缺失的非战略行删除；战略行保留（由部门承接自动带入，不允许手工删除）。
+
+        返回同步后的目标行（已按 seq 排序），调用方直接复用，不再回查一次。
         """
-        await self._ensure_strategy_targets(contract)
-        existing_rows = await self._targets(contract.id)
+        existing_rows = await self._ensure_strategy_targets(contract, existing_rows)
         by_id = {row.id: row for row in existing_rows}
         by_uuid = {row.uuid: row for row in existing_rows}
         # 战略/指标库引用一次性预加载，循环内只做字典查找（原先每个新行各查一次）
@@ -849,6 +1292,7 @@ class ContractService:
 
         # G6 第一道闸：权重齐备时必须 = 100
         self._check_weight_total([row.weight for row in plan], require_complete=False)
+        return plan
 
     async def _preload_target_sources(
         self,
@@ -989,6 +1433,7 @@ class ContractService:
         return {
             "library_id": library.id,
             "library_uuid": library.uuid,
+            "code": library.code,
             "version": library.updated_time.isoformat() if library.updated_time else None,
             "captured_at": datetime.now(UTC).isoformat(),
             "name": library.name,
@@ -1140,6 +1585,16 @@ class ContractService:
             raise CustomException(msg="权重必须在 0 ~ 100 之间", code=RET.PARAMERR.code)
 
     @staticmethod
+    def _check_targets_ready(targets: list[ContractTargetModel]) -> None:
+        """提交前逐条校验指标名称与年度目标值（需求 4.2.2：目标值为空或为「—」不允许提交）。"""
+        for index, target in enumerate(targets, start=1):
+            name = (target.index_name or "").strip()
+            if not name:
+                raise CustomException(msg=f"第 {index} 条指标未填写指标名称", code=RET.PARAMERR.code)
+            if (target.annual_target or "").strip() in EMPTY_TARGET_VALUES:
+                raise CustomException(msg=f"第 {index} 条指标「{name}」未填写年度目标值", code=RET.PARAMERR.code)
+
+    @staticmethod
     def _check_weight_total(weights: list[Decimal | None], *, require_complete: bool) -> None:
         """权重合计校验（G6）。
 
@@ -1178,6 +1633,7 @@ class ContractService:
             "approval_status": contract.approval_status,
             "sign_status": contract.sign_status,
             "submit_count": contract.submit_count,
+            "version_no": contract.version_no,
             "reject_reason": contract.reject_reason,
             "signed_time": contract.signed_time.isoformat() if contract.signed_time else None,
         }
@@ -1199,26 +1655,14 @@ class ContractService:
             snapshot["adjustments"] = adjustments
         return snapshot
 
-    # ==================== 审批：角色与调整 ====================
-
-    async def _assert_node_role(self, *, contract: ContractModel, node: str) -> None:
-        """审批资格只认业务角色，管理员也不能代行审批。"""
-        role_codes = await get_user_role_codes(self.auth, self.db)
-        role = NODE_ROLE[node]
-        if role not in role_codes:
-            raise CustomException(msg=f"需要{NODE_LABEL[node]}角色权限", code=RET.FORBIDDEN.code)
-        # EMT 只能审批自己分管的部门（源系统 assertEmtApprovalPermission 口径）
-        if node == NODE_EMT and contract.emt_id != self._user_id():
-            raise CustomException(msg="仅该合约的分管 EMT 可审批", code=RET.FORBIDDEN.code)
+    # ==================== 审批：调整 ====================
 
     async def _apply_adjustments(self, *, contract: ContractModel, node: str, items: list[ContractTargetAdjustmentSchema]) -> list[dict[str, Any]]:
-        """初审目标调整：在现值上叠加增量，随后校验权重合计 = 100（G6 修复点）。"""
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
-        assert_editable_fields(levels, {
-            code for item in items
-            for code, delta in (("weight", item.weight_delta), ("scoreCeiling", item.cap_score_delta))
-            if delta is not None
-        })
+        """初审目标调整：在现值上叠加增量，随后校验权重合计 = 100（G6 修复点）。
+
+        调整权由「当前审批节点 + 角色」决定（需求 4.3.2），不再套用目标制定页的字段权限：
+        该页面对运营是只读（`contract_target` 字段矩阵），但初审必须能改权重与赋分上限。
+        """
         if not items:
             return []
         if node != NODE_REVIEW:
@@ -1232,6 +1676,11 @@ class ContractService:
                 raise CustomException(msg=f"目标不存在：{item.target_id}", code=RET.PARAMERR.code)
             weight_delta = parse_decimal(item.weight_delta, "权重调整值") or Decimal("0")
             cap_delta = parse_decimal(item.cap_score_delta, "赋分上限调整值") or Decimal("0")
+            if weight_delta == 0 and cap_delta == 0:
+                continue
+            if target.source == SOURCE_STRATEGY:
+                # 需求「二次修改 4」：战略指标的权重与赋分上限既定，审批环节不得调整
+                raise CustomException(msg="战略指标的权重与赋分上限既定，初审不可调整", code=RET.PARAMERR.code)
             new_weight = (target.weight or Decimal("0")) + weight_delta
             if new_weight < 0 or new_weight > WEIGHT_TARGET:
                 raise CustomException(msg="权重调整后必须在 0 ~ 100 之间", code=RET.PARAMERR.code)
@@ -1294,6 +1743,7 @@ class ContractService:
         audit_summary: str,
         adjustments: list[dict[str, Any]] | None = None,
         sign_from: str | None = None,
+        freeze_version: bool = False,
     ) -> ContractDetailOutSchema:
         """统一状态流转：`UPDATE ... WHERE 状态 = 期望值` 防并发，成功后补流水与审计。"""
         before = self._contract_snapshot(contract)
@@ -1322,6 +1772,9 @@ class ContractService:
                 updated_id=self._user_id(),
             )
         )
+        if freeze_version:
+            # 签约冻结：先生成不可变版本快照，再写审计（审计里能看到 version_no）
+            await self._freeze_contract_version(contract, reason="双方签署完成，合约生效")
         await record_audit_log(
             self.db,
             operator_id=self._user_id(),
@@ -1355,15 +1808,42 @@ class ContractService:
         财务与人力BP 的指标类型、字段与状态限制在 `_sync_targets` 内二次校验，
         部门范围仍由 `resolve_scope_dept_ids` 解析（财务全量、人力BP 按周期映射）。
         """
-        allowed = {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS}
-        if not submit:
-            allowed.update({ROLE_EDITOR, ROLE_FINANCE, ROLE_HRBP})
-        if not has_admin_privilege(self.auth) and not allowed & await get_user_role_codes(self.auth, self.db):
+        if not await self._has_write_role(submit=submit):
             raise CustomException(msg="当前身份无权执行该合约操作", code=RET.FORBIDDEN.code)
         scope = await self._scope(period_id)
         if scope is None or dept_id in scope:
             return
         raise CustomException(msg="无权操作该部门合约", code=RET.FORBIDDEN.code)
+
+    async def _has_write_role(self, *, submit: bool) -> bool:
+        if has_admin_privilege(self.auth):
+            return True
+        roles = CONTRACT_SUBMIT_ROLES if submit else CONTRACT_EDIT_ROLES
+        return bool(roles & await get_user_role_codes(self.auth, self.db))
+
+    async def _can_write(self, dept_id: int, period_id: int | None, *, submit: bool) -> bool:
+        """合约写能力（服务端权威判定，目标制定页的按钮状态同源）。"""
+        if not await self._has_write_role(submit=submit):
+            return False
+        scope = await self._scope(period_id)
+        return scope is None or dept_id in scope
+
+    async def _capabilities(self, *, dept_id: int, period_id: int, approval_status: str) -> tuple[bool, bool]:
+        """返回 (can_edit, can_submit)：状态可编辑 + 角色门禁 + 部门范围 + 指标类型收窄。
+
+        前端不再自行推断角色（旧实现读 `basicInfo.roles[].duty_code`，该字段并不存在，
+        导致真实被考核人看不到提交按钮）；按钮状态一律以本接口返回值为准。
+        """
+        editable = approval_status in EDITABLE_STATUSES
+        can_edit = editable and await self._can_write(dept_id, period_id, submit=False)
+        can_submit = (
+            can_edit
+            # 提交进入 P2 流程，必须是业务身份；管理员身份只用于维护草稿
+            and not has_admin_privilege(self.auth)
+            and await self._can_write(dept_id, period_id, submit=True)
+            and (await self._index_write_types()) is None
+        )
+        return can_edit, can_submit
 
     async def _index_write_types(self) -> frozenset[str] | None:
         """当前身份可写的指标类型；`None` 表示不限。管理员不按类型收窄。"""
@@ -1436,8 +1916,12 @@ class ContractService:
     async def _to_out_list(self, rows: list[ContractModel]) -> list[ContractOutSchema]:
         if not rows:
             return []
-        periods = {period.id: period for period in (await self.db.execute(select(PeriodModel))).scalars().all()}
         ids = [row.id for row in rows]
+        period_ids = {row.period_id for row in rows}
+        periods = {
+            period.id: period
+            for period in (await self.db.execute(select(PeriodModel).where(PeriodModel.id.in_(period_ids)))).scalars().all()
+        }
         agg_stmt = (
             select(
                 ContractTargetModel.contract_id,
@@ -1474,8 +1958,11 @@ class ContractService:
             out.team_weight_total = decimal_to_str(agg[3])
         return out
 
-    async def _to_detail(self, contract: ContractModel) -> ContractDetailOutSchema:
-        targets = await self._targets(contract.id)
+    async def _to_detail(
+        self, contract: ContractModel, targets: list[ContractTargetModel] | None = None
+    ) -> ContractDetailOutSchema:
+        """详情组装；`targets` 传入时复用调用方刚同步完的行，避免保存后再回查一次。"""
+        targets = targets if targets is not None else await self._targets(contract.id)
         records = (
             (
                 await self.db.execute(

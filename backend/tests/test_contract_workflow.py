@@ -1,14 +1,14 @@
-"""经营合约 · M05 端到端测试（目标制定 / 审批 / 签约 / 评价取数契约）。
+"""经营合约 · 目标制定 HTTP 回归（真实身份的审批/签约见 test_contract_lifecycle_real_pg.py）。
 
 覆盖：
 1. 战略指标按部门承接自动带入，按二级策略 ID 去重，权重参与合计；
 2. 稳定明细 UUID：再次保存（含只带 uuid）不删旧建新；
 3. 权重合计 = 100、团队管理指标 ≤10%、手工不得录入战略指标；
-4. 指标库引用落稳定 UUID + 版本快照，初审调整赋分上限后超额赋分值可算；
-5. 驳回必填原因、重提轮次 +1，全流程（保存/提交/审批/驳回/签约）写业务审计；
-6. 双方独立签署、重复签署 409、已签约快照只返回 both_signed 且以 uuid 为键。
+4. 指标库选项带稳定 UUID 与版本快照；
+5. 提交前的业务校验（权重/团队占比）仍返回 400；管理员身份不得代行提交（P2 拒绝）；
+6. 真实身份的提交/审批/驳回/重提/签约由 test_contract_lifecycle_real_pg.py 验收。
 
-隔离：沿用 conftest 的临时 SQLite + mock Redis，不触碰开发库/生产库。
+隔离：默认 conftest 的临时 SQLite + mock Redis；真实身份链路在 AI_INTEGRATION_PG=1 下执行。
 """
 
 from __future__ import annotations
@@ -219,12 +219,11 @@ def test_strategy_import_dedupes_and_weight_participates(test_client: TestClient
     assert len(_target_by_source(detail, "strategy")) == 2
     assert {row["strategy_level2_id"]: row["uuid"] for row in _target_by_source(detail, "strategy")} == original_uuids
 
-    submitted = _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))
-    assert submitted["approval_status"] == "pending_review"
-
-    # 并发/重复提交只生效一次
-    duplicated = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
-    assert duplicated.status_code == 409, duplicated.text
+    # 管理员身份（admin）不能代行提交：P2 要求生效身份为业务身份
+    forbidden = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
+    assert forbidden.status_code == 403, forbidden.text
+    assert "切换到被考核人身份" in forbidden.json()["msg"]
+    # 真实被考核人的提交/驳回/重提见 test_contract_lifecycle_real_pg.py
 
 
 def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
@@ -268,7 +267,9 @@ def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient,
         ],
         contract_id=detail["id"],
     )
-    assert _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))["approval_status"] == "pending_review"
+    # 权重与团队占比校验在启动流程前完成；通过后管理员身份仍不能代行提交
+    forbidden = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
+    assert forbidden.status_code == 403, forbidden.text
 
 
 def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
