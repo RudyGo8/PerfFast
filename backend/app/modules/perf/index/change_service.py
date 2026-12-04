@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, false, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,20 +24,35 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, CoreUserSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel
+from app.modules.perf.constants import (
+    ROLE_CEO,
+    ROLE_COO,
+    ROLE_INDEX_COLLAB,
+    ROLE_PRESIDENT_OFFICE_OPS,
+)
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes
+from app.modules.perf.org.scope import (
+    EffectiveIdentity,
+    get_user_role_codes,
+    period_dept_scope_filter,
+    resolve_effective_scope,
+)
+from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleModel
 
 from .constants import (
     CHANGE_ACTIVE_STATUSES,
     CHANGE_CREATE,
     CHANGE_DELETE,
     CHANGE_UPDATE,
+    INDEX_BIZ_TYPE,
     INDEX_CHANGE_NO_PREFIX,
     INDEX_CHANGE_NO_WIDTH,
     INDEX_CODE_SEQ_WIDTH,
     INDEX_TYPES,
+    LEGACY_CHANGE_STATUSES,
     ROUND_NAME,
     ROUND_ROLE,
     STATUS_APPROVED,
@@ -58,8 +75,93 @@ _ROUND_FIELDS = {
 }
 
 
+# 指标审批的只读范围：管理员之外，以下职责按业务口径可查看全部指标申请。
+FULL_INDEX_READ_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO, ROLE_INDEX_COLLAB})
+
+
+def request_fingerprint(scene: str, payload: dict[str, Any]) -> str:
+    """请求内容指纹：同一幂等键重复提交时，内容不同必须拒绝而不是返回旧申请。"""
+    canonical = json.dumps(
+        {"scene": scene, "payload": payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+async def first_level_dept_name(db: AsyncSession, dept_id: int | None) -> str | None:
+    """一级部门名称；推荐应用组织、取数源、责任部门共用同一口径。"""
+    if dept_id is None:
+        return None
+    row = (
+        await db.execute(
+            select(DeptModel.name)
+            .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
+            .where(
+                DeptModel.id == int(dept_id),
+                DeptModel.parent_id.is_(None),
+                DeptModel.is_deleted.is_(False),  # noqa: E712
+            )
+        )
+    ).scalar()
+    return row
+
+
+async def first_level_dept_id_by_name(db: AsyncSession, name: str | None) -> int | None:
+    """按名称查找一级部门；候选从合约带入的责任部门只有名称。"""
+    if not name:
+        return None
+    return await db.scalar(
+        select(DeptModel.id)
+        .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
+        .where(
+            DeptModel.name == str(name).strip(),
+            DeptModel.parent_id.is_(None),
+            DeptModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .order_by(DeptModel.id)
+        .limit(1)
+    )
+
+
+async def resolve_responsible_dept(
+    db: AsyncSession,
+    auth: AuthSchema,
+    requested_id: int | None = None,
+    *,
+    fallback_id: int | None = None,
+) -> tuple[int, str]:
+    """申请责任部门：显式选择优先，其次当前部门身份，再次用户主部门与业务回退。
+
+    取数源和推荐应用组织都可能与责任部门不同，不能拿其中任意一个代替。
+    """
+    identity = EffectiveIdentity.parse(auth.identity)
+    identity_dept = identity.dept_id if identity is not None and identity.kind == "dept" else None
+    candidates = (requested_id, identity_dept, auth.user.dept_id if auth.user else None, fallback_id)
+    for candidate in candidates:
+        name = await first_level_dept_name(db, candidate)
+        if name:
+            return int(candidate), name
+    raise CustomException(msg="申请责任部门必填：请选择存在的一级部门", code=RET.PARAMERR.code)
+
+
+async def current_period_id(db: AsyncSession) -> int | None:
+    return await db.scalar(
+        select(PeriodModel.id)
+        .where(
+            PeriodModel.is_current.is_(True),
+            PeriodModel.status == 0,
+            PeriodModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .order_by(PeriodModel.id)
+        .limit(1)
+    )
 
 
 async def allocate_index_code(db: AsyncSession, index_type: str) -> str:
@@ -179,8 +281,8 @@ def validate_required_fields(after: dict[str, Any]) -> None:
         raise CustomException(msg=f"提交时必填：{'、'.join(missing)}", code=RET.PARAMERR.code)
 
 
-async def validate_source_dept(db: AsyncSession, dept_id: int | None) -> str | None:
-    """校验取数源：必须是存在且已配置部门档案的一级部门，返回部门名称。"""
+async def validate_source_dept(db: AsyncSession, dept_id: int | None, *, label: str = "取数源") -> str | None:
+    """校验部门：必须是存在且已配置部门档案的一级部门，返回部门名称。"""
     if dept_id is None:
         return None
     row = (
@@ -191,22 +293,50 @@ async def validate_source_dept(db: AsyncSession, dept_id: int | None) -> str | N
         )
     ).first()
     if row is None:
-        raise CustomException(msg=f"取数源部门不存在: {dept_id}", code=RET.PARAMERR.code)
+        raise CustomException(msg=f"{label}部门不存在: {dept_id}", code=RET.PARAMERR.code)
     name, parent_id = row
     if parent_id is not None:
-        raise CustomException(msg=f"取数源仅支持一级部门: {dept_id}", code=RET.PARAMERR.code)
+        raise CustomException(msg=f"{label}仅支持一级部门: {dept_id}", code=RET.PARAMERR.code)
     return name
 
 
-async def applicant_identity(db: AsyncSession, auth: AuthSchema) -> tuple[str | None, list[str]]:
-    """发起身份快照：申请人部门名称与当前生效业务角色编码。"""
-    dept_name: str | None = None
-    dept_id = auth.user.dept_id if auth.user else None
-    if dept_id:
-        dept_name = await db.scalar(
-            select(DeptModel.name).where(DeptModel.id == dept_id, DeptModel.is_deleted.is_(False))  # noqa: E712
+async def applicant_identity(
+    db: AsyncSession, auth: AuthSchema
+) -> tuple[str | None, list[str], dict[str, Any]]:
+    """发起身份快照：申请人部门、实际角色集合与当前生效身份。
+
+    `applicant_dept_name` 取用户主部门；`identity` 取会话里真正生效的身份（含职责、
+    部门与周期），用于审批列表/详情的责任部门范围与历史追溯。
+    """
+    user_dept_id = auth.user.dept_id if auth.user else None
+    dept_name = (
+        await db.scalar(
+            select(DeptModel.name).where(DeptModel.id == user_dept_id, DeptModel.is_deleted.is_(False))  # noqa: E712
         )
-    return dept_name, sorted(await get_user_role_codes(auth, db))
+        if user_dept_id
+        else None
+    )
+    roles = sorted(await get_user_role_codes(auth, db))
+    identity = EffectiveIdentity.parse(auth.identity)
+    duty_code = None
+    if identity is not None:
+        duty_code = await db.scalar(
+            select(RoleModel.duty_code).where(
+                RoleModel.code == identity.role_code,
+                RoleModel.status == 0,
+                RoleModel.is_deleted.is_(False),  # noqa: E712
+            )
+        )
+    snapshot: dict[str, Any] = {
+        "kind": identity.kind if identity is not None else None,
+        "roleCode": identity.role_code if identity is not None else None,
+        "dutyCode": duty_code,
+        "deptId": identity.dept_id if identity is not None and identity.kind == "dept" else user_dept_id,
+        "deptName": dept_name,
+        "periodId": await current_period_id(db),
+        "capturedAt": _now().isoformat(),
+    }
+    return dept_name, roles, snapshot
 
 
 def index_snapshot(index: IndexLibraryModel, dept_ids: list[int]) -> dict[str, Any]:
@@ -219,12 +349,16 @@ def index_snapshot(index: IndexLibraryModel, dept_ids: list[int]) -> dict[str, A
         "category": index.category,
         "depts": index.depts,
         "deptIds": dept_ids,
+        "ownerDeptId": index.owner_dept_id,
+        "ownerDeptName": index.owner_dept_name,
         "dataSourceId": index.source_dept_id,
         "definition": index.definition,
         "targetRef": index.target_ref,
         "history": index.history,
         "status": index.status,
         "version": index.version,
+        "creatorId": index.creator_id,
+        "creatorName": index.creator_name,
     }
 
 
@@ -251,6 +385,8 @@ def index_version_snapshot(
         "deptsTruncated": index.depts_truncated,
         "deptIds": [dept_id for dept_id, _ in dept_pairs],
         "deptNames": [name for _, name in dept_pairs],
+        "ownerDeptId": index.owner_dept_id,
+        "ownerDeptName": index.owner_dept_name,
         "dataSourceId": index.source_dept_id,
         "dataSourceName": source_dept_name,
         "definition": index.definition,
@@ -309,13 +445,21 @@ async def create_change_record(
     base_version: int | None = None,
     name_norm: str | None = None,
     request_id: str | None = None,
+    request_fingerprint: str | None = None,
+    period_id: int | None = None,
+    responsible_dept_id: int | None = None,
+    responsible_dept_name: str | None = None,
+    index_creator_id: int | None = None,
+    index_creator_name: str | None = None,
     applicant_dept_name: str | None = None,
     applicant_role_names: list[str] | None = None,
+    applicant_identity: dict[str, Any] | None = None,
     duplicate_confirmed: bool = False,
     duplicate_matches: list[dict[str, Any]] | None = None,
     history_action: str = "submit",
     history_reason: str | None = None,
     submit_count: int = 1,
+    current_round: int = 1,
 ) -> IndexChangeModel:
     """创建审批单（新增/修改/删除申请与候选收录共用）。
 
@@ -337,7 +481,13 @@ async def create_change_record(
         base_version=base_version,
         duplicate_confirmed=duplicate_confirmed,
         duplicate_matches=duplicate_matches,
-        current_round=1,
+        period_id=period_id,
+        responsible_dept_id=responsible_dept_id,
+        responsible_dept_name=responsible_dept_name,
+        index_creator_id=index_creator_id or applicant_id,
+        index_creator_name=index_creator_name or applicant_name,
+        request_fingerprint=request_fingerprint,
+        current_round=current_round,
         total_rounds=total_rounds,
         submit_count=submit_count,
         is_pending_inclusion=is_pending_inclusion,
@@ -346,6 +496,7 @@ async def create_change_record(
         applicant_name=applicant_name,
         applicant_dept_name=applicant_dept_name,
         applicant_role_names=applicant_role_names,
+        applicant_identity=applicant_identity,
         created_id=applicant_id,
         updated_id=applicant_id,
     )
@@ -391,6 +542,85 @@ async def validate_index_depts(db: AsyncSession, dept_ids: list[int]) -> list[st
     return [found[dept_id][0] for dept_id in ids]
 
 
+def _engine_participated(user_id: int) -> Any:
+    """当前用户是否在公共流程实例中留下过审批操作（跨部门调岗后仍可回看已办）。"""
+    return (
+        select(ApprovalLogModel.id)
+        .join(ApprovalInstanceModel, ApprovalInstanceModel.id == ApprovalLogModel.instance_id)
+        .where(
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == IndexChangeModel.id,
+            ApprovalLogModel.operator_id == user_id,
+            ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .exists()
+    )
+
+
+async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> list[Any]:
+    """指标审批列表的数据范围。
+
+    管理员、总裁办运营、COO/CEO 与指标协同管理角色看全部；其余职责按周期部门授权
+    只看责任部门，同时保留本人发起、本人创建与本人已处理的单据。
+    """
+    if has_admin_privilege(auth):
+        return []
+    if not auth.user:
+        return [false()]
+    roles = await get_user_role_codes(auth, db)
+    if roles & FULL_INDEX_READ_ROLES:
+        return []
+    user_id = auth.user.id
+    owned = or_(
+        IndexChangeModel.applicant_id == user_id,
+        IndexChangeModel.index_creator_id == user_id,
+        IndexChangeModel.ops_approver_id == user_id,
+        IndexChangeModel.emt_approver_id == user_id,
+        IndexChangeModel.coo_approver_id == user_id,
+        _engine_participated(user_id),
+    )
+    dept_scope = await period_dept_scope_filter(
+        auth, db, IndexChangeModel.period_id, IndexChangeModel.responsible_dept_id
+    )
+    return [or_(owned, dept_scope)]
+
+
+async def can_read_index_change(auth: AuthSchema, db: AsyncSession, change: IndexChangeModel) -> bool:
+    """详情/幂等返回前的数据访问校验，与列表筛选保持同一口径。"""
+    if has_admin_privilege(auth):
+        return True
+    if not auth.user:
+        return False
+    roles = await get_user_role_codes(auth, db)
+    if roles & FULL_INDEX_READ_ROLES:
+        return True
+    user_id = auth.user.id
+    if user_id in {
+        change.applicant_id,
+        change.index_creator_id,
+        change.ops_approver_id,
+        change.emt_approver_id,
+        change.coo_approver_id,
+    }:
+        return True
+    if await db.scalar(
+        select(ApprovalLogModel.id)
+        .join(ApprovalInstanceModel, ApprovalInstanceModel.id == ApprovalLogModel.instance_id)
+        .where(
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == change.id,
+            ApprovalLogModel.operator_id == user_id,
+            ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .limit(1)
+    ):
+        return True
+    if change.responsible_dept_id is None:
+        return False
+    scope = await resolve_effective_scope(auth, db, period_id=change.period_id)
+    return scope.dept_ids is None or change.responsible_dept_id in scope.dept_ids
+
+
 class IndexChangeService:
     """指标变更审批服务。"""
 
@@ -405,6 +635,7 @@ class IndexChangeService:
         search: IndexChangeQueryParam | None = None,
     ) -> PageResultSchema[IndexChangeOutSchema]:
         conditions = [IndexChangeModel.is_deleted.is_(False)]  # noqa: E712
+        conditions.extend(await index_change_read_conditions(self.auth, self.db))
         if search:
             if search.change_no:
                 conditions.append(IndexChangeModel.change_no.ilike(f"%{search.change_no}%"))
@@ -422,16 +653,40 @@ class IndexChangeService:
         total = (await self.db.execute(select(func.count()).select_from(IndexChangeModel).where(*conditions))).scalar() or 0
         stmt = select(IndexChangeModel).where(*conditions).order_by(IndexChangeModel.created_time.desc(), IndexChangeModel.id.desc()).offset((page_no - 1) * page_size).limit(page_size)
         rows = (await self.db.execute(stmt)).scalars().all()
+        instance_ids = await self._workflow_instance_ids([row.id for row in rows])
         return PageResultSchema[IndexChangeOutSchema](
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[IndexChangeOutSchema.model_validate(row) for row in rows],
+            items=[
+                IndexChangeOutSchema.model_validate(row).model_copy(
+                    update={"workflow_instance_id": instance_ids.get(row.id)}
+                )
+                for row in rows
+            ],
         )
+
+    async def _workflow_instance_ids(self, change_ids: list[int]) -> dict[int, int]:
+        if not change_ids:
+            return {}
+        rows = (
+            await self.db.execute(
+                select(ApprovalInstanceModel.biz_id, ApprovalInstanceModel.id)
+                .where(
+                    ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+                    ApprovalInstanceModel.biz_id.in_(change_ids),
+                    ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ApprovalInstanceModel.id)
+            )
+        ).all()
+        return dict(rows)
 
     async def detail(self, id: int) -> IndexChangeOutSchema:
         obj = await self._get_or_404(id)
+        if not await can_read_index_change(self.auth, self.db, obj):
+            raise CustomException(msg="无权访问该指标申请", code=RET.FORBIDDEN.code)
         from .workflow_adapter import workflow_instance_for_change
 
         instance = await workflow_instance_for_change(self.db, obj.id)
@@ -449,13 +704,16 @@ class IndexChangeService:
         if obj.status == STATUS_APPROVED:
             await self._assert_change_access(obj)
             return IndexChangeOutSchema.model_validate(obj)
+        if obj.status not in CHANGE_ACTIVE_STATUSES:
+            raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
         from .workflow_adapter import act_index_change, workflow_instance_for_change
 
         if await workflow_instance_for_change(self.db, obj.id) is not None:
             await act_index_change(self.db, self.auth, obj, "approve")
             await self.db.refresh(obj)
             return await self.detail(obj.id)
-        if obj.status not in CHANGE_ACTIVE_STATUSES:
+        # 没有流程实例的申请只允许存量在途单据按旧轮次办结；新申请不得回退旧规则。
+        if obj.status not in LEGACY_CHANGE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
         self._assert_round(obj, round_no)
 
@@ -491,13 +749,15 @@ class IndexChangeService:
     async def reject(self, id: int, round_no: int | None, reason: str) -> IndexChangeOutSchema:
         """审批驳回：直接终态，候选收录单保持同一行（状态转 rejected）。"""
         obj = await self._get_or_404(id, for_update=True)
+        if obj.status not in CHANGE_ACTIVE_STATUSES:
+            raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
         from .workflow_adapter import act_index_change, workflow_instance_for_change
 
         if await workflow_instance_for_change(self.db, obj.id) is not None:
             await act_index_change(self.db, self.auth, obj, "reject", comment=reason)
             await self.db.refresh(obj)
             return await self.detail(obj.id)
-        if obj.status not in CHANGE_ACTIVE_STATUSES:
+        if obj.status not in LEGACY_CHANGE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
         self._assert_round(obj, round_no)
 
@@ -544,17 +804,9 @@ class IndexChangeService:
         return obj
 
     async def _assert_change_access(self, obj: IndexChangeModel) -> None:
-        """终态幂等返回前的数据访问校验：申请人、已审批人、总裁办运营或管理员。"""
-        if has_admin_privilege(self.auth):
-            return
-        user_id = self.auth.user.id
-        if obj.applicant_id is not None and obj.applicant_id == user_id:
-            return
-        if user_id in {obj.ops_approver_id, obj.emt_approver_id, obj.coo_approver_id}:
-            return
-        if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db):
-            return
-        raise CustomException(msg="无权访问该指标申请", code=RET.FORBIDDEN.code)
+        """终态幂等返回前的数据访问校验，与列表/详情共用同一范围。"""
+        if not await can_read_index_change(self.auth, self.db, obj):
+            raise CustomException(msg="无权访问该指标申请", code=RET.FORBIDDEN.code)
 
     @staticmethod
     def _assert_round(obj: IndexChangeModel, round_no: int | None) -> None:
@@ -647,11 +899,13 @@ class IndexChangeService:
             # 状态由后端控制：申请单不得携带 status 决定入库状态
             status=0,
             version=1,
+            owner_dept_id=obj.responsible_dept_id,
+            owner_dept_name=obj.responsible_dept_name,
             effective_at=now,
             sort_order=await self._next_sort_order(),
             source_change_id=obj.id,
-            creator_id=obj.applicant_id,
-            creator_name=obj.applicant_name,
+            creator_id=obj.index_creator_id or obj.applicant_id,
+            creator_name=obj.index_creator_name or obj.applicant_name,
             created_id=obj.applicant_id,
             updated_id=operator.id,
         )
@@ -689,6 +943,9 @@ class IndexChangeService:
             index.source_dept_id = source_dept_id
         else:
             source_dept_name = None
+        if "ownerDeptId" in after:
+            index.owner_dept_id = after.get("ownerDeptId")
+            index.owner_dept_name = after.get("ownerDeptName")
         if "deptIds" in after:
             await self._sync_depts(index, after.get("deptIds"))
         now = _now()
@@ -748,11 +1005,13 @@ class IndexChangeService:
             history=history,
             status=0,
             version=1,
+            owner_dept_id=obj.responsible_dept_id,
+            owner_dept_name=obj.responsible_dept_name,
             effective_at=now,
             sort_order=await self._next_sort_order(),
             source_change_id=obj.id,
-            creator_id=after.get("creatorId") or obj.applicant_id,
-            creator_name=after.get("creatorName") or obj.applicant_name,
+            creator_id=after.get("creatorId") or obj.index_creator_id or obj.applicant_id,
+            creator_name=after.get("creatorName") or obj.index_creator_name or obj.applicant_name,
             created_id=obj.applicant_id,
             updated_id=operator.id,
         )
@@ -934,15 +1193,42 @@ class IndexChangeService:
         index.depts_truncated = False
 
 
+async def apply_direct_change(
+    db: AsyncSession,
+    auth: AuthSchema,
+    obj: IndexChangeModel,
+) -> None:
+    """管理员直接维护指标库：按既有幂等落地逻辑生效。
+
+    这是需求明确的管理员业务路径，不是替业务人员审批：不生成流程实例，也不改写
+    任何任务/节点状态；历史里的 `direct_create|direct_update|direct_delete` 由
+    创建申请单时写入。
+    """
+    if not has_admin_privilege(auth):
+        raise CustomException(msg="仅管理员可直接维护指标库", code=RET.FORBIDDEN.code)
+    if obj.status != STATUS_APPROVED:
+        raise CustomException(msg="管理员直接维护单据必须为已通过状态", code=RET.CONFLICT.code)
+    await IndexChangeService(auth, db).land_approved(obj, operator=auth.user, require_rounds=False)
+
+
 __all__ = [
+    "FULL_INDEX_READ_ROLES",
     "IndexChangeService",
     "acquire_transaction_lock",
     "allocate_application_no",
     "allocate_index_code",
     "applicant_identity",
     "append_history",
+    "apply_direct_change",
+    "can_read_index_change",
     "create_change_record",
+    "current_period_id",
+    "first_level_dept_id_by_name",
+    "first_level_dept_name",
+    "index_change_read_conditions",
     "index_snapshot",
+    "request_fingerprint",
+    "resolve_responsible_dept",
     "validate_index_depts",
     "validate_required_fields",
     "validate_source_dept",

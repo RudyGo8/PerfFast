@@ -488,6 +488,7 @@ const initialForm: PerfIndexForm = {
   category: undefined,
   dept_ids: [],
   source_dept_id: undefined,
+  responsible_dept_id: undefined,
   definition: undefined,
   target_ref: undefined,
   history: undefined,
@@ -701,6 +702,18 @@ const formItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "responsible_dept_id",
+    label: labels.value.responsibleDept,
+    type: "select",
+    span: 24,
+    props: {
+      placeholder: labels.value.responsibleDeptPlaceholder,
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
+    },
+  },
+  {
     key: "definition",
     label: t("module_perf.index.common.definition"),
     type: "textarea",
@@ -762,6 +775,7 @@ async function openEdit(row: PerfIndexItem) {
   if (row.id == null) return;
   resetDuplicateState();
   await handleOpenDialog("update", Number(row.id));
+  formData.value.responsible_dept_id = row.owner_dept_id ?? undefined;
   formData.value.request_id = newRequestId();
   formData.value.duplicate_confirmed = false;
 }

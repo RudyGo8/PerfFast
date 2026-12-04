@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
@@ -46,6 +46,7 @@ from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import business_auth, install_index_workflows
 
 
 @pytest.fixture
@@ -62,7 +63,7 @@ async def db():
 
 @pytest.fixture
 def auth() -> AuthSchema:
-    return AuthSchema(user=CoreUserSchema(id=1, name="指标管理员"))
+    return business_auth(1, "指标管理员", dept_id=1)
 
 
 async def _seed(db) -> None:
@@ -84,6 +85,7 @@ async def _seed(db) -> None:
         ]
     )
     await db.flush()
+    await install_index_workflows(db)
 
 
 def _create_payload(**overrides) -> IndexCreateSchema:

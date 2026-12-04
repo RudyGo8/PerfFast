@@ -71,6 +71,7 @@ async def reconcile(workbook_path: Path, archive_path: Path, apply: bool) -> Non
         system = {user.username: user for user in active if user.username in SYSTEM_ACCOUNTS}
         if set(system) != SYSTEM_ACCOUNTS or not system["super"].is_superuser:
             raise ValueError("系统账号不完整")
+        operator = system["super"]
         existing_by_name = defaultdict(list)
         for user in users:
             existing_by_name[normalized(user.name)].append(user)
@@ -81,6 +82,7 @@ async def reconcile(workbook_path: Path, archive_path: Path, apply: bool) -> Non
 
         resolved_users: dict[str, UserModel] = {}
         new_users = []
+        restored_users = []
         for name in sorted(roster):
             existing = existing_by_name[name]
             number = head_numbers.get(name)
@@ -96,6 +98,21 @@ async def reconcile(workbook_path: Path, archive_path: Path, apply: bool) -> Non
                         or (len(archive_keys[name]) == 1 and user.username in archive_keys[name])
                     )
                 ]
+                if not anchored:
+                    # 存量库曾把已入册账号软删除：按归档 open_id 唯一命中时原地恢复，
+                    # 保留用户 ID、密码与历史业务关联，避免重建重复账号。
+                    anchored = [
+                        user for user in existing
+                        if user.is_deleted and user.status == 0 and not user.is_superuser
+                        and user.username not in SYSTEM_ACCOUNTS
+                        and len(archive_keys[name]) == 1 and user.username in archive_keys[name]
+                    ]
+                    if len(anchored) == 1:
+                        restored_users.append(name)
+                        if apply:
+                            anchored[0].is_deleted = False
+                            anchored[0].deleted_time = None
+                            anchored[0].updated_id = operator.id
                 if len(anchored) != 1:
                     raise ValueError(f"{name} 的既有账号缺少唯一已校验的本地绑定")
                 resolved_users[name] = anchored[0]
@@ -170,6 +187,7 @@ async def reconcile(workbook_path: Path, archive_path: Path, apply: bool) -> Non
                 profile.system_name = row.system
 
         print(f"目标业务人员 {len(roster)}，系统账号 {len(system)}，本地新建候选 {len(new_users)}：{'、'.join(new_users) or '无'}")
+        print(f"软删账号恢复候选 {len(restored_users)}：{'、'.join(restored_users) or '无'}")
         print(f"目标考核部门 {len(rows)}，保留原 ID 的改名 {len(renamed)}，新增 {len(created)}")
         for dept_id, previous, current in renamed:
             print(f"保留部门 ID {dept_id}：{previous} → {current}")
@@ -188,7 +206,6 @@ async def reconcile(workbook_path: Path, archive_path: Path, apply: bool) -> Non
                 role: resolved_users[normalized(getattr(row, field))].id for role, field in RESPONSIBILITIES.items()
             }
 
-        operator = system["super"]
         auth = AuthSchema(user=CoreUserSchema.model_validate(operator))
         mapping = OrgMappingService(auth, db)
         preview = await mapping.preview(period.id, rows)

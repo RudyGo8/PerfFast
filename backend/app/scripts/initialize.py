@@ -1,8 +1,7 @@
 import asyncio
 import json
-from typing import Any
 
-from sqlalchemy import func, inspect, select, text
+from sqlalchemy import inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import EnvironmentEnum
@@ -49,16 +48,36 @@ class InitializeData:
     # 树形模型：JSON 含嵌套 children，需递归创建对象
     _RECURSIVE_TABLES: set[str] = {"sys_menu", "sys_dept"}
 
+    # 种子表的稳定业务键：存量库按这些键逐条补齐缺失记录，已有记录一律不覆盖
+    # （保留管理员改过的名称/排序/授权，也不会重置已存在账号的密码）
+    _SEED_KEYS: dict[str, tuple[str, ...]] = {
+        "sys_role": ("code",),
+        "sys_dict_type": ("dict_type",),
+        "sys_param": ("config_key",),
+        "sys_user": ("username",),
+        "sys_user_roles": ("user_id", "role_id"),
+        "sys_version": ("version",),
+        "task_cornjob_node": ("code",),
+        "task_storage_node": ("name",),
+    }
+
+    # 历史库里的旧角色编码：与种子角色等价，原地改名以保留角色 ID、授权与用户绑定
+    _LEGACY_ROLE_CODES: dict[str, str] = {"FZBJZ": "editor"}
+
     async def init_db(self) -> None:
         """应用数据库迁移并导入种子数据（迁移成功即证明连接正常，失败时异常上抛）"""
         await self.__apply_migrations()
 
-        async with async_db_session() as session, session.begin():
-            await self.__init_data(session)
-            await session.run_sync(seed_published_v5)
+        await self.sync_seed_data()
 
         # 内置本地存储源的根目录（种子节点 host 指向 static/upload），保证开箱可浏览
         (STATIC_DIR / "upload").mkdir(parents=True, exist_ok=True)
+
+    async def sync_seed_data(self) -> None:
+        """按业务键增量补齐种子数据（不应用迁移，可单独对存量库执行）。"""
+        async with async_db_session() as session, session.begin():
+            await self.__init_data(session)
+            await session.run_sync(seed_published_v5)
 
     @staticmethod
     async def __ensure_pgvector() -> None:
@@ -238,14 +257,19 @@ class InitializeData:
         return True
 
     async def __init_data(self, db: AsyncSession) -> None:
-        """按依赖顺序初始化各表种子数据（表已有数据则整体跳过，实现幂等）"""
-        skipped: list[str] = []
+        """按依赖顺序、按业务键增量补齐各表种子数据（幂等：已有记录不覆盖）"""
+        await self.__align_legacy_role_codes(db)
+
         for model in self.prepare_init_models:
             table_name = model.__tablename__
 
-            # 角色授权按角色粒度补齐，存量库也要生效，故先于「整表有数据就跳过」判定
+            # 角色授权按角色粒度补齐，存量库也要生效
             if table_name == "sys_role_menus":
                 await self.sync_role_menus(db)
+                continue
+
+            # 内置账号绑定种子写的是数字 ID，只在空库成立；存量库的角色绑定由角色/映射流程维护
+            if table_name == "sys_user_roles" and (await db.execute(select(UserRolesModel.user_id).limit(1))).first():
                 continue
 
             data = self.__load_json(table_name)
@@ -253,33 +277,120 @@ class InitializeData:
                 logger.info(f"⏭️  跳过 {table_name} 表，无初始化数据")
                 continue
 
-            # 已有数据则跳过（汇总到循环结束后一次输出，避免每次启动刷 9 行）
-            count = await db.execute(select(func.count()).select_from(model))
-            if count.scalar():
-                skipped.append(table_name)
-                continue
-
             try:
-                if table_name in self._RECURSIVE_TABLES:
-                    objs = self.__create_objects_with_children(data, model)
-                elif table_name == "sys_dict_data":
-                    objs = await self.__create_dict_data_objs(db, data)
-                else:
-                    objs = [model(**item) for item in data]
-
-                if objs:
-                    db.add_all(objs)
-                    await db.flush()
-                    logger.info(f"✅️ 已向 {table_name} 写入初始化数据")
-                else:
-                    logger.info(f"⏭️  跳过 {table_name} 表数据初始化（无有效数据）")
-
+                inserted = await self.__sync_seed_rows(db, model, data)
             except Exception:
                 logger.error(f"❌️ 初始化 {table_name} 表数据失败")
                 raise
 
-        if skipped:
-            logger.info(f"⏭️  {len(skipped)} 张表已有数据，跳过初始化：{', '.join(skipped)}")
+            if inserted:
+                logger.info(f"✅️ 已向 {table_name} 表补齐 {inserted} 条初始化数据")
+
+    @staticmethod
+    async def __align_legacy_role_codes(db: AsyncSession) -> None:
+        """旧角色编码原地改名为种子编码，保留角色 ID、菜单授权与用户绑定。"""
+        for legacy, canonical in InitializeData._LEGACY_ROLE_CODES.items():
+            legacy_id = (await db.execute(select(RoleModel.id).where(RoleModel.code == legacy))).scalar()
+            canonical_id = (await db.execute(select(RoleModel.id).where(RoleModel.code == canonical))).scalar()
+            if legacy_id is None or canonical_id is not None:
+                continue
+            await db.execute(
+                update(RoleModel)
+                .where(RoleModel.id == legacy_id)
+                .values(code=canonical, duty_code=canonical, system_scope_enabled=False)
+            )
+            logger.info(f"✅ 角色编码已对齐：{legacy} → {canonical}")
+
+    @staticmethod
+    async def __sync_seed_rows(db: AsyncSession, model: type, data: list[dict]) -> int:
+        """按稳定业务键补齐种子记录，返回新增行数。"""
+        table_name = model.__tablename__
+        if table_name == "sys_dict_data":
+            return await InitializeData.__sync_dict_data(db, data)
+        if table_name in InitializeData._RECURSIVE_TABLES:
+            return await InitializeData.__sync_tree_rows(db, model, data)
+
+        key_fields = InitializeData._SEED_KEYS[table_name]
+        key_columns = [getattr(model, field) for field in key_fields]
+        existing = {tuple(row) for row in (await db.execute(select(*key_columns))).all()}
+
+        objs = []
+        for item in data:
+            key = tuple(item.get(field) for field in key_fields)
+            if key in existing:
+                continue
+            existing.add(key)
+            objs.append(model(**{k: v for k, v in item.items() if k != "id"}))
+
+        db.add_all(objs)
+        await db.flush()
+        return len(objs)
+
+    @staticmethod
+    async def __sync_tree_rows(db: AsyncSession, model: type, nodes: list[dict]) -> int:
+        """树形种子：父级已存在则复用其 ID，缺失节点连同子节点一起补齐。"""
+        # 菜单同名节点分属不同目录/页面，标题按钮也没有路由名，故用「父级 + 权限或路由 + 名称」定位
+        is_menu = model.__tablename__ == "sys_menu"
+
+        def item_key(item: dict, parent_id: int | None) -> tuple:
+            if is_menu:
+                return (parent_id, item.get("permission") or item.get("route_name"), item.get("name"))
+            return (parent_id, item.get("code"))
+
+        def row_key(row: object) -> tuple:
+            if is_menu:
+                return (row.parent_id, row.permission or row.route_name, row.name)  # type: ignore[attr-defined]
+            return (row.parent_id, row.code)  # type: ignore[attr-defined]
+
+        existing = {row_key(row): row.id for row in (await db.scalars(select(model))).all()}
+
+        async def walk(items: list[dict], parent_id: int | None) -> int:
+            inserted = 0
+            for item in items:
+                key = item_key(item, parent_id)
+                row_id = existing.get(key)
+                if row_id is None:
+                    payload = {k: v for k, v in item.items() if k not in ("id", "parent_id", "children")}
+                    obj = model(**payload, parent_id=parent_id)
+                    db.add(obj)
+                    await db.flush()  # 新节点需要 ID 作为子节点父级
+                    row_id = obj.id
+                    existing[key] = row_id
+                    inserted += 1
+                inserted += await walk(item.get("children") or [], row_id)
+            return inserted
+
+        return await walk(nodes, None)
+
+    @staticmethod
+    async def __sync_dict_data(db: AsyncSession, data: list[dict]) -> int:
+        """字典数据种子：dict_type_id 通过查询库内字典类型解析，按（字典类型，字典值）补齐。"""
+        type_names = {item.get("dict_type") for item in data if item.get("dict_type")}
+        id_map = dict(
+            (await db.execute(select(DictTypeModel.dict_type, DictTypeModel.id).where(DictTypeModel.dict_type.in_(type_names)))).all()
+        )
+        existing = {
+            (row[0], row[1])
+            for row in (await db.execute(select(DictDataModel.dict_type_id, DictDataModel.dict_value))).all()
+        }
+
+        objs = []
+        for item in data:
+            dict_type = item.get("dict_type")
+            dict_type_id = id_map.get(dict_type) if isinstance(dict_type, str) else None
+            if dict_type_id is None:
+                logger.warning(f"⚠️  未找到字典类型 {dict_type}，跳过")
+                continue
+            key = (dict_type_id, item.get("dict_value"))
+            if key in existing:
+                continue
+            existing.add(key)
+            payload = {k: v for k, v in item.items() if k not in ("id", "dict_type_id")}
+            objs.append(DictDataModel(**payload, dict_type_id=dict_type_id))
+
+        db.add_all(objs)
+        await db.flush()
+        return len(objs)
 
     @staticmethod
     async def resolve_role_menu_grants(db: AsyncSession, grants: list[dict]) -> tuple[dict[int, set[int]], set[str]]:
@@ -365,48 +476,6 @@ class InitializeData:
             db.add_all(pending)
             await db.flush()
             logger.info(f"✅ 已向 sys_role_menus 补齐 {len(pending)} 行授权（仅覆盖此前零授权的角色）")
-
-    @staticmethod
-    async def __create_dict_data_objs(db: AsyncSession, data: list[dict]) -> list[DictDataModel]:
-        """字典数据种子：dict_type_id 通过查询库内字典类型解析。"""
-        type_names = {item.get("dict_type") for item in data if item.get("dict_type")}
-        result = await db.execute(
-            select(DictTypeModel.dict_type, DictTypeModel.id).where(
-                DictTypeModel.dict_type.in_(type_names)
-            )
-        )
-        # Row[Tuple[str, int]] 静态类型上不是双元素 (key, value) 元组，dict(rows) 会被类型检查器拒绝；
-        # 用下标显式拆出 (dict_type, id) 再构造，运行行为不变且类型清晰
-        id_map: dict[str, int] = {row[0]: row[1] for row in result.all()}
-
-        objs: list[DictDataModel] = []
-        for item in data:
-            dict_type = item.get("dict_type")
-            if not isinstance(dict_type, str):  # 与 type_names 的 truthy 过滤一致，同时收窄类型
-                continue
-            dict_type_id = id_map.get(dict_type)
-            if dict_type_id is None:
-                logger.warning(f"⚠️  未找到字典类型 {dict_type}，跳过")
-                continue
-            item["dict_type_id"] = dict_type_id
-            objs.append(DictDataModel(**item))
-        return objs
-
-    @staticmethod
-    def __create_objects_with_children(data: list[dict], model_class: type) -> list:
-        """递归创建树形模型实例，处理嵌套 children 并注入 parent_id"""
-
-        def _create(obj_data: dict) -> Any:
-            children_data = obj_data.pop("children", [])
-            obj = model_class(**obj_data)
-
-            # 子节点通过 relationship 自动设置 parent_id
-            if children_data:
-                obj.children = [_create(child) for child in children_data]
-
-            return obj
-
-        return [_create(item) for item in data]
 
     @staticmethod
     def __load_json(filename: str) -> list[dict]:

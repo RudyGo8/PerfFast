@@ -21,6 +21,8 @@ export interface PerfIndexItem extends BaseType {
   dept_names?: string[];
   source_dept_id?: number | null;
   source_dept_name?: string | null;
+  owner_dept_id?: number | null;
+  owner_dept_name?: string | null;
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
@@ -30,6 +32,7 @@ export interface PerfIndexItem extends BaseType {
   effective_at?: string | null;
   expired_at?: string | null;
   sort_order?: number;
+  creator_id?: number | null;
   creator_name?: string | null;
 }
 
@@ -53,6 +56,7 @@ export interface PerfIndexForm extends BaseFormType {
   category?: string;
   dept_ids?: number[];
   source_dept_id?: number | null;
+  responsible_dept_id?: number | null;
   definition?: string | null;
   target_ref?: string | null;
   history?: string | null;
@@ -162,6 +166,13 @@ export interface PerfIndexChangeItem extends BaseType {
   after_data?: Record<string, any> | null;
   status: PerfIndexChangeStatus;
   base_version?: number | null;
+  period_id?: number | null;
+  responsible_dept_id?: number | null;
+  responsible_dept_name?: string | null;
+  index_creator_id?: number | null;
+  index_creator_name?: string | null;
+  applicant_identity?: Record<string, unknown> | null;
+  request_fingerprint?: string | null;
   duplicate_confirmed?: boolean;
   duplicate_matches?: PerfIndexDuplicateMatch[] | null;
   current_round: number;
@@ -229,6 +240,7 @@ export interface PerfPendingIndexItem extends BaseType {
   source_contract_uuid?: string | null;
   source_contract_name?: string | null;
   source_dept_name?: string | null;
+  owner_dept_id?: number | null;
   owner_dept_name?: string | null;
   creator_name?: string | null;
   index_id?: number | null;
@@ -256,6 +268,7 @@ export interface PerfPendingIndexForm extends BaseFormType {
   source_contract_uuid?: string;
   source_contract_name?: string;
   source_dept_name?: string;
+  owner_dept_id?: number;
   owner_dept_name?: string;
 }
 
@@ -264,6 +277,7 @@ export interface PerfPendingSubmitForm {
   category?: string;
   attribute?: PerfIndexAttribute;
   source_dept_id?: number;
+  responsible_dept_id?: number;
   definition?: string;
   duplicate_confirmed?: boolean;
 }

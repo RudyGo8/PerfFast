@@ -621,6 +621,7 @@ const submitForm = ref<PerfPendingSubmitForm>({
   category: "",
   attribute: undefined,
   source_dept_id: undefined,
+  responsible_dept_id: undefined,
   definition: "",
   duplicate_confirmed: false,
 });
@@ -681,6 +682,18 @@ const submitFormItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "responsible_dept_id",
+    label: labels.value.responsibleDept,
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: labels.value.responsibleDeptPlaceholder,
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
+    },
+  },
+  {
     key: "definition",
     label: t("module_perf.index.common.definition"),
     type: "textarea",
@@ -701,6 +714,7 @@ async function openSubmit(row: PerfPendingIndexItem) {
     category: "",
     attribute: undefined,
     source_dept_id: undefined,
+    responsible_dept_id: undefined,
     definition: "",
     duplicate_confirmed: false,
   };
@@ -736,6 +750,7 @@ async function handleSubmitInclusion() {
       category: submitForm.value.category?.trim() || undefined,
       attribute: submitForm.value.attribute,
       source_dept_id: submitForm.value.source_dept_id,
+      responsible_dept_id: submitForm.value.responsible_dept_id,
       definition: submitForm.value.definition?.trim(),
       duplicate_confirmed: submitForm.value.duplicate_confirmed,
     });

@@ -36,9 +36,12 @@ class IndexOutSchema(BaseSchema):
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
     version: int = Field(default=1, description="当前版本号")
     usage_count: int = Field(default=0, description="历史使用频次（已签约经营合约引用次数）")
+    owner_dept_id: int | None = Field(default=None, description="申请责任部门ID")
+    owner_dept_name: str | None = Field(default=None, description="申请责任部门名称")
     effective_at: DateTimeStr | None = Field(default=None, description="生效时间")
     expired_at: DateTimeStr | None = Field(default=None, description="失效时间")
     sort_order: int = Field(default=0, description="排序")
+    creator_id: int | None = Field(default=None, description="指标创建人ID")
     creator_name: str | None = Field(default=None, description="创建人姓名快照")
 
     @classmethod
@@ -144,6 +147,9 @@ class IndexCreateSchema(_IndexTypeValidated):
     category: str | None = Field(default=None, max_length=100, description="指标分类（选填）")
     dept_ids: list[int] = Field(default_factory=list, description="推荐应用组织（一级部门，空值=通用）")
     source_dept_id: int = Field(..., ge=1, description="取数源（必填）")
+    responsible_dept_id: int | None = Field(
+        default=None, ge=1, description="申请责任部门（一级部门；未填时取发起人当前部门）"
+    )
     definition: str = Field(..., min_length=1, max_length=5000, description="指标定义&计算公式（必填）")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
@@ -163,6 +169,9 @@ class IndexUpdateSchema(_IndexTypeValidated):
     category: str | None = Field(default=None, min_length=1, max_length=100, description="指标分类")
     dept_ids: list[int] | None = Field(default=None, description="推荐应用组织部门ID")
     source_dept_id: int | None = Field(default=None, ge=1, description="取数源（一级部门ID）")
+    responsible_dept_id: int | None = Field(
+        default=None, ge=1, description="申请责任部门（一级部门；未填时沿用指标当前责任部门）"
+    )
     definition: str | None = Field(default=None, max_length=5000, description="指标定义&计算公式")
     target_ref: str | None = Field(default=None, max_length=5000, description="目标参考")
     history: str | None = Field(default=None, max_length=5000, description="历史沿革")
@@ -220,6 +229,13 @@ class IndexChangeOutSchema(BaseSchema):
     after_data: dict[str, Any] | None = Field(default=None, description="变更后数据")
     status: str = Field(description="审批状态")
     base_version: int | None = Field(default=None, description="申请基准版本（落地前校验）")
+    period_id: int | None = Field(default=None, description="考核周期ID")
+    responsible_dept_id: int | None = Field(default=None, description="申请责任部门ID")
+    responsible_dept_name: str | None = Field(default=None, description="申请责任部门名称")
+    index_creator_id: int | None = Field(default=None, description="指标创建人ID")
+    index_creator_name: str | None = Field(default=None, description="指标创建人姓名")
+    applicant_identity: dict[str, Any] | None = Field(default=None, description="发起时实际生效身份快照")
+    request_fingerprint: str | None = Field(default=None, description="请求内容指纹")
     duplicate_confirmed: bool = Field(default=False, description="同名指标是否已确认继续新增")
     duplicate_matches: list[dict[str, Any]] | None = Field(default=None, description="确认继续新增时的同名指标快照")
     current_round: int = Field(default=1, description="当前审批轮次")
@@ -297,6 +313,7 @@ class PendingIndexOutSchema(BaseSchema):
     source_contract_uuid: str | None = Field(default=None, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, description="来源合约")
     source_dept_name: str | None = Field(default=None, description="来源部门")
+    owner_dept_id: int | None = Field(default=None, description="申请责任部门ID")
     owner_dept_name: str | None = Field(default=None, description="责任部门")
     creator_name: str | None = Field(default=None, description="创建人姓名")
     index_id: int | None = Field(default=None, description="收录后的正式指标ID")
@@ -330,7 +347,8 @@ class PendingIndexOutSchema(BaseSchema):
             source_contract_uuid=after.get("sourceContractUuid"),
             source_contract_name=after.get("sourceContractName"),
             source_dept_name=after.get("sourceDeptName"),
-            owner_dept_name=after.get("ownerDeptName"),
+            owner_dept_id=row.responsible_dept_id or after.get("ownerDeptId"),
+            owner_dept_name=after.get("ownerDeptName") or row.responsible_dept_name,
             creator_name=after.get("creatorName") or row.applicant_name,
             index_id=row.index_id,
             index_uuid=after.get("indexUuid"),
@@ -364,6 +382,7 @@ class PendingIndexCreateSchema(_IndexTypeValidated):
     source_contract_uuid: str | None = Field(default=None, max_length=64, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
     source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+    owner_dept_id: int | None = Field(default=None, ge=1, description="申请责任部门ID")
     owner_dept_name: str | None = Field(default=None, max_length=200, description="责任部门")
 
 
@@ -383,6 +402,7 @@ class PendingIndexUpdateSchema(_IndexTypeValidated):
     source_contract_uuid: str | None = Field(default=None, max_length=64, description="原始合约UUID")
     source_contract_name: str | None = Field(default=None, max_length=500, description="来源合约")
     source_dept_name: str | None = Field(default=None, max_length=200, description="来源部门")
+    owner_dept_id: int | None = Field(default=None, ge=1, description="申请责任部门ID")
     owner_dept_name: str | None = Field(default=None, max_length=200, description="责任部门")
 
 
@@ -395,6 +415,7 @@ class PendingIndexSubmitSchema(BaseModel):
     category: str | None = Field(default=None, max_length=100, description="指标分类（选填）")
     attribute: str | None = Field(default=None, max_length=20, description="指标属性（选填）")
     source_dept_id: int = Field(..., ge=1, description="取数源（必填）")
+    responsible_dept_id: int | None = Field(default=None, ge=1, description="申请责任部门（未填时取候选责任部门或发起人部门）")
     definition: str = Field(..., min_length=1, max_length=5000, description="指标定义（必填）")
     duplicate_confirmed: bool = Field(default=False, description="已明确确认同名指标仍继续收录")
 

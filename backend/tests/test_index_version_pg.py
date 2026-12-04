@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.config.setting import settings
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.index.change_service import IndexChangeService
 from app.modules.perf.index.library_service import IndexLibraryService
@@ -30,13 +29,14 @@ from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import business_auth, install_index_workflows
 
 pytestmark = pytest.mark.skipif(
     os.getenv("AI_INTEGRATION_PG") != "1",
     reason="需要独立 PostgreSQL：设置 AI_INTEGRATION_PG=1 并指向一次性测试库",
 )
 
-AUTH = AuthSchema(user=CoreUserSchema(id=1, name="PG指标管理员"))
+AUTH = business_auth(1, "PG指标管理员", dept_id=1)
 
 
 @pytest.fixture
@@ -59,20 +59,29 @@ async def maker(engine):
 
 async def _ensure_seed(maker: async_sessionmaker[AsyncSession]) -> None:
     async with maker() as db, db.begin():
-        if await db.get(UserModel, 1) is None:
-            db.add(UserModel(id=1, username="pg_index_admin", name="PG指标管理员", password="unused"))
         for dept_id, name, parent_id in ((1, "PG一级部门", None), (3, "PG取数源部门", None)):
             if await db.get(DeptModel, dept_id) is None:
                 db.add(DeptModel(id=dept_id, name=name, code=f"PG-D{dept_id}", status=0, order=0, parent_id=parent_id))
             if await db.scalar(select(DeptProfileModel.id).where(DeptProfileModel.dept_id == dept_id)) is None:
                 db.add(DeptProfileModel(dept_id=dept_id, dept_type="经营体"))
-        for role_id, code, name in ((1, "president_office_ops", "总裁办运营"), (2, "emt", "分管EMT"), (3, "coo", "COO")):
-            if await db.get(RoleModel, role_id) is None:
-                db.add(RoleModel(id=role_id, name=name, code=code, duty_code=code))
+        await db.flush()
+        user = await db.get(UserModel, 1)
+        if user is None:
+            db.add(UserModel(id=1, username="pg_index_admin", name="PG指标管理员", password="unused", dept_id=1))
+        elif user.dept_id is None:
+            user.dept_id = 1
+        for code, name in (("president_office_ops", "总裁办运营"), ("emt", "分管EMT"), ("coo", "COO")):
+            role = await db.scalar(select(RoleModel).where(RoleModel.code == code))
+            if role is None:
+                role = RoleModel(name=name, code=code, duty_code=code)
+                db.add(role)
+                await db.flush()
             if await db.scalar(
-                select(UserRolesModel.user_id).where(UserRolesModel.user_id == 1, UserRolesModel.role_id == role_id)
+                select(UserRolesModel.user_id).where(UserRolesModel.user_id == 1, UserRolesModel.role_id == role.id)
             ) is None:
-                db.add(UserRolesModel(user_id=1, role_id=role_id))
+                db.add(UserRolesModel(user_id=1, role_id=role.id))
+        await db.flush()
+        await install_index_workflows(db)
 
 
 async def _approve(maker: async_sessionmaker[AsyncSession], change_id: int, rounds: int) -> None:
@@ -134,7 +143,7 @@ async def test_concurrent_updates_one_wins_and_the_other_conflicts(maker) -> Non
         assert current is not None and current.version == 2
         winner_row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == winner_id))
         stale_row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == stale_id))
-        assert {winner_row.status, stale_row.status} == {"approved", "pending_coo"}
+        assert {winner_row.status, stale_row.status} == {"approved", "pending_workflow"}
         # 落地的定义必须来自胜出的申请
         winner_text = "新申请定义" if winner_row.status == "approved" else "旧申请定义"
         assert current.definition == winner_text

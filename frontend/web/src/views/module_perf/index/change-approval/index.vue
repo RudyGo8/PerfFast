@@ -98,6 +98,12 @@
           <ElDescriptionsItem :label="labels.applicantDept">
             {{ detailItem.applicant_dept_name || "—" }}
           </ElDescriptionsItem>
+          <ElDescriptionsItem :label="labels.responsibleDept">
+            {{ detailItem.responsible_dept_name || "—" }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="labels.indexCreator">
+            {{ detailItem.index_creator_name || detailItem.applicant_name || "—" }}
+          </ElDescriptionsItem>
           <ElDescriptionsItem :label="labels.applicantRoles">
             {{ detailItem.applicant_role_names?.join("、") || "—" }}
           </ElDescriptionsItem>
@@ -684,6 +690,10 @@ function historyActionLabel(action: PerfIndexApprovalHistoryItem["action"]): str
     approve: labels.value.actionApprove,
     reject: labels.value.actionReject,
     edit: labels.value.actionEdit,
+    direct_create: labels.value.actionDirectCreate,
+    direct_update: labels.value.actionDirectUpdate,
+    direct_delete: labels.value.actionDirectDelete,
+    direct_inclusion: labels.value.actionDirectInclusion,
   };
   return map[action] ?? action;
 }

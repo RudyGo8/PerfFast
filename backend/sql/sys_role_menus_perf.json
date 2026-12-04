@@ -712,6 +712,22 @@
    "permission": "module_perf:index:query"
   },
   {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:add"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:edit"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:delete"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:submit"
+  },
+  {
    "role_code": "finance",
    "permission": "module_perf:contract:edit"
   },

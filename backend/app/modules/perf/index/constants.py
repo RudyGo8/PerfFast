@@ -67,9 +67,37 @@ def index_code_prefix(index_type: str | None) -> str:
     return INDEX_CODE_PREFIX.get(normalize_index_type(index_type), INDEX_CODE_DEFAULT_PREFIX)
 
 
+# 公共工作流的业务类型（四类指标申请共用同一个业务对象）。
+INDEX_BIZ_TYPE: Final = "index_change"
+
 CHANGE_CREATE: Final = "create"
 CHANGE_UPDATE: Final = "update"
 CHANGE_DELETE: Final = "delete"
+
+# 公共工作流的业务场景。每个场景独立匹配一个启用定义，禁止改配到其它场景。
+WORKFLOW_SCENE_CREATE: Final = "create"
+WORKFLOW_SCENE_UPDATE: Final = "update"
+WORKFLOW_SCENE_DELETE: Final = "delete"
+WORKFLOW_SCENE_INCLUSION: Final = "inclusion"
+WORKFLOW_SCENES: Final = (
+    WORKFLOW_SCENE_CREATE,
+    WORKFLOW_SCENE_UPDATE,
+    WORKFLOW_SCENE_DELETE,
+    WORKFLOW_SCENE_INCLUSION,
+)
+# 定义编码前缀：index_create / index_create_xxx
+WORKFLOW_SCENE_CODE_PREFIX: Final[dict[str, str]] = {
+    WORKFLOW_SCENE_CREATE: "index_create",
+    WORKFLOW_SCENE_UPDATE: "index_update",
+    WORKFLOW_SCENE_DELETE: "index_delete",
+    WORKFLOW_SCENE_INCLUSION: "index_inclusion",
+}
+WORKFLOW_SCENE_LABEL: Final[dict[str, str]] = {
+    WORKFLOW_SCENE_CREATE: "指标新增审批",
+    WORKFLOW_SCENE_UPDATE: "指标变更审批",
+    WORKFLOW_SCENE_DELETE: "指标废弃审批",
+    WORKFLOW_SCENE_INCLUSION: "待确认指标收录审批",
+}
 
 STATUS_PENDING: Final = "pending"
 STATUS_PENDING_OPS: Final = "pending_ops"
@@ -89,12 +117,21 @@ CHANGE_ACTIVE_STATUSES: Final = (
     STATUS_PENDING_WORKFLOW,
 )
 
+# 存量在途申请：没有公共流程实例、仍按旧三轮字段推进的历史单据。
+# 新申请一律走公共流程；旧单据允许按原规则办结，历史不做迁移或重写。
+LEGACY_CHANGE_STATUSES: Final = (
+    STATUS_PENDING_OPS,
+    STATUS_PENDING_EMT,
+    STATUS_PENDING_COO,
+)
+
 # 待确认指标库：库内状态 → 对外 4 态（pending/in_approval/approved/rejected）
 PENDING_STATUS_MAP: Final[dict[str, str]] = {
     STATUS_PENDING: STATUS_PENDING,
     STATUS_PENDING_OPS: "in_approval",
     STATUS_PENDING_EMT: "in_approval",
     STATUS_PENDING_COO: "in_approval",
+    STATUS_PENDING_WORKFLOW: "in_approval",
     STATUS_APPROVED: STATUS_APPROVED,
     STATUS_REJECTED: STATUS_REJECTED,
 }

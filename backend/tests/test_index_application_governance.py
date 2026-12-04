@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.common.enums import RET
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.index.change_service import IndexChangeService
 from app.modules.perf.index.library_service import IndexLibraryService
@@ -37,6 +37,7 @@ from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import business_auth, install_index_workflows
 
 
 @pytest.fixture
@@ -53,17 +54,17 @@ async def db():
 
 @pytest.fixture
 def auth() -> AuthSchema:
-    return AuthSchema(user=CoreUserSchema(id=1, name="指标管理员", dept_id=1))
+    return business_auth(1, "指标管理员", dept_id=1)
 
 
 @pytest.fixture
 def editor_auth() -> AuthSchema:
-    return AuthSchema(user=CoreUserSchema(id=2, name="编制人", dept_id=2))
+    return business_auth(2, "编制人", "editor", kind="dept", dept_id=2)
 
 
 @pytest.fixture
 def ops_auth() -> AuthSchema:
-    return AuthSchema(user=CoreUserSchema(id=3, name="总裁办运营", dept_id=3))
+    return business_auth(3, "总裁办运营", dept_id=3)
 
 
 async def _seed(db) -> None:
@@ -90,6 +91,7 @@ async def _seed(db) -> None:
         ]
     )
     await db.flush()
+    await install_index_workflows(db)
 
 
 def _create_payload(**overrides) -> IndexCreateSchema:
@@ -153,7 +155,7 @@ async def test_application_records_number_identity_reason_and_history(db, auth) 
     assert created.change_no == "IC000001"
     assert created.submit_count == 1
     assert created.applicant_dept_name == "一级部门"
-    assert set(created.applicant_role_names or []) == {"president_office_ops", "emt", "coo"}
+    assert set(created.applicant_role_names or []) == {"president_office_ops"}
     assert created.approval_history and created.approval_history[0]["action"] == "submit"
     assert created.approval_history[0]["reason"] == "首次入库"
 
@@ -161,7 +163,7 @@ async def test_application_records_number_identity_reason_and_history(db, auth) 
     row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == created.id))
     assert row is not None and row.status == "approved"
     assert [entry["action"] for entry in row.approval_history or []] == ["submit", "approve", "approve", "approve"]
-    assert [entry["status"] for entry in row.approval_history or []] == ["pending_ops", "pending_emt", "pending_coo", "approved"]
+    assert [entry["status"] for entry in row.approval_history or []] == ["pending_workflow", "pending_workflow", "pending_workflow", "approved"]
     assert all(entry["operatorName"] for entry in row.approval_history or [])
 
     # 申请编号可检索，且与审批单一一对应
@@ -224,7 +226,7 @@ async def test_duplicate_check_normalizes_and_requires_explicit_confirmation(db,
 
     # 同名在途新增申请：即使确认继续也必须拒绝，禁止重复提交
     pending = await library.create_application(_create_payload(name="在途指标"))
-    assert pending.status == "pending_ops"
+    assert pending.status == "pending_workflow"
     with pytest.raises(CustomException) as exc:
         await library.create_application(_create_payload(name="在途指标", duplicate_confirmed=True))
     assert exc.value.code == RET.CONFLICT.code
@@ -247,10 +249,17 @@ async def test_request_id_makes_create_and_update_idempotent(db, auth) -> None:
         int(index.id), IndexUpdateSchema(definition="第一次定义", request_id="update-1")
     )
     repeat = await library.update_application(
-        int(index.id), IndexUpdateSchema(definition="第二次定义", request_id="update-1")
+        int(index.id), IndexUpdateSchema(definition="第一次定义", request_id="update-1")
     )
     assert repeat.id == update.id
     assert repeat.after_data["definition"] == "第一次定义"
+
+    # 同一幂等键不能复用于不同内容，避免网络重试掩盖误操作。
+    with pytest.raises(CustomException) as exc:
+        await library.update_application(
+            int(index.id), IndexUpdateSchema(definition="第二次定义", request_id="update-1")
+        )
+    assert exc.value.code == RET.CONFLICT.code
 
 
 # --------------------------------------------------------------------------- #

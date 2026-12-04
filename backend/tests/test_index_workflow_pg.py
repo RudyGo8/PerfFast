@@ -55,6 +55,7 @@ from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import disable_enabled_index_workflows
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -84,10 +85,11 @@ async def pg():
     maker = async_sessionmaker(engine, expire_on_commit=False)
     data = PgData()
     async with maker() as db, db.begin():
-        # 只清理本验收流程上一轮产生的实例/事件，保留开发库其他流程数据。
+        # 测试库为一次性环境：只清理本验收流程上一轮产生的实例/事件，并停用其它
+        # 启用的指标流程，保证本用例的场景定义是唯一命中项。
         test_definition_ids = (
             await db.execute(
-                select(WorkflowDefinitionModel.id).where(WorkflowDefinitionModel.code.like("p26_index_%"))
+                select(WorkflowDefinitionModel.id).where(WorkflowDefinitionModel.code.like("index_create_p26_%"))
             )
         ).scalars().all()
         if test_definition_ids:
@@ -123,9 +125,10 @@ async def pg():
             await db.execute(delete(WorkflowDefinitionModel).where(WorkflowDefinitionModel.id.in_(test_definition_ids)))
         await db.execute(
             update(WorkflowDefinitionModel)
-            .where(WorkflowDefinitionModel.code.like("p26_index_%"))
+            .where(WorkflowDefinitionModel.code.like("index_create_p26_%"))
             .values(status="disabled")
         )
+        await disable_enabled_index_workflows(db)
         period = await db.scalar(
             select(PeriodModel).where(
                 PeriodModel.period_code == "26H2",
@@ -206,7 +209,7 @@ async def pg():
         outsider_user = await db.get(UserModel, outsider)
         data.outsider_emt = (outsider, outsider_user.name or "")
 
-        data.definition_code = f"p26_index_{uuid.uuid4().hex[:8]}"
+        data.definition_code = f"index_create_p26_{uuid.uuid4().hex[:8]}"
         document = WorkflowDefinitionDocument.model_validate(
             {
                 "nodes": [
@@ -369,9 +372,9 @@ async def test_full_chain_reject_resubmit_cc_notification_and_v1(pg) -> None:
         assert change is not None and change.status == "rejected"
         instance = await workflow_instance_for_change(db, change_id)
         assert instance is not None and instance.status == INSTANCE_REJECTED
-        assert [entry["action"] for entry in change.approval_history or []] == ["submit", "reject"]
-        assert change.approval_history[1]["reason"] == "补充指标定义"
-        assert change.approval_history[1]["operatorId"] == data.emt[0]
+        assert [entry["action"] for entry in change.approval_history or []] == ["submit", "approve", "reject"]
+        assert change.approval_history[2]["reason"] == "补充指标定义"
+        assert change.approval_history[2]["operatorId"] == data.emt[0]
         assert await db.scalar(
             select(func.count()).select_from(IndexLibraryModel).where(IndexLibraryModel.name == name)
         ) == 0
@@ -446,7 +449,7 @@ async def test_initiation_identity_and_task_role_are_enforced(pg) -> None:
     name = f"P26身份指标-{uuid.uuid4().hex[:8]}"
 
     # 未切换业务身份的会话不能发起流程：引擎拒绝，事务整体回滚。
-    no_identity = AuthSchema(user=CoreUserSchema(id=data.applicant[0], name=data.applicant[1]))
+    no_identity = AuthSchema(user=CoreUserSchema(id=data.applicant[0], name=data.applicant[1], dept_id=data.dept_id))
     with pytest.raises(CustomException) as exc:
         async with maker() as db, db.begin():
             await IndexLibraryService(no_identity, db).create_application(

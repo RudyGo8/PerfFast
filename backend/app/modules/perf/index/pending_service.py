@@ -19,6 +19,7 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.approval.workflow_constants import INSTANCE_REJECTED
 from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.perf.org.scope import get_user_role_codes
 
@@ -27,7 +28,13 @@ from .change_service import (
     allocate_index_code,
     append_history,
     applicant_identity,
+    apply_direct_change,
     create_change_record,
+    current_period_id,
+    first_level_dept_id_by_name,
+    index_change_read_conditions,
+    request_fingerprint,
+    resolve_responsible_dept,
     validate_required_fields,
     validate_source_dept,
 )
@@ -36,9 +43,11 @@ from .constants import (
     CHANGE_CREATE,
     INDEX_TYPES,
     PENDING_STATUS_MAP,
+    STATUS_APPROVED,
     STATUS_PENDING,
-    STATUS_PENDING_OPS,
+    STATUS_PENDING_WORKFLOW,
     STATUS_REJECTED,
+    WORKFLOW_SCENE_INCLUSION,
     index_code_prefix,
     index_type_filter_values,
     normalize_index_name,
@@ -52,6 +61,13 @@ from .schema import (
     PendingIndexQueryParam,
     PendingIndexSubmitSchema,
     PendingIndexUpdateSchema,
+)
+from .workflow_adapter import (
+    approval_round_count,
+    require_index_workflow,
+    resubmit_index_change,
+    start_index_change_workflow,
+    workflow_instance_for_change,
 )
 
 # 候选可编辑/可删除/可提交的状态
@@ -70,6 +86,7 @@ _FIELD_MAP = {
     "source_contract_uuid": "sourceContractUuid",
     "source_contract_name": "sourceContractName",
     "source_dept_name": "sourceDeptName",
+    "owner_dept_id": "ownerDeptId",
     "owner_dept_name": "ownerDeptName",
 }
 
@@ -90,6 +107,7 @@ class PendingIndexService:
         conditions = [
             IndexChangeModel.is_deleted.is_(False),  # noqa: E712
             IndexChangeModel.is_pending_inclusion.is_(True),
+            *await index_change_read_conditions(self.auth, self.db),
         ]
         if search:
             if search.index_name:
@@ -132,7 +150,9 @@ class PendingIndexService:
         after.setdefault("sourceType", "manual")
         after["creatorId"] = self.auth.user.id
         after["creatorName"] = self.auth.user.name
-        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
+        if not after.get("ownerDeptId"):
+            after["ownerDeptId"] = await first_level_dept_id_by_name(self.db, after.get("ownerDeptName"))
+        applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
         obj = await create_change_record(
             self.db,
             applicant_id=self.auth.user.id,
@@ -144,8 +164,14 @@ class PendingIndexService:
             total_rounds=1,
             status=STATUS_PENDING,
             name_norm=normalize_index_name(data.index_name),
+            period_id=await current_period_id(self.db),
+            responsible_dept_id=after.get("ownerDeptId"),
+            responsible_dept_name=after.get("ownerDeptName"),
+            index_creator_id=self.auth.user.id,
+            index_creator_name=self.auth.user.name,
             applicant_dept_name=applicant_dept_name,
             applicant_role_names=applicant_role_names,
+            applicant_identity=identity,
             history_action="create",
             submit_count=0,
         )
@@ -159,6 +185,8 @@ class PendingIndexService:
         patch = data.model_dump(exclude_unset=True)
         after = dict(obj.after_data or {})
         after.update(self._build_after(patch))
+        if ("owner_dept_id" in patch or "owner_dept_name" in patch) and not after.get("ownerDeptId"):
+            after["ownerDeptId"] = await first_level_dept_id_by_name(self.db, after.get("ownerDeptName"))
         if "index_name" in patch and patch["index_name"]:
             obj.index_name = patch["index_name"]
             obj.name_norm = normalize_index_name(patch["index_name"])
@@ -206,11 +234,12 @@ class PendingIndexService:
         return count
 
     async def submit(self, data: PendingIndexSubmitSchema) -> PendingIndexOutSchema:
-        """发起收录审批（总裁办单级），通过后按预留编号落指标库。
+        """发起收录审批，通过后按预留编号落指标库。
 
         复用新增指标的字段校验、编号与查重规则：同名指标须显式确认，
         命中在途新增申请直接拒绝；同名校验与状态变更由行锁 + advisory lock
-        串行化，避免并发重复收录。
+        串行化，避免并发重复收录。收录走独立场景 `index_inclusion`；未配置该流程
+        时拒绝，不回退旧单级审批。
         """
         await self._assert_manager()
         obj = await self._get_candidate_or_404(data.id, for_update=True)
@@ -229,6 +258,30 @@ class PendingIndexService:
         after["dataSourceName"] = await validate_source_dept(self.db, data.source_dept_id)
         after["isPendingIndexInclusion"] = True
         validate_required_fields(after)
+
+        existing_instance = await workflow_instance_for_change(self.db, obj.id)
+        rejected_resubmit = existing_instance is not None and existing_instance.status == INSTANCE_REJECTED
+        # 驳回实例在同一实例上重提，不再要求当前定义仍启用；新申请必须命中场景流程。
+        # 候选可由任一总裁办运营/管理员维护，重提时把实例提交人更新为当前经办人，
+        # 由引擎按当前身份继续校验，不伪造历史审批记录。
+        workflow = (
+            None
+            if has_admin_privilege(self.auth) or rejected_resubmit
+            else await require_index_workflow(self.db, WORKFLOW_SCENE_INCLUSION)
+        )
+
+        owner_dept_id = data.responsible_dept_id or after.get("ownerDeptId")
+        if not owner_dept_id:
+            owner_dept_id = await first_level_dept_id_by_name(self.db, after.get("ownerDeptName"))
+        responsible_dept_id, responsible_dept_name = await resolve_responsible_dept(
+            self.db, self.auth, owner_dept_id, fallback_id=data.source_dept_id
+        )
+        after["ownerDeptId"] = responsible_dept_id
+        after["ownerDeptName"] = responsible_dept_name
+        creator_id = after.get("creatorId") or obj.applicant_id or self.auth.user.id
+        creator_name = after.get("creatorName") or obj.applicant_name or self.auth.user.name
+        after["creatorId"] = creator_id
+        after["creatorName"] = creator_name
 
         name_norm = normalize_index_name(name)
         await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
@@ -250,29 +303,91 @@ class PendingIndexService:
         code = str(after.get("code") or "").strip()
         if not code.startswith(index_code_prefix(index_type)):
             after["code"] = await allocate_index_code(self.db, index_type)
+        fingerprint = request_fingerprint(
+            WORKFLOW_SCENE_INCLUSION,
+            {
+                "candidate_id": obj.id,
+                "name": name,
+                "index_type": index_type,
+                "category": after["category"],
+                "attribute": after["attribute"],
+                "source_dept_id": data.source_dept_id,
+                "responsible_dept_id": responsible_dept_id,
+                "definition": data.definition,
+                "duplicate_confirmed": data.duplicate_confirmed,
+            },
+        )
+        applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
+        previous_status = obj.status
         obj.after_data = after
         obj.name_norm = name_norm
         obj.duplicate_confirmed = bool(duplicate.matches and data.duplicate_confirmed)
         obj.duplicate_matches = [match.model_dump() for match in duplicate.matches] if duplicate.matches else None
-        previous_status = obj.status
-        obj.status = STATUS_PENDING_OPS
-        obj.current_round = 1
-        obj.total_rounds = 1
-        obj.submit_count = (obj.submit_count if obj.submit_count is not None else 0) + 1
+        if not rejected_resubmit:
+            # 同实例重提由 resubmit_index_change 统一递增，避免重复计数。
+            obj.submit_count = (obj.submit_count if obj.submit_count is not None else 0) + 1
         obj.applied_at = datetime.now(UTC)
-        obj.applicant_id = self.auth.user.id
-        obj.applicant_name = self.auth.user.name
-        obj.applicant_dept_name, obj.applicant_role_names = await applicant_identity(self.db, self.auth)
+        obj.period_id = await current_period_id(self.db)
+        obj.responsible_dept_id = responsible_dept_id
+        obj.responsible_dept_name = responsible_dept_name
+        obj.index_creator_id = creator_id
+        obj.index_creator_name = creator_name
+        obj.applicant_dept_name = applicant_dept_name
+        obj.applicant_role_names = applicant_role_names
+        obj.applicant_identity = identity
+        obj.request_fingerprint = fingerprint
         obj.updated_id = self.auth.user.id
         self._clear_approvals(obj)
-        append_history(
-            obj,
-            "submit",
-            operator_id=self.auth.user.id,
-            operator_name=self.auth.user.name,
-            from_status=previous_status,
-            detail={"code": after.get("code")},
-        )
+
+        if has_admin_privilege(self.auth):
+            obj.status = STATUS_APPROVED
+            obj.current_round = 0
+            obj.total_rounds = 0
+            append_history(
+                obj,
+                "direct_inclusion",
+                operator_id=self.auth.user.id,
+                operator_name=self.auth.user.name,
+                from_status=previous_status,
+                detail={"code": after.get("code")},
+            )
+            await self.db.flush()
+            await apply_direct_change(self.db, self.auth, obj)
+            await self.db.refresh(obj)
+            return PendingIndexOutSchema.from_model(obj)
+
+        if rejected_resubmit:
+            obj.status = STATUS_REJECTED
+            obj.applicant_id = self.auth.user.id
+            obj.applicant_name = self.auth.user.name
+            existing_instance.submitter_id = self.auth.user.id
+            existing_instance.dept_id = responsible_dept_id
+            await self.db.flush()
+            await resubmit_index_change(self.db, self.auth, obj, history_action="submit")
+        else:
+            obj.status = STATUS_PENDING_WORKFLOW
+            obj.current_round = 1
+            obj.applicant_id = self.auth.user.id
+            obj.applicant_name = self.auth.user.name
+            if workflow is not None:
+                obj.total_rounds = approval_round_count(workflow[1])
+            append_history(
+                obj,
+                "submit",
+                operator_id=self.auth.user.id,
+                operator_name=self.auth.user.name,
+                from_status=previous_status,
+                detail={"code": after.get("code")},
+            )
+            await self.db.flush()
+            await start_index_change_workflow(
+                self.db,
+                self.auth,
+                obj,
+                definition_code=workflow[0].code,
+                dept_id=responsible_dept_id,
+                period_id=obj.period_id,
+            )
         await self.db.flush()
         await self.db.refresh(obj)
         return PendingIndexOutSchema.from_model(obj)

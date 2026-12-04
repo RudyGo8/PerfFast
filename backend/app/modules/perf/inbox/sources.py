@@ -92,6 +92,7 @@ from app.modules.perf.contract.contract_service import (
     STATUS_REJECTED,
 )
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
+from app.modules.perf.index.change_service import index_change_read_conditions
 from app.modules.perf.index.constants import (
     CHANGE_ACTIVE_STATUSES,
     CHANGE_CREATE,
@@ -619,6 +620,7 @@ class IndexChangeSource:
             conditions: list[Any] = [
                 IndexChangeModel.is_deleted.is_(False),
                 IndexChangeModel.status.in_(statuses),
+                *await index_change_read_conditions(ctx.auth, ctx.db),
             ]
             if biz_id is not None:
                 conditions.append(IndexChangeModel.id == biz_id)
@@ -725,6 +727,8 @@ class IndexChangeSource:
             InboxSummaryFieldSchema(label="指标名称", value=row.index_name or "—"),
             InboxSummaryFieldSchema(label="变更类型", value=change_label),
             InboxSummaryFieldSchema(label="来源", value="待确认指标收录" if row.is_pending_inclusion else "指标库变更"),
+            InboxSummaryFieldSchema(label="申请责任部门", value=row.responsible_dept_name or "—"),
+            InboxSummaryFieldSchema(label="指标创建人", value=row.index_creator_name or row.applicant_name or "—"),
             InboxSummaryFieldSchema(label="申请人", value=row.applicant_name or "—"),
             InboxSummaryFieldSchema(label="申请时间", value=_fmt(row.applied_at)),
             InboxSummaryFieldSchema(label="审批进度", value=f"{row.current_round}/{row.total_rounds}"),

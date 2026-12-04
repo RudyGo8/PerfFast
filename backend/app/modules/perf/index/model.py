@@ -6,9 +6,9 @@
 - `pending_index_library`    → **不建表**（旧表 0 行，语义由 `biz_index_change` 的
   `is_pending_inclusion=True` + 状态机表达；收录审批通过后落指标库）
 
-指标变更审批沿用旧系统的三轮字段（总裁办运营 → 分管 EMT → COO），不接
-`app/modules/perf/approval` 的通用审批引擎：旧表本身就是审批单据，字段一一对应；
-通用引擎留给 P3 的合约四级审批，避免同一业务两套流程状态。
+指标变更审批的新申请由公共工作流引擎驱动（`workflow_adapter`），旧的三轮字段
+（总裁办运营 → 分管 EMT → COO）保留用于展示存量在途单据与历史兼容；引擎实例存在时
+不再推进旧轮次字段，避免同一业务出现两套状态。
 """
 
 from datetime import datetime
@@ -52,6 +52,15 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     history: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="历史沿革")
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True, comment="状态（0:启用 1:停用/废弃）")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="当前版本号（审批通过的内容变更 +1）")
+    owner_dept_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="申请责任部门ID（区分取数源与推荐应用组织）",
+    )
+    owner_dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="申请责任部门名称快照")
     source_change_id: Mapped[int | None] = mapped_column(
         Integer,
         default=None,
@@ -210,6 +219,38 @@ class IndexChangeModel(ModelMixin, UserMixin):
         default=None,
         nullable=True,
         comment="申请基准版本（更新/废弃时记录指标当前版本）",
+    )
+    period_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("biz_period.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="考核周期ID（发起时当前周期，用于数据范围）",
+    )
+    responsible_dept_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="申请责任部门ID（审批责任部门，不等于取数源/推荐应用组织）",
+    )
+    responsible_dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="申请责任部门名称快照")
+    index_creator_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_user.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="指标创建人ID（候选收录保留原始创建人，区别于申请人）",
+    )
+    index_creator_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="指标创建人姓名快照")
+    applicant_identity: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="发起时实际生效身份快照（身份类型/职责/部门/周期）"
+    )
+    request_fingerprint: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="请求内容指纹（同一幂等键不可用于不同内容）"
     )
     duplicate_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="同名指标是否已明确确认继续新增")
     duplicate_matches: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=None, nullable=True, comment="确认继续新增时的同名指标快照")

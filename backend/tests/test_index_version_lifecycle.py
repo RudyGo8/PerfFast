@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.common.enums import RET
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
@@ -31,6 +31,7 @@ from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import business_auth, install_index_workflows
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ async def db():
 
 @pytest.fixture
 def auth() -> AuthSchema:
-    return AuthSchema(user=CoreUserSchema(id=1, name="指标管理员"))
+    return business_auth(1, "指标管理员", dept_id=1)
 
 
 async def _seed(db) -> None:
@@ -69,6 +70,7 @@ async def _seed(db) -> None:
         ]
     )
     await db.flush()
+    await install_index_workflows(db)
 
 
 def _create_payload(**overrides) -> IndexCreateSchema:
@@ -259,7 +261,7 @@ async def test_stale_base_version_cannot_overwrite_newer_version(db, auth) -> No
 
     db.expire_all()
     still = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == stale.id))
-    assert still is not None and still.status == "pending_coo"
+    assert still is not None and still.status == "pending_workflow"
     await db.refresh(index)
     assert index.version == 2 and index.definition == "新申请定义"
     assert [row.version for row in await _versions(db, int(index.id))] == [1, 2]

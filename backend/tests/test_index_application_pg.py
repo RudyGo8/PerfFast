@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.config.setting import settings
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.index.change_service import IndexChangeService
 from app.modules.perf.index.library_service import IndexLibraryService
@@ -30,13 +29,14 @@ from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.index_workflow_support import business_auth, install_index_workflows
 
 pytestmark = pytest.mark.skipif(
     os.getenv("AI_INTEGRATION_PG") != "1",
     reason="需要独立 PostgreSQL：设置 AI_INTEGRATION_PG=1 并指向一次性测试库",
 )
 
-AUTH = AuthSchema(user=CoreUserSchema(id=1, name="PG申请管理员", dept_id=3))
+AUTH = business_auth(1, "PG申请管理员", dept_id=3)
 
 
 @pytest.fixture
@@ -67,14 +67,18 @@ async def _ensure_seed(maker: async_sessionmaker[AsyncSession]) -> None:
         if await db.get(UserModel, 1) is None:
             db.add(UserModel(id=1, username="pg_index_app_admin", name="PG申请管理员", password="unused", dept_id=3))
             await db.flush()
-        for role_id, code, name in ((1, "president_office_ops", "总裁办运营"), (2, "emt", "分管EMT"), (3, "coo", "COO")):
-            if await db.get(RoleModel, role_id) is None:
-                db.add(RoleModel(id=role_id, name=name, code=code, duty_code=code))
+        for code, name in (("president_office_ops", "总裁办运营"), ("emt", "分管EMT"), ("coo", "COO")):
+            role = await db.scalar(select(RoleModel).where(RoleModel.code == code))
+            if role is None:
+                role = RoleModel(name=name, code=code, duty_code=code)
+                db.add(role)
                 await db.flush()
             if await db.scalar(
-                select(UserRolesModel.user_id).where(UserRolesModel.user_id == 1, UserRolesModel.role_id == role_id)
+                select(UserRolesModel.user_id).where(UserRolesModel.user_id == 1, UserRolesModel.role_id == role.id)
             ) is None:
-                db.add(UserRolesModel(user_id=1, role_id=role_id))
+                db.add(UserRolesModel(user_id=1, role_id=role.id))
+        await db.flush()
+        await install_index_workflows(db)
 
 
 def _payload(name: str, **overrides) -> IndexCreateSchema:
@@ -144,7 +148,7 @@ async def test_concurrent_pending_submit_one_wins(maker) -> None:
     assert sorted(await asyncio.gather(submit(), submit())) == ["conflict", "ok"]
     async with maker() as db:
         row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == candidate_id))
-        assert row is not None and row.status == "pending_ops"
+        assert row is not None and row.status == "pending_workflow"
         assert row.submit_count == 1  # 候选创建不算提交
         assert row.after_data["code"]
 

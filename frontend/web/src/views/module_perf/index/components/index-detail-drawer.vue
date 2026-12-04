@@ -38,6 +38,9 @@
         <ElDescriptionsItem :label="labels.sourceDept">
           {{ item.source_dept_name || "—" }}
         </ElDescriptionsItem>
+        <ElDescriptionsItem :label="labels.responsibleDept">
+          {{ item.owner_dept_name || "—" }}
+        </ElDescriptionsItem>
         <ElDescriptionsItem :label="t('module_perf.index.common.definition')">
           <span class="whitespace-pre-wrap">{{ item.definition || "—" }}</span>
         </ElDescriptionsItem>

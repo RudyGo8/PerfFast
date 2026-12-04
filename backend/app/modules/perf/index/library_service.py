@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel
@@ -22,8 +23,12 @@ from .change_service import (
     acquire_transaction_lock,
     allocate_index_code,
     applicant_identity,
+    apply_direct_change,
     create_change_record,
+    current_period_id,
     index_snapshot,
+    request_fingerprint,
+    resolve_responsible_dept,
     validate_index_depts,
     validate_required_fields,
     validate_source_dept,
@@ -36,8 +41,11 @@ from .constants import (
     INDEX_ATTRIBUTES,
     INDEX_DEPTS_GENERAL,
     INDEX_TYPES,
-    STATUS_PENDING_OPS,
+    STATUS_APPROVED,
     STATUS_PENDING_WORKFLOW,
+    WORKFLOW_SCENE_CREATE,
+    WORKFLOW_SCENE_DELETE,
+    WORKFLOW_SCENE_UPDATE,
     index_type_filter_values,
     normalize_index_name,
     normalize_index_type,
@@ -59,8 +67,7 @@ from .schema import (
 )
 from .workflow_adapter import (
     approval_round_count,
-    current_period_id,
-    enabled_index_workflow,
+    require_index_workflow,
     start_index_change_workflow,
 )
 
@@ -251,18 +258,42 @@ class IndexLibraryService:
     async def create_application(self, data: IndexCreateSchema) -> IndexChangeOutSchema:
         """新增指标申请：查重确认 → 分配编号 → 提交审批，审批通过后按预留编号落库。
 
-        - `request_id`：客户端幂等键，同一申请人重复提交返回原申请；
+        - `request_id`：客户端幂等键，同一申请人重复提交且内容一致时返回原申请；
         - 同名指标：精确查重命中时必须在请求里明确 `duplicate_confirmed=True`，
           并把命中的指标快照记录到申请单；命中在途新增申请时直接拒绝；
-        - 同名校验与写入由事务级 advisory lock（PostgreSQL）串行化，
-          唯一约束 `(applicant_id, request_id)` 兜底并发重复提交。
+        - 管理员直接新增：需求明确的管理员业务路径，先留审批痕再按同一套幂等落地逻辑
+          写入指标库，不启动流程；管理员切换到业务身份后仍按该身份的流程提交。
         """
         applicant_id = self.auth.user.id
+        responsible_dept_id, responsible_dept_name = await resolve_responsible_dept(
+            self.db, self.auth, data.responsible_dept_id
+        )
+        dept_names = await validate_index_depts(self.db, data.dept_ids)
+        source_dept_name = await validate_source_dept(self.db, data.source_dept_id)
+        period_id = await current_period_id(self.db)
+        fingerprint = request_fingerprint(
+            WORKFLOW_SCENE_CREATE,
+            {
+                "name": data.name,
+                "index_type": data.index_type,
+                "attribute": data.attribute,
+                "category": data.category,
+                "dept_ids": sorted(data.dept_ids),
+                "source_dept_id": data.source_dept_id,
+                "responsible_dept_id": responsible_dept_id,
+                "definition": data.definition,
+                "target_ref": data.target_ref,
+                "history": data.history,
+                "change_reason": data.change_reason,
+                "duplicate_confirmed": data.duplicate_confirmed,
+            },
+        )
         if data.request_id:
             await acquire_transaction_lock(self.db, f"perf:index:request:{applicant_id}:{data.request_id}")
             existing = await self._find_by_request_id(data.request_id)
             if existing is not None:
-                return IndexChangeOutSchema.model_validate(existing)
+                self._assert_request_id_matches(existing, fingerprint)
+                return await self._change_out(existing)
 
         name_norm = normalize_index_name(data.name)
         await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
@@ -280,9 +311,10 @@ class IndexLibraryService:
                 data=duplicate.model_dump(),
             )
 
-        dept_names = await validate_index_depts(self.db, data.dept_ids)
-        source_dept_name = await validate_source_dept(self.db, data.source_dept_id)
-        workflow = await enabled_index_workflow(self.db)
+        # 管理员直接新增不需要流程定义；普通申请在分配编号前就要求场景流程已配置。
+        workflow = None if has_admin_privilege(self.auth) else await require_index_workflow(
+            self.db, WORKFLOW_SCENE_CREATE
+        )
         after: dict[str, Any] = {
             "code": await allocate_index_code(self.db, data.index_type),
             "name": data.name,
@@ -291,6 +323,10 @@ class IndexLibraryService:
             "category": data.category or "未分类",
             "depts": "、".join(dept_names) if dept_names else None,
             "deptIds": data.dept_ids,
+            "ownerDeptId": responsible_dept_id,
+            "ownerDeptName": responsible_dept_name,
+            "creatorId": applicant_id,
+            "creatorName": self.auth.user.name,
             "dataSourceId": data.source_dept_id,
             "dataSourceName": source_dept_name,
             "definition": data.definition,
@@ -299,43 +335,75 @@ class IndexLibraryService:
             "changeReason": data.change_reason,
         }
         validate_required_fields(after)
-        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
+        applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
+        common = {
+            "applicant_id": applicant_id,
+            "applicant_name": self.auth.user.name,
+            "change_type": CHANGE_CREATE,
+            "index_name": data.name,
+            "after_data": after,
+            "applied_at": datetime.now(UTC),
+            "name_norm": name_norm,
+            "request_id": data.request_id,
+            "request_fingerprint": fingerprint,
+            "period_id": period_id,
+            "responsible_dept_id": responsible_dept_id,
+            "responsible_dept_name": responsible_dept_name,
+            "index_creator_id": applicant_id,
+            "index_creator_name": self.auth.user.name,
+            "applicant_dept_name": applicant_dept_name,
+            "applicant_role_names": applicant_role_names,
+            "applicant_identity": identity,
+            "duplicate_confirmed": bool(duplicate.matches and data.duplicate_confirmed),
+            "duplicate_matches": [match.model_dump() for match in duplicate.matches] if duplicate.matches else None,
+        }
+        if workflow is None:
+            obj = await create_change_record(
+                self.db,
+                **common,
+                total_rounds=0,
+                current_round=0,
+                status=STATUS_APPROVED,
+                history_action="direct_create",
+            )
+            await apply_direct_change(self.db, self.auth, obj)
+            await self.db.refresh(obj)
+            return await self._change_out(obj)
+
         obj = await create_change_record(
             self.db,
-            applicant_id=applicant_id,
-            applicant_name=self.auth.user.name,
-            change_type=CHANGE_CREATE,
-            index_name=data.name,
-            after_data=after,
-            total_rounds=approval_round_count(workflow[1]) if workflow else 3,
-            status=STATUS_PENDING_WORKFLOW if workflow else STATUS_PENDING_OPS,
-            applied_at=datetime.now(UTC),
-            name_norm=name_norm,
-            request_id=data.request_id,
-            applicant_dept_name=applicant_dept_name,
-            applicant_role_names=applicant_role_names,
-            duplicate_confirmed=bool(duplicate.matches and data.duplicate_confirmed),
-            duplicate_matches=[match.model_dump() for match in duplicate.matches] if duplicate.matches else None,
+            **common,
+            total_rounds=approval_round_count(workflow[1]),
+            status=STATUS_PENDING_WORKFLOW,
         )
-        if workflow is not None:
-            await start_index_change_workflow(
-                self.db,
-                self.auth,
-                obj,
-                definition_code=workflow[0].code,
-                dept_id=data.source_dept_id,
-                period_id=await current_period_id(self.db),
-            )
-        return IndexChangeOutSchema.model_validate(obj)
+        await start_index_change_workflow(
+            self.db,
+            self.auth,
+            obj,
+            definition_code=workflow[0].code,
+            dept_id=responsible_dept_id,
+            period_id=period_id,
+        )
+        return await self._change_out(obj)
 
     async def update_application(self, id: int, data: IndexUpdateSchema) -> IndexChangeOutSchema:
         """修改指标申请：before/after 双快照，审批通过后按 after 覆盖。"""
         applicant_id = self.auth.user.id
+        payload = data.model_dump(exclude_unset=True)
+        fingerprint_payload = {
+            key: value for key, value in payload.items() if key != "request_id"
+        }
+        if "dept_ids" in fingerprint_payload and fingerprint_payload["dept_ids"] is not None:
+            fingerprint_payload["dept_ids"] = sorted(fingerprint_payload["dept_ids"])
+        fingerprint = request_fingerprint(
+            WORKFLOW_SCENE_UPDATE, {"index_id": id, **fingerprint_payload}
+        )
         if data.request_id:
             await acquire_transaction_lock(self.db, f"perf:index:request:{applicant_id}:{data.request_id}")
             existing = await self._find_by_request_id(data.request_id)
             if existing is not None:
-                return IndexChangeOutSchema.model_validate(existing)
+                self._assert_request_id_matches(existing, fingerprint)
+                return await self._change_out(existing)
 
         index = await self._get_or_404(id)
         if index.status != 0:
@@ -346,7 +414,6 @@ class IndexLibraryService:
         before = index_snapshot(index, await self._dept_ids(id))
         after = dict(before)
 
-        payload = data.model_dump(exclude_unset=True)
         field_map = {
             "name": "name",
             "index_type": "indexType",
@@ -371,53 +438,158 @@ class IndexLibraryService:
             after["dataSourceName"] = await validate_source_dept(self.db, data.source_dept_id)
         validate_required_fields(after)
 
-        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
+        # 责任部门默认沿用指标归属；显式选择优先，存量指标没有归属部门时才退到发起人/取数源。
+        responsible_dept_id, responsible_dept_name = await resolve_responsible_dept(
+            self.db,
+            self.auth,
+            data.responsible_dept_id or index.owner_dept_id,
+            fallback_id=index.source_dept_id,
+        )
+        after["ownerDeptId"] = responsible_dept_id
+        after["ownerDeptName"] = responsible_dept_name
+        creator_id = index.creator_id or applicant_id
+        creator_name = index.creator_name or self.auth.user.name
+        after["creatorId"] = creator_id
+        after["creatorName"] = creator_name
+        applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
+        period_id = await current_period_id(self.db)
+        workflow = None if has_admin_privilege(self.auth) else await require_index_workflow(
+            self.db, WORKFLOW_SCENE_UPDATE
+        )
+        common = {
+            "applicant_id": applicant_id,
+            "applicant_name": self.auth.user.name,
+            "change_type": CHANGE_UPDATE,
+            "index_id": index.id,
+            "index_name": str(after.get("name") or index.name),
+            "before_data": before,
+            "after_data": after,
+            "applied_at": datetime.now(UTC),
+            "base_version": index.version,
+            "name_norm": normalize_index_name(str(after.get("name") or index.name)),
+            "request_id": data.request_id,
+            "request_fingerprint": fingerprint,
+            "period_id": period_id,
+            "responsible_dept_id": responsible_dept_id,
+            "responsible_dept_name": responsible_dept_name,
+            "index_creator_id": creator_id,
+            "index_creator_name": creator_name,
+            "applicant_dept_name": applicant_dept_name,
+            "applicant_role_names": applicant_role_names,
+            "applicant_identity": identity,
+        }
+        if workflow is None:
+            obj = await create_change_record(
+                self.db,
+                **common,
+                total_rounds=0,
+                current_round=0,
+                status=STATUS_APPROVED,
+                history_action="direct_update",
+            )
+            await apply_direct_change(self.db, self.auth, obj)
+            await self.db.refresh(obj)
+            return await self._change_out(obj)
         obj = await create_change_record(
             self.db,
-            applicant_id=applicant_id,
-            applicant_name=self.auth.user.name,
-            change_type=CHANGE_UPDATE,
-            index_id=index.id,
-            index_name=str(after.get("name") or index.name),
-            before_data=before,
-            after_data=after,
-            total_rounds=3,
-            applied_at=datetime.now(UTC),
-            base_version=index.version,
-            name_norm=normalize_index_name(str(after.get("name") or index.name)),
-            request_id=data.request_id,
-            applicant_dept_name=applicant_dept_name,
-            applicant_role_names=applicant_role_names,
+            **common,
+            total_rounds=approval_round_count(workflow[1]),
+            status=STATUS_PENDING_WORKFLOW,
         )
-        return IndexChangeOutSchema.model_validate(obj)
+        await start_index_change_workflow(
+            self.db,
+            self.auth,
+            obj,
+            definition_code=workflow[0].code,
+            dept_id=responsible_dept_id,
+            period_id=period_id,
+        )
+        return await self._change_out(obj)
 
     async def delete_applications(self, ids: list[int]) -> int:
         """删除指标申请：每个指标生成一张审批单，通过后置为停用（逻辑删除）。"""
         if not ids:
             raise CustomException(msg="请选择要删除的指标", code=RET.PARAMERR.code)
-        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
+        workflow = None if has_admin_privilege(self.auth) else await require_index_workflow(
+            self.db, WORKFLOW_SCENE_DELETE
+        )
+        applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
+        period_id = await current_period_id(self.db)
         count = 0
         for index_id in sorted(set(ids)):
             index = await self._get_or_404(index_id)
             if index.status == 1:
                 continue
-            before = index_snapshot(index, await self._dept_ids(index_id))
-            await create_change_record(
-                self.db,
-                applicant_id=self.auth.user.id,
-                applicant_name=self.auth.user.name,
-                change_type=CHANGE_DELETE,
-                index_id=index.id,
-                index_name=index.name,
-                before_data=before,
-                total_rounds=3,
-                applied_at=datetime.now(UTC),
-                base_version=index.version,
-                name_norm=normalize_index_name(index.name),
-                applicant_dept_name=applicant_dept_name,
-                applicant_role_names=applicant_role_names,
-                history_reason="指标废弃",
+            active_delete = await self.db.scalar(
+                select(IndexChangeModel.id).where(
+                    IndexChangeModel.index_id == index.id,
+                    IndexChangeModel.change_type == CHANGE_DELETE,
+                    IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES),
+                    IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+                )
             )
+            if active_delete is not None:
+                continue
+            before = index_snapshot(index, await self._dept_ids(index_id))
+            responsible_dept_id, responsible_dept_name = await resolve_responsible_dept(
+                self.db,
+                self.auth,
+                index.owner_dept_id,
+                fallback_id=index.source_dept_id,
+            )
+            creator_id = index.creator_id or self.auth.user.id
+            creator_name = index.creator_name or self.auth.user.name
+            fingerprint = request_fingerprint(
+                WORKFLOW_SCENE_DELETE,
+                {"index_id": index.id, "base_version": index.version, "name": index.name},
+            )
+            common = {
+                "applicant_id": self.auth.user.id,
+                "applicant_name": self.auth.user.name,
+                "change_type": CHANGE_DELETE,
+                "index_id": index.id,
+                "index_name": index.name,
+                "before_data": before,
+                "after_data": before,
+                "applied_at": datetime.now(UTC),
+                "base_version": index.version,
+                "name_norm": normalize_index_name(index.name),
+                "request_fingerprint": fingerprint,
+                "period_id": period_id,
+                "responsible_dept_id": responsible_dept_id,
+                "responsible_dept_name": responsible_dept_name,
+                "index_creator_id": creator_id,
+                "index_creator_name": creator_name,
+                "applicant_dept_name": applicant_dept_name,
+                "applicant_role_names": applicant_role_names,
+                "applicant_identity": identity,
+                "history_reason": "指标废弃",
+            }
+            if workflow is None:
+                obj = await create_change_record(
+                    self.db,
+                    **common,
+                    total_rounds=0,
+                    current_round=0,
+                    status=STATUS_APPROVED,
+                    history_action="direct_delete",
+                )
+                await apply_direct_change(self.db, self.auth, obj)
+            else:
+                obj = await create_change_record(
+                    self.db,
+                    **common,
+                    total_rounds=approval_round_count(workflow[1]),
+                    status=STATUS_PENDING_WORKFLOW,
+                )
+                await start_index_change_workflow(
+                    self.db,
+                    self.auth,
+                    obj,
+                    definition_code=workflow[0].code,
+                    dept_id=responsible_dept_id,
+                    period_id=period_id,
+                )
             count += 1
         return count
 
@@ -494,6 +666,20 @@ class IndexLibraryService:
             matches=matches,
             applications=applications,
         )
+
+    async def _change_out(self, obj: IndexChangeModel) -> IndexChangeOutSchema:
+        from .workflow_adapter import workflow_instance_for_change
+
+        instance = await workflow_instance_for_change(self.db, obj.id)
+        return IndexChangeOutSchema.model_validate(obj).model_copy(
+            update={"workflow_instance_id": instance.id if instance else None}
+        )
+
+    @staticmethod
+    def _assert_request_id_matches(existing: IndexChangeModel, fingerprint: str) -> None:
+        """同一幂等键必须对应同一份请求内容；内容变化时拒绝而不是返回旧单据。"""
+        if existing.request_fingerprint and existing.request_fingerprint != fingerprint:
+            raise CustomException(msg="幂等键已用于不同内容的申请，请更换 request_id", code=RET.CONFLICT.code)
 
     async def _find_by_request_id(self, request_id: str | None) -> IndexChangeModel | None:
         """客户端幂等：同一申请人 + 同一 request_id 只保留一张申请单。"""

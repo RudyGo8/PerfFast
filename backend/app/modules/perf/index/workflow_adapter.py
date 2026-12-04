@@ -1,6 +1,10 @@
 """指标业务接入公共工作流：BusinessAdapter 与请求级引擎桥接。
 
-只负责把已落库的指标申请翻译成流程上下文、校验业务状态，并在引擎终态复用
+四类业务（新增 / 变更 / 废弃 / 待确认指标收录）共用同一张申请单和同一个适配器；
+流程定义按业务场景匹配（编码前缀 `index_create|index_update|index_delete|index_inclusion`），
+未配置对应场景时直接拒绝，不静默回退旧三轮审批。
+
+适配器只把已落库的申请翻译成流程上下文、校验业务状态，并在终态复用
 `IndexChangeService` 的既有幂等落地能力；不复制查重、编号、版本或指标库逻辑。
 """
 
@@ -37,28 +41,59 @@ from app.modules.perf.approval.workflow_constants import (
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument, WorkflowNodeSchema
-from app.modules.perf.period.model import PeriodModel
 from app.modules.system.user.model import UserModel
 
-from .change_service import IndexChangeService, append_history, validate_required_fields
+from .change_service import (
+    IndexChangeService,
+    append_history,
+    current_period_id,
+    validate_required_fields,
+)
 from .constants import (
     CHANGE_CREATE,
+    CHANGE_DELETE,
+    CHANGE_UPDATE,
+    INDEX_BIZ_TYPE,
     STATUS_APPROVED,
     STATUS_PENDING_WORKFLOW,
     STATUS_REJECTED,
     STATUS_WITHDRAWN,
+    WORKFLOW_SCENE_CODE_PREFIX,
+    WORKFLOW_SCENE_INCLUSION,
+    WORKFLOW_SCENE_LABEL,
+    WORKFLOW_SCENES,
 )
 from .model import IndexChangeModel
 
-INDEX_BIZ_TYPE = "index_change"
+
+# ==================== 场景与定义匹配 ====================
+def change_scene(change: IndexChangeModel) -> str:
+    """申请单 → 流程场景；收录候选与普通新增/变更/废弃分开匹配定义。"""
+    if change.is_pending_inclusion:
+        return WORKFLOW_SCENE_INCLUSION
+    if change.change_type not in {CHANGE_CREATE, CHANGE_UPDATE, CHANGE_DELETE}:
+        raise CustomException(msg=f"未知变更类型：{change.change_type}", code=RET.BAD_REQUEST.code)
+    return change.change_type
 
 
-# ==================== 请求级引擎桥接 ====================
-async def enabled_index_workflow(db: AsyncSession) -> tuple[WorkflowDefinitionModel, WorkflowVersionModel] | None:
-    """返回唯一启用的指标新增流程；未配置时返回 None，由旧三轮流程兜底。
+def definition_matches_scene(code: str | None, scene: str) -> bool:
+    """流程编码必须带场景前缀，避免把新增流程误用于废弃或收录。"""
+    prefix = WORKFLOW_SCENE_CODE_PREFIX.get(scene)
+    if not prefix or not code:
+        return False
+    return code == prefix or code.startswith(f"{prefix}_")
 
-    多个启用定义会让审批规则变得不可预期，直接拒绝而不是任选其一。
+
+async def enabled_index_workflow(
+    db: AsyncSession, scene: str
+) -> tuple[WorkflowDefinitionModel, WorkflowVersionModel] | None:
+    """返回指定场景唯一启用的指标流程；未配置时返回 None，由调用方明确拒绝。
+
+    多个启用定义会让审批规则不可预期，直接拒绝而不是任选其一。编码前缀是场景
+    匹配的唯一依据，不按名称、说明或更新时间猜测。
     """
+    if scene not in WORKFLOW_SCENES:
+        raise CustomException(msg=f"未知指标流程场景：{scene}", code=RET.BAD_REQUEST.code)
     definitions = (
         await db.execute(
             select(WorkflowDefinitionModel)
@@ -70,11 +105,12 @@ async def enabled_index_workflow(db: AsyncSession) -> tuple[WorkflowDefinitionMo
             .order_by(WorkflowDefinitionModel.id)
         )
     ).scalars().all()
-    if not definitions:
+    matched = [definition for definition in definitions if definition_matches_scene(definition.code, scene)]
+    if not matched:
         return None
-    if len(definitions) > 1:
-        raise CustomException(msg="存在多个启用的指标审批流程，请先停用多余流程", code=RET.CONFLICT.code)
-    definition = definitions[0]
+    if len(matched) > 1:
+        raise CustomException(msg=f"存在多个启用的{WORKFLOW_SCENE_LABEL[scene]}流程，请先停用多余流程", code=RET.CONFLICT.code)
+    definition = matched[0]
     version = await db.scalar(
         select(WorkflowVersionModel)
         .where(
@@ -86,8 +122,22 @@ async def enabled_index_workflow(db: AsyncSession) -> tuple[WorkflowDefinitionMo
         .limit(1)
     )
     if version is None:
-        raise CustomException(msg="指标审批流程尚未发布可运行版本", code=RET.CONFLICT.code)
+        raise CustomException(msg=f"{WORKFLOW_SCENE_LABEL[scene]}流程尚未发布可运行版本", code=RET.CONFLICT.code)
     return definition, version
+
+
+async def require_index_workflow(
+    db: AsyncSession, scene: str
+) -> tuple[WorkflowDefinitionModel, WorkflowVersionModel]:
+    """新申请必须命中场景流程；缺失时拒绝，禁止回退旧审批规则。"""
+    workflow = await enabled_index_workflow(db, scene)
+    if workflow is None:
+        prefix = WORKFLOW_SCENE_CODE_PREFIX[scene]
+        raise CustomException(
+            msg=f"未配置启用的{WORKFLOW_SCENE_LABEL[scene]}流程（流程编码需为 {prefix} 或以 {prefix}_ 开头）",
+            code=RET.CONFLICT.code,
+        )
+    return workflow
 
 
 def approval_round_count(version: WorkflowVersionModel) -> int:
@@ -95,19 +145,6 @@ def approval_round_count(version: WorkflowVersionModel) -> int:
     document = WorkflowDefinitionDocument.model_validate(version.definition_json or {})
     rounds = [node for node in document.nodes if node.type == NODE_APPROVAL]
     return max(1, len(rounds))
-
-
-async def current_period_id(db: AsyncSession) -> int | None:
-    return await db.scalar(
-        select(PeriodModel.id)
-        .where(
-            PeriodModel.is_current.is_(True),
-            PeriodModel.status == 0,
-            PeriodModel.is_deleted.is_(False),  # noqa: E712
-        )
-        .order_by(PeriodModel.id)
-        .limit(1)
-    )
 
 
 async def workflow_instance_for_change(
@@ -135,6 +172,9 @@ async def start_index_change_workflow(
     period_id: int | None,
 ) -> None:
     """在业务事务内启动公共流程；异常由调用方整体回滚。"""
+    scene = change_scene(change)
+    if not definition_matches_scene(definition_code, scene):
+        raise CustomException(msg="流程定义与申请场景不一致", code=RET.CONFLICT.code)
     engine = WorkflowRuntimeEngine.for_auth(auth)
     await engine.start(
         db,
@@ -142,10 +182,11 @@ async def start_index_change_workflow(
         biz_type=INDEX_BIZ_TYPE,
         biz_id=change.id,
         submitter=_submitter(change),
-        biz_title=f"指标新增审批：{change.index_name or '未命名指标'}",
+        biz_title=_biz_title(change),
         period_id=period_id,
         dept_id=dept_id,
-        idempotency_key=f"index-change:{change.id}:submit",
+        # 同一申请可能被不同管理人员反复提交，幂等键必须区分提交次数。
+        idempotency_key=f"index-change:{change.id}:submit:{change.submit_count}",
     )
 
 
@@ -194,21 +235,28 @@ async def act_index_change(
     raise CustomException(msg="您没有该申请当前节点的待办", code=RET.FORBIDDEN.code)
 
 
-async def resubmit_index_change(db: AsyncSession, auth: AuthSchema, change: IndexChangeModel) -> int:
-    """驳回后由申请人重提；沿用同一实例，保留上一轮节点与任务历史。"""
+async def resubmit_index_change(
+    db: AsyncSession,
+    auth: AuthSchema,
+    change: IndexChangeModel,
+    *,
+    history_action: str = "resubmit",
+) -> int:
+    """驳回后由申请人在同一实例上重提；沿用同一实例，保留上一轮节点与任务历史。"""
     instance = await workflow_instance_for_change(db, change.id)
     if instance is None:
-        raise CustomException(msg="该申请未接入公共流程，无法重提", code=RET.CONFLICT.code)
+        raise CustomException(msg="该申请未接入公共流程，无法重提；请重新发起", code=RET.CONFLICT.code)
     if change.applicant_id != auth.user.id:
         raise CustomException(msg="仅申请人可重新提交", code=RET.FORBIDDEN.code)
     if change.status != STATUS_REJECTED:
         raise CustomException(msg="仅已驳回的申请可重新提交", code=RET.CONFLICT.code)
     change.status = STATUS_PENDING_WORKFLOW
     change.submit_count += 1
+    change.current_round = 1
     change.updated_id = auth.user.id
     append_history(
         change,
-        "resubmit",
+        history_action,
         operator_id=auth.user.id,
         operator_name=auth.user.name,
         from_status=STATUS_REJECTED,
@@ -220,15 +268,15 @@ async def resubmit_index_change(db: AsyncSession, auth: AuthSchema, change: Inde
         db,
         instance_id=instance.id,
         operator=_operator(auth),
-        idempotency_key=f"index-change:{change.id}:resubmit:{instance.round}",
+        idempotency_key=f"index-change:{change.id}:resubmit:{instance.round + 1}:{change.submit_count}",
     )
-    change.current_round = result.round
+    change.current_round = 1
     return result.round
 
 
 # ==================== BusinessAdapter ====================
 class IndexChangeWorkflowAdapter:
-    """指标新增申请的业务适配器。"""
+    """指标申请的业务适配器：新增/变更/废弃/待确认收录共用。"""
 
     biz_type = INDEX_BIZ_TYPE
 
@@ -237,8 +285,6 @@ class IndexChangeWorkflowAdapter:
         if instance is None or instance.is_deleted or instance.biz_type != self.biz_type:
             raise CustomException(msg="流程实例与指标业务不匹配", code=RET.CONFLICT.code)
         change = await _load_change(db, instance.biz_id)
-        if change.change_type != CHANGE_CREATE:
-            raise CustomException(msg="指标审批流程仅接入新增申请", code=RET.CONFLICT.code)
         previous = await db.scalar(
             select(WorkflowTaskModel)
             .where(
@@ -251,23 +297,28 @@ class IndexChangeWorkflowAdapter:
             .order_by(WorkflowTaskModel.acted_at.desc(), WorkflowTaskModel.id.desc())
             .limit(1)
         )
-        roles = change.applicant_role_names or []
+        after = change.after_data if isinstance(change.after_data, dict) else {}
+        identity = change.applicant_identity if isinstance(change.applicant_identity, dict) else {}
+        role_code = identity.get("roleCode")
+        # 运行中的实例以实例责任部门为准：P2.6 存量实例可能仍以取数源作为责任部门，
+        # 强行改成新列会让在途流程无法继续。
+        responsible_dept = instance.dept_id or change.responsible_dept_id
         return WorkflowContext(
             biz_type=self.biz_type,
             biz_id=change.id,
-            biz_title=f"指标新增审批：{change.index_name or '未命名指标'}",
-            period_id=instance.period_id,
-            dept_id=instance.dept_id,
+            biz_title=_biz_title(change),
+            period_id=instance.period_id or change.period_id,
+            dept_id=responsible_dept,
             submitter=PersonRef(
                 user_id=change.applicant_id,
                 name=change.applicant_name,
-                role_code=roles[0] if roles else None,
-                dept_id=instance.dept_id,
+                role_code=str(role_code) if role_code else None,
+                dept_id=responsible_dept,
             ),
             business_creator=PersonRef(
-                user_id=change.applicant_id,
-                name=change.applicant_name,
-                dept_id=instance.dept_id,
+                user_id=change.index_creator_id or change.applicant_id,
+                name=change.index_creator_name or change.applicant_name,
+                dept_id=responsible_dept,
             ),
             business_owner=None,
             previous_assignee=(
@@ -275,19 +326,25 @@ class IndexChangeWorkflowAdapter:
                 if previous is not None
                 else None
             ),
-            variables={"change_no": change.change_no, "index_type": change.after_data.get("indexType")}
-            if isinstance(change.after_data, dict)
-            else {"change_no": change.change_no},
+            variables={
+                "change_no": change.change_no,
+                "change_type": change.change_type,
+                "change_scene": change_scene(change),
+                "index_type": after.get("indexType"),
+                "is_pending_inclusion": change.is_pending_inclusion,
+                "source_dept_id": after.get("dataSourceId"),
+                "responsible_dept_id": responsible_dept,
+            },
         )
 
     async def validate_submit(self, db: AsyncSession, context: WorkflowContext) -> None:
         change = await _context_change(db, context)
-        if change.change_type != CHANGE_CREATE or change.is_pending_inclusion:
-            raise CustomException(msg="当前申请类型未接入公共流程", code=RET.CONFLICT.code)
         if change.status != STATUS_PENDING_WORKFLOW:
             raise CustomException(msg="申请状态不允许提交审批", code=RET.CONFLICT.code)
         if change.applicant_id != context.submitter.user_id:
             raise CustomException(msg="流程发起人与申请人不一致", code=RET.FORBIDDEN.code)
+        if change.change_type in {CHANGE_UPDATE, CHANGE_DELETE} and change.index_id is None:
+            raise CustomException(msg="变更/废弃申请缺少指标关联", code=RET.CONFLICT.code)
         validate_required_fields(change.after_data or {})
 
     async def validate_action(
@@ -300,8 +357,6 @@ class IndexChangeWorkflowAdapter:
         payload: Mapping[str, Any] | None = None,
     ) -> None:
         change = await _context_change(db, context)
-        if change.change_type != CHANGE_CREATE or change.is_pending_inclusion:
-            raise CustomException(msg="当前申请类型未接入公共流程", code=RET.CONFLICT.code)
         if change.status != STATUS_PENDING_WORKFLOW:
             raise CustomException(msg="申请状态已变化，请刷新后重试", code=RET.CONFLICT.code)
         if action not in {ACTION_APPROVE, ACTION_REJECT}:
@@ -313,22 +368,45 @@ class IndexChangeWorkflowAdapter:
             "change_id": change.id,
             "change_no": change.change_no,
             "change_type": change.change_type,
+            "change_scene": change_scene(change),
             "index_name": change.index_name,
+            "index_id": change.index_id,
+            "responsible_dept_id": change.responsible_dept_id,
+            "responsible_dept_name": change.responsible_dept_name,
+            "index_creator_id": change.index_creator_id,
+            "index_creator_name": change.index_creator_name,
+            "applicant_identity": change.applicant_identity,
             "after_data": change.after_data,
         }
 
-    async def on_node_enter(self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema) -> None:
-        if node.type != NODE_START:
-            return
+    async def on_node_enter(
+        self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema
+    ) -> None:
         change = await _context_change(db, context)
-        change.current_round = await _instance_round(db, context)
+        if node.type == NODE_START:
+            change.current_round = 1
+            await _sync_total_rounds(db, change, context)
+        elif node.type == NODE_APPROVAL:
+            change.current_round = await _approval_order(db, context, node.key)
         await db.flush()
 
     async def on_node_complete(
         self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema
     ) -> None:
-        # 轮次与节点明细由公共流程实例承载，业务表不复制一份节点状态。
-        return
+        if node.type != NODE_APPROVAL:
+            return
+        change = await _context_change(db, context)
+        operator = await _node_operator(db, context, node.key)
+        append_history(
+            change,
+            "approve",
+            operator_id=operator.id,
+            operator_name=operator.name,
+            from_status=STATUS_PENDING_WORKFLOW,
+            detail={"nodeKey": node.key, "nodeName": node.name},
+        )
+        change.updated_id = operator.id
+        await db.flush()
 
     async def on_reject(
         self,
@@ -352,6 +430,7 @@ class IndexChangeWorkflowAdapter:
             operator_name=operator.name,
             from_status=STATUS_PENDING_WORKFLOW,
             reason=reason,
+            detail={"nodeKey": node.key, "nodeName": node.name},
         )
         await db.flush()
 
@@ -385,13 +464,19 @@ class IndexChangeWorkflowAdapter:
         operator = await _terminal_operator(db, change, instance)
         change.status = STATUS_APPROVED
         change.updated_id = operator.id
-        append_history(
-            change,
-            "approve",
-            operator_id=operator.id,
-            operator_name=operator.name,
-            from_status=STATUS_PENDING_WORKFLOW,
-        )
+        entries = list(change.approval_history or [])
+        if entries and entries[-1].get("action") == "approve":
+            # 每个审批节点已写入操作人；终态把最后一条标成最终状态，不重复记一次审批。
+            entries[-1] = {**entries[-1], "status": STATUS_APPROVED}
+            change.approval_history = entries
+        else:
+            append_history(
+                change,
+                "approve",
+                operator_id=operator.id,
+                operator_name=operator.name,
+                from_status=STATUS_PENDING_WORKFLOW,
+            )
         service = IndexChangeService(AuthSchema(user=operator), db)
         await service.land_approved(change, operator=operator, require_rounds=False)
         change.current_round = change.total_rounds
@@ -399,6 +484,11 @@ class IndexChangeWorkflowAdapter:
 
 
 # ==================== 内部辅助 ====================
+def _biz_title(change: IndexChangeModel) -> str:
+    scene = change_scene(change)
+    return f"{WORKFLOW_SCENE_LABEL[scene]}：{change.index_name or '未命名指标'}"
+
+
 async def _load_change(db: AsyncSession, change_id: int) -> IndexChangeModel:
     change = await db.scalar(
         select(IndexChangeModel).where(
@@ -415,9 +505,53 @@ async def _context_change(db: AsyncSession, context: WorkflowContext) -> IndexCh
     return await _load_change(db, context.biz_id)
 
 
-async def _instance_round(db: AsyncSession, context: WorkflowContext) -> int:
-    instance = await workflow_instance_for_change(db, context.biz_id)
-    return instance.round if instance is not None else 1
+async def _instance_for_context(db: AsyncSession, context: WorkflowContext) -> ApprovalInstanceModel | None:
+    return await workflow_instance_for_change(db, context.biz_id)
+
+
+async def _sync_total_rounds(db: AsyncSession, change: IndexChangeModel, context: WorkflowContext) -> None:
+    """启动时按实例定义快照校准总轮次，避免创建时与发布版本不一致。"""
+    instance = await _instance_for_context(db, context)
+    if instance is None or not instance.definition_snapshot:
+        return
+    document = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot)
+    change.total_rounds = max(1, len([node for node in document.nodes if node.type == NODE_APPROVAL]))
+
+
+async def _approval_order(db: AsyncSession, context: WorkflowContext, node_key: str) -> int:
+    instance = await _instance_for_context(db, context)
+    if instance is None or not instance.definition_snapshot:
+        return 1
+    document = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot)
+    approvals = [node.key for node in document.nodes if node.type == NODE_APPROVAL]
+    try:
+        return approvals.index(node_key) + 1
+    except ValueError:
+        return 1
+
+
+async def _node_operator(db: AsyncSession, context: WorkflowContext, node_key: str) -> CoreUserSchema:
+    """当前节点实际完成人：以引擎日志/任务为准，不能使用上下文里的发起人。"""
+    instance = await _instance_for_context(db, context)
+    if instance is not None:
+        log = await db.scalar(
+            select(ApprovalLogModel)
+            .where(
+                ApprovalLogModel.instance_id == instance.id,
+                ApprovalLogModel.round == instance.round,
+                ApprovalLogModel.node_code == node_key,
+                ApprovalLogModel.action == ACTION_APPROVE,
+                ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+            )
+            .order_by(ApprovalLogModel.id.desc())
+            .limit(1)
+        )
+        operator_id = log.operator_id if log is not None else None
+        operator_name = log.operator_name if log is not None else None
+        if operator_id:
+            user = await db.get(UserModel, operator_id)
+            return CoreUserSchema(id=operator_id, name=(user.name if user is not None else operator_name))
+    return CoreUserSchema(id=context.submitter.user_id or 0, name=context.submitter.name)
 
 
 async def _terminal_operator(
@@ -459,11 +593,14 @@ async def _terminal_operator(
 
 
 def _submitter(change: IndexChangeModel) -> PersonRef:
+    identity = change.applicant_identity if isinstance(change.applicant_identity, dict) else {}
+    role_code = identity.get("roleCode")
     roles = change.applicant_role_names or []
     return PersonRef(
         user_id=change.applicant_id,
         name=change.applicant_name,
-        role_code=roles[0] if roles else None,
+        role_code=str(role_code) if role_code else (roles[0] if roles else None),
+        dept_id=change.responsible_dept_id,
     )
 
 
@@ -484,8 +621,11 @@ __all__ = [
     "IndexChangeWorkflowAdapter",
     "act_index_change",
     "approval_round_count",
+    "change_scene",
     "current_period_id",
+    "definition_matches_scene",
     "enabled_index_workflow",
+    "require_index_workflow",
     "resubmit_index_change",
     "start_index_change_workflow",
     "workflow_instance_for_change",
