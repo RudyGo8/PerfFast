@@ -372,11 +372,10 @@ request.interceptors.response.use(
       }
       return Promise.reject(new HttpError(message, ApiStatus.conflict, { data }));
     }
-    if (data?.code === ResultEnum.ERROR) {
-      ElMessage.error(data.msg || $t("httpMsg.requestFailed"));
-      return Promise.reject(
-        new HttpError(data.msg || $t("httpMsg.requestFailed"), ApiStatus.error)
-      );
+    if (data?.code === ResultEnum.ERROR || (status === ApiStatus.error && data?.msg)) {
+      const message = data.msg || $t("httpMsg.requestFailed");
+      ElMessage.error(message);
+      return Promise.reject(new HttpError(message, ApiStatus.error));
     } else if (data?.code === ResultEnum.UNAUTHORIZED) {
       ElMessage.error(data.msg || $t("httpMsg.unauthorized"));
       return Promise.reject(

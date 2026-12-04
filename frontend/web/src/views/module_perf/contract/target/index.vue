@@ -37,7 +37,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <ElButton
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable || !canChangeRows"
+            :disabled="!canAddManual"
             :icon="Plus"
             @click="handleAddManual"
           >
@@ -45,7 +45,7 @@
           </ElButton>
           <ElButton
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable || !canChangeRows"
+            :disabled="!canAddLibrary"
             :icon="Collection"
             @click="openLibrary"
           >
@@ -54,7 +54,7 @@
           <ElButton
             v-if="!indexWriteTypes"
             v-hasPerm="'module_perf:contract:edit'"
-            :disabled="!editable || !canChangeRows"
+            :disabled="!canImportStrategy"
             :icon="Share"
             @click="openStrategy"
           >
@@ -435,7 +435,11 @@
           <span class="font-medium">{{ t("module_perf.contractTarget.footerTotal") }}</span>
           <span
             class="font-semibold"
-            :class="weightWarning ? 'text-(--el-color-danger)' : 'text-(--el-color-success)'"
+            :class="
+              weightWarning || missingWeightRows.length
+                ? 'text-(--el-color-danger)'
+                : 'text-(--el-color-success)'
+            "
           >
             {{ fieldVisible("weight") ? `${weightTotalStr}%` : "—" }}
             <span v-if="weightWarning" class="ml-1 font-normal">
@@ -443,23 +447,23 @@
             </span>
           </span>
         </div>
+        <div v-if="missingWeightRows.length" class="text-(--el-color-danger)">
+          {{
+            t("module_perf.contractTarget.weightMissing", { rows: missingWeightRows.join(", ") })
+          }}
+        </div>
         <div class="text-(--el-text-color-secondary)">
           {{ t("module_perf.contractTarget.matrixHint") }}
         </div>
       </div>
     </ElCard>
 
-    <div v-if="editable" class="mt-3 flex justify-end gap-2">
-      <ElButton
-        v-hasPerm="'module_perf:contract:edit'"
-        :loading="saving"
-        :icon="DocumentChecked"
-        @click="handleSave"
-      >
+    <div v-if="canSaveDraft || canSubmit" class="mt-3 flex justify-end gap-2">
+      <ElButton v-if="canSaveDraft" :loading="saving" :icon="DocumentChecked" @click="handleSave">
         {{ t("module_perf.contractTarget.saveDraft") }}
       </ElButton>
       <ElButton
-        v-hasPerm="'module_perf:contract:submit'"
+        v-if="canSubmit"
         type="primary"
         :loading="submitting"
         :icon="Promotion"
@@ -507,7 +511,7 @@
         height="380"
         @selection-change="onLibrarySelectionChange"
       >
-        <ElTableColumn type="selection" width="48" />
+        <ElTableColumn type="selection" width="48" :selectable="canSelectLibraryItem" />
         <ElTableColumn
           prop="name"
           :label="t('module_perf.contractTarget.col.index')"
@@ -525,6 +529,7 @@
           width="140"
         />
         <ElTableColumn
+          v-if="fieldVisible('dimension')"
           prop="definition"
           :label="t('module_perf.contractTarget.col.dimension')"
           min-width="260"
@@ -581,12 +586,14 @@
           show-overflow-tooltip
         />
         <ElTableColumn
+          v-if="fieldVisible('dimension')"
           prop="measure_dimension"
           :label="t('module_perf.contractTarget.col.dimension')"
           min-width="240"
           show-overflow-tooltip
         />
         <ElTableColumn
+          v-if="fieldVisible('target')"
           prop="annual_target"
           :label="t('module_perf.contractTarget.col.target')"
           min-width="200"
@@ -647,9 +654,11 @@ import PerfContractAPI, {
   type PerfContractTargetFormItem,
   type PerfContractTargetItem,
 } from "@/api/module_perf/contract";
+import { useAuth } from "@/hooks";
 import { useUserStore } from "@stores";
 
 const { t } = useI18n();
+const { hasAuth } = useAuth();
 const userStore = useUserStore();
 
 /** 手工录入可选类型：战略指标只能由部门战略承接带入，不在下拉中提供 */
@@ -718,17 +727,13 @@ const fieldCodes: Partial<Record<MatrixFieldKey, string>> = {
 };
 const fieldPermissions = ref<Record<string, "hidden" | "read" | "edit">>({});
 function fieldLevel(field: MatrixFieldKey) {
-  return fieldPermissions.value[fieldCodes[field] ?? ""] ?? "edit";
+  const code = fieldCodes[field];
+  return code ? (fieldPermissions.value[code] ?? "hidden") : "edit";
 }
 function fieldVisible(field: MatrixFieldKey) {
   return fieldLevel(field) !== "hidden";
 }
 const visibleMatrixFields = computed(() => MATRIX_FIELDS.filter(({ key }) => fieldVisible(key)));
-const canChangeRows = computed(
-  () =>
-    Boolean(indexWriteTypes.value) ||
-    Object.values(fieldPermissions.value).every((level) => level === "edit")
-);
 type LockState = "edit" | "locked" | "readonly" | "fixed";
 
 /**
@@ -827,8 +832,9 @@ const optionsLoading = ref(true);
 const strategyMergedKey = ref("");
 let tempSeq = 0;
 let loadSeq = 0;
+let savedTargets = "";
 /** 已加载 / 加载中的「部门-周期」组合：避免初始化阶段 watch 与 onMounted 重复请求同一张表 */
-let loadedKey = "";
+const loadedKey = ref("");
 let loadingKey = "";
 
 const library = reactive({
@@ -850,6 +856,42 @@ const strategy = reactive({
 const status = computed<ContractApprovalStatus>(() => contract.value?.approval_status ?? "draft");
 const statusMeta = computed(() => STATUS_META[status.value] ?? STATUS_META.draft);
 const editable = computed(() => status.value === "draft" || status.value === "rejected");
+const sheetKey = computed(() =>
+  deptId.value && periodId.value ? `${deptId.value}-${periodId.value}` : ""
+);
+const canWriteSheet = computed(
+  () =>
+    Boolean(sheetKey.value) &&
+    loadedKey.value === sheetKey.value &&
+    !loadError.value &&
+    editable.value &&
+    indexWriteTypes.value?.length !== 0
+);
+const canSaveDraft = computed(() => canWriteSheet.value && hasAuth("module_perf:contract:edit"));
+const canAddManual = computed(
+  () => canSaveDraft.value && (indexWriteTypes.value !== null || fieldLevel("index") === "edit")
+);
+const canAddLibrary = computed(
+  () =>
+    canSaveDraft.value &&
+    (indexWriteTypes.value !== null ||
+      (fieldLevel("index") === "edit" && fieldLevel("type") === "edit"))
+);
+const canImportStrategy = computed(
+  () => canSaveDraft.value && indexWriteTypes.value === null && fieldVisible("index")
+);
+const canSubmit = computed(
+  () =>
+    canWriteSheet.value &&
+    indexWriteTypes.value === null &&
+    hasAuth("module_perf:contract:submit") &&
+    (userStore.basicInfo.admin_privilege === true ||
+      userStore.basicInfo.roles?.some(
+        (role) =>
+          "duty_code" in role &&
+          (role.duty_code === "dept_head" || role.duty_code === "president_office_ops")
+      ) === true)
+);
 
 function lockOf(row: PerfContractTargetItem, field: MatrixFieldKey): LockState {
   return (
@@ -863,7 +905,7 @@ function rowTypeWritable(row: PerfContractTargetItem): boolean {
 }
 
 function canEditCell(row: PerfContractTargetItem, field: MatrixFieldKey): boolean {
-  if (!editable.value || !rowTypeWritable(row)) return false;
+  if (!canSaveDraft.value || !rowTypeWritable(row) || lockOf(row, field) !== "edit") return false;
   // 受限角色的二级策略名称随指标原样保留，不在本页修改
   if (indexWriteTypes.value && field === "strategy") return false;
   // 受限角色新增指标时需要填写指标定义字段（名称/类型/衡量维度），
@@ -877,12 +919,27 @@ function canEditCell(row: PerfContractTargetItem, field: MatrixFieldKey): boolea
       field === "weight"
     );
   }
-  return fieldLevel(field) === "edit" && lockOf(row, field) === "edit";
+  return fieldLevel(field) === "edit";
 }
 
-/** 受限角色不允许删除指标（只能新增/修改目标值与权重） */
 function canRemoveRow(row: PerfContractTargetItem): boolean {
-  return editable.value && !indexWriteTypes.value && row.source !== "strategy";
+  if (!canSaveDraft.value || indexWriteTypes.value !== null || row.source === "strategy")
+    return false;
+  if (!row.id && !row.uuid) return true;
+
+  // 整表保存会校验被删除行中所有已赋值字段的权限。隐藏字段的值无法从响应判断。
+  const fields = {
+    index: row.index_name,
+    type: row.index_type,
+    dimension: row.measure_dimension,
+    target: row.annual_target,
+    weight: row.weight || null,
+    capScore: row.cap_score || null,
+  };
+  return (Object.keys(fields) as (keyof typeof fields)[]).every(
+    (field) =>
+      fieldLevel(field) === "edit" || (fieldLevel(field) === "read" && fields[field] == null)
+  );
 }
 
 function rowClassName({ row }: { row: { source?: string } }): string {
@@ -906,6 +963,11 @@ function round2(value: number): number {
 
 const weightTotal = computed(() =>
   round2(rows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
+);
+const missingWeightRows = computed(() =>
+  fieldVisible("weight")
+    ? rows.value.flatMap((row, index) => (weightOf(row) === null ? [index + 1] : []))
+    : []
 );
 const weightWarning = computed(
   () => fieldVisible("weight") && Math.abs(weightTotal.value - 100) > 0.01
@@ -949,6 +1011,7 @@ function resetFromSheet(
     weight: target.weight ?? "",
     cap_score: target.cap_score ?? "",
   }));
+  savedTargets = JSON.stringify(buildTargetsPayload());
 }
 
 async function loadOptions(): Promise<void> {
@@ -989,7 +1052,7 @@ async function loadSheet(): Promise<void> {
     indexWriteTypes.value = sheet.index_write_types ?? null;
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
-    loadedKey = key;
+    loadedKey.value = key;
     await mergeStrategyTargets();
   } catch {
     if (seq === loadSeq) {
@@ -1004,12 +1067,13 @@ async function loadSheet(): Promise<void> {
 /** 战略指标按部门承接补齐（后端保存时同样按战略ID去重，前端只负责展示与权重填写）。 */
 async function mergeStrategyTargets(): Promise<void> {
   // 受限角色不维护战略指标，战略承接由后端保存时补齐，避免前端插入不可保存的行
-  if (!editable.value || !canChangeRows.value || !deptId.value || indexWriteTypes.value) return;
-  const key = `${deptId.value}-${periodId.value}`;
+  if (!canImportStrategy.value || !deptId.value) return;
+  const key = sheetKey.value;
   if (strategyMergedKey.value === key) return;
   strategyMergedKey.value = key;
   try {
     const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
+    if (sheetKey.value !== key || !canImportStrategy.value) return;
     const items = res.data.data ?? [];
     const existing = new Set(
       rows.value
@@ -1022,7 +1086,7 @@ async function mergeStrategyTargets(): Promise<void> {
     rows.value = [...missing.map((item) => toStrategyRow(item)), ...rows.value];
   } catch {
     // 战略承接不可用（无权限/模块异常）时不阻断目标编辑，只是不自动带入
-    strategyMergedKey.value = "";
+    if (strategyMergedKey.value === key) strategyMergedKey.value = "";
   }
 }
 
@@ -1045,14 +1109,17 @@ async function handleDeptOrPeriodChange(): Promise<void> {
 }
 
 function handleAddManual(): void {
+  if (!canAddManual.value) return;
   rows.value = [...rows.value, newRow("manual")];
 }
 
-function removeRow(row: { row_key?: string }): void {
+function removeRow(row: PerfContractTargetItem & { row_key?: string }): void {
+  if (!canRemoveRow(row)) return;
   rows.value = rows.value.filter((item) => item.row_key !== row.row_key);
 }
 
 async function openLibrary(): Promise<void> {
+  if (!canAddLibrary.value) return;
   library.visible = true;
   library.indexType = indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "";
   library.keyword = "";
@@ -1061,6 +1128,7 @@ async function openLibrary(): Promise<void> {
 }
 
 async function loadLibrary(): Promise<void> {
+  if (!canAddLibrary.value) return;
   library.loading = true;
   try {
     const res = await PerfContractAPI.libraryOptions({
@@ -1086,12 +1154,23 @@ function onStrategySelectionChange(selected: PerfContractStrategyOption[]): void
   strategy.selected = selected;
 }
 
+function canSelectLibraryItem(item: PerfContractLibraryOption): boolean {
+  return (
+    canAddLibrary.value &&
+    (indexWriteTypes.value !== null
+      ? indexWriteTypes.value.includes(item.index_type)
+      : item.definition == null || fieldLevel("dimension") === "edit")
+  );
+}
+
 function confirmLibrary(): void {
-  if (!library.selected.length) {
+  if (!canAddLibrary.value) return;
+  const selected = library.selected.filter(canSelectLibraryItem);
+  if (!selected.length) {
     ElMessage.warning(t("module_perf.contractTarget.libraryEmpty"));
     return;
   }
-  const added = library.selected.map((item) =>
+  const added = selected.map((item) =>
     newRow("library", {
       index_name: item.name,
       index_type: item.index_type,
@@ -1107,11 +1186,12 @@ function confirmLibrary(): void {
 }
 
 async function openStrategy(): Promise<void> {
+  if (!canImportStrategy.value || !deptId.value) return;
   strategy.visible = true;
   strategy.selected = [];
   strategy.loading = true;
   try {
-    const res = await PerfContractAPI.strategyOptions(deptId.value!, periodId.value);
+    const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
     strategy.items = res.data.data ?? [];
   } catch {
     strategy.items = [];
@@ -1122,6 +1202,7 @@ async function openStrategy(): Promise<void> {
 }
 
 function confirmStrategy(): void {
+  if (!canImportStrategy.value) return;
   if (!strategy.selected.length) {
     ElMessage.warning(t("module_perf.contractTarget.strategyEmpty"));
     return;
@@ -1143,21 +1224,19 @@ function confirmStrategy(): void {
 
 function buildTargetsPayload(): PerfContractTargetFormItem[] {
   // 受限角色新增行需要提交指标定义字段；既有行仍严格按字段权限矩阵
-  const definitionEditable = (row: TargetRow, field: string) =>
-    fieldLevel(field as MatrixFieldKey) === "edit" || (!row.id && Boolean(indexWriteTypes.value));
+  const includeField = (row: TargetRow, field: MatrixFieldKey) =>
+    rowTypeWritable(row) &&
+    (fieldLevel(field) === "edit" || (!row.id && indexWriteTypes.value !== null));
   return rows.value.map((row) => ({
     id: row.id || undefined,
     uuid: row.uuid || undefined,
     source: row.source ?? "manual",
     strategy_name: row.strategy_name ?? "",
-    index_name: definitionEditable(row, "index") ? (row.index_name ?? "") : undefined,
-    index_type: definitionEditable(row, "type") ? (row.index_type ?? "") : undefined,
-    measure_dimension: definitionEditable(row, "dimension")
-      ? (row.measure_dimension ?? "")
-      : undefined,
-    annual_target: definitionEditable(row, "target") ? (row.annual_target ?? "") : undefined,
-    weight: definitionEditable(row, "weight") ? String(row.weight ?? "") : undefined,
-    cap_score: fieldLevel("capScore") === "edit" ? String(row.cap_score ?? "") : undefined,
+    index_name: includeField(row, "index") ? (row.index_name ?? "") : undefined,
+    index_type: includeField(row, "type") ? (row.index_type ?? "") : undefined,
+    measure_dimension: includeField(row, "dimension") ? (row.measure_dimension ?? "") : undefined,
+    annual_target: includeField(row, "target") ? (row.annual_target ?? "") : undefined,
+    weight: includeField(row, "weight") ? String(row.weight ?? "") : undefined,
     strategy_level2_id: row.strategy_level2_id ?? undefined,
     index_library_id: row.index_library_id ?? undefined,
   }));
@@ -1181,7 +1260,7 @@ function validateBeforeSave(): boolean {
 }
 
 async function handleSave(): Promise<void> {
-  if (!validateBeforeSave()) return;
+  if (!canSaveDraft.value || !validateBeforeSave()) return;
   saving.value = true;
   try {
     const res = await PerfContractAPI.saveTarget({
@@ -1201,13 +1280,24 @@ async function handleSave(): Promise<void> {
 }
 
 async function handleSubmit(): Promise<void> {
-  if (!deptId.value || !periodId.value) return;
-  if (!contract.value?.id) {
+  if (!canSubmit.value) return;
+  const contractId = contract.value?.id;
+  if (!contractId) {
     ElMessage.warning(t("module_perf.contractTarget.saveFirst"));
+    return;
+  }
+  if (missingWeightRows.value.length) {
+    ElMessage.error(
+      t("module_perf.contractTarget.weightMissing", { rows: missingWeightRows.value.join(", ") })
+    );
     return;
   }
   if (weightWarning.value) {
     ElMessage.error(t("module_perf.contractTarget.weightMust100", { total: weightTotalStr.value }));
+    return;
+  }
+  if (JSON.stringify(buildTargetsPayload()) !== savedTargets) {
+    ElMessage.warning(t("module_perf.contractTarget.saveFirst"));
     return;
   }
   try {
@@ -1223,13 +1313,14 @@ async function handleSubmit(): Promise<void> {
   } catch {
     return;
   }
+  if (!canSubmit.value || contract.value?.id !== contractId) return;
   submitting.value = true;
   try {
-    const res = await PerfContractAPI.submitTarget({ contract_id: contract.value.id });
+    const res = await PerfContractAPI.submitTarget({ contract_id: contractId });
     resetFromSheet(res.data.data, res.data.data?.targets ?? []);
     ElMessage.success(t("module_perf.contractTarget.submitSuccess"));
-  } catch (error: unknown) {
-    ElMessage.error(resolveError(error, t("module_perf.contractTarget.submitFailed")));
+  } catch {
+    // 请求拦截器会显示服务端给出的提交失败原因。
   } finally {
     submitting.value = false;
   }
@@ -1243,7 +1334,7 @@ function resolveError(error: unknown, fallback: string): string {
 watch([deptId, periodId], () => {
   if (optionsLoading.value || !deptId.value || !periodId.value) return;
   const key = `${deptId.value}-${periodId.value}`;
-  if (key === loadedKey || (loading.value && key === loadingKey)) return;
+  if (key === loadedKey.value || (loading.value && key === loadingKey)) return;
   void handleDeptOrPeriodChange();
 });
 

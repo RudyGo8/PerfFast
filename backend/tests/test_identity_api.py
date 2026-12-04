@@ -20,7 +20,7 @@ from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.crud import current_period
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.system.dept.model import DeptModel
-from app.modules.system.role.model import RoleModel
+from app.modules.system.role.model import RoleDeptsModel, RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from app.utils.password_util import PwdUtil
 
@@ -149,6 +149,72 @@ def test_current_info_serializes_audit_user(test_client: TestClient) -> None:
     current = test_client.get("/system/user/current/info", headers=headers)
     assert current.status_code == 200, current.text
     assert (current.json()["data"]["created_by"] or {}).get("name")
+
+
+def test_employee_login_loads_current_user_with_role_audit(test_client: TestClient) -> None:
+    """回归：用户、角色、角色部门的审计关联都必须在同一次查询里预加载。"""
+    employee_no = "00087"
+    password = "123456"
+
+    async def seed_employee() -> int:
+        engine = create_async_engine(settings.ASYNC_DB_URI)
+        try:
+            async with AsyncSession(engine) as db, db.begin():
+                auditor = await db.scalar(select(UserModel).where(UserModel.username == "super"))
+                assert auditor is not None
+                dept = (await db.execute(select(DeptModel).where(DeptModel.code == "AUDIT-INFO"))).scalars().first()
+                if dept is None:
+                    dept = DeptModel(name="审计测试部", code="AUDIT-INFO", updated_id=auditor.id)
+                    db.add(dept)
+                    await db.flush()
+                else:
+                    dept.updated_id = auditor.id
+                role = (await db.execute(select(RoleModel).where(RoleModel.code == "audit_info"))).scalars().first()
+                if role is None:
+                    role = RoleModel(name="审计测试角色", code="audit_info", updated_id=auditor.id)
+                    db.add(role)
+                    await db.flush()
+                else:
+                    role.updated_id = auditor.id
+                employee = (await db.execute(select(UserModel).where(UserModel.username == employee_no))).scalars().first()
+                if employee is None:
+                    employee = UserModel(
+                        username=employee_no,
+                        employee_no=employee_no,
+                        password=PwdUtil.hash_password(password),
+                        name="审计测试员工",
+                        created_id=auditor.id,
+                        updated_id=auditor.id,
+                    )
+                    db.add(employee)
+                    await db.flush()
+                if await db.scalar(
+                    select(UserRolesModel).where(
+                        UserRolesModel.user_id == employee.id, UserRolesModel.role_id == role.id
+                    )
+                ) is None:
+                    db.add(UserRolesModel(user_id=employee.id, role_id=role.id))
+                if await db.scalar(
+                    select(RoleDeptsModel).where(
+                        RoleDeptsModel.role_id == role.id, RoleDeptsModel.dept_id == dept.id
+                    )
+                ) is None:
+                    db.add(RoleDeptsModel(role_id=role.id, dept_id=dept.id))
+                return auditor.id
+        finally:
+            await engine.dispose()
+
+    auditor_id = asyncio.run(seed_employee())
+    headers = _login(test_client, employee_no, password)
+    current = test_client.get("/system/user/current/info", headers=headers)
+    assert current.status_code == 200, current.text
+    data = current.json()["data"]
+    assert data["employee_no"] == employee_no
+    assert data["created_by"]["id"] == auditor_id
+    assert data["updated_by"]["id"] == auditor_id
+    [role] = data["roles"]
+    assert role["updated_by"]["id"] == auditor_id
+    assert role["depts"][0]["updated_by"]["id"] == auditor_id
 
 
 def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> None:

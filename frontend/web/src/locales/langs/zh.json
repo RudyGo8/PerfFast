@@ -14,6 +14,9 @@
     "requestFailed": "请求失败",
     "requestConfigError": "请求配置错误"
   },
+  "userManagement": {
+    "accountFormat": "账号可为 1–64 位纯数字，或以字母开头的 3–64 位字母、数字、下划线、点号或连字符"
+  },
   "roleManagement": {
     "duty": "绩效职责",
     "noDuty": "无绩效职责",
@@ -1569,9 +1572,9 @@
       "saveFailed": "保存失败，请稍后重试",
       "saveFirst": "请先保存草稿再提交",
       "weightMust100": "权重合计必须为 100%，当前为 {total}%",
+      "weightMissing": "以下行的权重未填写或无效：{rows}",
       "submitConfirm": "确定提交「{dept}」本期目标制定吗？",
       "submitSuccess": "已提交审批",
-      "submitFailed": "提交失败，请稍后重试",
       "weightDiffUnder": "（还差 {diff}%）",
       "weightDiffOver": "（超出 {diff}%）",
       "selectDeptPeriod": "请选择考核部门与考核周期",

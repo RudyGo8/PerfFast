@@ -14,6 +14,9 @@
     "requestFailed": "Request failed",
     "requestConfigError": "Request configuration error"
   },
+  "userManagement": {
+    "accountFormat": "Use 1–64 digits, or 3–64 letters, digits, underscores, dots, or hyphens starting with a letter."
+  },
   "roleManagement": {
     "duty": "Performance duty",
     "noDuty": "No performance duty",
@@ -1569,9 +1572,9 @@
       "saveFailed": "Save failed, please retry",
       "saveFirst": "Save the draft before submitting",
       "weightMust100": "Total weight must be 100%, currently {total}%",
+      "weightMissing": "Missing or invalid weights in rows: {rows}",
       "submitConfirm": "Submit the contract of {dept} for approval?",
       "submitSuccess": "Submitted for approval",
-      "submitFailed": "Submit failed, please retry",
       "weightDiffUnder": "({diff}% remaining)",
       "weightDiffOver": "({diff}% over)",
       "selectDeptPeriod": "Select a department and period",
