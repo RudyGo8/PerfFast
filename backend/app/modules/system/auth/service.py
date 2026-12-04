@@ -22,6 +22,7 @@ from app.core.security import (
     create_access_token,
     decode_access_token,
 )
+from app.modules.perf.constants import ROLE_SUPER_ADMIN
 from app.modules.system.auth.captcha_puzzle import build_puzzle
 from app.modules.system.log.crud import LoginLogCRUD
 from app.modules.system.log.schema import LoginLogCreateSchema
@@ -160,6 +161,16 @@ class LoginService:
                                 menu and menu.status == 0 and not menu.is_deleted
                                 and (not inactive_duty or menu.permission == "module_perf:dashboard:query")
                             ):
+                                if (
+                                    role.code == ROLE_SUPER_ADMIN
+                                    and identity_scoped
+                                    and identity_role_code != ROLE_SUPER_ADMIN
+                                    and (
+                                        (menu.permission or "").startswith("module_perf:index:")
+                                        or getattr(menu, "route_name", None) == "ModulePerfIndex"
+                                    )
+                                ):
+                                    continue
                                 menu_ids.append(menu.id)
                                 if menu.permission:
                                     permissions.append(menu.permission)

@@ -230,14 +230,23 @@
           >
             {{ t("module_perf.index.change.resubmit") }}
           </ElButton>
-          <template v-if="canAct">
-            <ElButton type="danger" plain :loading="actionLoading" @click="openReject">
-              {{ t("module_perf.index.change.reject") }}
-            </ElButton>
-            <ElButton type="primary" :loading="actionLoading" @click="handleApprove">
-              {{ t("module_perf.index.change.approve") }}
-            </ElButton>
-          </template>
+          <ElButton
+            v-if="canReject"
+            type="danger"
+            plain
+            :loading="actionLoading"
+            @click="openReject"
+          >
+            {{ t("module_perf.index.change.reject") }}
+          </ElButton>
+          <ElButton
+            v-if="canApprove"
+            type="primary"
+            :loading="actionLoading"
+            @click="handleApprove"
+          >
+            {{ t("module_perf.index.change.approve") }}
+          </ElButton>
         </div>
       </template>
     </FaDrawer>
@@ -271,6 +280,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
+import PerfInboxAPI from "@/api/module_perf/inbox";
 import PerfIndexAPI, {
   type PerfIndexApprovalHistoryItem,
   type PerfIndexChangeItem,
@@ -415,7 +425,7 @@ function rowActions(row: PerfIndexChangeItem): TableOperationAction[] {
       key: "detail",
       label: t("module_perf.index.common.detail"),
       artType: "view",
-      perm: "module_perf:index:query",
+      perm: "module_perf:index:review",
       run: () => void openDetail(row),
     },
   ];
@@ -539,17 +549,54 @@ async function onResetSearch() {
 
 // ── 详情与审批 ──
 const detailVisible = ref(false);
-const detailItem = ref<PerfIndexChangeItem | null>(null);
+const detailItem = shallowRef<PerfIndexChangeItem | null>(null);
 const actionLoading = ref(false);
 const rejectVisible = ref(false);
 const rejectLoading = ref(false);
 const rejectReason = ref("");
 
-const canAct = computed(() => {
+const engineActions = ref<string[]>([]);
+
+const canActOnLegacy = computed(() => {
   const item = detailItem.value;
-  if (!item) return false;
-  return item.status.startsWith("pending_") && hasAuth("module_perf:index:approve");
+  if (!item || item.workflow_instance_id || userStore.basicInfo.admin_privilege) return false;
+
+  const legacyRoleByStatus: Record<string, string> = {
+    pending_ops: "president_office_ops",
+    pending_emt: "emt",
+    pending_coo: "coo",
+  };
+  const role = legacyRoleByStatus[item.status];
+  return Boolean(role && userStore.basicInfo.roles?.some((entry) => entry.code === role));
 });
+
+const canApprove = computed(() => canActOnLegacy.value || engineActions.value.includes("approve"));
+const canReject = computed(() => canActOnLegacy.value || engineActions.value.includes("reject"));
+
+async function showDetail(item: PerfIndexChangeItem) {
+  detailItem.value = item;
+  engineActions.value = [];
+  if (
+    !item.id ||
+    !item.workflow_instance_id ||
+    item.status !== "pending_workflow" ||
+    userStore.basicInfo.admin_privilege ||
+    !hasAuth("module_perf:index:approve")
+  )
+    return;
+  const res = await PerfInboxAPI.detail(
+    {
+      biz_type: "index_change",
+      biz_id: item.id,
+      instance_id: item.workflow_instance_id,
+    },
+    false
+  ).catch(() => null);
+  if (detailItem.value === item) {
+    // 待办中心只读；动作清单仍会按当前身份和实际待办返回。
+    engineActions.value = res?.data.data.actions.map(({ action }) => action) ?? [];
+  }
+}
 
 const canResubmit = computed(() => {
   const item = detailItem.value;
@@ -570,7 +617,7 @@ async function handleResubmit() {
     );
     actionLoading.value = true;
     const res = await PerfIndexAPI.resubmitChange({ id: Number(item.id) });
-    detailItem.value = res.data.data;
+    await showDetail(res.data.data);
     ElMessage.success(t("module_perf.index.change.resubmitSuccess"));
     await refreshUpdate();
   } catch {
@@ -583,8 +630,8 @@ async function handleResubmit() {
 async function openDetail(row: PerfIndexChangeItem) {
   if (row.id == null) return;
   const res = await PerfIndexAPI.getChangeDetail(Number(row.id));
-  detailItem.value = res.data.data;
   detailVisible.value = true;
+  await showDetail(res.data.data);
 }
 
 async function handleApprove() {
@@ -599,7 +646,7 @@ async function handleApprove() {
       id: Number(item.id),
       round: item.current_round,
     });
-    detailItem.value = res.data.data;
+    await showDetail(res.data.data);
     ElMessage.success(t("module_perf.index.change.approveSuccess"));
     await refreshUpdate();
   } catch {
@@ -628,7 +675,7 @@ async function handleReject() {
       round: item.current_round,
       reason: rejectReason.value.trim(),
     });
-    detailItem.value = res.data.data;
+    await showDetail(res.data.data);
     rejectVisible.value = false;
     ElMessage.success(t("module_perf.index.change.rejectSuccess"));
     await refreshUpdate();

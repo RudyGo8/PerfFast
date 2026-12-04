@@ -109,6 +109,7 @@ class IndexDuplicateOutSchema(BaseModel):
     name: str = Field(description="查询的指标名称")
     normalized_name: str = Field(description="归一化名称")
     matches: list[IndexDuplicateItem] = Field(default_factory=list, description="指标库同名指标")
+    has_in_flight: bool = Field(default=False, description="存在同名在途申请")
     applications: list[IndexDuplicateApplication] = Field(default_factory=list, description="在途新增申请")
     semantic_matches: list[IndexDuplicateItem] = Field(default_factory=list, description="AI 语义查重结果（P9 接入，当前为空）")
 

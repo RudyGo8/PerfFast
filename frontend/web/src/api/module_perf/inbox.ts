@@ -118,12 +118,16 @@ const PerfInboxAPI = {
     });
   },
 
-  detail(params: { biz_type: string; biz_id: number; instance_id?: number | null }) {
+  detail(
+    params: { biz_type: string; biz_id: number; instance_id?: number | null },
+    showErrorMessage = true
+  ) {
     return request<ApiResponse<PerfInboxDetail>>({
       url: `${API_PATH}/detail`,
       method: "get",
       params,
-    });
+      showErrorMessage,
+    } as ExtendedRequestConfig);
   },
 
   counts() {

@@ -28,7 +28,6 @@ from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogMo
 from app.modules.perf.constants import (
     ROLE_CEO,
     ROLE_COO,
-    ROLE_INDEX_COLLAB,
     ROLE_PRESIDENT_OFFICE_OPS,
 )
 from app.modules.perf.org.model import DeptProfileModel
@@ -76,7 +75,7 @@ _ROUND_FIELDS = {
 
 
 # 指标审批的只读范围：管理员之外，以下职责按业务口径可查看全部指标申请。
-FULL_INDEX_READ_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO, ROLE_INDEX_COLLAB})
+FULL_INDEX_READ_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO})
 
 
 def request_fingerprint(scene: str, payload: dict[str, Any]) -> str:
@@ -560,7 +559,7 @@ def _engine_participated(user_id: int) -> Any:
 async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> list[Any]:
     """指标审批列表的数据范围。
 
-    管理员、总裁办运营、COO/CEO 与指标协同管理角色看全部；其余职责按周期部门授权
+    管理员、总裁办运营、COO/CEO 看全部；其余职责按周期部门授权
     只看责任部门，同时保留本人发起、本人创建与本人已处理的单据。
     """
     if has_admin_privilege(auth):
@@ -693,7 +692,7 @@ class IndexChangeService:
         result = IndexChangeOutSchema.model_validate(obj)
         return result.model_copy(update={"workflow_instance_id": instance.id if instance else None})
 
-    async def approve(self, id: int, round_no: int | None) -> IndexChangeOutSchema:
+    async def approve(self, id: int, round_no: int | None, *, legacy_only: bool = False) -> IndexChangeOutSchema:
         """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。
 
         终态 `approved` 的重复请求直接返回原审批单：同一申请重复落地幂等，
@@ -701,21 +700,27 @@ class IndexChangeService:
         或总裁办运营/管理员，避免凭权限标识读取他人申请。
         """
         obj = await self._get_or_404(id, for_update=True)
+        if legacy_only and obj.status != STATUS_PENDING_COO:
+            raise CustomException(msg="无权审批该指标申请", code=RET.FORBIDDEN.code)
         if obj.status == STATUS_APPROVED:
             await self._assert_change_access(obj)
             return IndexChangeOutSchema.model_validate(obj)
         if obj.status not in CHANGE_ACTIVE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
+        self._assert_round(obj, round_no)
         from .workflow_adapter import act_index_change, workflow_instance_for_change
 
         if await workflow_instance_for_change(self.db, obj.id) is not None:
+            if legacy_only:
+                raise CustomException(msg="无权审批该指标申请", code=RET.FORBIDDEN.code)
             await act_index_change(self.db, self.auth, obj, "approve")
             await self.db.refresh(obj)
             return await self.detail(obj.id)
         # 没有流程实例的申请只允许存量在途单据按旧轮次办结；新申请不得回退旧规则。
         if obj.status not in LEGACY_CHANGE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
-        self._assert_round(obj, round_no)
+        self._assert_legacy_round(obj)
+        await self._assert_change_access(obj)
 
         from_status = obj.status
         current_round = obj.current_round
@@ -746,20 +751,26 @@ class IndexChangeService:
         await self.db.refresh(obj)
         return IndexChangeOutSchema.model_validate(obj)
 
-    async def reject(self, id: int, round_no: int | None, reason: str) -> IndexChangeOutSchema:
+    async def reject(self, id: int, round_no: int | None, reason: str, *, legacy_only: bool = False) -> IndexChangeOutSchema:
         """审批驳回：直接终态，候选收录单保持同一行（状态转 rejected）。"""
         obj = await self._get_or_404(id, for_update=True)
+        if legacy_only and obj.status != STATUS_PENDING_COO:
+            raise CustomException(msg="无权审批该指标申请", code=RET.FORBIDDEN.code)
         if obj.status not in CHANGE_ACTIVE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
+        self._assert_round(obj, round_no)
         from .workflow_adapter import act_index_change, workflow_instance_for_change
 
         if await workflow_instance_for_change(self.db, obj.id) is not None:
+            if legacy_only:
+                raise CustomException(msg="无权审批该指标申请", code=RET.FORBIDDEN.code)
             await act_index_change(self.db, self.auth, obj, "reject", comment=reason)
             await self.db.refresh(obj)
             return await self.detail(obj.id)
         if obj.status not in LEGACY_CHANGE_STATUSES:
             raise CustomException(msg="当前状态不允许审批", code=RET.CONFLICT.code)
-        self._assert_round(obj, round_no)
+        self._assert_legacy_round(obj)
+        await self._assert_change_access(obj)
 
         from_status = obj.status
         current_round = obj.current_round
@@ -816,6 +827,9 @@ class IndexChangeService:
                 msg=f"当前审批轮次为第 {obj.current_round} 轮，请刷新后重试",
                 code=RET.CONFLICT.code,
             )
+
+    @staticmethod
+    def _assert_legacy_round(obj: IndexChangeModel) -> None:
         if obj.current_round not in ROUND_ROLE:
             raise CustomException(msg="审批轮次异常", code=RET.CONFLICT.code)
 

@@ -62,7 +62,7 @@ export interface PerfIndexForm extends BaseFormType {
   history?: string | null;
   change_reason?: string | null;
   /** 已明确确认同名指标仍继续新增 */
-  duplicate_confirmed?: boolean;
+  duplicate_confirmed: boolean;
   /** 客户端幂等键（同一申请人重复提交返回原申请） */
   request_id?: string;
 }
@@ -93,6 +93,7 @@ export interface PerfIndexDuplicateResult {
   name: string;
   normalized_name: string;
   matches: PerfIndexDuplicateMatch[];
+  has_in_flight: boolean;
   applications: PerfIndexDuplicateApplication[];
   semantic_matches: PerfIndexDuplicateMatch[];
 }
@@ -231,6 +232,9 @@ export interface PerfPendingIndexItem extends BaseType {
   /** 已预留的指标编号（发起收录时分配） */
   code?: string | null;
   index_type: string;
+  attribute?: PerfIndexAttribute | null;
+  /** 收录时补充的取数源部门名称 */
+  data_source_name?: string | null;
   measurement_dimension?: string | null;
   annual_target_value?: string | null;
   weight?: string | null;
@@ -279,7 +283,7 @@ export interface PerfPendingSubmitForm {
   source_dept_id?: number;
   responsible_dept_id?: number;
   definition?: string;
-  duplicate_confirmed?: boolean;
+  duplicate_confirmed: boolean;
 }
 
 const PerfIndexAPI = {

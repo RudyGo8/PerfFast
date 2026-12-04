@@ -1,6 +1,9 @@
 """P2.5 待办中心路由：权限、参数绑定与响应结构。"""
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from app.modules.perf.inbox.controller import InboxRouter
 
 
 def test_inbox_meta_lists_business_flows(test_client: TestClient, auth_headers: dict[str, str]) -> None:
@@ -47,3 +50,12 @@ def test_inbox_detail_requires_participation(test_client: TestClient, auth_heade
         params={"biz_type": "contract", "biz_id": 999999},
     )
     assert response.status_code in {403, 404}, response.text
+
+
+def test_inbox_query_schema_exposes_filters_alongside_kind() -> None:
+    app = FastAPI()
+    app.include_router(InboxRouter)
+    parameters = app.openapi()["paths"]["/inbox/list"]["get"]["parameters"]
+    query_names = {parameter["name"] for parameter in parameters if parameter["in"] == "query"}
+    assert {"kind", "flow_type", "keyword", "page_no", "page_size"} <= query_names
+    assert "search" not in query_names

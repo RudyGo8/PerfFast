@@ -286,7 +286,7 @@ class PendingIndexService:
         name_norm = normalize_index_name(name)
         await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
         duplicate = await IndexLibraryService(self.auth, self.db).check_duplicate(name)
-        if duplicate.applications:
+        if duplicate.has_in_flight:
             raise CustomException(
                 msg="该指标已有在途的新增/收录申请，请勿重复提交",
                 code=RET.CONFLICT.code,

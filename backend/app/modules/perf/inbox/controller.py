@@ -39,8 +39,7 @@ async def get_inbox_list_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     page: Annotated[PaginationQueryParam, Depends()],
     kind: Annotated[str, Query(description="分类（todo/done/initiated/cc）")],
-    # 查询模型必须带默认值：否则 FastAPI 会把 `search` 当成单个必填 query 参数，不会展开字段。
-    search: Annotated[InboxQueryParam, Query(description="统一任务查询条件")] = InboxQueryParam(),
+    search: Annotated[InboxQueryParam, Depends()],
 ) -> JSONResponse:
     result = await InboxService(auth, db).page(
         kind, page_no=page.page_no, page_size=page.page_size, search=search

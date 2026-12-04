@@ -26,6 +26,7 @@ from .change_service import (
     apply_direct_change,
     create_change_record,
     current_period_id,
+    index_change_read_conditions,
     index_snapshot,
     request_fingerprint,
     resolve_responsible_dept,
@@ -298,7 +299,7 @@ class IndexLibraryService:
         name_norm = normalize_index_name(data.name)
         await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
         duplicate = await self._duplicate_snapshot(data.name)
-        if duplicate.applications:
+        if duplicate.has_in_flight:
             raise CustomException(
                 msg="该指标已有待审批的新增申请，请勿重复提交",
                 code=RET.CONFLICT.code,
@@ -646,6 +647,19 @@ class IndexLibraryService:
                 .order_by(IndexChangeModel.applied_at.desc(), IndexChangeModel.id.desc())
             )
         ).scalars().all()
+        conflicts = [
+            row for row in application_rows
+            if row.id != exclude_change_id
+            and normalize_index_name(row.index_name or (row.after_data or {}).get("name")) == norm
+        ]
+        visible_ids: set[int] = set()
+        if conflicts:
+            visible_ids = set(await self.db.scalars(
+                select(IndexChangeModel.id).where(
+                    IndexChangeModel.id.in_([row.id for row in conflicts]),
+                    *await index_change_read_conditions(self.auth, self.db),
+                )
+            ))
         applications = [
             IndexDuplicateApplication(
                 id=row.id,
@@ -656,14 +670,14 @@ class IndexLibraryService:
                 applicant_name=row.applicant_name,
                 applied_at=row.applied_at,
             )
-            for row in application_rows
-            if row.id != exclude_change_id
-            and normalize_index_name(row.index_name or (row.after_data or {}).get("name")) == norm
+            for row in conflicts
+            if row.id in visible_ids
         ]
         return IndexDuplicateOutSchema(
             name=name,
             normalized_name=norm,
             matches=matches,
+            has_in_flight=bool(conflicts),
             applications=applications,
         )
 

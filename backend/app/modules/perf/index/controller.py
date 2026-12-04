@@ -67,7 +67,7 @@ async def get_index_meta_controller(
 
 @PerfIndexRouter.get("/duplicate", summary="指标名称查重", response_model=ResponseSchema[IndexDuplicateOutSchema])
 async def check_index_duplicate_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add", "module_perf:index:submit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     name: Annotated[str, Query(min_length=1, max_length=500, description="指标名称")],
 ) -> JSONResponse:
@@ -129,7 +129,7 @@ async def delete_index_controller(
 # ============================ 指标变更审批 ============================
 @PerfIndexRouter.get("/change/list", summary="查询指标变更审批列表", response_model=ResponseSchema[PageResultSchema[IndexChangeOutSchema]])
 async def get_index_change_list_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:review"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     page: Annotated[PaginationQueryParam, Depends()],
     search: Annotated[IndexChangeQueryParam, Query(description="变更审批查询条件")],
@@ -144,7 +144,7 @@ async def get_index_change_list_controller(
 
 @PerfIndexRouter.get("/change/detail/{id}", summary="查询指标变更审批详情", response_model=ResponseSchema[IndexChangeOutSchema])
 async def get_index_change_detail_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:review"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="审批单ID", ge=1)],
 ) -> JSONResponse:
@@ -154,21 +154,26 @@ async def get_index_change_detail_controller(
 
 @PerfIndexRouter.post("/change/approve", summary="指标变更审批通过", response_model=ResponseSchema[IndexChangeOutSchema])
 async def approve_index_change_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:approve"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:approve", "module_perf:index:review"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[IndexApproveSchema, Body(description="审批通过参数")],
 ) -> JSONResponse:
-    result: IndexChangeOutSchema = await IndexChangeService(auth, db).approve(id=data.id, round_no=data.round)
+    result: IndexChangeOutSchema = await IndexChangeService(auth, db).approve(
+        id=data.id, round_no=data.round, legacy_only="module_perf:index:approve" not in auth.permissions
+    )
     return SuccessResponse(data=result, msg="审批通过成功")
 
 
 @PerfIndexRouter.post("/change/reject", summary="指标变更审批驳回", response_model=ResponseSchema[IndexChangeOutSchema])
 async def reject_index_change_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:approve"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:approve", "module_perf:index:review"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[IndexRejectSchema, Body(description="审批驳回参数")],
 ) -> JSONResponse:
-    result: IndexChangeOutSchema = await IndexChangeService(auth, db).reject(id=data.id, round_no=data.round, reason=data.reason)
+    result: IndexChangeOutSchema = await IndexChangeService(auth, db).reject(
+        id=data.id, round_no=data.round, reason=data.reason,
+        legacy_only="module_perf:index:approve" not in auth.permissions,
+    )
     return SuccessResponse(data=result, msg="审批驳回成功")
 
 
@@ -189,7 +194,7 @@ async def resubmit_index_change_controller(
 # ============================ 待确认指标库 ============================
 @PerfIndexRouter.get("/pending/list", summary="查询待确认指标列表", response_model=ResponseSchema[PageResultSchema[PendingIndexOutSchema]])
 async def get_pending_index_list_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:pending"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     page: Annotated[PaginationQueryParam, Depends()],
     search: Annotated[PendingIndexQueryParam, Query(description="待确认指标查询条件")],
@@ -204,7 +209,7 @@ async def get_pending_index_list_controller(
 
 @PerfIndexRouter.post("/pending/create", status_code=status.HTTP_201_CREATED, summary="新建待确认指标", response_model=ResponseSchema[PendingIndexOutSchema])
 async def create_pending_index_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:pending_add"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[PendingIndexCreateSchema, Body(description="待确认指标创建参数")],
 ) -> JSONResponse:
@@ -214,7 +219,7 @@ async def create_pending_index_controller(
 
 @PerfIndexRouter.put("/pending/update/{id}", summary="修改待确认指标", response_model=ResponseSchema[PendingIndexOutSchema])
 async def update_pending_index_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:pending_edit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="候选ID", ge=1)],
     data: Annotated[PendingIndexUpdateSchema, Body(description="待确认指标修改参数")],
@@ -225,7 +230,7 @@ async def update_pending_index_controller(
 
 @PerfIndexRouter.delete("/pending/delete", summary="删除待确认指标", response_model=ResponseSchema[dict])
 async def delete_pending_index_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:delete"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:pending_delete"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     ids: Annotated[list[int], Body(description="候选ID列表")],
 ) -> JSONResponse:

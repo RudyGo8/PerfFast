@@ -1,8 +1,6 @@
-"""P3.4 PostgreSQL 业务验收：指标新增/变更/废弃/收录四类审批闭环。
+"""在当前开发库复用现有用户、角色和 26H2 映射验收指标审批。
 
-复用开发库现有用户、13 种角色与 26H2 人员映射；不新增测试用户/角色，不修改正式
-环境密码或授权。测试只创建名称前缀 `P34-` 的申请和编码含 `p34_` 的流程定义，
-结束后按前缀清理，不触碰其它业务数据。
+用本轮唯一前缀清理申请、流程与关联数据。库内已启用指标流程时停止验收。
 """
 
 from __future__ import annotations
@@ -13,7 +11,7 @@ from dataclasses import dataclass, field
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, select, text
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.common.enums import RET
@@ -62,7 +60,6 @@ from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
-from tests.index_workflow_support import disable_enabled_index_workflows
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -71,9 +68,6 @@ pytestmark = [
         reason="需要开发/独立 PostgreSQL 库与 26H2 真实人员映射",
     ),
 ]
-
-NAME_PREFIX = "P34-"
-
 
 @dataclass
 class PgData:
@@ -90,16 +84,20 @@ class PgData:
     ops: list[tuple[int, str]] = field(default_factory=list)
     coo: tuple[int, str] = (0, "")
     admin: tuple[int, str] = (0, "")
-    suffix: str = ""
+    suffix: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+    @property
+    def name_prefix(self) -> str:
+        return f"P36-{self.suffix}-"
 
 
 async def _create_definitions(db, suffix: str, document: dict) -> dict[str, int]:
     result: dict[str, int] = {}
     for scene in ("create", "update", "delete", "inclusion"):
-        code = f"index_{scene}_p34_{suffix}"
+        code = f"index_{scene}_p36_{suffix}"
         definition = WorkflowDefinitionModel(
             code=code,
-            name=f"P3.4 {scene} 业务验收流程",
+            name=f"P3.6 {scene} 业务验收流程",
             biz_type="index_change",
             status="enabled",
         )
@@ -153,10 +151,10 @@ def _document() -> dict:
     }
 
 
-async def _cleanup(db) -> None:
+async def _cleanup(db, data: PgData) -> None:
     change_ids = (
         await db.execute(
-            select(IndexChangeModel.id).where(IndexChangeModel.index_name.like(f"{NAME_PREFIX}%"))
+            select(IndexChangeModel.id).where(IndexChangeModel.index_name.like(f"{data.name_prefix}%"))
         )
     ).scalars().all()
     if change_ids:
@@ -172,6 +170,7 @@ async def _cleanup(db) -> None:
             outbox_ids = (
                 await db.execute(
                     select(WorkflowOutboxModel.id).where(
+                        WorkflowOutboxModel.aggregate_type == "instance",
                         WorkflowOutboxModel.aggregate_id.in_([str(item) for item in instance_ids])
                     )
                 )
@@ -202,9 +201,8 @@ async def _cleanup(db) -> None:
     definition_ids = (
         await db.execute(
             select(WorkflowDefinitionModel.id).where(
-                or_(
-                    WorkflowDefinitionModel.code.like("index_%_p34_%"),
-                    WorkflowDefinitionModel.code.like("index_create_p26_%"),
+                WorkflowDefinitionModel.code.in_(
+                    f"index_{scene}_p36_{data.suffix}" for scene in ("create", "update", "delete", "inclusion")
                 )
             )
         )
@@ -232,8 +230,12 @@ async def pg():
     maker = async_sessionmaker(engine, expire_on_commit=False)
     data = PgData()
     async with maker() as db, db.begin():
-        await _cleanup(db)
-        await disable_enabled_index_workflows(db)
+        active = await db.scalar(select(WorkflowDefinitionModel.code).where(
+            WorkflowDefinitionModel.biz_type == "index_change",
+            WorkflowDefinitionModel.status == "enabled",
+            WorkflowDefinitionModel.is_deleted.is_(False),
+        ).limit(1))
+        assert active is None, f"开发库已有启用的指标流程 {active}，停止以保护现有配置"
         period = await db.scalar(
             select(PeriodModel).where(
                 PeriodModel.period_code == "26H2",
@@ -329,13 +331,12 @@ async def pg():
         )
         assert admin is not None and admin.is_superuser, "测试库必须保留既有超级管理员账号"
         data.admin = (admin.id, admin.name or "")
-        data.suffix = uuid.uuid4().hex[:8]
         await _create_definitions(db, data.suffix, _document())
     try:
         yield data, maker
     finally:
         async with maker() as db, db.begin():
-            await _cleanup(db)
+            await _cleanup(db, data)
         await engine.dispose()
 
 
@@ -416,7 +417,7 @@ async def _inbox_total(maker, auth: AuthSchema, kind: str, keyword: str) -> int:
 # --------------------------------------------------------------------------- #
 async def test_create_update_delete_full_chain(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}四类闭环-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}四类闭环-{uuid.uuid4().hex[:8]}"
     change_id = await _create(data, maker, name)
 
     async with maker() as db:
@@ -516,7 +517,7 @@ async def test_create_update_delete_full_chain(pg) -> None:
 # --------------------------------------------------------------------------- #
 async def test_pending_inclusion_uses_creator_and_responsible_dept(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}收录-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}收录-{uuid.uuid4().hex[:8]}"
     async with maker() as db, db.begin():
         candidate = await PendingIndexService(_ops_auth(data), db).create(
             PendingIndexCreateSchema(
@@ -573,11 +574,11 @@ async def test_pending_inclusion_uses_creator_and_responsible_dept(pg) -> None:
 # --------------------------------------------------------------------------- #
 async def test_missing_scene_definition_refuses_new_submission(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}无流程拒绝-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}无流程拒绝-{uuid.uuid4().hex[:8]}"
     async with maker() as db, db.begin():
         definition = await db.scalar(
             select(WorkflowDefinitionModel).where(
-                WorkflowDefinitionModel.code == f"index_create_p34_{data.suffix}"
+                WorkflowDefinitionModel.code == f"index_create_p36_{data.suffix}"
             )
         )
         assert definition is not None
@@ -592,7 +593,7 @@ async def test_missing_scene_definition_refuses_new_submission(pg) -> None:
         ) == 0
         definition = await db.scalar(
             select(WorkflowDefinitionModel).where(
-                WorkflowDefinitionModel.code == f"index_create_p34_{data.suffix}"
+                WorkflowDefinitionModel.code == f"index_create_p36_{data.suffix}"
             )
         )
         assert definition is not None
@@ -601,7 +602,7 @@ async def test_missing_scene_definition_refuses_new_submission(pg) -> None:
 
 async def test_legacy_in_flight_application_still_completes(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}旧流程-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}旧流程-{uuid.uuid4().hex[:8]}"
     async with maker() as db, db.begin():
         row = IndexChangeModel(
             change_no=f"IC9{uuid.uuid4().hex[:6].upper()}",
@@ -642,7 +643,7 @@ async def test_legacy_in_flight_application_still_completes(pg) -> None:
 
 async def test_admin_direct_create_has_no_engine_instance(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}管理员直增-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}管理员直增-{uuid.uuid4().hex[:8]}"
     async with maker() as db, db.begin():
         change = await IndexLibraryService(_admin_auth(data), db).create_application(
             IndexCreateSchema(
@@ -676,7 +677,7 @@ async def test_admin_direct_create_has_no_engine_instance(pg) -> None:
         async with maker() as db, db.begin():
             await IndexLibraryService(business_admin, db).create_application(
                 IndexCreateSchema(
-                    name=f"{NAME_PREFIX}切身份-{uuid.uuid4().hex[:8]}",
+                    name=f"{data.name_prefix}切身份-{uuid.uuid4().hex[:8]}",
                     index_type="业务指标",
                     definition="不应落库",
                     source_dept_id=data.source_dept_id,
@@ -688,7 +689,7 @@ async def test_admin_direct_create_has_no_engine_instance(pg) -> None:
 
 async def test_approval_list_and_detail_respect_department_scope(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}数据范围-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}数据范围-{uuid.uuid4().hex[:8]}"
     change_id = await _create(data, maker, name)
     async with maker() as db:
         applicant_page = await IndexChangeService(_applicant_auth(data), db).page(
@@ -716,7 +717,7 @@ async def test_approval_list_and_detail_respect_department_scope(pg) -> None:
 
 async def test_request_fingerprint_rejects_reused_key_with_new_content(pg) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}指纹-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}指纹-{uuid.uuid4().hex[:8]}"
     request_id = f"p34-{uuid.uuid4().hex[:8]}"
     first = await _create(data, maker, name, request_id=request_id)
     again = await _create(data, maker, name, request_id=request_id)
@@ -734,7 +735,7 @@ async def test_request_fingerprint_rejects_reused_key_with_new_content(pg) -> No
 
 async def test_inclusion_landing_failure_rolls_back_approval_state(pg, monkeypatch) -> None:
     data, maker = pg
-    name = f"{NAME_PREFIX}回滚-{uuid.uuid4().hex[:8]}"
+    name = f"{data.name_prefix}回滚-{uuid.uuid4().hex[:8]}"
     async with maker() as db, db.begin():
         candidate = await PendingIndexService(_ops_auth(data), db).create(
             PendingIndexCreateSchema(index_name=name, index_type="业务指标")
@@ -799,3 +800,60 @@ async def test_index_collab_role_has_initiation_permissions(pg) -> None:
             ).scalars().all()
         )
         assert {"module_perf:index:add", "module_perf:index:edit", "module_perf:index:delete"} <= granted
+    assert granted.isdisjoint({
+        "module_perf:index:approve",
+        "module_perf:index:submit",
+        "module_perf:index:pending_add",
+        "module_perf:index:pending_edit",
+        "module_perf:index:pending_delete",
+    })
+
+
+async def test_index_page_grants_match_role_matrix() -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with engine.connect() as db:
+            rows = (await db.execute(text("""
+                SELECT r.code, m.route_name
+                FROM sys_role r
+                LEFT JOIN sys_role_menus rm ON rm.role_id = r.id
+                LEFT JOIN sys_menu m ON m.id = rm.menu_id AND m.route_name IN (
+                    'ModulePerfIndexManagement', 'ModulePerfIndexLibrary',
+                    'ModulePerfIndexChangeApproval', 'ModulePerfPendingIndexLibrary'
+                )
+                WHERE r.status = 0 AND NOT r.is_deleted
+            """))).all()
+    finally:
+        await engine.dispose()
+    pages = {
+        "management": "ModulePerfIndexManagement",
+        "library": "ModulePerfIndexLibrary",
+        "review": "ModulePerfIndexChangeApproval",
+        "pending": "ModulePerfPendingIndexLibrary",
+    }
+    actual = {}
+    for code, route in rows:
+        actual.setdefault(code, set())
+        if route:
+            actual[code].add(route)
+    all_pages = tuple(pages)
+    expected = {
+        "SUPER_ADMIN": all_pages,
+        "president_office_ops": all_pages,
+        "coo": all_pages,
+        "ceo": all_pages,
+        "emt": all_pages,
+        "dept_head": ("management", "library", "pending"),
+        "editor": all_pages,
+        "contract_party_a": ("library", "pending"),
+        "index_collab": all_pages,
+        "data_provider": ("library",),
+        "finance": ("library",),
+        "hrbp": ("library",),
+        "strategy_admin": ("library",),
+    }
+    assert {code: actual[code] for code in expected} == {
+        code: {pages[page] for page in page_names} for code, page_names in expected.items()
+    }
