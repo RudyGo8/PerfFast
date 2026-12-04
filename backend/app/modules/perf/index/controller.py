@@ -22,6 +22,7 @@ from .schema import (
     IndexChangeOutSchema,
     IndexChangeQueryParam,
     IndexCreateSchema,
+    IndexDuplicateOutSchema,
     IndexMetaOutSchema,
     IndexOutSchema,
     IndexQueryParam,
@@ -61,6 +62,16 @@ async def get_index_meta_controller(
 ) -> JSONResponse:
     result: IndexMetaOutSchema = await IndexLibraryService(auth, db).meta()
     return SuccessResponse(data=result, msg="查询指标筛选项成功")
+
+
+@PerfIndexRouter.get("/duplicate", summary="指标名称查重", response_model=ResponseSchema[IndexDuplicateOutSchema])
+async def check_index_duplicate_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    name: Annotated[str, Query(min_length=1, max_length=500, description="指标名称")],
+) -> JSONResponse:
+    result: IndexDuplicateOutSchema = await IndexLibraryService(auth, db).check_duplicate(name=name)
+    return SuccessResponse(data=result, msg="指标查重成功")
 
 
 @PerfIndexRouter.get("/detail/{id}", summary="查询指标详情", response_model=ResponseSchema[IndexOutSchema])

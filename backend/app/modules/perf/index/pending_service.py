@@ -16,19 +16,35 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.system.dept.model import DeptModel
+from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
+from app.modules.perf.org.scope import get_user_role_codes
 
-from .change_service import create_change_record
+from .change_service import (
+    acquire_transaction_lock,
+    allocate_index_code,
+    append_history,
+    applicant_identity,
+    create_change_record,
+    validate_required_fields,
+    validate_source_dept,
+)
 from .constants import (
     CHANGE_ACTIVE_STATUSES,
     CHANGE_CREATE,
+    INDEX_TYPES,
     PENDING_STATUS_MAP,
     STATUS_PENDING,
     STATUS_PENDING_OPS,
     STATUS_REJECTED,
+    index_code_prefix,
+    index_type_filter_values,
+    normalize_index_name,
+    normalize_index_type,
 )
+from .library_service import IndexLibraryService
 from .model import IndexChangeModel
 from .schema import (
     PendingIndexCreateSchema,
@@ -49,8 +65,12 @@ _FIELD_MAP = {
     "annual_target_value": "annualTargetValue",
     "weight": "weight",
     "cap_score": "capScore",
+    "source_type": "sourceType",
+    "source_contract_id": "sourceContractId",
+    "source_contract_uuid": "sourceContractUuid",
     "source_contract_name": "sourceContractName",
     "source_dept_name": "sourceDeptName",
+    "owner_dept_name": "ownerDeptName",
 }
 
 
@@ -75,7 +95,8 @@ class PendingIndexService:
             if search.index_name:
                 conditions.append(IndexChangeModel.index_name.ilike(f"%{search.index_name}%"))
             if search.index_type:
-                conditions.append(IndexChangeModel.after_data["indexType"].as_string() == search.index_type)
+                # 候选池可能残留旧类型全称，筛选同时命中简称与旧名
+                conditions.append(IndexChangeModel.after_data["indexType"].as_string().in_(index_type_filter_values(search.index_type)))
             if search.status:
                 mapped = PENDING_STATUS_MAP.get(search.status)
                 if mapped is None:
@@ -90,6 +111,7 @@ class PendingIndexService:
                     or_(
                         IndexChangeModel.after_data["sourceContractName"].as_string().ilike(keyword),
                         IndexChangeModel.after_data["sourceDeptName"].as_string().ilike(keyword),
+                        IndexChangeModel.after_data["ownerDeptName"].as_string().ilike(keyword),
                     )
                 )
 
@@ -107,7 +129,10 @@ class PendingIndexService:
     async def create(self, data: PendingIndexCreateSchema) -> PendingIndexOutSchema:
         """手工新建候选（待收录，不发起审批）。"""
         after = self._build_after(data.model_dump(exclude_unset=True))
+        after.setdefault("sourceType", "manual")
+        after["creatorId"] = self.auth.user.id
         after["creatorName"] = self.auth.user.name
+        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
         obj = await create_change_record(
             self.db,
             applicant_id=self.auth.user.id,
@@ -118,11 +143,17 @@ class PendingIndexService:
             is_pending_inclusion=True,
             total_rounds=1,
             status=STATUS_PENDING,
+            name_norm=normalize_index_name(data.index_name),
+            applicant_dept_name=applicant_dept_name,
+            applicant_role_names=applicant_role_names,
+            history_action="create",
+            submit_count=0,
         )
         return PendingIndexOutSchema.from_model(obj)
 
     async def update(self, id: int, data: PendingIndexUpdateSchema) -> PendingIndexOutSchema:
-        obj = await self._get_candidate_or_404(id)
+        await self._assert_manager()
+        obj = await self._get_candidate_or_404(id, for_update=True)
         self._assert_editable(obj, "审批中不可编辑")
 
         patch = data.model_dump(exclude_unset=True)
@@ -130,11 +161,30 @@ class PendingIndexService:
         after.update(self._build_after(patch))
         if "index_name" in patch and patch["index_name"]:
             obj.index_name = patch["index_name"]
+            obj.name_norm = normalize_index_name(patch["index_name"])
         obj.after_data = after
-        # 旧系统口径：已驳回的候选再次编辑后回到「待收录」
+        # 旧系统口径：已驳回的候选再次编辑后回到「待收录」，审批记录进入历史
         if obj.status == STATUS_REJECTED:
+            from_status = obj.status
             obj.status = STATUS_PENDING
             self._clear_approvals(obj)
+            append_history(
+                obj,
+                "edit",
+                operator_id=self.auth.user.id,
+                operator_name=self.auth.user.name,
+                from_status=from_status,
+                reason="驳回后重新编辑",
+                detail={"fields": sorted(patch)},
+            )
+        else:
+            append_history(
+                obj,
+                "edit",
+                operator_id=self.auth.user.id,
+                operator_name=self.auth.user.name,
+                detail={"fields": sorted(patch)},
+            )
         obj.updated_id = self.auth.user.id
         await self.db.flush()
         await self.db.refresh(obj)
@@ -143,9 +193,10 @@ class PendingIndexService:
     async def delete(self, ids: list[int]) -> int:
         if not ids:
             raise CustomException(msg="请选择要删除的候选", code=RET.PARAMERR.code)
+        await self._assert_manager()
         count = 0
         for candidate_id in sorted(set(ids)):
-            obj = await self._get_candidate_or_404(candidate_id)
+            obj = await self._get_candidate_or_404(candidate_id, for_update=True)
             self._assert_editable(obj, "审批中不可删除")
             obj.is_deleted = True
             obj.deleted_time = datetime.now(UTC)
@@ -155,39 +206,96 @@ class PendingIndexService:
         return count
 
     async def submit(self, data: PendingIndexSubmitSchema) -> PendingIndexOutSchema:
-        """发起收录审批（总裁办单级），通过后由审批服务落指标库。"""
-        obj = await self._get_candidate_or_404(data.id)
+        """发起收录审批（总裁办单级），通过后按预留编号落指标库。
+
+        复用新增指标的字段校验、编号与查重规则：同名指标须显式确认，
+        命中在途新增申请直接拒绝；同名校验与状态变更由行锁 + advisory lock
+        串行化，避免并发重复收录。
+        """
+        await self._assert_manager()
+        obj = await self._get_candidate_or_404(data.id, for_update=True)
         self._assert_editable(obj, "当前状态不可发起收录审批")
 
         after = dict(obj.after_data or {})
-        after["category"] = data.category
+        name = str(after.get("name") or obj.index_name or "").strip()
+        index_type = normalize_index_type(str(after.get("indexType") or ""))
+        if index_type not in INDEX_TYPES:
+            raise CustomException(msg=f"指标类型无效：{index_type!r}，请先修正候选指标", code=RET.PARAMERR.code)
+        after["indexType"] = index_type
+        after["category"] = data.category or "未分类"
         after["definition"] = data.definition
         after["attribute"] = data.attribute
         after["dataSourceId"] = data.source_dept_id
-        after["dataSourceName"] = await self._dept_name(data.source_dept_id)
+        after["dataSourceName"] = await validate_source_dept(self.db, data.source_dept_id)
         after["isPendingIndexInclusion"] = True
+        validate_required_fields(after)
+
+        name_norm = normalize_index_name(name)
+        await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
+        duplicate = await IndexLibraryService(self.auth, self.db).check_duplicate(name)
+        if duplicate.applications:
+            raise CustomException(
+                msg="该指标已有在途的新增/收录申请，请勿重复提交",
+                code=RET.CONFLICT.code,
+                data=duplicate.model_dump(),
+            )
+        if duplicate.matches and not data.duplicate_confirmed:
+            raise CustomException(
+                msg=f"发现 {len(duplicate.matches)} 个同名指标，请确认继续收录",
+                code=RET.CONFLICT.code,
+                data=duplicate.model_dump(),
+            )
+
+        # 已驳回候选再次提交沿用原编号；类型改了才重新分配（旧编号作废不复用）
+        code = str(after.get("code") or "").strip()
+        if not code.startswith(index_code_prefix(index_type)):
+            after["code"] = await allocate_index_code(self.db, index_type)
         obj.after_data = after
+        obj.name_norm = name_norm
+        obj.duplicate_confirmed = bool(duplicate.matches and data.duplicate_confirmed)
+        obj.duplicate_matches = [match.model_dump() for match in duplicate.matches] if duplicate.matches else None
+        previous_status = obj.status
         obj.status = STATUS_PENDING_OPS
         obj.current_round = 1
         obj.total_rounds = 1
+        obj.submit_count = (obj.submit_count if obj.submit_count is not None else 0) + 1
         obj.applied_at = datetime.now(UTC)
         obj.applicant_id = self.auth.user.id
         obj.applicant_name = self.auth.user.name
+        obj.applicant_dept_name, obj.applicant_role_names = await applicant_identity(self.db, self.auth)
         obj.updated_id = self.auth.user.id
         self._clear_approvals(obj)
+        append_history(
+            obj,
+            "submit",
+            operator_id=self.auth.user.id,
+            operator_name=self.auth.user.name,
+            from_status=previous_status,
+            detail={"code": after.get("code")},
+        )
         await self.db.flush()
         await self.db.refresh(obj)
         return PendingIndexOutSchema.from_model(obj)
 
+    async def _assert_manager(self) -> None:
+        """候选编辑/删除/收录仅管理员或总裁办运营；与接口权限独立，防止越权调用。"""
+        if has_admin_privilege(self.auth):
+            return
+        if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db):
+            return
+        raise CustomException(msg="仅管理员或总裁办运营可维护待确认指标", code=RET.FORBIDDEN.code)
+
     # ------------------------------------------------------------------ #
     # 内部辅助
     # ------------------------------------------------------------------ #
-    async def _get_candidate_or_404(self, id: int) -> IndexChangeModel:
+    async def _get_candidate_or_404(self, id: int, for_update: bool = False) -> IndexChangeModel:
         stmt = select(IndexChangeModel).where(
             IndexChangeModel.id == id,
             IndexChangeModel.is_pending_inclusion.is_(True),
             IndexChangeModel.is_deleted.is_(False),  # noqa: E712
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         obj = (await self.db.execute(stmt)).scalars().first()
         if obj is None:
             raise CustomException(msg="待确认指标不存在", code=RET.NOT_FOUND.code)
@@ -205,17 +313,6 @@ class PendingIndexService:
             if source_field in patch:
                 after[target_field] = patch[source_field]
         return after
-
-    async def _dept_name(self, dept_id: int | None) -> str | None:
-        """取数源部门名称；部门不存在时直接拒绝，避免审批通过后落库失败。"""
-        if dept_id is None:
-            return None
-        name = await self.db.scalar(
-            select(DeptModel.name).where(DeptModel.id == dept_id, DeptModel.is_deleted.is_(False))  # noqa: E712
-        )
-        if name is None:
-            raise CustomException(msg=f"取数源部门不存在: {dept_id}", code=RET.PARAMERR.code)
-        return name
 
     @staticmethod
     def _clear_approvals(obj: IndexChangeModel) -> None:

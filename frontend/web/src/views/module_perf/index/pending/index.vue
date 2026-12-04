@@ -122,6 +122,52 @@
         :show-submit="false"
         class="crud-dialog-art-form"
       />
+
+      <ElAlert
+        v-if="submitDuplicateApplications.length"
+        type="error"
+        :closable="false"
+        show-icon
+        class="mt-2"
+      >
+        <template #title>{{ labels.inFlightTitle }}</template>
+        <div class="text-xs">{{ labels.inFlightHint }}</div>
+      </ElAlert>
+
+      <template v-else-if="submitDuplicateMatches.length">
+        <ElAlert type="warning" :closable="false" show-icon class="mt-2">
+          <template #title>{{ labels.duplicateTitle }}</template>
+          <div class="text-xs">{{ labels.duplicateHint }}</div>
+        </ElAlert>
+        <ElTable
+          :data="submitDuplicateMatches"
+          size="small"
+          border
+          max-height="200"
+          row-key="id"
+          class="mt-2"
+        >
+          <ElTableColumn prop="name" :label="t('module_perf.index.common.name')" min-width="150" />
+          <ElTableColumn prop="code" :label="labels.code" width="90" />
+          <ElTableColumn
+            prop="index_type"
+            :label="t('module_perf.index.common.indexType')"
+            width="110"
+          />
+          <ElTableColumn prop="status" :label="t('module_perf.index.common.status')" width="80">
+            <template #default="{ row }">
+              {{
+                row.status === 0
+                  ? t("module_perf.index.common.enabled")
+                  : t("module_perf.index.common.disabled")
+              }}
+            </template>
+          </ElTableColumn>
+        </ElTable>
+        <ElCheckbox v-model="submitForm.duplicate_confirmed" class="mt-2">
+          {{ labels.duplicateConfirmedSubmit }}
+        </ElCheckbox>
+      </template>
     </FaDialog>
   </div>
 </template>
@@ -133,6 +179,8 @@ defineOptions({
 });
 
 import PerfIndexAPI, {
+  type PerfIndexDuplicateApplication,
+  type PerfIndexDuplicateMatch,
   type PerfIndexMeta,
   type PerfPendingIndexForm,
   type PerfPendingIndexItem,
@@ -149,7 +197,7 @@ import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaTableHeaderLeft from "@/components/tables/fa-table-header-left/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { renderTableOperationCell, resolveStatusColumns, type TableOperationAction } from "@utils";
-import { ElAlert, ElMessage, ElResult } from "element-plus";
+import { ElAlert, ElCheckbox, ElMessage, ElResult, ElTable, ElTableColumn } from "element-plus";
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
@@ -285,6 +333,12 @@ const {
         formatter: (row: PerfPendingIndexItem) => row.index_name || "—",
       },
       {
+        prop: "code",
+        label: labels.value.code,
+        width: 100,
+        formatter: (row: PerfPendingIndexItem) => row.code || "—",
+      },
+      {
         prop: "index_type",
         label: t("module_perf.index.common.indexType"),
         width: 160,
@@ -326,6 +380,12 @@ const {
         label: t("module_perf.index.pending.sourceDept"),
         width: 150,
         formatter: (row: PerfPendingIndexItem) => row.source_dept_name || "—",
+      },
+      {
+        prop: "owner_dept_name",
+        label: labels.value.ownerDept,
+        width: 150,
+        formatter: (row: PerfPendingIndexItem) => row.owner_dept_name || "—",
       },
       {
         prop: "creator_name",
@@ -401,8 +461,12 @@ const initialForm: PerfPendingIndexForm = {
   annual_target_value: undefined,
   weight: undefined,
   cap_score: undefined,
+  source_type: undefined,
+  source_contract_id: undefined,
+  source_contract_uuid: undefined,
   source_contract_name: undefined,
   source_dept_name: undefined,
+  owner_dept_name: undefined,
 };
 const formData = ref<PerfPendingIndexForm>({ ...initialForm });
 
@@ -504,10 +568,17 @@ const formItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "owner_dept_name",
+    label: labels.value.ownerDept,
+    type: "input",
+    span: 12,
+    props: { placeholder: t("module_perf.index.pending.sourceDeptPlaceholder"), maxlength: 200 },
+  },
+  {
     key: "source_dept_name",
     label: t("module_perf.index.pending.sourceDept"),
     type: "input",
-    span: 24,
+    span: 12,
     props: { placeholder: t("module_perf.index.pending.sourceDeptPlaceholder"), maxlength: 200 },
   },
 ]);
@@ -543,12 +614,15 @@ const submitVisible = ref(false);
 const submitActionLoading = ref(false);
 const submitItem = ref<PerfPendingIndexItem | null>(null);
 const submitFormRef = ref<InstanceType<typeof FaForm> | null>(null);
+const submitDuplicateMatches = ref<PerfIndexDuplicateMatch[]>([]);
+const submitDuplicateApplications = ref<PerfIndexDuplicateApplication[]>([]);
 const submitForm = ref<PerfPendingSubmitForm>({
   id: 0,
   category: "",
   attribute: undefined,
   source_dept_id: undefined,
   definition: "",
+  duplicate_confirmed: false,
 });
 const attributeOptions = computed(() =>
   meta.value.attributes.map((item) => ({ label: item, value: item }))
@@ -558,8 +632,15 @@ const deptOptions = computed(() =>
 );
 
 const submitRules = reactive({
-  category: [
-    { required: true, message: t("module_perf.index.pending.categoryRequired"), trigger: "change" },
+  source_dept_id: [
+    { required: true, message: labels.value.sourceDeptPlaceholder, trigger: "change" },
+  ],
+  definition: [
+    {
+      required: true,
+      message: t("module_perf.index.pending.definitionPlaceholder"),
+      trigger: "blur",
+    },
   ],
 });
 
@@ -597,7 +678,6 @@ const submitFormItems = computed<FormItem[]>(() => [
       placeholder: labels.value.sourceDeptPlaceholder,
       options: deptOptions.value,
       filterable: true,
-      clearable: true,
     },
   },
   {
@@ -613,7 +693,7 @@ const submitFormItems = computed<FormItem[]>(() => [
   },
 ]);
 
-function openSubmit(row: PerfPendingIndexItem) {
+async function openSubmit(row: PerfPendingIndexItem) {
   if (row.id == null) return;
   submitItem.value = row;
   submitForm.value = {
@@ -622,8 +702,18 @@ function openSubmit(row: PerfPendingIndexItem) {
     attribute: undefined,
     source_dept_id: undefined,
     definition: "",
+    duplicate_confirmed: false,
   };
+  submitDuplicateMatches.value = [];
+  submitDuplicateApplications.value = [];
   submitVisible.value = true;
+  try {
+    const res = await PerfIndexAPI.checkIndexDuplicate(row.index_name);
+    submitDuplicateMatches.value = res.data.data.matches;
+    submitDuplicateApplications.value = res.data.data.applications;
+  } catch {
+    // 查重失败不阻断用户填写，提交时后端仍会强制校验
+  }
 }
 
 async function handleSubmitInclusion() {
@@ -631,16 +721,27 @@ async function handleSubmitInclusion() {
   if (!form) return;
   const valid = await (form.validate?.() ?? Promise.resolve(false)).catch(() => false);
   if (!valid) return;
+  if (submitDuplicateApplications.value.length) {
+    ElMessage.error(labels.value.inFlightHint);
+    return;
+  }
+  if (submitDuplicateMatches.value.length && !submitForm.value.duplicate_confirmed) {
+    ElMessage.warning(labels.value.duplicateHint);
+    return;
+  }
   submitActionLoading.value = true;
   try {
     await PerfIndexAPI.submitPending({
       id: submitForm.value.id,
-      category: submitForm.value.category.trim(),
+      category: submitForm.value.category?.trim() || undefined,
       attribute: submitForm.value.attribute,
       source_dept_id: submitForm.value.source_dept_id,
-      definition: submitForm.value.definition?.trim() || undefined,
+      definition: submitForm.value.definition?.trim(),
+      duplicate_confirmed: submitForm.value.duplicate_confirmed,
     });
     submitVisible.value = false;
+    submitDuplicateMatches.value = [];
+    submitDuplicateApplications.value = [];
     ElMessage.success(t("module_perf.index.pending.submitted"));
     await refreshUpdate();
   } finally {

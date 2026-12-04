@@ -18,8 +18,18 @@ from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 
-from .change_service import create_change_record, index_snapshot
+from .change_service import (
+    acquire_transaction_lock,
+    allocate_index_code,
+    applicant_identity,
+    create_change_record,
+    index_snapshot,
+    validate_index_depts,
+    validate_required_fields,
+    validate_source_dept,
+)
 from .constants import (
+    CHANGE_ACTIVE_STATUSES,
     CHANGE_CREATE,
     CHANGE_DELETE,
     CHANGE_UPDATE,
@@ -27,13 +37,17 @@ from .constants import (
     INDEX_DEPTS_GENERAL,
     INDEX_TYPES,
     index_type_filter_values,
+    normalize_index_name,
     normalize_index_type,
 )
-from .model import IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
+from .model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
 from .schema import (
     IndexChangeOutSchema,
     IndexCreateSchema,
     IndexDeptOption,
+    IndexDuplicateApplication,
+    IndexDuplicateItem,
+    IndexDuplicateOutSchema,
     IndexMetaItem,
     IndexMetaOutSchema,
     IndexOutSchema,
@@ -58,6 +72,16 @@ class IndexLibraryService:
     ) -> PageResultSchema[IndexOutSchema]:
         conditions = [IndexLibraryModel.is_deleted.is_(False)]  # noqa: E712
         if search:
+            if search.keyword:
+                # 关键词统一命中名称/编号/定义，合约选指标与指标库列表共用一套口径
+                keyword = f"%{search.keyword}%"
+                conditions.append(
+                    or_(
+                        IndexLibraryModel.name.ilike(keyword),
+                        IndexLibraryModel.code.ilike(keyword),
+                        IndexLibraryModel.definition.ilike(keyword),
+                    )
+                )
             if search.name:
                 conditions.append(IndexLibraryModel.name.ilike(f"%{search.name}%"))
             if search.code:
@@ -71,17 +95,30 @@ class IndexLibraryService:
                 conditions.append(IndexLibraryModel.category == search.category)
             if search.status is not None:
                 conditions.append(IndexLibraryModel.status == search.status)
+            if search.usable:
+                # 可选口径：启用且在生效期内（ERPNext disabled 语义：停用项不进入新单据选择）
+                now = datetime.now(UTC)
+                conditions.append(IndexLibraryModel.status == 0)
+                conditions.append(or_(IndexLibraryModel.effective_at.is_(None), IndexLibraryModel.effective_at <= now))
+                conditions.append(or_(IndexLibraryModel.expired_at.is_(None), IndexLibraryModel.expired_at > now))
             if search.dept_id is not None:
-                # 「通用」指标适用于全部部门，按部门筛选时一并命中
+                # 推荐应用组织为空 = 通用，适用于全部部门，按部门筛选时一并命中
                 conditions.append(
                     or_(
                         IndexLibraryModel.id.in_(select(IndexLibraryDeptModel.index_id).where(IndexLibraryDeptModel.dept_id == search.dept_id)),
+                        IndexLibraryModel.depts.is_(None),
                         IndexLibraryModel.depts == INDEX_DEPTS_GENERAL,
                     )
                 )
 
         total = (await self.db.execute(select(func.count()).select_from(IndexLibraryModel).where(*conditions))).scalar() or 0
-        stmt = select(IndexLibraryModel).where(*conditions).order_by(IndexLibraryModel.sort_order.asc(), IndexLibraryModel.name.asc()).offset((page_no - 1) * page_size).limit(page_size)
+        stmt = (
+            select(IndexLibraryModel)
+            .where(*conditions)
+            .order_by(IndexLibraryModel.sort_order.asc(), IndexLibraryModel.name.asc(), IndexLibraryModel.id.asc())
+            .offset((page_no - 1) * page_size)
+            .limit(page_size)
+        )
         rows = (await self.db.execute(stmt)).scalars().all()
         return PageResultSchema[IndexOutSchema](
             page_no=page_no,
@@ -139,12 +176,11 @@ class IndexLibraryService:
             refs[str(row.id)] = row.id
             if row.uuid:
                 refs[row.uuid] = row.id
+        # 同一合约可能同时用自增 ID / UUID 引用同一指标，先取去重对再按指标归并，
+        # 保证「按已定稿合约去重」不会被引用形式重复计数。
         counted = (
             await self.db.execute(
-                select(
-                    ContractTargetModel.index_library_id,
-                    func.count(func.distinct(ContractTargetModel.contract_id)),
-                )
+                select(ContractTargetModel.contract_id, ContractTargetModel.index_library_id)
                 .join(ContractModel, ContractModel.id == ContractTargetModel.contract_id)
                 .where(
                     ContractTargetModel.index_library_id.in_(list(refs)),
@@ -153,15 +189,15 @@ class IndexLibraryService:
                     # 与 contract_service.SIGN_BOTH 一致：仅双方签署完成的合约计入使用次数
                     ContractModel.sign_status == "both_signed",
                 )
-                .group_by(ContractTargetModel.index_library_id)
+                .distinct()
             )
         ).all()
-        result: dict[int, int] = {}
-        for ref, count in counted:
+        contracts_by_index: dict[int, set[int]] = {}
+        for contract_id, ref in counted:
             index_id = refs.get(str(ref))
             if index_id is not None:
-                result[index_id] = result.get(index_id, 0) + int(count)
-        return result
+                contracts_by_index.setdefault(index_id, set()).add(contract_id)
+        return {index_id: len(contract_ids) for index_id, contract_ids in contracts_by_index.items()}
 
     async def meta(self) -> IndexMetaOutSchema:
         """筛选/表单选项：4 类标准类型 + 库内分类 + 考核部门。"""
@@ -191,6 +227,8 @@ class IndexLibraryService:
                 .where(
                     DeptModel.is_deleted.is_(False),  # noqa: E712
                     DeptModel.status == 0,
+                    # 推荐应用组织只允许一级部门（取数源与推荐组织共用该选项）
+                    DeptModel.parent_id.is_(None),
                 )
                 .order_by(DeptModel.id)
             )
@@ -203,15 +241,45 @@ class IndexLibraryService:
         )
 
     async def create_application(self, data: IndexCreateSchema) -> IndexChangeOutSchema:
-        """新增指标申请：提交后进入三轮审批，不直接写指标库。"""
-        await self._validate_depts(data.dept_ids)
-        dept_names = await self._dept_names(data.dept_ids)
-        source_dept_name = await self._dept_name_or_404(data.source_dept_id)
+        """新增指标申请：查重确认 → 分配编号 → 提交审批，审批通过后按预留编号落库。
+
+        - `request_id`：客户端幂等键，同一申请人重复提交返回原申请；
+        - 同名指标：精确查重命中时必须在请求里明确 `duplicate_confirmed=True`，
+          并把命中的指标快照记录到申请单；命中在途新增申请时直接拒绝；
+        - 同名校验与写入由事务级 advisory lock（PostgreSQL）串行化，
+          唯一约束 `(applicant_id, request_id)` 兜底并发重复提交。
+        """
+        applicant_id = self.auth.user.id
+        if data.request_id:
+            await acquire_transaction_lock(self.db, f"perf:index:request:{applicant_id}:{data.request_id}")
+            existing = await self._find_by_request_id(data.request_id)
+            if existing is not None:
+                return IndexChangeOutSchema.model_validate(existing)
+
+        name_norm = normalize_index_name(data.name)
+        await acquire_transaction_lock(self.db, f"perf:index:name:{name_norm}")
+        duplicate = await self._duplicate_snapshot(data.name)
+        if duplicate.applications:
+            raise CustomException(
+                msg="该指标已有待审批的新增申请，请勿重复提交",
+                code=RET.CONFLICT.code,
+                data=duplicate.model_dump(),
+            )
+        if duplicate.matches and not data.duplicate_confirmed:
+            raise CustomException(
+                msg=f"发现 {len(duplicate.matches)} 个同名指标，请确认继续新增或对已有指标发起变更",
+                code=RET.CONFLICT.code,
+                data=duplicate.model_dump(),
+            )
+
+        dept_names = await validate_index_depts(self.db, data.dept_ids)
+        source_dept_name = await validate_source_dept(self.db, data.source_dept_id)
         after: dict[str, Any] = {
+            "code": await allocate_index_code(self.db, data.index_type),
             "name": data.name,
             "indexType": data.index_type,
             "attribute": data.attribute,
-            "category": data.category,
+            "category": data.category or "未分类",
             "depts": "、".join(dept_names) if dept_names else None,
             "deptIds": data.dept_ids,
             "dataSourceId": data.source_dept_id,
@@ -219,23 +287,43 @@ class IndexLibraryService:
             "definition": data.definition,
             "targetRef": data.target_ref,
             "history": data.history,
-            "status": data.status,
+            "changeReason": data.change_reason,
         }
+        validate_required_fields(after)
+        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
         obj = await create_change_record(
             self.db,
-            applicant_id=self.auth.user.id,
+            applicant_id=applicant_id,
             applicant_name=self.auth.user.name,
             change_type=CHANGE_CREATE,
             index_name=data.name,
             after_data=after,
             total_rounds=3,
             applied_at=datetime.now(UTC),
+            name_norm=name_norm,
+            request_id=data.request_id,
+            applicant_dept_name=applicant_dept_name,
+            applicant_role_names=applicant_role_names,
+            duplicate_confirmed=bool(duplicate.matches and data.duplicate_confirmed),
+            duplicate_matches=[match.model_dump() for match in duplicate.matches] if duplicate.matches else None,
         )
         return IndexChangeOutSchema.model_validate(obj)
 
     async def update_application(self, id: int, data: IndexUpdateSchema) -> IndexChangeOutSchema:
         """修改指标申请：before/after 双快照，审批通过后按 after 覆盖。"""
+        applicant_id = self.auth.user.id
+        if data.request_id:
+            await acquire_transaction_lock(self.db, f"perf:index:request:{applicant_id}:{data.request_id}")
+            existing = await self._find_by_request_id(data.request_id)
+            if existing is not None:
+                return IndexChangeOutSchema.model_validate(existing)
+
         index = await self._get_or_404(id)
+        if index.status != 0:
+            raise CustomException(msg="指标已停用，无法提交修改申请", code=RET.CONFLICT.code)
+        if data.index_type is not None and normalize_index_type(data.index_type) != normalize_index_type(index.index_type):
+            raise CustomException(msg="指标类型入库后不可修改", code=RET.PARAMERR.code)
+
         before = index_snapshot(index, await self._dept_ids(id))
         after = dict(before)
 
@@ -248,23 +336,26 @@ class IndexLibraryService:
             "definition": "definition",
             "target_ref": "targetRef",
             "history": "history",
-            "status": "status",
+            "change_reason": "changeReason",
         }
         for source_field, target_field in field_map.items():
             if source_field in payload:
                 after[target_field] = payload[source_field]
+        if "category" in payload:
+            after["category"] = payload["category"] or "未分类"
         if data.dept_ids is not None:
-            await self._validate_depts(data.dept_ids)
-            dept_names = await self._dept_names(data.dept_ids)
+            dept_names = await validate_index_depts(self.db, data.dept_ids)
             after["deptIds"] = data.dept_ids
             after["depts"] = "、".join(dept_names) if dept_names else None
         if "source_dept_id" in payload:
             after["dataSourceId"] = data.source_dept_id
-            after["dataSourceName"] = await self._dept_name_or_404(data.source_dept_id)
+            after["dataSourceName"] = await validate_source_dept(self.db, data.source_dept_id)
+        validate_required_fields(after)
 
+        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
         obj = await create_change_record(
             self.db,
-            applicant_id=self.auth.user.id,
+            applicant_id=applicant_id,
             applicant_name=self.auth.user.name,
             change_type=CHANGE_UPDATE,
             index_id=index.id,
@@ -273,6 +364,11 @@ class IndexLibraryService:
             after_data=after,
             total_rounds=3,
             applied_at=datetime.now(UTC),
+            base_version=index.version,
+            name_norm=normalize_index_name(str(after.get("name") or index.name)),
+            request_id=data.request_id,
+            applicant_dept_name=applicant_dept_name,
+            applicant_role_names=applicant_role_names,
         )
         return IndexChangeOutSchema.model_validate(obj)
 
@@ -280,6 +376,7 @@ class IndexLibraryService:
         """删除指标申请：每个指标生成一张审批单，通过后置为停用（逻辑删除）。"""
         if not ids:
             raise CustomException(msg="请选择要删除的指标", code=RET.PARAMERR.code)
+        applicant_dept_name, applicant_role_names = await applicant_identity(self.db, self.auth)
         count = 0
         for index_id in sorted(set(ids)):
             index = await self._get_or_404(index_id)
@@ -296,9 +393,105 @@ class IndexLibraryService:
                 before_data=before,
                 total_rounds=3,
                 applied_at=datetime.now(UTC),
+                base_version=index.version,
+                name_norm=normalize_index_name(index.name),
+                applicant_dept_name=applicant_dept_name,
+                applicant_role_names=applicant_role_names,
+                history_reason="指标废弃",
             )
             count += 1
         return count
+
+    async def check_duplicate(self, name: str) -> IndexDuplicateOutSchema:
+        """指标查重：归一化名称精确匹配指标库，并返回在途新增申请。
+
+        只做提示与确认，不做静默合并；AI 语义查重入口见 `semantic_duplicates`（P9）。
+        """
+        result = await self._duplicate_snapshot(name)
+        result.semantic_matches = await self.semantic_duplicates(name)
+        return result
+
+    async def semantic_duplicates(self, name: str) -> list[IndexDuplicateItem]:
+        """AI 语义查重预留接口：P9 接入向量检索，当前返回空列表。"""
+        return []
+
+    async def _duplicate_snapshot(self, name: str, exclude_change_id: int | None = None) -> IndexDuplicateOutSchema:
+        """名称归一后精确比对；兼容 `name_norm` 尚未回填的存量行。"""
+        norm = normalize_index_name(name)
+        library_rows = (
+            await self.db.execute(
+                select(IndexLibraryModel)
+                .where(
+                    IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+                    or_(IndexLibraryModel.name_norm == norm, IndexLibraryModel.name_norm.is_(None)),
+                )
+                .order_by(IndexLibraryModel.id)
+            )
+        ).scalars().all()
+        matches = [
+            IndexDuplicateItem(
+                id=row.id,
+                uuid=row.uuid,
+                name=row.name,
+                code=row.code,
+                index_type=normalize_index_type(row.index_type),
+                definition=row.definition,
+                status=row.status,
+                version=row.version,
+            )
+            for row in library_rows
+            if normalize_index_name(row.name) == norm
+        ]
+
+        application_rows = (
+            await self.db.execute(
+                select(IndexChangeModel)
+                .where(
+                    IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+                    IndexChangeModel.change_type == CHANGE_CREATE,
+                    IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES),
+                    or_(IndexChangeModel.name_norm == norm, IndexChangeModel.name_norm.is_(None)),
+                )
+                .order_by(IndexChangeModel.applied_at.desc(), IndexChangeModel.id.desc())
+            )
+        ).scalars().all()
+        applications = [
+            IndexDuplicateApplication(
+                id=row.id,
+                change_no=row.change_no,
+                index_name=row.index_name,
+                change_type=row.change_type,
+                status=row.status,
+                applicant_name=row.applicant_name,
+                applied_at=row.applied_at,
+            )
+            for row in application_rows
+            if row.id != exclude_change_id
+            and normalize_index_name(row.index_name or (row.after_data or {}).get("name")) == norm
+        ]
+        return IndexDuplicateOutSchema(
+            name=name,
+            normalized_name=norm,
+            matches=matches,
+            applications=applications,
+        )
+
+    async def _find_by_request_id(self, request_id: str | None) -> IndexChangeModel | None:
+        """客户端幂等：同一申请人 + 同一 request_id 只保留一张申请单。"""
+        if not request_id:
+            return None
+        return (
+            await self.db.execute(
+                select(IndexChangeModel)
+                .where(
+                    IndexChangeModel.applicant_id == self.auth.user.id,
+                    IndexChangeModel.request_id == request_id,
+                    IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(IndexChangeModel.id)
+                .limit(1)
+            )
+        ).scalars().first()
 
     # ------------------------------------------------------------------ #
     # 内部辅助
@@ -312,25 +505,6 @@ class IndexLibraryService:
         if row is None:
             raise CustomException(msg="指标不存在", code=RET.NOT_FOUND.code)
         return row
-
-    async def _validate_depts(self, dept_ids: list[int]) -> None:
-        if not dept_ids:
-            return
-        ids = sorted(set(dept_ids))
-        existing = (
-            (await self.db.execute(select(DeptModel.id).where(DeptModel.id.in_(ids), DeptModel.is_deleted.is_(False))))  # noqa: E712
-            .scalars()
-            .all()
-        )
-        missing = sorted(set(ids) - set(existing))
-        if missing:
-            raise CustomException(msg=f"部门不存在: {missing}", code=RET.PARAMERR.code)
-
-    async def _dept_names(self, dept_ids: list[int]) -> list[str]:
-        if not dept_ids:
-            return []
-        rows = (await self.db.execute(select(DeptModel.name).where(DeptModel.id.in_(sorted(set(dept_ids)))).order_by(DeptModel.id))).scalars().all()
-        return list(rows)
 
     async def _dept_name_map(self, dept_ids: set[int]) -> dict[int, str]:
         if not dept_ids:
@@ -349,15 +523,6 @@ class IndexLibraryService:
         for dept_id, name in rows:
             result[dept_id] = name
         return result
-
-    async def _dept_name_or_404(self, dept_id: int | None) -> str | None:
-        """校验取数源部门存在并返回名称；未选时返回 None。"""
-        if dept_id is None:
-            return None
-        name = (await self._dept_name_map({dept_id})).get(dept_id)
-        if name is None:
-            raise CustomException(msg=f"取数源部门不存在: {dept_id}", code=RET.PARAMERR.code)
-        return name
 
     async def _dept_ids(self, index_id: int) -> list[int]:
         rows = (await self.db.execute(select(IndexLibraryDeptModel.dept_id).where(IndexLibraryDeptModel.index_id == index_id).order_by(IndexLibraryDeptModel.dept_id))).scalars().all()

@@ -359,7 +359,7 @@ class ContractService:
         page = await IndexLibraryService(self.auth, self.db).page(
             page_no=1,
             page_size=200,
-            search=IndexQueryParam(name=keyword, index_type=index_type, status=0),
+            search=IndexQueryParam(keyword=keyword, index_type=index_type, usable=True),
         )
         items = page.items if write_types is None else [item for item in page.items if item.index_type in write_types]
         return [
@@ -1017,12 +1017,24 @@ class ContractService:
         return strategy
 
     def _load_library_source(self, *, libraries: dict[int, IndexLibraryModel], raw_id: str | None) -> IndexLibraryModel:
-        """校验指标库指标存在且启用。"""
+        """校验指标库指标存在、启用且在生效期内（失效指标不能进入新合约）。"""
         library_id = self._parse_source_id(raw_id, "指标库ID")
         library = libraries.get(library_id)
-        if library is None or library.is_deleted or library.status != 0:
-            raise CustomException(msg="指标库指标不存在或已停用", code=RET.PARAMERR.code)
+        now = datetime.now(UTC)
+        # SQLite 读回的时间可能不带时区，先补齐再比较
+        effective_at = self._as_aware(library.effective_at) if library else None
+        expired_at = self._as_aware(library.expired_at) if library else None
+        expired = expired_at is not None and expired_at <= now
+        pending_effective = effective_at is not None and effective_at > now
+        if library is None or library.is_deleted or library.status != 0 or expired or pending_effective:
+            raise CustomException(msg="指标库指标不存在、已停用或已失效", code=RET.PARAMERR.code)
         return library
+
+    @staticmethod
+    def _as_aware(value: datetime | None) -> datetime | None:
+        if value is None or value.tzinfo is not None:
+            return value
+        return value.replace(tzinfo=UTC)
 
     @staticmethod
     def _parse_source_id(raw_id: str | None, label: str) -> int:
