@@ -157,6 +157,18 @@ export type PerfIndexChangeStatus =
   | "rejected"
   | "withdrawn";
 
+/** 指标申请的工作流审批节点 */
+export interface PerfIndexWorkflowNode {
+  node_key?: string | null;
+  node_name: string;
+  node_type?: string | null;
+  status: "waiting" | "pending" | "approved" | "rejected" | "skipped" | "cancelled" | string;
+  round: number;
+  approvers: string[];
+  comment?: string | null;
+  acted_at?: string | null;
+}
+
 /** 指标变更审批单 */
 export interface PerfIndexChangeItem extends BaseType {
   change_no?: string | null;
@@ -200,6 +212,8 @@ export interface PerfIndexChangeItem extends BaseType {
   applicant_role_names?: string[] | null;
   /** 公共工作流实例ID（对象由公共引擎审批；为空表示旧三轮流程） */
   workflow_instance_id?: number | null;
+  /** 工作流审批节点（详情返回） */
+  workflow_nodes?: PerfIndexWorkflowNode[] | null;
 }
 
 export interface PerfIndexChangeQuery extends PageQuery {

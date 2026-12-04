@@ -219,6 +219,19 @@ class IndexVersionOutSchema(BaseSchema):
     effective_from: DateTimeStr | None = Field(default=None, description="版本生效时间")
 
 
+class IndexChangeWorkflowNodeSchema(BaseModel):
+    """指标申请的工作流审批节点（按实际执行轨迹返回）。"""
+
+    node_key: str | None = Field(default=None, description="定义节点 key")
+    node_name: str = Field(description="节点名称")
+    node_type: str | None = Field(default=None, description="节点类型")
+    status: str = Field(description="节点状态（waiting/pending/approved/rejected/skipped）")
+    round: int = Field(default=1, description="执行轮次")
+    approvers: list[str] = Field(default_factory=list, description="节点处理人姓名")
+    comment: str | None = Field(default=None, description="审批意见或跳过说明")
+    acted_at: DateTimeStr | None = Field(default=None, description="节点完成时间")
+
+
 class IndexChangeOutSchema(BaseSchema):
     """指标变更审批单响应。"""
 
@@ -262,6 +275,9 @@ class IndexChangeOutSchema(BaseSchema):
     applicant_dept_name: str | None = Field(default=None, description="申请人部门快照")
     applicant_role_names: list[str] | None = Field(default=None, description="申请人发起时的业务角色快照")
     workflow_instance_id: int | None = Field(default=None, description="公共工作流实例ID（未接入时为 null）")
+    workflow_nodes: list[IndexChangeWorkflowNodeSchema] = Field(
+        default_factory=list, description="工作流审批节点（详情返回，列表为空）"
+    )
 
 
 class IndexChangeQueryParam(BaseModel):

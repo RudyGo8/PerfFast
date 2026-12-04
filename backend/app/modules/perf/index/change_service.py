@@ -24,7 +24,7 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, CoreUserSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel, WorkflowTaskModel
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel, ApprovalNodeModel, WorkflowTaskModel
 from app.modules.perf.constants import (
     ROLE_CEO,
     ROLE_COO,
@@ -40,6 +40,7 @@ from app.modules.perf.org.scope import (
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel
 
 from .constants import (
     CHANGE_ACTIVE_STATUSES,
@@ -64,7 +65,7 @@ from .constants import (
     normalize_index_type,
 )
 from .model import IndexChangeModel, IndexCodeSequenceModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
-from .schema import IndexChangeOutSchema, IndexChangeQueryParam
+from .schema import IndexChangeOutSchema, IndexChangeQueryParam, IndexChangeWorkflowNodeSchema
 
 # 审批轮次写入的字段前缀
 _ROUND_FIELDS = {
@@ -719,7 +720,72 @@ class IndexChangeService:
 
         instance = await workflow_instance_for_change(self.db, obj.id)
         result = IndexChangeOutSchema.model_validate(obj)
-        return result.model_copy(update={"workflow_instance_id": instance.id if instance else None})
+        return result.model_copy(
+            update={
+                "workflow_instance_id": instance.id if instance else None,
+                "workflow_nodes": await self._workflow_nodes(instance) if instance else [],
+            }
+        )
+
+    async def _workflow_nodes(self, instance: ApprovalInstanceModel) -> list[IndexChangeWorkflowNodeSchema]:
+        """按实际执行轨迹返回审批节点；重复身份跳过的节点带说明，便于前端还原流程图。"""
+        nodes = (
+            await self.db.execute(
+                select(ApprovalNodeModel)
+                .where(
+                    ApprovalNodeModel.instance_id == instance.id,
+                    ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ApprovalNodeModel.seq, ApprovalNodeModel.id)
+            )
+        ).scalars().all()
+        tasks = (
+            await self.db.execute(
+                select(WorkflowTaskModel).where(
+                    WorkflowTaskModel.instance_id == instance.id,
+                    WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        names: dict[int, list[str]] = {}
+        for task in tasks:
+            if not task.assignee_name or task.status not in {"pending", "approved", "rejected"}:
+                continue
+            bucket = names.setdefault(task.node_id, [])
+            if task.assignee_name not in bucket:
+                bucket.append(task.assignee_name)
+        assignee_ids = {node.assignee_id for node in nodes if node.assignee_id and node.id not in names}
+        user_names = (
+            dict((await self.db.execute(select(UserModel.id, UserModel.name).where(UserModel.id.in_(assignee_ids)))).all())
+            if assignee_ids
+            else {}
+        )
+        result: list[IndexChangeWorkflowNodeSchema] = []
+        for node in nodes:
+            if node.node_type and node.node_type != "APPROVAL":
+                continue
+            approvers = names.get(node.id, [])
+            if not approvers and node.assignee_id in user_names:
+                approvers = [user_names[node.assignee_id]]
+            if not approvers:
+                approvers = [
+                    str(candidate.get("name"))
+                    for candidate in ((node.handler_snapshot or {}).get("candidates") or [])
+                    if candidate.get("name")
+                ]
+            result.append(
+                IndexChangeWorkflowNodeSchema(
+                    node_key=node.node_key or node.node_code,
+                    node_name=node.node_name or node.node_code,
+                    node_type=node.node_type,
+                    status=node.status,
+                    round=node.round,
+                    approvers=approvers,
+                    comment=node.comment,
+                    acted_at=node.completed_at or node.acted_at,
+                )
+            )
+        return result
 
     async def approve(self, id: int, round_no: int | None, *, legacy_only: bool = False) -> IndexChangeOutSchema:
         """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。

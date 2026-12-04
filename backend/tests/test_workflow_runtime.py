@@ -606,7 +606,7 @@ async def test_duplicate_identity_skips_approval_node(runtime_db) -> None:
     assert result.status == "approved"
     assert not any(node.node_key == "second" and node.status == "pending" for node in result.nodes)
     second = next(node for node in result.nodes if node.node_key == "second")
-    assert second.status == "approved"
+    assert second.status == "skipped"
     assert second.comment == "重复身份，跳过审批"
 
 

@@ -1237,7 +1237,7 @@ class WorkflowEngineSource:
             submitter_name=submitter_name,
             submitted_at=instance.submitted_at,
             round_no=instance.round,
-            detail_path=None,
+            detail_path=source.meta.detail_path if source is not None else None,
         )
         summary = [
             InboxSummaryFieldSchema(label="业务类型", value=instance.biz_type),

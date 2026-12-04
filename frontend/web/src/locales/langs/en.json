@@ -1321,7 +1321,7 @@
         "inclusionTag": "Pending index inclusion",
         "libraryChange": "Library change",
         "appliedAt": "Applied At",
-        "roundProgress": "Round",
+        "roundProgress": "Progress",
         "detailTitle": "Index Change Detail",
         "indexId": "Index ID",
         "diffTitle": "Changes (highlighted rows changed)",
@@ -1362,7 +1362,8 @@
         "roundPassed": "Passed",
         "roundRejected": "Rejected",
         "roundCurrent": "In progress",
-        "roundWaiting": "Waiting"
+        "roundWaiting": "Waiting",
+        "roundSkipped": "Skipped"
       },
       "pending": {
         "empty": "No pending indexes",
