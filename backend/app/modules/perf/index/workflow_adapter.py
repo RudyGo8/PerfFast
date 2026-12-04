@@ -23,6 +23,7 @@ from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
     ApprovalLogModel,
+    ApprovalNodeModel,
     WorkflowDefinitionModel,
     WorkflowTaskModel,
     WorkflowVersionModel,
@@ -34,6 +35,7 @@ from app.modules.perf.approval.workflow_constants import (
     INSTANCE_PENDING,
     NODE_APPROVAL,
     NODE_START,
+    NODE_STATUS_SKIPPED,
     TASK_APPROVED,
     TASK_PENDING,
     TASK_REJECTED,
@@ -395,6 +397,10 @@ class IndexChangeWorkflowAdapter:
     ) -> None:
         if node.type != NODE_APPROVAL:
             return
+        runtime_node = await _runtime_node(db, context, node.key)
+        if runtime_node is not None and runtime_node.status == NODE_STATUS_SKIPPED:
+            # 重复身份跳过不是一次审批通过，不写审批历史。
+            return
         change = await _context_change(db, context)
         operator = await _node_operator(db, context, node.key)
         append_history(
@@ -530,27 +536,59 @@ async def _approval_order(db: AsyncSession, context: WorkflowContext, node_key: 
         return 1
 
 
+async def _runtime_node(
+    db: AsyncSession, context: WorkflowContext, node_key: str
+) -> ApprovalNodeModel | None:
+    """当前实例本轮的实际运行节点；定义节点 key 在实例内可能重复，取最新一条。"""
+    instance = await _instance_for_context(db, context)
+    if instance is None:
+        return None
+    return await db.scalar(
+        select(ApprovalNodeModel)
+        .where(
+            ApprovalNodeModel.instance_id == instance.id,
+            ApprovalNodeModel.node_key == node_key,
+            ApprovalNodeModel.round == instance.round,
+            ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .order_by(ApprovalNodeModel.id.desc())
+        .limit(1)
+    )
+
+
 async def _node_operator(db: AsyncSession, context: WorkflowContext, node_key: str) -> CoreUserSchema:
-    """当前节点实际完成人：以引擎日志/任务为准，不能使用上下文里的发起人。"""
+    """当前节点实际完成人：以运行任务为准，不用上下文里的发起人。"""
     instance = await _instance_for_context(db, context)
     if instance is not None:
-        log = await db.scalar(
-            select(ApprovalLogModel)
-            .where(
-                ApprovalLogModel.instance_id == instance.id,
-                ApprovalLogModel.round == instance.round,
-                ApprovalLogModel.node_code == node_key,
-                ApprovalLogModel.action == ACTION_APPROVE,
-                ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        runtime_node = await _runtime_node(db, context, node_key)
+        if runtime_node is not None:
+            task = await db.scalar(
+                select(WorkflowTaskModel)
+                .where(
+                    WorkflowTaskModel.node_id == runtime_node.id,
+                    WorkflowTaskModel.status.in_((TASK_APPROVED, TASK_REJECTED)),
+                    WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(WorkflowTaskModel.acted_at.desc().nullslast(), WorkflowTaskModel.id.desc())
+                .limit(1)
             )
-            .order_by(ApprovalLogModel.id.desc())
-            .limit(1)
-        )
-        operator_id = log.operator_id if log is not None else None
-        operator_name = log.operator_name if log is not None else None
-        if operator_id:
-            user = await db.get(UserModel, operator_id)
-            return CoreUserSchema(id=operator_id, name=(user.name if user is not None else operator_name))
+            operator_id = (task.updated_id or task.assignee_id) if task is not None else runtime_node.assignee_id
+            if operator_id:
+                user = await db.get(UserModel, operator_id)
+                return CoreUserSchema(id=operator_id, name=(user.name if user is not None else None))
+            log = await db.scalar(
+                select(ApprovalLogModel)
+                .where(
+                    ApprovalLogModel.instance_id == instance.id,
+                    ApprovalLogModel.node_id == runtime_node.id,
+                    ApprovalLogModel.action == ACTION_APPROVE,
+                    ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ApprovalLogModel.id.desc())
+                .limit(1)
+            )
+            if log is not None and log.operator_id:
+                return CoreUserSchema(id=log.operator_id, name=log.operator_name)
     return CoreUserSchema(id=context.submitter.user_id or 0, name=context.submitter.name)
 
 

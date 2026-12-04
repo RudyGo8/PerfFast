@@ -1320,7 +1320,7 @@
         "inclusionTag": "待确认指标收录",
         "libraryChange": "指标库变更",
         "appliedAt": "申请时间",
-        "roundProgress": "审批轮次",
+        "roundProgress": "审批进度",
         "detailTitle": "指标变更审批详情",
         "indexId": "指标ID",
         "diffTitle": "变更内容（高亮为变化项）",
@@ -1361,7 +1361,8 @@
         "roundPassed": "通过",
         "roundRejected": "驳回",
         "roundCurrent": "审批中",
-        "roundWaiting": "等待审批"
+        "roundWaiting": "等待审批",
+        "roundSkipped": "已跳过"
       },
       "pending": {
         "empty": "暂无待确认指标",

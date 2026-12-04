@@ -1022,7 +1022,9 @@ class WorkflowRuntimeEngine:
             candidates = [person for person in candidates if person.user_id not in acted]
         if not candidates:
             node.comment = "重复身份，跳过审批"
-            await self._complete_node(db, instance, node, node_def, context, operator)
+            await self._complete_node(
+                db, instance, node, node_def, context, operator, status=NODE_STATUS_SKIPPED
+            )
             self._queue_next(queue, await self._document(instance), node_def, node.branch_key, parent_node_id)
             return
         mode = node_def.approve_mode or APPROVE_ANY
@@ -1381,9 +1383,10 @@ class WorkflowRuntimeEngine:
         operator: PersonRef | None,
         *,
         detail: dict[str, Any] | None = None,
+        status: str = NODE_STATUS_APPROVED,
     ) -> None:
         now = datetime.now(UTC)
-        node.status = NODE_STATUS_APPROVED
+        node.status = status
         node.completed_at = now
         node.acted_at = node.acted_at or now
         node.updated_id = operator.user_id if operator else node.updated_id
