@@ -383,6 +383,7 @@ import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import type { IContentConfig, IObject } from "@/components/modal/types";
 import { ElButton, ElMessage, ElMessageBox, ElTag } from "element-plus";
 
+const { t } = useI18n();
 const userStore = useUserStore();
 
 type UserSearchForm = {
@@ -988,15 +989,17 @@ const formData = ref<UserForm>({
 
 const { dialogVisible } = useCrudDialog();
 
-const rules = reactive({
-  username: [
-    { required: true, message: "请输入账号", trigger: "blur" },
-    {
-      pattern: /^[a-zA-Z][a-zA-Z0-9_.-]{1,31}$/,
-      message: "账号需以字母开头，2-32位字母/数字/_.-",
-      trigger: "blur",
-    },
-  ],
+const rules = computed(() => ({
+  username: formData.value.id
+    ? []
+    : [
+        { required: true, message: "请输入账号", trigger: "blur" },
+        {
+          pattern: /^(?:[0-9]{1,64}|[A-Za-z][A-Za-z0-9_.-]{2,63})$/,
+          message: t("userManagement.accountFormat"),
+          trigger: "blur",
+        },
+      ],
   name: [
     { required: true, message: "请输入用户名", trigger: "blur" },
     { max: 32, message: "用户名不能超过32位", trigger: "blur" },
@@ -1021,7 +1024,7 @@ const rules = reactive({
     },
   ],
   status: [{ required: true, message: "请选择状态", trigger: "blur" }],
-});
+}));
 
 const initialFormData: UserForm = {
   id: undefined,
