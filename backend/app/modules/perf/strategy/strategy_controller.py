@@ -1,8 +1,8 @@
 """绩效业务 · 战略域路由。
 
 路径前缀由 `app/api/v1/routers.py` 的域前缀 `/perf` 拼接，本文件只声明 `/strategy` 段。
-权限码统一 `module_perf:strategy:<query|edit>`；本域没有新增/删除入口（旧系统战略数据只读，
-季度跟踪与支撑度走编辑权限）。
+权限码统一 `module_perf:strategy:<query|edit|maintain>`：查询类用 `query`，季度跟踪与支撑度
+写入用 `edit`，战略三表维护及其人员选项用 `maintain`。
 """
 
 from typing import Annotated
@@ -43,6 +43,7 @@ from .strategy_schema import (
     StrategyTrackingSaveSchema,
     StrategyTreeQueryParam,
     StrategyUpdateSchema,
+    StrategyUserOptionSchema,
 )
 from .strategy_service import StrategyService
 
@@ -107,6 +108,15 @@ async def get_strategy_dept_options_controller(
 ) -> JSONResponse:
     result: list[StrategyDeptOptionSchema] = await StrategyService(auth, db).dept_options()
     return SuccessResponse(data=result, msg="查询承接部门成功")
+
+
+@PerfStrategyRouter.get("/user-options", summary="查询人员选项", response_model=ResponseSchema[list[StrategyUserOptionSchema]])
+async def get_strategy_user_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result: list[StrategyUserOptionSchema] = await StrategyService(auth, db).user_options()
+    return SuccessResponse(data=result, msg="查询人员选项成功")
 
 
 @PerfStrategyRouter.get("/options", summary="查询部门可承接的二级策略（合约引用契约）", response_model=ResponseSchema[list[StrategyContractOptionSchema]])

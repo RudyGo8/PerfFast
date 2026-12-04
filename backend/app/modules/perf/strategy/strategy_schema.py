@@ -71,6 +71,14 @@ class StrategyDeptOptionSchema(BaseModel):
     label: str = Field(..., description="部门名称")
 
 
+class StrategyUserOptionSchema(BaseModel):
+    """人员下拉选项（战略主将 / 负责人 / 分管领导）。"""
+
+    value: int = Field(..., description="用户ID")
+    label: str = Field(..., description="用户姓名")
+    dept_name: str | None = Field(default=None, description="所属部门名称")
+
+
 class StrategyL2OutSchema(BaseSchema):
     """二级策略（承接层）。进度与风险字段在旧库中不存在，响应里也不伪造。"""
 
@@ -604,6 +612,7 @@ __all__ = [
     "StrategyTrackingSaveResultSchema",
     "StrategyTrackingSaveSchema",
     "StrategyTreeQueryParam",
+    "StrategyUserOptionSchema",
     "TrackingBriefOutSchema",
     "normalize_quarter",
 ]

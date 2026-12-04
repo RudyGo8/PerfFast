@@ -322,3 +322,29 @@ async def test_strategy_real_identity_http_and_role_menu_matrix(pg):
         finally:
             for token in tokens:
                 await LoginService.logout(redis, token)
+
+
+async def test_strategy_management_options_and_tree_contract(pg):
+    """策略管理页数据来源：人员选项仅维护角色可取，三级树返回维护所需字段。"""
+    _, sessions = pg
+    async with sessions() as db:
+        ops, admin, (head, dept_id), _ = await _principals(db)
+        manager = StrategyService(_auth(ops, "president_office_ops"), db)
+        reader = StrategyService(_auth(head, "dept_head", "dept", dept_id), db)
+
+        users = await manager.user_options()
+        assert users and all(item.value > 0 and item.label for item in users)
+        assert len({item.value for item in users}) == len(users)
+        with pytest.raises(CustomException) as forbidden:
+            await reader.user_options()
+        assert forbidden.value.code == RET.FORBIDDEN.code
+
+        tree = await manager.tree(StrategyTreeQueryParam(year=2026, level="full"))
+        assert tree
+        l1_nodes = [l1 for theme in tree for l1 in theme.children]
+        assert l1_nodes
+        assert all(hasattr(node, "annual_target") and hasattr(node, "q1_progress_desc") for node in l1_nodes)
+        l2_nodes = [l2 for l1 in l1_nodes for l2 in l1.children]
+        assert l2_nodes and all(isinstance(node.depts, list) for node in l2_nodes)
+        # 只读角色可读树，但不能维护
+        assert await reader.tree(StrategyTreeQueryParam(year=2026, level="strategy_only"))

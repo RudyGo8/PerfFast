@@ -1,12 +1,12 @@
 <!--
   战略三表维护弹窗：战略主题 / 一级策略 / 二级策略的新增与编辑。
-  战略三表此前只有展示入口（导航P2「零后台维护入口」缺陷），本组件由战略地图页触发。
+  由战略地图与策略管理页共用；人员与指标选项在首次打开时按角色权限加载，加载失败不阻断其它字段。
 -->
 <template>
   <FaDialog
     v-model="visible"
     :title="dialogTitle"
-    width="760px"
+    width="880px"
     :form-mode="mode === 'create' ? 'create' : 'update'"
     :confirm-loading="saving"
     @cancel="visible = false"
@@ -25,6 +25,7 @@
       :gutter="16"
       :show-reset="false"
       :show-submit="false"
+      scrollbar
     />
   </FaDialog>
 </template>
@@ -32,6 +33,7 @@
 <script setup lang="ts">
 defineOptions({ name: "PerfStrategyNodeEditor" });
 
+import PerfIndexAPI, { type PerfIndexItem } from "@/api/module_perf/index";
 import PerfStrategyAPI, {
   type PerfStrategyDeptOption,
   type PerfStrategyL1,
@@ -42,6 +44,7 @@ import PerfStrategyAPI, {
   type PerfStrategyProgressGrade,
   type PerfStrategyRiskStatus,
   type PerfStrategySave,
+  type PerfStrategyUserOption,
 } from "@/api/module_perf/strategy";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
@@ -64,14 +67,23 @@ interface EditorForm {
   name?: string;
   theme?: string;
   overview?: string;
+  year?: number;
+  leader_id?: number;
+  owner_id?: number;
+  sort_order?: number;
+  index_id?: number;
+  measurement_dimension?: string;
   annual_target?: string;
   q1_target?: string;
   q2_target?: string;
   q3_target?: string;
   q4_target?: string;
+  q1_progress_desc?: string;
+  q2_progress_desc?: string;
+  q3_progress_desc?: string;
+  q4_progress_desc?: string;
   overall_progress?: PerfStrategyProgressGrade;
   risk_status?: PerfStrategyRiskStatus;
-  measurement_dimension?: string;
   host_dept_ids?: number[];
   contract_dept_ids?: number[];
 }
@@ -81,6 +93,7 @@ const props = defineProps<{ deptOptions: PerfStrategyDeptOption[] }>();
 
 const { t } = useI18n();
 const labels = useStrategyFieldLabels();
+const QUARTERS = ["q1", "q2", "q3", "q4"] as const;
 
 const PROGRESS_OPTIONS = [
   "not_started",
@@ -107,6 +120,13 @@ const parentId = ref<number | null>(null);
 const formRef = ref<InstanceType<typeof FaForm> | null>(null);
 const formData = ref<EditorForm>({});
 
+const userOptions = ref<PerfStrategyUserOption[]>([]);
+const indexOptions = ref<PerfIndexItem[]>([]);
+const usersLoading = ref(false);
+const indexesLoading = ref(false);
+let usersLoaded = false;
+let indexesLoaded = false;
+
 const levelLabel = computed(() => {
   const key =
     level.value === "strategy" ? "strategy" : level.value === "level1" ? "level1" : "level2";
@@ -119,10 +139,38 @@ const dialogTitle = computed(() => {
 });
 
 const formRules = computed(() => ({
-  name: [{ required: true, message: labels.value.name, trigger: "blur" }],
+  name: [
+    { required: true, message: t("module_perf.strategy.manage.nameRequired"), trigger: "blur" },
+  ],
 }));
 
+const userSelectOptions = computed(() =>
+  userOptions.value.map((item) => ({
+    value: item.value,
+    label: item.dept_name ? `${item.label}（${item.dept_name}）` : item.label,
+  }))
+);
+const indexSelectOptions = computed(() =>
+  indexOptions.value.map((item) => ({
+    value: item.id,
+    label: item.code ? `${item.name}（${item.code}）` : item.name,
+  }))
+);
+
 const formItems = computed<FormItem[]>(() => {
+  const userSelect = (key: string, label: string): FormItem => ({
+    key,
+    label,
+    type: "select",
+    span: 12,
+    props: {
+      options: userSelectOptions.value,
+      clearable: true,
+      filterable: true,
+      loading: usersLoading.value,
+      placeholder: t("module_perf.strategy.manage.selectPlaceholder"),
+    },
+  });
   const deptSelect = (key: string, label: string): FormItem => ({
     key,
     label,
@@ -134,19 +182,56 @@ const formItems = computed<FormItem[]>(() => {
       filterable: true,
       collapseTags: true,
       collapseTagsTooltip: true,
+      placeholder: t("module_perf.strategy.manage.selectPlaceholder"),
     },
   });
-  const quarterItems: FormItem[] = (["q1", "q2", "q3", "q4"] as const).map((quarter) => ({
+  const annualTargetItem: FormItem = {
+    key: "annual_target",
+    label: t("module_perf.strategy.manage.annualTarget"),
+    type: "textarea",
+    span: 24,
+    props: { rows: 2, maxlength: 5000 },
+  };
+  const quarterTargetItems: FormItem[] = QUARTERS.map((quarter) => ({
     key: `${quarter}_target`,
     label: `${labels.value.qTarget} ${quarter.toUpperCase()}`,
     type: "textarea",
     span: 12,
     props: { rows: 2, maxlength: 5000 },
   }));
+  const sortItem: FormItem = {
+    key: "sort_order",
+    label: t("module_perf.strategy.manage.sortOrder"),
+    type: "number",
+    span: 12,
+    props: { min: 0, controlsPosition: "right" },
+  };
+  const nameItem = (maxlength: number): FormItem => ({
+    key: "name",
+    label: labels.value.name,
+    type: "input",
+    span: 12,
+    props: {
+      maxlength,
+      placeholder: t("module_perf.strategy.manage.namePlaceholder"),
+    },
+  });
 
   if (level.value === "strategy") {
     return [
-      { key: "name", label: labels.value.name, type: "input", span: 12, props: { maxlength: 200 } },
+      nameItem(200),
+      {
+        key: "year",
+        label: t("module_perf.strategy.manage.year"),
+        type: "number",
+        span: 12,
+        props: {
+          min: 1000,
+          max: 9999,
+          controlsPosition: "right",
+          disabled: mode.value === "edit",
+        },
+      },
       {
         key: "theme",
         label: labels.value.theme,
@@ -154,9 +239,11 @@ const formItems = computed<FormItem[]>(() => {
         span: 12,
         props: { maxlength: 200 },
       },
+      userSelect("leader_id", t("module_perf.strategy.manage.leader")),
+      sortItem,
       {
         key: "overview",
-        label: t("module_perf.strategy.map.overview"),
+        label: t("module_perf.strategy.manage.overview"),
         type: "textarea",
         span: 24,
         props: { rows: 3, maxlength: 5000 },
@@ -165,15 +252,27 @@ const formItems = computed<FormItem[]>(() => {
   }
   if (level.value === "level1") {
     return [
-      { key: "name", label: labels.value.name, type: "input", span: 24, props: { maxlength: 500 } },
+      { ...nameItem(500), span: 24 },
       {
-        key: "annual_target",
-        label: t("module_perf.strategy.map.annualTarget"),
+        key: "measurement_dimension",
+        label: t("module_perf.strategy.manage.dimension"),
         type: "textarea",
         span: 24,
         props: { rows: 2, maxlength: 5000 },
       },
-      ...quarterItems,
+      annualTargetItem,
+      ...quarterTargetItems,
+      ...QUARTERS.map(
+        (quarter): FormItem => ({
+          key: `${quarter}_progress_desc`,
+          label: t("module_perf.strategy.manage.quarterProgress", {
+            quarter: quarter.toUpperCase(),
+          }),
+          type: "textarea",
+          span: 12,
+          props: { rows: 2, maxlength: 5000 },
+        })
+      ),
       {
         key: "overall_progress",
         label: t("module_perf.strategy.dashboard.overallProgress"),
@@ -183,34 +282,79 @@ const formItems = computed<FormItem[]>(() => {
       },
       {
         key: "risk_status",
-        label: t("module_perf.strategy.map.riskFilter"),
+        label: t("module_perf.strategy.manage.risk"),
         type: "select",
         span: 12,
         props: { options: RISK_OPTIONS },
       },
+      userSelect("owner_id", t("module_perf.strategy.manage.level1Owner")),
+      userSelect("leader_id", t("module_perf.strategy.manage.level1Leader")),
+      sortItem,
     ];
   }
   return [
-    { key: "name", label: labels.value.name, type: "input", span: 24, props: { maxlength: 500 } },
+    { ...nameItem(500), span: 24 },
+    {
+      key: "index_id",
+      label: t("module_perf.strategy.manage.index"),
+      type: "select",
+      span: 24,
+      props: {
+        options: indexSelectOptions.value,
+        clearable: true,
+        filterable: true,
+        loading: indexesLoading.value,
+        placeholder: t("module_perf.strategy.manage.indexNone"),
+      },
+    },
     {
       key: "measurement_dimension",
-      label: t("module_perf.strategy.dashboard.dimension"),
+      label: t("module_perf.strategy.manage.dimension"),
       type: "input",
       span: 24,
       props: { maxlength: 200 },
     },
-    {
-      key: "annual_target",
-      label: t("module_perf.strategy.map.annualTarget"),
-      type: "textarea",
-      span: 24,
-      props: { rows: 2, maxlength: 5000 },
-    },
-    ...quarterItems,
+    annualTargetItem,
+    ...quarterTargetItems,
     deptSelect("host_dept_ids", labels.value.hostDepts),
     deptSelect("contract_dept_ids", labels.value.contractDepts),
+    sortItem,
   ];
 });
+
+async function ensureUsers() {
+  if (usersLoaded || usersLoading.value) return;
+  usersLoading.value = true;
+  try {
+    const res = await PerfStrategyAPI.getUserOptions();
+    userOptions.value = res.data.data;
+    usersLoaded = true;
+  } catch {
+    // 无权限或加载失败时保留空选项，不阻断其它字段
+  } finally {
+    usersLoading.value = false;
+  }
+}
+
+async function ensureIndexes() {
+  if (indexesLoaded || indexesLoading.value) return;
+  indexesLoading.value = true;
+  try {
+    // 二级策略只能绑定生效中的「战略指标」，与后端 _validate_strategy_index 同口径
+    const res = await PerfIndexAPI.listIndex({
+      index_type: "战略指标",
+      usable: true,
+      page_no: 1,
+      page_size: 100,
+    });
+    indexOptions.value = res.data.data.items;
+    indexesLoaded = true;
+  } catch {
+    // 无指标查询权限时保留空选项
+  } finally {
+    indexesLoading.value = false;
+  }
+}
 
 function open(params: EditorParams) {
   level.value = params.level;
@@ -219,6 +363,8 @@ function open(params: EditorParams) {
   parentId.value = params.parentId ?? null;
   formData.value = buildForm(params);
   visible.value = true;
+  if (params.level === "level2") void ensureIndexes();
+  else void ensureUsers();
 }
 
 function buildForm(params: EditorParams): EditorForm {
@@ -228,14 +374,23 @@ function buildForm(params: EditorParams): EditorForm {
     name: row.name ?? undefined,
     theme: row.theme ?? undefined,
     overview: row.overview ?? undefined,
+    year: row.year ?? undefined,
+    leader_id: row.leader_id ?? undefined,
+    owner_id: row.owner_id ?? undefined,
+    sort_order: row.sort_order ?? 0,
+    index_id: row.index_id ?? undefined,
+    measurement_dimension: row.measurement_dimension ?? undefined,
     annual_target: row.annual_target ?? undefined,
     q1_target: row.q1_target ?? undefined,
     q2_target: row.q2_target ?? undefined,
     q3_target: row.q3_target ?? undefined,
     q4_target: row.q4_target ?? undefined,
+    q1_progress_desc: row.q1_progress_desc ?? undefined,
+    q2_progress_desc: row.q2_progress_desc ?? undefined,
+    q3_progress_desc: row.q3_progress_desc ?? undefined,
+    q4_progress_desc: row.q4_progress_desc ?? undefined,
     overall_progress: row.overall_progress ?? "not_started",
     risk_status: row.risk_status ?? "normal",
-    measurement_dimension: row.measurement_dimension ?? undefined,
     host_dept_ids: depts.filter((item) => item.relation === "host").map((item) => item.dept_id),
     contract_dept_ids: depts
       .filter((item) => item.relation === "contract")
@@ -257,6 +412,8 @@ async function handleSubmit() {
       const payload: PerfStrategyL1Save = {
         ...formData.value,
         strategy_id: mode.value === "create" ? Number(parentId.value) : undefined,
+        owner_id: formData.value.owner_id ?? null,
+        leader_id: formData.value.leader_id ?? null,
       };
       if (mode.value === "create") await PerfStrategyAPI.createL1(payload);
       else await PerfStrategyAPI.updateL1(Number(record.value?.id), payload);
@@ -264,6 +421,7 @@ async function handleSubmit() {
       const payload: PerfStrategyL2Save = {
         ...formData.value,
         level1_id: mode.value === "create" ? Number(parentId.value) : undefined,
+        index_id: formData.value.index_id ?? null,
       };
       if (mode.value === "create") await PerfStrategyAPI.createL2(payload);
       else await PerfStrategyAPI.updateL2(Number(record.value?.id), payload);

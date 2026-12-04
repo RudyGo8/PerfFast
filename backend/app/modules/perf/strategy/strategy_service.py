@@ -83,6 +83,7 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategyTrackingSnapshotSchema,
     StrategyTreeQueryParam,
     StrategyUpdateSchema,
+    StrategyUserOptionSchema,
     TrackedQuarter,
     TrackingBriefOutSchema,
     strategy_period_year,
@@ -905,6 +906,22 @@ class StrategyService:
             )
         ).all()
         return [StrategyDeptOptionSchema(value=dept_id, label=name) for dept_id, name in rows]
+
+    async def user_options(self) -> list[StrategyUserOptionSchema]:
+        """人员下拉：启用用户，与写入时的人员校验（`_user_name_or_404`）同一口径。"""
+        await self._require_maintainer()
+        rows = (
+            await self.db.execute(
+                select(UserModel.id, UserModel.name, DeptModel.name)
+                .outerjoin(DeptModel, DeptModel.id == UserModel.dept_id)
+                .where(UserModel.is_deleted.is_(False), UserModel.status == 0)
+                .order_by(UserModel.id)
+            )
+        ).all()
+        return [
+            StrategyUserOptionSchema(value=user_id, label=name, dept_name=dept_name)
+            for user_id, name, dept_name in rows
+        ]
 
     async def contract_options(
         self, dept_id: int, year: int | None = None, period_id: int | None = None,

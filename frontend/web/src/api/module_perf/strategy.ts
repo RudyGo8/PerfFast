@@ -233,6 +233,13 @@ export interface PerfStrategyDeptOption {
   label: string;
 }
 
+/** 人员下拉选项（战略主将 / 负责人 / 分管领导） */
+export interface PerfStrategyUserOption {
+  value: number;
+  label: string;
+  dept_name: string | null;
+}
+
 /** 合约模块引用的稳定二级策略契约（uuid + version） */
 export interface PerfStrategyContractOption {
   year: number | null;
@@ -276,6 +283,10 @@ export interface PerfStrategyL1Save {
   q2_target?: string | null;
   q3_target?: string | null;
   q4_target?: string | null;
+  q1_progress_desc?: string | null;
+  q2_progress_desc?: string | null;
+  q3_progress_desc?: string | null;
+  q4_progress_desc?: string | null;
   overall_progress?: PerfStrategyProgressGrade;
   risk_status?: PerfStrategyRiskStatus;
   owner_id?: number | null;
@@ -448,6 +459,14 @@ const PerfStrategyAPI = {
   getDeptOptions() {
     return request<ApiResponse<PerfStrategyDeptOption[]>>({
       url: `${API_PATH}/dept-options`,
+      method: "get",
+    });
+  },
+
+  /** 人员选项（仅维护角色可查，与写入时的人员校验同口径） */
+  getUserOptions() {
+    return request<ApiResponse<PerfStrategyUserOption[]>>({
+      url: `${API_PATH}/user-options`,
       method: "get",
     });
   },
