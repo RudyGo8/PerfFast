@@ -1,14 +1,30 @@
-<!-- 指标详情抽屉：指标管理 / 指标库共用（含版本历史） -->
+<!-- 指标详情抽屉：指标管理 / 指标库 / 待确认指标库共用（含只读版本历史） -->
 <template>
   <FaDrawer
     v-model="visible"
     :title="title || t('module_perf.index.common.detail')"
-    size="620px"
+    size="720px"
     form-mode="detail"
     @confirm="visible = false"
   >
     <template v-if="item">
-      <ElDescriptions :column="1" border>
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <b class="text-base">{{ item.name || "—" }}</b>
+        <ElTag v-if="item.code" size="small" effect="plain">{{ item.code }}</ElTag>
+        <ElTag size="small" type="info" effect="plain">{{ item.index_type || "—" }}</ElTag>
+        <ElTag :type="item.status === 0 ? 'success' : 'danger'" size="small">
+          {{
+            item.status === 0
+              ? t("module_perf.index.common.enabled")
+              : t("module_perf.index.common.disabled")
+          }}
+        </ElTag>
+        <ElTag v-if="item.attribute" size="small" type="warning" effect="plain">
+          {{ item.attribute }}
+        </ElTag>
+      </div>
+
+      <ElDescriptions :column="1" border size="small">
         <ElDescriptionsItem :label="t('module_perf.index.common.name')">
           {{ item.name || "—" }}
         </ElDescriptionsItem>
@@ -74,35 +90,12 @@
         </ElDescriptionsItem>
       </ElDescriptions>
 
-      <div class="mt-4">
-        <div class="mb-2 text-sm font-medium">{{ labels.versionHistory }}</div>
-        <ElTimeline v-if="versions.length">
-          <ElTimelineItem
-            v-for="record in versions"
-            :key="record.id ?? record.version"
-            :timestamp="record.effective_from || record.created_time || ''"
-            :type="record.version === (item.version ?? 1) ? 'primary' : 'info'"
-          >
-            <div class="text-sm">
-              v{{ record.version }} · {{ changeTypeLabel(record.change_type) }}
-            </div>
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ record.snapshot?.name || "—" }}
-              <span v-if="record.snapshot?.attribute"> · {{ record.snapshot.attribute }}</span>
-              <span v-if="record.snapshot?.code"> · {{ record.snapshot.code }}</span>
-            </div>
-            <div
-              v-if="record.operator_name || record.change_reason"
-              class="text-xs text-(--el-text-color-secondary)"
-            >
-              <span v-if="record.operator_name">
-                {{ labels.operator }}：{{ record.operator_name }}
-              </span>
-              <span v-if="record.change_reason"> · {{ record.change_reason }}</span>
-            </div>
-          </ElTimelineItem>
-        </ElTimeline>
-        <ElEmpty v-else :image-size="50" :description="labels.noVersion" />
+      <div class="mt-4 border-t border-(--el-border-color-lighter) pt-3">
+        <PerfIndexVersionHistory
+          v-if="item.id != null"
+          :index-id="Number(item.id)"
+          :current-version="item.version"
+        />
       </div>
     </template>
     <ElEmpty v-else :image-size="70" :description="t('module_perf.index.common.notSet')" />
@@ -112,19 +105,13 @@
 <script setup lang="ts">
 defineOptions({ name: "PerfIndexDetailDrawer" });
 
-import PerfIndexAPI, { type PerfIndexItem, type PerfIndexVersion } from "@/api/module_perf/index";
+import type { PerfIndexItem } from "@/api/module_perf/index";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
-import {
-  ElDescriptions,
-  ElDescriptionsItem,
-  ElEmpty,
-  ElTag,
-  ElTimeline,
-  ElTimelineItem,
-} from "element-plus";
+import { ElDescriptions, ElDescriptionsItem, ElEmpty, ElTag } from "element-plus";
 import { useIndexFieldLabels } from "./index-labels";
+import PerfIndexVersionHistory from "./index-version-history.vue";
 
-const props = defineProps<{
+defineProps<{
   item?: PerfIndexItem | null;
   title?: string;
 }>();
@@ -132,25 +119,4 @@ const props = defineProps<{
 const visible = defineModel<boolean>({ default: false });
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
-const versions = ref<PerfIndexVersion[]>([]);
-
-watch(
-  () => [visible.value, props.item?.id] as const,
-  async ([open, id]) => {
-    if (!open || id == null) return;
-    try {
-      const res = await PerfIndexAPI.getIndexVersions(Number(id));
-      versions.value = res.data.data;
-    } catch {
-      versions.value = [];
-    }
-  },
-  { immediate: true }
-);
-
-function changeTypeLabel(type: PerfIndexVersion["change_type"]) {
-  if (type === "create") return t("module_perf.index.change.typeCreate");
-  if (type === "update") return t("module_perf.index.change.typeUpdate");
-  return t("module_perf.index.change.typeDelete");
-}
 </script>
