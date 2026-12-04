@@ -143,7 +143,9 @@ class UserCreateSchema(CurrentUserUpdateSchema):
 
     username: str | None = Field(default=None, min_length=1, max_length=64, description="用户名")
     employee_no: EmployeeNumber = Field(default=None, max_length=64, description="工号")
-    password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
+    password: str | None = Field(
+        default=None, description=f"密码（{settings.PASSWORD_MIN_LENGTH}-{settings.PASSWORD_MAX_LENGTH} 位）"
+    )
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
     description: str | None = Field(default=None, max_length=255, description="备注")
     is_superuser: bool | None = Field(default=False, description="是否超管")
@@ -165,8 +167,8 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str | None):
-        """校验密码：长度与复杂度（未填写则跳过）"""
-        return password_validator(value)
+        """校验管理员设置的初始密码长度。"""
+        return password_validator(value, check_strength=False)
 
 
 class UserRegisterSchema(BaseModel):
