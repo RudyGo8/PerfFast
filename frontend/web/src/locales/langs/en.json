@@ -14,6 +14,9 @@
     "requestFailed": "Request failed",
     "requestConfigError": "Request configuration error"
   },
+  "userManagement": {
+    "accountFormat": "Use 1–64 digits, or 3–64 letters, digits, underscores, dots, or hyphens starting with a letter."
+  },
   "roleManagement": {
     "duty": "Performance duty",
     "noDuty": "No performance duty",

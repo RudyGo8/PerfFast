@@ -141,7 +141,7 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     """新增用户
     """
 
-    username: str | None = Field(default=None, min_length=3, max_length=64, description="用户名")
+    username: str | None = Field(default=None, min_length=1, max_length=64, description="用户名")
     employee_no: EmployeeNumber = Field(default=None, max_length=64, description="工号")
     password: str | None = Field(default=None, description=PASSWORD_FIELD_DESC)
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
@@ -153,13 +153,13 @@ class UserCreateSchema(CurrentUserUpdateSchema):
     @field_validator("username")
     @classmethod
     def validate_username(cls, value: str | None):
-        """校验账号：字母开头，3-64 位"""
+        """接受数字工号，保留前导零；其他账号仍需以字母开头。"""
         if not value:
             return value
         v = value.strip()
 
-        if not re.match(r"^[A-Za-z][A-Za-z0-9_.-]{2,63}$", v):
-            raise ValueError("账号需以字母开头，3-64 位，仅允许字母、数字、_ . -")
+        if not re.fullmatch(r"[0-9]{1,64}|[A-Za-z][A-Za-z0-9_.-]{2,63}", v):
+            raise ValueError("账号可为 1–64 位纯数字，或以字母开头的 3–64 位字母、数字、_ . -")
         return v
 
     @field_validator("password")

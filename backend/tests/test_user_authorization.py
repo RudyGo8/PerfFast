@@ -9,8 +9,20 @@ from test_role_dept_safety import db, super_auth  # noqa: F401, F811
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.system.auth.service import LoginService
-from app.modules.system.user.schema import UserUpdateSchema
+from app.modules.system.user.schema import UserCreateSchema, UserUpdateSchema
 from app.modules.system.user.service import UserService
+
+
+@pytest.mark.parametrize("username", ["1687", "0008", "8"])
+async def test_create_numeric_account_preserves_username(db, super_auth, username):  # noqa: F811
+    service = UserService(super_auth, db)
+    user = await service.create(
+        UserCreateSchema(username=username, name="数字账号", password="AccountTest@123")
+    )
+
+    assert user.username == username
+    with pytest.raises(CustomException, match="已存在相同用户名称的账号"):
+        await service.create(UserCreateSchema(username=username, name="重复账号"))
 
 
 @pytest.mark.asyncio

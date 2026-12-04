@@ -14,6 +14,9 @@
     "requestFailed": "请求失败",
     "requestConfigError": "请求配置错误"
   },
+  "userManagement": {
+    "accountFormat": "账号可为 1–64 位纯数字，或以字母开头的 3–64 位字母、数字、下划线、点号或连字符"
+  },
   "roleManagement": {
     "duty": "绩效职责",
     "noDuty": "无绩效职责",
