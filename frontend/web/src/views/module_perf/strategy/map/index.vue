@@ -389,7 +389,7 @@ import { useStrategyFieldLabels } from "../components/strategy-labels";
 const { t } = useI18n();
 const labels = useStrategyFieldLabels();
 const { hasAuth } = useAuth();
-const canEdit = computed(() => hasAuth("module_perf:strategy:edit"));
+const canEdit = computed(() => hasAuth("module_perf:strategy:maintain"));
 
 type NodeLevel = "company" | "strategy" | "level1" | "level2";
 type RecordNode = PerfStrategyNode | PerfStrategyL1 | PerfStrategyL2;

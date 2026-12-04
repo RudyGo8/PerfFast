@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.base_schema import BaseSchema
+from app.core.base_schema import BaseSchema, PaginationQueryParam
+from app.core.validator import DateTimeStr
 from app.modules.perf.constants import (
     SUPPORT_BONUS_MAX,
     SUPPORT_PERFORMANCE_RATE,
@@ -43,6 +45,17 @@ def normalize_quarter(value: str) -> str:
     return raw
 
 
+
+def strategy_period_year(value: str | None) -> int | None:
+    match = re.fullmatch(r"([1-9][0-9]{3})(?:年(?:度)?)?", (value or "").strip())
+    return int(match[1]) if match else None
+
+
+def normalize_strategy_period(value: str) -> str:
+    year = strategy_period_year(value)
+    return f"{year}年度" if year else value.strip()
+
+
 class StrategyDeptRefSchema(BaseModel):
     """二级策略承接部门引用。"""
 
@@ -61,6 +74,7 @@ class StrategyDeptOptionSchema(BaseModel):
 class StrategyL2OutSchema(BaseSchema):
     """二级策略（承接层）。进度与风险字段在旧库中不存在，响应里也不伪造。"""
 
+    index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
     level1_id: int = Field(..., description="所属一级策略ID")
     name: str = Field(..., description="二级策略名称")
     annual_target: str | None = Field(default=None, description="年度目标")
@@ -92,6 +106,7 @@ class StrategyL1OutSchema(BaseSchema):
 
     strategy_id: int = Field(..., description="所属战略ID")
     name: str = Field(..., description="一级策略名称")
+    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
     annual_target: str | None = Field(default=None, description="年度目标")
     q1_target: str | None = Field(default=None, description="Q1目标")
     q2_target: str | None = Field(default=None, description="Q2目标")
@@ -118,6 +133,7 @@ class StrategyL1OutSchema(BaseSchema):
 class StrategyOutSchema(BaseSchema):
     """战略主题节点（第三级为一级策略的 children）。"""
 
+    year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
     name: str = Field(..., description="战略名称")
     theme: str | None = Field(default=None, description="战略主题")
     overview: str | None = Field(default=None, description="战略概述")
@@ -131,9 +147,20 @@ class StrategyOutSchema(BaseSchema):
     children: list[StrategyL1OutSchema] = Field(default_factory=list, description="一级策略")
 
 
+class StrategyIndexRefSchema(BaseModel):
+    id: int
+    uuid: str
+    version: int
+    code: str | None = None
+    name: str
+    usable: bool
+
+
 class StrategyContractOptionSchema(BaseModel):
     """合约模块引用的稳定二级策略契约（`uuid` 为稳定 ID，`version` 随内容变更递增）。"""
 
+    year: int | None = Field(default=None, description="战略年度")
+    index: StrategyIndexRefSchema | None = Field(default=None, description="已绑定的 P3 指标")
     id: int = Field(..., description="二级策略ID（数据库自增，仅本系统内使用）")
     uuid: str = Field(..., description="二级策略稳定UUID（跨模块引用使用）")
     name: str = Field(..., description="二级策略名称")
@@ -159,6 +186,7 @@ class StrategyCreateSchema(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
     name: str = Field(..., min_length=1, max_length=200, description="战略名称")
     theme: str | None = Field(default=None, max_length=200, description="战略主题")
     overview: str | None = Field(default=None, max_length=5000, description="战略概述")
@@ -172,6 +200,7 @@ class StrategyUpdateSchema(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
     name: str | None = Field(default=None, min_length=1, max_length=200, description="战略名称")
     theme: str | None = Field(default=None, max_length=200, description="战略主题")
     overview: str | None = Field(default=None, max_length=5000, description="战略概述")
@@ -187,6 +216,7 @@ class StrategyL1CreateSchema(BaseModel):
 
     strategy_id: int = Field(..., ge=1, description="所属战略ID")
     name: str = Field(..., min_length=1, max_length=500, description="一级策略名称")
+    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
     annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
@@ -211,6 +241,7 @@ class StrategyL1UpdateSchema(BaseModel):
 
     strategy_id: int | None = Field(default=None, ge=1, description="所属战略ID")
     name: str | None = Field(default=None, min_length=1, max_length=500, description="一级策略名称")
+    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
     annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
@@ -233,6 +264,7 @@ class StrategyL2CreateSchema(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
     level1_id: int = Field(..., ge=1, description="所属一级策略ID")
     name: str = Field(..., min_length=1, max_length=500, description="二级策略名称")
     annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
@@ -252,6 +284,7 @@ class StrategyL2UpdateSchema(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
     level1_id: int | None = Field(default=None, ge=1, description="所属一级策略ID")
     name: str | None = Field(default=None, min_length=1, max_length=500, description="二级策略名称")
     annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
@@ -274,6 +307,20 @@ class StrategyTreeQueryParam(BaseModel):
     L2 部门用模糊匹配兼容脏文本（如「PPMO\\n其中Q3…」）。
     """
 
+    year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
+    period: str | None = Field(default=None, max_length=50)
+    quarter: TrackedQuarter | None = None
+
+    @model_validator(mode="after")
+    def normalize_period(self):
+        if self.period:
+            self.period = normalize_strategy_period(self.period)
+            if self.year and strategy_period_year(self.period) != self.year:
+                raise ValueError("战略年度和跟踪周期不一致")
+        elif self.year:
+            self.period = f"{self.year}年度"
+        return self
+
     level: Literal["strategy_only", "strategy_level1", "full"] = Field(default="full", description="展开层级")
     strategy_owner: str | None = Field(default=None, max_length=100, description="战略主将姓名")
     level1_owner: str | None = Field(default=None, max_length=100, description="一级策略主将姓名")
@@ -285,8 +332,6 @@ DashboardNodeLevel = Literal["theme", "l1", "l2"]
 
 
 class StrategyDashboardQuery(StrategyTreeQueryParam):
-    period: str | None = Field(default=None, max_length=50)
-    quarter: TrackedQuarter | None = None
     state: DashboardState | Literal["at_risk", "no_owner"] | None = None
     include_options: bool = False
 
@@ -365,6 +410,7 @@ class StrategyTrackingOutSchema(BaseSchema):
     risk_status: str = Field(default="normal", description="风险状态")
     risk_description: str | None = Field(default=None, description="风险描述与应对")
     milestone_note: str | None = Field(default=None, description="里程碑说明")
+    revision: int | None = Field(default=None, description="当前跟踪版本")
     recorded: bool = Field(default=False, description="本季是否已有跟踪记录")
     editable: bool = Field(default=False, description="当前用户是否可编辑该行")
 
@@ -376,10 +422,22 @@ class StrategyTrackingQueryParam(BaseModel):
     quarter: str = Field(default="q1", max_length=20, description="季度（q1/q2/q3/q4/year）")
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
 
+    @field_validator("period")
+    @classmethod
+    def validate_period(cls, value: str) -> str:
+        value = normalize_strategy_period(value)
+        if not value:
+            raise ValueError("跟踪周期不能为空")
+        return value
+
     @field_validator("quarter")
     @classmethod
     def validate_quarter(cls, value: str) -> str:
         return normalize_quarter(value)
+
+
+class StrategyTrackingListQuery(StrategyTrackingQueryParam, PaginationQueryParam):
+    """单一查询模型，使筛选项和分页参数共享 HTTP/OpenAPI 契约。"""
 
 
 class StrategyTrackingSaveItemSchema(BaseModel):
@@ -387,6 +445,7 @@ class StrategyTrackingSaveItemSchema(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    expected_revision: int | None = Field(default=None, ge=0, description="版本校验，0 表示尚无记录")
     strategy_l1_id: int = Field(..., ge=1, description="一级策略ID")
     period: str = Field(..., min_length=1, max_length=50, description="考核周期")
     quarter: str = Field(..., max_length=20, description="季度")
@@ -399,6 +458,14 @@ class StrategyTrackingSaveItemSchema(BaseModel):
     milestone_note: str | None = Field(default=None, max_length=5000, description="里程碑说明")
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
     dept_name: str | None = Field(default=None, max_length=200, description="承接部门名称快照")
+
+    @field_validator("period")
+    @classmethod
+    def validate_period(cls, value: str) -> str:
+        value = normalize_strategy_period(value)
+        if not value:
+            raise ValueError("跟踪周期不能为空")
+        return value
 
     @field_validator("quarter")
     @classmethod
@@ -418,6 +485,26 @@ class StrategyTrackingSaveSchema(BaseModel):
         if len(keys) != len(set(keys)):
             raise ValueError("同一一级策略的周期/季度跟踪记录重复")
         return self
+
+
+class StrategyTrackingSnapshotSchema(BaseModel):
+    quarterly_target: str | None = None
+    quarterly_actual: str | None = None
+    progress_grade: str
+    progress_percent: int
+    risk_status: str
+    risk_description: str | None = None
+    milestone_note: str | None = None
+    dept_id: int | None = None
+    dept_name: str | None = None
+
+
+class StrategyTrackingHistorySchema(BaseModel):
+    revision: int
+    snapshot: StrategyTrackingSnapshotSchema
+    updated_at: DateTimeStr
+    updated_by: int | None = None
+
 
 
 class StrategySupportOutSchema(BaseSchema):

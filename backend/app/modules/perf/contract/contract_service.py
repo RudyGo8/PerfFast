@@ -80,7 +80,8 @@ from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, writable_index_types
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
-from app.modules.perf.strategy.model import StrategyL1Model, StrategyL2Model
+from app.modules.perf.strategy.model import StrategyL2Model
+from app.modules.perf.strategy.strategy_service import contract_strategy_rows
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
@@ -329,22 +330,16 @@ class ContractService:
                 measure_dimension=strategy.measurement_dimension,
                 annual_target=strategy.annual_target,
             )
-            for strategy, level1_name in await self._strategy_rows(dept)
+            for strategy, level1_name in await self._strategy_rows(dept, period_id)
         ]
 
-    async def _strategy_rows(self, dept: DeptModel) -> list[tuple[StrategyL2Model, str | None]]:
-        """部门承接的 active 二级策略 + 一级策略名称（选项、自动带入共用同一口径）。"""
-        stmt = (
-            select(StrategyL2Model, StrategyL1Model.name)
-            .join(StrategyL1Model, StrategyL1Model.id == StrategyL2Model.level1_id)
-            .where(
-                StrategyL2Model.is_deleted.is_(False),
-                StrategyL2Model.status == "active",
-                or_(StrategyL2Model.dept_id == dept.id, StrategyL2Model.dept_name == dept.name),
-            )
-            .order_by(StrategyL2Model.sort_order.asc(), StrategyL2Model.id.asc())
-        )
-        return list((await self.db.execute(stmt)).all())
+    async def _strategy_year(self, period_id: int | None) -> int | None:
+        period = await self.db.get(PeriodModel, period_id) if period_id is not None else None
+        return period.start_date.year if period and period.start_date else None
+
+    async def _strategy_rows(self, dept: DeptModel, period_id: int | None) -> list[tuple[StrategyL2Model, str | None]]:
+        stmt = contract_strategy_rows(dept.id, dept.name, await self._strategy_year(period_id))
+        return list((await self.db.execute(stmt)).tuples())
 
     async def library_options(self, dept_id: int | None, index_type: str | None, keyword: str | None, period_id: int | None = None) -> list[ContractLibraryOptionSchema]:
         """指标库选项：复用指标库服务（同一事务、同一套启停/分类口径），不复制查询逻辑。
@@ -703,8 +698,8 @@ class ContractService:
         existing_keys = {row.strategy_level2_id for row in await self._targets(contract.id) if row.source == SOURCE_STRATEGY}
         dept = await self._get_dept(contract.dept_id)
         added = 0
-        for strategy, level1_name in await self._strategy_rows(dept):
-            if str(strategy.id) in existing_keys:
+        for strategy, level1_name in await self._strategy_rows(dept, contract.period_id):
+            if str(strategy.id) in existing_keys or strategy.uuid in existing_keys:
                 continue
             added += 1
             self.db.add(
@@ -739,9 +734,14 @@ class ContractService:
         existing_rows = await self._targets(contract.id)
         by_id = {row.id: row for row in existing_rows}
         by_uuid = {row.uuid: row for row in existing_rows}
-        by_strategy = {row.strategy_level2_id: row for row in existing_rows if row.source == SOURCE_STRATEGY and row.strategy_level2_id}
         # 战略/指标库引用一次性预加载，循环内只做字典查找（原先每个新行各查一次）
         strategy_sources, level1_names, libraries_by_id, libraries_by_uuid = await self._preload_target_sources(contract=contract, items=items, existing_rows=existing_rows)
+
+        by_strategy = {}
+        for row in existing_rows:
+            if row.source == SOURCE_STRATEGY and row.strategy_level2_id:
+                source = strategy_sources.get(row.strategy_level2_id)
+                by_strategy[str(source.id) if source else row.strategy_level2_id] = row
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
         # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
@@ -750,10 +750,12 @@ class ContractService:
         matched: set[int] = set()
         strategy_keys: set[str] = set()
         for item in items:
-            if item.source == SOURCE_STRATEGY and item.strategy_level2_id:
-                if item.strategy_level2_id in strategy_keys:
+            strategy_source = strategy_sources.get(item.strategy_level2_id or "")
+            strategy_key = str(strategy_source.id) if strategy_source else item.strategy_level2_id
+            if item.source == SOURCE_STRATEGY and strategy_key:
+                if strategy_key in strategy_keys:
                     raise CustomException(msg="战略指标重复提交，请刷新后重试", code=RET.PARAMERR.code)
-                strategy_keys.add(item.strategy_level2_id)
+                strategy_keys.add(strategy_key)
 
             row: ContractTargetModel | None = None
             if item.id is not None:
@@ -767,9 +769,11 @@ class ContractService:
                 if row is None:
                     raise CustomException(msg="目标不存在或不属于该合约", code=RET.PARAMERR.code)
             elif item.source == SOURCE_STRATEGY and item.strategy_level2_id:
-                row = by_strategy.get(item.strategy_level2_id)
+                row = by_strategy.get(strategy_key)
 
             if row is not None:
+                if strategy_source and row.strategy_level2_id in (str(strategy_source.id), strategy_source.uuid):
+                    item = item.model_copy(update={"strategy_level2_id": row.strategy_level2_id})
                 if row.id in matched:
                     raise CustomException(msg="目标行重复提交", code=RET.PARAMERR.code)
                 matched.add(row.id)
@@ -852,20 +856,23 @@ class ContractService:
         contract: ContractModel,
         items: list[ContractTargetInSchema],
         existing_rows: list[ContractTargetModel],
-    ) -> tuple[dict[int, StrategyL2Model], dict[int, str], dict[int, IndexLibraryModel], dict[str, IndexLibraryModel]]:
+    ) -> tuple[dict[str, StrategyL2Model], dict[int, str], dict[int, IndexLibraryModel], dict[str, IndexLibraryModel]]:
         """预加载目标行引用的战略承接 / 一级策略名 / 指标库条目。
 
         每类来源最多一条查询；非法 ID 不在此处报错，仍由 `_parse_source_id` 在循环内按原顺序拒绝。
         已有指标库行缺快照时也要回查（可能是数字 ID，也可能是迁移保留的旧库 UUID）。
         """
         strategy_ids: set[int] = set()
+        strategy_uuids: set[str] = set()
         library_ids: set[int] = set()
         library_uuids: set[str] = set()
         for item in items:
             if item.source == SOURCE_STRATEGY and item.strategy_level2_id:
                 raw = str(item.strategy_level2_id)
-                if raw.isdigit():
+                if raw.isascii() and raw.isdecimal():
                     strategy_ids.add(int(raw))
+                else:
+                    strategy_uuids.add(raw)
             elif item.source == SOURCE_LIBRARY and item.index_library_id:
                 raw = str(item.index_library_id)
                 if raw.isdigit():
@@ -881,24 +888,17 @@ class ContractService:
             elif raw:
                 library_uuids.add(raw)
 
-        dept = await self._get_dept(contract.dept_id) if strategy_ids else None
-        strategy_sources: dict[int, StrategyL2Model] = {}
+        dept = await self._get_dept(contract.dept_id) if strategy_ids or strategy_uuids else None
+        strategy_sources: dict[str, StrategyL2Model] = {}
         level1_names: dict[int, str] = {}
         if dept is not None:
-            rows = (
-                await self.db.execute(
-                    select(StrategyL2Model).where(
-                        StrategyL2Model.id.in_(strategy_ids),
-                        StrategyL2Model.is_deleted.is_(False),
-                        StrategyL2Model.status == "active",
-                        or_(StrategyL2Model.dept_id == dept.id, StrategyL2Model.dept_name == dept.name),
-                    )
-                )
-            ).scalars().all()
-            strategy_sources = {row.id: row for row in rows}
-            level1_ids = {row.level1_id for row in rows if row.level1_id}
-            if level1_ids:
-                level1_names = dict((await self.db.execute(select(StrategyL1Model.id, StrategyL1Model.name).where(StrategyL1Model.id.in_(level1_ids)))).all())
+            stmt = contract_strategy_rows(
+                dept.id, dept.name, await self._strategy_year(contract.period_id),
+            ).where(or_(StrategyL2Model.id.in_(strategy_ids), StrategyL2Model.uuid.in_(strategy_uuids)))
+            for strategy, level1_name in (await self.db.execute(stmt)).tuples():
+                strategy_sources[str(strategy.id)] = strategy
+                strategy_sources[strategy.uuid] = strategy
+                level1_names[strategy.level1_id] = level1_name
         libraries_by_id: dict[int, IndexLibraryModel] = {}
         libraries_by_uuid: dict[str, IndexLibraryModel] = {}
         if library_ids:
@@ -913,7 +913,7 @@ class ContractService:
         contract: ContractModel,
         item: ContractTargetInSchema,
         temp_seq: int,
-        strategy_sources: dict[int, StrategyL2Model],
+        strategy_sources: dict[str, StrategyL2Model],
         level1_names: dict[int, str],
         libraries_by_id: dict[int, IndexLibraryModel],
     ) -> ContractTargetModel:
@@ -1008,10 +1008,9 @@ class ContractService:
         if index_type == INDEX_TYPE_STRATEGY:
             raise CustomException(msg="战略指标由部门战略承接带入，不能手工新增", code=RET.PARAMERR.code)
 
-    def _load_strategy_source(self, *, sources: dict[int, StrategyL2Model], raw_id: str | None) -> StrategyL2Model:
-        """校验二级策略存在且属于该部门（旧库 dept_id 全空，按 dept_name 精确匹配）。"""
-        strategy_id = self._parse_source_id(raw_id, "二级战略ID")
-        strategy = sources.get(strategy_id)
+    def _load_strategy_source(self, *, sources: dict[str, StrategyL2Model], raw_id: str | None) -> StrategyL2Model:
+        """按稳定 UUID 或既有数字 ID 校验部门战略承接。"""
+        strategy = sources.get(raw_id or "")
         if strategy is None:
             raise CustomException(msg="战略承接不存在或不属于该部门", code=RET.PARAMERR.code)
         return strategy

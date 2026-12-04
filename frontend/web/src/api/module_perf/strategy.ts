@@ -51,6 +51,7 @@ export interface PerfStrategyDeptRef {
 
 /** 二级策略（承接层，旧库没有进度/风险字段） */
 export interface PerfStrategyL2 extends BaseType {
+  index_id?: number | null;
   level1_id: number;
   name: string;
   annual_target?: string | null;
@@ -69,6 +70,7 @@ export interface PerfStrategyL2 extends BaseType {
 
 /** 一级策略 */
 export interface PerfStrategyL1 extends BaseType {
+  measurement_dimension?: string | null;
   strategy_id: number;
   name: string;
   annual_target?: string | null;
@@ -96,6 +98,7 @@ export interface PerfStrategyL1 extends BaseType {
 
 /** 战略主题（树根） */
 export interface PerfStrategyNode extends BaseType {
+  year?: number | null;
   name: string;
   theme?: string | null;
   overview?: string | null;
@@ -118,6 +121,9 @@ export interface PerfStrategyStats {
 }
 
 export interface PerfStrategyTreeQuery {
+  year?: number;
+  period?: string;
+  quarter?: PerfTrackingQuarter;
   level?: PerfStrategyTreeLevel;
   strategy_owner?: string;
   level1_owner?: string;
@@ -126,6 +132,7 @@ export interface PerfStrategyTreeQuery {
 
 /** 季度跟踪表的一行 */
 export interface PerfStrategyTrackingItem extends BaseType {
+  revision?: number | null;
   strategy_l1_id: number;
   strategy_l1_name: string;
   strategy_name?: string | null;
@@ -153,6 +160,7 @@ export interface PerfStrategyTrackingQuery extends PageQuery {
 }
 
 export interface PerfStrategyTrackingSaveItem {
+  expected_revision?: number;
   strategy_l1_id: number;
   period: string;
   quarter: PerfTrackingQuarter;
@@ -165,6 +173,24 @@ export interface PerfStrategyTrackingSaveItem {
   milestone_note?: string | null;
   dept_id?: number | null;
   dept_name?: string | null;
+}
+
+export interface PerfStrategyTrackingVersion {
+  revision: number;
+  snapshot: Pick<
+    PerfStrategyTrackingItem,
+    | "quarterly_target"
+    | "quarterly_actual"
+    | "progress_grade"
+    | "progress_percent"
+    | "risk_status"
+    | "risk_description"
+    | "milestone_note"
+    | "dept_id"
+    | "dept_name"
+  >;
+  updated_at: string;
+  updated_by: number | null;
 }
 
 /** 战略支撑度记录（G1） */
@@ -209,6 +235,15 @@ export interface PerfStrategyDeptOption {
 
 /** 合约模块引用的稳定二级策略契约（uuid + version） */
 export interface PerfStrategyContractOption {
+  year: number | null;
+  index: {
+    id: number;
+    uuid: string;
+    version: number;
+    code: string | null;
+    name: string;
+    usable: boolean;
+  } | null;
   id: number;
   uuid: string;
   name: string;
@@ -222,6 +257,7 @@ export interface PerfStrategyContractOption {
 
 /** 战略主题新建/修改 */
 export interface PerfStrategySave {
+  year?: number;
   name?: string;
   theme?: string | null;
   overview?: string | null;
@@ -232,6 +268,7 @@ export interface PerfStrategySave {
 
 /** 一级策略新建/修改 */
 export interface PerfStrategyL1Save {
+  measurement_dimension?: string | null;
   strategy_id?: number;
   name?: string;
   annual_target?: string | null;
@@ -249,6 +286,7 @@ export interface PerfStrategyL1Save {
 
 /** 二级策略新建/修改（承接部门全量替换） */
 export interface PerfStrategyL2Save {
+  index_id?: number | null;
   level1_id?: number;
   name?: string;
   annual_target?: string | null;
@@ -268,8 +306,6 @@ export type StrategyDashboardFilterState = StrategyDashboardState | "at_risk" | 
 export type StrategyDashboardNodeLevel = "theme" | "l1" | "l2";
 
 export interface StrategyDashboardQuery extends PerfStrategyTreeQuery {
-  period?: string;
-  quarter?: PerfTrackingQuarter;
   state?: StrategyDashboardFilterState;
   include_options?: boolean;
 }
@@ -358,10 +394,11 @@ const PerfStrategyAPI = {
   },
 
   /** 统计卡片 */
-  getStats() {
+  getStats(year?: number) {
     return request<ApiResponse<PerfStrategyStats>>({
       url: `${API_PATH}/stats`,
       method: "get",
+      params: { year },
     });
   },
 
@@ -379,6 +416,13 @@ const PerfStrategyAPI = {
       url: `${API_PATH}/tracking`,
       method: "get",
       params: query,
+    });
+  },
+
+  getTrackingHistory(id: number) {
+    return request<ApiResponse<PerfStrategyTrackingVersion[]>>({
+      url: `${API_PATH}/tracking/${id}/history`,
+      method: "get",
     });
   },
 
@@ -409,11 +453,11 @@ const PerfStrategyAPI = {
   },
 
   /** 部门可承接的二级策略（合约引用契约） */
-  getContractOptions(deptId: number) {
+  getContractOptions(deptId: number, scope?: { year?: number; period_id?: number }) {
     return request<ApiResponse<PerfStrategyContractOption[]>>({
       url: `${API_PATH}/options`,
       method: "get",
-      params: { dept_id: deptId },
+      params: { dept_id: deptId, ...scope },
     });
   },
 

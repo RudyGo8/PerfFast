@@ -166,8 +166,8 @@ class LoginService:
                                     and identity_scoped
                                     and identity_role_code != ROLE_SUPER_ADMIN
                                     and (
-                                        (menu.permission or "").startswith("module_perf:index:")
-                                        or getattr(menu, "route_name", None) == "ModulePerfIndex"
+                                        (menu.permission or "").startswith(("module_perf:index:", "module_perf:strategy:"))
+                                        or getattr(menu, "route_name", None) in {"ModulePerfIndex", "ModulePerfStrategy"}
                                     )
                                 ):
                                     continue

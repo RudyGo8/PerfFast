@@ -15,10 +15,10 @@
 
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.base_model import ModelMixin, UserMixin
+from app.core.base_model import JSONType, ModelMixin, UserMixin
 
 
 class StrategyModel(ModelMixin, UserMixin):
@@ -29,7 +29,15 @@ class StrategyModel(ModelMixin, UserMixin):
     """
 
     __tablename__: str = "biz_strategy"
-    __table_args__ = ({"comment": "战略主题表"})
+    __table_args__ = (
+        CheckConstraint("year BETWEEN 1000 AND 9999", name="valid_year"),
+        Index("ix_strategy_year_active_order", "year", "is_deleted", "status", "sort_order", "id"),
+        Index("uq_strategy_year_name_active", "year", "name", unique=True,
+              postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        {"comment": "战略主题表"},
+    )
+
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="战略年度，待核实的历史行可为空")
 
     name: Mapped[str] = mapped_column(String(200), nullable=False, comment="战略名称")
     theme: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="战略主题")
@@ -55,7 +63,12 @@ class StrategyL1Model(ModelMixin, UserMixin):
     """
 
     __tablename__: str = "biz_strategy_l1"
-    __table_args__ = ({"comment": "一级策略表"})
+    __table_args__ = (
+        Index("ix_strategy_l1_parent_order", "strategy_id", "is_deleted", "status", "sort_order", "id"),
+        Index("uq_strategy_l1_parent_name_active", "strategy_id", "name", unique=True,
+              postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        {"comment": "一级策略表"},
+    )
 
     strategy_id: Mapped[int] = mapped_column(
         Integer,
@@ -65,6 +78,7 @@ class StrategyL1Model(ModelMixin, UserMixin):
         comment="所属战略ID",
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False, comment="一级策略名称")
+    measurement_dimension: Mapped[str | None] = mapped_column(Text, nullable=True, comment="一级策略衡量维度")
     annual_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="年度目标")
     q1_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="Q1目标")
     q2_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="Q2目标")
@@ -110,7 +124,17 @@ class StrategyL2Model(ModelMixin, UserMixin):
     """
 
     __tablename__: str = "biz_strategy_l2"
-    __table_args__ = ({"comment": "二级策略表"})
+    __table_args__ = (
+        Index("ix_strategy_l2_parent_order", "level1_id", "is_deleted", "status", "sort_order", "id"),
+        Index("uq_strategy_l2_parent_name_active", "level1_id", "name", unique=True,
+              postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        {"comment": "二级策略表"},
+    )
+
+    index_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_index_library.id", ondelete="RESTRICT"), nullable=True, index=True,
+        comment="正式战略指标库 ID（存量未核实的绑定为空）",
+    )
 
     level1_id: Mapped[int] = mapped_column(
         Integer,
@@ -151,6 +175,8 @@ class StrategyL2DeptModel(ModelMixin):
     __tablename__: str = "biz_strategy_l2_dept_map"
     __table_args__ = (
         UniqueConstraint("strategy_l2_id", "dept_id", "relation", name="uq_biz_strategy_l2_dept_map"),
+        CheckConstraint("relation IN ('host', 'contract')", name="valid_relation"),
+        Index("ix_strategy_l2_dept_lookup", "dept_id", "relation", "is_deleted", "strategy_l2_id"),
         {"comment": "二级策略承接部门表"},
     )
 
@@ -181,6 +207,10 @@ class StrategyL1TrackingModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_strategy_l1_tracking"
     __table_args__ = (
         UniqueConstraint("strategy_l1_id", "period", "quarter", name="uq_biz_strategy_l1_tracking"),
+        CheckConstraint("quarter IN ('q1', 'q2', 'q3', 'q4', 'year')", name="valid_quarter"),
+        CheckConstraint("progress_percent BETWEEN 0 AND 200", name="valid_percent"),
+        CheckConstraint("revision >= 1", name="positive_revision"),
+        Index("ix_strategy_tracking_period_quarter", "period", "quarter", "is_deleted", "strategy_l1_id"),
         {"comment": "一级策略季度跟踪表"},
     )
 
@@ -193,6 +223,7 @@ class StrategyL1TrackingModel(ModelMixin, UserMixin):
     )
     period: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="考核周期（旧文本，如 2026年度）")
     quarter: Mapped[str] = mapped_column(String(20), nullable=False, index=True, comment="季度（q1/q2/q3/q4/year）")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     quarterly_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="季度目标")
     quarterly_actual: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="季度达成情况")
     progress_grade: Mapped[str] = mapped_column(String(30), nullable=False, default="not_started", comment="进度档位")
@@ -209,6 +240,22 @@ class StrategyL1TrackingModel(ModelMixin, UserMixin):
         comment="承接部门ID（旧库全空）",
     )
     dept_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="承接部门名称快照")
+
+
+class StrategyTrackingRevisionModel(ModelMixin, UserMixin):
+    """已被替换的季度跟踪版本，当前版本保留在跟踪主表。"""
+
+    __tablename__ = "biz_strategy_tracking_revision"
+    __table_args__ = (
+        UniqueConstraint("tracking_id", "revision", name="uq_strategy_tracking_revision"),
+        {"comment": "战略季度跟踪历史版本"},
+    )
+
+    tracking_id: Mapped[int] = mapped_column(
+        ForeignKey("biz_strategy_l1_tracking.id", ondelete="CASCADE"), nullable=False,
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSONType, nullable=False)
 
 
 class StrategySupportModel(ModelMixin, UserMixin):

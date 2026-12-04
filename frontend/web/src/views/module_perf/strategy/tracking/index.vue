@@ -59,7 +59,7 @@
         <template #left>
           <div class="flex flex-wrap items-center gap-2">
             <ElButton
-              v-hasPerm="'module_perf:strategy:edit'"
+              v-hasPerm="'module_perf:strategy:maintain'"
               type="primary"
               :icon="Check"
               :loading="saving"
@@ -395,6 +395,7 @@ async function handleSave() {
   try {
     const items: PerfStrategyTrackingSaveItem[] = dirtyRows.value.map((row) => ({
       strategy_l1_id: row.strategy_l1_id,
+      expected_revision: row.revision ?? 0,
       period: row.period,
       quarter: row.quarter,
       quarterly_target: row.quarterly_target ?? null,
@@ -405,7 +406,6 @@ async function handleSave() {
       risk_description: row.risk_description ?? null,
       milestone_note: row.milestone_note ?? null,
       dept_id: row.dept_id ?? null,
-      dept_name: row.dept_name ?? null,
     }));
     const res = await PerfStrategyAPI.saveTracking(items);
     ElMessage.success(

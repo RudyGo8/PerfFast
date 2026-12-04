@@ -958,6 +958,38 @@
    "date": "2026-11-30",
    "change": "为 emt / coo 追加 module_perf:index:approve",
    "reason": "指标变更审批 ROUND_ROLE 要求第2轮=emt、第3轮=coo（index/constants.py:39-42），但接口由 AuthPermission([\"module_perf:index:approve\"]) 把门。仅授予 ops 会使审批卡在第2轮，复现妙搭\"卡在分管EMT审批\"的缺陷。服务层 _assert_approver 已按轮次限角色，故补授安全。"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:maintain"
   }
  ]
 }

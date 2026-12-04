@@ -36,8 +36,9 @@ from .strategy_schema import (
     StrategySupportOutSchema,
     StrategySupportQueryParam,
     StrategySupportSaveSchema,
+    StrategyTrackingHistorySchema,
+    StrategyTrackingListQuery,
     StrategyTrackingOutSchema,
-    StrategyTrackingQueryParam,
     StrategyTrackingSaveResultSchema,
     StrategyTrackingSaveSchema,
     StrategyTreeQueryParam,
@@ -93,8 +94,9 @@ async def get_strategy_tree_controller(
 async def get_strategy_stats_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
+    year: Annotated[int | None, Query(ge=1000, le=9999)] = None,
 ) -> JSONResponse:
-    result: StrategyStatsOutSchema = await StrategyService(auth, db).stats()
+    result: StrategyStatsOutSchema = await StrategyService(auth, db).stats(year)
     return SuccessResponse(data=result, msg="查询战略统计成功")
 
 
@@ -112,14 +114,16 @@ async def get_strategy_contract_options_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     dept_id: Annotated[int, Query(ge=1, description="考核部门ID")],
+    year: Annotated[int | None, Query(ge=1000, le=9999)] = None,
+    period_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> JSONResponse:
-    result: list[StrategyContractOptionSchema] = await StrategyService(auth, db).contract_options(dept_id=dept_id)
+    result = await StrategyService(auth, db).contract_options(dept_id, year, period_id)
     return SuccessResponse(data=result, msg="查询战略承接成功")
 
 
 @PerfStrategyRouter.post("/l1", status_code=201, summary="新建一级策略", response_model=ResponseSchema[StrategyL1OutSchema])
 async def create_strategy_l1_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[StrategyL1CreateSchema, Body(description="一级策略")],
 ) -> JSONResponse:
@@ -129,7 +133,7 @@ async def create_strategy_l1_controller(
 
 @PerfStrategyRouter.put("/l1/{id}", summary="修改一级策略", response_model=ResponseSchema[StrategyL1OutSchema])
 async def update_strategy_l1_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="一级策略ID")],
     data: Annotated[StrategyL1UpdateSchema, Body(description="一级策略")],
@@ -140,7 +144,7 @@ async def update_strategy_l1_controller(
 
 @PerfStrategyRouter.delete("/l1/{id}", summary="删除一级策略", response_model=ResponseSchema[dict])
 async def delete_strategy_l1_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="一级策略ID")],
 ) -> JSONResponse:
@@ -150,7 +154,7 @@ async def delete_strategy_l1_controller(
 
 @PerfStrategyRouter.post("/l2", status_code=201, summary="新建二级策略", response_model=ResponseSchema[StrategyL2OutSchema])
 async def create_strategy_l2_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[StrategyL2CreateSchema, Body(description="二级策略")],
 ) -> JSONResponse:
@@ -160,7 +164,7 @@ async def create_strategy_l2_controller(
 
 @PerfStrategyRouter.put("/l2/{id}", summary="修改二级策略", response_model=ResponseSchema[StrategyL2OutSchema])
 async def update_strategy_l2_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="二级策略ID")],
     data: Annotated[StrategyL2UpdateSchema, Body(description="二级策略")],
@@ -171,7 +175,7 @@ async def update_strategy_l2_controller(
 
 @PerfStrategyRouter.delete("/l2/{id}", summary="删除二级策略", response_model=ResponseSchema[dict])
 async def delete_strategy_l2_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="二级策略ID")],
 ) -> JSONResponse:
@@ -192,20 +196,31 @@ async def get_tracking_periods_controller(
 async def get_tracking_list_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    page: Annotated[PaginationQueryParam, Depends()],
-    search: Annotated[StrategyTrackingQueryParam, Query(description="季度跟踪筛选条件")],
+    search: Annotated[StrategyTrackingListQuery, Query(description="季度跟踪筛选条件")],
 ) -> JSONResponse:
     result: PageResultSchema[StrategyTrackingOutSchema] = await StrategyService(auth, db).tracking_page(
-        page_no=page.page_no,
-        page_size=page.page_size,
+        page_no=search.page_no,
+        page_size=search.page_size,
         search=search,
     )
     return SuccessResponse(data=result, msg="查询季度跟踪列表成功")
 
 
+@PerfStrategyRouter.get(
+    "/tracking/{id}/history", summary="查询季度跟踪历史版本",
+    response_model=ResponseSchema[list[StrategyTrackingHistorySchema]],
+)
+async def get_tracking_history_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+) -> JSONResponse:
+    return SuccessResponse(data=await StrategyService(auth, db).tracking_history(id))
+
+
 @PerfStrategyRouter.post("/tracking/save", summary="批量保存季度跟踪", response_model=ResponseSchema[StrategyTrackingSaveResultSchema])
 async def save_tracking_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[StrategyTrackingSaveSchema, Body(description="季度跟踪记录列表")],
 ) -> JSONResponse:
@@ -243,7 +258,7 @@ async def save_support_controller(
 # 注意：通用 `/{id}` 路由必须放在所有具体路径之后，避免 `l1`/`l2` 被当成 ID 解析。
 @PerfStrategyRouter.post("", status_code=201, summary="新建战略主题", response_model=ResponseSchema[StrategyOutSchema])
 async def create_strategy_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[StrategyCreateSchema, Body(description="战略主题")],
 ) -> JSONResponse:
@@ -253,7 +268,7 @@ async def create_strategy_controller(
 
 @PerfStrategyRouter.put("/{id}", summary="修改战略主题", response_model=ResponseSchema[StrategyOutSchema])
 async def update_strategy_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="战略ID")],
     data: Annotated[StrategyUpdateSchema, Body(description="战略主题")],
@@ -264,7 +279,7 @@ async def update_strategy_controller(
 
 @PerfStrategyRouter.delete("/{id}", summary="删除战略主题", response_model=ResponseSchema[dict])
 async def delete_strategy_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="战略ID")],
 ) -> JSONResponse:
