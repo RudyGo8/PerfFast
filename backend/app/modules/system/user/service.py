@@ -13,6 +13,7 @@ from app.core.base_schema import AuthSchema, BatchSetAvailable, PageResultSchema
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.system.dept.crud import DeptCRUD
+from app.modules.system.dept.model import DeptModel
 from app.modules.system.menu.model import MenuModel
 from app.modules.system.menu.schema import MenuOutSchema, MenuTreeOutSchema
 from app.modules.system.position.crud import PositionCRUD
@@ -327,10 +328,23 @@ class UserService:
             await self.db.execute(
                 select(UserModel)
                 .options(
+                    # 响应模型会同步读取用户、角色和角色部门的审计人关联。
+                    joinedload(UserModel.created_by),
+                    joinedload(UserModel.updated_by),
+                    joinedload(UserModel.deleted_by),
                     joinedload(UserModel.dept),
                     selectinload(UserModel.positions),
-                    selectinload(UserModel.roles).selectinload(RoleModel.menus),
-                    selectinload(UserModel.roles).selectinload(RoleModel.depts),
+                    selectinload(UserModel.roles).options(
+                        joinedload(RoleModel.created_by),
+                        joinedload(RoleModel.updated_by),
+                        joinedload(RoleModel.deleted_by),
+                        selectinload(RoleModel.menus),
+                        selectinload(RoleModel.depts).options(
+                            joinedload(DeptModel.created_by),
+                            joinedload(DeptModel.updated_by),
+                            joinedload(DeptModel.deleted_by),
+                        ),
+                    ),
                 )
                 .where(UserModel.id == user_id, UserModel.is_deleted == False)  # noqa: E712
             )
