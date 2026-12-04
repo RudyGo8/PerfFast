@@ -191,6 +191,15 @@ class ContractRejectSchema(BaseModel):
     comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因（必填）")
 
 
+class ContractLegacyResetSchema(BaseModel):
+    """历史在途合约兼容重置：接入 P2 前已提交、但没有流程实例的存量数据。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    reason: str = Field(..., min_length=1, max_length=1000, description="重置原因（必填，写入审批时间轴与审计日志）")
+
+
 class ContractSignSchema(BaseModel):
     contract_id: int = Field(..., ge=1, description="合约ID")
     party: Literal["a", "b"] = Field(..., description="签署方（a=甲方/EMT，b=乙方/部门负责人）")
@@ -247,6 +256,7 @@ class ContractOutSchema(BaseSchema):
     approval_status: ContractApprovalStatus = Field(default="draft", description="审批状态")
     sign_status: ContractSignStatus = Field(default="unsigned", description="签约状态")
     submit_count: int = Field(default=0, description="提交轮次")
+    version_no: int = Field(default=0, description="当前冻结版本号（0=未冻结）")
     reject_reason: str | None = Field(default=None, description="最近驳回原因")
     emt_id: int | None = Field(default=None, description="分管EMT ID")
     emt_name: str = Field(default="", description="分管EMT姓名")
@@ -282,6 +292,18 @@ class ContractDetailOutSchema(ContractOutSchema):
 
     targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标明细")
     approval_records: list[ContractApprovalOutSchema] = Field(default_factory=list, description="审批流水（时间轴）")
+
+
+class ContractVersionOutSchema(BaseSchema):
+    """合约冻结版本（新版本在前；`snapshot` 为签约/调整时的完整镜像）。"""
+
+    contract_id: int = Field(description="合约ID")
+    version_no: int = Field(description="版本号")
+    version_type: str = Field(description="版本类型（signed/amended）")
+    snapshot_origin: str = Field(description="快照来源（signing=真实签约；backfill=历史重建）")
+    reason: str | None = Field(default=None, description="版本原因")
+    operator_name: str = Field(default="", description="操作人姓名快照")
+    snapshot: dict[str, Any] = Field(default_factory=dict, description="合约完整快照")
 
 
 class ContractPeriodOptionSchema(BaseModel):
@@ -321,6 +343,8 @@ class ContractTargetSheetOutSchema(BaseModel):
     index_write_types: list[str] | None = Field(
         default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
     )
+    can_edit: bool = Field(default=False, description="当前身份可保存该部门目标（服务端权威判定）")
+    can_submit: bool = Field(default=False, description="当前身份可提交该部门合约（服务端权威判定）")
     dept: ContractDeptOptionSchema | None = Field(default=None, description="部门信息")
     period: ContractPeriodOptionSchema | None = Field(default=None, description="周期信息")
 
@@ -375,6 +399,7 @@ class ContractSignedQueryParam(BaseModel):
 class ContractSignedTargetOutSchema(BaseModel):
     """已签约指标明细契约：以目标 uuid 为稳定主键，冻结后再取数。"""
 
+    id: int | None = Field(default=None, description="目标行主键（存量自评按此关联）")
     uuid: str = Field(..., description="目标明细稳定UUID（跨模块引用键）")
     seq: int = Field(default=0, description="行序号")
     source: ContractTargetSource = Field(default="manual", description="来源")
@@ -389,6 +414,10 @@ class ContractSignedTargetOutSchema(BaseModel):
     strategy_level2_id: str | None = Field(default=None, description="二级战略ID")
     index_library_uuid: str | None = Field(default=None, description="指标库条目UUID")
     index_snapshot: dict[str, Any] | None = Field(default=None, description="指标库引用版本快照")
+    review_opinion: str | None = Field(default=None, description="初审意见")
+    emt_opinion: str | None = Field(default=None, description="分管EMT意见")
+    coo_opinion: str | None = Field(default=None, description="COO意见")
+    ceo_opinion: str | None = Field(default=None, description="CEO意见")
 
     @field_validator("weight", "cap_score", "excess_score", mode="before")
     @classmethod
@@ -415,4 +444,9 @@ class ContractSignedOutSchema(BaseModel):
     party_b_name: str = ""
     signed_time: DateTimeStr | None = None
     frozen_time: DateTimeStr | None = Field(default=None, description="冻结时间（= 双方签署完成时间）")
+    version_no: int = Field(default=0, description="冻结版本号（0=历史签约合约，读取实时目标）")
+    snapshot_origin: str = Field(
+        default="live",
+        description="数据来源（signing=真实签约快照；backfill=历史重建快照；live=未冻结，读实时目标）",
+    )
     targets: list[ContractSignedTargetOutSchema] = Field(default_factory=list, description="冻结指标明细")

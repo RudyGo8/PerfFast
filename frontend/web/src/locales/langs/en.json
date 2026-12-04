@@ -1645,7 +1645,8 @@
       "actionFailed": "Action failed, please retry",
       "node": {
         "submit": "Submit",
-        "sign": "Sign"
+        "sign": "Sign",
+        "system": "System"
       },
       "action": {
         "submit": "Submitted",
@@ -1653,7 +1654,8 @@
         "approve": "Approved",
         "reject": "Rejected",
         "sign_b": "Signed by Party B",
-        "sign_a": "Signed by Party A"
+        "sign_a": "Signed by Party A",
+        "legacy_reset": "Legacy reset"
       }
     },
     "pendingSign": {

@@ -82,7 +82,6 @@
             v-model="periodId"
             class="w-full"
             filterable
-            :disabled="!editable"
             :placeholder="t('module_perf.contractTarget.period')"
           >
             <ElOption
@@ -101,7 +100,7 @@
             v-model="deptId"
             class="w-full"
             filterable
-            :disabled="!editable || options.depts.length <= 1"
+            :disabled="options.depts.length <= 1"
             :placeholder="t('module_perf.contractTarget.dept')"
           >
             <ElOption
@@ -859,6 +858,13 @@ const editable = computed(() => status.value === "draft" || status.value === "re
 const sheetKey = computed(() =>
   deptId.value && periodId.value ? `${deptId.value}-${periodId.value}` : ""
 );
+/**
+ * 保存/提交能力以服务端 `target/sheet` 返回的 can_edit / can_submit 为准：
+ * 身份、部门范围、指标类型收窄都在服务端解析，前端不再读 `basicInfo.roles[].duty_code`
+ * （该字段并不存在，曾导致真实被考核人看不到提交按钮）。
+ */
+const canEditSheet = ref(false);
+const canSubmitSheet = ref(false);
 const canWriteSheet = computed(
   () =>
     Boolean(sheetKey.value) &&
@@ -867,7 +873,9 @@ const canWriteSheet = computed(
     editable.value &&
     indexWriteTypes.value?.length !== 0
 );
-const canSaveDraft = computed(() => canWriteSheet.value && hasAuth("module_perf:contract:edit"));
+const canSaveDraft = computed(
+  () => canWriteSheet.value && canEditSheet.value && hasAuth("module_perf:contract:edit")
+);
 const canAddManual = computed(
   () => canSaveDraft.value && (indexWriteTypes.value !== null || fieldLevel("index") === "edit")
 );
@@ -881,16 +889,7 @@ const canImportStrategy = computed(
   () => canSaveDraft.value && indexWriteTypes.value === null && fieldVisible("index")
 );
 const canSubmit = computed(
-  () =>
-    canWriteSheet.value &&
-    indexWriteTypes.value === null &&
-    hasAuth("module_perf:contract:submit") &&
-    (userStore.basicInfo.admin_privilege === true ||
-      userStore.basicInfo.roles?.some(
-        (role) =>
-          "duty_code" in role &&
-          (role.duty_code === "dept_head" || role.duty_code === "president_office_ops")
-      ) === true)
+  () => canWriteSheet.value && canSubmitSheet.value && hasAuth("module_perf:contract:submit")
 );
 
 function lockOf(row: PerfContractTargetItem, field: MatrixFieldKey): LockState {
@@ -1050,6 +1049,8 @@ async function loadSheet(): Promise<void> {
     const sheet = res.data.data;
     fieldPermissions.value = sheet.field_permissions ?? {};
     indexWriteTypes.value = sheet.index_write_types ?? null;
+    canEditSheet.value = sheet.can_edit === true;
+    canSubmitSheet.value = sheet.can_submit === true;
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
     loadedKey.value = key;
@@ -1057,6 +1058,8 @@ async function loadSheet(): Promise<void> {
   } catch {
     if (seq === loadSeq) {
       loadError.value = true;
+      canEditSheet.value = false;
+      canSubmitSheet.value = false;
       resetFromSheet(null, []);
     }
   } finally {
