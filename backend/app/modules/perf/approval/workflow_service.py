@@ -32,7 +32,7 @@ from .workflow_constants import (
     VERSION_DRAFT,
     VERSION_PUBLISHED,
 )
-from .workflow_registry import workflow_services
+from .workflow_registry import workflow_document_validators, workflow_services
 from .workflow_schema import (
     WorkflowDefinitionCreateSchema,
     WorkflowDefinitionDetailSchema,
@@ -264,6 +264,15 @@ class WorkflowDefinitionService:
             first = result.issues[0]
             raise CustomException(
                 msg=f"流程定义校验未通过：{first.message}（共 {len(result.issues)} 项）",
+                code=RET.PARAMERR.code,
+            )
+        # 业务确认钩子：固定审批链由业务模块校验，未确认的链路只能停留在草稿
+        document = WorkflowDefinitionDocument.model_validate(version.definition_json)
+        validator = workflow_document_validators.get(definition.biz_type)
+        business_issues = validator(document) if validator is not None else []
+        if business_issues:
+            raise CustomException(
+                msg=f"流程与已确认的业务规则不一致，禁止发布：{business_issues[0]}",
                 code=RET.PARAMERR.code,
             )
 

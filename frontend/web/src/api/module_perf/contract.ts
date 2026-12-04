@@ -27,14 +27,15 @@ export type ContractSignStatus = "unsigned" | "sign_initiated" | "party_b_signed
 export type ContractTargetSource = "strategy" | "library" | "ai" | "manual";
 
 /** 审批/签约流水的节点与动作 */
-export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign";
+export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign" | "system";
 export type ContractApprovalAction =
   | "submit"
   | "resubmit"
   | "approve"
   | "reject"
   | "sign_b"
-  | "sign_a";
+  | "sign_a"
+  | "legacy_reset";
 
 /** 合约目标行（`uuid` 为稳定明细ID，继承自 BaseType，保存/重提后保持不变） */
 export interface PerfContractTargetItem extends BaseType {
@@ -116,11 +117,25 @@ export interface PerfContractItem extends BaseType {
   party_b_signed_time?: string | null;
   party_a_signed_time?: string | null;
   signed_time?: string | null;
+  /** 当前冻结版本号（0=未冻结；签约后为 1，合约调整后递增） */
+  version_no?: number;
   target_count?: number;
   weight_total?: string | null;
   cap_score_total?: string | null;
   /** 团队管理指标权重合计（提交时须 ≤ 10%） */
   team_weight_total?: string | null;
+}
+
+/** 合约冻结版本（签约 V1，后续调整追加 V2+） */
+export interface PerfContractVersion extends BaseType {
+  contract_id?: number;
+  version_no?: number;
+  version_type?: "signed" | "amended" | string;
+  /** 快照来源（signing=真实签约；backfill=历史重建） */
+  snapshot_origin?: "signing" | "backfill" | string;
+  reason?: string | null;
+  operator_name?: string;
+  snapshot?: Record<string, unknown>;
 }
 
 export interface PerfContractDetail extends PerfContractItem {
@@ -157,6 +172,10 @@ export interface PerfContractTargetSheet {
   field_permissions: Record<string, "hidden" | "read" | "edit">;
   /** 当前身份可写的指标类型；null/undefined 表示不限 */
   index_write_types?: string[] | null;
+  /** 服务端权威判定：当前身份可保存该部门目标 */
+  can_edit?: boolean;
+  /** 服务端权威判定：当前身份可提交该部门合约 */
+  can_submit?: boolean;
   dept?: PerfContractDeptOption | null;
   period?: PerfContractPeriodOption | null;
 }
@@ -196,6 +215,8 @@ export interface PerfContractLibraryOption {
 
 /** 已签约合约快照（评价模块取数数据契约） */
 export interface PerfContractSignedTarget {
+  /** 目标行主键（存量自评按此关联；跨模块首选 uuid） */
+  id?: number | null;
   uuid: string;
   seq?: number;
   source?: ContractTargetSource;
@@ -227,6 +248,9 @@ export interface PerfContractSignedSnapshot {
   party_b_name?: string;
   signed_time?: string | null;
   frozen_time?: string | null;
+  version_no?: number;
+  /** 快照来源（signing=真实签约；backfill=历史重建；live=尚未冻结读取实时数据） */
+  snapshot_origin?: "signing" | "backfill" | "live" | string;
   targets: PerfContractSignedTarget[];
 }
 
@@ -354,6 +378,13 @@ const PerfContractAPI = {
   detailContract(id: number) {
     return request<ApiResponse<PerfContractDetail>>({
       url: `${API_PATH}/detail/${id}`,
+      method: "get",
+    });
+  },
+
+  contractVersions(id: number) {
+    return request<ApiResponse<PerfContractVersion[]>>({
+      url: `${API_PATH}/versions/${id}`,
       method: "get",
     });
   },

@@ -18,6 +18,7 @@ from app.core.router_class import OperationLogRoute
 from .contract_schema import (
     ContractApproveSchema,
     ContractDetailOutSchema,
+    ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
     ContractLibraryQueryParam,
     ContractOptionsOutSchema,
@@ -34,6 +35,7 @@ from .contract_schema import (
     ContractTargetSaveSchema,
     ContractTargetSheetOutSchema,
     ContractTargetSheetQueryParam,
+    ContractVersionOutSchema,
 )
 from .contract_service import ContractService
 
@@ -155,6 +157,16 @@ async def get_contract_signed_snapshot_controller(
     return SuccessResponse(data=result, msg="查询已签约合约快照成功")
 
 
+@ContractRouter.get("/versions/{id}", summary="查询合约版本历史", response_model=ResponseSchema[list[ContractVersionOutSchema]])
+async def get_contract_versions_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="合约ID", ge=1)],
+) -> JSONResponse:
+    result: list[ContractVersionOutSchema] = await ContractService(auth, db).versions(id=id)
+    return SuccessResponse(data=result, msg="查询合约版本历史成功")
+
+
 @ContractRouter.get("/detail/{id}", summary="查询合约详情", response_model=ResponseSchema[ContractDetailOutSchema])
 async def get_contract_detail_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
@@ -183,6 +195,17 @@ async def submit_contract_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).submit(data=data)
     return SuccessResponse(data=result, msg="提交合约审批成功")
+
+
+@ContractRouter.post("/legacy/reset", summary="重置历史在途合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def reset_legacy_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractLegacyResetSchema, Body(description="历史在途合约重置参数")],
+) -> JSONResponse:
+    """接入 P2 前遗留的在途合约退回草稿；仅运营/管理员，且不补造审批记录。"""
+    result = await ContractService(auth, db).reset_legacy_in_flight(data=data)
+    return SuccessResponse(data=result, msg="历史在途合约已退回草稿")
 
 
 @ContractRouter.post("/approve", summary="审批通过", response_model=ResponseSchema[ContractDetailOutSchema])

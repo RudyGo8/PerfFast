@@ -45,7 +45,7 @@ from app.modules.perf.constants import (
     ROLE_HRBP,
     ROLE_PRESIDENT_OFFICE_OPS,
 )
-from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+from app.modules.perf.contract.model import ContractModel, ContractTargetModel, ContractVersionModel
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import (
@@ -530,26 +530,84 @@ class ReviewService:
     # ==================== 1. 指标自评 ====================
 
     async def _contract_targets(self, dept_id: int, period_id: int) -> list[ContractTargetModel]:
-        """取已签约（或 COO/CEO 已批）合约的指标快照。
+        """取已签约（或 COO/CEO 已批）合约的指标。
 
-        与妙搭 `getSelfEvaluations` 一致：自评页的指标来源是合约目标，缺失的自评行以占位草稿展示，
-        首次保存时再落 `biz_self_eval`。这里只读合约目标，不建外键（方案 §7.3 要点）。
+        已签署完成的合约优先读 `biz_contract_version` 冻结快照（历史版本只追加不修改），
+        避免自评继续依赖可变的实时目标行；尚未冻结（审批通过未签约或历史无版本）时
+        回落实时目标行，由 `scripts.backfill_contract_versions` 逐步补齐存量签约合约。
         """
-        stmt = (
-            select(ContractTargetModel)
-            .join(ContractModel, ContractModel.id == ContractTargetModel.contract_id)
-            .where(
-                ContractModel.dept_id == dept_id,
-                ContractModel.period_id == period_id,
-                ContractModel.is_deleted.is_(False),
-                ContractTargetModel.is_deleted.is_(False),
-                (ContractModel.sign_status.in_(("both_signed", "party_b_signed")) | ContractModel.approval_status.in_(("coo_approved", "ceo_approved"))),
-                ContractTargetModel.index_name.is_not(None),
-                ContractTargetModel.index_name != "",
+        contracts = (
+            await self.db.execute(
+                select(ContractModel)
+                .where(
+                    ContractModel.dept_id == dept_id,
+                    ContractModel.period_id == period_id,
+                    ContractModel.is_deleted.is_(False),  # noqa: E712
+                    ContractModel.sign_status.in_(("both_signed", "party_b_signed"))
+                    | ContractModel.approval_status.in_(("coo_approved", "ceo_approved")),
+                )
+                .order_by(ContractModel.id)
             )
-            .order_by(ContractTargetModel.seq.asc(), ContractTargetModel.id.asc())
-        )
-        return list((await self.db.execute(stmt)).scalars().all())
+        ).scalars().all()
+        rows: list[ContractTargetModel] = []
+        for contract in contracts:
+            version = (
+                await self.db.execute(
+                    select(ContractVersionModel)
+                    .where(
+                        ContractVersionModel.contract_id == contract.id,
+                        ContractVersionModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                    .order_by(ContractVersionModel.version_no.desc())
+                    .limit(1)
+                )
+            ).scalars().first()
+            if version is not None:
+                rows.extend(self._snapshot_targets(contract.id, version.snapshot))
+                continue
+            live = (
+                await self.db.execute(
+                    select(ContractTargetModel).where(
+                        ContractTargetModel.contract_id == contract.id,
+                        ContractTargetModel.is_deleted.is_(False),  # noqa: E712
+                        ContractTargetModel.index_name.is_not(None),
+                        ContractTargetModel.index_name != "",
+                    )
+                )
+            ).scalars().all()
+            rows.extend(live)
+        rows.sort(key=lambda row: (row.seq or 0, row.id or 0))
+        return [row for row in rows if (row.index_name or "").strip()]
+
+    @staticmethod
+    def _snapshot_targets(contract_id: int, snapshot: dict[str, Any]) -> list[ContractTargetModel]:
+        """把冻结快照还原成只读目标行；保留签约时的 id/uuid 供自评关联。"""
+        rows: list[ContractTargetModel] = []
+        for item in snapshot.get("targets") or []:
+            if not isinstance(item, dict) or not (item.get("index_name") or "").strip():
+                continue
+            weight = item.get("weight")
+            cap_score = item.get("cap_score")
+            rows.append(
+                ContractTargetModel(
+                    id=item.get("id"),
+                    uuid=item.get("uuid"),
+                    contract_id=contract_id,
+                    seq=item.get("seq") or 0,
+                    source=item.get("source") or "manual",
+                    strategy_name=item.get("strategy_name"),
+                    index_name=item.get("index_name"),
+                    index_type=item.get("index_type"),
+                    measure_dimension=item.get("measure_dimension"),
+                    annual_target=item.get("annual_target"),
+                    weight=Decimal(str(weight)) if weight not in (None, "") else None,
+                    cap_score=Decimal(str(cap_score)) if cap_score not in (None, "") else None,
+                    strategy_level2_id=item.get("strategy_level2_id"),
+                    index_library_uuid=item.get("index_library_uuid"),
+                    index_snapshot=item.get("index_snapshot"),
+                )
+            )
+        return rows
 
     async def list_self_eval(self, period_code: str | None, dept_id: int | None) -> SelfEvalListOutSchema:
         """自评列表（按指标类别分组）。未指定部门时取当前用户可访问的第一个部门。
