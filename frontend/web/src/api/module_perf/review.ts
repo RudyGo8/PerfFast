@@ -1,3 +1,4 @@
+import type { PerfDemandAttachment, PerfDemandDataLink, PerfDemandIndexRef } from "./demand";
 import { request } from "@utils";
 
 const API_PATH = "/perf/review";
@@ -55,6 +56,42 @@ export interface PerfReviewOptions {
   depts: PerfReviewDeptOption[];
 }
 
+/** 自评附件（复用数据合集附件引用结构） */
+export type PerfSelfEvalAttachment = PerfDemandAttachment;
+
+/** P6 数据合集证据条目（contract-version: data-collection-evidence/v1） */
+export interface PerfSelfEvalEvidence {
+  demand_id: number;
+  period_id: number;
+  period_code: string;
+  demand_content: string;
+  data_source?: string | null;
+  status: string;
+  is_overdue: boolean;
+  provider_dept_id?: number | null;
+  provider_dept_name?: string | null;
+  owner_name?: string | null;
+  submitted_at?: string | null;
+  update_note?: string | null;
+  attachments: PerfDemandAttachment[];
+  data_links: PerfDemandDataLink[];
+  supporting_indexes: PerfDemandIndexRef[];
+  relation: "applied" | "provider" | "both";
+}
+
+/** 自评操作历史（来自业务审计，只追加） */
+export interface PerfSelfEvalHistory {
+  action: string;
+  action_label: string;
+  operator_id?: number | null;
+  operator_name: string;
+  operated_time: string;
+  summary: string;
+  reason?: string | null;
+  before_status?: string | null;
+  after_status?: string | null;
+}
+
 /** 自评行 */
 export interface PerfSelfEvalItem extends BaseType {
   period_id?: number;
@@ -62,17 +99,29 @@ export interface PerfSelfEvalItem extends BaseType {
   dept_name?: string;
   /** 合约指标明细稳定 ID（定位键） */
   contract_target_id?: number | null;
+  /** 指标库条目 UUID（P6 证据匹配键） */
+  index_library_uuid?: string | null;
   index_name?: string;
   index_category?: string;
   annual_target?: string;
   weight?: number;
   cap_score?: number | null;
   sort_order?: number;
+  actual_value?: string;
   progress_grade?: ProgressGrade;
   self_score?: number;
   completion_description?: string;
+  attachments?: PerfSelfEvalAttachment[];
   supporting_materials?: string;
   next_quarter_plan?: string;
+  /** 初审/校准只读回显 */
+  review_score?: number | null;
+  review_adjust_score?: number | null;
+  review_final_score?: number | null;
+  review_weighted_score?: number | null;
+  review_comment?: string;
+  /** P6 数据合集证据 */
+  evidence?: PerfSelfEvalEvidence[];
   status?: SelfEvalStatus;
   reject_reason?: string | null;
   submit_count?: number;
@@ -92,6 +141,9 @@ export interface PerfSelfEvalList {
   overall_status?: SelfEvalStatus;
   /** 当前身份可写的指标类型；null/undefined 表示不限 */
   index_write_types?: string[] | null;
+  /** 仅被考核人本人/运营/管理员可提交与发起评审 */
+  can_submit?: boolean;
+  evidence_contract_version?: string;
   groups: PerfSelfEvalGroup[];
 }
 
@@ -104,8 +156,10 @@ export interface PerfSelfEvalQuery {
 export interface PerfSelfEvalSaveItem {
   contract_target_id?: number | null;
   index_name?: string;
+  actual_value?: string;
   progress_grade?: ProgressGrade;
   completion_description?: string;
+  attachments?: PerfSelfEvalAttachment[];
   next_quarter_plan?: string;
 }
 
@@ -439,6 +493,14 @@ const PerfReviewAPI = {
   listSelfEvaluation(query: PerfSelfEvalQuery) {
     return request<ApiResponse<PerfSelfEvalList>>({
       url: `${API_PATH}/self-evaluation`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  listSelfEvaluationHistory(query: { period_code: string; dept_id: number }) {
+    return request<ApiResponse<PerfSelfEvalHistory[]>>({
+      url: `${API_PATH}/self-evaluation/history`,
       method: "get",
       params: query,
     });

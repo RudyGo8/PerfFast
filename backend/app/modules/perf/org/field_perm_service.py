@@ -50,7 +50,9 @@ def _baseline(object_code: str, field: str, roles: Collection[str], maintenance:
         return LEVEL_EDIT
     role_set = set(roles)
     writers = BASELINE_EDIT_ROLES.get(object_code, frozenset())
-    if object_code == "self_evaluation" and field not in {"selfEvalDesc", "itemScore"}:
+    if object_code == "self_evaluation" and field not in {
+        "selfEvalDesc", "progressGrade", "itemScore", "actualValue", "attachments",
+    }:
         writers = frozenset()
     elif object_code == "perf_summary" and field not in {"finalScore", "specialNote"}:
         writers = frozenset()
@@ -84,7 +86,7 @@ class FieldPermService:
 
     @staticmethod
     def get_objects() -> list[dict]:
-        """返回 5 个对象 / 34 个字段的只读元数据。"""
+        """返回 5 个对象 / 37 个字段的只读元数据。"""
         return FIELD_PERMISSION_OBJECTS
 
     async def get_list(self, object_code: str) -> list[FieldPermissionOutSchema]:

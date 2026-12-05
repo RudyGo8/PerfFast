@@ -7,6 +7,9 @@
 - 分数列统一 `Numeric`，禁止 float 累加（方案 §7.6）。
 - 0-100 分与 1.0~1.15 系数**分精度**：得分 `Numeric(8,2)`，拉平/加速/封顶/最终系数 `Numeric(8,4)`。
 - `biz_perf_summary` 与评价同域：它是评价链路的终点，口径见方案 §7.7。
+- 每个指标只保留一份可编辑自评行：实际完成值/完成说明/附件是**评价过程数据**；初审与校准分数
+  仍以 `biz_score_review.indicator_details` 为唯一事实来源，自评行只做只读回显，避免第二事实来源。
+- 对外输出由 `/perf/review/result` 的 `contract-evaluation/v1` 契约冻结，P8 不再直接读本域表。
 """
 
 from datetime import datetime
@@ -44,6 +47,10 @@ class SelfEvalModel(ModelMixin, UserMixin):
         index=True,
         comment="合约指标明细ID（稳定定位键，跨模块不建外键）",
     )
+    # 指标库 UUID 随签约快照落到评价行：P6 证据包按 UUID 精确匹配，指标改名/停用后仍能对账。
+    index_library_uuid: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="指标库条目UUID快照（P6 证据匹配键）"
+    )
     cap_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), default=None, nullable=True, comment="赋分上限快照")
 
     period_id: Mapped[int] = mapped_column(
@@ -68,8 +75,11 @@ class SelfEvalModel(ModelMixin, UserMixin):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="指标排序")
     progress_grade: Mapped[str] = mapped_column(String(30), nullable=False, default="not_started", index=True, comment="进度评价 7 档")
     self_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="进度档位换算分（0/15/40/65/85/100/110）")
+    actual_value: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="实际完成值（文本，保留单位/区间/多行口径）")
     completion_description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="完成情况说明")
-    supporting_materials: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="支撑材料")
+    # 支撑材料保留旧文本列做历史兼容；附件引用走 JSONB，结构与数据合集一致（文件由统一存储上传）。
+    supporting_materials: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="支撑材料（旧文本列）")
+    attachments: Mapped[list | None] = mapped_column(JSONType, default=list, nullable=True, comment="自评附件引用列表")
     next_quarter_plan: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="下季度改进计划")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", index=True, comment="状态（draft/submitted/reviewing/rejected/approved/finalized）")
     reject_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="驳回原因")
