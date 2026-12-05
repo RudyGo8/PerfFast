@@ -415,7 +415,8 @@ class ContractService:
     async def library_options(self, dept_id: int | None, index_type: str | None, keyword: str | None, period_id: int | None = None) -> list[ContractLibraryOptionSchema]:
         """指标库选项：复用指标库服务（同一事务、同一套启停/分类口径），不复制查询逻辑。
 
-        受限角色（财务/人力BP）只能看到并选择本角色可维护的指标类型。
+        受限角色（财务/人力BP）只能看到并选择本角色可维护的指标类型；指定部门时按
+        「推荐应用组织」过滤，留空或「通用」的指标一并命中（方案 §3.1 查询口径）。
         """
         if dept_id is not None:
             await self._assert_dept_readable(dept_id, period_id)
@@ -425,7 +426,7 @@ class ContractService:
         page = await IndexLibraryService(self.auth, self.db).page(
             page_no=1,
             page_size=200,
-            search=IndexQueryParam(keyword=keyword, index_type=index_type, usable=True),
+            search=IndexQueryParam(keyword=keyword, index_type=index_type, usable=True, dept_id=dept_id),
         )
         items = page.items if write_types is None else [item for item in page.items if item.index_type in write_types]
         return [
@@ -465,6 +466,7 @@ class ContractService:
             dept_id=dept_id,
             period_id=period_id,
             approval_status=contract.approval_status if contract is not None else STATUS_DRAFT,
+            party_b_id=contract.party_b_id if contract is not None else None,
         )
         if contract is not None:
             detail = await self._to_detail(contract)
@@ -2012,18 +2014,32 @@ class ContractService:
         scope = await self._scope(period_id)
         return scope is None or dept_id in scope
 
-    async def _capabilities(self, *, dept_id: int, period_id: int, approval_status: str) -> tuple[bool, bool]:
+    async def _capabilities(
+        self,
+        *,
+        dept_id: int,
+        period_id: int,
+        approval_status: str,
+        party_b_id: int | None = None,
+    ) -> tuple[bool, bool]:
         """返回 (can_edit, can_submit)：状态可编辑 + 角色门禁 + 部门范围 + 指标类型收窄。
 
         前端不再自行推断角色（旧实现读 `basicInfo.roles[].duty_code`，该字段并不存在，
         导致真实被考核人看不到提交按钮）；按钮状态一律以本接口返回值为准。
+        `can_submit` 与 `submit()` 同源：只对被考核人本人为真，运营等有保存权限但非乙方的
+        身份不显示提交按钮，避免点击后才被服务端以 403 拒绝。
         """
         editable = approval_status in EDITABLE_STATUSES
         can_edit = editable and await self._can_write(dept_id, period_id, submit=False)
+        if party_b_id is None:
+            # 尚未建合约时按周期人员映射解析乙方（与 _create_contract 同源），
+            # 避免页面先按部门快照放行、保存后合约责任人却不同
+            party_b_id = (await self._period_parties(period_id, dept_id))["party_b"][0]
         can_submit = (
             can_edit
             # 提交进入 P2 流程，必须是业务身份；管理员身份只用于维护草稿
             and not has_admin_privilege(self.auth)
+            and party_b_id == self._user_id()
             and await self._can_write(dept_id, period_id, submit=True)
             and (await self._index_write_types()) is None
         )

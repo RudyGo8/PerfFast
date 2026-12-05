@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.common.enums import RET
@@ -33,6 +33,8 @@ from app.modules.perf.contract.contract_schema import (
 )
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel, ContractVersionModel
+from app.modules.perf.contract.workflow_adapter import _sink_manual_targets
+from app.modules.perf.index.model import IndexChangeModel
 from tests.contract_real_identities import RealActors, RealIdentityUnavailable, opened_real_db
 
 pytestmark = [
@@ -95,6 +97,9 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
     assert sheet.contract is None and sheet.can_edit and sheet.can_submit
     emt_sheet = await ContractService(emt, db).target_sheet(None, actors.dept_id, actors.period_id)
     assert not emt_sheet.can_edit and not emt_sheet.can_submit
+    # 运营有保存权限但不是乙方：页面不显示提交按钮（提交只认被考核人本人）
+    ops_sheet = await ContractService(ops, db).target_sheet(None, actors.dept_id, actors.period_id)
+    assert ops_sheet.can_edit and not ops_sheet.can_submit
 
     finance_user = actors.users.get("finance")
     if finance_user and finance_user[0]:
@@ -197,6 +202,34 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
         reviewed = await ContractService(approver, db).approve(ContractApproveSchema(contract_id=detail.id))
         assert reviewed.approval_status == expected
     assert reviewed.sign_status == "sign_initiated" and reviewed.version_no == 0
+
+    # 审批通过后手工指标沉淀为待确认指标库候选；战略指标不沉淀，按目标 uuid 幂等
+    candidates = (
+        (
+            await db.execute(
+                select(IndexChangeModel).where(
+                    IndexChangeModel.request_id.like(f"contract:{detail.id}:target:%"),
+                    IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {row.index_name for row in candidates} == {"P51验收指标A", "P51验收指标B"}
+    assert all(row.is_pending_inclusion and row.status == "pending" for row in candidates)
+    assert {row.after_data["sourceType"] for row in candidates} == {"contract"}
+    assert {row.after_data["sourceContractId"] for row in candidates} == {detail.id}
+
+    # 幂等：流程重放/重复终态回调再次沉淀，不会重复生成候选（同一事务内不额外提交）
+    await _sink_manual_targets(db, await db.get(ContractModel, detail.id))
+    assert (
+        await db.scalar(
+            select(func.count())
+            .select_from(IndexChangeModel)
+            .where(IndexChangeModel.request_id.like(f"contract:{detail.id}:target:%"))
+        )
+    ) == 2
 
     # 待签列表按签约人过滤，签署方由服务端判定（角色 + 签约人）
     head_sign_todo = await ContractService(head, db).pending_sign(1, 10, ContractPendingSignQueryParam(mine=True))

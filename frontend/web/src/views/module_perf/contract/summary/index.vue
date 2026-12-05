@@ -445,12 +445,21 @@ function csvCell(value: unknown): string {
 async function handleExport(): Promise<void> {
   exporting.value = true;
   try {
-    const res = await PerfContractAPI.summaryContract({
-      ...currentQuery(),
-      page_no: 1,
-      page_size: 100,
-    });
-    const rows = res.data.data?.items ?? [];
+    // 导出全部匹配行：接口单页上限 100，按 has_next 继续取页，避免只导出第一页
+    const rows: PerfContractItem[] = [];
+    let pageNo = 1;
+    let hasNext = true;
+    while (hasNext && pageNo <= 100) {
+      const res = await PerfContractAPI.summaryContract({
+        ...currentQuery(),
+        page_no: pageNo,
+        page_size: 100,
+      });
+      const page = res.data.data;
+      rows.push(...(page?.items ?? []));
+      hasNext = page?.has_next === true;
+      pageNo += 1;
+    }
     if (!rows.length) {
       ElMessage.warning(t("module_perf.contractSummary.exportEmpty"));
       return;
