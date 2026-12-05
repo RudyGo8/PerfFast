@@ -230,10 +230,16 @@ async def get_tracking_history_controller(
 
 @PerfStrategyRouter.post("/tracking/save", summary="批量保存季度跟踪", response_model=ResponseSchema[StrategyTrackingSaveResultSchema])
 async def save_tracking_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:edit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     data: Annotated[StrategyTrackingSaveSchema, Body(description="季度跟踪记录列表")],
 ) -> JSONResponse:
+    """季度跟踪保存。
+
+    权限门禁用 `strategy:edit`（运营/被考核人/编辑者/EMT 均持有），实际可写范围由
+    `StrategyService.tracking_save` 按「主数据维护角色 / quarterly_tracking 部门授权」判定。
+    旧门禁 `strategy:maintain` 没有任何业务角色持有，只有管理员能保存，与需求不符。
+    """
     saved_count: int = await StrategyService(auth, db).tracking_save(data=data)
     result = StrategyTrackingSaveResultSchema(saved_count=saved_count)
     return SuccessResponse(data=result, msg="保存季度跟踪成功")

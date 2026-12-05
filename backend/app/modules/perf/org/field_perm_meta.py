@@ -15,7 +15,7 @@ from app.modules.perf.constants import (
     OBJECT_SELF_EVALUATION,
 )
 
-# 5 个业务对象 / 32 个对象-字段
+# 5 个业务对象 / 34 个对象-字段（P6.1 数据合集新增 数据来源 / 运营反馈）
 FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
     {
         "object_code": OBJECT_CONTRACT_TARGET,
@@ -57,6 +57,7 @@ FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
         "fields": [
             {"field_code": "demandName", "field_name": "数据需求", "group": "需求信息"},
             {"field_code": "demandDesc", "field_name": "需求数据描述", "group": "需求信息"},
+            {"field_code": "dataSource", "field_name": "数据来源", "group": "需求信息"},
             {"field_code": "supportIndices", "field_name": "支撑指标", "group": "需求信息"},
             {"field_code": "provideDept", "field_name": "提供部门", "group": "承接信息"},
             {"field_code": "owner", "field_name": "负责人", "group": "承接信息"},
@@ -65,6 +66,7 @@ FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
             {"field_code": "dataAttachments", "field_name": "数据附件", "group": "填报内容"},
             {"field_code": "dataLinks", "field_name": "数据连接", "group": "填报内容"},
             {"field_code": "remark", "field_name": "备注", "group": "填报内容"},
+            {"field_code": "feedback", "field_name": "运营反馈", "group": "运营反馈"},
         ],
     },
     {

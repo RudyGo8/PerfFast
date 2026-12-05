@@ -131,6 +131,10 @@ const moduleOptions = computed(() => [
   { label: t("module_perf.modules.contract"), value: "contract" as EditorAuthModule },
   { label: t("module_perf.modules.self_evaluation"), value: "self_evaluation" as EditorAuthModule },
   { label: t("module_perf.modules.data_collection"), value: "data_collection" as EditorAuthModule },
+  {
+    label: t("module_perf.modules.quarterly_tracking"),
+    value: "quarterly_tracking" as EditorAuthModule,
+  },
 ]);
 
 const periodOptions = computed(() => [

@@ -292,7 +292,7 @@ import PerfStrategyTrackingHistory from "../components/strategy-tracking-history
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
-const canEdit = computed(() => hasAuth("module_perf:strategy:maintain"));
+const canEdit = computed(() => hasAuth("module_perf:strategy:edit"));
 
 const QUARTERS: PerfTrackingQuarter[] = ["q1", "q2", "q3", "q4", "year"];
 const PROGRESS_GRADES: PerfStrategyProgressGrade[] = [

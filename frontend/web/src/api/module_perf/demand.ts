@@ -12,8 +12,13 @@ export const PERF_DEMAND_API_READY: boolean = true;
 /** 数据需求状态（与旧库 data_demands.status 取值一致，四态不可改名） */
 export type DataDemandStatus = "pending_takeover" | "updating" | "completed" | "overdue";
 
-/** 支撑指标引用 */
+/** 支撑指标引用（按指标库 ID/UUID 稳定引用，名称/编号由后端回填） */
 export interface PerfDemandIndexRef {
+  index_id?: number;
+  index_uuid?: string;
+  index_name?: string;
+  index_code?: string;
+  /** 旧接口字段，仅兼容历史数据 */
   id?: number;
   name?: string;
 }
@@ -26,19 +31,26 @@ export interface PerfDemandDataLink {
 
 /** 附件（走统一存储接口，页面只持有引用） */
 export interface PerfDemandAttachment {
-  id?: number;
   name?: string;
   url?: string;
   size?: number;
   type?: string;
 }
 
-export interface PerfDemandItem extends BaseType {
+export interface PerfDemandFeedback {
+  feedback?: string | null;
+  feedback_by_id?: number | null;
+  feedback_by_name?: string | null;
+  feedback_at?: string | null;
+}
+
+export interface PerfDemandItem extends BaseType, PerfDemandFeedback {
   period_id?: number;
   period_code?: string;
   demand_content?: string;
   demand_description?: string;
   category?: string;
+  data_source?: string | null;
   supporting_indexes?: PerfDemandIndexRef[];
   /** 涉及应用部门 [{dept_id, dept_name}] */
   applied_depts?: Array<{ dept_id?: number; dept_name?: string }>;
@@ -49,6 +61,8 @@ export interface PerfDemandItem extends BaseType {
   deadline?: string | null;
   submitted_at?: string | null;
   status?: DataDemandStatus;
+  /** 派生逾期：未完成且截止时间已过 */
+  is_overdue?: boolean;
   remark?: string | null;
   /** 以下为承接部门填报段，与运营维护的基础信息段各自独立权限 */
   update_note?: string | null;
@@ -64,7 +78,9 @@ export interface PerfDemandQuery extends PageQuery {
   category?: string;
   status?: DataDemandStatus;
   provider_dept_id?: number;
+  applied_dept_id?: number;
   owner_id?: number;
+  overdue_only?: boolean;
   keyword?: string;
 }
 
@@ -73,6 +89,7 @@ export interface PerfDemandForm extends BaseFormType {
   demand_content?: string;
   demand_description?: string;
   category?: string;
+  data_source?: string | null;
   supporting_indexes?: PerfDemandIndexRef[];
   applied_dept_ids?: number[];
   provider_dept_id?: number | null;
@@ -84,6 +101,49 @@ export interface PerfDemandForm extends BaseFormType {
   attachments?: PerfDemandAttachment[];
   data_links?: PerfDemandDataLink[];
   dept_internal_note?: string;
+}
+
+export interface PerfDemandAssignForm {
+  provider_dept_id?: number;
+  owner_id?: number | null;
+  deadline?: string | null;
+}
+
+/** 进度概览（与后端 `DemandProgressSchema` 同口径） */
+export interface PerfDemandProgress {
+  period_id: number;
+  period_code: string;
+  total: number;
+  pending_takeover: number;
+  updating: number;
+  completed: number;
+  overdue: number;
+  completion_rate: number;
+  by_dept: Array<{
+    dept_id?: number | null;
+    dept_name?: string;
+    total: number;
+    completed: number;
+    overdue: number;
+  }>;
+}
+
+export interface PerfDemandHistoryChange {
+  field: string;
+  label: string;
+  before?: unknown;
+  after?: unknown;
+}
+
+export interface PerfDemandHistory {
+  id: number;
+  operation_type: string;
+  operation_label: string;
+  operator_id?: number | null;
+  operator_name?: string;
+  operated_at?: string | null;
+  summary?: string | null;
+  changes: PerfDemandHistoryChange[];
 }
 
 const PerfDemandAPI = {
@@ -111,12 +171,36 @@ const PerfDemandAPI = {
     });
   },
 
-  /** 状态流转（后端按白名单校验，非法流转返回 409） */
-  changeDemandStatus(id: number, status: DataDemandStatus) {
+  /** 分配：运营指派承接部门/负责人/截止时间 */
+  assignDemand(id: number, body: PerfDemandAssignForm) {
+    return request<ApiResponse<PerfDemandItem>>({
+      url: `${API_PATH}/assign/${id}`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 状态流转（后端按白名单校验，非法流转返回 409）；feedback 仅运营可填 */
+  changeDemandStatus(id: number, status: DataDemandStatus, feedback?: string) {
     return request<ApiResponse<PerfDemandItem>>({
       url: `${API_PATH}/status/${id}`,
       method: "patch",
-      data: { status },
+      data: { status, feedback },
+    });
+  },
+
+  getDemandProgress(period_code?: string) {
+    return request<ApiResponse<PerfDemandProgress>>({
+      url: `${API_PATH}/progress`,
+      method: "get",
+      params: { period_code },
+    });
+  },
+
+  getDemandHistory(id: number) {
+    return request<ApiResponse<PerfDemandHistory[]>>({
+      url: `${API_PATH}/history/${id}`,
+      method: "get",
     });
   },
 };
