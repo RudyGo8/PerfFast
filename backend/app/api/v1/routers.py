@@ -27,6 +27,7 @@ from app.modules.perf.org.feishu_controller import PerfFeishuDeptRouter
 from app.modules.perf.org.field_perm_controller import PerfFieldPermRouter
 from app.modules.perf.org.user_controller import PerfRoleRouter, PerfUserRouter
 from app.modules.perf.org_mapping.controller import OrgMappingRouter
+from app.modules.perf.performance.controller import PerformanceRouter
 from app.modules.perf.period.period_controller import PeriodRouter
 from app.modules.perf.period.schedule_controller import ScheduleRouter
 from app.modules.perf.review.controller import ReviewRouter, SummaryRouter
@@ -105,6 +106,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         ContractRouter,
         ReviewRouter,
         SummaryRouter,
+        PerformanceRouter,
     ],
     "/sop": [SopChatRouter, SopDocumentRouter],
     "/generator": [GenRouter],

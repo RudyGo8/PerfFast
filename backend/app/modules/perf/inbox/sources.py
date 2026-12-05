@@ -108,7 +108,8 @@ from app.modules.perf.index.constants import (
 )
 from app.modules.perf.index.model import IndexChangeModel
 from app.modules.perf.org.scope import DEPT_GRANTED_ROLES, EffectiveIdentity, period_dept_scope_filter
-from app.modules.perf.review.model import ScoreReviewModel
+from app.modules.perf.period.model import PeriodModel
+from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel
 from app.modules.system.user.model import UserModel
 
 from .constants import (
@@ -875,6 +876,134 @@ class ScoreReviewSource:
         return []
 
 
+# ==================== 组织绩效汇总核定 ====================
+SUMMARY_STATUS_META: Final[dict[str, StatusMeta]] = {
+    "calculating": StatusMeta("待 COO/CEO 核定", "组织绩效核定"),
+    "coo_reviewed": StatusMeta("COO 已核定", "CEO 核定"),
+    "ceo_reviewed": StatusMeta("CEO 已核定", "归档"),
+    "calibrated": StatusMeta("历史核定结果", "归档"),
+    "archived": StatusMeta("已归档", "归档完成"),
+}
+
+
+class PerformanceSummarySource:
+    """组织绩效汇总的 COO/CEO 核定待办（只读投影，确认动作仍在汇总页执行）。
+
+    P2.2 流程引擎负责有明确单据的审批链；汇总核定是「整周期结果确认」，
+    按业务流程图 COO/CEO 并行、双方都通过才归档，P10 统一接入流程节点前
+    先以统一待办展示同一套状态，避免再造一套提醒。
+    """
+
+    meta = FlowMeta(
+        biz_type="perf_summary",
+        label="组织绩效汇总核定",
+        detail_path="/review/summary",
+        statuses=SUMMARY_STATUS_META,
+    )
+
+    async def selects(self, ctx: InboxContext, kind: str, biz_id: int | None = None) -> list[Select]:
+        if kind == KIND_TODO:
+            statuses: list[str] = []
+            if ROLE_COO in ctx.role_codes:
+                # CEO 可先核定，此时状态为 ceo_reviewed 但 COO 仍未确认
+                statuses.extend(["calculating", "ceo_reviewed"])
+            if ROLE_CEO in ctx.role_codes:
+                statuses.extend(["calculating", "coo_reviewed"])
+            if not statuses:
+                return []
+            conditions: list[Any] = [
+                PerfSummaryModel.is_deleted.is_(False),
+                PerfSummaryModel.status.in_(tuple(set(statuses))),
+                await period_dept_scope_filter(
+                    ctx.auth, ctx.db, PerfSummaryModel.period_id, PerfSummaryModel.dept_id
+                ),
+            ]
+            # 各自只看到「自己尚未确认」的结果
+            if ROLE_COO in ctx.role_codes and ROLE_CEO not in ctx.role_codes:
+                conditions.append(PerfSummaryModel.coo_reviewed_at.is_(None))
+            elif ROLE_CEO in ctx.role_codes and ROLE_COO not in ctx.role_codes:
+                conditions.append(PerfSummaryModel.ceo_reviewed_at.is_(None))
+            else:
+                conditions.append(
+                    or_(PerfSummaryModel.coo_reviewed_at.is_(None), PerfSummaryModel.ceo_reviewed_at.is_(None))
+                )
+            if biz_id is not None:
+                conditions.append(PerfSummaryModel.id == biz_id)
+            return [self._select(conditions)]
+
+        if kind == KIND_DONE:
+            coo_reviewer = PerfSummaryModel.coo_reviewer_id == ctx.user_id
+            ceo_reviewer = PerfSummaryModel.ceo_reviewer_id == ctx.user_id
+            acted_at = case(
+                (ceo_reviewer, func.coalesce(PerfSummaryModel.ceo_reviewed_at, PerfSummaryModel.updated_time)),
+                else_=func.coalesce(PerfSummaryModel.coo_reviewed_at, PerfSummaryModel.updated_time),
+            )
+            conditions = [
+                PerfSummaryModel.is_deleted.is_(False),
+                or_(coo_reviewer, ceo_reviewer),
+            ]
+            if biz_id is not None:
+                conditions.append(PerfSummaryModel.id == biz_id)
+            return [self._select(conditions, acted_at=acted_at)]
+        return []
+
+    @staticmethod
+    def _select(conditions: list[Any], acted_at: Any = None) -> Select:
+        return item_select(
+            biz_type=literal("perf_summary", String()),
+            biz_id=PerfSummaryModel.id,
+            title=_concat(PerfSummaryModel.dept_name, literal(" 组织绩效核定", String())),
+            status=PerfSummaryModel.status,
+            submitted_at=PerfSummaryModel.updated_time,
+            sort_time=acted_at if acted_at is not None else PerfSummaryModel.updated_time,
+            acted_at=acted_at,
+            period_id=PerfSummaryModel.period_id,
+            dept_id=PerfSummaryModel.dept_id,
+            dept_name=PerfSummaryModel.dept_name,
+            round_no=literal(1, Integer()),
+            total_rounds=literal(2, Integer()),
+        ).where(*conditions)
+
+    async def detail(self, ctx: InboxContext, biz_id: int) -> InboxDetailPayload:
+        row = await ctx.db.scalar(
+            select(PerfSummaryModel).where(
+                PerfSummaryModel.id == biz_id,
+                PerfSummaryModel.is_deleted.is_(False),  # noqa: E712
+            )
+        )
+        if row is None:
+            raise CustomException(msg="绩效汇总记录不存在", code=RET.NOT_FOUND.code)
+        period_code = await ctx.db.scalar(select(PeriodModel.period_code).where(PeriodModel.id == row.period_id))
+        active: list[InboxActiveNodeSchema] = []
+        if row.status in ("calculating", "coo_reviewed", "ceo_reviewed") and row.coo_reviewed_at is None:
+            active.append(InboxActiveNodeSchema(node_key="coo", node_name="COO 核定", status=NODE_STATUS_PENDING))
+        if row.status in ("calculating", "coo_reviewed") and row.ceo_reviewed_at is None:
+            active.append(InboxActiveNodeSchema(node_key="ceo", node_name="CEO 核定", status=NODE_STATUS_PENDING))
+        summary = [
+            InboxSummaryFieldSchema(label="考核周期", value=period_code or "—"),
+            InboxSummaryFieldSchema(label="考核部门", value=row.dept_name or "—"),
+            InboxSummaryFieldSchema(label="经营合约初评最终分", value=str(row.contract_final_score)),
+            InboxSummaryFieldSchema(label="综合得分", value=str(row.comprehensive_score)),
+            InboxSummaryFieldSchema(
+                label="最终组织绩效得分",
+                value=str(row.final_score) if row.final_score is not None else "—",
+            ),
+            InboxSummaryFieldSchema(label="PBC 结果", value=row.pbc_grade or "—"),
+            InboxSummaryFieldSchema(
+                label="当前状态", value=SUMMARY_STATUS_META.get(row.status, StatusMeta(row.status)).label
+            ),
+        ]
+        return InboxDetailPayload(summary=summary, active_nodes=active, actions=self._actions(ctx, row))
+
+    @staticmethod
+    def _actions(ctx: InboxContext, row: PerfSummaryModel) -> list[InboxActionSchema]:
+        if row.status in ("calculating", "coo_reviewed", "ceo_reviewed") and ROLE_COO in ctx.role_codes and row.coo_reviewed_at is None:
+            return [_action("confirm", "COO 核定")]
+        if row.status in ("calculating", "coo_reviewed") and ROLE_CEO in ctx.role_codes and row.ceo_reviewed_at is None:
+            return [_action("confirm", "CEO 核定")]
+        return []
+
+
 # ==================== 公共引擎 ====================
 ENGINE_STATUS_META: Final[dict[str, StatusMeta]] = {
     APPROVAL_PENDING: StatusMeta("进行中"),
@@ -1580,6 +1709,7 @@ BUSINESS_SOURCES: Final[tuple[Any, ...]] = (
     ContractSignSource(),
     IndexChangeSource(),
     ScoreReviewSource(),
+    PerformanceSummarySource(),
 )
 
 BUSINESS_SOURCE_BY_TYPE: Final[dict[str, Any]] = {source.meta.biz_type: source for source in BUSINESS_SOURCES}
@@ -1602,6 +1732,7 @@ __all__ = [
     "InboxContext",
     "InboxDetailPayload",
     "IndexChangeSource",
+    "PerformanceSummarySource",
     "ScoreReviewSource",
     "StatusMeta",
     "WorkflowEngineSource",

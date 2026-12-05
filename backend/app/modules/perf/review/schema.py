@@ -428,10 +428,15 @@ class CrossReviewSubmissionSchema(BaseSchema):
 
 
 class SummaryQueryParam(BaseModel):
-    """绩效汇总查询条件。"""
+    """绩效汇总查询条件（列表与统计共用，保证筛选联动同口径）。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_type: str | None = Field(default=None, max_length=50, description="组织类型")
+    keyword: str | None = Field(default=None, max_length=100, description="部门/负责人关键词")
+    status: str | None = Field(default=None, max_length=200, description="状态，逗号分隔多个")
+    pbc_grade: str | None = Field(default=None, max_length=20, description="PBC 结果")
+    only_evaluated: bool = Field(default=False, description="只看已完成评价的部门")
+    sort_by: str | None = Field(default=None, max_length=30, description="排序字段（contract_score/final_score/dept_name）")
 
 
 class SummaryItemSchema(BaseSchema):
@@ -445,6 +450,10 @@ class SummaryItemSchema(BaseSchema):
     head_name: str = Field(default="", description="被考核人姓名")
     org_type: str = Field(default="", description="组织类型")
     org_score_range: str = Field(default="", description="组织绩效赋分区间")
+    contract_id: int | None = Field(default=None, description="合约ID（计算时点）")
+    contract_uuid: str | None = Field(default=None, description="合约UUID快照")
+    score_review_id: int | None = Field(default=None, description="得分评审ID（计算时点）")
+    presentation_score_id: int | None = Field(default=None, description="述职打分ID（计算时点）")
     contract_final_score: Decimal = Field(default=Decimal("0"), description="合约初评最终分")
     initial_rank: int | None = Field(default=None, description="初评排序")
     no_team_score: Decimal = Field(default=Decimal("0"), description="去掉团队指标得分")
@@ -486,6 +495,10 @@ class SummaryItemSchema(BaseSchema):
         description="状态（calculating/coo_reviewed/ceo_reviewed/calibrated/archived/pending_evaluation/not_evaluated）",
     )
     archived: bool = Field(default=False, description="是否已存档")
+    archived_at: DateTimeStr | None = Field(default=None, description="归档时间")
+    snapshot_version: int | None = Field(default=None, description="最近冻结快照版本")
+    coo_confirmed: bool = Field(default=False, description="COO 是否已核定")
+    ceo_confirmed: bool = Field(default=False, description="CEO 是否已核定")
     evaluated: bool = Field(default=False, description="是否已完成评价（仅 coo_reviewed/ceo_reviewed/calibrated/archived 为真实得分；未/待评价分数无意义）")
 
 
@@ -532,6 +545,12 @@ class SummaryCalibrateSchema(BaseModel):
     ai_adjust_reason: str = Field(default="", max_length=2000, description="AI 加减分原因")
     ceo_adjust: Decimal = Field(default=Decimal("0"), description="CEO 加减分")
     ceo_adjust_reason: str = Field(default="", max_length=2000, description="CEO 加减分原因")
+    # 汇总表「COO 校准最终得分（含 AI 红黑榜调整）」「组织绩效（经营体单独校准）」为人工口径；
+    # 留 None 表示沿用自动派生值，显式传值才覆盖（0 也是合法人工值）。
+    coo_final_adjusted: Decimal | None = Field(default=None, description="COO 校准最终得分（人工覆盖）")
+    coo_final_adjust_reason: str = Field(default="", max_length=2000, description="COO 最终得分人工口径原因")
+    org_calibrated_score: Decimal | None = Field(default=None, description="组织绩效（经营体单独校准）")
+    org_calibrated_reason: str = Field(default="", max_length=2000, description="经营体单独校准原因")
     special_note: str = Field(default="", max_length=5000, description="特殊说明")
 
 

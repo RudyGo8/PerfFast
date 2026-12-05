@@ -363,6 +363,10 @@ export interface PerfSummaryItem extends BaseType {
   head_name?: string;
   org_type?: string;
   org_score_range?: string;
+  contract_id?: number | null;
+  contract_uuid?: string | null;
+  score_review_id?: number | null;
+  presentation_score_id?: number | null;
   contract_final_score?: number;
   initial_rank?: number | null;
   no_team_score?: number;
@@ -401,6 +405,10 @@ export interface PerfSummaryItem extends BaseType {
   special_note?: string | null;
   status?: string;
   archived?: boolean;
+  archived_at?: string | null;
+  snapshot_version?: number | null;
+  coo_confirmed?: boolean;
+  ceo_confirmed?: boolean;
   /** 是否已完成评价：仅 true 时分数有意义；未/待评价显示「—」而非 0 */
   evaluated?: boolean;
 }
@@ -408,6 +416,11 @@ export interface PerfSummaryItem extends BaseType {
 export interface PerfSummaryQuery extends PageQuery {
   period_code?: string;
   dept_type?: string;
+  keyword?: string;
+  status?: string;
+  pbc_grade?: string;
+  only_evaluated?: boolean;
+  sort_by?: "contract_score" | "final_score" | "dept_name";
 }
 
 export interface PerfSummaryPbcDistribution {
@@ -478,6 +491,11 @@ export interface PerfSummaryCalibratePayload {
   ai_adjust_reason: string;
   ceo_adjust: number;
   ceo_adjust_reason: string;
+  /** 人工覆盖项；不传表示沿用自动派生值 */
+  coo_final_adjusted?: number | null;
+  coo_final_adjust_reason?: string;
+  org_calibrated_score?: number | null;
+  org_calibrated_reason?: string;
   special_note: string;
 }
 
