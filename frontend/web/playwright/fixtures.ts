@@ -26,7 +26,7 @@ export function accountForm(page: Page) {
   };
 }
 
-async function signIn(page: Page, account: Account, baseURL: string) {
+export async function signIn(page: Page, account: Account, baseURL: string) {
   const captchaResponse = page.waitForResponse(
     (response) => new URL(response.url()).origin === baseURL && matches(response, CAPTCHA, "GET")
   );

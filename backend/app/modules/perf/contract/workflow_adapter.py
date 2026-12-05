@@ -175,10 +175,96 @@ class ContractWorkflowAdapter:
         if status == INSTANCE_APPROVED:
             contract.approval_status = STATUS_CEO_APPROVED
             contract.sign_status = "sign_initiated"
+            await _sink_manual_targets(db, contract)
         elif status == INSTANCE_WITHDRAWN and contract.approval_status != STATUS_CEO_APPROVED:
             contract.approval_status = STATUS_DRAFT
             contract.reject_reason = None
         await db.flush()
+
+
+async def _sink_manual_targets(db: AsyncSession, contract: ContractModel) -> None:
+    """合约审批通过后，把手工录入的指标沉淀为待确认指标库候选（方案 §4.2.1 / §3.3）。
+
+    只沉淀 `source=manual` 的行：战略承接与指标库来源本身已有主数据。按目标 uuid
+    生成 `request_id` 幂等键，流程重放或重复终态回调不会重复生成候选。
+    申请人记为合约乙方（指标创建人），责任部门取合约部门对应的一级部门。
+    """
+    # 指标域服务按需导入，避免 index 与 contract 模块在导入期互相依赖
+    from app.modules.perf.index.change_service import (
+        CHANGE_CREATE,
+        create_change_record,
+        first_level_dept_id_by_name,
+        normalize_index_name,
+    )
+    from app.modules.perf.index.constants import STATUS_PENDING
+    from app.modules.perf.index.model import IndexChangeModel
+    from app.modules.perf.period.model import PeriodModel
+
+    from .contract_schema import decimal_to_str
+
+    targets = (
+        (
+            await db.execute(
+                select(ContractTargetModel).where(
+                    ContractTargetModel.contract_id == contract.id,
+                    ContractTargetModel.source == "manual",
+                    ContractTargetModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not targets:
+        return
+    period = await db.get(PeriodModel, contract.period_id)
+    period_code = period.period_code if period else ""
+    owner_dept_id = await first_level_dept_id_by_name(db, contract.dept_name)
+    for target in targets:
+        if not (target.index_name or "").strip():
+            continue
+        request_id = f"contract:{contract.id}:target:{target.uuid or target.id}"
+        if await db.scalar(select(IndexChangeModel.id).where(IndexChangeModel.request_id == request_id)):
+            continue
+        after = {
+            "name": target.index_name,
+            "indexType": target.index_type,
+            "measurementDimension": target.measure_dimension,
+            "annualTargetValue": target.annual_target,
+            "weight": decimal_to_str(target.weight),
+            "capScore": decimal_to_str(target.cap_score),
+            "sourceType": "contract",
+            "sourceContractId": contract.id,
+            "sourceContractUuid": contract.uuid,
+            "sourceContractName": f"{period_code} {contract.dept_name} 经营合约".strip(),
+            "sourceDeptName": contract.dept_name,
+            "ownerDeptId": owner_dept_id,
+            "ownerDeptName": contract.dept_name,
+            "creatorId": contract.party_b_id,
+            "creatorName": contract.party_b_name,
+        }
+        await create_change_record(
+            db,
+            applicant_id=contract.party_b_id,
+            applicant_name=contract.party_b_name or "",
+            change_type=CHANGE_CREATE,
+            index_name=target.index_name,
+            after_data=after,
+            is_pending_inclusion=True,
+            total_rounds=1,
+            status=STATUS_PENDING,
+            name_norm=normalize_index_name(target.index_name),
+            request_id=request_id,
+            period_id=contract.period_id,
+            responsible_dept_id=owner_dept_id,
+            responsible_dept_name=contract.dept_name,
+            index_creator_id=contract.party_b_id,
+            index_creator_name=contract.party_b_name or "",
+            applicant_dept_name=contract.dept_name,
+            history_action="create",
+            history_reason="合约审批通过，手工指标沉淀为待确认指标",
+            submit_count=0,
+        )
 
 
 async def _load_contract(db: AsyncSession, contract_id: int) -> ContractModel:

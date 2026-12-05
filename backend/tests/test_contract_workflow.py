@@ -90,6 +90,7 @@ async def _seed_business_data(
                     strategy_ids.append(row.id)
 
             library_id = None
+            limited_library_id = None
             if with_library:
                 library = IndexLibraryModel(
                     name=f"库指标-{dept_code}",
@@ -102,10 +103,28 @@ async def _seed_business_data(
                     updated_id=admin.id,
                 )
                 db.add(library)
+                # 限定推荐应用组织的指标：按部门选择时不应出现在该部门的候选集
+                limited = IndexLibraryModel(
+                    name=f"限定库指标-{dept_code}",
+                    index_type="业务指标",
+                    category="测试分类",
+                    depts="其他部门",
+                    status=0,
+                    created_id=admin.id,
+                    updated_id=admin.id,
+                )
+                db.add(limited)
                 await db.flush()
                 library_id = library.id
+                limited_library_id = limited.id
 
-            return {"dept_id": dept.id, "period_id": period.id, "strategy_ids": strategy_ids, "library_id": library_id}
+            return {
+                "dept_id": dept.id,
+                "period_id": period.id,
+                "strategy_ids": strategy_ids,
+                "library_id": library_id,
+                "limited_library_id": limited_library_id,
+            }
     finally:
         await engine.dispose()
 
@@ -309,3 +328,5 @@ def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, 
         )
     )
     assert libraries[0]["uuid"] and libraries[0]["version"]
+    # 推荐应用组织限定到其他部门的指标不进入当前部门候选集
+    assert business["limited_library_id"] not in {row["id"] for row in libraries}
