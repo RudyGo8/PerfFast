@@ -15,7 +15,7 @@ from app.modules.perf.constants import (
     OBJECT_SELF_EVALUATION,
 )
 
-# 5 个业务对象 / 34 个对象-字段（P6.1 数据合集新增 数据来源 / 运营反馈）
+# 5 个业务对象 / 37 个对象-字段（P7.2 自评新增 实际完成值 / 附件 / 进度评价）
 FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
     {
         "object_code": OBJECT_CONTRACT_TARGET,
@@ -36,7 +36,10 @@ FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
         "object_name": "指标自评",
         "fields": [
             {"field_code": "indexName", "field_name": "指标名称", "group": "指标基础"},
+            {"field_code": "actualValue", "field_name": "实际完成值", "group": "自评内容"},
+            {"field_code": "progressGrade", "field_name": "进度评价", "group": "自评内容"},
             {"field_code": "selfEvalDesc", "field_name": "自评说明", "group": "自评内容"},
+            {"field_code": "attachments", "field_name": "附件", "group": "自评内容"},
             {"field_code": "itemScore", "field_name": "单项得分", "group": "得分"},
             {"field_code": "weightedScore", "field_name": "加权得分", "group": "得分"},
         ],

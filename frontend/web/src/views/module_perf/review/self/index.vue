@@ -1,7 +1,9 @@
 <!--
-  指标自评（P4）：按指标类别分组的分组表格，行内编辑进度评价 / 完成情况 / 下季度改进计划。
-  不渲染原系统的「单项得分 / 加权得分 / 封顶分」三列（看板 §6.3 陷阱 3、§6.4 G7）：
-  后端与 targets 表均无这三个字段，原页面也只有表头没有单元格，照抄即列错位。
+  合约自评（P7.2）：按指标类别分组录入实际完成值 / 完成说明 / 附件 / 进度评价 / 下季度计划。
+  - 指标名称、目标、权重、赋分上限来自 P5 签约快照，只读；
+  - 初审/校准结果只读回显，事实来源是得分评审；
+  - P6 数据合集证据按指标 UUID/名称挂到行上，点「证据」查看；
+  - 财务/人力BP 只能写本角色指标类型，辅助编辑者可代填但不能提交。
 -->
 <template>
   <div class="fa-full-height">
@@ -51,8 +53,11 @@
           <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
             t("module_perf.pageState.refresh")
           }}</ElButton>
+          <ElButton :icon="Clock" plain :disabled="!data?.dept_id" @click="openHistory">
+            {{ t("module_perf.selfEvaluation.historyTitle") }}
+          </ElButton>
           <ElButton
-            v-if="editable"
+            v-if="editable && canSubmit"
             v-hasPerm="'module_perf:review:save'"
             type="primary"
             plain
@@ -63,7 +68,7 @@
             {{ t("module_perf.selfEvaluation.saveDraft") }}
           </ElButton>
           <ElButton
-            v-if="editable"
+            v-if="editable && canSubmit"
             v-hasPerm="'module_perf:review:submit'"
             type="primary"
             :loading="submitting"
@@ -162,12 +167,14 @@
                 v-if="fieldVisible('indexName')"
                 prop="index_name"
                 :label="t('module_perf.selfEvaluation.col.index')"
-                min-width="180"
+                min-width="200"
+                fixed
               />
               <ElTableColumn
                 prop="annual_target"
                 :label="t('module_perf.selfEvaluation.col.target')"
-                min-width="120"
+                min-width="150"
+                show-overflow-tooltip
               />
               <ElTableColumn
                 :label="t('module_perf.selfEvaluation.col.weight')"
@@ -177,13 +184,37 @@
                 <template #default="{ row }">{{ formatNumber(row.weight) }}%</template>
               </ElTableColumn>
               <ElTableColumn
-                v-if="fieldVisible('itemScore')"
+                :label="t('module_perf.selfEvaluation.col.cap')"
+                width="90"
+                align="center"
+              >
+                <template #default="{ row }">{{ formatNumber(row.cap_score) }}</template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-if="fieldVisible('actualValue')"
+                :label="t('module_perf.selfEvaluation.col.actualValue')"
+                min-width="190"
+              >
+                <template #default="{ row }">
+                  <ElInput
+                    v-if="editable && rowWritable(row) && fieldEditable('actualValue')"
+                    v-model="row.actual_value"
+                    type="textarea"
+                    :rows="1"
+                    autosize
+                    :placeholder="t('module_perf.selfEvaluation.actualValuePlaceholder')"
+                  />
+                  <span v-else class="whitespace-pre-wrap">{{ row.actual_value || "—" }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-if="fieldVisible('progressGrade')"
                 :label="t('module_perf.selfEvaluation.col.progress')"
                 width="150"
               >
                 <template #default="{ row }">
                   <ElSelect
-                    v-if="editable && rowWritable(row) && fieldEditable('itemScore')"
+                    v-if="editable && rowWritable(row) && fieldEditable('progressGrade')"
                     v-model="row.progress_grade"
                     size="small"
                     class="w-full"
@@ -217,9 +248,88 @@
                 </template>
               </ElTableColumn>
               <ElTableColumn
+                v-if="fieldVisible('attachments')"
+                :label="t('module_perf.selfEvaluation.col.attachments')"
+                min-width="220"
+              >
+                <template #default="{ row }">
+                  <div class="flex flex-col gap-1">
+                    <div
+                      v-for="(file, fileIndex) in row.attachments ?? []"
+                      :key="`${row.contract_target_id}-file-${fileIndex}`"
+                      class="flex items-center gap-1 text-xs"
+                    >
+                      <ElIcon><Document /></ElIcon>
+                      <ElLink type="primary" :href="file.url" target="_blank">{{
+                        file.name
+                      }}</ElLink>
+                      <ElButton
+                        v-if="editable && rowWritable(row) && fieldEditable('attachments')"
+                        link
+                        type="danger"
+                        size="small"
+                        @click="removeAttachment(row, Number(fileIndex))"
+                      >
+                        {{ t("module_perf.selfEvaluation.removeAttachment") }}
+                      </ElButton>
+                    </div>
+                    <ElUpload
+                      v-if="editable && rowWritable(row) && fieldEditable('attachments')"
+                      :show-file-list="false"
+                      :http-request="(options) => uploadAttachment(options, row)"
+                      :disabled="uploadingRow === row.contract_target_id"
+                    >
+                      <ElButton
+                        link
+                        type="primary"
+                        size="small"
+                        :loading="uploadingRow === row.contract_target_id"
+                      >
+                        {{ t("module_perf.selfEvaluation.uploadAttachment") }}
+                      </ElButton>
+                    </ElUpload>
+                    <span
+                      v-if="!(row.attachments ?? []).length && !fieldEditable('attachments')"
+                      class="text-xs text-(--el-text-color-secondary)"
+                      >—</span
+                    >
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                :label="t('module_perf.selfEvaluation.col.reviewScore')"
+                width="120"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <div class="flex flex-col leading-5">
+                    <span>{{
+                      row.review_final_score == null ? "—" : formatNumber(row.review_final_score)
+                    }}</span>
+                    <span
+                      v-if="row.review_adjust_score"
+                      class="text-xs text-(--el-text-color-secondary)"
+                    >
+                      {{
+                        t("module_perf.selfEvaluation.adjusted", {
+                          value: formatNumber(row.review_adjust_score),
+                        })
+                      }}
+                    </span>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                :label="t('module_perf.selfEvaluation.col.reviewComment')"
+                min-width="180"
+                show-overflow-tooltip
+              >
+                <template #default="{ row }">{{ row.review_comment || "—" }}</template>
+              </ElTableColumn>
+              <ElTableColumn
                 v-if="fieldVisible('selfEvalDesc')"
                 :label="t('module_perf.selfEvaluation.col.plan')"
-                min-width="240"
+                min-width="220"
               >
                 <template #default="{ row }">
                   <ElInput
@@ -232,11 +342,139 @@
                   <span v-else class="whitespace-pre-wrap">{{ row.next_quarter_plan || "—" }}</span>
                 </template>
               </ElTableColumn>
+              <ElTableColumn
+                :label="t('module_perf.selfEvaluation.col.evidence')"
+                width="110"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <ElButton link type="primary" size="small" @click="openEvidence(row)">
+                    {{
+                      t("module_perf.selfEvaluation.evidenceCount", {
+                        count: row.evidence?.length ?? 0,
+                      })
+                    }}
+                  </ElButton>
+                </template>
+              </ElTableColumn>
             </ElTable>
           </div>
         </div>
       </ElScrollbar>
     </ElCard>
+
+    <FaDrawer
+      v-model="evidenceVisible"
+      :title="t('module_perf.selfEvaluation.evidenceTitle')"
+      size="560px"
+      @close="evidenceVisible = false"
+    >
+      <div v-if="selectedRow" class="flex flex-col gap-3 pb-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-base font-semibold">{{ selectedRow.index_name }}</span>
+          <ElTag size="small" type="info">{{ selectedRow.index_category || "—" }}</ElTag>
+          <ElTag size="small" effect="plain">{{ evidenceContractVersion }}</ElTag>
+        </div>
+        <ElDescriptions :column="2" border size="small">
+          <ElDescriptionsItem :label="t('module_perf.selfEvaluation.col.actualValue')">
+            {{ selectedRow.actual_value || "—" }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.selfEvaluation.col.reviewScore')">
+            {{
+              selectedRow.review_final_score == null
+                ? "—"
+                : formatNumber(selectedRow.review_final_score)
+            }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.selfEvaluation.col.reviewComment')" :span="2">
+            {{ selectedRow.review_comment || "—" }}
+          </ElDescriptionsItem>
+        </ElDescriptions>
+        <ElEmpty
+          v-if="!(selectedRow.evidence ?? []).length"
+          :image-size="60"
+          :description="t('module_perf.selfEvaluation.evidenceEmpty')"
+        />
+        <div
+          v-for="evidence in selectedRow.evidence ?? []"
+          :key="evidence.demand_id"
+          class="rounded-md border border-(--el-border-color-lighter) p-3"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <b class="text-sm">{{ evidence.demand_content }}</b>
+            <div class="flex items-center gap-1">
+              <ElTag v-if="evidence.is_overdue" size="small" type="danger">{{
+                t("module_perf.selfEvaluation.evidenceOverdue")
+              }}</ElTag>
+              <ElTag size="small" type="info">{{ evidence.status }}</ElTag>
+            </div>
+          </div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.selfEvaluation.evidenceProvider") }}：
+            {{ evidence.provider_dept_name || "—" }} ·
+            {{ t("module_perf.selfEvaluation.evidenceOwner") }}：{{ evidence.owner_name || "—" }}
+          </div>
+          <div v-if="evidence.update_note" class="mt-1 whitespace-pre-wrap text-sm">
+            {{ evidence.update_note }}
+          </div>
+          <div v-if="(evidence.attachments ?? []).length" class="mt-2 flex flex-col gap-1">
+            <div
+              v-for="(file, index) in evidence.attachments"
+              :key="`${evidence.demand_id}-attachment-${index}`"
+              class="flex items-center gap-1 text-xs"
+            >
+              <ElIcon><Document /></ElIcon>
+              <ElLink type="primary" :href="file.url" target="_blank">{{ file.name }}</ElLink>
+            </div>
+          </div>
+          <div v-if="(evidence.data_links ?? []).length" class="mt-2 flex flex-col gap-1">
+            <ElLink
+              v-for="(link, index) in evidence.data_links"
+              :key="`${evidence.demand_id}-link-${index}`"
+              type="success"
+              :href="link.url"
+              target="_blank"
+            >
+              {{ link.label || link.url }}
+            </ElLink>
+          </div>
+        </div>
+      </div>
+    </FaDrawer>
+
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.selfEvaluation.historyTitle')"
+      size="480px"
+      @close="historyVisible = false"
+    >
+      <div v-loading="historyLoading" class="pb-4">
+        <ElEmpty
+          v-if="!historyLoading && !historyRows.length"
+          :image-size="60"
+          :description="t('module_perf.selfEvaluation.historyEmpty')"
+        />
+        <ElTimeline v-else>
+          <ElTimelineItem
+            v-for="(item, index) in historyRows"
+            :key="`${item.operated_time}-${index}`"
+            :timestamp="item.operated_time"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <ElTag size="small" :type="historyTagType(item.action)">{{
+                item.action_label
+              }}</ElTag>
+              <span class="text-sm">{{ item.operator_name || "—" }}</span>
+            </div>
+            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
+            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
+              {{ t("module_perf.selfEvaluation.rejectReason") }}：{{ item.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+      </div>
+    </FaDrawer>
   </div>
 </template>
 
@@ -250,22 +488,27 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import type { AxiosResponse } from "axios";
+import { Clock, Document, Refresh } from "@element-plus/icons-vue";
+import type { UploadRequestOptions } from "element-plus";
 import { ElMessage } from "element-plus";
+import { request } from "@utils";
 import PerfReviewAPI, {
   PERF_REVIEW_API_READY,
+  type PerfSelfEvalHistory,
   type PerfSelfEvalItem,
   type PerfSelfEvalList,
   type PerfSelfEvalPayload,
   type ProgressGrade,
   type SelfEvalStatus,
 } from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
 
-const PHASE = "P4";
+const PHASE = "P7";
 
 const SELF_EVAL_STATUS_KEYS: Record<SelfEvalStatus, string> = {
   draft: "module_perf.reviewStatus.draft",
@@ -319,6 +562,11 @@ const rejectReason = computed(
     groups.value.flatMap((group) => group.items).find((item) => item.reject_reason)
       ?.reject_reason ?? ""
 );
+/** 仅被考核人本人/运营/管理员可提交与发起评审；辅助编辑者只代填 */
+const canSubmit = computed(() => data.value?.can_submit === true);
+const evidenceContractVersion = computed(
+  () => data.value?.evidence_contract_version ?? "data-collection-evidence/v1"
+);
 
 const loading = ref(false);
 const error = ref(false);
@@ -334,8 +582,17 @@ const editable = computed(
 );
 /** 已提交后由被考核人发起评审 */
 const canLaunch = computed(
-  () => overallStatus.value === "submitted" && hasAuth("module_perf:review:launch")
+  () =>
+    canSubmit.value && overallStatus.value === "submitted" && hasAuth("module_perf:review:launch")
 );
+
+const evidenceVisible = ref(false);
+const selectedRow = ref<PerfSelfEvalItem>();
+const uploadingRow = ref<number | null>(null);
+
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyRows = ref<PerfSelfEvalHistory[]>([]);
 
 function statusTagType(status: SelfEvalStatus) {
   return {
@@ -348,6 +605,20 @@ function statusTagType(status: SelfEvalStatus) {
   }[status] as "info" | "primary" | "warning" | "danger" | "success";
 }
 
+function historyTagType(action: string) {
+  return (
+    (
+      {
+        save: "info",
+        submit: "primary",
+        launch: "warning",
+        approve: "success",
+        reject: "danger",
+      } as Record<string, "info" | "primary" | "warning" | "success" | "danger">
+    )[action] ?? "info"
+  );
+}
+
 function progressLabel(grade?: ProgressGrade) {
   if (!grade) return "—";
   return PROGRESS_LABEL_MAP.get(grade) ?? grade;
@@ -358,6 +629,59 @@ function formatNumber(value?: number | string | null) {
   return Number.isFinite(num) ? String(Number(num.toFixed(2))) : "0";
 }
 
+function removeAttachment(row: PerfSelfEvalItem, index: number) {
+  row.attachments?.splice(index, 1);
+}
+
+async function uploadAttachment(options: UploadRequestOptions, row: PerfSelfEvalItem) {
+  uploadingRow.value = row.contract_target_id ?? null;
+  try {
+    const formData = new FormData();
+    formData.append("file", options.file);
+    const response = await request.post<
+      ApiResponse<UploadFilePath>,
+      AxiosResponse<ApiResponse<UploadFilePath>>
+    >("/common/file/upload", formData, {
+      params: { upload_type: "file" },
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    const file = response.data.data;
+    if (!file?.file_url) throw new Error("上传失败");
+    if (!row.attachments) row.attachments = [];
+    row.attachments.push({
+      name: file.origin_name || file.file_name || options.file.name,
+      url: file.file_url,
+      size: options.file.size,
+      type: options.file.type,
+    });
+    ElMessage.success(t("module_perf.selfEvaluation.uploadSuccess"));
+  } catch {
+    ElMessage.error(t("module_perf.selfEvaluation.uploadFailed"));
+  } finally {
+    uploadingRow.value = null;
+  }
+}
+
+function openEvidence(row: PerfSelfEvalItem) {
+  selectedRow.value = row;
+  evidenceVisible.value = true;
+}
+
+async function openHistory() {
+  if (!periodCode.value || !deptId.value) return;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await PerfReviewAPI.listSelfEvaluationHistory({
+      period_code: periodCode.value,
+      dept_id: Number(deptId.value),
+    });
+    historyRows.value = res.data.data ?? [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
 function buildPayload(): PerfSelfEvalPayload {
   return {
     period_code: periodCode.value,
@@ -365,12 +689,14 @@ function buildPayload(): PerfSelfEvalPayload {
     items: writableItems.value.map((item: PerfSelfEvalItem) => ({
       contract_target_id: item.contract_target_id ?? null,
       index_name: item.index_name ?? "",
-      progress_grade: fieldEditable("itemScore")
+      actual_value: fieldEditable("actualValue") ? (item.actual_value ?? "") : undefined,
+      progress_grade: fieldEditable("progressGrade")
         ? ((item.progress_grade ?? "not_started") as ProgressGrade)
         : undefined,
       completion_description: fieldEditable("selfEvalDesc")
         ? (item.completion_description ?? "")
         : undefined,
+      attachments: fieldEditable("attachments") ? (item.attachments ?? []) : undefined,
       next_quarter_plan: fieldEditable("selfEvalDesc") ? (item.next_quarter_plan ?? "") : undefined,
     })),
   };
