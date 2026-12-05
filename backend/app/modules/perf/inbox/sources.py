@@ -58,10 +58,12 @@ from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.constants import (
     ACTION_APPROVE,
     ACTION_REJECT,
+    ACTION_SUBMIT,
     APPROVAL_APPROVED,
     APPROVAL_PENDING,
     APPROVAL_REJECTED,
     APPROVAL_WITHDRAWN,
+    AUDIT_MODULE_REVIEW,
     MODULE_CONTRACT,
     NODE_CEO,
     NODE_COO,
@@ -109,7 +111,7 @@ from app.modules.perf.index.constants import (
 from app.modules.perf.index.model import IndexChangeModel
 from app.modules.perf.org.scope import DEPT_GRANTED_ROLES, EffectiveIdentity, period_dept_scope_filter
 from app.modules.perf.period.model import PeriodModel
-from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel
+from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel, SelfEvalModel
 from app.modules.system.user.model import UserModel
 
 from .constants import (
@@ -749,6 +751,173 @@ class IndexChangeSource:
         if required is None or required not in ctx.role_codes:
             return []
         return [_action("approve", "审批通过"), _action("reject", "审批驳回")]
+
+
+# ==================== 指标初审 ====================
+INITIAL_REVIEW_STATUS_META: Final[dict[str, StatusMeta]] = {
+    "submitted": StatusMeta("待初审", "总裁办运营初审"),
+    "approved": StatusMeta("初审通过", "得分评审"),
+    "rejected": StatusMeta("初审驳回", "自评重编"),
+}
+
+
+class InitialReviewSource:
+    """指标初审（总裁办运营）：按「周期 + 部门」聚合待初审的自评。
+
+    P7.3 起自评提交后没有流程实例，运营的待办只能从自评状态投影出来；
+    这里只读，初审打分/通过/驳回仍走 `/perf/review/initial-review/*`。
+    """
+
+    meta = FlowMeta(
+        biz_type="initial_review",
+        label="经营合约指标初审",
+        detail_path="/review/initial",
+        statuses=INITIAL_REVIEW_STATUS_META,
+    )
+
+    async def selects(self, ctx: InboxContext, kind: str, biz_id: int | None = None) -> list[Select]:
+        if kind == KIND_TODO:
+            if ROLE_PRESIDENT_OFFICE_OPS not in ctx.role_codes:
+                return []
+            conditions: list[Any] = [
+                SelfEvalModel.is_deleted.is_(False),
+                SelfEvalModel.status == "submitted",
+                await period_dept_scope_filter(
+                    ctx.auth, ctx.db, SelfEvalModel.period_id, SelfEvalModel.dept_id
+                ),
+            ]
+            if biz_id is not None:
+                conditions.append(SelfEvalModel.dept_id == biz_id)
+            pending = (
+                select(
+                    SelfEvalModel.dept_id.label("dept_id"),
+                    SelfEvalModel.dept_name.label("dept_name"),
+                    SelfEvalModel.period_id.label("period_id"),
+                    func.max(func.coalesce(SelfEvalModel.submitted_at, SelfEvalModel.updated_time)).label("submitted_at"),
+                )
+                .where(*conditions)
+                .group_by(SelfEvalModel.dept_id, SelfEvalModel.dept_name, SelfEvalModel.period_id)
+            )
+            return [
+                item_select(
+                    biz_type=literal("initial_review", String()),
+                    biz_id=pending.c.dept_id,
+                    title=_concat(pending.c.dept_name, literal(" 指标初审", String())),
+                    status=literal("submitted", String()),
+                    submitted_at=pending.c.submitted_at,
+                    sort_time=pending.c.submitted_at,
+                    period_id=pending.c.period_id,
+                    dept_id=pending.c.dept_id,
+                    dept_name=pending.c.dept_name,
+                ).select_from(pending)
+            ]
+        if kind == KIND_DONE:
+            done = (
+                select(
+                    AuditLogModel.target_id.label("target_id"),
+                    AuditLogModel.target_name.label("target_name"),
+                    AuditLogModel.operation_type.label("operation_type"),
+                    AuditLogModel.operated_time.label("operated_time"),
+                )
+                .where(
+                    AuditLogModel.operation_module == AUDIT_MODULE_REVIEW,
+                    AuditLogModel.target_type == "self_eval",
+                    AuditLogModel.operation_type.in_((ACTION_APPROVE, ACTION_REJECT)),
+                    AuditLogModel.operator_id == ctx.user_id,
+                    AuditLogModel.is_deleted.is_(False),
+                )
+                .subquery()
+            )
+            return [
+                item_select(
+                    biz_type=literal("initial_review", String()),
+                    biz_id=cast(done.c.target_id, Integer()),
+                    title=done.c.target_name,
+                    status=done.c.operation_type,
+                    submitted_at=done.c.operated_time,
+                    sort_time=done.c.operated_time,
+                    acted_at=done.c.operated_time,
+                ).select_from(done)
+            ]
+        return []
+
+    async def detail(self, ctx: InboxContext, biz_id: int) -> InboxDetailPayload:
+        if ROLE_PRESIDENT_OFFICE_OPS not in ctx.role_codes:
+            raise CustomException(msg="无权查看该初审任务", code=RET.FORBIDDEN.code)
+        rows = (
+            await ctx.db.execute(
+                select(SelfEvalModel)
+                .where(
+                    SelfEvalModel.dept_id == biz_id,
+                    SelfEvalModel.status == "submitted",
+                    SelfEvalModel.is_deleted.is_(False),
+                )
+                .order_by(SelfEvalModel.period_id.asc(), SelfEvalModel.sort_order.asc())
+            )
+        ).scalars().all()
+        if not rows:
+            raise CustomException(msg="待初审记录不存在", code=RET.NOT_FOUND.code)
+        period_codes = dict(
+            (
+                await ctx.db.execute(
+                    select(PeriodModel.id, PeriodModel.period_code).where(
+                        PeriodModel.id.in_({row.period_id for row in rows})
+                    )
+                )
+            ).all()
+        )
+        logs = (
+            await ctx.db.execute(
+                select(AuditLogModel)
+                .where(
+                    AuditLogModel.operation_module == AUDIT_MODULE_REVIEW,
+                    AuditLogModel.target_type == "self_eval",
+                    AuditLogModel.target_id == str(biz_id),
+                    AuditLogModel.is_deleted.is_(False),
+                )
+                .order_by(AuditLogModel.operated_time.asc(), AuditLogModel.id.asc())
+                .limit(100)
+            )
+        ).scalars().all()
+        action_labels = {
+            ACTION_SUBMIT: ("submit", "提交自评"),
+            ACTION_APPROVE: ("approve", "初审通过"),
+            ACTION_REJECT: ("reject", "初审驳回"),
+        }
+        timeline = [
+            InboxTimelineSchema(
+                round_no=1,
+                node_key="review",
+                node_name="总裁办运营初审",
+                action=action_labels.get(log.operation_type, (log.operation_type, log.operation_type))[0],
+                action_label=action_labels.get(log.operation_type, (log.operation_type, log.operation_type))[1],
+                operator_id=log.operator_id,
+                operator_name=log.operator_name,
+                comment=log.change_summary,
+                acted_at=log.operated_time,
+                state="rejected" if log.operation_type == ACTION_REJECT else "done",
+            )
+            for log in logs
+        ]
+        summary = [
+            InboxSummaryFieldSchema(label="考核部门", value=rows[0].dept_name or "—"),
+            InboxSummaryFieldSchema(
+                label="考核周期", value="、".join(sorted(period_codes.get(row.period_id, "—") for row in rows)) or "—"
+            ),
+            InboxSummaryFieldSchema(label="待初审指标数", value=str(len(rows))),
+            InboxSummaryFieldSchema(
+                label="权重合计", value=str(sum(row.weight for row in rows))
+            ),
+            InboxSummaryFieldSchema(label="最近提交", value=_fmt(max((row.submitted_at for row in rows if row.submitted_at), default=None))),
+        ]
+        return InboxDetailPayload(
+            summary=summary,
+            active_nodes=[
+                InboxActiveNodeSchema(node_key="review", node_name="总裁办运营初审", status=NODE_STATUS_PENDING)
+            ],
+            timeline=timeline,
+            actions=[_action("approve", "初审通过"), _action("reject", "初审驳回")],
+        )
 
 
 # ==================== 得分评审 ====================
@@ -1708,6 +1877,7 @@ BUSINESS_SOURCES: Final[tuple[Any, ...]] = (
     ContractApprovalSource(),
     ContractSignSource(),
     IndexChangeSource(),
+    InitialReviewSource(),
     ScoreReviewSource(),
     PerformanceSummarySource(),
 )
@@ -1732,6 +1902,7 @@ __all__ = [
     "InboxContext",
     "InboxDetailPayload",
     "IndexChangeSource",
+    "InitialReviewSource",
     "PerformanceSummarySource",
     "ScoreReviewSource",
     "StatusMeta",

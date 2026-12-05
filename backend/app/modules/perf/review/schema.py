@@ -138,6 +138,7 @@ class SelfEvalOutSchema(BaseSchema):
     review_final_score: Decimal | None = Field(default=None, description="评审最终单项分（初审+校正）")
     review_weighted_score: Decimal | None = Field(default=None, description="评审加权得分（最终单项分×权重/100）")
     review_comment: str = Field(default="", description="评审意见")
+    review_initial_comment: str = Field(default="", description="初审评价意见（校正后仍保留）")
     evidence: list[DemandEvidenceItemSchema] = Field(default_factory=list, description="P6 数据合集证据包")
     status: str = Field(default="draft", description="状态")
     reject_reason: str | None = Field(default=None, description="驳回原因")
@@ -256,6 +257,7 @@ class ScoreIndicatorDetailSchema(BaseModel):
     base_score: Decimal = Field(default=Decimal("0"), description="基础分")
     adjust_score: Decimal = Field(default=Decimal("0"), description="细项校正分")
     adjust_reason: str = Field(default="", max_length=2000, description="校正原因")
+    initial_comment: str = Field(default="", max_length=2000, description="初审评价意见（与校正原因分开留存）")
 
 
 class ScoreAdjustPairSchema(BaseModel):
@@ -672,6 +674,7 @@ class EvaluationResultItemSchema(BaseModel):
     review_final_score: Decimal | None = Field(default=None, description="评审最终单项分")
     review_weighted_score: Decimal | None = Field(default=None, description="评审加权得分")
     review_comment: str = Field(default="", description="评审意见")
+    review_initial_comment: str = Field(default="", description="初审评价意见（校正后仍保留）")
 
 
 class EvaluationScoreReviewSchema(BaseModel):

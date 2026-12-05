@@ -153,7 +153,7 @@ SCORE_FIELDS = {
 }
 SCORE_INDICATOR_FIELDS = {
     "indexName": ("name",),
-    "initialScore": ("base_score",),
+    "initialScore": ("base_score", "initial_comment"),
     "finalScore": ("adjust_score",),
     "reviewComment": ("adjust_reason",),
 }
@@ -347,6 +347,7 @@ def _parse_indicator_details(raw: Any) -> list[ScoreIndicatorDetailSchema]:
                 base_score=to_decimal(item.get("base_score", item.get("baseScore"))),
                 adjust_score=to_decimal(item.get("adjust_score", item.get("adjustScore"))),
                 adjust_reason=str(item.get("adjust_reason", item.get("adjustReason")) or ""),
+                initial_comment=str(item.get("initial_comment", item.get("initialComment")) or ""),
             )
         )
     return result
@@ -728,6 +729,7 @@ class ReviewService:
                 item.review_final_score = quantize(detail.base_score + detail.adjust_score)
                 item.review_weighted_score = quantize(item.review_final_score * item.weight / HUNDRED)
                 item.review_comment = detail.adjust_reason or ""
+                item.review_initial_comment = detail.initial_comment or ""
             item.evidence = (
                 by_uuid.get(item.index_library_uuid or "", [])
                 or name_evidence.get(item.index_name, [])
@@ -1242,6 +1244,7 @@ class ReviewService:
                     review_final_score=final_score,
                     review_weighted_score=quantize(final_score * row.weight / HUNDRED) if final_score is not None else None,
                     review_comment=detail.adjust_reason if detail else "",
+                    review_initial_comment=detail.initial_comment if detail else "",
                 )
                 item = mask_hidden_fields(item, self_levels, SELF_EVAL_FIELDS)
                 items.append(mask_hidden_fields(item, score_levels, SELF_EVAL_REVIEW_FIELDS))
@@ -1399,7 +1402,7 @@ class ReviewService:
                         next_quarter_plan=row.next_quarter_plan,
                         review_score=review_score,
                         review_weighted_score=quantize(review_score * row.weight / HUNDRED),
-                        review_note=detail.adjust_reason if detail else "",
+                        review_note=(detail.initial_comment or detail.adjust_reason) if detail else "",
                     )
                 )
                 total_weight += row.weight
@@ -1458,11 +1461,30 @@ class ReviewService:
 
         score_by_target = {item.contract_target_id: item for item in data.scores if item.contract_target_id}
         score_by_name = {item.index_name: item for item in data.scores if not item.contract_target_id and item.index_name}
+        # 方案 §4.7.1：初审人逐条填写单项得分，不允许用自评分静默顶替（判定口径以初审为准）。
+        missing = [
+            row.index_name
+            for row in rows
+            if not (score_by_target.get(row.contract_target_id) or score_by_name.get(row.index_name))
+        ]
+        if missing:
+            raise CustomException(msg=f"请为全部指标填写初审得分：{'、'.join(missing)}", code=RET.PARAMERR.code)
+        known_ids = {row.contract_target_id for row in rows}
+        known_names = {row.index_name for row in rows}
+        unknown = [
+            item.index_name or str(item.contract_target_id)
+            for item in data.scores
+            if (item.contract_target_id and item.contract_target_id not in known_ids)
+            or (not item.contract_target_id and item.index_name not in known_names)
+        ]
+        if unknown:
+            raise CustomException(msg=f"初审打分包含不属于该部门的指标：{'、'.join(unknown)}", code=RET.PARAMERR.code)
         indicators: list[ScoreIndicatorDetailSchema] = []
         for row in rows:
             score_item = score_by_target.get(row.contract_target_id) or score_by_name.get(row.index_name)
-            review_score = score_item.review_score if score_item else row.self_score
-            if score_item is not None and row.cap_score is not None and review_score > row.cap_score:
+            assert score_item is not None
+            review_score = score_item.review_score
+            if row.cap_score is not None and review_score > row.cap_score:
                 raise CustomException(
                     msg=f"指标「{row.index_name}」初审得分 {review_score} 超过赋分上限 {row.cap_score}",
                     code=RET.PARAMERR.code,
@@ -1477,6 +1499,7 @@ class ReviewService:
                     base_score=review_score,
                     adjust_score=ZERO,
                     adjust_reason=score_item.review_note if score_item else "",
+                    initial_comment=score_item.review_note if score_item else "",
                 )
             )
             row.status = "approved"
@@ -1534,7 +1557,16 @@ class ReviewService:
             f"{dept.name}-{period.period_code} 初审通过",
             f"初审通过，生成得分评审记录（初始分 {final_score}）",
             before_data={"status": "submitted"},
-            after_data={"status": "approved", "score_review_id": existing.id, "final_score": final_score},
+            after_data={
+                "status": "approved",
+                "score_review_id": existing.id,
+                "final_score": final_score,
+                # 初审打分快照：得分评审阶段的逐项校正以此为基础，审计可直接回溯初审依据。
+                "scores": [
+                    {"name": detail.name, "base_score": str(detail.base_score), "note": detail.adjust_reason}
+                    for detail in indicators
+                ],
+            },
         )
         return {"success": True}
 
@@ -1653,6 +1685,60 @@ class ReviewService:
         name_map = await self._reviewer_name_map([row])
         return await self._score_review_out(row[0], row[1], name_map)
 
+    async def score_review_history(self, id: int) -> list[SelfEvalHistorySchema]:
+        """得分评审历史（保存校正/通过/驳回）：复用业务审计，只追加。
+
+        与 `self_eval_history` 同构：审计行已带操作人、时间、前后阶段、调整值与原因，
+        页面时间轴直接消费，不另建历史表。
+        """
+        await self._ensure_roles(
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_EDITOR}),
+            msg="无权限查看得分评审历史",
+        )
+        row, _period_code = await self._get_score_review_row(id)
+        scope = await self._scope_dept_ids(period_id=row.period_id)
+        if scope is not None and row.dept_id not in scope:
+            raise CustomException(msg="得分评审记录不存在", code=RET.NOT_FOUND.code)
+        logs = (
+            await self.db.execute(
+                select(AuditLogModel)
+                .where(
+                    AuditLogModel.operation_module == AUDIT_MODULE_REVIEW,
+                    AuditLogModel.target_type == "score_review",
+                    AuditLogModel.target_id == str(id),
+                    AuditLogModel.operation_type.in_((AUDIT_TYPE_UPDATE, AUDIT_TYPE_APPROVE, AUDIT_TYPE_REJECT)),
+                    AuditLogModel.is_deleted.is_(False),
+                )
+                .order_by(AuditLogModel.operated_time.asc(), AuditLogModel.id.asc())
+                .limit(200)
+            )
+        ).scalars().all()
+        labels = {
+            AUDIT_TYPE_UPDATE: ("adjust", "保存校正"),
+            AUDIT_TYPE_APPROVE: ("approve", "评审通过"),
+            AUDIT_TYPE_REJECT: ("reject", "评审驳回"),
+        }
+        result: list[SelfEvalHistorySchema] = []
+        for log in logs:
+            after = log.after_data if isinstance(log.after_data, dict) else {}
+            before = log.before_data if isinstance(log.before_data, dict) else {}
+            action, action_label = labels[log.operation_type]
+            reason = after.get("reason")
+            result.append(
+                SelfEvalHistorySchema(
+                    action=action,
+                    action_label=action_label,
+                    operator_id=log.operator_id,
+                    operator_name=log.operator_name or "",
+                    operated_time=log.operated_time,
+                    summary=log.change_summary or "",
+                    reason=str(reason) if reason else None,
+                    before_status=before.get("review_stage"),
+                    after_status=after.get("review_stage"),
+                )
+            )
+        return result
+
     async def _get_score_review_row(self, id: int) -> tuple[ScoreReviewModel, str]:
         row = (
             await self.db.execute(
@@ -1682,38 +1768,96 @@ class ReviewService:
         return mask_hidden_fields(out, levels, SCORE_FIELDS)
 
     async def update_score_review(self, id: int, data) -> ScoreReviewItemSchema:
-        """保存得分校正：细项加权 + 四类总体调整 = 最终分（后端直出）。"""
+        """保存得分校正：细项加权 + 四类总体调整 = 最终分（后端直出）。
+
+        P7.4 口径：
+        - 只写本阶段的最终得分与评审意见；初审单项分/权重是初审事实，回传不一致直接拒绝；
+        - 逐项校正与四项总体调整只要非 0 就必须填写依据（方案 §4.7.2）；
+        - 终审（finalized）后分数不可回退，只能走合约调整审批。
+        """
         codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限编辑得分评审")
         row, period_code = await self._get_score_review_row(id)
         stage = row.review_stage
-        if stage not in {"emt", "coo"} or not self._admin_override() and (
+        if stage not in {"emt", "coo"}:
+            raise CustomException(msg="评审已完成，分数不可回退；如需调整请走合约调整审批", code=RET.PARAMERR.code)
+        if not self._admin_override() and (
             (stage == "emt" and ROLE_EMT not in codes) or (stage == "coo" and ROLE_COO not in codes)
         ):
             raise CustomException(msg=f"当前评审阶段为 {stage}，您无权编辑", code=RET.FORBIDDEN.code)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, f"当前评审阶段为 {stage}，您无权编辑")
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
-        assert_editable_fields(levels, {"indexName", "initialScore", "finalScore", "reviewComment"})
-        indicators = data.indicator_details
+        assert_editable_fields(levels, {"finalScore", "reviewComment"})
+        stored = _parse_indicator_details(row.indicator_details)
+        stored_by_target = {detail.target_id: detail for detail in stored if detail.target_id}
+        stored_by_name = {detail.name: detail for detail in stored if detail.name}
+        submitted: dict[int | str, ScoreIndicatorDetailSchema] = {}
+        for item in data.indicator_details:
+            base = stored_by_target.get(item.target_id) if item.target_id else None
+            if base is None:
+                base = stored_by_name.get(item.name)
+            if base is None:
+                raise CustomException(msg=f"指标「{item.name or item.target_id}」不属于本次得分评审", code=RET.PARAMERR.code)
+            key = base.target_id or base.name
+            if key in submitted:
+                raise CustomException(msg=f"指标「{base.name}」重复提交", code=RET.PARAMERR.code)
+            if (
+                to_decimal(item.base_score) != to_decimal(base.base_score)
+                or to_decimal(item.weight) != to_decimal(base.weight)
+                or (item.type or "") != (base.type or "")
+            ):
+                raise CustomException(
+                    msg=f"指标「{base.name}」的初审得分与权重不可在得分评审阶段修改", code=RET.FORBIDDEN.code
+                )
+            if to_decimal(item.adjust_score) != ZERO and not (item.adjust_reason or "").strip():
+                raise CustomException(msg=f"指标「{base.name}」调整分数后必须填写调整原因", code=RET.PARAMERR.code)
+            submitted[key] = item
+        # 未提交的指标保留原校正值：部分保存不会把其他指标已填的调整清空。
+        indicators: list[ScoreIndicatorDetailSchema] = []
+        for base in stored:
+            item = submitted.get(base.target_id or base.name)
+            indicators.append(
+                base.model_copy(
+                    update={
+                        "adjust_score": to_decimal(item.adjust_score) if item is not None else to_decimal(base.adjust_score),
+                        "adjust_reason": item.adjust_reason if item is not None else base.adjust_reason,
+                    }
+                )
+            )
+        # 四项总体调整按「省略即保留」处理：部分客户端只提交本阶段改动，不能把其他调整清零。
+        adjustments = {
+            "emt_adjust": ("EMT", data.emt_adjust),
+            "team_adjust": ("团队建设", data.team_adjust),
+            "ai_adjust": ("AI 建设", data.ai_adjust),
+            "ceo_adjust": ("CEO", data.ceo_adjust),
+        }
+        effective: dict[str, ScoreAdjustPairSchema] = {}
+        for field, (label, pair) in adjustments.items():
+            if field in data.model_fields_set:
+                if to_decimal(pair.value) != ZERO and not pair.reason.strip():
+                    raise CustomException(msg=f"{label}总体调整分数后必须填写调整原因", code=RET.PARAMERR.code)
+                effective[field] = pair
+            else:
+                effective[field] = ScoreAdjustPairSchema(
+                    value=getattr(row, f"{field}_value"),
+                    reason=getattr(row, f"{field}_reason") or "",
+                )
+
         total_score = quantize(calculate_normalized_total((item.base_score + item.adjust_score, item.weight) for item in indicators))
         no_team_score = quantize(
             calculate_no_team_total((item.base_score + item.adjust_score, item.weight, item.type) for item in indicators)
         )
         final_score = quantize(
-            total_score + data.emt_adjust.value + data.team_adjust.value + data.ai_adjust.value + data.ceo_adjust.value
+            total_score + sum((pair.value for pair in effective.values()), ZERO)
         )
-        before_score = row.final_score
+        before_data = self._score_review_snapshot(row)
         row.indicator_details = [item.model_dump(mode="json") for item in indicators]
         row.total_score = total_score
         row.no_team_score = no_team_score
-        row.emt_adjust_value = data.emt_adjust.value
-        row.emt_adjust_reason = data.emt_adjust.reason
-        row.team_adjust_value = data.team_adjust.value
-        row.team_adjust_reason = data.team_adjust.reason
-        row.ai_adjust_value = data.ai_adjust.value
-        row.ai_adjust_reason = data.ai_adjust.reason
-        row.ceo_adjust_value = data.ceo_adjust.value
-        row.ceo_adjust_reason = data.ceo_adjust.reason
+        for field, pair in effective.items():
+            if field in data.model_fields_set:
+                setattr(row, f"{field}_value", pair.value)
+                setattr(row, f"{field}_reason", pair.reason)
         row.final_score = final_score
         if stage == "emt":
             row.emt_score = final_score
@@ -1728,10 +1872,34 @@ class ReviewService:
             row.id,
             f"{row.dept_name}-{period_code} 得分校正",
             f"更新得分评审，阶段 {stage}，最终分 {final_score}",
-            before_data={"final_score": before_score},
-            after_data={"final_score": final_score, "review_stage": stage},
+            before_data=before_data,
+            after_data=self._score_review_snapshot(row),
         )
         return await self.get_score_review(id)
+
+    @staticmethod
+    def _score_review_snapshot(row: ScoreReviewModel) -> dict[str, Any]:
+        """得分评审的行级快照：用于审计追溯每轮改了哪项、改了多少、依据是什么。"""
+        return {
+            "review_stage": row.review_stage,
+            "final_score": str(row.final_score),
+            "indicators": [
+                {
+                    "name": item.name,
+                    "base_score": str(item.base_score),
+                    "adjust_score": str(item.adjust_score),
+                    "adjust_reason": item.adjust_reason,
+                }
+                for item in _parse_indicator_details(row.indicator_details)
+            ],
+            "adjusts": {
+                "emt": [str(row.emt_adjust_value), row.emt_adjust_reason or ""],
+                "team": [str(row.team_adjust_value), row.team_adjust_reason or ""],
+                "ai": [str(row.ai_adjust_value), row.ai_adjust_reason or ""],
+                "ceo": [str(row.ceo_adjust_value), row.ceo_adjust_reason or ""],
+            },
+        }
+
 
     async def approve_score_review(self, id: int) -> ScoreReviewItemSchema:
         """通过当前阶段：EMT → COO → finalized。"""
@@ -1783,6 +1951,9 @@ class ReviewService:
         )
         row, period_code = await self._get_score_review_row(id)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限驳回该部门的评审")
+        reason = (reason or "").strip()
+        if not reason:
+            raise CustomException(msg="驳回原因不能为空", code=RET.PARAMERR.code)
         stage = row.review_stage
         if stage == "emt":
             if not self._admin_override() and ROLE_EMT not in codes:
@@ -1864,6 +2035,16 @@ class ReviewService:
         period = await self._get_period(data.period_code)
         dept, profile = await self._get_business_dept(data.dept_id)
         assert period is not None
+        # 部门隔离：分管 EMT 只能给本人分管部门打分；COO/CEO/运营为全量范围。
+        await self._assert_review_dept_scope(dept.id, period.id, "无权限为该部门述职打分")
+        judge_names = [item.judge_name.strip() for item in data.judge_scores]
+        if any(not name for name in judge_names):
+            raise CustomException(msg="评委姓名不能为空", code=RET.PARAMERR.code)
+        if len(judge_names) != len(set(judge_names)):
+            raise CustomException(msg="评委不能重复", code=RET.DATAEXIST.code)
+        judge_ids = [item.judge_id for item in data.judge_scores if item.judge_id]
+        if len(judge_ids) != len(set(judge_ids)):
+            raise CustomException(msg="同一评委不能重复打分", code=RET.DATAEXIST.code)
 
         goal = trimmed_average(item.score1 for item in data.judge_scores)
         team = trimmed_average(item.score2 for item in data.judge_scores)
@@ -1879,6 +2060,15 @@ class ReviewService:
                 )
             )
         ).scalars().first()
+        before_data = (
+            {
+                "final_score": str(existing.final_score),
+                "judge_count": len(existing.judge_scores or []),
+                "status": existing.status,
+            }
+            if existing is not None
+            else None
+        )
         judge_payload = [
             {
                 "judge_id": item.judge_id,
@@ -1926,6 +2116,7 @@ class ReviewService:
             existing.id,
             f"{dept.name}-{period.period_code} 述职打分",
             f"保存述职打分，{len(data.judge_scores)} 位评委，综合得分 {final_score}",
+            before_data=before_data,
             after_data={
                 "final_score": final_score,
                 "goal_trimmed_score": goal,

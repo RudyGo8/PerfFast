@@ -134,6 +134,12 @@ class ContractModel(ModelMixin, UserMixin):
     signed_time: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None, nullable=True, comment="双方签署完成时间"
     )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, index=True, comment="归档时间（归档后只读）"
+    )
+    archive_reason: Mapped[str | None] = mapped_column(
+        Text, default=None, nullable=True, comment="归档原因"
+    )
 
 
 class ContractTargetModel(ModelMixin, UserMixin):
@@ -335,3 +341,67 @@ class ContractVersionModel(ModelMixin, UserMixin):
         String(100), nullable=False, default="", comment="操作人姓名快照"
     )
     snapshot: Mapped[dict] = mapped_column(JSONType, nullable=False, comment="合约完整快照")
+
+
+class ContractTrackingModel(ModelMixin, UserMixin):
+    """合约指标季度跟踪（设计 §4.5 第二条线）。
+
+    被考核人对已签约指标按季度记录计划、实际进展与完成率；记录只追加：
+    `revisions` 保存每次填报的快照，主行只承载最新值。季度结束后标记 `locked`，
+    服务层拒绝继续改写（历史仍可读），与战略季度跟踪的「只追加、锁定」口径一致。
+    """
+
+    __tablename__: str = "biz_contract_tracking"
+    __table_args__ = (
+        UniqueConstraint("contract_target_id", "quarter", name="uq_biz_contract_tracking_target_quarter"),
+        Index("ix_biz_contract_tracking_period_dept", "period_id", "dept_id", "quarter"),
+        {"comment": "合约指标季度跟踪表"},
+    )
+
+    period_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_period.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="考核周期ID",
+    )
+    dept_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="考核部门ID",
+    )
+    contract_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_contract.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="合约ID（只读快照来源）",
+    )
+    contract_target_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("biz_contract_target.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="合约指标明细ID（稳定定位键）",
+    )
+    index_name: Mapped[str] = mapped_column(String(500), nullable=False, default="", comment="指标名称快照")
+    quarter: Mapped[str] = mapped_column(String(10), nullable=False, index=True, comment="季度编码（如 2026Q3）")
+    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="季度计划")
+    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="实际进展")
+    completion_rate: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2), default=None, nullable=True, comment="完成率（0-100）"
+    )
+    revisions: Mapped[list | None] = mapped_column(
+        JSONType, default=list, nullable=True, comment="历史填报快照（只追加，含操作人/时间/字段值）"
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", index=True, comment="状态（draft/submitted/locked）"
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="最近提交时间"
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="锁定时间（季度结束后只读）"
+    )

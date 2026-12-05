@@ -111,6 +111,9 @@
                   : t("module_perf.initialReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton v-if="activeGroup" :icon="Clock" plain @click="openHistory">
+                  {{ t("module_perf.initialReview.historyTitle") }}
+                </ElButton>
                 <ElButton
                   v-if="activeGroup"
                   v-hasPerm="'module_perf:review:reject'"
@@ -290,6 +293,40 @@
         </ElButton>
       </template>
     </ElDialog>
+
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.initialReview.historyTitle')"
+      size="480px"
+      @close="historyVisible = false"
+    >
+      <div v-loading="historyLoading" class="pb-4">
+        <ElEmpty
+          v-if="!historyLoading && !historyRows.length"
+          :image-size="60"
+          :description="t('module_perf.initialReview.historyEmpty')"
+        />
+        <ElTimeline v-else>
+          <ElTimelineItem
+            v-for="(item, index) in historyRows"
+            :key="`${item.operated_time}-${index}`"
+            :timestamp="item.operated_time"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <ElTag size="small" :type="historyTagType(item.action)">{{
+                item.action_label
+              }}</ElTag>
+              <span class="text-sm">{{ item.operator_name || "—" }}</span>
+            </div>
+            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
+            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
+              {{ t("module_perf.initialReview.rejectReason") }}：{{ item.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+      </div>
+    </FaDrawer>
   </div>
 </template>
 
@@ -303,14 +340,16 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { Clock, Refresh } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
   type PerfInitialReviewGroup,
   type PerfInitialReviewItem,
+  type PerfSelfEvalHistory,
   type ProgressGrade,
 } from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
@@ -326,6 +365,9 @@ const approving = ref(false);
 const rejecting = ref(false);
 const rejectVisible = ref(false);
 const rejectReason = ref("");
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyRows = ref<PerfSelfEvalHistory[]>([]);
 
 const activeGroup = computed(() =>
   groups.value.find((group) => group.dept_id === activeDeptId.value)
@@ -381,6 +423,36 @@ const weightedPreview = computed(() => {
 function selectDept(group: PerfInitialReviewGroup) {
   activeDeptId.value = group.dept_id;
   rejectReason.value = "";
+}
+
+function historyTagType(action: string) {
+  return (
+    (
+      {
+        save: "info",
+        submit: "primary",
+        launch: "warning",
+        approve: "success",
+        reject: "danger",
+      } as Record<string, "info" | "primary" | "warning" | "success" | "danger">
+    )[action] ?? "info"
+  );
+}
+
+async function openHistory() {
+  const group = activeGroup.value;
+  if (!group) return;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await PerfReviewAPI.listSelfEvaluationHistory({
+      period_code: group.period_code,
+      dept_id: group.dept_id,
+    });
+    historyRows.value = res.data.data ?? [];
+  } finally {
+    historyLoading.value = false;
+  }
 }
 
 async function loadData() {

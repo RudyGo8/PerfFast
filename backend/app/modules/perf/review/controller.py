@@ -192,6 +192,17 @@ async def get_score_review_detail_controller(
     return SuccessResponse(data=result, msg="查询得分评审详情成功")
 
 
+@ReviewRouter.get("/score-review/{id}/history", summary="查询得分评审历史", response_model=ResponseSchema[list[SelfEvalHistorySchema]])
+async def get_score_review_history_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="得分评审ID", ge=1)],
+) -> JSONResponse:
+    """保存校正、通过、驳回的时间轴（审计只追加，含调整依据）。"""
+    result = await ReviewService(auth, db).score_review_history(id=id)
+    return SuccessResponse(data=result, msg="查询得分评审历史成功")
+
+
 @ReviewRouter.patch("/score-review/{id}", summary="保存得分校正", response_model=ResponseSchema[ScoreReviewItemSchema])
 async def update_score_review_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:edit"]))],

@@ -238,6 +238,9 @@ class InboxService:
             key = f"instance:{row.instance_id}"
         else:
             key = f"{row.biz_type}:{row.biz_id}"
+            if row.period_id:
+                # 业务待办按「周期 + 部门」聚合（指标初审每周期一行），周期入键避免跨周期撞键。
+                key = f"{row.biz_type}:{row.period_id}:{row.biz_id}"
         return InboxItemSchema(
             key=key,
             biz_type=row.biz_type,

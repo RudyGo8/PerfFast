@@ -1731,7 +1731,28 @@
       "close": "Close",
       "viewDetail": "Detail",
       "approvalStatusAll": "Approval status",
-      "keywordPlaceholder": "Department / signer"
+      "keywordPlaceholder": "Department / signer",
+      "trackingTitle": "Quarterly tracking",
+      "trackingQuarter": "Quarter",
+      "trackingLocked": "Quarter ended; read-only",
+      "trackingOpen": "Open for input",
+      "trackingHint": "Records are append-only and locked after the quarter ends; history is auditable.",
+      "trackingIndex": "Indicator",
+      "trackingWeight": "Weight",
+      "trackingPlan": "Quarter plan",
+      "trackingProgress": "Actual progress",
+      "trackingRate": "Completion (%)",
+      "trackingStatus": "Status",
+      "trackingStatusMap": {
+        "draft": "Draft",
+        "submitted": "Submitted",
+        "locked": "Locked",
+        "empty": "Not filled"
+      },
+      "trackingSave": "Save tracking",
+      "trackingSubmit": "Submit tracking",
+      "trackingSaved": "Quarterly tracking saved",
+      "trackingSubmitted": "Quarterly tracking submitted"
     },
     "contractSummary": {
       "title": "Contract Summary",
@@ -1777,7 +1798,18 @@
         "rejected": "Rejected"
       },
       "filterSignStatus": "Signature status",
-      "legacyOnly": "Legacy in-flight only"
+      "legacyOnly": "Legacy in-flight only",
+      "transferTitle": "Transfer owner",
+      "transferOwner": "Select the new owner",
+      "transferReason": "Reason (required)",
+      "transferConfirm": "Confirm transfer",
+      "transferSuccess": "Owner transferred",
+      "archive": "Archive period",
+      "archivePeriod": "Select assessment period",
+      "archiveReason": "Archive reason (optional)",
+      "archiveHint": "Only signed contracts with completed assessment (evaluation finalized and COO/CEO confirmed) are archived; archived contracts are read-only.",
+      "archiveConfirm": "Confirm archive",
+      "archiveResult": "{archived} archived, {skipped} skipped (evaluation not completed)"
     },
     "reviewStatus": {
       "draft": "Draft",
@@ -1882,7 +1914,10 @@
       "approveSuccess": "Initial review approved",
       "rejectPlaceholder": "Enter the rejection reason",
       "confirmReject": "Confirm rejection",
-      "rejectSuccess": "Rejected"
+      "rejectSuccess": "Rejected",
+      "historyTitle": "Initial review history",
+      "historyEmpty": "No initial review records",
+      "rejectReason": "Rejection reason"
     },
     "scoreReview": {
       "title": "Contract Calibration",
@@ -1949,7 +1984,11 @@
       "approveSuccess": "Approved; moved to the next stage",
       "rejectPlaceholder": "Enter the rejection reason",
       "confirmReject": "Confirm rejection",
-      "rejectSuccess": "Rejected"
+      "rejectSuccess": "Rejected",
+      "historyTitle": "Score review history",
+      "historyEmpty": "No review records",
+      "reasonRequired": "An adjustment reason is required for \"{name}\"",
+      "totalReasonRequired": "An adjustment reason is required for \"{label}\""
     },
     "presentationScore": {
       "title": "Presentation Summary",
@@ -1994,6 +2033,8 @@
       "save": "Save",
       "noPermission": "Only EMT/COO/CEO/Presidential Office can score presentations",
       "judgeRequired": "Judge scores are required",
+      "judgeNameRequired": "Judge name is required",
+      "judgeDuplicate": "Judges must be unique",
       "saveSuccess": "Saved"
     },
     "perfSummary": {

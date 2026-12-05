@@ -101,6 +101,8 @@ from .contract_schema import (
     OPINION_FIELDS,
     ContractApprovalOutSchema,
     ContractApproveSchema,
+    ContractArchiveOutSchema,
+    ContractArchiveSchema,
     ContractDeptOptionSchema,
     ContractDetailOutSchema,
     ContractLegacyResetSchema,
@@ -124,6 +126,7 @@ from .contract_schema import (
     ContractTargetOutSchema,
     ContractTargetSaveSchema,
     ContractTargetSheetOutSchema,
+    ContractTransferSchema,
     ContractVersionOutSchema,
     decimal_to_str,
     parse_decimal,
@@ -854,6 +857,7 @@ class ContractService:
                     raise CustomException(msg="合约创建冲突，请刷新后重试", code=RET.CONFLICT.code) from None
                 created = False
         if not created:
+            self._assert_not_archived(contract)
             if contract.approval_status not in EDITABLE_STATUSES:
                 raise CustomException(msg="仅草稿或已驳回状态的合约可编辑", code=RET.CONFLICT.code)
             contract.updated_id = self._user_id()
@@ -892,6 +896,7 @@ class ContractService:
         第二套审批推进逻辑。
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
+        self._assert_not_archived(contract)
         await self._assert_dept_writable(contract.dept_id, contract.period_id, submit=True)
         if contract.approval_status not in EDITABLE_STATUSES:
             raise CustomException(msg="仅草稿或已驳回状态的合约可提交", code=RET.CONFLICT.code)
@@ -1237,6 +1242,7 @@ class ContractService:
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
+        self._assert_not_archived(contract)
         user_id = self._user_id()
         codes = await get_user_role_codes(self.auth, self.db)
         now = datetime.now(UTC)
@@ -2167,6 +2173,7 @@ class ContractService:
         flags: dict[str, Any] | None = None,
     ) -> ContractOutSchema:
         out = ContractOutSchema.model_validate(row)
+        out.archived = row.archived_at is not None
         if period is not None:
             out.period_code = period.period_code
             out.period_name = period.name
@@ -2472,3 +2479,142 @@ class ContractService:
                 setattr(contract, f"{party}_id", user_id)
                 setattr(contract, f"{party}_name", name)
         await self.db.flush()
+
+    # ==================== 写：归属人变更 / 一键归档（设计 §4.10.2） ====================
+
+    def _assert_not_archived(self, contract: ContractModel) -> None:
+        if contract.archived_at is not None:
+            raise CustomException(msg="合约已归档，只读；如需调整请走合约调整审批", code=RET.CONFLICT.code)
+
+    async def transfer(self, data: ContractTransferSchema) -> ContractDetailOutSchema:
+        """变更合约归属人（管理员）：原负责人编辑权限随乙方字段立即失效。
+
+        只改乙方/负责人快照，不动甲方、分管 EMT 与已冻结的历史版本；
+        审批/签约进行中或已归档时拒绝，避免流程任务与签约主体失配。
+        """
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可变更合约归属人", code=RET.FORBIDDEN.code)
+        contract = await self._get_contract(data.contract_id, for_update=True)
+        self._assert_not_archived(contract)
+        # 审批/签约进行中时，当前节点处理人与签约主体已固化在流程任务里；
+        # 此时换人会破坏审批身份一致性，必须等流程结束（草稿或双方已签约）再变更。
+        if contract.approval_status in PENDING_STATUSES or contract.sign_status in (SIGN_INITIATED, SIGN_PARTY_B):
+            raise CustomException(msg="审批或签约进行中的合约不能变更归属人", code=RET.CONFLICT.code)
+        user = await self.db.get(UserModel, data.new_party_b_id)
+        if user is None or user.is_deleted or user.status != 0:
+            raise CustomException(msg="新负责人不存在或已停用", code=RET.NOT_FOUND.code)
+        before = {
+            "party_b_id": contract.party_b_id,
+            "party_b_name": contract.party_b_name,
+            "owner_name": contract.owner_name,
+        }
+        contract.party_b_id = user.id
+        contract.party_b_name = user.name or ""
+        contract.owner_name = user.name or ""
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"变更合约归属人：{contract.dept_name}（{before['party_b_name']} → {user.name}），原因：{data.reason}",
+            before_data=before,
+            after_data={
+                "party_b_id": contract.party_b_id,
+                "party_b_name": contract.party_b_name,
+                "owner_name": contract.owner_name,
+                "reason": data.reason,
+            },
+        )
+        return await self._to_detail(contract)
+
+    async def archive(self, data: ContractArchiveSchema) -> ContractArchiveOutSchema:
+        """按周期一键归档：仅双方已签约且考核完成（评价定稿 + P8 核定完成）的合约。
+
+        考核完成的判定放在 P8 结果之后：得分评审 finalized 只代表评价链路结束，
+        组织绩效还需 COO/CEO 核定。提前归档会让后续核定误以为合约仍在流转，
+        因此这里要求 `biz_perf_summary.status` 已到 `ceo_reviewed/calibrated/archived`。
+        """
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可一键归档", code=RET.FORBIDDEN.code)
+        period = (
+            await self.db.execute(
+                select(PeriodModel).where(
+                    PeriodModel.period_code == data.period_code, PeriodModel.is_deleted.is_(False)
+                )
+            )
+        ).scalars().first()
+        if period is None:
+            raise CustomException(msg=f"考核周期不存在：{data.period_code}", code=RET.NOT_FOUND.code)
+        contracts = (
+            await self.db.execute(
+                select(ContractModel).where(
+                    ContractModel.period_id == period.id,
+                    ContractModel.sign_status == SIGN_BOTH,
+                    ContractModel.archived_at.is_(None),
+                    ContractModel.is_deleted.is_(False),
+                )
+            )
+        ).scalars().all()
+        if not contracts:
+            return ContractArchiveOutSchema()
+        # 只读判定考核完成：评价域得分评审已定稿，且 P8 汇总已由 COO/CEO 核定。
+        # 不反向写评价/汇总表，只做完成度闸门。
+        from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel
+
+        finalized = set(
+            (
+                await self.db.execute(
+                    select(ScoreReviewModel.dept_id).where(
+                        ScoreReviewModel.period_id == period.id,
+                        ScoreReviewModel.status == "finalized",
+                        ScoreReviewModel.is_deleted.is_(False),
+                    )
+                )
+            ).scalars().all()
+        )
+        confirmed = set(
+            (
+                await self.db.execute(
+                    select(PerfSummaryModel.dept_id).where(
+                        PerfSummaryModel.period_id == period.id,
+                        PerfSummaryModel.status.in_(("ceo_reviewed", "calibrated", "archived")),
+                        PerfSummaryModel.is_deleted.is_(False),
+                    )
+                )
+            ).scalars().all()
+        )
+        completed = finalized & confirmed
+        now = datetime.now(UTC)
+        archived_names: list[str] = []
+        skipped = 0
+        for contract in contracts:
+            if contract.dept_id not in completed:
+                skipped += 1
+                continue
+            contract.archived_at = now
+            contract.archive_reason = data.reason or None
+            contract.updated_id = self._user_id()
+            archived_names.append(contract.dept_name)
+            await record_audit_log(
+                self.db,
+                operator_id=self._user_id(),
+                operator_name=self._operator_name(),
+                operation_module=AUDIT_MODULE_CONTRACT,
+                operation_type=AUDIT_TYPE_UPDATE,
+                target_type="contract",
+                target_id=contract.id,
+                target_name=contract.dept_name,
+                change_summary=f"归档合约：{contract.dept_name}（{period.period_code}）"
+                + (f"，原因：{data.reason}" if data.reason else ""),
+                after_data={"period_code": period.period_code, "archived_at": now.isoformat()},
+            )
+        await self.db.flush()
+        return ContractArchiveOutSchema(
+            archived_count=len(archived_names), skipped_count=skipped, dept_names=archived_names
+        )

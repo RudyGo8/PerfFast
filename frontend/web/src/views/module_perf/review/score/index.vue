@@ -123,6 +123,9 @@
                   : t("module_perf.scoreReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton v-if="detail" :icon="Clock" plain @click="openHistory">
+                  {{ t("module_perf.scoreReview.historyTitle") }}
+                </ElButton>
                 <ElButton
                   v-if="canReject"
                   v-hasPerm="'module_perf:review:reject'"
@@ -380,6 +383,40 @@
         >
       </template>
     </ElDialog>
+
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.scoreReview.historyTitle')"
+      size="480px"
+      @close="historyVisible = false"
+    >
+      <div v-loading="historyLoading" class="pb-4">
+        <ElEmpty
+          v-if="!historyLoading && !historyRows.length"
+          :image-size="60"
+          :description="t('module_perf.scoreReview.historyEmpty')"
+        />
+        <ElTimeline v-else>
+          <ElTimelineItem
+            v-for="(item, index) in historyRows"
+            :key="`${item.operated_time}-${index}`"
+            :timestamp="item.operated_time"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <ElTag size="small" :type="historyTagType(item.action)">{{
+                item.action_label
+              }}</ElTag>
+              <span class="text-sm">{{ item.operator_name || "—" }}</span>
+            </div>
+            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
+            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
+              {{ t("module_perf.scoreReview.rejectReason") }}：{{ item.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+      </div>
+    </FaDrawer>
   </div>
 </template>
 
@@ -393,15 +430,17 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { Clock, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
   type PerfScoreAdjustPair,
   type PerfScoreReviewIndicator,
   type PerfScoreReviewItem,
+  type PerfSelfEvalHistory,
   type ScoreReviewStatus,
 } from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
@@ -451,6 +490,9 @@ const approving = ref(false);
 const rejecting = ref(false);
 const rejectVisible = ref(false);
 const rejectReason = ref("");
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyRows = ref<PerfSelfEvalHistory[]>([]);
 
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
@@ -462,10 +504,15 @@ const canWriteFields = computed(() =>
 const isEmt = computed(() => roleCodes.value.includes("emt"));
 const isCoo = computed(() => roleCodes.value.includes("coo"));
 
-const canEditIndicator = computed(
-  () =>
-    canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
+const isStageOwner = computed(() =>
+  detail.value?.review_stage === "emt"
+    ? isAdmin.value || isEmt.value
+    : detail.value?.review_stage === "coo"
+      ? isAdmin.value || isCoo.value
+      : false
 );
+// 方案 §4.7.2：EMT 与 COO 两轮都可做分数校正，逐项校正沿用同一写权限。
+const canEditIndicator = computed(() => canWriteFields.value && isStageOwner.value);
 const canEditEmtTeamAi = computed(
   () =>
     canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
@@ -561,6 +608,54 @@ function stageTagType(status?: string) {
         : "primary";
 }
 
+/** 方案 §4.7.2：逐项校正与四项总体调整只要非 0 就必须填写依据（后端同样校验）。 */
+function validateReasons() {
+  const missingItem = indicators.value.find(
+    (item) => Number(item.adjust_score ?? 0) !== 0 && !String(item.adjust_reason ?? "").trim()
+  );
+  if (missingItem) {
+    ElMessage.warning(
+      t("module_perf.scoreReview.reasonRequired", { name: missingItem.name ?? "" })
+    );
+    return false;
+  }
+  const missingTotal = ADJUST_CARDS.find(
+    (card) =>
+      Number(adjustForm[card.key].value ?? 0) !== 0 && !adjustForm[card.key].reason.trim()
+  );
+  if (missingTotal) {
+    ElMessage.warning(
+      t("module_perf.scoreReview.totalReasonRequired", { label: t(missingTotal.labelKey) })
+    );
+    return false;
+  }
+  return true;
+}
+
+function historyTagType(action: string) {
+  return (
+    (
+      {
+        adjust: "primary",
+        approve: "success",
+        reject: "danger",
+      } as Record<string, "primary" | "success" | "danger">
+    )[action] ?? "info"
+  );
+}
+
+async function openHistory() {
+  if (!detail.value?.id) return;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await PerfReviewAPI.historyScoreReview(detail.value.id);
+    historyRows.value = res.data.data ?? [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
 function fillDetail(item: PerfScoreReviewItem) {
   detail.value = item;
   indicators.value = (item.indicator_details ?? []).map((row) => ({ ...row }));
@@ -604,6 +699,7 @@ async function selectItem(item: PerfScoreReviewItem) {
 
 async function handleSave() {
   if (!detail.value?.id || saving.value) return;
+  if (!validateReasons()) return;
   saving.value = true;
   try {
     const res = await PerfReviewAPI.saveScoreReview(detail.value.id, {
