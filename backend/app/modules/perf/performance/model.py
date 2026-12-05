@@ -29,6 +29,10 @@ class PerfSummarySnapshotModel(ModelMixin, UserMixin):
         Index("ix_biz_perf_summary_snapshot_period_version", "period_id", "version"),
         # 部门详情：按部门 + 周期取历史版本
         Index("ix_biz_perf_summary_snapshot_dept", "dept_id", "period_id", "version"),
+        # 与 `ModelMixin.__table_args__` 的通用索引保持一致：子类覆盖 `__table_args__` 后
+        # 基类属性不再生效，缺这两条会让 autogenerate 每次都尝试 DROP 迁移已建好的索引。
+        Index("ix_biz_perf_summary_snapshot_status_deleted", "status", "is_deleted"),
+        Index("ix_biz_perf_summary_snapshot_created_deleted", "created_time", "is_deleted"),
         {"comment": "绩效汇总结果快照表"},
     )
 

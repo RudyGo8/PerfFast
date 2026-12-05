@@ -21,6 +21,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     DateTime,
     ForeignKey,
     Index,
@@ -388,16 +389,16 @@ class ContractTrackingModel(ModelMixin, UserMixin):
     )
     index_name: Mapped[str] = mapped_column(String(500), nullable=False, default="", comment="指标名称快照")
     quarter: Mapped[str] = mapped_column(String(10), nullable=False, index=True, comment="季度编码（如 2026Q3）")
-    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="季度计划")
-    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="实际进展")
+    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="", comment="季度计划")
+    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="", comment="实际进展")
     completion_rate: Mapped[Decimal | None] = mapped_column(
         Numeric(5, 2), default=None, nullable=True, comment="完成率（0-100）"
     )
     revisions: Mapped[list | None] = mapped_column(
-        JSONType, default=list, nullable=True, comment="历史填报快照（只追加，含操作人/时间/字段值）"
+        JSON, default=list, nullable=True, comment="历史填报快照（只追加）"
     )
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="draft", index=True, comment="状态（draft/submitted/locked）"
+        String(20), nullable=False, default="draft", server_default="draft", index=True, comment="状态（draft/submitted/locked）"
     )
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None, nullable=True, comment="最近提交时间"

@@ -100,7 +100,7 @@
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.perfSummary.total") }}
         </div>
-        <div class="mt-1 text-2xl font-bold">{{ stats?.total_count ?? list.length }}</div>
+        <div class="mt-1 text-2xl font-bold">{{ totalCount }}</div>
       </ElCard>
       <ElCard class="fa-card-xs mt-0" shadow="never">
         <div class="text-xs text-(--el-text-color-secondary)">
@@ -791,8 +791,8 @@ const ORG_TYPE_LABELS: Record<string, string> = {
 };
 const ORG_TYPE_OPTIONS = computed(() => {
   const known = Object.keys(ORG_TYPE_LABELS);
-  const values = Array.from(new Set(list.value.map((item) => item.org_type).filter((value): value is string => !!value)));
-  const extra = values.filter((value) => !known.includes(value)).sort();
+  // 选项来自已见过的组织类型：列表被筛选后不能只剩当前类型，否则无法再切到别的类型
+  const extra = seenOrgTypes.value.filter((value) => !known.includes(value));
   return [
     { value: "all", label: t("module_perf.perfSummary.filterAllOrg") },
     ...[...known, ...extra].map((value) => ({
@@ -838,6 +838,9 @@ const statusFilter = ref("all");
 const pbcFilter = ref("all");
 const keyword = ref("");
 const list = ref<PerfSummaryItem[]>([]);
+// 总数取列表接口的 total（未筛选时的部门数），不能用「已评价」统计口径，也不能被 100 条分页截断
+const totalCount = ref(0);
+const seenOrgTypes = ref<string[]>([]);
 const stats = ref<PerfSummaryStats>();
 const validation = ref<PerfValidationReport>();
 const loading = ref(false);
@@ -859,6 +862,7 @@ const statusOptions = computed(() => [
   { value: "calculating", label: statusLabel("calculating") },
   { value: "coo_reviewed", label: statusLabel("coo_reviewed") },
   { value: "ceo_reviewed", label: statusLabel("ceo_reviewed") },
+  { value: "calibrated", label: statusLabel("calibrated") },
   { value: "archived", label: statusLabel("archived") },
 ]);
 const pbcOptions = computed(() => [
@@ -1014,6 +1018,10 @@ async function loadAll() {
       PerfReviewAPI.statsSummary(query()),
     ]);
     list.value = listRes.data.data?.items ?? [];
+    totalCount.value = listRes.data.data?.total ?? list.value.length;
+    seenOrgTypes.value = Array.from(
+      new Set([...seenOrgTypes.value, ...list.value.map((item) => item.org_type).filter((value): value is string => !!value)])
+    ).sort();
     stats.value = statsRes.data.data;
     void loadValidation();
   } catch {

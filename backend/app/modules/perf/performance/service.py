@@ -679,6 +679,9 @@ class PerformanceService:
         frozen_at = datetime.now(UTC)
 
         for row in rows:
+            # 先落本行版本号再取快照内容：冻结内容里的 snapshot_version 必须指向本次版本，
+            # 否则按快照回看时摘要里的版本号会落后一版。
+            row.snapshot_version = version
             contract = contracts.get(row.dept_id)
             if row.contract_id:
                 linked = await self.db.get(ContractModel, row.contract_id)
@@ -732,7 +735,6 @@ class PerformanceService:
                     updated_id=self._user_id,
                 )
             )
-            row.snapshot_version = version
         await self.db.flush()
         return version
 

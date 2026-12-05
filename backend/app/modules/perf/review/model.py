@@ -78,7 +78,7 @@ class SelfEvalModel(ModelMixin, UserMixin):
     actual_value: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="实际完成值（文本，保留单位/区间/多行口径）")
     completion_description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="完成情况说明")
     # 支撑材料保留旧文本列做历史兼容；附件引用走 JSONB，结构与数据合集一致（文件由统一存储上传）。
-    supporting_materials: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="支撑材料（旧文本列）")
+    supporting_materials: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="支撑材料")
     attachments: Mapped[list | None] = mapped_column(JSONType, default=list, nullable=True, comment="自评附件引用列表")
     next_quarter_plan: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="下季度改进计划")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", index=True, comment="状态（draft/submitted/reviewing/rejected/approved/finalized）")
