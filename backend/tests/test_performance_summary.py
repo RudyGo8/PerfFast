@@ -33,7 +33,7 @@ from app.modules.perf.review.model import (
     ScoreReviewModel,
     SelfEvalModel,
 )
-from app.modules.perf.review.schema import SummaryCeoReviewSchema
+from app.modules.perf.review.schema import SummaryCalibrateSchema, SummaryCeoReviewSchema
 from app.modules.perf.review.service import SummaryService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -303,12 +303,41 @@ async def test_parallel_confirmation_archive_and_history(db):
     frozen = await PerformanceService(ceo_auth, db).snapshot_detail(snapshot_id)
     assert frozen.summary["dept_id"] == 11
     assert frozen.summary["status"] == "archived"
+    # 冻结内容里的版本号必须与快照版本一致，否则按版本回看会对不上
+    assert frozen.summary["snapshot_version"] == 3
     assert frozen.evaluation["score_review"]["final_score"] == "90.00"
 
     # 归档后不可再校准/重算：重新计算不会改写已归档行
     await SummaryService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), db).recalculate("26H1")
     assert row.status == "archived"
     assert row.final_score is not None
+
+
+async def test_score_chain_matches_rule_and_calibration(db):
+    """评分链口径：综合得分 → 拉平 → 加速 → 加减分 → 封顶 → 最终得分，与规则逐项对齐。"""
+    await _seed(db)
+    ops_user = _role_user(db, user_id=20, role_code="president_office_ops", duty_code="president_office_ops")
+    await db.flush()
+    ops_auth = AuthSchema(user=CoreUserSchema(id=ops_user.id, name="运营"))
+    await SummaryService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), db).recalculate("26H1")
+
+    row = (await db.execute(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 11))).scalars().one()
+    # 综合 = 90*60% + 80*20% + 85*10% + 75*10% = 86；组均值 = (86+70)/2 = 78
+    assert row.comprehensive_score == Decimal("86.00")
+    assert row.performance_leveling == Decimal("1.1026")  # 86/78 四舍五入到 4 位
+    assert row.accelerated_score == Decimal("1.1247")  # 1.1026*1.02
+    assert row.coo_total_score == Decimal("1.1247")
+    assert row.final_score == Decimal("1.1247")  # 无加减分、未封顶
+    assert row.coo_final_score == Decimal("90.00")  # delta_from_contract：合约分不变
+
+    # 校准：EMT 加 0.05 必须带原因，重算后 final 同步
+    calibrated = await SummaryService(ops_auth, db).calibrate(
+        row.id,
+        SummaryCalibrateSchema(emt_adjust=Decimal("0.05"), emt_adjust_reason="验收校准", special_note="口径验收"),
+    )
+    assert calibrated.final_score == Decimal("1.1747")
+    # 结果变化后原核定失效：COO/CEO 必须重新确认
+    assert calibrated.coo_confirmed is False and calibrated.ceo_confirmed is False
 
 
 async def test_period_overview_lists_progress_and_versions(db):
