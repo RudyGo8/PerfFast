@@ -25,7 +25,7 @@ async def test_dashboard_distinguishes_unreported_from_zero_and_drills_into_same
             await conn.run_sync(MappedBase.metadata.create_all)
         async with async_sessionmaker(engine)() as db, db.begin():
             db.add_all([
-                StrategyModel(id=1, name="主题", leader_name="张三"),
+                StrategyModel(id=1, name="主题", year=2026, leader_name="张三"),
                 StrategyL1Model(id=1, strategy_id=1, name="未开始", owner_name="张三"),
                 StrategyL1Model(id=2, strategy_id=1, name="待填报", owner_name="李四"),
                 StrategyL2Model(id=1, level1_id=1, name="承接一", dept_name="运营"),
@@ -86,7 +86,7 @@ def test_dashboard_routes_return_summary_children_and_detail(test_client, auth_h
 
     # 名称带随机后缀：同一年度不允许同名战略，固定名称会让重复运行因残留数据 409
     marker = f"P4DASH-{uuid4().hex[:8]}"
-    # 年度必须与下面查询的周期一致：dashboard 按战略年度过滤（含 year IS NULL）
+    # 年度必须与下面查询的周期一致：dashboard 严格按战略年度过滤
     theme = data("POST", "", json={"name": f"{marker}-主题", "overview": "概述", "year": 2035})
     initiative = data("POST", "/l1", json={"name": f"{marker}-策略", "strategy_id": theme["id"]})
     period = {"period": "2035年度", "quarter": "q3"}

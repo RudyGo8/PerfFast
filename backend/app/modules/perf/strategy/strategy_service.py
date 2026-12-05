@@ -215,7 +215,8 @@ class StrategyService:
 
     @staticmethod
     def _active_year(model, year: int | None):
-        return () if year is None else (or_(model.year == year, model.year.is_(None)),)
+        """选定年度时严格按战略年度隔离；未指定年度才返回全部。"""
+        return () if year is None else (model.year == year,)
 
     # ==================== 战略树 / 统计 ====================
 
@@ -625,6 +626,8 @@ class StrategyService:
                 progress_grade=latest.progress_grade,
                 progress_percent=latest.progress_percent,
                 risk_status=normalize_risk_status(latest.risk_status),
+                quarterly_target=latest.quarterly_target,
+                quarterly_actual=latest.quarterly_actual,
             )
         children: list[StrategyL2OutSchema] = []
         for item in l2_rows:

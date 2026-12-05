@@ -19,9 +19,14 @@
           class="min-w-0"
           :placeholder="label('yearPlaceholder')"
           clearable
-          @change="reload"
+          @change="onPeriodChange"
         >
-          <ElOption v-for="item in options?.periods ?? []" :key="item" :value="item" :label="item" />
+          <ElOption
+            v-for="item in options?.periods ?? []"
+            :key="item"
+            :value="item"
+            :label="item"
+          />
         </ElSelect>
         <ElSelect
           v-model="quarter"
@@ -60,19 +65,14 @@
           filterable
           @change="reload"
         >
-          <ElOption v-for="item in options?.depts ?? []" :key="item" :value="item" :label="item" />
+          <ElOption v-for="item in deptFilterOptions" :key="item" :value="item" :label="item" />
         </ElSelect>
-        <ElSelect
-          v-model="risk"
-          class="min-w-0"
-          :placeholder="label('riskPlaceholder')"
-          clearable
-        >
+        <ElSelect v-model="risk" class="min-w-0" :placeholder="label('riskPlaceholder')" clearable>
           <ElOption
             v-for="item in riskOptions"
             :key="item"
             :value="item"
-            :label="t(`module_perf.strategy.risk.${item}`)"
+            :label="riskLabel(item)"
           />
         </ElSelect>
         <ElCheckbox v-model="includeInactive" @change="reload">
@@ -144,7 +144,12 @@
           <span v-else class="muted">—</span>
         </template>
         <template #risk="{ row }">
-          <ElTag v-if="row.level === 'l1' && !isReported(row)" size="small" type="info" effect="plain">
+          <ElTag
+            v-if="row.level !== 'l2' && !isReported(row)"
+            size="small"
+            type="info"
+            effect="plain"
+          >
             {{ t("module_perf.strategy.dashboard.not_reported") }}
           </ElTag>
           <ElTag
@@ -177,7 +182,11 @@
     >
       <template v-if="detailRow">
         <div class="mb-3 flex flex-wrap items-center gap-2">
-          <ElTag size="small" effect="plain">{{ t(`module_perf.strategy.level.${detailRow.level === "theme" ? "strategy" : detailRow.level === "l1" ? "level1" : "level2"}`) }}</ElTag>
+          <ElTag size="small" effect="plain">{{
+            t(
+              `module_perf.strategy.level.${detailRow.level === "theme" ? "strategy" : detailRow.level === "l1" ? "level1" : "level2"}`
+            )
+          }}</ElTag>
           <ElTag v-if="detailRow.year" size="small" type="info" effect="plain">
             {{ detailRow.year }}
           </ElTag>
@@ -210,8 +219,20 @@
           >
             {{ detailRow.measurement_dimension }}
           </ElDescriptionsItem>
-          <ElDescriptionsItem v-if="detailRow.index_id" :label="label('index')">
-            #{{ detailRow.index_id }}
+          <ElDescriptionsItem v-if="detailRow.index" :label="label('index')">
+            <span>
+              {{ detailRow.index.name }}
+              <template v-if="detailRow.index.code">（{{ detailRow.index.code }}）</template>
+            </span>
+            <ElTag
+              v-if="!detailRow.index.usable"
+              size="small"
+              type="danger"
+              effect="plain"
+              class="ml-2"
+            >
+              {{ t("module_perf.strategy.tracking.associationUnusable") }}
+            </ElTag>
           </ElDescriptionsItem>
           <ElDescriptionsItem v-if="detailRow.version" :label="label('version')">
             v{{ detailRow.version }}
@@ -252,11 +273,21 @@
         <section v-if="detailRow.level === 'l2' && detailRow.depts.length" class="mt-4">
           <div class="block-title">{{ label("hostDepts") }}</div>
           <p class="block-body">
-            {{ detailRow.depts.filter((d) => d.relation === "host").map((d) => d.dept_name).join("、") || "—" }}
+            {{
+              detailRow.depts
+                .filter((d) => d.relation === "host")
+                .map((d) => d.dept_name)
+                .join("、") || "—"
+            }}
           </p>
           <div class="block-title mt-2">{{ label("contractDepts") }}</div>
           <p class="block-body">
-            {{ detailRow.depts.filter((d) => d.relation === "contract").map((d) => d.dept_name).join("、") || "—" }}
+            {{
+              detailRow.depts
+                .filter((d) => d.relation === "contract")
+                .map((d) => d.dept_name)
+                .join("、") || "—"
+            }}
           </p>
         </section>
 
@@ -282,6 +313,7 @@ defineOptions({
 import PerfStrategyAPI, {
   type PerfStrategyDeptOption,
   type PerfStrategyDeptRef,
+  type PerfStrategyIndexRef,
   type PerfStrategyL1,
   type PerfStrategyL2,
   type PerfStrategyNode,
@@ -302,7 +334,7 @@ import type { ColumnOption } from "@/types/component";
 import type { TableOperationAction } from "@utils";
 import { renderTableOperationCell } from "@utils";
 import PerfStrategyNodeEditor from "../components/strategy-node-editor.vue";
-import { useStrategyFieldLabels } from "../components/strategy-labels";
+import { strategyDeptFilterOptions, useStrategyFieldLabels } from "../components/strategy-labels";
 
 type ManageLevel = "theme" | "l1" | "l2";
 type EditorLevel = "strategy" | "level1" | "level2";
@@ -318,6 +350,7 @@ interface ManageRow {
   annual_target: string | null;
   measurement_dimension: string | null;
   index_id: number | null;
+  index: PerfStrategyIndexRef | null;
   version: number | null;
   year: number | null;
   theme: string | null;
@@ -339,7 +372,9 @@ const label = (key: string, params?: Record<string, unknown>) =>
   t(`module_perf.strategy.manage.${key}`, params ?? {});
 
 const quarters: QuarterKey[] = ["q1", "q2", "q3", "q4"];
-const riskOptions: PerfStrategyRiskStatus[] = [
+type RiskFilter = PerfStrategyRiskStatus | "not_reported";
+const riskOptions: RiskFilter[] = [
+  "not_reported",
   "normal",
   "attention",
   "warning",
@@ -347,6 +382,10 @@ const riskOptions: PerfStrategyRiskStatus[] = [
   "severe",
   "closed",
 ];
+const riskLabel = (value: RiskFilter) =>
+  value === "not_reported"
+    ? t("module_perf.strategy.dashboard.not_reported")
+    : t(`module_perf.strategy.risk.${value}`);
 const nodeIcons: Record<ManageLevel, string> = {
   theme: "ri:flag-line",
   l1: "ri:node-tree",
@@ -366,7 +405,7 @@ const quarter = ref<PerfTrackingQuarter>();
 const owner = ref<string>();
 const dept = ref<string>();
 const keyword = ref("");
-const risk = ref<PerfStrategyRiskStatus>();
+const risk = ref<RiskFilter>();
 const includeInactive = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -376,6 +415,7 @@ const editorRef = ref<InstanceType<typeof PerfStrategyNodeEditor> | null>(null);
 let requestId = 0;
 
 const ownerName = (value?: string | null) => value || null;
+const deptFilterOptions = computed(() => strategyDeptFilterOptions(options.value?.depts));
 
 function toRow(node: PerfStrategyNode): ManageRow {
   const children = (node.children ?? []).map(toL1Row);
@@ -389,6 +429,7 @@ function toRow(node: PerfStrategyNode): ManageRow {
     annual_target: null,
     measurement_dimension: null,
     index_id: null,
+    index: null,
     version: null,
     year: node.year ?? null,
     theme: node.theme ?? null,
@@ -396,7 +437,7 @@ function toRow(node: PerfStrategyNode): ManageRow {
     progress_percent: node.progress_percent ?? null,
     risk_status: node.risk_status ?? null,
     status: node.status ?? "active",
-    reported: null,
+    reported: (node.children ?? []).some((item) => item.latest_tracking),
     latest: null,
     depts: [],
     children,
@@ -417,6 +458,7 @@ function toL1Row(node: PerfStrategyL1): ManageRow {
     annual_target: node.annual_target ?? null,
     measurement_dimension: node.measurement_dimension ?? null,
     index_id: null,
+    index: null,
     version: null,
     year: null,
     theme: null,
@@ -446,6 +488,7 @@ function toL2Row(node: PerfStrategyL2): ManageRow {
     annual_target: node.annual_target ?? null,
     measurement_dimension: node.measurement_dimension ?? null,
     index_id: node.index_id ?? null,
+    index: node.index ?? null,
     version: node.version ?? null,
     year: null,
     theme: null,
@@ -461,7 +504,7 @@ function toL2Row(node: PerfStrategyL2): ManageRow {
 }
 
 /** 关键词与风险只在已加载的树上做展示过滤；业务口径（进度/风险/统计）全部来自后端。 */
-function filterRows(list: ManageRow[], kw: string, riskStatus?: PerfStrategyRiskStatus): ManageRow[] {
+function filterRows(list: ManageRow[], kw: string, riskStatus?: RiskFilter): ManageRow[] {
   const keep = (row: ManageRow, forced: boolean): ManageRow | null => {
     if (row.level === "l2") {
       return forced || !kw || row.name.toLowerCase().includes(kw) ? row : null;
@@ -472,25 +515,20 @@ function filterRows(list: ManageRow[], kw: string, riskStatus?: PerfStrategyRisk
       .map((child) => keep(child, childForced))
       .filter((child): child is ManageRow => child !== null);
     if (riskStatus) {
-      if (row.level === "l1" && row.risk_status !== riskStatus) return null;
-      if (row.level === "theme" && row.risk_status !== riskStatus && children.length === 0) {
+      const actual = isReported(row) ? row.risk_status : "not_reported";
+      if (row.level === "l1" && actual !== riskStatus) return null;
+      if (row.level === "theme" && actual !== riskStatus && children.length === 0) {
         return null;
       }
     }
     if (!selfMatch && children.length === 0) return null;
     return { ...row, children, hasChildren: children.length > 0 };
   };
-  return list
-    .map((row) => keep(row, false))
-    .filter((row): row is ManageRow => row !== null);
+  return list.map((row) => keep(row, false)).filter((row): row is ManageRow => row !== null);
 }
 
 const rows = computed(() =>
-  filterRows(
-    tree.value.map(toRow),
-    keyword.value.trim().toLowerCase(),
-    risk.value
-  )
+  filterRows(tree.value.map(toRow), keyword.value.trim().toLowerCase(), risk.value)
 );
 
 const counts = computed(() => {
@@ -528,15 +566,15 @@ const hasDetailContent = computed(() => {
   if (!row) return false;
   return Boolean(
     row.owner_name ||
-      row.dept_name ||
-      row.progress_percent != null ||
-      row.annual_target ||
-      row.theme ||
-      row.overview ||
-      row.measurement_dimension ||
-      row.index_id ||
-      Object.values(targets.value).some(Boolean) ||
-      Object.values(progressDescs.value).some(Boolean)
+    row.dept_name ||
+    row.progress_percent != null ||
+    row.annual_target ||
+    row.theme ||
+    row.overview ||
+    row.measurement_dimension ||
+    row.index ||
+    Object.values(targets.value).some(Boolean) ||
+    Object.values(progressDescs.value).some(Boolean)
   );
 });
 
@@ -583,42 +621,54 @@ function rowActions(row: ManageRow): TableOperationAction[] {
   return actions;
 }
 
-const { columns, columnChecks } = useTableColumns<ManageRow>(() => [
-  {
-    prop: "name",
-    label: label("hierarchy"),
-    minWidth: 360,
-    useSlot: true,
-    showOverflowTooltip: true,
-  },
-  { prop: "owner_name", label: label("owner"), minWidth: 110, useSlot: true },
-  { prop: "dept_name", label: label("dept"), minWidth: 130, useSlot: true, showOverflowTooltip: true },
-  {
-    prop: "annual_target",
-    label: label("annualTarget"),
-    minWidth: 170,
-    useSlot: true,
-    showOverflowTooltip: true,
-  },
-  { prop: "progress", label: label("progress"), minWidth: 130, useSlot: true },
-  { prop: "risk", label: label("risk"), width: 96, useSlot: true },
-  { prop: "latest", label: label("latestTracking"), minWidth: 150, useSlot: true },
-  {
-    prop: "operation",
-    label: label("operation"),
-    width: 170,
-    fixed: "right" as const,
-    align: "center" as const,
-    formatter: (row: ManageRow) =>
-      renderTableOperationCell(rowActions(row), {
-        wrapperClass: "inline-flex flex-wrap items-center justify-end gap-1",
-      }),
-  },
-] as ColumnOption<ManageRow>[]);
+const { columns, columnChecks } = useTableColumns<ManageRow>(
+  () =>
+    [
+      {
+        prop: "name",
+        label: label("hierarchy"),
+        minWidth: 360,
+        useSlot: true,
+        showOverflowTooltip: true,
+      },
+      { prop: "owner_name", label: label("owner"), minWidth: 110, useSlot: true },
+      {
+        prop: "dept_name",
+        label: label("dept"),
+        minWidth: 130,
+        useSlot: true,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "annual_target",
+        label: label("annualTarget"),
+        minWidth: 170,
+        useSlot: true,
+        showOverflowTooltip: true,
+      },
+      { prop: "progress", label: label("progress"), minWidth: 130, useSlot: true },
+      { prop: "risk", label: label("risk"), width: 96, useSlot: true },
+      { prop: "latest", label: label("latestTracking"), minWidth: 150, useSlot: true },
+      {
+        prop: "operation",
+        label: label("operation"),
+        width: 210,
+        fixed: "right" as const,
+        align: "center" as const,
+        formatter: (row: ManageRow) =>
+          renderTableOperationCell(rowActions(row), {
+            wrapperClass: "inline-flex flex-wrap items-center justify-end gap-1",
+          }),
+      },
+    ] as ColumnOption<ManageRow>[]
+);
 
 async function loadOptions() {
   try {
-    const res = await PerfStrategyAPI.getDashboard({ include_options: true, level: "strategy_only" });
+    const res = await PerfStrategyAPI.getDashboard({
+      include_options: true,
+      level: "strategy_only",
+    });
     options.value = res.data.data.options ?? undefined;
     if (!period.value) period.value = options.value?.periods?.[0];
   } catch {
@@ -664,6 +714,12 @@ async function reload() {
 
 function isReported(row: ManageRow) {
   return row.reported ?? Boolean(row.latest);
+}
+
+function onPeriodChange() {
+  // 与仪表盘/地图同口径：切换年度后由后端回落到该年度最近填报季度
+  quarter.value = undefined;
+  void reload();
 }
 
 function resetFilters() {
@@ -742,8 +798,8 @@ onMounted(() => {
 
 .strategy-node :deep(svg) {
   margin-right: 4px;
-  color: var(--el-color-primary);
   vertical-align: -2px;
+  color: var(--el-color-primary);
 }
 
 .muted {

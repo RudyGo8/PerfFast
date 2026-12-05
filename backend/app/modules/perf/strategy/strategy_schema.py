@@ -119,6 +119,8 @@ class TrackingBriefOutSchema(BaseModel):
     progress_grade: str = Field(..., description="进度档位")
     progress_percent: int = Field(..., description="进度百分比")
     risk_status: str = Field(..., description="风险状态")
+    quarterly_target: str | None = Field(default=None, description="本期季度目标（跟踪表覆盖值）")
+    quarterly_actual: str | None = Field(default=None, description="本期季度达成")
 
 
 class StrategyL1OutSchema(BaseSchema):

@@ -197,6 +197,7 @@ import PerfStrategyAPI, {
   type StrategyDashboardRow,
   type StrategyDashboardState,
 } from "@/api/module_perf/strategy";
+import { strategyDeptFilterOptions } from "../components/strategy-labels";
 
 defineOptions({ name: "ModulePerfStrategyDashboard", inheritAttrs: false });
 
@@ -341,7 +342,7 @@ const filters = computed(() => [
     clearable: true,
     placeholder: displayLevel.value === "full" ? undefined : label("deptOnlyFull"),
     disabled: displayLevel.value !== "full",
-    options: toOptions(options.value?.depts),
+    options: toOptions(strategyDeptFilterOptions(options.value?.depts)),
     change: (value: string) => {
       deptName.value = value || undefined;
       void reload();

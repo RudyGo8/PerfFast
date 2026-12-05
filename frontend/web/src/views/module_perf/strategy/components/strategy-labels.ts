@@ -18,6 +18,16 @@ const LABEL_KEYS = [
 
 export type StrategyLabelKey = (typeof LABEL_KEYS)[number];
 
+/** 承接部门筛选项：后端展示名可能带历史换行拼接，统一取首行去重。 */
+export function strategyDeptFilterOptions(values: string[] = []): string[] {
+  const names = new Set<string>();
+  values.forEach((value) => {
+    const name = value.split(/\r?\n/)[0]?.trim();
+    if (name) names.add(name);
+  });
+  return [...names];
+}
+
 export function useStrategyFieldLabels() {
   const { t } = useI18n();
   return computed<Record<StrategyLabelKey, string>>(

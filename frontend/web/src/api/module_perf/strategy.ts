@@ -40,6 +40,8 @@ export interface PerfTrackingBrief {
   progress_grade: PerfStrategyProgressGrade;
   progress_percent: number;
   risk_status: PerfStrategyRiskStatus;
+  quarterly_target?: string | null;
+  quarterly_actual?: string | null;
 }
 
 /** 二级策略承接部门（承接部门 / 对应签订经营合约部门） */

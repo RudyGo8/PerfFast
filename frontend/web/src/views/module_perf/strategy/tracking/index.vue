@@ -116,11 +116,7 @@
               </ElButton>
               <template #dropdown>
                 <ElDropdownMenu>
-                  <ElDropdownItem
-                    v-for="grade in PROGRESS_GRADES"
-                    :key="grade"
-                    :command="grade"
-                  >
+                  <ElDropdownItem v-for="grade in PROGRESS_GRADES" :key="grade" :command="grade">
                     {{ t(`module_perf.strategy.status.${grade}`) }}
                   </ElDropdownItem>
                 </ElDropdownMenu>
@@ -201,14 +197,19 @@
           </ElSelect>
         </template>
         <template #risk_status="{ row }">
-          <ElSelect v-model="row.risk_status" :disabled="!row.editable" class="w-full">
-            <ElOption
-              v-for="risk in RISK_STATUSES"
-              :key="risk"
-              :value="risk"
-              :label="t(`module_perf.strategy.risk.${risk}`)"
-            />
-          </ElSelect>
+          <div class="flex items-center gap-1">
+            <ElTag v-if="!row.recorded" size="small" type="info" effect="plain" class="shrink-0">
+              {{ t("module_perf.strategy.tracking.recordedNo") }}
+            </ElTag>
+            <ElSelect v-model="row.risk_status" :disabled="!row.editable" class="w-full">
+              <ElOption
+                v-for="risk in RISK_STATUSES"
+                :key="risk"
+                :value="risk"
+                :label="t(`module_perf.strategy.risk.${risk}`)"
+              />
+            </ElSelect>
+          </div>
         </template>
         <template #risk_description="{ row }">
           <ElInput
@@ -229,12 +230,7 @@
           />
         </template>
         <template #index_association="{ row }">
-          <ElButton
-            link
-            type="primary"
-            :disabled="!row.level2_count"
-            @click="openAssociation(row)"
-          >
+          <ElButton link type="primary" :disabled="!row.level2_count" @click="openAssociation(row)">
             {{
               row.level2_count
                 ? `${row.index_bound_count}/${row.level2_count}`
@@ -249,11 +245,7 @@
           </div>
         </template>
         <template #recorded="{ row }">
-          <ElTag
-            :type="row.recorded ? 'success' : 'info'"
-            effect="light"
-            size="small"
-          >
+          <ElTag :type="row.recorded ? 'success' : 'info'" effect="light" size="small">
             {{
               row.recorded
                 ? t("module_perf.strategy.tracking.recordedYes")
@@ -262,12 +254,7 @@
           </ElTag>
         </template>
         <template #actions="{ row }">
-          <ElButton
-            link
-            type="primary"
-            :disabled="!row.recorded"
-            @click="openHistory(row)"
-          >
+          <ElButton link type="primary" :disabled="!row.recorded" @click="openHistory(row)">
             {{ t("module_perf.strategy.tracking.history") }}
           </ElButton>
         </template>

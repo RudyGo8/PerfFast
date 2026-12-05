@@ -614,6 +614,10 @@
   },
   {
    "role_code": "president_office_ops",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "president_office_ops",
    "permission": "module_perf:strategy:query"
   },
   {
@@ -955,6 +959,14 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:strategy:edit"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:query"
   }
  ],
  "corrections": [

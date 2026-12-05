@@ -13,9 +13,7 @@ import type { AppRouteRecord, RouteMeta } from "@/types/router";
 import { defineComponent, h, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { $t } from "@/locales";
-import LayoutComponent from "@/layouts/index.vue";
 import RedirectView from "@views/redirect/index.vue";
-import LoginView from "@views/module_system/auth/login/index.vue";
 import Exception401 from "@views/exception/401/index.vue";
 import Exception403 from "@views/exception/403/index.vue";
 import Exception404 from "@views/exception/404/index.vue";
@@ -144,6 +142,15 @@ export const IframeView = defineComponent({
 });
 
 // ──────── 静态路由配置 ────────
+
+/**
+ * 布局与登录页按需加载：两者都会经 `@stores` 反向引用 `@/router`，
+ * 静态导入会形成 `routes → layout/login → store → router → routes` 的循环，
+ * 开发态 ESM 严格初始化顺序下会报 `Cannot access 'LayoutComponent' before initialization`
+ * 并导致动态路由注册失败。
+ */
+const LayoutComponent = () => import("@/layouts/index.vue");
+const LoginView = () => import("@views/module_system/auth/login/index.vue");
 
 /**
  * 静态路由配置（不需要权限就能访问的路由）
