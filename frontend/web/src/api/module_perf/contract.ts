@@ -82,6 +82,14 @@ export interface PerfContractTargetFormItem {
   index_library_id?: string;
 }
 
+/** 审批流水中的逐条意见快照（历史意见：同列被重提覆盖后仍可追溯） */
+export interface PerfContractApprovalOpinion {
+  target_id?: number;
+  index_name?: string | null;
+  field?: string;
+  value?: string | null;
+}
+
 /** 审批流水（详情时间轴） */
 export interface PerfContractApprovalRecord extends BaseType {
   round?: number;
@@ -91,7 +99,19 @@ export interface PerfContractApprovalRecord extends BaseType {
   operator_name?: string;
   comment?: string | null;
   adjustments?: Array<Record<string, unknown>> | null;
+  opinions?: PerfContractApprovalOpinion[] | null;
   operated_time?: string | null;
+}
+
+/** 签署记录：审批流水的 sign_b/sign_a；历史合约由签署时间合成 */
+export interface PerfContractSignRecord {
+  party: "a" | "b";
+  action?: string;
+  operator_id?: number | null;
+  operator_name?: string;
+  comment?: string | null;
+  operated_time?: string | null;
+  version_no?: number;
 }
 
 /** 合约列表/详情公共字段 */
@@ -124,6 +144,46 @@ export interface PerfContractItem extends BaseType {
   cap_score_total?: string | null;
   /** 团队管理指标权重合计（提交时须 ≤ 10%） */
   team_weight_total?: string | null;
+  /** 在途但没有进行中的公共流程实例（P2 接入前存量，需受控兼容重置） */
+  legacy_in_flight?: boolean;
+  /** 当前用户持有该合约当前节点的审批待办（服务端权威判定） */
+  can_approve?: boolean;
+  /** 当前用户是该合约当前待签方的服务端权威判定 */
+  can_sign?: boolean;
+  /** 当前用户可签署的签约方 */
+  sign_party?: "a" | "b" | null;
+  /** 当前用户可执行历史在途兼容重置 */
+  can_reset_legacy?: boolean;
+}
+
+/** 版本差异中的单个字段变更（OpenMetadata / Frappe 风格） */
+export interface PerfContractVersionFieldChange {
+  name: string;
+  oldValue?: unknown;
+  newValue?: unknown;
+}
+
+/** 版本差异中的目标行变更 */
+export interface PerfContractVersionTargetChange {
+  uuid?: string | null;
+  id?: number | null;
+  seq?: number | null;
+  index_name?: string | null;
+  index_type?: string | null;
+  weight?: string | null;
+  cap_score?: string | null;
+  changes?: PerfContractVersionFieldChange[];
+}
+
+/** 合约版本差异：相对上一版不可变快照生成 */
+export interface PerfContractVersionDiff {
+  previousVersion?: number | null;
+  fieldsAdded?: PerfContractVersionFieldChange[];
+  fieldsUpdated?: PerfContractVersionFieldChange[];
+  fieldsDeleted?: PerfContractVersionFieldChange[];
+  targetsAdded?: PerfContractVersionTargetChange[];
+  targetsRemoved?: PerfContractVersionTargetChange[];
+  targetsUpdated?: PerfContractVersionTargetChange[];
 }
 
 /** 合约冻结版本（签约 V1，后续调整追加 V2+） */
@@ -135,12 +195,15 @@ export interface PerfContractVersion extends BaseType {
   snapshot_origin?: "signing" | "backfill" | string;
   reason?: string | null;
   operator_name?: string;
-  snapshot?: Record<string, unknown>;
+  snapshot?: PerfContractSignedSnapshot;
+  /** 相对上一版本的差异（首个版本为空） */
+  diff?: PerfContractVersionDiff | null;
 }
 
 export interface PerfContractDetail extends PerfContractItem {
   targets?: PerfContractTargetItem[];
   approval_records?: PerfContractApprovalRecord[];
+  sign_records?: PerfContractSignRecord[];
 }
 
 export interface PerfContractPeriodOption {
@@ -246,6 +309,8 @@ export interface PerfContractSignedSnapshot {
   party_a_name?: string;
   party_b_id?: number | null;
   party_b_name?: string;
+  party_b_signed_time?: string | null;
+  party_a_signed_time?: string | null;
   signed_time?: string | null;
   frozen_time?: string | null;
   version_no?: number;
@@ -261,6 +326,10 @@ export interface PerfContractFilter {
   approval_status?: ContractApprovalStatus | string;
   sign_status?: ContractSignStatus | string;
   keyword?: string;
+  /** 只看当前用户有审批待办的合约 */
+  todo?: boolean;
+  /** 只看已提交但没有进行中流程实例的历史在途合约 */
+  legacy_only?: boolean;
 }
 
 export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
@@ -269,6 +338,8 @@ export interface PerfContractPendingSignQuery extends PageQuery {
   tab?: "all" | "pending_b" | "pending_a";
   period_id?: number;
   keyword?: string;
+  /** 只看当前用户作为签约方的待签合约 */
+  mine?: boolean;
 }
 
 export interface PerfContractTargetSheetQuery {
@@ -453,6 +524,15 @@ const PerfContractAPI = {
   signContract(body: { contract_id: number; party: "a" | "b" }) {
     return request<ApiResponse<PerfContractDetail>>({
       url: `${API_PATH}/sign`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 历史在途合约受控重置（仅运营/管理员，后端校验无进行中实例） */
+  resetLegacyContract(body: { contract_id: number; reason: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/legacy/reset`,
       method: "post",
       data: body,
     });

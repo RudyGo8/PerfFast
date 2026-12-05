@@ -285,6 +285,11 @@ class ContractApprovalModel(ModelMixin, UserMixin):
     adjustments: Mapped[list | None] = mapped_column(
         JSONType, default=None, nullable=True, comment="初审目标调整明细"
     )
+    # 逐条意见的节点快照：四列意见只保留最新值，驳回重提后会被同列覆盖；
+    # 审批流水按节点追加一份写入值，历史轮次的逐条意见仍可追溯（对齐 Flowable Comment 的追加语义）。
+    opinions: Mapped[list | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="本节点逐条审批意见快照"
+    )
     operated_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, comment="操作时间"
     )

@@ -1554,7 +1554,9 @@
         "cooOpinion": "COO comment",
         "ceoOpinion": "CEO comment",
         "operation": "Actions",
-        "source": "Source"
+        "source": "Source",
+        "excessScore": "Excess score",
+        "teamWeight": "Team weight total"
       },
       "footerStrategy": "Strategy weight (locked)",
       "footerOthers": "Other targets must total {expected}%",
@@ -1656,7 +1658,17 @@
         "sign_b": "Signed by Party B",
         "sign_a": "Signed by Party A",
         "legacy_reset": "Legacy reset"
-      }
+      },
+      "modeTodo": "My to-dos",
+      "modeAll": "All in flight",
+      "emptyTodo": "No contracts are waiting for your approval",
+      "notAssignee": "This node is handled by \"{node}\"; you have no to-do for it",
+      "submitCountLabel": "Submission round",
+      "detailSubmittedAt": "Last submitted",
+      "rejectReason": "Rejection reason",
+      "recordCount": "{count} records",
+      "signPartyA": "Party A signs",
+      "signPartyB": "Party B signs"
     },
     "pendingSign": {
       "title": "Contract Signing",
@@ -1685,7 +1697,8 @@
         "all": "All pending",
         "pendingB": "Pending Party B",
         "pendingA": "Pending Party A"
-      }
+      },
+      "mineOnly": "Only my signatures"
     },
     "myContract": {
       "title": "My Contracts",
@@ -1707,7 +1720,9 @@
       "noTargets": "No targets in this contract",
       "timelineTitle": "Approval & signing history",
       "close": "Close",
-      "viewDetail": "Detail"
+      "viewDetail": "Detail",
+      "approvalStatusAll": "Approval status",
+      "keywordPlaceholder": "Department / signer"
     },
     "contractSummary": {
       "title": "Contract Summary",
@@ -1751,7 +1766,9 @@
         "approved": "Approved",
         "signed": "Signed",
         "rejected": "Rejected"
-      }
+      },
+      "filterSignStatus": "Signature status",
+      "legacyOnly": "Legacy in-flight only"
     },
     "reviewStatus": {
       "draft": "Draft",
@@ -2505,6 +2522,60 @@
       "errorDesc": "Failed to load data, please try again later",
       "retry": "Retry",
       "routeNotFound": "Page not found: {path}"
+    },
+    "contractVersion": {
+      "historyTitle": "Frozen version history",
+      "refresh": "Refresh",
+      "loadFailed": "Failed to load version history",
+      "empty": "No frozen version yet (V1 is created when both parties sign)",
+      "current": "Current version",
+      "reason": "Version reason",
+      "operator": "Operator",
+      "changeCount": "{count} changes",
+      "viewVersion": "View version",
+      "version": "Version",
+      "type": "Version type",
+      "origin": "Snapshot origin",
+      "diffTab": "Version diff",
+      "snapshotTab": "Version snapshot",
+      "noDiff": "First version or no change from the previous version",
+      "headerChanges": "Contract changes",
+      "noHeaderChanges": "No contract changes",
+      "targetChanges": "Indicator changes",
+      "noTargetChanges": "No indicator changes",
+      "field": "Field",
+      "change": "Change",
+      "before": "Before",
+      "after": "After",
+      "added": "Added",
+      "updated": "Updated",
+      "deleted": "Deleted",
+      "typeSigned": "Signed version",
+      "typeAmended": "Amended version",
+      "originSigning": "Signing snapshot",
+      "originBackfill": "Historical rebuild",
+      "detailTitle": "Version detail",
+      "currentVersionTag": "Current V{version}",
+      "legacyTag": "Legacy in flight",
+      "legacyHint": "This contract was submitted before the shared approval workflow was enabled and has no running instance. An operations user or administrator must confirm the reason and return it to draft; resubmission restarts the full four-level approval.",
+      "tabOverview": "Overview",
+      "tabHistory": "Approval records",
+      "tabSignRecords": "Signing records",
+      "tabVersions": "Versions",
+      "noSignRecords": "No signing records",
+      "signParty": "Signing party",
+      "signOperator": "Signer",
+      "signTime": "Signed at",
+      "signComment": "Note",
+      "partyBSignedAt": "Party B signed at",
+      "partyASignedAt": "Party A signed at",
+      "frozenAt": "Frozen at",
+      "legacyReset": "Reset legacy contract",
+      "legacyResetHint": "Enter the reset reason. The contract is only returned to draft; no approval records are fabricated, and resubmission starts from the first review.",
+      "legacyResetPlaceholder": "e.g. legacy in-flight data created before the shared workflow was enabled",
+      "legacyResetRequired": "Reset reason is required",
+      "legacyResetSuccess": "Legacy contract returned to draft",
+      "confirmReset": "Reset"
     }
   }
 }

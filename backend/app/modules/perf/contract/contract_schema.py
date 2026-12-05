@@ -240,6 +240,7 @@ class ContractApprovalOutSchema(BaseSchema):
     operator_name: str = Field(default="", description="操作人姓名快照")
     comment: str | None = Field(default=None, description="审批意见")
     adjustments: list[dict[str, Any]] | None = Field(default=None, description="初审目标调整明细")
+    opinions: list[dict[str, Any]] | None = Field(default=None, description="本节点逐条意见快照（历史意见）")
     operated_time: DateTimeStr | None = Field(default=None, description="操作时间")
 
 
@@ -272,6 +273,12 @@ class ContractOutSchema(BaseSchema):
     weight_total: str | None = Field(default=None, description="权重合计")
     cap_score_total: str | None = Field(default=None, description="赋分上限合计")
     team_weight_total: str | None = Field(default=None, description="团队管理指标权重合计（须 ≤ 10%）")
+    # 以下四项由服务端按当前身份实时判定，前端按钮状态一律以此为准
+    legacy_in_flight: bool = Field(default=False, description="在途但没有进行中的公共流程实例（P2 接入前存量）")
+    can_approve: bool = Field(default=False, description="当前用户持有该合约当前节点的待办")
+    can_sign: bool = Field(default=False, description="当前用户可签署该合约当前待签方")
+    sign_party: Literal["a", "b"] | None = Field(default=None, description="当前用户可签署的签约方")
+    can_reset_legacy: bool = Field(default=False, description="当前用户可执行历史在途兼容重置")
 
     @field_validator("approval_status", mode="before")
     @classmethod
@@ -287,15 +294,32 @@ class ContractOutSchema(BaseSchema):
         return value if value in allowed else "unsigned"
 
 
+class ContractSignRecordOutSchema(BaseModel):
+    """签署记录：取自审批流水的签署动作；历史数据缺失流水时由合约签署时间合成。"""
+
+    party: Literal["a", "b"] = Field(description="签署方（a=甲方，b=乙方）")
+    action: str = Field(default="", description="动作（sign_b/sign_a）")
+    operator_id: int | None = Field(default=None, description="签署人ID")
+    operator_name: str = Field(default="", description="签署人姓名快照")
+    comment: str | None = Field(default=None, description="签署说明")
+    operated_time: DateTimeStr | None = Field(default=None, description="签署时间")
+    version_no: int = Field(default=0, description="该次签署对应的冻结版本号（乙方签署时为 0）")
+
+
 class ContractDetailOutSchema(ContractOutSchema):
-    """合约详情：主体 + 目标 + 审批流水。"""
+    """合约详情：主体 + 目标 + 审批流水 + 签署记录。"""
 
     targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标明细")
     approval_records: list[ContractApprovalOutSchema] = Field(default_factory=list, description="审批流水（时间轴）")
+    sign_records: list[ContractSignRecordOutSchema] = Field(default_factory=list, description="签署记录")
 
 
 class ContractVersionOutSchema(BaseSchema):
-    """合约冻结版本（新版本在前；`snapshot` 为签约/调整时的完整镜像）。"""
+    """合约冻结版本（新版本在前；`snapshot` 为签约/调整时的完整镜像）。
+
+    `diff` 对齐 Frappe `Version` 与 OpenMetadata `changeDescription`：由服务端比较
+    相邻两个不可变快照生成，历史版本只读，前端不再自行拼装差异口径。
+    """
 
     contract_id: int = Field(description="合约ID")
     version_no: int = Field(description="版本号")
@@ -304,6 +328,7 @@ class ContractVersionOutSchema(BaseSchema):
     reason: str | None = Field(default=None, description="版本原因")
     operator_name: str = Field(default="", description="操作人姓名快照")
     snapshot: dict[str, Any] = Field(default_factory=dict, description="合约完整快照")
+    diff: dict[str, Any] | None = Field(default=None, description="相对上一版本的差异（首个版本为空）")
 
 
 class ContractPeriodOptionSchema(BaseModel):
@@ -369,6 +394,8 @@ class ContractQueryParam(BaseModel):
     approval_status: str | None = Field(default=None, max_length=100, description="审批状态（逗号分隔多选）")
     sign_status: str | None = Field(default=None, max_length=100, description="签约状态（逗号分隔多选）")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+    todo: bool = Field(default=False, description="只看当前用户有审批待办的合约")
+    legacy_only: bool = Field(default=False, description="只看已提交但无进行中流程实例的历史在途合约")
 
 
 class ContractPendingSignQueryParam(BaseModel):
@@ -378,6 +405,7 @@ class ContractPendingSignQueryParam(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+    mine: bool = Field(default=False, description="只看当前用户作为签约方的待签合约")
 
 
 class ContractTargetSheetQueryParam(BaseModel):
@@ -442,6 +470,8 @@ class ContractSignedOutSchema(BaseModel):
     party_a_name: str = ""
     party_b_id: int | None = None
     party_b_name: str = ""
+    party_b_signed_time: DateTimeStr | None = None
+    party_a_signed_time: DateTimeStr | None = None
     signed_time: DateTimeStr | None = None
     frozen_time: DateTimeStr | None = Field(default=None, description="冻结时间（= 双方签署完成时间）")
     version_no: int = Field(default=0, description="冻结版本号（0=历史签约合约，读取实时目标）")

@@ -22,6 +22,8 @@ from app.modules.perf.approval.model import ApprovalInstanceModel, WorkflowTaskM
 from app.modules.perf.contract.contract_schema import (
     ContractApproveSchema,
     ContractLegacyResetSchema,
+    ContractPendingSignQueryParam,
+    ContractQueryParam,
     ContractSignSchema,
     ContractSubmitSchema,
     ContractTargetAdjustmentSchema,
@@ -151,6 +153,18 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
     detail = await ContractService(head, db).save_targets(_save(actors, _payload(detail, annual_targets={target_a: "100%"}), contract_id=detail.id))
     assert (await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))).approval_status == "pending_review"
 
+    # 待办筛选与按钮闸门：P2 任务归属到运营，未被考核人不应出现在“我的待办”中
+    pending_todo = await ContractService(ops, db).pending_approval(1, 10, ContractQueryParam(todo=True))
+    assert any(item.id == detail.id for item in pending_todo.items)
+    head_todo = await ContractService(head, db).pending_approval(1, 10, ContractQueryParam(todo=True))
+    assert all(item.id != detail.id for item in head_todo.items)
+    ops_detail = await ContractService(ops, db).detail(detail.id)
+    assert ops_detail.can_approve and not ops_detail.legacy_in_flight
+    head_detail = await ContractService(head, db).detail(detail.id)
+    assert not head_detail.can_approve
+    legacy_page = await ContractService(ops, db).pending_approval(1, 10, ContractQueryParam(legacy_only=True))
+    assert all(item.id != detail.id for item in legacy_page.items)
+
     # 6) 初审：战略指标不可调整；手工权重 +5/-5 后仍为 100
     strategy_id = strategies[0].id
     with pytest.raises(CustomException) as locked:
@@ -175,6 +189,8 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
         )
     )
     assert reviewed.approval_status == "pending_emt" and reviewed.weight_total == "100"
+    review_record = next(record for record in reviewed.approval_records if record.node == "review" and record.action == "approve")
+    assert review_record.opinions and review_record.opinions[0]["value"] == "初审：口径已确认"
 
     # 7) 四轮审批 → 双签 → 冻结
     for approver, expected in ((emt, "pending_coo"), (coo, "pending_ceo"), (ceo, "ceo_approved")):
@@ -182,9 +198,23 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
         assert reviewed.approval_status == expected
     assert reviewed.sign_status == "sign_initiated" and reviewed.version_no == 0
 
+    # 待签列表按签约人过滤，签署方由服务端判定（角色 + 签约人）
+    head_sign_todo = await ContractService(head, db).pending_sign(1, 10, ContractPendingSignQueryParam(mine=True))
+    head_sign_row = next(item for item in head_sign_todo.items if item.id == detail.id)
+    assert head_sign_row.can_sign and head_sign_row.sign_party == "b"
+    party_a_sign_todo = await ContractService(party_a, db).pending_sign(1, 10, ContractPendingSignQueryParam(mine=True))
+    assert all(item.id != detail.id for item in party_a_sign_todo.items)
+
     assert (await ContractService(head, db).sign(ContractSignSchema(contract_id=detail.id, party="b"))).sign_status == "party_b_signed"
+    party_a_row = (await ContractService(party_a, db).pending_sign(1, 10, ContractPendingSignQueryParam(mine=True))).items
+    assert next(item for item in party_a_row if item.id == detail.id).sign_party == "a"
     signed = await ContractService(party_a, db).sign(ContractSignSchema(contract_id=detail.id, party="a"))
     assert signed.sign_status == "both_signed" and signed.version_no == 1
+    assert [(record.party, record.operator_name) for record in signed.sign_records] == [
+        ("b", actors.users["dept_head"][1]),
+        ("a", actors.users["contract_party_a"][1]),
+    ]
+    assert signed.sign_records[1].version_no == 1
 
     # 审批由 P2 流程实例驱动：实例走到 approved，四个审批节点各有一条通过任务
     instance = (
@@ -227,6 +257,21 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
     self_eval = await ReviewService(head, db).list_self_eval(period_code="26H2", dept_id=actors.dept_id)
     self_eval_items = {item.contract_target_id: item for group in self_eval.groups for item in group.items}
     assert self_eval_items[target_a].index_name == frozen_name
+
+    # 8.1) 追加 V2 后，版本差异由服务端从相邻快照生成（V1 无前序版本差异为空）
+    assert versions[0].diff is None
+    contract_row = await db.get(ContractModel, detail.id)
+    target_row = await db.get(ContractTargetModel, target_b)
+    target_row.index_name = "P51验收指标B-调整版"
+    await db.flush()
+    await ContractService(party_a, db)._freeze_contract_version(
+        contract_row, version_type="amended", reason="P5.3 验收追加 V2"
+    )
+    versions_with_diff = await ContractService(head, db).versions(detail.id)
+    assert [version.version_no for version in versions_with_diff] == [2, 1]
+    assert versions_with_diff[0].diff is not None and versions_with_diff[1].diff is None
+    changed_targets = versions_with_diff[0].diff["targetsUpdated"]
+    assert changed_targets and changed_targets[0]["changes"][0]["name"] == "index_name"
 
     # 9) 历史签约合约版本补齐（删除版本行模拟上线前存量签约）
     await db.execute(delete(ContractVersionModel).where(ContractVersionModel.contract_id == detail.id))
@@ -305,6 +350,16 @@ async def test_legacy_in_flight_reset_is_audited_not_tampered(real_db) -> None:
     db.add(contract)
     await db.flush()
     reset = ContractLegacyResetSchema(contract_id=contract.id, reason="上线前存量数据，退回重新走公共流程")
+
+    # 历史在途标记与重置能力由服务端判定：运营可重置，业务被考核人只读
+    ops_legacy = await ContractService(actors.auth("president_office_ops"), db).detail(contract.id)
+    assert ops_legacy.legacy_in_flight and ops_legacy.can_reset_legacy
+    head_legacy = await ContractService(actors.auth("dept_head", kind="dept", dept_id=actors.dept_id), db).detail(contract.id)
+    assert head_legacy.legacy_in_flight and not head_legacy.can_reset_legacy
+    legacy_page = await ContractService(actors.auth("president_office_ops"), db).pending_approval(
+        1, 10, ContractQueryParam(legacy_only=True)
+    )
+    assert any(item.id == contract.id for item in legacy_page.items)
 
     # 业务身份不得重置
     with pytest.raises(CustomException) as forbidden:

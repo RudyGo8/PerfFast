@@ -1,4 +1,8 @@
-<!-- 我的合约：本人相关（可管理部门 ∪ 甲方/乙方）合约列表 + 详情抽屉（目标明细 + 审批时间轴） -->
+<!--
+  我的合约（P5.3）：本人相关（可管理部门 ∪ 甲方/乙方）合约列表 + 详情抽屉。
+  列表展示审批/签约状态、冻结版本与签署人；详情抽屉统一展示目标、历史意见、
+  签署记录与版本差异。签署按钮以后端 `can_sign` 为准，不在前端推断角色。
+-->
 <template>
   <div class="fa-full-height">
     <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
@@ -29,6 +33,19 @@
             />
           </ElSelect>
           <ElSelect
+            v-model="approvalStatus"
+            class="w-40"
+            clearable
+            :placeholder="t('module_perf.myContract.approvalStatusAll')"
+          >
+            <ElOption
+              v-for="item in STATUS_OPTIONS"
+              :key="item.value"
+              :label="t(item.labelKey)"
+              :value="item.value"
+            />
+          </ElSelect>
+          <ElSelect
             v-model="signStatus"
             class="w-40"
             clearable
@@ -41,6 +58,16 @@
               :value="item.value"
             />
           </ElSelect>
+          <ElInput
+            v-model="keyword"
+            class="w-48"
+            clearable
+            :placeholder="t('module_perf.myContract.keywordPlaceholder')"
+            @keyup.enter="applyFilters"
+          />
+          <ElButton type="primary" plain @click="applyFilters">
+            {{ t("module_perf.pendingSign.search") }}
+          </ElButton>
         </div>
       </div>
     </ElCard>
@@ -73,108 +100,11 @@
       />
     </ElCard>
 
-    <ElDialog
+    <PerfContractDetailDrawer
       v-model="detailVisible"
-      :title="t('module_perf.myContract.detailTitle')"
-      width="980px"
-    >
-      <div v-if="detail" class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div v-for="item in detailItems" :key="item.key" class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">{{ t(item.labelKey) }}</div>
-            <div class="truncate text-sm">{{ item.value }}</div>
-          </div>
-        </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.targetsTitle") }}</b>
-          <ElTable :data="detail.targets ?? []" row-key="id" border size="small" class="mt-2">
-            <ElTableColumn
-              type="index"
-              width="48"
-              :label="t('module_perf.contractTarget.col.seq')"
-            />
-            <ElTableColumn
-              prop="strategy_name"
-              :label="t('module_perf.contractTarget.col.strategy')"
-              min-width="120"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_name"
-              :label="t('module_perf.contractTarget.col.index')"
-              min-width="170"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_type"
-              :label="t('module_perf.contractTarget.col.type')"
-              width="120"
-            />
-            <ElTableColumn
-              prop="measure_dimension"
-              :label="t('module_perf.contractTarget.col.dimension')"
-              min-width="160"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="annual_target"
-              :label="t('module_perf.contractTarget.col.target')"
-              min-width="100"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="weight"
-              :label="t('module_perf.contractTarget.col.weight')"
-              width="80"
-            >
-              <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              prop="cap_score"
-              :label="t('module_perf.contractTarget.col.capScore')"
-              width="90"
-            >
-              <template #default="{ row }">{{
-                row.cap_score ? `${row.cap_score}分` : "—"
-              }}</template>
-            </ElTableColumn>
-            <template #empty>
-              <ElEmpty :image-size="50" :description="t('module_perf.myContract.noTargets')" />
-            </template>
-          </ElTable>
-        </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.timelineTitle") }}</b>
-          <ElEmpty
-            v-if="!(detail.approval_records ?? []).length"
-            :image-size="50"
-            :description="t('module_perf.contractApproval.emptyTimeline')"
-          />
-          <ElTimeline v-else class="mt-2">
-            <ElTimelineItem
-              v-for="record in detail.approval_records"
-              :key="record.id"
-              :timestamp="record.operated_time ?? ''"
-            >
-              <div class="text-sm">
-                <b>{{ nodeLabel(record.node) }}</b>
-                <span class="mx-1">·</span>
-                <span>{{ actionLabel(record.action) }}</span>
-                <span v-if="record.operator_name" class="ml-2 text-(--el-text-color-secondary)">
-                  {{ record.operator_name }}
-                </span>
-              </div>
-              <div v-if="record.comment" class="mt-1 text-xs">{{ record.comment }}</div>
-            </ElTimelineItem>
-          </ElTimeline>
-        </div>
-      </div>
-      <template #footer>
-        <ElButton type="primary" @click="detailVisible = false">{{
-          t("module_perf.myContract.close")
-        }}</ElButton>
-      </template>
-    </ElDialog>
+      :contract-id="activeContractId"
+      @changed="loadData"
+    />
   </div>
 </template>
 
@@ -184,132 +114,41 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { ElMessage, ElTag } from "element-plus";
+import { ElMessage, ElMessageBox, ElTag } from "element-plus";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
-  type ContractApprovalAction,
   type ContractApprovalStatus,
   type ContractSignStatus,
-  type PerfContractDetail,
   type PerfContractItem,
   type PerfContractPeriodOption,
 } from "@/api/module_perf/contract";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
+import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import {
+  CONTRACT_SIGN_META,
+  CONTRACT_STATUS_META,
+  resolveApiError,
+  signPartyLabelKey,
+} from "../components/contract-meta";
 
 const { t } = useI18n();
 
-const STATUS_META: Record<
-  ContractApprovalStatus,
-  { type: "info" | "warning" | "success" | "danger" | "primary"; labelKey: string }
-> = {
-  draft: { type: "info", labelKey: "module_perf.contract.approvalStatus.draft" },
-  pending_review: {
-    type: "warning",
-    labelKey: "module_perf.contract.approvalStatus.pending_review",
-  },
-  pending_emt: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_emt" },
-  pending_coo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_coo" },
-  pending_ceo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_ceo" },
-  ceo_approved: { type: "success", labelKey: "module_perf.contract.approvalStatus.ceo_approved" },
-  rejected: { type: "danger", labelKey: "module_perf.contract.approvalStatus.rejected" },
-};
-
-const SIGN_META: Record<
-  ContractSignStatus,
-  { type: "info" | "warning" | "primary" | "success"; labelKey: string }
-> = {
-  unsigned: { type: "info", labelKey: "module_perf.contract.signStatus.unsigned" },
-  sign_initiated: { type: "warning", labelKey: "module_perf.contract.signStatus.sign_initiated" },
-  party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
-  both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
-};
-
-const SIGN_OPTIONS = (Object.keys(SIGN_META) as ContractSignStatus[]).map((value) => ({
+const STATUS_OPTIONS = (Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]).map(
+  (value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey })
+);
+const SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map((value) => ({
   value,
-  labelKey: SIGN_META[value].labelKey,
+  labelKey: CONTRACT_SIGN_META[value].labelKey,
 }));
-
-const NODE_LABEL: Record<string, string> = {
-  submit: "module_perf.contractApproval.node.submit",
-  review: "module_perf.contractApproval.chain.review",
-  emt: "module_perf.contractApproval.chain.emt",
-  coo: "module_perf.contractApproval.chain.coo",
-  ceo: "module_perf.contractApproval.chain.ceo",
-  sign: "module_perf.contractApproval.node.sign",
-  system: "module_perf.contractApproval.node.system",
-};
-
-const ACTION_LABEL: Record<string, string> = {
-  submit: "module_perf.contractApproval.action.submit",
-  resubmit: "module_perf.contractApproval.action.resubmit",
-  approve: "module_perf.contractApproval.action.approve",
-  reject: "module_perf.contractApproval.action.reject",
-  sign_b: "module_perf.contractApproval.action.sign_b",
-  sign_a: "module_perf.contractApproval.action.sign_a",
-  legacy_reset: "module_perf.contractApproval.action.legacy_reset",
-};
 
 const periods = ref<PerfContractPeriodOption[]>([]);
 const periodId = ref<number>();
+const approvalStatus = ref<ContractApprovalStatus>();
 const signStatus = ref<ContractSignStatus>();
+const keyword = ref("");
 const detailVisible = ref(false);
-const detail = ref<PerfContractDetail | null>(null);
-
-const detailItems = computed(() => [
-  { key: "dept", labelKey: "module_perf.myContract.dept", value: detail.value?.dept_name ?? "—" },
-  {
-    key: "period",
-    labelKey: "module_perf.myContract.period",
-    value: detail.value?.period_code ?? "—",
-  },
-  {
-    key: "approval",
-    labelKey: "module_perf.contractTarget.status",
-    value: statusLabel(detail.value?.approval_status),
-  },
-  {
-    key: "sign",
-    labelKey: "module_perf.myContract.signStatus",
-    value: signLabel(detail.value?.sign_status),
-  },
-  {
-    key: "partyB",
-    labelKey: "module_perf.myContract.partyB",
-    value: detail.value?.party_b_name ?? "—",
-  },
-  {
-    key: "partyA",
-    labelKey: "module_perf.myContract.partyA",
-    value: detail.value?.party_a_name ?? "—",
-  },
-  {
-    key: "weight",
-    labelKey: "module_perf.pendingSign.weightTotal",
-    value: detail.value?.weight_total ? `${detail.value.weight_total}%` : "—",
-  },
-  {
-    key: "signedAt",
-    labelKey: "module_perf.myContract.signedAt",
-    value: detail.value?.signed_time ?? "—",
-  },
-]);
-
-function statusLabel(status?: ContractApprovalStatus): string {
-  return t(STATUS_META[status ?? "draft"].labelKey);
-}
-
-function signLabel(status?: ContractSignStatus): string {
-  return t(SIGN_META[status ?? "unsigned"].labelKey);
-}
-
-function nodeLabel(node?: string): string {
-  return node && NODE_LABEL[node] ? t(NODE_LABEL[node]) : (node ?? "—");
-}
-
-function actionLabel(action?: ContractApprovalAction): string {
-  return action && ACTION_LABEL[action] ? t(ACTION_LABEL[action]) : (action ?? "—");
-}
+const activeContractId = ref<number>();
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
   return [
@@ -318,9 +157,43 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       label: t("module_perf.myContract.viewDetail"),
       artType: "view",
       perm: "module_perf:contract:query",
-      run: () => void openDetail(row),
+      run: () => openDetail(row),
+    },
+    {
+      key: "sign",
+      label: row.sign_party
+        ? t(signPartyLabelKey(row.sign_party))
+        : t("module_perf.pendingSign.signB"),
+      artType: "edit",
+      perm: "module_perf:contract:sign",
+      disabled: !row.can_sign,
+      run: () => void handleSign(row),
     },
   ];
+}
+
+async function handleSign(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.sign_party || !row.can_sign) return;
+  try {
+    await ElMessageBox.confirm(
+      t("module_perf.pendingSign.signConfirm", { dept: row.dept_name ?? "" }),
+      t(signPartyLabelKey(row.sign_party)),
+      {
+        type: "warning",
+        confirmButtonText: t("module_perf.pendingSign.confirmSign"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+      }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await PerfContractAPI.signContract({ contract_id: row.id, party: row.sign_party });
+    ElMessage.success(t("module_perf.pendingSign.signSuccess"));
+    await loadData();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.signFailed")));
+  }
 }
 
 const {
@@ -356,7 +229,7 @@ const {
       {
         prop: "target_count",
         label: t("module_perf.myContract.targets"),
-        width: 110,
+        width: 100,
         formatter: (row: PerfContractItem) =>
           row.target_count
             ? t("module_perf.myContract.targetCount", { count: row.target_count })
@@ -365,9 +238,9 @@ const {
       {
         prop: "approval_status",
         label: t("module_perf.contractTarget.status"),
-        width: 130,
+        width: 140,
         formatter: (row: PerfContractItem) => {
-          const meta = STATUS_META[row.approval_status ?? "draft"];
+          const meta = CONTRACT_STATUS_META[row.approval_status ?? "draft"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
       },
@@ -376,9 +249,15 @@ const {
         label: t("module_perf.myContract.signStatus"),
         width: 130,
         formatter: (row: PerfContractItem) => {
-          const meta = SIGN_META[row.sign_status ?? "unsigned"];
+          const meta = CONTRACT_SIGN_META[row.sign_status ?? "unsigned"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
+      },
+      {
+        prop: "version_no",
+        label: t("module_perf.contractVersion.version"),
+        width: 90,
+        formatter: (row: PerfContractItem) => (row.version_no ? `V${row.version_no}` : "—"),
       },
       {
         prop: "signers",
@@ -399,7 +278,7 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 110,
+        width: 140,
         align: "center",
         formatter: (row: PerfContractItem) =>
           renderTableOperationCell(rowActions(row), {
@@ -421,23 +300,23 @@ async function loadPeriods(): Promise<void> {
 
 async function loadData(): Promise<void> {
   searchParams.period_id = periodId.value;
+  searchParams.approval_status = approvalStatus.value;
   searchParams.sign_status = signStatus.value;
+  searchParams.keyword = keyword.value.trim() || undefined;
   await getData();
 }
 
-async function openDetail(row: PerfContractItem): Promise<void> {
-  if (!row.id) return;
-  try {
-    const res = await PerfContractAPI.detailContract(row.id);
-    detail.value = res.data.data ?? null;
-    detailVisible.value = true;
-  } catch (error: unknown) {
-    const response = (error as { response?: { data?: { msg?: string } } })?.response;
-    ElMessage.error(response?.data?.msg || t("module_perf.pageState.errorDesc"));
-  }
+function applyFilters(): void {
+  void loadData();
 }
 
-watch([periodId, signStatus], () => void loadData());
+function openDetail(row: PerfContractItem): void {
+  if (!row.id) return;
+  activeContractId.value = row.id;
+  detailVisible.value = true;
+}
+
+watch([periodId, approvalStatus, signStatus], () => void loadData());
 
 onMounted(async () => {
   await loadPeriods();

@@ -113,6 +113,7 @@ from .contract_schema import (
     ContractRejectSchema,
     ContractSignedOutSchema,
     ContractSignedTargetOutSchema,
+    ContractSignRecordOutSchema,
     ContractSignSchema,
     ContractStatsOutSchema,
     ContractStrategyOptionSchema,
@@ -224,6 +225,41 @@ TARGET_AGGREGATE_ALIASES = {
     "scoreCeiling": ("cap_score_total",),
 }
 
+# 版本差异口径（对齐 Frappe Version 的 changed/row_changed 与 OpenMetadata changeDescription）：
+# 合约头字段 + 目标行逐字段；版本号、快照来源、冻结时间每次都会变化，不进入差异。
+VERSION_DIFF_HEADER_FIELDS: tuple[str, ...] = (
+    "period_code",
+    "dept_name",
+    "dept_type",
+    "owner_name",
+    "party_a_name",
+    "party_b_name",
+    "party_b_signed_time",
+    "party_a_signed_time",
+    "signed_time",
+    "target_count",
+    "weight_total",
+    "cap_score_total",
+    "team_weight_total",
+)
+VERSION_DIFF_TARGET_FIELDS: tuple[str, ...] = (
+    "seq",
+    "source",
+    "strategy_name",
+    "index_name",
+    "index_type",
+    "measure_dimension",
+    "annual_target",
+    "weight",
+    "cap_score",
+    "strategy_level2_id",
+    "index_library_uuid",
+    "review_opinion",
+    "emt_opinion",
+    "coo_opinion",
+    "ceo_opinion",
+)
+
 
 def _same_text(left: str | None, right: str | None) -> bool:
     """文本字段比较：空值与空串等价，忽略首尾空白。"""
@@ -287,7 +323,11 @@ class ContractService:
         return await self._page(page_no=page_no, page_size=page_size, conditions=conditions)
 
     async def pending_sign(self, page_no: int, page_size: int, search: ContractPendingSignQueryParam) -> PageResultSchema[ContractOutSchema]:
-        """待签约列表：按页签区分「待乙方签」与「待甲方签」。"""
+        """待签约列表：按页签区分「待乙方签」与「待甲方签」。
+
+        `mine=True` 时只保留当前用户作为待签方的合约（与 P2.5 待办中心的
+        `contract_sign` 来源同口径），避免非签约人看到并点击无效的签署按钮。
+        """
         conditions: list[Any] = [ContractModel.is_deleted.is_(False)]
         if search.tab == "pending_b":
             conditions.append(ContractModel.sign_status == SIGN_INITIATED)
@@ -295,6 +335,14 @@ class ContractService:
             conditions.append(ContractModel.sign_status == SIGN_PARTY_B)
         else:
             conditions.append(ContractModel.sign_status.in_((SIGN_INITIATED, SIGN_PARTY_B)))
+        if search.mine:
+            roles = await get_user_role_codes(self.auth, self.db)
+            matches = []
+            if ROLE_DEPT_HEAD in roles:
+                matches.append(and_(ContractModel.sign_status == SIGN_INITIATED, ContractModel.party_b_id == self._user_id()))
+            if ROLE_CONTRACT_PARTY_A in roles:
+                matches.append(and_(ContractModel.sign_status == SIGN_PARTY_B, ContractModel.party_a_id == self._user_id()))
+            conditions.append(or_(*matches) if matches else ContractModel.id < 0)
         period_id = await self._search_period_id(search)
         if search.period_id is not None or search.period_code:
             conditions.append(ContractModel.period_id == period_id if period_id is not None else ContractModel.id < 0)
@@ -304,24 +352,29 @@ class ContractService:
         return await self._page(page_no=page_no, page_size=page_size, conditions=conditions)
 
     async def stats(self, search: ContractQueryParam) -> ContractStatsOutSchema:
-        """统计卡片：总数 / 已提交 / 审批中 / 已通过 / 已签约 / 已驳回。"""
+        """统计卡片：总数 / 已提交 / 审批中 / 已通过 / 已签约 / 已驳回。
+
+        一次聚合查询完成（不再把全部行读回 Python 计数），与列表共享同一套筛选条件。
+        """
         conditions = await self._build_conditions(search)
         conditions.append(await self._period_scope_condition(await self._search_period_id(search)))
-        stmt = select(ContractModel.approval_status, ContractModel.sign_status, ContractModel.submitted_time).where(*conditions)
-        rows = (await self.db.execute(stmt)).all()
-        result = ContractStatsOutSchema(total=len(rows))
-        for approval_status, sign_status, submitted_time in rows:
-            if submitted_time is not None:
-                result.submitted += 1
-            if approval_status in IN_APPROVAL_STATUSES:
-                result.in_approval += 1
-            if approval_status == STATUS_CEO_APPROVED:
-                result.approved += 1
-            if approval_status == STATUS_REJECTED:
-                result.rejected += 1
-            if sign_status == SIGN_BOTH:
-                result.signed += 1
-        return result
+        stmt = select(
+            func.count(ContractModel.id),
+            func.sum(case((ContractModel.submitted_time.is_not(None), 1), else_=0)),
+            func.sum(case((ContractModel.approval_status.in_(IN_APPROVAL_STATUSES), 1), else_=0)),
+            func.sum(case((ContractModel.approval_status == STATUS_CEO_APPROVED, 1), else_=0)),
+            func.sum(case((ContractModel.sign_status == SIGN_BOTH, 1), else_=0)),
+            func.sum(case((ContractModel.approval_status == STATUS_REJECTED, 1), else_=0)),
+        ).where(*conditions)
+        total, submitted, in_approval, approved, signed, rejected = (await self.db.execute(stmt)).one()
+        return ContractStatsOutSchema(
+            total=int(total or 0),
+            submitted=int(submitted or 0),
+            in_approval=int(in_approval or 0),
+            approved=int(approved or 0),
+            signed=int(signed or 0),
+            rejected=int(rejected or 0),
+        )
 
     async def detail(self, id: int) -> ContractDetailOutSchema:
         """合约详情（含目标与审批时间轴），记录级数据范围校验。"""
@@ -473,7 +526,11 @@ class ContractService:
         return out
 
     async def versions(self, id: int) -> list[ContractVersionOutSchema]:
-        """合约冻结版本历史（新版本在前），供合约调整与历史追溯核对。"""
+        """合约冻结版本历史（新版本在前）及相对上一版本的差异。
+
+        快照与差异都先按当前身份的字段权限脱敏，再返回给前端；版本行只读，
+        差异口径完全由服务端生成，避免前端各自拼装出不同的“版本变更”。
+        """
         contract = await self._get_contract(id)
         await self._assert_visible(contract)
         rows = (
@@ -486,7 +543,123 @@ class ContractService:
                 .order_by(ContractVersionModel.version_no.desc())
             )
         ).scalars().all()
-        return [ContractVersionOutSchema.model_validate(row) for row in rows]
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        snapshots = [self._masked_snapshot(row.snapshot, levels) for row in rows]
+        # rows 为新→旧；同一轮遍历中当前行的“上一版本”是它后面最近的一条带旧版本号记录
+        result: list[ContractVersionOutSchema] = []
+        for index, row in enumerate(rows):
+            previous = next(
+                (snapshot for older, snapshot in zip(rows[index + 1 :], snapshots[index + 1 :], strict=False) if older.version_no < row.version_no),
+                None,
+            )
+            result.append(
+                ContractVersionOutSchema(
+                    id=row.id,
+                    contract_id=row.contract_id,
+                    version_no=row.version_no,
+                    version_type=row.version_type,
+                    snapshot_origin=row.snapshot_origin,
+                    reason=row.reason,
+                    operator_name=row.operator_name,
+                    created_time=row.created_time,
+                    snapshot=snapshots[index],
+                    diff=self._version_diff(previous, snapshots[index]) if previous is not None else None,
+                )
+            )
+        return result
+
+    @staticmethod
+    def _masked_snapshot(snapshot: dict[str, Any], levels: dict[str, str]) -> dict[str, Any]:
+        """版本快照 → 当前身份可见的出参（目标列沿用目标制定页的字段权限）。"""
+        signed = ContractSignedOutSchema.model_validate(snapshot)
+        signed.targets = [mask_hidden_fields(target, levels, TARGET_FIELD_ALIASES) for target in signed.targets]
+        return signed.model_dump(mode="json")
+
+    @classmethod
+    def _version_diff(cls, previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+        """比较两个不可变快照，返回 Frappe/OpenMetadata 风格的字段与目标行差异。"""
+        previous_header, current_header = cls._snapshot_header(previous), cls._snapshot_header(current)
+        added, updated, deleted = [], [], []
+        for name in VERSION_DIFF_HEADER_FIELDS:
+            old, new = previous_header.get(name), current_header.get(name)
+            if old == new:
+                continue
+            if name not in previous_header:
+                added.append({"name": name, "newValue": new})
+            elif name not in current_header:
+                deleted.append({"name": name, "oldValue": old})
+            else:
+                updated.append({"name": name, "oldValue": old, "newValue": new})
+
+        previous_targets = {cls._target_key(target): target for target in previous.get("targets") or []}
+        current_targets = {cls._target_key(target): target for target in current.get("targets") or []}
+        targets_added = [cls._target_summary(current_targets[key]) for key in current_targets.keys() - previous_targets.keys()]
+        targets_removed = [cls._target_summary(previous_targets[key]) for key in previous_targets.keys() - current_targets.keys()]
+        targets_updated = []
+        for key in current_targets.keys() & previous_targets.keys():
+            old, new = previous_targets[key], current_targets[key]
+            changes = [
+                {"name": name, "oldValue": old.get(name), "newValue": new.get(name)}
+                for name in VERSION_DIFF_TARGET_FIELDS
+                if old.get(name) != new.get(name)
+            ]
+            if changes:
+                targets_updated.append(
+                    {
+                        "uuid": new.get("uuid"),
+                        "id": new.get("id"),
+                        "index_name": new.get("index_name"),
+                        "changes": changes,
+                    }
+                )
+        return {
+            "previousVersion": previous.get("version_no"),
+            "fieldsAdded": added,
+            "fieldsUpdated": updated,
+            "fieldsDeleted": deleted,
+            "targetsAdded": sorted(targets_added, key=lambda item: item.get("seq") or 0),
+            "targetsRemoved": sorted(targets_removed, key=lambda item: item.get("seq") or 0),
+            "targetsUpdated": sorted(targets_updated, key=lambda item: item.get("index_name") or ""),
+        }
+
+    @staticmethod
+    def _snapshot_header(snapshot: dict[str, Any]) -> dict[str, Any]:
+        """差异比较用的头部摘要；目标合计按快照目标行现算，兼容未落合计字段的历史快照。"""
+        targets = snapshot.get("targets") or []
+        weights = [target.get("weight") for target in targets if target.get("weight") not in (None, "")]
+        caps = [target.get("cap_score") for target in targets if target.get("cap_score") not in (None, "")]
+        team_weights = [
+            target.get("weight")
+            for target in targets
+            if target.get("index_type") in TEAM_INDEX_TYPES and target.get("weight") not in (None, "")
+        ]
+        header = {name: snapshot.get(name) for name in VERSION_DIFF_HEADER_FIELDS if name in snapshot}
+        header.update(
+            {
+                "target_count": len(targets),
+                "weight_total": decimal_to_str(sum((parse_decimal(value, "权重") or Decimal("0") for value in weights), Decimal("0"))) if weights else None,
+                "cap_score_total": decimal_to_str(sum((parse_decimal(value, "赋分上限") or Decimal("0") for value in caps), Decimal("0"))) if caps else None,
+                "team_weight_total": decimal_to_str(sum((parse_decimal(value, "权重") or Decimal("0") for value in team_weights), Decimal("0"))) if team_weights else None,
+            }
+        )
+        return header
+
+    @staticmethod
+    def _target_key(target: dict[str, Any]) -> str:
+        """目标行差异主键：uuid 稳定优先，历史快照缺 uuid 时退化到主键/序号。"""
+        return str(target.get("uuid") or (f"id:{target['id']}" if target.get("id") is not None else f"seq:{target.get('seq')}"))
+
+    @staticmethod
+    def _target_summary(target: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "uuid": target.get("uuid"),
+            "id": target.get("id"),
+            "seq": target.get("seq"),
+            "index_name": target.get("index_name"),
+            "index_type": target.get("index_type"),
+            "weight": target.get("weight"),
+            "cap_score": target.get("cap_score"),
+        }
 
     async def backfill_signed_versions(self, *, dry_run: bool = True) -> int:
         """为历史已签约但缺版本快照的合约补齐 V1（幂等）。
@@ -599,6 +772,8 @@ class ContractService:
             party_a_name=contract.party_a_name,
             party_b_id=contract.party_b_id,
             party_b_name=contract.party_b_name,
+            party_b_signed_time=contract.party_b_signed_time,
+            party_a_signed_time=contract.party_a_signed_time,
             signed_time=contract.signed_time,
             frozen_time=contract.signed_time,
             version_no=version_no,
@@ -815,7 +990,7 @@ class ContractService:
         task = await self._pending_task(contract)
 
         before = self._contract_snapshot(contract)
-        await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
+        opinions = await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
         adjustments = await self._apply_adjustments(contract=contract, node=node, items=data.adjustments or [])
         if node == NODE_REVIEW:
             # G6：初审无论是否调整都复核权重合计与团队管理指标上限
@@ -838,6 +1013,7 @@ class ContractService:
             action=ACTION_APPROVE,
             comment=comment,
             adjustments=adjustments or None,
+            opinions=opinions or None,
         )
         await record_audit_log(
             self.db,
@@ -902,6 +1078,7 @@ class ContractService:
         审批或撤回，避免绕过工作流引擎直接篡改审批状态。轮次 +1，时间轴与审计留痕。
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
+        await self._assert_visible(contract)
         if contract.approval_status not in IN_APPROVAL_STATUSES:
             raise CustomException(msg="仅审批中的历史在途合约可执行兼容重置", code=RET.CONFLICT.code)
         if await self._pending_instance(contract.id) is not None:
@@ -1031,6 +1208,7 @@ class ContractService:
         action: str,
         comment: str | None,
         adjustments: list[dict[str, Any]] | None = None,
+        opinions: list[dict[str, Any]] | None = None,
     ) -> None:
         self.db.add(
             ContractApprovalModel(
@@ -1042,6 +1220,7 @@ class ContractService:
                 operator_name=self._operator_name(),
                 comment=comment,
                 adjustments=adjustments,
+                opinions=opinions,
                 operated_time=datetime.now(UTC),
                 created_id=self._user_id(),
                 updated_id=self._user_id(),
@@ -1701,18 +1880,20 @@ class ContractService:
         self._check_weight_total([target.weight for target in targets], require_complete=True)
         return applied
 
-    async def _apply_opinions(self, *, contract: ContractModel, node: str, items: list[ContractTargetOpinionSchema]) -> None:
-        """写入当前节点的逐条意见（四列互不覆盖）。
+    async def _apply_opinions(self, *, contract: ContractModel, node: str, items: list[ContractTargetOpinionSchema]) -> list[dict[str, Any]]:
+        """写入当前节点的逐条意见（四列互不覆盖），并返回本次写入快照。
 
         - 只有当前节点对应的那一列可写，其余三列出现在入参里直接 403（越权改他人意见）；
         - `null` / 不传 = 不改动该列，空串 = 清空该列，其余原文写入；
-        - 同一 `target_id` 重复出现直接 400，避免同一请求内互相覆盖。
+        - 同一 `target_id` 重复出现直接 400，避免同一请求内互相覆盖；
+        - 返回的写入快照随后追加到审批流水，四列被重提覆盖后仍能追溯历史意见。
         """
         if not items:
-            return
+            return []
         field = NODE_OPINION_FIELD[node]
         targets = {target.id: target for target in await self._targets(contract.id)}
         seen: set[int] = set()
+        written: list[dict[str, Any]] = []
         for item in items:
             if item.target_id in seen:
                 raise CustomException(msg=f"目标重复提交：{item.target_id}", code=RET.PARAMERR.code)
@@ -1725,8 +1906,11 @@ class ContractService:
                 raise CustomException(msg=f"仅可填写{NODE_LABEL[node]}的逐条意见，不可写入其他审批节点的意见", code=RET.FORBIDDEN.code)
             if field not in item.model_fields_set:
                 continue
-            setattr(target, field, getattr(item, field) or None)
+            value = getattr(item, field) or None
+            setattr(target, field, value)
             target.updated_id = self._user_id()
+            written.append({"target_id": target.id, "index_name": target.index_name, "field": field, "value": value})
+        return written
 
     # ==================== 状态流转（乐观并发） ====================
 
@@ -1888,7 +2072,36 @@ class ContractService:
             conditions.append(ContractModel.sign_status.in_(selected) if selected else ContractModel.id < 0)
         if search.keyword:
             conditions.append(self._keyword_condition(search.keyword))
+        if search.todo:
+            conditions.append(ContractModel.id.in_(self._my_todo_instance_subquery()))
+        if search.legacy_only:
+            conditions.append(ContractModel.approval_status.in_(PENDING_STATUSES))
+            conditions.append(ContractModel.id.not_in(self._pending_instance_subquery()))
         return conditions
+
+    def _pending_instance_subquery(self):
+        """进行中的合约流程实例（按 biz_id 去重由 IN 语义保证）。"""
+        return select(ApprovalInstanceModel.biz_id).where(
+            ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+            ApprovalInstanceModel.status == INSTANCE_PENDING,
+            ApprovalInstanceModel.is_deleted.is_(False),
+        )
+
+    def _my_todo_instance_subquery(self):
+        """当前用户在当前轮次持有待办任务的合约ID（与 P2 引擎任务表同源，不另建待办表）。"""
+        return (
+            select(ApprovalInstanceModel.biz_id)
+            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+            .where(
+                ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                ApprovalInstanceModel.status == INSTANCE_PENDING,
+                ApprovalInstanceModel.is_deleted.is_(False),
+                WorkflowTaskModel.status == TASK_PENDING,
+                WorkflowTaskModel.round == ApprovalInstanceModel.round,
+                WorkflowTaskModel.assignee_id == self._user_id(),
+                WorkflowTaskModel.is_deleted.is_(False),
+            )
+        )
 
     @staticmethod
     def _split_statuses(raw: str | None) -> list[str]:
@@ -1934,9 +2147,14 @@ class ContractService:
             .group_by(ContractTargetModel.contract_id)
         )
         agg = {contract_id: (count, weight, cap, team_weight) for contract_id, count, weight, cap, team_weight in (await self.db.execute(agg_stmt)).all()}
+        flags = await self._access_flags(rows)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
         return [
-            mask_hidden_fields(self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id)), levels, TARGET_AGGREGATE_ALIASES)
+            mask_hidden_fields(
+                self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id)),
+                levels,
+                TARGET_AGGREGATE_ALIASES,
+            )
             for row in rows
         ]
 
@@ -1946,6 +2164,7 @@ class ContractService:
         row: ContractModel,
         period: PeriodModel | None,
         agg: tuple[int, Decimal | None, Decimal | None, Decimal | None] | None,
+        flags: dict[str, Any] | None = None,
     ) -> ContractOutSchema:
         out = ContractOutSchema.model_validate(row)
         if period is not None:
@@ -1956,7 +2175,66 @@ class ContractService:
             out.weight_total = decimal_to_str(agg[1])
             out.cap_score_total = decimal_to_str(agg[2])
             out.team_weight_total = decimal_to_str(agg[3])
+        if flags:
+            out.legacy_in_flight = bool(flags.get("legacy_in_flight"))
+            out.can_approve = bool(flags.get("can_approve"))
+            out.can_sign = bool(flags.get("can_sign"))
+            out.sign_party = flags.get("sign_party")
+            out.can_reset_legacy = bool(flags.get("can_reset_legacy"))
         return out
+
+    async def _access_flags(self, rows: list[ContractModel]) -> dict[int, dict[str, Any]]:
+        """批量计算列表行的服务端按钮闸门与历史在途标记。
+
+        每页固定 2 条查询（待办任务 + 角色），避免逐行判定；审批/签约按钮的
+        前端状态与后端校验同源，权限隔离不依赖浏览器端角色推断。
+        """
+        if not rows:
+            return {}
+        ids = [row.id for row in rows]
+        active_ids = set(
+            (await self.db.execute(self._pending_instance_subquery().where(ApprovalInstanceModel.biz_id.in_(ids)))).scalars().all()
+        )
+        task_rows = (
+            await self.db.execute(
+                select(ApprovalInstanceModel.biz_id, WorkflowTaskModel.assignee_id)
+                .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+                .where(
+                    ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                    ApprovalInstanceModel.biz_id.in_(ids),
+                    ApprovalInstanceModel.status == INSTANCE_PENDING,
+                    ApprovalInstanceModel.is_deleted.is_(False),
+                    WorkflowTaskModel.status == TASK_PENDING,
+                    WorkflowTaskModel.round == ApprovalInstanceModel.round,
+                    WorkflowTaskModel.is_deleted.is_(False),
+                )
+            )
+        ).all()
+        todo_ids = {biz_id for biz_id, assignee_id in task_rows if assignee_id == self._user_id()}
+        admin = has_admin_privilege(self.auth)
+        roles = await get_user_role_codes(self.auth, self.db)
+        can_reset_role = admin or ROLE_PRESIDENT_OFFICE_OPS in roles
+        result: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            sign_party = None if admin else self._sign_party(row, roles)
+            legacy = row.approval_status in IN_APPROVAL_STATUSES and row.id not in active_ids
+            result[row.id] = {
+                "legacy_in_flight": legacy,
+                "can_approve": False if admin else row.id in todo_ids,
+                "can_sign": sign_party is not None,
+                "sign_party": sign_party,
+                "can_reset_legacy": legacy and can_reset_role,
+            }
+        return result
+
+    def _sign_party(self, contract: ContractModel, roles: frozenset[str] | set[str]) -> str | None:
+        """当前用户可签署的签约方：角色 + 签约人双重要求，与 `sign()` 校验一致。"""
+        user_id = self._user_id()
+        if contract.sign_status == SIGN_INITIATED and contract.party_b_id == user_id and ROLE_DEPT_HEAD in roles:
+            return "b"
+        if contract.sign_status == SIGN_PARTY_B and contract.party_a_id == user_id and ROLE_CONTRACT_PARTY_A in roles:
+            return "a"
+        return None
 
     async def _to_detail(
         self, contract: ContractModel, targets: list[ContractTargetModel] | None = None
@@ -1975,6 +2253,7 @@ class ContractService:
             .all()
         )
         period = await self.db.get(PeriodModel, contract.period_id)
+        flags = await self._access_flags([contract])
         base = self._to_out(
             row=contract,
             period=period,
@@ -1984,15 +2263,65 @@ class ContractService:
                 _sum_optional([target.cap_score for target in targets]),
                 _team_weight_total(targets),
             ),
+            flags=flags.get(contract.id),
         )
         detail = ContractDetailOutSchema(**base.model_dump())
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
         detail.targets = [mask_hidden_fields(self._to_target_out(target), levels, TARGET_FIELD_ALIASES) for target in targets]
         detail.approval_records = [ContractApprovalOutSchema.model_validate(record) for record in records]
+        detail.sign_records = self._sign_records(contract, detail.approval_records)
         if any(levels.get(code) == "hidden" for code in TARGET_FIELD_ALIASES):
             for record in detail.approval_records:
                 record.adjustments = None
+                record.opinions = None
         return mask_hidden_fields(detail, levels, TARGET_AGGREGATE_ALIASES)
+
+    def _sign_records(
+        self,
+        contract: ContractModel,
+        records: list[ContractApprovalOutSchema],
+    ) -> list[ContractSignRecordOutSchema]:
+        """签署记录：优先取审批流水的 sign_b/sign_a，历史合约无流水时按签署时间合成。"""
+        party_by_action = {ACTION_SIGN_B: "b", ACTION_SIGN_A: "a"}
+        result = [
+            ContractSignRecordOutSchema(
+                party=party_by_action[record.action],
+                action=record.action,
+                operator_id=record.operator_id,
+                operator_name=record.operator_name,
+                comment=record.comment,
+                operated_time=record.operated_time,
+                version_no=contract.version_no if record.action == ACTION_SIGN_A else 0,
+            )
+            for record in records
+            if record.node == NODE_SIGN and record.action in party_by_action
+        ]
+        if result:
+            return result
+        if contract.party_b_signed_time is not None:
+            result.append(
+                ContractSignRecordOutSchema(
+                    party="b",
+                    action=ACTION_SIGN_B,
+                    operator_id=contract.party_b_id,
+                    operator_name=contract.party_b_name,
+                    operated_time=contract.party_b_signed_time,
+                    comment="历史签约记录（无审批流水）",
+                )
+            )
+        if contract.party_a_signed_time is not None:
+            result.append(
+                ContractSignRecordOutSchema(
+                    party="a",
+                    action=ACTION_SIGN_A,
+                    operator_id=contract.party_a_id,
+                    operator_name=contract.party_a_name,
+                    operated_time=contract.party_a_signed_time,
+                    comment="历史签约记录（无审批流水）",
+                    version_no=contract.version_no,
+                )
+            )
+        return result
 
     @staticmethod
     def _to_target_out(target: ContractTargetModel) -> ContractTargetOutSchema:
