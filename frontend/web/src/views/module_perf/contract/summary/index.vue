@@ -1,4 +1,8 @@
-<!-- 合约总表：统计卡片（真实计数）+ 多条件筛选 + 宽表 + CSV 导出 -->
+<!--
+  合约总表（P5.3）：统计卡片（SQL 聚合）+ 多条件筛选 + 宽表 + CSV 导出 + 详情抽屉。
+  额外提供「仅看历史在途」与受控兼容重置：只对已提交但没有进行中公共流程实例的
+  存量合约开放，操作人限总裁办运营或管理员，重置原因写入审批时间轴与审计日志。
+-->
 <template>
   <div class="fa-full-height">
     <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
@@ -38,6 +42,19 @@
               :value="item.value"
             />
           </ElSelect>
+          <ElSelect
+            v-model="signStatus"
+            class="w-40"
+            clearable
+            :placeholder="t('module_perf.contractSummary.filterSignStatus')"
+          >
+            <ElOption
+              v-for="item in SIGN_OPTIONS"
+              :key="item.value"
+              :label="t(item.labelKey)"
+              :value="item.value"
+            />
+          </ElSelect>
           <ElInput
             v-model="keyword"
             class="w-48"
@@ -45,6 +62,9 @@
             :placeholder="t('module_perf.contractSummary.filterKeyword')"
             @keyup.enter="applyFilters"
           />
+          <ElCheckbox v-model="legacyOnly" @change="applyFilters">
+            {{ t("module_perf.contractSummary.legacyOnly") }}
+          </ElCheckbox>
           <ElButton type="primary" plain @click="applyFilters">{{
             t("module_perf.contractSummary.search")
           }}</ElButton>
@@ -90,93 +110,11 @@
       />
     </ElCard>
 
-    <ElDialog
+    <PerfContractDetailDrawer
       v-model="detailVisible"
-      :title="t('module_perf.myContract.detailTitle')"
-      width="980px"
-    >
-      <div v-if="detail" class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.dept") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.dept_name || "—" }}</div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.period") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.period_code || "—" }}</div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.myContract.signStatus") }}
-            </div>
-            <div class="truncate text-sm">
-              {{ t(SIGN_META[detail.sign_status ?? "unsigned"].labelKey) }}
-            </div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.owner") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.owner_name || "—" }}</div>
-          </div>
-        </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.targetsTitle") }}</b>
-          <ElTable :data="detail.targets ?? []" row-key="uuid" border size="small" class="mt-2">
-            <ElTableColumn
-              type="index"
-              width="48"
-              :label="t('module_perf.contractTarget.col.seq')"
-            />
-            <ElTableColumn
-              prop="index_name"
-              :label="t('module_perf.contractTarget.col.index')"
-              min-width="180"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_type"
-              :label="t('module_perf.contractTarget.col.type')"
-              width="120"
-            />
-            <ElTableColumn
-              prop="annual_target"
-              :label="t('module_perf.contractTarget.col.target')"
-              min-width="120"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="weight"
-              :label="t('module_perf.contractTarget.col.weight')"
-              width="90"
-            >
-              <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              prop="cap_score"
-              :label="t('module_perf.contractTarget.col.capScore')"
-              width="100"
-            >
-              <template #default="{ row }">{{
-                row.cap_score ? `${row.cap_score}分` : "—"
-              }}</template>
-            </ElTableColumn>
-            <template #empty>
-              <ElEmpty :image-size="50" :description="t('module_perf.myContract.noTargets')" />
-            </template>
-          </ElTable>
-        </div>
-      </div>
-      <template #footer>
-        <ElButton type="primary" @click="detailVisible = false">{{
-          t("module_perf.myContract.close")
-        }}</ElButton>
-      </template>
-    </ElDialog>
+      :contract-id="activeContractId"
+      @changed="refreshAll"
+    />
   </div>
 </template>
 
@@ -187,57 +125,41 @@ defineOptions({
 });
 
 import { Download } from "@element-plus/icons-vue";
-import { ElMessage, ElTag } from "element-plus";
+import { ElMessage, ElMessageBox, ElTag } from "element-plus";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
   type ContractApprovalStatus,
   type ContractSignStatus,
-  type PerfContractDetail,
   type PerfContractFilter,
   type PerfContractItem,
   type PerfContractPeriodOption,
   type PerfContractStats,
 } from "@/api/module_perf/contract";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
+import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import {
+  CONTRACT_SIGN_META,
+  CONTRACT_STATUS_META,
+  resolveApiError,
+} from "../components/contract-meta";
 
 const { t } = useI18n();
 
-const STATUS_META: Record<
-  ContractApprovalStatus,
-  { type: "info" | "warning" | "success" | "danger" | "primary"; labelKey: string }
-> = {
-  draft: { type: "info", labelKey: "module_perf.contract.approvalStatus.draft" },
-  pending_review: {
-    type: "warning",
-    labelKey: "module_perf.contract.approvalStatus.pending_review",
-  },
-  pending_emt: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_emt" },
-  pending_coo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_coo" },
-  pending_ceo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_ceo" },
-  ceo_approved: { type: "success", labelKey: "module_perf.contract.approvalStatus.ceo_approved" },
-  rejected: { type: "danger", labelKey: "module_perf.contract.approvalStatus.rejected" },
-};
-
-const SIGN_META: Record<
-  ContractSignStatus,
-  { type: "info" | "warning" | "primary" | "success"; labelKey: string }
-> = {
-  unsigned: { type: "info", labelKey: "module_perf.contract.signStatus.unsigned" },
-  sign_initiated: { type: "warning", labelKey: "module_perf.contract.signStatus.sign_initiated" },
-  party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
-  both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
-};
-
-const STATUS_OPTIONS = (Object.keys(STATUS_META) as ContractApprovalStatus[]).map((value) => ({
+const STATUS_OPTIONS = (Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]).map(
+  (value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey })
+);
+const SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map((value) => ({
   value,
-  labelKey: STATUS_META[value].labelKey,
+  labelKey: CONTRACT_SIGN_META[value].labelKey,
 }));
 
 const periods = ref<PerfContractPeriodOption[]>([]);
 const periodId = ref<number>();
 const approvalStatus = ref<ContractApprovalStatus>();
+const signStatus = ref<ContractSignStatus>();
 const keyword = ref("");
+const legacyOnly = ref(false);
 const stats = ref<PerfContractStats>({
   total: 0,
   submitted: 0,
@@ -248,7 +170,7 @@ const stats = ref<PerfContractStats>({
 });
 const exporting = ref(false);
 const detailVisible = ref(false);
-const detail = ref<PerfContractDetail | null>(null);
+const activeContractId = ref<number>();
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
   return [
@@ -257,20 +179,52 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       label: t("module_perf.myContract.viewDetail"),
       artType: "view",
       perm: "module_perf:contract:query",
-      run: () => void openDetail(row),
+      run: () => openDetail(row),
+    },
+    {
+      key: "reset",
+      label: t("module_perf.contractVersion.legacyReset"),
+      artType: "edit",
+      perm: "module_perf:contract:edit",
+      disabled: !row.can_reset_legacy,
+      run: () => void handleResetLegacy(row),
     },
   ];
 }
 
-async function openDetail(row: PerfContractItem): Promise<void> {
+function openDetail(row: PerfContractItem): void {
   if (!row.id) return;
+  activeContractId.value = row.id;
+  detailVisible.value = true;
+}
+
+async function handleResetLegacy(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.can_reset_legacy) return;
+  let reason: string;
   try {
-    const res = await PerfContractAPI.detailContract(row.id);
-    detail.value = res.data.data ?? null;
-    detailVisible.value = true;
+    const result = await ElMessageBox.prompt(
+      t("module_perf.contractVersion.legacyResetHint"),
+      t("module_perf.contractVersion.legacyReset"),
+      {
+        type: "warning",
+        confirmButtonText: t("module_perf.contractVersion.confirmReset"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+        inputType: "textarea",
+        inputPlaceholder: t("module_perf.contractVersion.legacyResetPlaceholder"),
+        inputValidator: (value: string) =>
+          Boolean(value?.trim()) || t("module_perf.contractVersion.legacyResetRequired"),
+      }
+    );
+    reason = result.value.trim();
+  } catch {
+    return;
+  }
+  try {
+    await PerfContractAPI.resetLegacyContract({ contract_id: row.id, reason });
+    ElMessage.success(t("module_perf.contractVersion.legacyResetSuccess"));
+    await refreshAll();
   } catch (error: unknown) {
-    const response = (error as { response?: { data?: { msg?: string } } })?.response;
-    ElMessage.error(response?.data?.msg || t("module_perf.pageState.errorDesc"));
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
   }
 }
 
@@ -351,9 +305,9 @@ const {
       {
         prop: "approval_status",
         label: t("module_perf.contractSummary.col.approvalStatus"),
-        width: 130,
+        width: 140,
         formatter: (row: PerfContractItem) => {
-          const meta = STATUS_META[row.approval_status ?? "draft"];
+          const meta = CONTRACT_STATUS_META[row.approval_status ?? "draft"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
       },
@@ -362,9 +316,20 @@ const {
         label: t("module_perf.contractSummary.col.signStatus"),
         width: 130,
         formatter: (row: PerfContractItem) => {
-          const meta = SIGN_META[row.sign_status ?? "unsigned"];
+          const meta = CONTRACT_SIGN_META[row.sign_status ?? "unsigned"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
+      },
+      {
+        prop: "legacy_in_flight",
+        label: t("module_perf.contractVersion.legacyTag"),
+        width: 120,
+        formatter: (row: PerfContractItem) =>
+          row.legacy_in_flight
+            ? h(ElTag, { size: "small", type: "danger", effect: "plain" }, () =>
+                t("module_perf.contractVersion.legacyTag")
+              )
+            : "—",
       },
       {
         prop: "target_count",
@@ -386,6 +351,12 @@ const {
           row.cap_score_total ? `${row.cap_score_total}分` : "—",
       },
       {
+        prop: "version_no",
+        label: t("module_perf.contractVersion.version"),
+        width: 90,
+        formatter: (row: PerfContractItem) => (row.version_no ? `V${row.version_no}` : "—"),
+      },
+      {
         prop: "owner_name",
         label: t("module_perf.contractSummary.col.owner"),
         width: 120,
@@ -400,7 +371,7 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 100,
+        width: 150,
         align: "center",
         fixed: "right",
         formatter: (row: PerfContractItem) =>
@@ -423,11 +394,7 @@ async function loadPeriods(): Promise<void> {
 
 async function loadStats(): Promise<void> {
   try {
-    const res = await PerfContractAPI.statsContract({
-      period_id: periodId.value,
-      approval_status: approvalStatus.value,
-      keyword: keyword.value.trim() || undefined,
-    });
+    const res = await PerfContractAPI.statsContract(currentQuery());
     stats.value = res.data.data ?? {
       total: 0,
       submitted: 0,
@@ -445,7 +412,9 @@ function currentQuery(): PerfContractFilter {
   return {
     period_id: periodId.value,
     approval_status: approvalStatus.value,
+    sign_status: signStatus.value,
     keyword: keyword.value.trim() || undefined,
+    legacy_only: legacyOnly.value ? true : undefined,
   };
 }
 
@@ -453,13 +422,19 @@ async function loadData(): Promise<void> {
   const query = currentQuery();
   searchParams.period_id = query.period_id;
   searchParams.approval_status = query.approval_status;
+  searchParams.sign_status = query.sign_status;
   searchParams.keyword = query.keyword;
+  searchParams.legacy_only = query.legacy_only;
   await getData();
 }
 
 function applyFilters(): void {
   void loadData();
   void loadStats();
+}
+
+async function refreshAll(): Promise<void> {
+  await Promise.all([loadData(), loadStats()]);
 }
 
 function csvCell(value: unknown): string {
@@ -489,6 +464,7 @@ async function handleExport(): Promise<void> {
       t("module_perf.contractSummary.col.targetCount"),
       t("module_perf.contractSummary.col.weightTotal"),
       t("module_perf.contractSummary.col.capTotal"),
+      t("module_perf.contractVersion.version"),
       t("module_perf.contractSummary.col.owner"),
       t("module_perf.contractSummary.col.updatedAt"),
     ];
@@ -499,11 +475,12 @@ async function handleExport(): Promise<void> {
           row.dept_name,
           row.dept_type,
           row.period_code,
-          t(STATUS_META[row.approval_status ?? "draft"].labelKey),
-          t(SIGN_META[row.sign_status ?? "unsigned"].labelKey),
+          t(CONTRACT_STATUS_META[row.approval_status ?? "draft"].labelKey),
+          t(CONTRACT_SIGN_META[row.sign_status ?? "unsigned"].labelKey),
           row.target_count ?? 0,
           row.weight_total ?? "",
           row.cap_score_total ?? "",
+          row.version_no ? `V${row.version_no}` : "",
           row.owner_name,
           row.updated_time,
         ]
@@ -511,7 +488,9 @@ async function handleExport(): Promise<void> {
           .join(",")
       );
     }
-    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([`${String.fromCharCode(0xfeff)}${lines.join("\n")}`], {
+      type: "text/csv;charset=utf-8",
+    });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `contract-summary-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -525,8 +504,7 @@ async function handleExport(): Promise<void> {
   }
 }
 
-watch(periodId, () => applyFilters());
-watch(approvalStatus, () => applyFilters());
+watch([periodId, approvalStatus, signStatus], () => applyFilters());
 
 onMounted(async () => {
   await loadPeriods();

@@ -1554,7 +1554,9 @@
         "cooOpinion": "COO意见",
         "ceoOpinion": "CEO意见",
         "operation": "操作",
-        "source": "来源"
+        "source": "来源",
+        "excessScore": "超额赋分",
+        "teamWeight": "团队管理权重合计"
       },
       "footerStrategy": "战略指标权重（锁定）",
       "footerOthers": "其余指标需合计 {expected}%",
@@ -1656,7 +1658,17 @@
         "sign_b": "乙方签署",
         "sign_a": "甲方签署",
         "legacy_reset": "兼容重置"
-      }
+      },
+      "modeTodo": "我的待办",
+      "modeAll": "全部在途",
+      "emptyTodo": "当前没有待我审批的合约",
+      "notAssignee": "当前节点由「{node}」处理，您没有可办理的待办",
+      "submitCountLabel": "提交轮次",
+      "detailSubmittedAt": "最近提交",
+      "rejectReason": "驳回原因",
+      "recordCount": "共 {count} 条",
+      "signPartyA": "甲方签署",
+      "signPartyB": "乙方签署"
     },
     "pendingSign": {
       "title": "合约签署",
@@ -1685,7 +1697,8 @@
         "all": "全部待签",
         "pendingB": "待乙方签署",
         "pendingA": "待甲方签署"
-      }
+      },
+      "mineOnly": "只看我的待签"
     },
     "myContract": {
       "title": "我的合约",
@@ -1707,7 +1720,9 @@
       "noTargets": "该合约暂无指标",
       "timelineTitle": "审批与签约流水",
       "close": "关闭",
-      "viewDetail": "详情"
+      "viewDetail": "详情",
+      "approvalStatusAll": "审批状态",
+      "keywordPlaceholder": "部门 / 签署人"
     },
     "contractSummary": {
       "title": "合约总表",
@@ -1751,7 +1766,9 @@
         "approved": "审批通过",
         "signed": "已签约",
         "rejected": "已驳回"
-      }
+      },
+      "filterSignStatus": "签约状态",
+      "legacyOnly": "仅看历史在途"
     },
     "reviewStatus": {
       "draft": "草稿",
@@ -2473,6 +2490,60 @@
       "errorDesc": "数据加载失败，请稍后重试",
       "retry": "重试",
       "routeNotFound": "页面不存在：{path}"
+    },
+    "contractVersion": {
+      "historyTitle": "冻结版本历史",
+      "refresh": "刷新",
+      "loadFailed": "版本历史加载失败",
+      "empty": "暂无冻结版本（双方签署完成后生成 V1）",
+      "current": "当前版本",
+      "reason": "版本原因",
+      "operator": "操作人",
+      "changeCount": "变更 {count} 处",
+      "viewVersion": "查看版本",
+      "version": "版本",
+      "type": "版本类型",
+      "origin": "快照来源",
+      "diffTab": "版本差异",
+      "snapshotTab": "版本快照",
+      "noDiff": "首个版本或与上一版本无差异",
+      "headerChanges": "合约信息变更",
+      "noHeaderChanges": "合约信息无变更",
+      "targetChanges": "指标变更",
+      "noTargetChanges": "指标无变更",
+      "field": "字段",
+      "change": "变更",
+      "before": "变更前",
+      "after": "变更后",
+      "added": "新增",
+      "updated": "修改",
+      "deleted": "删除",
+      "typeSigned": "签约版本",
+      "typeAmended": "调整版本",
+      "originSigning": "签约快照",
+      "originBackfill": "历史重建",
+      "detailTitle": "版本详情",
+      "currentVersionTag": "当前 V{version}",
+      "legacyTag": "历史在途",
+      "legacyHint": "该合约在接入公共审批流程前已提交，没有进行中的流程实例；需由总裁办运营或管理员确认原因后受控退回草稿，重新提交将走完整四级审批。",
+      "tabOverview": "概览",
+      "tabHistory": "审批记录",
+      "tabSignRecords": "签署记录",
+      "tabVersions": "版本",
+      "noSignRecords": "暂无签署记录",
+      "signParty": "签署方",
+      "signOperator": "签署人",
+      "signTime": "签署时间",
+      "signComment": "签署说明",
+      "partyBSignedAt": "乙方签署时间",
+      "partyASignedAt": "甲方签署时间",
+      "frozenAt": "冻结时间",
+      "legacyReset": "兼容重置",
+      "legacyResetHint": "请填写重置原因。仅将合约退回草稿，不补造审批记录；重新提交后从初审开始。",
+      "legacyResetPlaceholder": "例如：上线前存量在途数据，退回重新走公共流程",
+      "legacyResetRequired": "重置原因不能为空",
+      "legacyResetSuccess": "历史在途合约已退回草稿",
+      "confirmReset": "确认重置"
     }
   }
 }

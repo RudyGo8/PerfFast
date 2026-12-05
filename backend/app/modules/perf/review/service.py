@@ -530,11 +530,12 @@ class ReviewService:
     # ==================== 1. 指标自评 ====================
 
     async def _contract_targets(self, dept_id: int, period_id: int) -> list[ContractTargetModel]:
-        """取已签约（或 COO/CEO 已批）合约的指标。
+        """取双方签署完成合约的指标，签约后只读冻结快照。
 
-        已签署完成的合约优先读 `biz_contract_version` 冻结快照（历史版本只追加不修改），
-        避免自评继续依赖可变的实时目标行；尚未冻结（审批通过未签约或历史无版本）时
-        回落实时目标行，由 `scripts.backfill_contract_versions` 逐步补齐存量签约合约。
+        自评 / 评分必须在合约生效后进行：只认 `sign_status=both_signed`，并优先读取
+        `biz_contract_version` 最新快照（历史版本只追加不修改），避免继续依赖可变的实时
+        目标行。快照上线前签约的历史合约没有版本行，回落实时目标行，由
+        `scripts.backfill_contract_versions` 逐步补齐。
         """
         contracts = (
             await self.db.execute(
@@ -543,32 +544,38 @@ class ReviewService:
                     ContractModel.dept_id == dept_id,
                     ContractModel.period_id == period_id,
                     ContractModel.is_deleted.is_(False),  # noqa: E712
-                    ContractModel.sign_status.in_(("both_signed", "party_b_signed"))
-                    | ContractModel.approval_status.in_(("coo_approved", "ceo_approved")),
+                    ContractModel.sign_status == "both_signed",
                 )
                 .order_by(ContractModel.id)
             )
         ).scalars().all()
+        if not contracts:
+            return []
+        contract_ids = [contract.id for contract in contracts]
+        versions = (
+            await self.db.execute(
+                select(ContractVersionModel)
+                .where(
+                    ContractVersionModel.contract_id.in_(contract_ids),
+                    ContractVersionModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ContractVersionModel.contract_id.asc(), ContractVersionModel.version_no.desc())
+            )
+        ).scalars().all()
+        latest: dict[int, ContractVersionModel] = {}
+        for version in versions:
+            latest.setdefault(version.contract_id, version)
         rows: list[ContractTargetModel] = []
         for contract in contracts:
-            version = (
-                await self.db.execute(
-                    select(ContractVersionModel)
-                    .where(
-                        ContractVersionModel.contract_id == contract.id,
-                        ContractVersionModel.is_deleted.is_(False),  # noqa: E712
-                    )
-                    .order_by(ContractVersionModel.version_no.desc())
-                    .limit(1)
-                )
-            ).scalars().first()
+            version = latest.get(contract.id)
             if version is not None:
                 rows.extend(self._snapshot_targets(contract.id, version.snapshot))
-                continue
+        fallback_ids = [contract.id for contract in contracts if contract.id not in latest]
+        if fallback_ids:
             live = (
                 await self.db.execute(
                     select(ContractTargetModel).where(
-                        ContractTargetModel.contract_id == contract.id,
+                        ContractTargetModel.contract_id.in_(fallback_ids),
                         ContractTargetModel.is_deleted.is_(False),  # noqa: E712
                         ContractTargetModel.index_name.is_not(None),
                         ContractTargetModel.index_name != "",
