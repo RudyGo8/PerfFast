@@ -15,6 +15,7 @@ def test_inbox_meta_lists_business_flows(test_client: TestClient, auth_headers: 
         "contract_sign",
         "index_change",
         "review",
+        "perf_summary",
     }
     assert [kind["value"] for kind in data["kinds"]] == ["todo", "done", "initiated", "cc"]
 

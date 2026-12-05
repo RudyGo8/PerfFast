@@ -18,7 +18,7 @@ from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
-from app.modules.perf.review.model import PerfSummaryModel, PerfSummaryRuleModel, ScoreReviewModel
+from app.modules.perf.review.model import PerfSummaryModel, PerfSummaryRuleModel, ScoreReviewModel, SelfEvalModel
 from app.modules.perf.review.schema import SummaryQueryParam
 from app.modules.perf.review.service import SummaryService
 from app.modules.system.dept.model import DeptModel
@@ -55,6 +55,40 @@ def _seed_reviews(db) -> None:
             ScoreReviewModel(period_id=1, dept_id=11, status="finalized", final_score=Decimal("80")),
             ScoreReviewModel(period_id=1, dept_id=13, status="pending_coo", final_score=Decimal("50")),
             ScoreReviewModel(period_id=1, dept_id=14, status="finalized", final_score=Decimal("0")),
+            # P7 `contract-evaluation/v1` 以自评行为部门入口；无自评行的部门不进入评价契约
+            SelfEvalModel(
+                id=1,
+                period_id=1,
+                dept_id=11,
+                dept_name="部门D001",
+                index_name="指标A",
+                index_category="业务指标",
+                weight=Decimal("100"),
+                status="submitted",
+                self_score=Decimal("80"),
+            ),
+            SelfEvalModel(
+                id=2,
+                period_id=1,
+                dept_id=13,
+                dept_name="部门D003",
+                index_name="指标B",
+                index_category="业务指标",
+                weight=Decimal("100"),
+                status="submitted",
+                self_score=Decimal("50"),
+            ),
+            SelfEvalModel(
+                id=3,
+                period_id=1,
+                dept_id=14,
+                dept_name="部门D004",
+                index_name="指标C",
+                index_category="业务指标",
+                weight=Decimal("100"),
+                status="submitted",
+                self_score=Decimal("0"),
+            ),
         ]
     )
 

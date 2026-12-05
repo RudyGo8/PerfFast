@@ -283,6 +283,8 @@ class PerfSummaryModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_perf_summary"
     __table_args__ = (
         UniqueConstraint("period_id", "dept_id", name="uq_biz_perf_summary_period_dept"),
+        # 汇总页按周期 + 组织类型 + 状态筛选，统计与校验同条件复用该索引
+        Index("ix_biz_perf_summary_period_org", "period_id", "org_type", "status"),
         {"comment": "绩效汇总表"},
     )
 
@@ -311,6 +313,18 @@ class PerfSummaryModel(ModelMixin, UserMixin):
     head_name: Mapped[str] = mapped_column(String(100), nullable=False, default="", comment="被考核人姓名快照")
     org_type: Mapped[str] = mapped_column(String(50), nullable=False, default="", index=True, comment="组织类型（PBC 分组依据）")
     org_score_range: Mapped[str] = mapped_column(String(20), nullable=False, default="", comment="组织绩效赋分区间快照（如 0.8-1.3）")
+    # 稳定关联：重算时把「本次计算用了哪份合约、哪次评价结果」固化下来。
+    # 不建跨模块外键：合约调整/重签、评价重跑都不应级联改写已核定的汇总结果。
+    contract_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, index=True, comment="合约ID（计算时点）")
+    contract_uuid: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="合约UUID快照")
+    score_review_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="得分评审ID（计算时点）")
+    presentation_score_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="述职打分ID（计算时点）")
+    evaluation_snapshot: Mapped[dict | None] = mapped_column(
+        JSONType,
+        default=None,
+        nullable=True,
+        comment="评价结果输出契约快照（P7 输出：评审/述职/指标明细）",
+    )
     contract_final_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="经营合约初评最终分（0-100）")
     initial_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="初评排序（全周期按初评最终分）")
     no_team_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="去掉团队管理指标后的得分")
@@ -362,6 +376,12 @@ class PerfSummaryModel(ModelMixin, UserMixin):
         default="calculating",
         index=True,
         comment="状态（not_evaluated/pending_evaluation/calculating/coo_reviewed/ceo_reviewed/calibrated/archived）",
+    )
+    snapshot_version: Mapped[int | None] = mapped_column(
+        Integer, default=None, nullable=True, comment="最近一次冻结快照版本（biz_perf_summary_snapshot.version）"
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="归档时间（归档后只读，管理员亦不可改）"
     )
 
 
