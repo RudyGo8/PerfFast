@@ -18,7 +18,10 @@ from sqlalchemy import select
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.model import ContractModel, ContractVersionModel
-from app.modules.perf.review.model import PresentationScoreModel, ScoreReviewModel
+from app.modules.perf.demand.model import DataDemandModel
+from app.modules.perf.performance.model import PerfSummarySnapshotModel
+from app.modules.perf.performance.service import PerformanceService
+from app.modules.perf.review.model import PerfSummaryModel, PresentationScoreModel, ScoreReviewModel
 from app.modules.perf.review.schema import (
     InitialReviewApproveSchema,
     PresentationSaveSchema,
@@ -26,7 +29,7 @@ from app.modules.perf.review.schema import (
     ScoreReviewUpdateSchema,
     SelfEvalBatchSaveSchema,
 )
-from app.modules.perf.review.service import ReviewService, _parse_indicator_details
+from app.modules.perf.review.service import ReviewService, SummaryService, _parse_indicator_details
 from app.modules.system.dept.model import DeptModel
 from tests.contract_real_identities import RealActors, RealIdentityUnavailable, opened_real_db
 
@@ -97,6 +100,18 @@ async def real_db():
                     },
                 )
             )
+            db.add(
+                DataDemandModel(
+                    uuid="p73-real-evidence",
+                    period_id=actors.period_id,
+                    demand_content=f"{PREFIX}数据采集佐证",
+                    provider_dept_id=actors.dept_id,
+                    applied_depts=[{"dept_id": actors.dept_id, "dept_name": dept.name if dept else ""}],
+                    supporting_indexes=[{"index_id": 1, "index_uuid": "p73-u1", "index_name": TARGETS[0][1]}],
+                    status="completed",
+                    update_note="已提供实际值",
+                )
+            )
             await db.flush()
             yield db, actors
     except RealIdentityUnavailable as exc:
@@ -132,6 +147,11 @@ async def test_review_p73_p76_real_pg(real_db) -> None:
     ops = ReviewService(actors.auth("president_office_ops"), db)
     emt = ReviewService(actors.auth("emt"), db)
     coo = ReviewService(actors.auth("coo"), db)
+
+    self_eval = await head.list_self_eval(period_code="26H2", dept_id=actors.dept_id)
+    evidence = next(item.evidence for group in self_eval.groups for item in group.items if item.contract_target_id == TARGETS[0][0])
+    assert self_eval.evidence_contract_version == "data-collection-evidence/v1"
+    assert any(item.demand_content == f"{PREFIX}数据采集佐证" for item in evidence)
 
     # P7.3 初审：自评提交后逐项打分（含评价意见）并生成得分评审。
     await head.save_self_eval(data=_save_payload(actors))
@@ -239,3 +259,32 @@ async def test_review_p73_p76_real_pg(real_db) -> None:
     assert dept.presentation is not None and dept.presentation.final_score == Decimal("89.33")
     assert dept.items[0].review_comment == "重点交付提前完成"
     assert dept.items[0].review_initial_comment == "交付质量高"
+
+    await SummaryService(actors.auth("president_office_ops"), db).recalculate("26H2")
+    summary = (
+        await db.scalars(
+            select(PerfSummaryModel).where(
+                PerfSummaryModel.period_id == actors.period_id,
+                PerfSummaryModel.dept_id == actors.dept_id,
+                PerfSummaryModel.is_deleted.is_(False),
+            )
+        )
+    ).one()
+    assert summary.score_review_id == row.id
+    assert summary.presentation_score_id == stored.id
+    assert summary.evaluation_snapshot["contract_version"] == "contract-evaluation/v1"
+    assert [item["contract_target_id"] for item in summary.evaluation_snapshot["items"]] == [target[0] for target in TARGETS]
+
+    performance = PerformanceService(actors.auth("president_office_ops"), db)
+    first = await performance.freeze(summary.id)
+    second = await performance.freeze(summary.id)
+    assert first.version is not None and second.version == first.version + 1
+    snapshots = (
+        await db.scalars(
+            select(PerfSummarySnapshotModel)
+            .where(PerfSummarySnapshotModel.summary_id == summary.id)
+            .order_by(PerfSummarySnapshotModel.version)
+        )
+    ).all()
+    assert [item.version for item in snapshots] == [first.version, second.version]
+    assert all(item.snapshot["summary"]["snapshot_version"] == item.version for item in snapshots)

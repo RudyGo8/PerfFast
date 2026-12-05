@@ -32,7 +32,9 @@ interface Session {
 
 async function signIn(request: APIRequestContext, project: string): Promise<Session> {
   const account = readAccounts()[project];
+  if (!account) throw new Error(`缺少 Playwright 角色配置：${project}`);
   const login = await request.post(`${API}/system/auth/login`, {
+    maxRedirects: 0,
     form: { username: account.username, password: account.password },
   });
   const body = await login.json();
@@ -40,6 +42,7 @@ async function signIn(request: APIRequestContext, project: string): Promise<Sess
   const headers = { Authorization: `Bearer ${body.data.access_token}` };
   const switched = await request.post(`${API}/perf/user/identity/switch`, {
     headers,
+    maxRedirects: 0,
     data: { key: account.identityKey },
   });
   expect((await switched.json()).data?.active, `${project} 身份切换失败`).toBe(account.identityKey);

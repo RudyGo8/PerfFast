@@ -94,7 +94,8 @@ test.describe("P8 组织绩效汇总", () => {
     await expect(rows).toHaveCount(filteredItems.length);
 
     // 关键字：按部门名检索应只返回命中的行
-    const keyword = filteredItems[0].dept_name as string;
+    const keyword = filteredItems[0]?.dept_name;
+    if (typeof keyword !== "string" || !keyword) throw new Error("汇总行缺少部门名称");
     const searched = page.waitForResponse((response) => {
       if (!matches(response, LIST, "GET")) return false;
       return new URL(response.url()).searchParams.get("keyword") === keyword;
@@ -155,7 +156,9 @@ test.describe("P8 组织绩效汇总", () => {
     expect(typeof payload.rule_configured).toBe("boolean");
     expect((payload.anomalies as Array<Record<string, unknown>>).map((item) => item.code)).toContain("NOT_EVALUATED");
     expect(payload.versions).toEqual([]);
-    await expect(drawer.getByText(String(items[targetIndex].dept_name ?? "")).first()).toBeVisible();
+    const deptName = items[targetIndex]?.dept_name;
+    if (typeof deptName !== "string" || !deptName) throw new Error("汇总详情缺少部门名称");
+    await expect(drawer.getByText(deptName).first()).toBeVisible();
   });
 
   test("历史周期与版本入口：没有冻结版本时不伪造", async ({ page }) => {

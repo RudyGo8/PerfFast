@@ -32,9 +32,11 @@ function pathOf(response: { url(): string }) {
 }
 
 async function openContext(browser: Browser, baseURL: string, accounts: Accounts, name: string) {
+  const account = accounts[name];
+  if (!account) throw new Error(`缺少 Playwright 角色配置：${name}`);
   const context: BrowserContext = await browser.newContext({ baseURL, serviceWorkers: "block" });
   const page = await context.newPage();
-  await signIn(page, accounts[name], baseURL);
+  await signIn(page, account, baseURL);
   return { context, page };
 }
 
