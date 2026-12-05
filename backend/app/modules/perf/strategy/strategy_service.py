@@ -926,6 +926,10 @@ class StrategyService:
                 # （否则一次保存就能把本部门结果扩散成全员可见）。
                 if item.dept_id is None or item.dept_id not in editor_depts:
                     raise CustomException(msg="无权填报该部门的季度跟踪", code=RET.FORBIDDEN.code)
+                # 已有行属于其他部门（或一级策略级行）时不允许借 UPSERT 改写归属：
+                # 授权部门恰好也承接同一策略时，否则 A 部门编辑者能把 B 部门的结果改成自己的。
+                if row is not None and row.dept_id != item.dept_id:
+                    raise CustomException(msg="无权修改其他部门已填报的季度跟踪", code=RET.FORBIDDEN.code)
             if (
                 item.dept_id is not None
                 and (row is None or item.dept_id != row.dept_id)

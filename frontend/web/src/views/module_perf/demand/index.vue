@@ -46,11 +46,16 @@
         </div>
       </div>
       <div class="px-3 pb-3">
-        <div class="mb-1 flex items-center justify-between text-xs text-(--el-text-color-secondary)">
+        <div
+          class="mb-1 flex items-center justify-between text-xs text-(--el-text-color-secondary)"
+        >
           <span>{{ t("module_perf.demand.completionRate") }}</span>
           <span>{{ progress?.completion_rate ?? 0 }}%</span>
         </div>
-        <ElProgress :percentage="Math.min(progress?.completion_rate ?? 0, 100)" :show-text="false" />
+        <ElProgress
+          :percentage="Math.min(progress?.completion_rate ?? 0, 100)"
+          :show-text="false"
+        />
       </div>
 
       <!-- 请求失败：保留重试入口，不把失败伪装成空列表 -->
@@ -197,12 +202,7 @@
                 {{ t("module_perf.demand.removeLink") }}
               </ElButton>
             </div>
-            <ElButton
-              v-if="fieldEditable('dataLinks')"
-              link
-              type="primary"
-              @click="addDataLink"
-            >
+            <ElButton v-if="fieldEditable('dataLinks')" link type="primary" @click="addDataLink">
               + {{ t("module_perf.demand.addLink") }}
             </ElButton>
           </div>
@@ -247,8 +247,14 @@
       <div v-if="detailRow" class="flex flex-col gap-4 pb-4">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-lg font-semibold">{{ detailRow.demand_content }}</span>
-          <ElTag :type="statusMeta(detailRow).type" size="small">{{ statusMeta(detailRow).label }}</ElTag>
-          <ElTag v-if="detailRow.is_overdue && detailRow.status !== 'completed'" type="danger" size="small">
+          <ElTag :type="statusMeta(detailRow).type" size="small">{{
+            statusMeta(detailRow).label
+          }}</ElTag>
+          <ElTag
+            v-if="detailRow.is_overdue && detailRow.status !== 'completed'"
+            type="danger"
+            size="small"
+          >
             {{ t("module_perf.demand.status.overdue") }}
           </ElTag>
         </div>
@@ -277,7 +283,11 @@
           </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.demand.supportingIndexes')" :span="2">
             <div class="flex flex-wrap gap-1">
-              <ElTag v-for="ref in detailRow.supporting_indexes ?? []" :key="ref.index_id ?? ref.id" size="small">
+              <ElTag
+                v-for="ref in detailRow.supporting_indexes ?? []"
+                :key="ref.index_id ?? ref.id"
+                size="small"
+              >
                 {{ ref.index_name || ref.name }}
               </ElTag>
               <span v-if="!detailRow.supporting_indexes?.length">—</span>
@@ -336,7 +346,9 @@
             {{ t("module_perf.demand.feedbackFrom", { name: detailRow.feedback_by_name || "—" }) }}
           </template>
           <div>{{ detailRow.feedback }}</div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">{{ detailRow.feedback_at }}</div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ detailRow.feedback_at }}
+          </div>
         </ElAlert>
 
         <div>
@@ -370,10 +382,7 @@
       </div>
       <template #footer>
         <div class="flex flex-wrap items-center justify-end gap-2">
-          <ElButton
-            v-if="detailRow && canEditRow(detailRow)"
-            @click="handleEdit(detailRow)"
-          >
+          <ElButton v-if="detailRow && canEditRow(detailRow)" @click="handleEdit(detailRow)">
             {{ t("module_perf.demand.editAction") }}
           </ElButton>
           <ElButton
@@ -465,7 +474,7 @@ const STATUS_TRANSITIONS: Record<DataDemandStatus, DataDemandStatus[]> = {
 const canOps = computed(() =>
   Boolean(
     userStore.info?.admin_privilege ||
-      userStore.info?.roles?.some((role) => role.code === "president_office_ops")
+    userStore.info?.roles?.some((role) => role.code === "president_office_ops")
   )
 );
 const canAssign = computed(() => canOps.value && hasAuth("module_perf:demand:status"));
@@ -478,11 +487,18 @@ const currentUserId = computed(() => Number(userStore.info?.id));
 function ownsRow(row: PerfDemandItem) {
   return row.owner_id != null && Number(row.owner_id) === currentUserId.value;
 }
+// 填报段没有编辑权时（如只读的部门负责人）不显示编辑/流转，避免出现必然 403 的按钮
+function canFill() {
+  return fieldEditable("updateNotes");
+}
 function canEditRow(row: PerfDemandItem) {
-  return hasAuth("module_perf:demand:edit") && (canOps.value || isEditor.value || ownsRow(row));
+  return (
+    hasAuth("module_perf:demand:edit") &&
+    (canOps.value || ((isEditor.value || ownsRow(row)) && canFill()))
+  );
 }
 function canOperateRow(row: PerfDemandItem) {
-  return canOps.value || ownsRow(row);
+  return canOps.value || (ownsRow(row) && canFill());
 }
 
 type DemandSearchForm = {
@@ -504,7 +520,12 @@ const progress = ref<PerfDemandProgress>();
 const currentPeriodCode = ref<string>();
 
 const progressCards = computed(() => [
-  { key: "total", label: t("module_perf.demand.progressTotal"), value: progress.value?.total ?? 0, class: "" },
+  {
+    key: "total",
+    label: t("module_perf.demand.progressTotal"),
+    value: progress.value?.total ?? 0,
+    class: "",
+  },
   {
     key: "pending",
     label: t("module_perf.demand.status.pending_takeover"),
@@ -596,7 +617,10 @@ function statusLabel(status: DataDemandStatus): string {
 }
 
 function appliedDeptNames(row: PerfDemandItem): string {
-  return (row.applied_depts ?? []).map((item) => item.dept_name).filter(Boolean).join("、");
+  return (row.applied_depts ?? [])
+    .map((item) => item.dept_name)
+    .filter(Boolean)
+    .join("、");
 }
 
 function formatChange(value: unknown): string {
@@ -625,7 +649,8 @@ async function changeStatus(row: PerfDemandItem, target: DataDemandStatus) {
         t("module_perf.demand.feedbackTitle"),
         {
           inputType: "textarea",
-          inputValidator: (value) => (value?.trim() ? true : t("module_perf.demand.feedbackRequired")),
+          inputValidator: (value) =>
+            value?.trim() ? true : t("module_perf.demand.feedbackRequired"),
         }
       );
       feedback = result.value.trim();
@@ -737,9 +762,10 @@ const {
         prop: "supporting_indexes",
         label: t("module_perf.demand.supportingIndexes"),
         width: 100,
-        formatter: (row: PerfDemandItem) => t("module_perf.demand.indexCount", {
-          count: row.supporting_indexes?.length ?? 0,
-        }),
+        formatter: (row: PerfDemandItem) =>
+          t("module_perf.demand.indexCount", {
+            count: row.supporting_indexes?.length ?? 0,
+          }),
       },
       {
         prop: "provider_dept_name",
@@ -887,7 +913,9 @@ function cacheIndexRefs(refs: PerfDemandForm["supporting_indexes"]) {
 const indexSelectOptions = computed(() => {
   const selected = selectedIndexIds.value
     .map((id) => indexCache.value.get(id))
-    .filter((option): option is { value: number; label: string; item?: PerfIndexItem } => Boolean(option));
+    .filter((option): option is { value: number; label: string; item?: PerfIndexItem } =>
+      Boolean(option)
+    );
   const merged = new Map<number, { value: number; label: string }>();
   [...indexOptions.value, ...selected].forEach((option) =>
     merged.set(option.value, { value: option.value, label: option.label })
@@ -962,7 +990,11 @@ async function loadHistory(id: number) {
 const assignDialogVisible = ref(false);
 const assignLoading = ref(false);
 const assignTarget = ref<PerfDemandItem>();
-const assignForm = ref<{ provider_dept_id?: number; owner_id?: number | null; deadline?: string | null }>({});
+const assignForm = ref<{
+  provider_dept_id?: number;
+  owner_id?: number | null;
+  deadline?: string | null;
+}>({});
 
 const assignFormItems = computed<FormItem[]>(() => [
   {

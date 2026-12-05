@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, asc, delete, desc, exists, func, or_, select
+from sqlalchemy import and_, asc, delete, desc, exists, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
@@ -48,7 +48,7 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
-from app.modules.perf.org.model import DeptProfileModel
+from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel
 from app.modules.perf.org.scope import (
     get_user_role_codes,
     period_accessible,
@@ -57,7 +57,8 @@ from app.modules.perf.org.scope import (
 )
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
-from app.modules.system.user.model import UserModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 from .demand_schema import (
     DataDemandAssignSchema,
@@ -297,16 +298,27 @@ class DataDemandService:
         """
         period = await self._resolve_period(period_code)
         scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION, period.id)
-        if dept_id is not None:
-            if scope is not None and dept_id not in scope:
+        if dept_id is not None and scope is not None and dept_id not in scope:
+            # 数据提供人没有部门授予，但本人承接的需求应可被 P7 引用（与列表 owner 范围一致）。
+            role_codes = await get_user_role_codes(self.auth, self.db)
+            owns = False
+            if ROLE_DATA_PROVIDER in role_codes:
+                owns = await self.db.scalar(
+                    select(DataDemandModel.id).where(
+                        DataDemandModel.period_id == period.id,
+                        DataDemandModel.provider_dept_id == dept_id,
+                        DataDemandModel.owner_id == self.auth.user.id,
+                        DataDemandModel.is_deleted.is_(False),
+                    ).limit(1)
+                ) is not None
+            if not owns:
                 raise CustomException(msg="无权访问该数据", code=RET.FORBIDDEN.code)
-        elif scope is not None and not scope:
-            return DemandEvidenceSchema(period_code=period.period_code, dept_id=dept_id)
 
         stmt = select(DataDemandModel).where(
             DataDemandModel.period_id == period.id,
             DataDemandModel.is_deleted.is_(False),
         )
+        stmt = stmt.where(await self._scope_filter())
         if dept_id is not None:
             stmt = stmt.where(
                 or_(
@@ -315,18 +327,6 @@ class DataDemandService:
                         select(DataDemandDeptModel.id).where(
                             DataDemandDeptModel.demand_id == DataDemandModel.id,
                             DataDemandDeptModel.dept_id == dept_id,
-                        )
-                    ),
-                )
-            )
-        elif scope is not None:
-            stmt = stmt.where(
-                or_(
-                    DataDemandModel.provider_dept_id.in_(scope),
-                    exists(
-                        select(DataDemandDeptModel.id).where(
-                            DataDemandDeptModel.demand_id == DataDemandModel.id,
-                            DataDemandDeptModel.dept_id.in_(scope),
                         )
                     ),
                 )
@@ -404,6 +404,15 @@ class DataDemandService:
 
         user_id = self.auth.user.id
         status = data.status or DEMAND_PENDING_TAKEOVER
+        # 新建即完成必须与状态流转同一口径：没有填报内容就没有可引用的证据，
+        # 否则绕过 `change_status` 的校验直接造出一条「已完成但无数据」的记录。
+        if status == DEMAND_COMPLETED and not (
+            (data.update_note or "").strip() or data.attachments or data.data_links
+        ):
+            raise CustomException(
+                msg="请先填写承接说明、上传数据附件或数据链接后再提交",
+                code=RET.CONFLICT.code,
+            )
         row = DataDemandModel(
             period_id=data.period_id,
             demand_content=data.demand_content,
@@ -509,7 +518,9 @@ class DataDemandService:
         """分配数据需求：运营把需求指派给承接部门/负责人。
 
         参考 Frappe `ToDo` 的分配语义：分配动作本身留痕（审计摘要 + 负责人快照），
-        负责人留空时按部门负责人自动带出；不伪造负责人。
+        负责人留空时按部门负责人自动带出；不伪造负责人。部门负责人只有同时具备填报权
+        （数据提供人，或该部门的数据合集辅助编辑者）才会被带出，否则保留「待认领」，
+        避免出现被指派但改不了任何字段的死角。
         """
         row = await self._get_or_404(id=id)
         if not await self._is_ops():
@@ -535,7 +546,8 @@ class DataDemandService:
                     UserModel.is_deleted.is_(False),
                 )
             )
-            if head is not None:
+            if head is not None and await self._can_fill_dept(user_id=head, dept_id=data.provider_dept_id,
+                                                               period_id=row.period_id):
                 owner_id = head
                 owner_name = await self._resolve_owner_name(owner_id=head)
 
@@ -670,24 +682,53 @@ class DataDemandService:
         return await self._apply_scope(stmt)
 
     async def _apply_scope(self, stmt: Any) -> Any:
-        """套用数据范围：承接部门 / 涉及应用部门 / 本人承接。
+        """套用数据范围：承接部门 / 涉及应用部门 / 本人承接。"""
+        return stmt.where(await self._scope_filter())
 
-        数据提供人（data_provider）没有部门授予，只看本人承接；不再为每个周期
-        单独解析一次可用性（旧实现按周期循环调用 `period_accessible`，周期越多越多查）。
+    async def _scope_filter(self) -> Any:
+        """列表、进度、证据共用的数据范围表达式。
+
+        承接部门走 P1 的统一解析；涉及应用部门是数据合集特有的可见面（应用部门需要
+        看到自己消费的数据），与 `evidence(relation='applied')` 保持同一口径；数据提供人
+        没有部门授予，只看本人承接的有效周期需求。
         """
-        scope_filter = await period_dept_scope_filter(
+        provider_filter = await period_dept_scope_filter(
             self.auth, self.db, DataDemandModel.period_id, DataDemandModel.provider_dept_id, MODULE_DATA_COLLECTION,
         )
+        filters = [provider_filter, await self._applied_dept_filter()]
         role_codes = await get_user_role_codes(self.auth, self.db)
         if ROLE_DATA_PROVIDER in role_codes:
             active_periods = select(PeriodModel.id).where(
                 PeriodModel.is_deleted.is_(False), PeriodModel.status == 0,
             )
-            scope_filter = or_(
-                scope_filter,
-                and_(DataDemandModel.owner_id == self.auth.user.id, DataDemandModel.period_id.in_(active_periods)),
+            filters.append(
+                and_(DataDemandModel.owner_id == self.auth.user.id, DataDemandModel.period_id.in_(active_periods))
             )
-        return stmt.where(scope_filter)
+        return or_(*filters)
+
+    async def _applied_dept_filter(self) -> Any:
+        """涉及应用部门的数据范围，按周期解析（与 `period_dept_scope_filter` 同构）。"""
+        if await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION, None) is None:
+            return true()
+        periods = await self.db.scalars(select(PeriodModel.id).where(PeriodModel.is_deleted.is_(False)))
+        filters: list[Any] = []
+        for period_id in periods:
+            scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_DATA_COLLECTION, period_id)
+            if scope is None:
+                filters.append(DataDemandModel.period_id == period_id)
+            elif scope:
+                filters.append(
+                    and_(
+                        DataDemandModel.period_id == period_id,
+                        exists(
+                            select(DataDemandDeptModel.id).where(
+                                DataDemandDeptModel.demand_id == DataDemandModel.id,
+                                DataDemandDeptModel.dept_id.in_(scope),
+                            )
+                        ),
+                    )
+                )
+        return or_(false(), *filters)
 
     @staticmethod
     def _apply_status_filter(stmt: Any, status: str) -> Any:
@@ -775,6 +816,9 @@ class DataDemandService:
             return
         if row.provider_dept_id in scope:
             return
+        applied_dept_ids = {dept.get("dept_id") for dept in (row.applied_depts or [])}
+        if applied_dept_ids & set(scope):
+            return
         raise CustomException(msg="无权访问该数据", code=RET.FORBIDDEN.code)
 
     async def _assert_fields(self, names: Iterable[str]) -> None:
@@ -849,6 +893,37 @@ class DataDemandService:
         if missing:
             raise CustomException(msg=f"所选涉及应用部门不存在：{missing}")
         return [{"dept_id": dept_id, "dept_name": names[dept_id]} for dept_id in ids]
+
+    async def _can_fill_dept(self, user_id: int, dept_id: int, period_id: int) -> bool:
+        """指定用户在该部门是否具备填报权：数据提供人，或该部门的数据合集辅助编辑者。
+
+        与字段权限基线（`BASELINE_EDIT_ROLES['data_collection']`）和 `_assert_can_edit`
+        同一口径：部门负责人若两者都不是，只能查看，不能作为承接负责人带出。
+        """
+        provider = await self.db.scalar(
+            select(UserRolesModel.user_id)
+            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+            .where(
+                UserRolesModel.user_id == user_id,
+                RoleModel.duty_code == ROLE_DATA_PROVIDER,
+                RoleModel.status == 0,
+                RoleModel.is_deleted.is_(False),
+            )
+            .limit(1)
+        )
+        if provider is not None:
+            return True
+        editor_grant = await self.db.scalar(
+            select(EditorAuthModel.id).where(
+                EditorAuthModel.user_id == user_id,
+                EditorAuthModel.dept_id == dept_id,
+                EditorAuthModel.module == MODULE_DATA_COLLECTION,
+                EditorAuthModel.status == 0,
+                EditorAuthModel.is_deleted.is_(False),
+                or_(EditorAuthModel.period_id.is_(None), EditorAuthModel.period_id == period_id),
+            ).limit(1)
+        )
+        return editor_grant is not None
 
     async def _resolve_owner_name(self, owner_id: int | None, require_active: bool = False) -> str | None:
         """按用户 ID 取姓名快照；未指定返回 None。"""

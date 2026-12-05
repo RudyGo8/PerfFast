@@ -84,7 +84,10 @@
         <template #left>
           <div class="flex flex-wrap items-center gap-2">
             <ElButton
-              v-hasPerm="'module_perf:strategy:maintain'"
+              v-if="
+                canEdit &&
+                (hasAuth('module_perf:strategy:maintain') || rows.some((row) => row.editable))
+              "
               type="primary"
               :icon="Check"
               :loading="saving"
