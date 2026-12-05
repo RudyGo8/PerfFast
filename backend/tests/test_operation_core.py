@@ -312,3 +312,27 @@ async def test_demand_index_snapshot_is_stable_when_library_renames(db):
     detail = await DataDemandService(ops_auth(), db).page(search=DataDemandQueryParam(period_code="26H2"))
     assert detail.items[0].supporting_indexes[0].index_name == "营业收入"
     assert await db.scalar(select(DataDemandIndexModel.index_name).where(DataDemandIndexModel.demand_id == demand_id)) == "营业收入"
+
+
+async def test_assign_skips_owner_without_fill_rights(db):
+    """部门负责人没有数据提供人角色、也没有该部门编辑授权时，不自动成为负责人。
+
+    字段权限基线只允许 data_provider / editor 填报，若把只读的部门负责人带出为负责人，
+    会出现「被指派但改不了任何字段」的死角。
+    """
+    await db.merge(DeptProfileModel(dept_id=1, dept_type="职能", head_id=12, head_name="编辑者"))
+    await db.flush()
+    demand_id = await create_demand(db)
+    assigned = await DataDemandService(ops_auth(), db).assign(
+        demand_id, DataDemandAssignSchema(provider_dept_id=1)
+    )
+    assert assigned.owner_id is None
+
+    # 该部门授予编辑者后，同一负责人即可被自动带出
+    await EditorAuthService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), db).create(
+        EditorAuthCreateSchema(dept_id=1, user_ids=[12], modules=[MODULE_DATA_COLLECTION])
+    )
+    assigned = await DataDemandService(ops_auth(), db).assign(
+        demand_id, DataDemandAssignSchema(provider_dept_id=1)
+    )
+    assert assigned.owner_id == 12 and assigned.owner_name == "编辑者"

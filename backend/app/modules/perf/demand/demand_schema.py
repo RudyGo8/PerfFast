@@ -14,6 +14,7 @@
 
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -27,6 +28,21 @@ from app.modules.perf.constants import ALL_DEMAND_STATUSES
 MAX_INDEX_REFS = 50
 MAX_ATTACHMENTS = 20
 MAX_DATA_LINKS = 20
+
+
+def validate_resource_url(value: str) -> str:
+    """附件与数据链接只允许站内相对路径或 http(s)。
+
+    前端用 `ElLink :href` 直接渲染这些地址，放行 `javascript:` / `data:` 会让承接方
+    把可执行脚本塞进运营或 P7 复核页，形成存储型 XSS。参考 Frappe File 只接受
+    受限 URL 前缀的做法，在入口处收敛协议。
+    """
+    if value.startswith("/") and not value.startswith("//"):
+        return value
+    parts = urlsplit(value)
+    if parts.scheme.lower() in {"http", "https"} and parts.netloc:
+        return value
+    raise ValueError("链接仅支持 http(s) 或站内相对路径")
 
 
 def ensure_status(status: str | None) -> str | None:
@@ -65,7 +81,11 @@ class DemandIndexRefSchema(BaseModel):
 
 
 class DemandAttachmentSchema(BaseModel):
-    """附件引用（文件由统一存储接口上传，这里只保存引用）。"""
+    """附件引用（响应/历史展示）。
+
+    读取侧不做协议校验：历史数据或迁移数据可能包含旧客户端写入的地址，
+    响应模型拦截会让整页证据无法打开；写入侧由 `DemandAttachmentInputSchema` 收敛。
+    """
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -75,13 +95,31 @@ class DemandAttachmentSchema(BaseModel):
     type: str | None = Field(default=None, max_length=100, description="文件类型")
 
 
+class DemandAttachmentInputSchema(DemandAttachmentSchema):
+    """附件写入校验：只接受 http(s) 或站内相对路径。"""
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        return validate_resource_url(value)
+
+
 class DemandDataLinkSchema(BaseModel):
-    """数据链接（云文档等外部来源）。"""
+    """数据链接（云文档等外部来源；读取侧不做协议校验）。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     label: str | None = Field(default=None, max_length=200, description="链接名称")
     url: str = Field(..., min_length=1, max_length=1000, description="链接地址")
+
+
+class DemandDataLinkInputSchema(DemandDataLinkSchema):
+    """数据链接写入校验：只接受 http(s) 或站内相对路径。"""
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        return validate_resource_url(value)
 
 
 class DataDemandOutSchema(BaseSchema):
@@ -152,10 +190,10 @@ class DataDemandCreateSchema(BaseModel):
     status: str | None = Field(default=None, description="状态（默认待承接）")
     remark: str | None = Field(default=None, max_length=2000, description="运营备注")
     update_note: str | None = Field(default=None, max_length=5000, description="承接部门更新说明")
-    attachments: list[DemandAttachmentSchema] = Field(
+    attachments: list[DemandAttachmentInputSchema] = Field(
         default_factory=list, description="附件引用", max_length=MAX_ATTACHMENTS
     )
-    data_links: list[DemandDataLinkSchema] = Field(
+    data_links: list[DemandDataLinkInputSchema] = Field(
         default_factory=list, description="数据链接", max_length=MAX_DATA_LINKS
     )
     dept_internal_note: str | None = Field(default=None, max_length=5000, description="部门内部备注")
@@ -185,10 +223,10 @@ class DataDemandUpdateSchema(BaseModel):
     deadline: datetime | None = Field(default=None, description="填报截止时间")
     remark: str | None = Field(default=None, max_length=2000, description="运营备注")
     update_note: str | None = Field(default=None, max_length=5000, description="承接部门更新说明")
-    attachments: list[DemandAttachmentSchema] | None = Field(
+    attachments: list[DemandAttachmentInputSchema] | None = Field(
         default=None, description="附件引用", max_length=MAX_ATTACHMENTS
     )
-    data_links: list[DemandDataLinkSchema] | None = Field(
+    data_links: list[DemandDataLinkInputSchema] | None = Field(
         default=None, description="数据链接", max_length=MAX_DATA_LINKS
     )
     dept_internal_note: str | None = Field(default=None, max_length=5000, description="部门内部备注")
@@ -324,7 +362,9 @@ __all__ = [
     "DataDemandQueryParam",
     "DataDemandStatusSchema",
     "DataDemandUpdateSchema",
+    "DemandAttachmentInputSchema",
     "DemandAttachmentSchema",
+    "DemandDataLinkInputSchema",
     "DemandDataLinkSchema",
     "DemandEvidenceItemSchema",
     "DemandEvidenceSchema",
