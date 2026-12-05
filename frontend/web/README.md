@@ -93,7 +93,12 @@ main.ts 启动
    VITE_API_BASE_URL=http://127.0.0.1:8016 pnpm dev --host 127.0.0.1 --port 5196 --strictPort
    ```
 
-3. 将已有账号的凭证保存在本 worktree 的 `playwright/.auth/accounts.json`，或通过 `E2E_ACCOUNTS_FILE` 指向仓库外的私有文件。每个键对应一个 Playwright 项目。`identityKey` 使用已授权的实际身份键，可从登录后的 `/api/v1/perf/user/identity/options` 响应取得。
+3. 所有 worktree 共用一份仓库外的私有账号配置 `~/.config/perffast/e2e/accounts.json`（目录 700、文件 600）。`E2E_ACCOUNTS_FILE` 可覆盖默认路径，未设置时读取该文件。每个键对应一个 Playwright 项目，值为 `username` / `password` / `identityKey`；`identityKey` 使用已授权的实际身份键，可从登录后的 `/api/v1/perf/user/identity/options` 响应取得。
+
+   ```bash
+   install -d -m 700 ~/.config/perffast/e2e
+   umask 077 && ${EDITOR:-vi} ~/.config/perffast/e2e/accounts.json
+   ```
 
    ```json
    {
@@ -110,9 +115,22 @@ main.ts 启动
    }
    ```
 
+   各业务验收复用的角色别名：
+
+   | 别名 | 业务角色 |
+   | --- | --- |
+   | `operations` / `ops` | 总裁办运营（`ops` 为合约链路历史别名） |
+   | `head` | 人力资源中心被考核人（合约编制与签署） |
+   | `department` / `other-department` | 总裁办与其他部门被考核人（数据需求隔离） |
+   | `provider` / `editor` | 数据提供人与辅助编辑者 |
+   | `emt` / `coo` / `ceo` | 分管 EMT、COO、CEO |
+   | `party-a` / `finance` / `hrbp` | 经营合约甲方签署、财务与人力 BP |
+
+   账号文件是**只读共享配置**：任何 worktree 都不得在 `playwright/.auth/` 下另存 `accounts.json`，也不得覆盖、删除或重建共享文件。读取时会校验文件权限必须为 600。
+
 4. 运行 `pnpm exec playwright install chromium` 安装浏览器，再运行 `E2E_BASE_URL=http://127.0.0.1:5196 pnpm test:e2e`。可用 `--project=operations` 只跑指定角色。
 
-业务验收用例从 `playwright/fixtures.ts` 导入 `test`。每个 worker 通过正常登录建立自己的 Redis 会话，通过现有接口选择业务身份，再让各测试的新浏览器上下文复用该 worker 的 `storageState`。认证文件按 worktree 和 worker 隔离并在正常退出时清理。凭证、Token 和 Cookie 都应留在本地。
+业务验收用例从 `playwright/fixtures.ts` 导入 `test`。每个 worker 通过正常登录建立自己的 Redis 会话，通过现有接口选择业务身份，再让各测试的新浏览器上下文复用该 worker 的 `storageState`。认证文件 `playwright/.auth/<project>-*/state.json` 按 worktree 和 worker 隔离并在正常退出时清理；同一账号被多个 worktree/worker 并发登录时，令牌与业务身份按会话独立保存，`playwright/session-isolation.spec.ts` 覆盖该场景。凭证、Token 和 Cookie 都应留在本地，不得提交 Git 或输出到日志。
 
 ## 目录结构（src）
 

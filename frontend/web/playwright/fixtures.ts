@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { Page, Response } from "@playwright/test";
@@ -93,6 +93,8 @@ export const test = base.extend<
     async ({ browser, account }, use, workerInfo) => {
       const baseURL = workerInfo.project.use.baseURL!;
       await mkdir(authDirectory, { recursive: true, mode: 0o700 });
+      // mkdir 的 mode 只对新建目录生效，已存在的目录也要收紧。
+      await chmod(authDirectory, 0o700);
       const directory = await mkdtemp(join(authDirectory, `${workerInfo.project.name}-`));
       const statePath = join(directory, "state.json");
       try {
