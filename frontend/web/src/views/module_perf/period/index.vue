@@ -62,6 +62,61 @@
             </template>
 
             <ElScrollbar v-loading="scheduleLoading" class="min-h-0 flex-1 px-3 pb-3">
+              <!-- 排期进度：与后端 /schedule/progress 同口径（逾期为未完成且结束日期已过） -->
+              <div v-if="activePeriodId" class="mb-3 rounded-md border border-(--el-border-color-lighter) p-3">
+                <div class="flex flex-wrap items-center gap-4 text-sm">
+                  <span>{{ t("module_perf.period.progressTotal") }} <b>{{ scheduleProgress?.total ?? 0 }}</b></span>
+                  <span class="text-(--el-text-color-secondary)">
+                    {{ t("module_perf.scheduleStatus.not_started") }} {{ scheduleProgress?.not_started ?? 0 }}
+                  </span>
+                  <span class="text-(--el-color-primary)">
+                    {{ t("module_perf.scheduleStatus.in_progress") }} {{ scheduleProgress?.in_progress ?? 0 }}
+                  </span>
+                  <span class="text-(--el-color-success)">
+                    {{ t("module_perf.scheduleStatus.completed") }} {{ scheduleProgress?.completed ?? 0 }}
+                  </span>
+                  <span class="text-(--el-color-danger)">
+                    {{ t("module_perf.scheduleStatus.overdue") }} {{ scheduleProgress?.overdue ?? 0 }}
+                  </span>
+                  <span class="ml-auto text-(--el-text-color-secondary)">
+                    {{ t("module_perf.period.completionRate") }} {{ scheduleProgress?.completion_rate ?? 0 }}%
+                  </span>
+                </div>
+                <ElProgress
+                  class="mt-2"
+                  :percentage="Math.min(scheduleProgress?.completion_rate ?? 0, 100)"
+                  :show-text="false"
+                />
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <ElSelect
+                    v-model="scheduleFilters.status"
+                    size="small"
+                    class="w-32"
+                    clearable
+                    :placeholder="t('module_perf.period.statusFilter')"
+                    @change="loadSchedules"
+                  >
+                    <ElOption
+                      v-for="item in scheduleStatusOptions"
+                      :key="item.value"
+                      :label="item.label"
+                      :value="item.value"
+                    />
+                  </ElSelect>
+                  <ElInput
+                    v-model="scheduleFilters.task_name"
+                    size="small"
+                    class="w-48"
+                    clearable
+                    :placeholder="t('module_perf.period.taskKeyword')"
+                    @clear="loadSchedules"
+                    @keyup.enter="loadSchedules"
+                  />
+                  <span v-if="scheduleFiltered" class="text-xs text-(--el-color-warning)">
+                    {{ t("module_perf.period.reorderDisabledTip") }}
+                  </span>
+                </div>
+              </div>
               <ElEmpty
                 v-if="!activePeriodId"
                 :image-size="80"
@@ -90,7 +145,7 @@
                     v-model="group.tasks"
                     :animation="150"
                     handle=".schedule-drag-handle"
-                    :disabled="!canEditSchedule"
+                    :disabled="!canEditSchedule || scheduleFiltered"
                     @end="handleReorder"
                   >
                     <div
@@ -100,7 +155,7 @@
                     >
                       <ElIcon
                         class="schedule-drag-handle cursor-move text-(--el-text-color-secondary)"
-                        :class="{ 'cursor-not-allowed opacity-40': !canEditSchedule }"
+                        :class="{ 'cursor-not-allowed opacity-40': !canEditSchedule || scheduleFiltered }"
                       >
                         <Rank />
                       </ElIcon>
@@ -111,7 +166,22 @@
                           {{ task.work_days ?? 0 }} 工作日 ·
                           {{ task.owner_name || ownerRoleLabel(task.owner_role) }}
                         </div>
+                        <!-- 轻量时间轴：任务在周期区间内的相对位置（不引入图表库） -->
+                        <div
+                          v-if="taskBar(task)"
+                          class="relative mt-1 h-1.5 w-full rounded bg-(--el-fill-color-light)"
+                          :title="`${task.start_date} ~ ${task.end_date}`"
+                        >
+                          <div
+                            class="absolute top-0 h-1.5 rounded"
+                            :class="task.is_overdue ? 'bg-(--el-color-danger)' : 'bg-(--el-color-primary)'"
+                            :style="taskBar(task)!"
+                          />
+                        </div>
                       </div>
+                      <ElTag v-if="task.is_overdue" type="danger" size="small">
+                        {{ t("module_perf.scheduleStatus.overdue") }}
+                      </ElTag>
                       <ElSelect
                         :model-value="task.status"
                         size="small"
@@ -133,6 +203,14 @@
                         @click="handleEditSchedule(task)"
                       >
                         {{ t("module_perf.period.editTask") }}
+                      </ElButton>
+                      <ElButton
+                        v-hasPerm="'module_perf:schedule:edit'"
+                        link
+                        type="danger"
+                        @click="handleDeleteSchedule(task)"
+                      >
+                        {{ t("module_perf.period.deleteTask") }}
                       </ElButton>
                     </div>
                   </VueDraggable>
@@ -215,9 +293,11 @@ defineOptions({
 import { Plus, Rank, Refresh } from "@element-plus/icons-vue";
 import { VueDraggable } from "vue-draggable-plus";
 import PerfPeriodAPI, { type PerfPeriodForm, type PerfPeriodItem } from "@/api/module_perf/period";
+import PerfUserAPI from "@/api/module_perf/user";
 import PerfScheduleAPI, {
   type PerfScheduleForm,
   type PerfScheduleItem,
+  type PerfScheduleProgress,
 } from "@/api/module_perf/schedule";
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
 import type { ScheduleStatus } from "@/api/module_perf/types";
@@ -262,6 +342,27 @@ const activePeriod = ref<PerfPeriodItem>();
 const scheduleGroups = ref<Array<{ phase: string; tasks: PerfScheduleItem[] }>>([]);
 const scheduleLoading = ref(false);
 const reordering = ref(false);
+const scheduleProgress = ref<PerfScheduleProgress>();
+const scheduleFilters = ref<{ status?: ScheduleStatus; task_name?: string }>({});
+const scheduleFiltered = computed(
+  () => Boolean(scheduleFilters.value.status || scheduleFilters.value.task_name)
+);
+const userOptions = ref<Array<{ label: string; value: number }>>([]);
+
+/** 任务在周期区间内的相对位置（百分比），无周期/任务日期时不画 */
+function taskBar(task: PerfScheduleItem) {
+  const periodStart = activePeriod.value?.start_date;
+  const periodEnd = activePeriod.value?.end_date;
+  if (!periodStart || !periodEnd || !task.start_date || !task.end_date) return undefined;
+  const start = new Date(periodStart).getTime();
+  const end = new Date(periodEnd).getTime();
+  const taskStart = new Date(task.start_date).getTime();
+  const taskEnd = new Date(task.end_date).getTime();
+  if (![start, end, taskStart, taskEnd].every(Number.isFinite) || end <= start) return undefined;
+  const left = Math.max(0, Math.min(100, ((taskStart - start) / (end - start)) * 100));
+  const width = Math.max(2, Math.min(100 - left, ((taskEnd - taskStart) / (end - start)) * 100));
+  return { left: `${left}%`, width: `${width}%` };
+}
 
 function periodRowActions(row: PerfPeriodItem): TableOperationAction[] {
   return [
@@ -346,15 +447,23 @@ async function selectPeriod(period: PerfPeriodItem) {
 async function loadSchedules() {
   if (!activePeriodId.value) {
     scheduleGroups.value = [];
+    scheduleProgress.value = undefined;
     return;
   }
   scheduleLoading.value = true;
   try {
-    const res = await PerfScheduleAPI.listSchedule({
-      period_id: activePeriodId.value,
-      page_no: 1,
-      page_size: 100,
-    });
+    const filters = Object.fromEntries(
+      Object.entries(scheduleFilters.value).filter(([, value]) => value !== "" && value != null)
+    );
+    const [res, progressRes] = await Promise.all([
+      PerfScheduleAPI.listSchedule({
+        period_id: activePeriodId.value,
+        page_no: 1,
+        page_size: 100,
+        ...filters,
+      }),
+      PerfScheduleAPI.getScheduleProgress(activePeriodId.value),
+    ]);
     const groupMap = new Map<string, PerfScheduleItem[]>();
     (res.data.data.items ?? []).forEach((task) => {
       const phase = task.phase || "未分组";
@@ -363,6 +472,7 @@ async function loadSchedules() {
       else groupMap.set(phase, [task]);
     });
     scheduleGroups.value = [...groupMap.entries()].map(([phase, tasks]) => ({ phase, tasks }));
+    scheduleProgress.value = progressRes.data.data;
   } finally {
     scheduleLoading.value = false;
   }
@@ -376,13 +486,29 @@ async function handleStatusChange(task: PerfScheduleItem, status: unknown) {
   try {
     await PerfScheduleAPI.updateScheduleStatus(Number(task.id), next);
     ElMessage.success(t("module_perf.period.statusSuccess"));
+    if (activePeriodId.value) {
+      const res = await PerfScheduleAPI.getScheduleProgress(activePeriodId.value);
+      scheduleProgress.value = res.data.data;
+    }
   } catch {
     task.status = previous;
   }
 }
 
+async function handleDeleteSchedule(task: PerfScheduleItem) {
+  if (!task.id) return;
+  try {
+    await confirmDelete(t("module_perf.period.deleteConfirm", { name: task.task_name ?? "" }));
+    await PerfScheduleAPI.deleteSchedule(Number(task.id));
+    ElMessage.success(t("module_perf.period.deleteSuccess"));
+    await loadSchedules();
+  } catch {
+    // 用户取消
+  }
+}
+
 async function handleReorder() {
-  if (!canEditSchedule.value || reordering.value) return;
+  if (!canEditSchedule.value || reordering.value || scheduleFiltered.value) return;
   const ids = scheduleGroups.value.flatMap((group) => group.tasks.map((task) => Number(task.id)));
   if (!ids.length) return;
   reordering.value = true;
@@ -533,6 +659,7 @@ const scheduleFormData = ref<PerfScheduleForm>({
   end_date: undefined,
   work_days: undefined,
   owner_role: "",
+  owner_id: undefined,
   status: "not_started",
   remark: undefined,
 });
@@ -542,7 +669,11 @@ const { dialogVisible: scheduleDialog } = useCrudDialog();
 
 /** 责任角色留空时按“未指派”提交，避免把空字符串写进枚举列 */
 function normalizeScheduleForm(form: PerfScheduleForm): PerfScheduleForm {
-  return { ...form, owner_role: form.owner_role ? form.owner_role : undefined };
+  return {
+    ...form,
+    owner_role: form.owner_role ? form.owner_role : undefined,
+    owner_id: form.owner_id || undefined,
+  };
 }
 
 const scheduleRules = reactive({
@@ -567,6 +698,7 @@ const {
     end_date: undefined,
     work_days: undefined,
     owner_role: "",
+    owner_id: undefined,
     status: "not_started",
     remark: undefined,
   },
@@ -642,6 +774,18 @@ const scheduleFormItems = computed<FormItem[]>(() => [
     },
   },
   {
+    key: "owner_id",
+    label: "责任人",
+    type: "select",
+    span: 12,
+    props: {
+      options: userOptions.value,
+      clearable: true,
+      filterable: true,
+      placeholder: "可选，指定到具体责任人",
+    },
+  },
+  {
     key: "status",
     label: "任务状态",
     type: "select",
@@ -674,7 +818,18 @@ async function handleEditSchedule(task: PerfScheduleItem) {
 }
 
 onMounted(async () => {
-  const res = await PerfRoleAPI.listRole();
-  roles.value = res.data.data ?? [];
+  const [roleRes, userRes] = await Promise.all([
+    PerfRoleAPI.listRole(),
+    PerfUserAPI.listUser({ page_no: 1, page_size: 100 }),
+  ]);
+  roles.value = roleRes.data.data ?? [];
+  userOptions.value = (userRes.data.data?.items ?? [])
+    .filter((user) => user.id != null)
+    .map((user) => ({
+      label: user.name
+        ? `${user.name}${user.username ? `（${user.username}）` : ""}`
+        : (user.username ?? ""),
+      value: Number(user.id),
+    }));
 });
 </script>

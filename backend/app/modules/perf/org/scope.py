@@ -287,6 +287,47 @@ async def _period_grants(db: AsyncSession, period_id: int) -> tuple[bool, dict[i
     return result
 
 
+async def editor_dept_ids(
+    auth: AuthSchema,
+    db: AsyncSession,
+    module: str | None,
+    period_id: int | None = None,
+) -> set[int]:
+    """当前用户在指定模块上被授权的部门集合（唯一读取入口）。
+
+    周期口径与 `role_dept_grants_map` 保持一致：未指定周期时，周期专属授权不能扩大权限；
+    指定周期时「全局授权 + 该周期授权」合并。季度跟踪等业务模块直接复用本函数，
+    不再各自拼 `EditorAuthModel` 查询。
+    """
+    if not auth.user or not auth.user.id:
+        return set()
+    cache = _scope_cache(db)
+    key = ("editor_depts", auth.user.id, module, period_id)
+    if key in cache:
+        return set(cache[key])
+
+    period_filter = (
+        EditorAuthModel.period_id.is_(None) if period_id is None
+        else or_(EditorAuthModel.period_id.is_(None), EditorAuthModel.period_id == period_id)
+    )
+    dept_ids = set(await db.scalars(
+        select(EditorAuthModel.dept_id).where(
+            EditorAuthModel.user_id == auth.user.id,
+            EditorAuthModel.status == 0,
+            EditorAuthModel.is_deleted.is_(False),
+            period_filter,
+            *(() if module is None else (EditorAuthModel.module == module,)),
+        )
+    ))
+    if dept_ids:
+        active = set(await db.scalars(select(DeptModel.id).where(
+            DeptModel.id.in_(dept_ids), DeptModel.status == 0, DeptModel.is_deleted.is_(False),
+        )))
+        dept_ids &= active
+    cache[key] = frozenset(dept_ids)
+    return dept_ids
+
+
 async def role_dept_grants_map(
     auth: AuthSchema,
     db: AsyncSession,
@@ -341,18 +382,7 @@ async def role_dept_grants_map(
 
     editors: set[int] = set()
     if any(role.duty == ROLE_EDITOR for role in direct):
-        # 周期未指定时，周期专属授予不能扩大权限。
-        period_filter = (
-            EditorAuthModel.period_id.is_(None) if period_id is None
-            else or_(EditorAuthModel.period_id.is_(None), EditorAuthModel.period_id == period_id)
-        )
-        stmt = select(EditorAuthModel.dept_id).where(
-            EditorAuthModel.user_id == auth.user.id, EditorAuthModel.status == 0,
-            EditorAuthModel.is_deleted.is_(False), period_filter,
-        )
-        if module:
-            stmt = stmt.where(EditorAuthModel.module == module)
-        editors = set(await db.scalars(stmt))
+        editors = await editor_dept_ids(auth, db, module, period_id)
 
     for role in roles:
         if role.duty is None:
@@ -539,6 +569,9 @@ async def period_dept_scope_filter(
     if period_id is not None:
         scope = await resolve_scope_dept_ids(auth, db, module, period_id)
         return true() if scope is None else dept_column.in_(scope)
+    # 全量角色（运营/COO/CEO/财务/管理员）与周期无关，直接放行，避免按周期逐个解析。
+    if await resolve_scope_dept_ids(auth, db, module, None) is None:
+        return true()
     periods = await db.scalars(select(PeriodModel.id).where(PeriodModel.is_deleted.is_(False)))
     filters = []
     for pid in periods:
@@ -567,6 +600,7 @@ __all__: Final = [
     "ScopeDeniedError",
     "apply_dept_scope",
     "assert_dept_readable",
+    "editor_dept_ids",
     "get_user_role_codes",
     "resolve_effective_scope",
     "resolve_scope_dept_ids",

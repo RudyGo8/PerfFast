@@ -28,6 +28,7 @@ from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
     INDEX_TYPE_STRATEGY,
     MODULE_CONTRACT,
+    MODULE_QUARTERLY_TRACKING,
     PROGRESS_GRADE_PERCENT,
     RISK_SEVERITY_ORDER,
     RISK_STATUS_ALIAS,
@@ -37,7 +38,7 @@ from app.modules.perf.constants import (
 from app.modules.perf.index.library_service import usable_index_conditions
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
+from app.modules.perf.org.scope import editor_dept_ids, get_user_role_codes, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import (
     StrategyL1Model,
@@ -192,9 +193,15 @@ class StrategyService:
         """战略主数据维护权（新增/修改/删除战略三表）。"""
         return await self._has_role(STRATEGY_MASTER_DATA_ROLES)
 
+    async def _tracking_editor_depts(self) -> set[int]:
+        """编辑者被授权填报季度跟踪的部门（P6.1 纳入统一编制授权，不另建授权表）。"""
+        return await editor_dept_ids(self.auth, self.db, MODULE_QUARTERLY_TRACKING)
+
     async def _can_fill_tracking(self) -> bool:
-        """季度进度填报权（详见 STRATEGY_TRACKING_FILL_ROLES 的待确认说明）。"""
-        return await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
+        """季度进度填报权：主数据维护角色，或持有 `quarterly_tracking` 授权的编辑者。"""
+        if await self._has_role(STRATEGY_TRACKING_FILL_ROLES):
+            return True
+        return bool(await self._tracking_editor_depts())
 
     async def _require_maintainer(self) -> None:
         if not await self._can_maintain():
@@ -738,8 +745,11 @@ class StrategyService:
         分页与数据范围过滤全部下推到 SQL，避免先全量装载再在内存切片。
         季度省略时按仪表盘同一口径回落到本周期最近填报季度，保证三个页面打开时看到同一份数据。
         """
-        editable = await self._can_fill_tracking()
-        scope = None if editable else await resolve_scope_dept_ids(self.auth, self.db)
+        maintainer = await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
+        editor_depts = set() if maintainer else await self._tracking_editor_depts()
+        scope = None if maintainer else await resolve_scope_dept_ids(
+            self.auth, self.db, MODULE_QUARTERLY_TRACKING
+        )
         user_id = self.auth.user.id
         quarter = search.quarter or await self._latest_quarter(search.period)
 
@@ -818,6 +828,11 @@ class StrategyService:
                 getattr(l1, f"{quarter}_target") if quarter in ("q1", "q2", "q3", "q4") else l1.annual_target
             )
             level2_count, index_bound_count = index_stats.get(l1.id, (0, 0))
+            # 编辑者按部门授权，只能编辑本部门已建立的跟踪行；一级策略级（dept_id 为空）行
+            # 影响多个承接部门，编辑者不能改（避免 A 部门改到 B 部门的结果）。
+            row_editable = maintainer or bool(
+                tracking is not None and tracking.dept_id is not None and tracking.dept_id in editor_depts
+            )
             items.append(
                 StrategyTrackingOutSchema(
                     id=tracking.id if tracking else None,
@@ -843,7 +858,7 @@ class StrategyService:
                     milestone_note=tracking.milestone_note if tracking else None,
                     revision=tracking.revision if tracking else 0,
                     recorded=tracking is not None,
-                    editable=editable,
+                    editable=row_editable,
                     level2_count=level2_count,
                     index_bound_count=index_bound_count,
                 )
@@ -860,6 +875,8 @@ class StrategyService:
     async def tracking_save(self, data: StrategyTrackingSaveSchema) -> int:
         """在同一事务内锁定一级策略、校验整批并只为实际变更保留历史。"""
         await self._require_tracking_writer()
+        maintainer = await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
+        editor_depts = set() if maintainer else await self._tracking_editor_depts()
         user_id = self.auth.user.id
         l1_ids = {item.strategy_l1_id for item in data.items}
         keys = {(item.strategy_l1_id, item.period, item.quarter) for item in data.items}
@@ -901,6 +918,11 @@ class StrategyService:
                 raise CustomException(msg="跟踪年度与所属战略年度不一致", code=RET.PARAMERR.code)
             if item.dept_id is not None and item.dept_id not in dept_names:
                 raise CustomException(msg="承接部门不存在或未启用", code=RET.NOT_FOUND.code)
+            if not maintainer:
+                # 编辑者必须显式携带授权部门；不允许用空 dept_id 把部门行改成一级策略级行
+                # （否则一次保存就能把本部门结果扩散成全员可见）。
+                if item.dept_id is None or item.dept_id not in editor_depts:
+                    raise CustomException(msg="无权填报该部门的季度跟踪", code=RET.FORBIDDEN.code)
             if (
                 item.dept_id is not None
                 and (row is None or item.dept_id != row.dept_id)
@@ -949,8 +971,8 @@ class StrategyService:
         if row is None:
             raise CustomException(msg="跟踪记录不存在", code=RET.NOT_FOUND.code)
         historical_scope = None
-        if not await self._can_fill_tracking():
-            scope = await resolve_scope_dept_ids(self.auth, self.db)
+        if not await self._has_role(STRATEGY_TRACKING_FILL_ROLES):
+            scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_QUARTERLY_TRACKING)
             l1 = await self._get_l1_or_404(row.strategy_l1_id)
             if scope is not None and l1.owner_id != self.auth.user.id:
                 inherited_scope = row.dept_id is None and await self.db.scalar(
