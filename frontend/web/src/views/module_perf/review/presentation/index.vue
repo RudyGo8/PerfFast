@@ -32,6 +32,19 @@
               :value="item.period_code"
             />
           </ElSelect>
+          <ElSelect
+            v-model="deptFilter"
+            style="width: 176px"
+            clearable
+            :placeholder="t('module_perf.presentationScore.filterDept')"
+          >
+            <ElOption
+              v-for="item in depts"
+              :key="item.id"
+              :label="item.name"
+              :value="item.id"
+            />
+          </ElSelect>
           <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
             t("module_perf.pageState.refresh")
           }}</ElButton>
@@ -348,6 +361,7 @@ const {
   defaultPeriodCode,
 } = useReviewOptions();
 const periodCode = ref("");
+const deptFilter = ref<number>();
 const list = ref<PerfPresentationScoreItem[]>([]);
 const loading = ref(false);
 const error = ref(false);
@@ -469,7 +483,10 @@ async function fetchList() {
   loading.value = true;
   error.value = false;
   try {
-    const res = await PerfReviewAPI.listPresentationScore({ period_code: periodCode.value });
+    const res = await PerfReviewAPI.listPresentationScore({
+      period_code: periodCode.value,
+      dept_id: deptFilter.value,
+    });
     list.value = res.data.data ?? [];
   } catch {
     error.value = true;
@@ -487,6 +504,15 @@ async function handleSave() {
   }
   if (judgeScores.value.length === 0) {
     ElMessage.warning(t("module_perf.presentationScore.judgeRequired"));
+    return;
+  }
+  const judgeNames = judgeScores.value.map((item) => item.judge_name.trim());
+  if (judgeNames.some((name) => !name)) {
+    ElMessage.warning(t("module_perf.presentationScore.judgeNameRequired"));
+    return;
+  }
+  if (new Set(judgeNames).size !== judgeNames.length) {
+    ElMessage.warning(t("module_perf.presentationScore.judgeDuplicate"));
     return;
   }
   saving.value = true;
@@ -511,5 +537,5 @@ onMounted(async () => {
   await fetchList();
 });
 
-watch(periodCode, () => void fetchList());
+watch([periodCode, deptFilter], () => void fetchList());
 </script>

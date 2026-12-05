@@ -14,6 +14,7 @@ def test_inbox_meta_lists_business_flows(test_client: TestClient, auth_headers: 
         "contract",
         "contract_sign",
         "index_change",
+        "initial_review",
         "review",
         "perf_summary",
     }

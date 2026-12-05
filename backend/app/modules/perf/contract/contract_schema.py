@@ -279,6 +279,9 @@ class ContractOutSchema(BaseSchema):
     can_sign: bool = Field(default=False, description="当前用户可签署该合约当前待签方")
     sign_party: Literal["a", "b"] | None = Field(default=None, description="当前用户可签署的签约方")
     can_reset_legacy: bool = Field(default=False, description="当前用户可执行历史在途兼容重置")
+    archived_at: DateTimeStr | None = Field(default=None, description="归档时间（归档后只读）")
+    archive_reason: str | None = Field(default=None, description="归档原因")
+    archived: bool = Field(default=False, description="是否已归档")
 
     @field_validator("approval_status", mode="before")
     @classmethod
@@ -480,3 +483,86 @@ class ContractSignedOutSchema(BaseModel):
         description="数据来源（signing=真实签约快照；backfill=历史重建快照；live=未冻结，读实时目标）",
     )
     targets: list[ContractSignedTargetOutSchema] = Field(default_factory=list, description="冻结指标明细")
+
+
+# ==================== P7.6 季度跟踪 / 归属人变更 / 归档 ====================
+
+
+class ContractTrackingQueryParam(BaseModel):
+    """季度跟踪查询条件。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    dept_id: int = Field(..., ge=1, description="部门ID")
+    quarter: str | None = Field(default=None, max_length=10, description="季度编码；为空取第一个未锁定季度")
+
+
+class ContractTrackingSaveItemSchema(BaseModel):
+    """单指标季度填报。"""
+
+    contract_target_id: int = Field(..., ge=1, description="合约指标明细ID")
+    plan_content: str = Field(default="", max_length=5000, description="季度计划")
+    actual_progress: str = Field(default="", max_length=5000, description="实际进展")
+    completion_rate: Decimal | None = Field(default=None, ge=0, le=100, description="完成率（0-100）")
+
+
+class ContractTrackingSaveSchema(BaseModel):
+    """批量保存季度跟踪（只追加 revisions，不回改历史）。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    dept_id: int = Field(..., ge=1, description="部门ID")
+    quarter: str = Field(..., min_length=1, max_length=10, description="季度编码")
+    submit: bool = Field(default=False, description="是否提交（提交后状态为 submitted）")
+    items: list[ContractTrackingSaveItemSchema] = Field(..., min_length=1, description="至少一项")
+
+
+class ContractTrackingItemSchema(BaseModel):
+    """季度跟踪行：指标快照 + 最新填报。"""
+
+    contract_target_id: int = Field(description="合约指标明细ID")
+    index_name: str = Field(description="指标名称快照")
+    index_type: str = Field(default="", description="指标类型")
+    annual_target: str = Field(default="", description="年度目标值")
+    weight: str | None = Field(default=None, description="权重")
+    quarter: str = Field(description="季度编码")
+    plan_content: str = Field(default="", description="季度计划")
+    actual_progress: str = Field(default="", description="实际进展")
+    completion_rate: Decimal | None = Field(default=None, description="完成率（0-100）")
+    status: str = Field(default="draft", description="状态（draft/submitted/locked/empty）")
+    revision_count: int = Field(default=0, description="历史填报次数")
+    updated_by_name: str | None = Field(default=None, description="最近填报人")
+    updated_time: DateTimeStr | None = Field(default=None, description="最近填报时间")
+
+
+class ContractTrackingOutSchema(BaseModel):
+    """季度跟踪整表。"""
+
+    period_code: str = Field(description="周期编码")
+    dept_id: int = Field(description="部门ID")
+    dept_name: str = Field(default="", description="部门名称")
+    quarter: str = Field(description="当前季度")
+    quarter_options: list[str] = Field(default_factory=list, description="本周期可选季度")
+    locked: bool = Field(default=False, description="当前季度是否已锁定（结束后只读）")
+    items: list[ContractTrackingItemSchema] = Field(default_factory=list, description="指标填报")
+
+
+class ContractTransferSchema(BaseModel):
+    """合约归属人变更（管理员，设计 §4.10.2）。"""
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    new_party_b_id: int = Field(..., ge=1, description="新负责人用户ID")
+    reason: str = Field(..., min_length=1, max_length=500, description="变更原因")
+
+
+class ContractArchiveSchema(BaseModel):
+    """按周期一键归档（管理员，设计 §4.10.2/§4.10.3）。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    reason: str = Field(default="", max_length=500, description="归档原因")
+
+
+class ContractArchiveOutSchema(BaseModel):
+    """归档结果。"""
+
+    archived_count: int = Field(default=0, description="本次归档合约数")
+    skipped_count: int = Field(default=0, description="未满足考核完成而跳过的合约数")
+    dept_names: list[str] = Field(default_factory=list, description="已归档部门")

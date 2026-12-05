@@ -71,6 +71,9 @@
           <ElButton :icon="Download" :loading="exporting" @click="handleExport">
             {{ t("module_perf.contractSummary.export") }}
           </ElButton>
+          <ElButton v-if="isAdmin" type="warning" plain @click="openArchive">
+            {{ t("module_perf.contractSummary.archive") }}
+          </ElButton>
         </div>
       </div>
     </ElCard>
@@ -115,6 +118,91 @@
       :contract-id="activeContractId"
       @changed="refreshAll"
     />
+
+    <ElDialog
+      v-model="transferVisible"
+      :title="t('module_perf.contractSummary.transferTitle')"
+      width="520px"
+    >
+      <div class="space-y-3">
+        <div class="text-sm text-(--el-text-color-secondary)">
+          {{ transferRow?.dept_name }} · {{ transferRow?.party_b_name || "—" }}
+        </div>
+        <ElSelect
+          v-model="transferUserId"
+          filterable
+          :loading="userLoading"
+          style="width: 100%"
+          :placeholder="t('module_perf.contractSummary.transferOwner')"
+        >
+          <ElOption
+            v-for="item in userOptions"
+            :key="item.id"
+            :label="`${item.name}（${item.username}）`"
+            :value="item.id ?? 0"
+            :disabled="!item.id"
+          />
+        </ElSelect>
+        <ElInput
+          v-model="transferReason"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('module_perf.contractSummary.transferReason')"
+        />
+      </div>
+      <template #footer>
+        <ElButton @click="transferVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="transferLoading"
+          :disabled="!transferUserId || !transferReason.trim()"
+          @click="handleTransfer"
+        >
+          {{ t("module_perf.contractSummary.transferConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="archiveVisible"
+      :title="t('module_perf.contractSummary.archive')"
+      width="520px"
+    >
+      <div class="space-y-3">
+        <ElSelect
+          v-model="archivePeriodCode"
+          style="width: 100%"
+          :placeholder="t('module_perf.contractSummary.archivePeriod')"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.id"
+            :label="`${item.period_code} · ${item.name}`"
+            :value="item.period_code"
+          />
+        </ElSelect>
+        <ElInput
+          v-model="archiveReason"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('module_perf.contractSummary.archiveReason')"
+        />
+        <ElAlert type="warning" :closable="false" show-icon>
+          {{ t("module_perf.contractSummary.archiveHint") }}
+        </ElAlert>
+      </div>
+      <template #footer>
+        <ElButton @click="archiveVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="warning"
+          :loading="archiveLoading"
+          :disabled="!archivePeriodCode"
+          @click="handleArchive"
+        >
+          {{ t("module_perf.contractSummary.archiveConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -126,6 +214,7 @@ defineOptions({
 
 import { Download } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { useUserStore } from "@stores";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
@@ -136,6 +225,7 @@ import PerfContractAPI, {
   type PerfContractPeriodOption,
   type PerfContractStats,
 } from "@/api/module_perf/contract";
+import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
@@ -171,6 +261,21 @@ const stats = ref<PerfContractStats>({
 const exporting = ref(false);
 const detailVisible = ref(false);
 const activeContractId = ref<number>();
+const userStore = useUserStore();
+const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
+
+const transferVisible = ref(false);
+const transferRow = ref<PerfContractItem>();
+const transferUserId = ref<number>();
+const transferReason = ref("");
+const transferLoading = ref(false);
+const userLoading = ref(false);
+const userOptions = ref<PerfUserItem[]>([]);
+
+const archiveVisible = ref(false);
+const archivePeriodCode = ref("");
+const archiveReason = ref("");
+const archiveLoading = ref(false);
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
   return [
@@ -180,6 +285,14 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       artType: "view",
       perm: "module_perf:contract:query",
       run: () => openDetail(row),
+    },
+    {
+      key: "transfer",
+      label: t("module_perf.contractSummary.transferTitle"),
+      artType: "edit",
+      perm: "module_perf:contract:edit",
+      disabled: !isAdmin.value || row.archived,
+      run: () => void openTransfer(row),
     },
     {
       key: "reset",
@@ -198,8 +311,75 @@ function openDetail(row: PerfContractItem): void {
   detailVisible.value = true;
 }
 
-async function handleResetLegacy(row: PerfContractItem): Promise<void> {
-  if (!row.id || !row.can_reset_legacy) return;
+async function openTransfer(row: PerfContractItem): Promise<void> {
+  if (!row.id || row.archived) return;
+  transferRow.value = row;
+  transferUserId.value = undefined;
+  transferReason.value = "";
+  transferVisible.value = true;
+  userLoading.value = true;
+  try {
+    const res = await PerfUserAPI.listUser({ page_no: 1, page_size: 100 });
+    userOptions.value = res.data.data?.items ?? [];
+  } finally {
+    userLoading.value = false;
+  }
+}
+
+async function handleTransfer(): Promise<void> {
+  const row = transferRow.value;
+  if (!row?.id || !transferUserId.value || !transferReason.value.trim()) return;
+  transferLoading.value = true;
+  try {
+    await PerfContractAPI.transferContract({
+      contract_id: row.id,
+      new_party_b_id: transferUserId.value,
+      reason: transferReason.value.trim(),
+    });
+    ElMessage.success(t("module_perf.contractSummary.transferSuccess"));
+    transferVisible.value = false;
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    transferLoading.value = false;
+  }
+}
+
+function openArchive(): void {
+  archivePeriodCode.value =
+    periods.value.find((item) => item.id === periodId.value)?.period_code ??
+    periods.value[0]?.period_code ??
+    "";
+  archiveReason.value = "";
+  archiveVisible.value = true;
+}
+
+async function handleArchive(): Promise<void> {
+  if (!archivePeriodCode.value || archiveLoading.value) return;
+  archiveLoading.value = true;
+  try {
+    const res = await PerfContractAPI.archiveContract({
+      period_code: archivePeriodCode.value,
+      reason: archiveReason.value.trim(),
+    });
+    const result = res.data.data;
+    ElMessage.success(
+      t("module_perf.contractSummary.archiveResult", {
+        archived: result?.archived_count ?? 0,
+        skipped: result?.skipped_count ?? 0,
+      })
+    );
+    archiveVisible.value = false;
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    archiveLoading.value = false;
+  }
+}
+
+async function handleResetLegacy(row: PerfContractItem): Promise<void> {  if (!row.id || !row.can_reset_legacy) return;
   let reason: string;
   try {
     const result = await ElMessageBox.prompt(

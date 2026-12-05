@@ -154,6 +154,10 @@ export interface PerfContractItem extends BaseType {
   sign_party?: "a" | "b" | null;
   /** 当前用户可执行历史在途兼容重置 */
   can_reset_legacy?: boolean;
+  /** 归档时间（归档后只读） */
+  archived_at?: string | null;
+  archive_reason?: string | null;
+  archived?: boolean;
 }
 
 /** 版本差异中的单个字段变更（OpenMetadata / Frappe 风格） */
@@ -537,6 +541,88 @@ const PerfContractAPI = {
       data: body,
     });
   },
+
+  /** 合约指标季度跟踪（只追加，季度结束后只读） */
+  contractTracking(query: PerfContractTrackingQuery) {
+    return request<ApiResponse<PerfContractTracking>>({
+      url: `${API_PATH}/tracking`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  saveContractTracking(body: PerfContractTrackingPayload) {
+    return request<ApiResponse<PerfContractTracking>>({
+      url: `${API_PATH}/tracking/save`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 变更合约归属人（仅管理员） */
+  transferContract(body: { contract_id: number; new_party_b_id: number; reason: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/transfer`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 按周期一键归档（仅管理员，仅已签约且考核完成） */
+  archiveContract(body: { period_code: string; reason?: string }) {
+    return request<
+      ApiResponse<{ archived_count: number; skipped_count: number; dept_names: string[] }>
+    >({
+      url: `${API_PATH}/archive`,
+      method: "post",
+      data: body,
+    });
+  },
 };
 
 export default PerfContractAPI;
+
+export interface PerfContractTrackingItem {
+  contract_target_id: number;
+  index_name: string;
+  index_type: string;
+  annual_target: string;
+  weight?: string | null;
+  quarter: string;
+  plan_content: string;
+  actual_progress: string;
+  completion_rate?: number | string | null;
+  status: "draft" | "submitted" | "locked" | "empty";
+  revision_count: number;
+  updated_by_name?: string | null;
+  updated_time?: string | null;
+}
+
+export interface PerfContractTracking {
+  period_code: string;
+  dept_id: number;
+  dept_name: string;
+  quarter: string;
+  quarter_options: string[];
+  locked: boolean;
+  items: PerfContractTrackingItem[];
+}
+
+export interface PerfContractTrackingQuery {
+  period_code: string;
+  dept_id: number;
+  quarter?: string;
+}
+
+export interface PerfContractTrackingPayload {
+  period_code: string;
+  dept_id: number;
+  quarter: string;
+  submit?: boolean;
+  items: {
+    contract_target_id: number;
+    plan_content: string;
+    actual_progress: string;
+    completion_rate?: number | string | null;
+  }[];
+}

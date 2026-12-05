@@ -1731,7 +1731,28 @@
       "close": "关闭",
       "viewDetail": "详情",
       "approvalStatusAll": "审批状态",
-      "keywordPlaceholder": "部门 / 签署人"
+      "keywordPlaceholder": "部门 / 签署人",
+      "trackingTitle": "季度跟踪",
+      "trackingQuarter": "季度",
+      "trackingLocked": "季度已结束，只读",
+      "trackingOpen": "当前季度可填报",
+      "trackingHint": "记录只追加；季度结束后锁定，历史可在审计中心追溯。",
+      "trackingIndex": "指标",
+      "trackingWeight": "权重",
+      "trackingPlan": "季度计划",
+      "trackingProgress": "实际进展",
+      "trackingRate": "完成率（%）",
+      "trackingStatus": "状态",
+      "trackingStatusMap": {
+        "draft": "草稿",
+        "submitted": "已提交",
+        "locked": "已锁定",
+        "empty": "未填报"
+      },
+      "trackingSave": "保存跟踪",
+      "trackingSubmit": "提交跟踪",
+      "trackingSaved": "季度跟踪已保存",
+      "trackingSubmitted": "季度跟踪已提交"
     },
     "contractSummary": {
       "title": "合约总表",
@@ -1777,7 +1798,18 @@
         "rejected": "已驳回"
       },
       "filterSignStatus": "签约状态",
-      "legacyOnly": "仅看历史在途"
+      "legacyOnly": "仅看历史在途",
+      "transferTitle": "变更归属人",
+      "transferOwner": "选择新负责人",
+      "transferReason": "变更原因（必填）",
+      "transferConfirm": "确认变更",
+      "transferSuccess": "归属人已变更",
+      "archive": "一键归档",
+      "archivePeriod": "选择考核周期",
+      "archiveReason": "归档原因（可选）",
+      "archiveHint": "只归档已签约且考核完成（评价定稿且 COO/CEO 核定完成）的合约；归档后只读。",
+      "archiveConfirm": "确认归档",
+      "archiveResult": "已归档 {archived} 份，跳过 {skipped} 份未完成考核的合约"
     },
     "reviewStatus": {
       "draft": "草稿",
@@ -1882,7 +1914,10 @@
       "approveSuccess": "初审通过",
       "rejectPlaceholder": "请填写驳回原因",
       "confirmReject": "确认驳回",
-      "rejectSuccess": "已驳回"
+      "rejectSuccess": "已驳回",
+      "historyTitle": "初审历史",
+      "historyEmpty": "暂无初审记录",
+      "rejectReason": "驳回原因"
     },
     "scoreReview": {
       "title": "经营合约校准",
@@ -1949,7 +1984,11 @@
       "approveSuccess": "已通过，进入下一阶段",
       "rejectPlaceholder": "请填写驳回原因",
       "confirmReject": "确认驳回",
-      "rejectSuccess": "已驳回"
+      "rejectSuccess": "已驳回",
+      "historyTitle": "评审历史",
+      "historyEmpty": "暂无评审记录",
+      "reasonRequired": "指标「{name}」调整分数后必须填写调整原因",
+      "totalReasonRequired": "「{label}」调整分数后必须填写调整原因"
     },
     "presentationScore": {
       "title": "述职情况汇总",
@@ -1994,6 +2033,8 @@
       "save": "保存",
       "noPermission": "仅 EMT/COO/CEO/总裁办运营可进行述职打分",
       "judgeRequired": "评委打分不能为空",
+      "judgeNameRequired": "评委姓名不能为空",
+      "judgeDuplicate": "评委不能重复",
       "saveSuccess": "保存成功"
     },
     "perfSummary": {

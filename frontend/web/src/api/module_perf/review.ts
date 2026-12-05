@@ -587,6 +587,13 @@ const PerfReviewAPI = {
     });
   },
 
+  historyScoreReview(id: number) {
+    return request<ApiResponse<PerfSelfEvalHistory[]>>({
+      url: `${API_PATH}/score-review/${id}/history`,
+      method: "get",
+    });
+  },
+
   saveScoreReview(id: number, body: PerfScoreReviewPayload) {
     return request<ApiResponse<PerfScoreReviewItem>>({
       url: `${API_PATH}/score-review/${id}`,

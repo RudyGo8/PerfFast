@@ -17,6 +17,8 @@ from app.core.router_class import OperationLogRoute
 
 from .contract_schema import (
     ContractApproveSchema,
+    ContractArchiveOutSchema,
+    ContractArchiveSchema,
     ContractDetailOutSchema,
     ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
@@ -35,9 +37,14 @@ from .contract_schema import (
     ContractTargetSaveSchema,
     ContractTargetSheetOutSchema,
     ContractTargetSheetQueryParam,
+    ContractTrackingOutSchema,
+    ContractTrackingQueryParam,
+    ContractTrackingSaveSchema,
+    ContractTransferSchema,
     ContractVersionOutSchema,
 )
 from .contract_service import ContractService
+from .contract_tracking_service import ContractTrackingService
 
 ContractRouter = APIRouter(route_class=OperationLogRoute, prefix="/contract", tags=["经营合约"])
 
@@ -236,3 +243,48 @@ async def sign_contract_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).sign(data=data)
     return SuccessResponse(data=result, msg="合约签署成功")
+
+
+# ==================== P7.6 季度跟踪 / 归属人变更 / 归档 ====================
+
+
+@ContractRouter.get("/tracking", summary="查询合约指标季度跟踪", response_model=ResponseSchema[ContractTrackingOutSchema])
+async def get_contract_tracking_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractTrackingQueryParam, Query(description="查询条件")],
+) -> JSONResponse:
+    result = await ContractTrackingService(auth, db).list(
+        period_code=search.period_code, dept_id=search.dept_id, quarter=search.quarter
+    )
+    return SuccessResponse(data=result, msg="查询季度跟踪成功")
+
+
+@ContractRouter.post("/tracking/save", summary="保存合约指标季度跟踪", response_model=ResponseSchema[ContractTrackingOutSchema])
+async def save_contract_tracking_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractTrackingSaveSchema, Body(description="季度跟踪参数")],
+) -> JSONResponse:
+    result = await ContractTrackingService(auth, db).save(data=data)
+    return SuccessResponse(data=result, msg="保存季度跟踪成功")
+
+
+@ContractRouter.post("/transfer", summary="变更合约归属人", response_model=ResponseSchema[ContractDetailOutSchema])
+async def transfer_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractTransferSchema, Body(description="归属人变更参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).transfer(data=data)
+    return SuccessResponse(data=result, msg="变更归属人成功")
+
+
+@ContractRouter.post("/archive", summary="按周期一键归档合约", response_model=ResponseSchema[ContractArchiveOutSchema])
+async def archive_contract_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractArchiveSchema, Body(description="归档参数")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).archive(data=data)
+    return SuccessResponse(data=result, msg="合约归档完成")
