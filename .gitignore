@@ -63,6 +63,8 @@ frontend/web/.env
 frontend/web/.env.development
 frontend/web/.env.production
 frontend/web/test-results/
+frontend/web/playwright/.auth/
+frontend/web/playwright-report/
 
 # frontend/docs/*
 !frontend/docs/.gitkeep

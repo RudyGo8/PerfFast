@@ -37,6 +37,10 @@ if not _INTEGRATION_MODE:
     os.environ["MAX_OVERFLOW"] = "1"
 os.environ["SECRET_KEY"] = "unit-test-secret-key-not-a-real-secret"  # Settings 必填项，固定注入保证测试确定性
 
+os.environ["ENVIRONMENT"] = "dev"
+os.environ["SERVER_HOST"] = "127.0.0.1"
+os.environ["CAPTCHA_ENABLE"] = "false"
+
 # 迁移守卫快照：conftest import 时刻早于任何布局（init_db），供 test_migrations.py
 # 比对 TestClient 布局期间 versions/ 目录是否被 dev 自动迁移写入文件（漂移/污染信号）
 from app.config.path_conf import ALEMBIC_VERSION_DIR
@@ -55,7 +59,6 @@ else:
     # "Future attached to a different loop"；连接池置 0 走 NullPool，连接在当次循环内关闭。
     settings.POOL_SIZE = 0
     settings.MAX_OVERFLOW = 0
-settings.CAPTCHA_ENABLE = False  # 测试环境关闭验证码
 
 # ============================================================
 # Mock Redis — dict 存储，支持 get/set/delete/exists/keys/ttl/expire

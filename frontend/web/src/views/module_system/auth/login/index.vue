@@ -292,6 +292,8 @@ const loading = ref(false);
 const registerLoading = ref(false);
 const forgetLoading = ref(false);
 const codeLoading = ref(false);
+const captchaReady = ref(false);
+let captchaRequest: Promise<void> | undefined;
 
 const registerAgreementRead = ref(false);
 
@@ -400,44 +402,46 @@ const rules = computed<FormRules>(() => {
   return base;
 });
 
-async function getCaptcha() {
-  try {
-    codeLoading.value = true;
-    const response = await AuthAPI.getCaptcha();
-    const data = response.data.data;
-    loginForm.captcha_key = data.key;
-    captchaState.img_base = data.img_base ?? "";
-    captchaState.piece_base = data.piece_base ?? "";
-    captchaState.piece_y = data.piece_y ?? 0;
-    captchaState.piece_width = data.piece_width ?? 55;
-    captchaState.piece_height = data.piece_height ?? 48;
-    captchaState.bg_width = data.bg_width ?? 320;
-    captchaState.bg_height = data.bg_height ?? 160;
-    captchaState.enable = data.enable;
-    // 重置滑块状态
-    isPassing.value = false;
-    isClickPass.value = false;
-  } catch {
-    captchaState.enable = false;
-    loginForm.captcha_key = "";
-  } finally {
-    codeLoading.value = false;
-  }
+function getCaptcha() {
+  if (captchaRequest) return captchaRequest;
+
+  codeLoading.value = true;
+  captchaReady.value = false;
+  loginForm.captcha_key = "";
+  isPassing.value = false;
+  isClickPass.value = false;
+  captchaRequest = AuthAPI.getCaptcha()
+    .then(({ data: { data } }) => {
+      if (typeof data?.enable !== "boolean" || (data.enable && !data.key)) return;
+      loginForm.captcha_key = data.key;
+      Object.assign(captchaState, data);
+      captchaReady.value = true;
+    })
+    .catch(() => {
+      // 请求失败时继续阻止登录，下一次提交会重试获取验证码配置。
+    })
+    .finally(() => {
+      codeLoading.value = false;
+      captchaRequest = undefined;
+    });
+  return captchaRequest;
 }
 
 /** 打开拼图前先换一张，保证图块与背景同批签发 */
 async function handlePuzzleRequest() {
   await getCaptcha();
-  accountFormRef.value?.openPuzzle?.();
+  if (captchaReady.value && captchaState.enable) accountFormRef.value?.openPuzzle?.();
 }
 
 /** 拼图滑块释放后交给后端校验位置 */
 async function handleSliderPass(position: number) {
-  if (!loginForm.captcha_key) return;
+  const key = loginForm.captcha_key;
+  if (!key) return;
   try {
-    await AuthAPI.sliderComplete(loginForm.captcha_key, position);
-    isPassing.value = true;
+    await AuthAPI.sliderComplete(key, position);
+    if (loginForm.captcha_key === key) isPassing.value = true;
   } catch {
+    if (loginForm.captcha_key !== key) return;
     isPassing.value = false;
     accountFormRef.value?.resetDragVerify?.();
     await getCaptcha();
@@ -482,11 +486,14 @@ watch(
 );
 
 const handleSubmit = async () => {
-  if (!accountFormRef.value) return;
+  if (!accountFormRef.value || loading.value || codeLoading.value) return;
 
   try {
     const valid = await accountFormRef.value.validate?.();
     if (!valid) return;
+
+    if (!captchaReady.value) await getCaptcha();
+    if (!captchaReady.value) return;
 
     if (captchaState.enable && !isPassing.value) {
       isClickPass.value = true;

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -30,6 +31,14 @@ PLAIN_USER = "identity_plain"
 AUDIT_USER = "identity_audit"
 PLAIN_PASSWORD = "Plain@12345"
 DEPT_CODE = "E2E-IDENT"
+
+
+@pytest.fixture(autouse=True)
+def isolate_login_audit_in_sqlite(monkeypatch: pytest.MonkeyPatch) -> None:
+    if settings.DATABASE_TYPE == "sqlite":
+        # 通用操作审计在响应后台用独立事务写入，会与 SQLite 请求写事务竞争。
+        # 本模块验证登录审计及身份权限，登录审计照常写入。
+        monkeypatch.setattr(settings, "OPERATION_RECORD_METHOD", [])
 
 
 async def _seed_user(
@@ -138,6 +147,27 @@ def test_plain_user_can_login_but_has_no_business_permission(test_client: TestCl
     identity = test_client.get("/perf/user/identity/options", headers=headers)
     assert identity.status_code == 200, identity.text
     assert identity.json()["data"]["items"] == []
+
+
+def test_password_login_records_success_and_failure(test_client: TestClient) -> None:
+    from app.core.database import async_db_session
+    from app.modules.system.log.model import LoginLogModel
+
+    username = f"audit-{uuid4().hex}"
+    asyncio.run(_seed_user(username=username, password=PLAIN_PASSWORD, role_codes=[], with_head_profile=False))
+    _login(test_client, username, PLAIN_PASSWORD)
+    refused = test_client.post("/system/auth/login", data={"username": username, "password": PLAIN_PASSWORD + "!"})
+    assert refused.json()["msg"] == "账号或密码错误"
+
+    async def audit_statuses() -> list[int]:
+        async with async_db_session() as db:
+            result = await db.scalars(
+                select(LoginLogModel.status).where(LoginLogModel.username == username).order_by(LoginLogModel.id)
+            )
+            return list(result)
+
+    assert test_client.portal is not None
+    assert test_client.portal.call(audit_statuses) == [1, 2]
 
 
 def test_current_info_serializes_audit_user(test_client: TestClient) -> None:
@@ -432,8 +462,10 @@ async def _mapping_fixture():
 
 
 def test_mapping_repeat_and_unresolved_requests_are_transactional(
-    test_client: TestClient, auth_headers: dict[str, str],
+    test_client: TestClient, request: pytest.FixtureRequest,
 ) -> None:
+    # 让管理员登录也在本模块的 SQLite 审计隔离下执行。
+    auth_headers = request.getfixturevalue("auth_headers")
     asyncio.run(_seed_user(
         username="phase1_mapping_actor", password=MULTI_PASSWORD, role_codes=["dept_head"], with_head_profile=False,
     ))

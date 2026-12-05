@@ -45,6 +45,9 @@ export default ({ mode }: { mode: string }) => {
       // 不会暴露给 Windows 宿主，浏览器访问会白屏；绑回环地址才能通过 localhost 互通。
       // 若需局域网/真机调试，改成 "0.0.0.0" 并确认宿主网络模式。
       host: "127.0.0.1",
+      fs: {
+        deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/playwright/.auth/**"],
+      },
       port: Number(env.VITE_PORT),
       open: true,
       proxy: {

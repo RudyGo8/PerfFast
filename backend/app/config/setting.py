@@ -129,7 +129,7 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************** 验证码配置 ******************* #
     # ================================================= #
-    CAPTCHA_ENABLE: bool = True  # 是否启用验证码
+    CAPTCHA_ENABLE: bool = True  # 仅回环地址监听的开发实例允许关闭
     CAPTCHA_EXPIRE_SECONDS: int = 60 * 1  # 验证码过期时间(秒) 1分钟
     CAPTCHA_MIN_VERIFY_SECONDS: float = 0.2
 
@@ -312,6 +312,15 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************* 动态配置 ******************* #
     # ================================================= #
+    @property
+    def captcha_required(self) -> bool:
+        """生产和非回环监听始终要求验证码。"""
+        return (
+            self.CAPTCHA_ENABLE
+            or self.ENVIRONMENT != EnvironmentEnum.DEV
+            or self.SERVER_HOST not in {"localhost", "127.0.0.1", "::1"}
+        )
+
     @property
     def ALLOW_ORIGINS(self) -> list[str]:
         """根据环境动态返回 CORS 允许的域名列表。

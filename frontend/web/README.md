@@ -77,6 +77,43 @@ main.ts 启动
 | `pnpm clean:dev`                              | 执行 `scripts/clean-dev.ts`（清理演示等，使用前阅读脚本说明） |
 | `pnpm clean:cache`                            | 清理 Vite 等缓存                                              |
 
+## 登录态 E2E 验收
+
+1. 使用现有开发 PostgreSQL 和 Redis。在 `backend/` 单独启动回环验收实例：
+
+   ```bash
+   SERVER_HOST=127.0.0.1 SERVER_PORT=8016 CAPTCHA_ENABLE=false uv run main.py run --env=dev
+   ```
+
+   生产环境以及监听非回环地址的开发实例始终要求验证码。验收实例和它的前端代理都应只监听回环地址。
+
+2. 在 `frontend/web/` 启动前端，给并行 worktree 分配不同端口：
+
+   ```bash
+   VITE_API_BASE_URL=http://127.0.0.1:8016 pnpm dev --host 127.0.0.1 --port 5196 --strictPort
+   ```
+
+3. 将已有账号的凭证保存在本 worktree 的 `playwright/.auth/accounts.json`，或通过 `E2E_ACCOUNTS_FILE` 指向仓库外的私有文件。每个键对应一个 Playwright 项目。`identityKey` 使用已授权的实际身份键，可从登录后的 `/api/v1/perf/user/identity/options` 响应取得。
+
+   ```json
+   {
+     "operations": {
+       "username": "<已有账号>",
+       "password": "<现有密码>",
+       "identityKey": "role:president_office_ops:0"
+     },
+     "department": {
+       "username": "<已有账号>",
+       "password": "<现有密码>",
+       "identityKey": "dept:dept_head:<部门 ID>"
+     }
+   }
+   ```
+
+4. 运行 `pnpm exec playwright install chromium` 安装浏览器，再运行 `E2E_BASE_URL=http://127.0.0.1:5196 pnpm test:e2e`。可用 `--project=operations` 只跑指定角色。
+
+业务验收用例从 `playwright/fixtures.ts` 导入 `test`。每个 worker 通过正常登录建立自己的 Redis 会话，通过现有接口选择业务身份，再让各测试的新浏览器上下文复用该 worker 的 `storageState`。认证文件按 worktree 和 worker 隔离并在正常退出时清理。凭证、Token 和 Cookie 都应留在本地。
+
 ## 目录结构（src）
 
 ```

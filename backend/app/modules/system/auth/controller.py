@@ -66,7 +66,9 @@ async def get_captcha_for_login_controller(
     redis: Annotated[Redis, Depends(redis_getter)],
 ) -> JSONResponse:
     captcha: CaptchaOutSchema = await CaptchaService.get_captcha(redis=redis, request=request)
-    return SuccessResponse(data=captcha, msg="获取验证码成功")
+    response = SuccessResponse(data=captcha, msg="获取验证码成功")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @AuthRouter.post("/captcha/slider/complete", summary="滑块验证完成", response_model=ResponseSchema[SliderCompleteOutSchema])
