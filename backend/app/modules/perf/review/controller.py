@@ -21,6 +21,7 @@ from .schema import (
     CrossReviewQueryParam,
     CrossReviewSubmissionSchema,
     CrossReviewSubmitSchema,
+    EvaluationResultSchema,
     InitialReviewApproveSchema,
     InitialReviewGroupSchema,
     InitialReviewRejectSchema,
@@ -33,6 +34,7 @@ from .schema import (
     ScoreReviewRejectSchema,
     ScoreReviewUpdateSchema,
     SelfEvalBatchSaveSchema,
+    SelfEvalHistorySchema,
     SelfEvalListOutSchema,
     SelfEvalQueryParam,
     SummaryCalibrateSchema,
@@ -109,6 +111,30 @@ async def launch_review_controller(
     return SuccessResponse(data=result, msg="发起指标评审成功")
 
 
+@ReviewRouter.get("/self-evaluation/history", summary="查询自评历史记录", response_model=ResponseSchema[list[SelfEvalHistorySchema]])
+async def get_self_evaluation_history_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str, Query(min_length=1, max_length=20, description="周期编码")],
+    dept_id: Annotated[int, Query(ge=1, description="部门ID")],
+) -> JSONResponse:
+    """草稿保存、提交、发起评审与初审通过/驳回的时间轴（只追加审计）。"""
+    result = await ReviewService(auth, db).self_eval_history(period_code=period_code, dept_id=dept_id)
+    return SuccessResponse(data=result, msg="查询自评历史记录成功")
+
+
+@ReviewRouter.get("/result", summary="评价结果契约（contract-evaluation/v1）", response_model=ResponseSchema[EvaluationResultSchema])
+async def get_evaluation_result_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str, Query(min_length=1, max_length=20, description="周期编码")],
+    dept_id: Annotated[int | None, Query(ge=1, description="部门ID；为空返回范围内全部部门")] = None,
+) -> JSONResponse:
+    """P8 汇总唯一消费入口：字段只允许向后追加，修改语义需提升契约版本。"""
+    result = await ReviewService(auth, db).evaluation_result(period_code=period_code, dept_id=dept_id)
+    return SuccessResponse(data=result, msg="查询评价结果成功")
+
+
 # ==================== 2. 指标初评 ====================
 
 
@@ -164,6 +190,17 @@ async def get_score_review_detail_controller(
 ) -> JSONResponse:
     result = await ReviewService(auth, db).get_score_review(id=id)
     return SuccessResponse(data=result, msg="查询得分评审详情成功")
+
+
+@ReviewRouter.get("/score-review/{id}/history", summary="查询得分评审历史", response_model=ResponseSchema[list[SelfEvalHistorySchema]])
+async def get_score_review_history_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="得分评审ID", ge=1)],
+) -> JSONResponse:
+    """保存校正、通过、驳回的时间轴（审计只追加，含调整依据）。"""
+    result = await ReviewService(auth, db).score_review_history(id=id)
+    return SuccessResponse(data=result, msg="查询得分评审历史成功")
 
 
 @ReviewRouter.patch("/score-review/{id}", summary="保存得分校正", response_model=ResponseSchema[ScoreReviewItemSchema])

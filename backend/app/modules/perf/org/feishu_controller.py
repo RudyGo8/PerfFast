@@ -33,9 +33,10 @@ async def get_feishu_dept_tree_controller(
 async def sync_feishu_dept_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:feishu:sync"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    data: Annotated[list[FeishuDeptSyncItemSchema], Body(description="飞书部门数组（全量）")],
+    data: Annotated[list[FeishuDeptSyncItemSchema] | None, Body(description="飞书部门数组（全量）")] = None,
 ) -> JSONResponse:
-    result_dict: FeishuSyncResultSchema = await FeishuDeptService(auth, db).sync(items=data)
+    # 由外部飞书集成任务推送全量数组；空数组交给 service 返回明确提示，避免 FastAPI 422 掩盖业务原因。
+    result_dict: FeishuSyncResultSchema = await FeishuDeptService(auth, db).sync(items=data or [])
     return SuccessResponse(data=result_dict, msg="同步飞书部门成功")
 
 

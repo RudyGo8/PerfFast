@@ -1,28 +1,38 @@
-"""经营合约 · M05 端到端测试（目标制定 / 审批 / 签约 / 评价取数契约）。
+"""经营合约 · 目标制定 HTTP 回归（真实身份的审批/签约见 test_contract_lifecycle_real_pg.py）。
 
 覆盖：
 1. 战略指标按部门承接自动带入，按二级策略 ID 去重，权重参与合计；
 2. 稳定明细 UUID：再次保存（含只带 uuid）不删旧建新；
 3. 权重合计 = 100、团队管理指标 ≤10%、手工不得录入战略指标；
-4. 指标库引用落稳定 UUID + 版本快照，初审调整赋分上限后超额赋分值可算；
-5. 驳回必填原因、重提轮次 +1，全流程（保存/提交/审批/驳回/签约）写业务审计；
-6. 双方独立签署、重复签署 409、已签约快照只返回 both_signed 且以 uuid 为键。
+4. 指标库选项带稳定 UUID 与版本快照；
+5. 提交前的业务校验（权重/团队占比）仍返回 400；管理员身份不得代行提交（P2 拒绝）；
+6. 真实身份的提交/审批/驳回/重提/签约由 test_contract_lifecycle_real_pg.py 验收。
 
-隔离：沿用 conftest 的临时 SQLite + mock Redis，不触碰开发库/生产库。
+隔离：默认 conftest 的临时 SQLite + mock Redis；真实身份链路在 AI_INTEGRATION_PG=1 下执行。
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalLogModel,
+    ApprovalNodeModel,
+    WorkflowNotificationModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
+from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
@@ -90,6 +100,7 @@ async def _seed_business_data(
                     strategy_ids.append(row.id)
 
             library_id = None
+            limited_library_id = None
             if with_library:
                 library = IndexLibraryModel(
                     name=f"库指标-{dept_code}",
@@ -102,19 +113,93 @@ async def _seed_business_data(
                     updated_id=admin.id,
                 )
                 db.add(library)
+                # 限定推荐应用组织的指标：按部门选择时不应出现在该部门的候选集
+                limited = IndexLibraryModel(
+                    name=f"限定库指标-{dept_code}",
+                    index_type="业务指标",
+                    category="测试分类",
+                    depts="其他部门",
+                    status=0,
+                    created_id=admin.id,
+                    updated_id=admin.id,
+                )
+                db.add(limited)
                 await db.flush()
                 library_id = library.id
+                limited_library_id = limited.id
 
-            return {"dept_id": dept.id, "period_id": period.id, "strategy_ids": strategy_ids, "library_id": library_id}
+            return {
+                "dept_id": dept.id,
+                "period_id": period.id,
+                "strategy_root_id": theme.id if strategy_targets else None,
+                "strategy_ids": strategy_ids,
+                "library_id": library_id,
+                "limited_library_id": limited_library_id,
+            }
+    finally:
+        await engine.dispose()
+
+
+async def _cleanup_business_data(business: dict[str, Any]) -> None:
+    """删除本次 seed 产生的部门/周期/战略/指标与合约审批链，避免污染真实库。"""
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db, db.begin():
+            contract_ids = (await db.execute(select(ContractModel.id).where(ContractModel.dept_id == business["dept_id"]))).scalars().all()
+            instance_ids = []
+            if contract_ids:
+                instance_ids = (
+                    (
+                        await db.execute(
+                            select(ApprovalInstanceModel.id).where(
+                                ApprovalInstanceModel.biz_type == "contract",
+                                ApprovalInstanceModel.biz_id.in_(contract_ids),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            if instance_ids:
+                outbox_ids = (
+                    (
+                        await db.execute(
+                            select(WorkflowOutboxModel.id).where(
+                                WorkflowOutboxModel.aggregate_type == "instance",
+                                WorkflowOutboxModel.aggregate_id.in_([str(instance_id) for instance_id in instance_ids]),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if outbox_ids:
+                    await db.execute(delete(WorkflowNotificationModel).where(WorkflowNotificationModel.outbox_id.in_(outbox_ids)))
+                    await db.execute(delete(WorkflowOutboxModel).where(WorkflowOutboxModel.id.in_(outbox_ids)))
+                await db.execute(delete(ApprovalLogModel).where(ApprovalLogModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(WorkflowTaskModel).where(WorkflowTaskModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(ApprovalNodeModel).where(ApprovalNodeModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(ApprovalInstanceModel).where(ApprovalInstanceModel.id.in_(instance_ids)))
+            if contract_ids:
+                await db.execute(delete(ContractModel).where(ContractModel.id.in_(contract_ids)))
+            if business.get("strategy_root_id"):
+                await db.execute(delete(StrategyModel).where(StrategyModel.id == business["strategy_root_id"]))
+            library_ids = [value for value in (business.get("library_id"), business.get("limited_library_id")) if value]
+            if library_ids:
+                await db.execute(delete(IndexLibraryModel).where(IndexLibraryModel.id.in_(library_ids)))
+            await db.execute(delete(DeptModel).where(DeptModel.id == business["dept_id"]))
+            await db.execute(delete(PeriodModel).where(PeriodModel.id == business["period_id"]))
     finally:
         await engine.dispose()
 
 
 @pytest.fixture
 def seed() -> Any:
+    created: list[dict[str, Any]] = []
+
     def _factory(*, strategy_targets: list[str] | None = None, with_library: bool = False) -> dict[str, Any]:
         suffix = uuid.uuid4().hex[:10]
-        return asyncio.run(
+        business = asyncio.run(
             _seed_business_data(
                 period_code=f"T{suffix[:8]}",
                 dept_code=f"T{suffix}",
@@ -122,8 +207,13 @@ def seed() -> Any:
                 with_library=with_library,
             )
         )
+        created.append(business)
+        return business
 
-    return _factory
+    yield _factory
+    if os.getenv("AI_INTEGRATION_PG") == "1":
+        for business in created:
+            asyncio.run(_cleanup_business_data(business))
 
 
 def _data(response: Any) -> Any:
@@ -219,12 +309,11 @@ def test_strategy_import_dedupes_and_weight_participates(test_client: TestClient
     assert len(_target_by_source(detail, "strategy")) == 2
     assert {row["strategy_level2_id"]: row["uuid"] for row in _target_by_source(detail, "strategy")} == original_uuids
 
-    submitted = _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))
-    assert submitted["approval_status"] == "pending_review"
-
-    # 并发/重复提交只生效一次
-    duplicated = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
-    assert duplicated.status_code == 409, duplicated.text
+    # 管理员身份（admin）不能代行提交：P2 要求生效身份为业务身份
+    forbidden = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
+    assert forbidden.status_code == 403, forbidden.text
+    assert "切换到被考核人身份" in forbidden.json()["msg"]
+    # 真实被考核人的提交/驳回/重提见 test_contract_lifecycle_real_pg.py
 
 
 def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
@@ -268,7 +357,9 @@ def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient,
         ],
         contract_id=detail["id"],
     )
-    assert _data(test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers))["approval_status"] == "pending_review"
+    # 权重与团队占比校验在启动流程前完成；通过后管理员身份仍不能代行提交
+    forbidden = test_client.post(f"{CONTRACT_API}/target/submit", json={"contract_id": detail["id"]}, headers=auth_headers)
+    assert forbidden.status_code == 403, forbidden.text
 
 
 def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
@@ -308,3 +399,5 @@ def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, 
         )
     )
     assert libraries[0]["uuid"] and libraries[0]["version"]
+    # 推荐应用组织限定到其他部门的指标不进入当前部门候选集
+    assert business["limited_library_id"] not in {row["id"] for row in libraries}

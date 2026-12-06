@@ -29,7 +29,7 @@ export interface PerfUserRoleGrant {
   dept_ids: number[];
 }
 
-/** 当前周期责任授权（只读，由组织架构人员映射维护） */
+/** 当前周期责任授权（只读，由考核组织人员映射维护） */
 export interface PerfUserPeriodResponsibility {
   role_code: string;
   role_name: string;

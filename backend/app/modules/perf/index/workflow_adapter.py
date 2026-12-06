@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,6 +24,7 @@ from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
     ApprovalLogModel,
+    ApprovalNodeModel,
     WorkflowDefinitionModel,
     WorkflowTaskModel,
     WorkflowVersionModel,
@@ -34,6 +36,7 @@ from app.modules.perf.approval.workflow_constants import (
     INSTANCE_PENDING,
     NODE_APPROVAL,
     NODE_START,
+    NODE_STATUS_SKIPPED,
     TASK_APPROVED,
     TASK_PENDING,
     TASK_REJECTED,
@@ -140,11 +143,58 @@ async def require_index_workflow(
     return workflow
 
 
+def _approval_stats(document: WorkflowDefinitionDocument) -> tuple[int, dict[str, int]]:
+    """审批轮次展示口径：路径上最多经过几个审批节点，以及每个节点在最短路径上的序号。
+
+    定义里的互斥分支（如「协同发起 → 运营审批」与「运营发起 → 高管委审批」）不会同时执行，
+    不能把两条分支的审批节点相加当总轮次。
+    """
+    nodes = {node.key: node for node in document.nodes}
+    edges: dict[str, list[str]] = {}
+    for edge in document.edges:
+        edges.setdefault(edge.source, []).append(edge.target)
+    start = next((node.key for node in document.nodes if node.type == NODE_START), None)
+    if start is None:
+        return 1, {}
+
+    # 最短路径上的审批序号：BFS 首次到达即最少审批节点数。
+    orders: dict[str, int] = {}
+    visited: set[str] = set()
+    queue: deque[tuple[str, int]] = deque([(start, 0)])
+    while queue:
+        key, count = queue.popleft()
+        if key in visited:
+            continue
+        visited.add(key)
+        node = nodes[key]
+        if node.type == NODE_APPROVAL:
+            orders[key] = count + 1
+        passed = count + (1 if node.type == NODE_APPROVAL else 0)
+        for target in edges.get(key, []):
+            queue.append((target, passed))
+
+    # 任意路径上的最大审批节点数：按 DAG 记忆化，遇到环直接返回自身，避免递归不收敛。
+    memo: dict[str, int] = {}
+
+    def longest(key: str, trail: frozenset[str]) -> int:
+        if key in memo:
+            return memo[key]
+        node = nodes[key]
+        own = 1 if node.type == NODE_APPROVAL else 0
+        targets = [target for target in edges.get(key, []) if target not in trail]
+        if not targets:
+            memo[key] = own
+            return own
+        memo[key] = own + max(longest(target, trail | {key}) for target in targets)
+        return memo[key]
+
+    return max(1, longest(start, frozenset())), orders
+
+
 def approval_round_count(version: WorkflowVersionModel) -> int:
-    """流程中的审批节点数，仅用于申请单进度展示。"""
+    """流程在一条执行路径上的审批轮次，仅用于申请单进度展示。"""
     document = WorkflowDefinitionDocument.model_validate(version.definition_json or {})
-    rounds = [node for node in document.nodes if node.type == NODE_APPROVAL]
-    return max(1, len(rounds))
+    return _approval_stats(document)[0]
 
 
 async def workflow_instance_for_change(
@@ -274,6 +324,29 @@ async def resubmit_index_change(
     return result.round
 
 
+async def withdraw_index_change(
+    db: AsyncSession,
+    auth: AuthSchema,
+    change: IndexChangeModel,
+    *,
+    reason: str | None = None,
+) -> None:
+    """申请人撤回本轮尚未处理的申请；已有人审批时由引擎拒绝。"""
+    instance = await workflow_instance_for_change(db, change.id, pending_only=True)
+    if instance is None:
+        raise CustomException(msg="该申请没有进行中的审批流程", code=RET.CONFLICT.code)
+    if change.applicant_id != auth.user.id:
+        raise CustomException(msg="仅申请人可撤回", code=RET.FORBIDDEN.code)
+    engine = WorkflowRuntimeEngine.for_auth(auth)
+    await engine.withdraw(
+        db,
+        instance_id=instance.id,
+        operator=_operator(auth),
+        comment=reason,
+        idempotency_key=f"index-change:{change.id}:withdraw:{instance.round}",
+    )
+
+
 # ==================== BusinessAdapter ====================
 class IndexChangeWorkflowAdapter:
     """指标申请的业务适配器：新增/变更/废弃/待确认收录共用。"""
@@ -395,6 +468,10 @@ class IndexChangeWorkflowAdapter:
     ) -> None:
         if node.type != NODE_APPROVAL:
             return
+        runtime_node = await _runtime_node(db, context, node.key)
+        if runtime_node is not None and runtime_node.status == NODE_STATUS_SKIPPED:
+            # 重复身份跳过不是一次审批通过，不写审批历史。
+            return
         change = await _context_change(db, context)
         operator = await _node_operator(db, context, node.key)
         append_history(
@@ -515,7 +592,7 @@ async def _sync_total_rounds(db: AsyncSession, change: IndexChangeModel, context
     if instance is None or not instance.definition_snapshot:
         return
     document = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot)
-    change.total_rounds = max(1, len([node for node in document.nodes if node.type == NODE_APPROVAL]))
+    change.total_rounds = _approval_stats(document)[0]
 
 
 async def _approval_order(db: AsyncSession, context: WorkflowContext, node_key: str) -> int:
@@ -523,34 +600,62 @@ async def _approval_order(db: AsyncSession, context: WorkflowContext, node_key: 
     if instance is None or not instance.definition_snapshot:
         return 1
     document = WorkflowDefinitionDocument.model_validate(instance.definition_snapshot)
-    approvals = [node.key for node in document.nodes if node.type == NODE_APPROVAL]
-    try:
-        return approvals.index(node_key) + 1
-    except ValueError:
-        return 1
+    return _approval_stats(document)[1].get(node_key, 1)
+
+
+async def _runtime_node(
+    db: AsyncSession, context: WorkflowContext, node_key: str
+) -> ApprovalNodeModel | None:
+    """当前实例本轮的实际运行节点；定义节点 key 在实例内可能重复，取最新一条。"""
+    instance = await _instance_for_context(db, context)
+    if instance is None:
+        return None
+    return await db.scalar(
+        select(ApprovalNodeModel)
+        .where(
+            ApprovalNodeModel.instance_id == instance.id,
+            ApprovalNodeModel.node_key == node_key,
+            ApprovalNodeModel.round == instance.round,
+            ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .order_by(ApprovalNodeModel.id.desc())
+        .limit(1)
+    )
 
 
 async def _node_operator(db: AsyncSession, context: WorkflowContext, node_key: str) -> CoreUserSchema:
-    """当前节点实际完成人：以引擎日志/任务为准，不能使用上下文里的发起人。"""
+    """当前节点实际完成人：以运行任务为准，不用上下文里的发起人。"""
     instance = await _instance_for_context(db, context)
     if instance is not None:
-        log = await db.scalar(
-            select(ApprovalLogModel)
-            .where(
-                ApprovalLogModel.instance_id == instance.id,
-                ApprovalLogModel.round == instance.round,
-                ApprovalLogModel.node_code == node_key,
-                ApprovalLogModel.action == ACTION_APPROVE,
-                ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        runtime_node = await _runtime_node(db, context, node_key)
+        if runtime_node is not None:
+            task = await db.scalar(
+                select(WorkflowTaskModel)
+                .where(
+                    WorkflowTaskModel.node_id == runtime_node.id,
+                    WorkflowTaskModel.status.in_((TASK_APPROVED, TASK_REJECTED)),
+                    WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(WorkflowTaskModel.acted_at.desc().nullslast(), WorkflowTaskModel.id.desc())
+                .limit(1)
             )
-            .order_by(ApprovalLogModel.id.desc())
-            .limit(1)
-        )
-        operator_id = log.operator_id if log is not None else None
-        operator_name = log.operator_name if log is not None else None
-        if operator_id:
-            user = await db.get(UserModel, operator_id)
-            return CoreUserSchema(id=operator_id, name=(user.name if user is not None else operator_name))
+            operator_id = (task.updated_id or task.assignee_id) if task is not None else runtime_node.assignee_id
+            if operator_id:
+                user = await db.get(UserModel, operator_id)
+                return CoreUserSchema(id=operator_id, name=(user.name if user is not None else None))
+            log = await db.scalar(
+                select(ApprovalLogModel)
+                .where(
+                    ApprovalLogModel.instance_id == instance.id,
+                    ApprovalLogModel.node_id == runtime_node.id,
+                    ApprovalLogModel.action == ACTION_APPROVE,
+                    ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ApprovalLogModel.id.desc())
+                .limit(1)
+            )
+            if log is not None and log.operator_id:
+                return CoreUserSchema(id=log.operator_id, name=log.operator_name)
     return CoreUserSchema(id=context.submitter.user_id or 0, name=context.submitter.name)
 
 

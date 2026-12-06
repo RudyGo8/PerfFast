@@ -49,6 +49,7 @@
             :class="{ 'border-[#FF4E4F]!': !isPassing && isClickPass }"
           >
             <FaPuzzleCaptcha
+              v-if="captchaState.enable"
               ref="puzzleRef"
               :bg-image="captchaState.img_base"
               :piece-image="captchaState.piece_base"

@@ -26,8 +26,8 @@ export async function initRouter(app: App<Element>): Promise<void> {
   app.use(router);
 }
 
-/** 首页 path（PerfFast 工作台，由菜单动态注册），供外部获取 */
-export const HOME_PAGE_PATH = "/dashboard";
+/** 首页 path（静态壳层路由 /home，侧栏入口由 mergeShellRoutesIntoMenu 补全），供外部获取 */
+export const HOME_PAGE_PATH = "/home";
 
 export { HOME_ROUTE_NAME, ROOT_LAYOUT_ROUTE_NAME };
 

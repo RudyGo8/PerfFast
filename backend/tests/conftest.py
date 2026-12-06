@@ -5,6 +5,7 @@
 - assert_route: 验证接口路由存在 (status_code != 404)
 """
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -19,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 from fastapi.testclient import TestClient
 from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 # ============================================================
 # 测试环境变量
@@ -37,6 +40,10 @@ if not _INTEGRATION_MODE:
     os.environ["MAX_OVERFLOW"] = "1"
 os.environ["SECRET_KEY"] = "unit-test-secret-key-not-a-real-secret"  # Settings 必填项，固定注入保证测试确定性
 
+os.environ["ENVIRONMENT"] = "dev"
+os.environ["SERVER_HOST"] = "127.0.0.1"
+os.environ["CAPTCHA_ENABLE"] = "false"
+
 # 迁移守卫快照：conftest import 时刻早于任何布局（init_db），供 test_migrations.py
 # 比对 TestClient 布局期间 versions/ 目录是否被 dev 自动迁移写入文件（漂移/污染信号）
 from app.config.path_conf import ALEMBIC_VERSION_DIR
@@ -50,7 +57,11 @@ if not _INTEGRATION_MODE:
     settings.DATABASE_NAME = _TEST_DB_PATH
     settings.POOL_SIZE = 1
     settings.MAX_OVERFLOW = 1
-settings.CAPTCHA_ENABLE = False  # 测试环境关闭验证码
+else:
+    # 集成模式下 TestClient 在独立线程/事件循环里跑应用，池化连接跨循环复用会报
+    # "Future attached to a different loop"；连接池置 0 走 NullPool，连接在当次循环内关闭。
+    settings.POOL_SIZE = 0
+    settings.MAX_OVERFLOW = 0
 
 # ============================================================
 # Mock Redis — dict 存储，支持 get/set/delete/exists/keys/ttl/expire
@@ -194,20 +205,39 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
     await InitializeData().init_db()
     app.state.redis = Redis.from_url(_real_redis_url, decode_responses=True) if _real_redis_url else _mock_redis
 
-    # 将唯一管理员账号 super 的密码重置为已知密码 "admin123"
-    from sqlalchemy import update
+    # 临时把唯一管理员账号 super 的口令换成已知口令 "admin123"，供用例登录。
+    # 集成模式（AI_INTEGRATION_PG=1）连的是真实库，结束时必须还原原哈希，
+    # 否则每跑一次测试就会把开发库管理员的口令改成 admin123。
+    from sqlalchemy import select, update
 
     from app.core.database import async_db_session
     from app.modules.system.user.model import UserModel
     from app.utils.password_util import PwdUtil
 
+    original_password: str | None = None
     async with async_db_session() as db:
-        await db.execute(update(UserModel).where(UserModel.username == "super").values(password=PwdUtil.hash_password("admin123")))
-        await db.commit()
+        original_password = await db.scalar(
+            select(UserModel.password).where(UserModel.username == "super")
+        )
+        if original_password is not None:
+            await db.execute(
+                update(UserModel)
+                .where(UserModel.username == "super")
+                .values(password=PwdUtil.hash_password("admin123"))
+            )
+            await db.commit()
 
     try:
         yield
     finally:
+        if original_password is not None:
+            async with async_db_session() as db:
+                await db.execute(
+                    update(UserModel)
+                    .where(UserModel.username == "super")
+                    .values(password=original_password)
+                )
+                await db.commit()
         if _real_redis_url:
             await app.state.redis.aclose()
 
@@ -296,3 +326,59 @@ def assert_route(
         assert response.status_code == expected_status, f"{method} {path} 期望 {expected_status}，实际 {response.status_code}"
     else:
         assert response.status_code != 404, f"{method} {path} 返回 404，路由未注册"
+
+
+# ============================================================
+# 真实库测试数据泄漏检测（仅 AI_INTEGRATION_PG=1）
+# ============================================================
+
+_LEAK_QUERIES: dict[str, str] = {
+    "合约测试周期": "SELECT count(*) FROM biz_period WHERE name LIKE '合约测试周期-%'",
+    "合约/DTEST 部门": "SELECT count(*) FROM sys_dept WHERE name LIKE '合约测试部门-%' OR code LIKE 'DTEST%'",
+    "P62 数据需求": "SELECT count(*) FROM biz_data_demand WHERE demand_content LIKE 'P62验收-%'",
+    "P62 排期": "SELECT count(*) FROM biz_schedule WHERE phase LIKE 'P62验收%' OR task_name LIKE 'P62验收-%'",
+    "测试指标库": "SELECT count(*) FROM biz_index_library WHERE name LIKE '库指标-T%' OR name LIKE 'P26%指标-%' OR name LIKE '回归-指标-%'",
+    "测试指标申请": "SELECT count(*) FROM biz_index_change WHERE index_name LIKE 'API测试指标%' OR index_name LIKE 'P26%指标-%' OR index_name LIKE '回归-指标-%' OR index_name IN ('新增指标test', 'PG并发收录候选', 'test1')",
+    "测试战略": "SELECT count(*) FROM biz_strategy WHERE name LIKE '战略-T%' OR name LIKE '回归-战略-%' OR name LIKE '驾驶舱接口测试%'",
+    "E2E 合约目标": "SELECT count(*) FROM biz_contract_target WHERE index_name IN ('E2E 手工指标', '签约验收指标-3') OR annual_target = 'E2E 库指标目标'",
+}
+_LEAK_BASELINE: dict[str, int] | None = None
+
+
+async def _test_data_counts() -> dict[str, int]:
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with engine.connect() as conn:
+            return {label: int((await conn.execute(text(sql))).scalar() or 0) for label, sql in _LEAK_QUERIES.items()}
+    finally:
+        await engine.dispose()
+
+
+def pytest_sessionstart(session) -> None:
+    """记录真实库测试数据基线；本次会话新增的残留会在结束时失败。"""
+    global _LEAK_BASELINE
+    if not _INTEGRATION_MODE:
+        return
+    try:
+        _LEAK_BASELINE = asyncio.run(_test_data_counts())
+    except Exception as exc:  # noqa: BLE001 - 基线失败不应阻断测试
+        print(f"\n[test-data] 无法建立残留基线，跳过泄漏检测: {exc}")
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    if _LEAK_BASELINE is None:
+        return
+    try:
+        after = asyncio.run(_test_data_counts())
+    except Exception as exc:  # noqa: BLE001 - 检查失败不覆盖测试结果
+        print(f"\n[test-data] 残留检查失败: {exc}")
+        return
+    leaked = {label: after[label] - _LEAK_BASELINE.get(label, 0) for label in after}
+    leaked = {label: count for label, count in leaked.items() if count > 0}
+    if not leaked:
+        return
+    print("\n[test-data] 本次测试新增了未清理的测试数据：")
+    for label, count in leaked.items():
+        print(f"  - {label}: +{count}")
+    print("  cleanup: cd backend && uv run python -m scripts.cleanup_test_data --dry-run")
+    session.exitstatus = 1

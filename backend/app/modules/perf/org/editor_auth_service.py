@@ -205,6 +205,7 @@ class EditorAuthService:
                             user_id=user.id,
                             module=module,
                             period_id=data.period_id,
+                            granted_by_id=operator_id,
                             status=0,
                             created_id=operator_id,
                             updated_id=operator_id,
@@ -217,6 +218,7 @@ class EditorAuthService:
                     row.is_deleted = False
                     row.deleted_time = None
                     row.deleted_id = None
+                    row.granted_by_id = operator_id
                     row.updated_id = operator_id
                     result.activated += 1
                 else:

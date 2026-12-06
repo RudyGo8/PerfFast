@@ -423,11 +423,14 @@ async def test_query_count_does_not_grow_with_page(db, super_auth):
 
 async def test_workbench_count_uses_the_same_source(db, super_auth):
     await _seed(db)
-    inbox_total = (await _service(db, super_auth, {"emt"}).page(KIND_TODO, page_no=1, page_size=5)).total
-    dashboard_total, items = await DashboardService(super_auth, db)._load_todos(db, limit=5, role_codes={"emt"})
+    inbox = _service(db, super_auth, {"emt"})
+    inbox_total = (await inbox.page(KIND_TODO, page_no=1, page_size=5)).total
+    dashboard_total, items = await DashboardService(super_auth, db)._load_todos(inbox, limit=5)
     assert dashboard_total == inbox_total
     assert len(items) == 5
     assert all(item.path for item in items)
+    # 「待我审批」只统计审批引擎来源，不会超过我的待办总数。
+    assert await inbox.count_approval_todo() <= inbox_total
 
 
 async def test_engine_owns_only_its_exact_business_object(db, super_auth):

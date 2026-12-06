@@ -243,7 +243,7 @@
             <div v-else class="user-grant-panel">
               <ElAlert
                 v-if="periodResponsibilities.length"
-                title="周期责任授权由组织架构人员映射维护，此处只读"
+                title="周期责任授权由考核组织人员映射维护，此处只读"
                 type="info"
                 :closable="false"
               />

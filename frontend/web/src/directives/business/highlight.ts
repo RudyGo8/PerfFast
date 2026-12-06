@@ -42,34 +42,61 @@
  */
 
 import { App, Directive } from "vue";
-// highlight.js 按需导入：仅导入项目中实际使用的语言，减少打包体积
-import hljs from "highlight.js/lib/core";
-import javascript from "highlight.js/lib/languages/javascript";
-import typescript from "highlight.js/lib/languages/typescript";
-import python from "highlight.js/lib/languages/python";
-import json from "highlight.js/lib/languages/json";
-import html from "highlight.js/lib/languages/xml";
-import css from "highlight.js/lib/languages/css";
-import scss from "highlight.js/lib/languages/scss";
-import sql from "highlight.js/lib/languages/sql";
-import bash from "highlight.js/lib/languages/bash";
-import yaml from "highlight.js/lib/languages/yaml";
-import markdown from "highlight.js/lib/languages/markdown";
 
-// 注册语言
-hljs.registerLanguage("javascript", javascript);
-hljs.registerLanguage("typescript", typescript);
-hljs.registerLanguage("python", python);
-hljs.registerLanguage("json", json);
-hljs.registerLanguage("html", html);
-hljs.registerLanguage("xml", html);
-hljs.registerLanguage("vue", html);
-hljs.registerLanguage("css", css);
-hljs.registerLanguage("scss", scss);
-hljs.registerLanguage("sql", sql);
-hljs.registerLanguage("bash", bash);
-hljs.registerLanguage("yaml", yaml);
-hljs.registerLanguage("markdown", markdown);
+/**
+ * highlight.js 首次真正处理代码块时再加载：指令注册在应用入口，
+ * 静态导入会把 161 KB 的高亮核心 + 10 种语言塞进首屏包；项目当前没有页面使用
+ * v-highlight，动态加载后这段代码不会进入首屏。
+ */
+type Hljs = typeof import("highlight.js/lib/core").default;
+let hljsPromise: Promise<Hljs> | null = null;
+
+function loadHljs(): Promise<Hljs> {
+  hljsPromise ??= (async () => {
+    const [
+      { default: hljs },
+      { default: javascript },
+      { default: typescript },
+      { default: python },
+      { default: json },
+      { default: xml },
+      { default: css },
+      { default: scss },
+      { default: sql },
+      { default: bash },
+      { default: yaml },
+      { default: markdown },
+    ] = await Promise.all([
+      import("highlight.js/lib/core"),
+      import("highlight.js/lib/languages/javascript"),
+      import("highlight.js/lib/languages/typescript"),
+      import("highlight.js/lib/languages/python"),
+      import("highlight.js/lib/languages/json"),
+      import("highlight.js/lib/languages/xml"),
+      import("highlight.js/lib/languages/css"),
+      import("highlight.js/lib/languages/scss"),
+      import("highlight.js/lib/languages/sql"),
+      import("highlight.js/lib/languages/bash"),
+      import("highlight.js/lib/languages/yaml"),
+      import("highlight.js/lib/languages/markdown"),
+    ]);
+    hljs.registerLanguage("javascript", javascript);
+    hljs.registerLanguage("typescript", typescript);
+    hljs.registerLanguage("python", python);
+    hljs.registerLanguage("json", json);
+    hljs.registerLanguage("html", xml);
+    hljs.registerLanguage("xml", xml);
+    hljs.registerLanguage("vue", xml);
+    hljs.registerLanguage("css", css);
+    hljs.registerLanguage("scss", scss);
+    hljs.registerLanguage("sql", sql);
+    hljs.registerLanguage("bash", bash);
+    hljs.registerLanguage("yaml", yaml);
+    hljs.registerLanguage("markdown", markdown);
+    return hljs;
+  })();
+  return hljsPromise;
+}
 
 export type HighlightDirective = Directive<HTMLElement>;
 
@@ -81,8 +108,10 @@ declare global {
   }
 }
 
-// 高亮代码
-function highlightCode(block: HTMLElement) {
+// 高亮代码（首次调用时才加载 highlight.js）
+async function highlightCode(block: HTMLElement) {
+  const hljs = await loadHljs();
+  if (!block.isConnected) return;
   hljs.highlightElement(block);
 }
 
@@ -142,19 +171,22 @@ function markBlockAsProcessed(block: HTMLElement) {
   block.setAttribute("data-highlighted", "true");
 }
 
-// 处理单个代码块
-function processBlock(block: HTMLElement) {
-  if (isBlockProcessed(block)) {
+// 处理单个代码块（highlight.js 动态加载，处理期间用 pending 标记防重复）
+async function processBlock(block: HTMLElement) {
+  if (isBlockProcessed(block) || block.dataset.highlightPending) {
     return;
   }
-
+  block.dataset.highlightPending = "1";
   try {
-    highlightCode(block);
+    await highlightCode(block);
+    if (!block.isConnected) return;
     insertLineNumbers(block);
     addCopyButton(block);
     markBlockAsProcessed(block);
   } catch (error) {
     console.warn("处理代码块时出错:", error);
+  } finally {
+    delete block.dataset.highlightPending;
   }
 }
 
@@ -162,7 +194,9 @@ function processBlock(block: HTMLElement) {
 function processAllCodeBlocks(el: HTMLElement) {
   if (!el._highlightActive) return;
   const blocks = Array.from(el.querySelectorAll<HTMLElement>("pre code"));
-  const unprocessedBlocks = blocks.filter((block) => !isBlockProcessed(block));
+  const unprocessedBlocks = blocks.filter(
+    (block) => !isBlockProcessed(block) && !block.dataset.highlightPending
+  );
 
   if (unprocessedBlocks.length === 0) {
     return;
@@ -170,7 +204,7 @@ function processAllCodeBlocks(el: HTMLElement) {
 
   if (unprocessedBlocks.length <= 10) {
     // 如果代码块数量少于等于10，直接处理所有代码块
-    unprocessedBlocks.forEach((block) => processBlock(block));
+    unprocessedBlocks.forEach((block) => void processBlock(block));
   } else {
     // 定义每次处理的代码块数
     const batchSize = 10;
@@ -180,9 +214,7 @@ function processAllCodeBlocks(el: HTMLElement) {
       if (!el._highlightActive) return; // 组件已卸载则跳过
       const batch = unprocessedBlocks.slice(currentIndex, currentIndex + batchSize);
 
-      batch.forEach((block) => {
-        processBlock(block);
-      });
+      batch.forEach((block) => void processBlock(block));
 
       // 更新索引并继续处理下一批
       currentIndex += batchSize;

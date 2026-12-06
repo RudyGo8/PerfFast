@@ -94,7 +94,19 @@ class Permission:
             return None
 
     async def _load_user_data_scopes(self) -> set[int]:
-        """读取当前用户角色的数据权限范围集合（data_scope 值）。"""
+        """读取当前用户角色的数据权限范围集合（data_scope 值）。
+
+        认证链路已用本次请求加载的角色算好 `auth.data_scopes`，这里直接复用；
+        只有测试/内部构造的 AuthSchema 才回退查库，并在请求内缓存避免重复。
+        """
+        if self.auth.data_scopes is not None:
+            return set(self.auth.data_scopes)
+
+        cache = self.db.info.setdefault("data_scopes", {})
+        cache_key = (self.auth.user.id, repr(self.auth.identity))
+        if cache_key in cache:
+            return set(cache[cache_key])
+
         from app.modules.system.role.model import RoleModel  # 延迟导入：core 导入期不依赖业务层（守卫不变式 3）
         from app.modules.system.user.model import UserModel
 
@@ -106,7 +118,9 @@ class Permission:
             identity_role = self.auth.identity.get("role_code") if isinstance(self.auth.identity, dict) else None
             stmt = stmt.where(or_(RoleModel.duty_code.is_(None), RoleModel.code == identity_role))
         rows = (await self.db.execute(stmt)).scalars().all()
-        return {int(scope) for scope in rows}
+        scopes = {int(scope) for scope in rows}
+        cache[cache_key] = scopes
+        return scopes
 
     async def _get_accessible_dept_ids(self, data_scopes: set) -> set[int]:
         accessible_dept_ids = set()

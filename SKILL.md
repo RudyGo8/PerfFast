@@ -109,6 +109,22 @@ pnpm ts:check             # vue-tsc 类型检查，改完 TS/Vue 必跑
 pnpm lint                 # eslint + prettier + stylelint（全量，勿在提交钩子外手动跑）
 ```
 
+### Web 登录态 E2E 与截图验收
+
+验收直接用本地开发环境（前端 5180、后端 8001，`./run.sh` 起的那一套），复用开发 PostgreSQL/Redis，不再单独起验收实例。
+
+```bash
+cd frontend/web
+pnpm test:e2e:auth --account=operations   # 首次采集登录态：有头浏览器正常登录一次（验证码照旧）
+pnpm test:e2e                             # 默认 http://127.0.0.1:5180，复用登录态
+pnpm test:e2e --project=head              # 只跑指定角色
+```
+
+- 登录态保存在 `playwright/.auth/<角色>.json`（Git 忽略、600、12 小时），失效才重新采集；脚本不打印密码、令牌或 Cookie。
+- 账号清单是仓库外共享文件 `~/.config/perffast/e2e/accounts.json`（700/600），只读，不得另存副本。
+- 同一账号的上下文共享一个会话，默认 `workers=1`，需要并行时用 `E2E_WORKERS` 放开。
+- 自动登录类用例（`auth.spec.ts` 的账号密码登录、`session-isolation.spec.ts`、`contract.spec.ts`、`p62-operation.spec.ts`）只在回环且 `CAPTCHA_ENABLE=false` 的实例运行，验证码开启时自动跳过。
+
 ### 移动端
 
 ```bash
@@ -188,6 +204,50 @@ async def my_tool(param: str) -> str:
 
 Checkpoint 落在独立 schema `ai_agent_checkpoint`，与业务表、RAG 向量数据互不干扰。
 MySQL / SQLite 不提供持久任务能力。
+
+P1 起 Harness 还提供意图识别、有界计划 DAG、证据册与有界修复。业务侧只通过
+`IntentRule`、`ToolSpec(scope_keys/entity_keys/result_scope_keys)` 与
+`register_evidence_extractor` 接入，不修改框架内核：
+
+```python
+from app.modules.ai.harness import IntentRouter, build_planned_workflow, run_planned_agent
+```
+
+架构差异、迁移清单与验收记录见 `docs/ai/harness-migration-p1.md`；
+增量测试：`uv run pytest tests/test_ai_harness_planned.py -q`。
+
+P2 起提供 Agent 运行时 API（`/ai/agent/session|chat|task`）：
+`AI_HARNESS_ENABLE=True` 时按 `AI_AGENT_WORKER_ENABLE` 启动常驻任务 worker，
+会话/消息表由 Alembic 管理。SSE 事件协议、Trace 字段与隔离规则见
+`docs/ai/agent-runtime-p2.md`；增量测试：
+`uv run pytest tests/test_ai_agent_runtime.py -q`。
+
+P3 起前端提供智能问答、会话列表、后台任务与全局悬浮助手
+（`/#/ai-assistant/agent|sessions|tasks`），共用 `components/ai-agent` 与
+`agent.store`。迁移清单、接口对接与截图见 `docs/ai/agent-console-p3.md`；
+浏览器验收：
+`pnpm exec playwright test playwright/agent-console.spec.ts --project=operations`。
+
+P4.1 起应用启动时注册绩效只读工具（`app/modules/perf/ai_tools/`），复用业务
+Service 与权限/数据范围，统一输入输出 Schema、证据事实与来源；不暴露写操作。
+清单与验收见 `docs/ai/perf-business-tools-p4.md`；增量测试：
+`uv run pytest tests/test_perf_ai_tools.py -q`。
+
+全局悬浮助手已按 SopFast 最新 feature 的停靠布局对齐（头像入口、右侧停靠窗、
+最小化/关闭、跨页保持、深浅主题与窄屏）。对照截图与验收见
+`docs/ai/floating-assistant-parity.md`；浏览器验收：
+`pnpm exec playwright test playwright/floating-parity.spec.ts --project=operations`。
+
+P4.2.1 起「新增指标」弹窗提供可折叠的 AI 辅助填写：自然语言生成草稿并回填现有表单，
+申请责任部门仍由系统解析，覆盖已有内容前必须人工确认；不落库、不提交审批。
+说明见 `docs/ai/index-ai-assist-p4-2-1.md`；增量测试：
+`uv run pytest tests/test_perf_index_ai.py -q`，
+`pnpm exec playwright test playwright/index-ai-assist.spec.ts --project=operations`。
+P4.2.2 起新增指标弹窗提供 AI 语义查重：名称+定义+公式真实 pgvector 混合检索、
+精确查重、口径差异与相似指标 Tab；提交风险确认与原有审批治理并存。
+说明见 `docs/ai/index-ai-duplicates-p4-2-2.md`；增量测试：
+`uv run pytest tests/test_perf_index_ai.py -q`，
+`pnpm exec playwright test playwright/index-ai-duplicates.spec.ts --project=operations`。
 
 ---
 

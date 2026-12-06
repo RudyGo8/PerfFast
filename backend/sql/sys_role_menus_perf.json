@@ -518,6 +518,10 @@
   },
   {
    "role_code": "president_office_ops",
+   "permission": "module_system:dept:query"
+  },
+  {
+   "role_code": "president_office_ops",
    "permission": "module_perf:editor_auth:add"
   },
   {
@@ -611,6 +615,10 @@
   {
    "role_code": "president_office_ops",
    "permission": "module_perf:strategy:edit"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:strategy:maintain"
   },
   {
    "role_code": "president_office_ops",
@@ -901,6 +909,10 @@
    "permission": "module_perf:index:review"
   },
   {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:submit"
+  },
+  {
    "role_code": "president_office_ops",
    "permission": "module_perf:index:add"
   },
@@ -951,6 +963,222 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:index:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:edit"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_sync:run"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_snapshot:create"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_quality:handle"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_source:config"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_sync:run"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_snapshot:create"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_quality:handle"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_source:config"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "data_provider",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "data_provider",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "dept_head",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "dept_head",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "editor",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "editor",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_ai:agent:task"
   }
  ],
  "corrections": [
@@ -958,6 +1186,43 @@
    "date": "2026-11-30",
    "change": "为 emt / coo 追加 module_perf:index:approve",
    "reason": "指标变更审批 ROUND_ROLE 要求第2轮=emt、第3轮=coo（index/constants.py:39-42），但接口由 AuthPermission([\"module_perf:index:approve\"]) 把门。仅授予 ops 会使审批卡在第2轮，复现妙搭\"卡在分管EMT审批\"的缺陷。服务层 _assert_approver 已按轮次限角色，故补授安全。"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:strategy:maintain"
+  },
+  {
+   "date": "2026-12-04",
+   "change": "为 strategy_admin 追加 module_perf:strategy:edit",
+   "reason": "PDF 要求季度跟踪由战略管理角色按季度更新；tracking/save 由 AuthPermission([\"module_perf:strategy:edit\"]) 把门，此前该角色只有 maintain，导致 HTTP 403。"
   }
  ]
 }

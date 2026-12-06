@@ -20,7 +20,7 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.workflow_constants import INSTANCE_REJECTED
-from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
+from app.modules.perf.constants import ROLE_INDEX_COLLAB, ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.perf.org.scope import get_user_role_codes
 
 from .change_service import (
@@ -241,7 +241,7 @@ class PendingIndexService:
         串行化，避免并发重复收录。收录走独立场景 `index_inclusion`；未配置该流程
         时拒绝，不回退旧单级审批。
         """
-        await self._assert_manager()
+        await self._assert_inclusion_submitter()
         obj = await self._get_candidate_or_404(data.id, for_update=True)
         self._assert_editable(obj, "当前状态不可发起收录审批")
 
@@ -393,12 +393,24 @@ class PendingIndexService:
         return PendingIndexOutSchema.from_model(obj)
 
     async def _assert_manager(self) -> None:
-        """候选编辑/删除/收录仅管理员或总裁办运营；与接口权限独立，防止越权调用。"""
+        """候选编辑/删除仅管理员或总裁办运营；与接口权限独立，防止越权调用。"""
         if has_admin_privilege(self.auth):
             return
         if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db):
             return
         raise CustomException(msg="仅管理员或总裁办运营可维护待确认指标", code=RET.FORBIDDEN.code)
+
+    async def _assert_inclusion_submitter(self) -> None:
+        """发起收录审批：管理员、总裁办运营与指标协同管理人员均可（1.3 流程图）。"""
+        if has_admin_privilege(self.auth):
+            return
+        roles = await get_user_role_codes(self.auth, self.db)
+        if roles & {ROLE_PRESIDENT_OFFICE_OPS, ROLE_INDEX_COLLAB}:
+            return
+        raise CustomException(
+            msg="仅管理员、总裁办运营或指标协同管理人员可发起收录审批",
+            code=RET.FORBIDDEN.code,
+        )
 
     # ------------------------------------------------------------------ #
     # 内部辅助

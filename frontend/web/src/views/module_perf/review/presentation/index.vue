@@ -5,44 +5,56 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.presentationScore.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.presentationScore.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.presentationScore.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-          <ElButton v-hasPerm="'module_perf:review:present'" type="primary" @click="openCreate">{{
-            t("module_perf.presentationScore.create")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.presentationScore.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #dept>
+        <ElSelect
+          v-model="deptFilter"
+          class="w-full"
+          clearable
+          :placeholder="t('module_perf.presentationScore.filterDept')"
+        >
+          <ElOption v-for="item in depts" :key="item.id" :label="item.name" :value="item.id" />
+        </ElSelect>
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.presentationScore.desc')" placement="top">
+          <ElButton
+            link
+            :icon="QuestionFilled"
+            :aria-label="t('module_perf.presentationScore.title')"
+          />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+        <ElButton v-hasPerm="'module_perf:review:present'" type="primary" @click="openCreate">{{
+          t("module_perf.presentationScore.create")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
-    <ElCard class="fa-table-card mt-3">
+    <ElCard class="fa-table-card">
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <b>{{ t("module_perf.presentationScore.listTitle") }}</b>
@@ -63,7 +75,7 @@
           :image-size="80"
           :description="t('module_perf.presentationScore.empty')"
         />
-        <ElTable v-else :data="list" border size="small">
+        <ElTable v-else :data="list">
           <ElTableColumn
             prop="dept_name"
             :label="t('module_perf.presentationScore.col.dept')"
@@ -140,7 +152,7 @@
       </ElScrollbar>
     </ElCard>
 
-    <ElDialog v-model="dialogVisible" :title="dialogTitle" width="1000px" top="6vh">
+    <FaDialog v-model="dialogVisible" :title="dialogTitle" width="1000px" top="6vh">
       <div class="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         <div v-if="createMode" class="flex items-center gap-2">
           <span class="text-sm">{{ t("module_perf.presentationScore.selectDept") }}</span>
@@ -172,7 +184,7 @@
           </div>
         </div>
 
-        <ElTable :data="judgeScores" border size="small">
+        <ElTable :data="judgeScores">
           <ElTableColumn :label="t('module_perf.presentationScore.col.judge')" width="180">
             <template #default="{ row }">
               <ElInput
@@ -311,7 +323,7 @@
           {{ t("module_perf.presentationScore.save") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 
@@ -321,18 +333,25 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
   type PerfPresentationJudgeScore,
   type PerfPresentationScoreItem,
 } from "@/api/module_perf/review";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import FaDialog from "@/components/modal/fa-dialog/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
 const userStore = useUserStore();
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "dept", label: "" },
+]);
 
 const TRIM_DIMENSIONS = [
   { key: "goal" as const, labelKey: "module_perf.presentationScore.col.goalScore" },
@@ -348,6 +367,9 @@ const {
   defaultPeriodCode,
 } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
+const deptFilter = ref<number>();
 const list = ref<PerfPresentationScoreItem[]>([]);
 const loading = ref(false);
 const error = ref(false);
@@ -464,17 +486,25 @@ function removeJudge(index: number) {
   judgeScores.value.splice(index, 1);
 }
 
+/** 请求序号：快速切换周期/部门时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+
 async function fetchList() {
   if (!periodCode.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
-    const res = await PerfReviewAPI.listPresentationScore({ period_code: periodCode.value });
+    const res = await PerfReviewAPI.listPresentationScore({
+      period_code: periodCode.value,
+      dept_id: deptFilter.value,
+    });
+    if (seq !== loadSeq) return;
     list.value = res.data.data ?? [];
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -487,6 +517,15 @@ async function handleSave() {
   }
   if (judgeScores.value.length === 0) {
     ElMessage.warning(t("module_perf.presentationScore.judgeRequired"));
+    return;
+  }
+  const judgeNames = judgeScores.value.map((item) => item.judge_name.trim());
+  if (judgeNames.some((name) => !name)) {
+    ElMessage.warning(t("module_perf.presentationScore.judgeNameRequired"));
+    return;
+  }
+  if (new Set(judgeNames).size !== judgeNames.length) {
+    ElMessage.warning(t("module_perf.presentationScore.judgeDuplicate"));
     return;
   }
   saving.value = true;
@@ -508,8 +547,12 @@ async function handleSave() {
 onMounted(async () => {
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await fetchList();
 });
 
-watch(periodCode, () => void fetchList());
+watch([periodCode, deptFilter], () => {
+  if (initialized) void fetchList();
+});
 </script>

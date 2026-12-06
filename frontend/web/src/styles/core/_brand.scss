@@ -1,7 +1,7 @@
 /* 迈金 VI V1.5：第 31–36 页信息场景配色，第 44–49 页字体及缺省回退。
  * 品牌 Token 单一来源：颜色、字体栈、六级字号/字重/行高。
  * 组件与页面统一引用这里的变量，不要再写死字号或品牌色。
- * 排版层级复用 Element Plus 尺寸档位，H1 单独定义。
+ * 六级字号按 system-ui 规范固定为 24/20/16/14/13/12，Element Plus 档位同步跟随。
  */
 :root {
   --brand-orange: #de491d;
@@ -14,12 +14,23 @@
     "Inter", "Glow Sans SC", "Glow Sans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei",
     sans-serif;
   --el-font-family: var(--brand-font);
+
+  /* 六级字号：全站只使用这六档，不再出现规范外字号。
+     H1 24 / H2 20 / H3 16 / Body 14 / Data 13 / Caption 12 */
   --font-size-h1: 24px;
-  --font-size-h2: var(--el-font-size-extra-large);
-  --font-size-h3: var(--el-font-size-medium);
-  --font-size-body: var(--el-font-size-base);
-  --font-size-data: var(--el-font-size-small);
-  --font-size-caption: var(--el-font-size-extra-small);
+  --font-size-h2: 20px;
+  --font-size-h3: 16px;
+  --font-size-body: 14px;
+  --font-size-data: 13px;
+  --font-size-caption: 12px;
+
+  /* Element Plus 字号档位跟随六级规范：large 默认 18px，收紧到 H3 16px */
+  --el-font-size-extra-large: var(--font-size-h2);
+  --el-font-size-large: var(--font-size-h3);
+  --el-font-size-medium: var(--font-size-h3);
+  --el-font-size-base: var(--font-size-body);
+  --el-font-size-small: var(--font-size-data);
+  --el-font-size-extra-small: var(--font-size-caption);
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;

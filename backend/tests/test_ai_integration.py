@@ -73,6 +73,66 @@ def test_checkpoint_schema_initializes_and_persists_thread():
     assert snapshot is not None, "Checkpoint 未落盘"
 
 
+def test_worker_uses_injected_runner():
+    """应用层 runner 接管执行：worker 只负责租约、身份重载与结果回写。"""
+    from app.modules.ai.harness.contracts import Principal
+    from app.modules.ai.harness.tasks import TaskStore
+    from app.modules.ai.harness.worker import execute_task
+
+    store = TaskStore()
+    principal = Principal(user_id=1, username="integration", permissions=frozenset(), is_superuser=True)
+    session_id = f"it-{uuid.uuid4()}"
+    calls = {}
+
+    async def runner(task, ctx, checkpointer, generation):
+        calls.update(task_id=task.task_id, generation=generation, allowed=ctx.allowed_tools)
+        return {"answer": "runner 结果", "plan": [{"step_id": "s1"}], "trace": {"model": "fake"}}
+
+    async def run():
+        task = await store.create(principal, session_id, f"req-{uuid.uuid4()}", "集成测试任务", {})
+        result = await execute_task(task, store=store, runner=runner)
+        refreshed = await store.get(task.task_id, principal.user_id)
+        await store.cancel(task.task_id, principal.user_id)
+        return task, result, refreshed
+
+    task, result, refreshed = asyncio.run(run())
+    assert result["status"] == "completed"
+    assert calls["task_id"] == task.task_id
+    assert refreshed.result["answer"] == "runner 结果"
+    assert refreshed.steps == [{"step_id": "s1"}]
+
+
+def test_task_resume_after_failure_then_runner_completes():
+    """失败任务可重新入队，worker 用新代次执行并通过 runner 回写结果。"""
+    from app.modules.ai.harness.contracts import Principal
+    from app.modules.ai.harness.tasks import TaskStore
+    from app.modules.ai.harness.worker import execute_task
+
+    store = TaskStore()
+    principal = Principal(user_id=1, username="integration", permissions=frozenset(), is_superuser=True)
+    session_id = f"it-{uuid.uuid4()}"
+
+    async def runner(task, ctx, checkpointer, generation):
+        return {"answer": "resumed", "plan": []}
+
+    async def run():
+        task = await store.create(principal, session_id, f"req-{uuid.uuid4()}", "恢复测试", {})
+        claimed = await store.claim(task.task_id, principal.user_id, "worker-a", lease_seconds=30)
+        await store.commit(task.task_id, claimed.generation, "worker-a", status="failed", error="模拟失败")
+        resumed = await store.resume(task.task_id, principal.user_id)
+        refreshed = await store.get(task.task_id, principal.user_id)
+        result = await execute_task(refreshed, store=store, runner=runner)
+        final = await store.get(task.task_id, principal.user_id)
+        await store.cancel(task.task_id, principal.user_id)
+        return resumed, result, final
+
+    resumed, result, final = asyncio.run(run())
+    assert resumed is True
+    assert result["status"] == "completed"
+    assert final.result["answer"] == "resumed"
+    assert final.generation >= 2
+
+
 def test_task_store_lease_and_fencing():
     """同一任务不能被两个 worker 同时持有；旧代次提交必须失败。"""
     from app.modules.ai.harness.contracts import Principal

@@ -2,7 +2,7 @@
 
 `env.py` 的自动迁移与启动自检（`scripts/initialize.py`）必须共用同一套规则，
 否则同一份库结构会得出不同结论：库里的非模型表（apscheduler_jobs、alembic_version、
-Agno 运行时表）会被误判成多余表。
+第三方库运行时表）会被误判成多余表。
 """
 
 from typing import Any

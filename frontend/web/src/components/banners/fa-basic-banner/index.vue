@@ -330,7 +330,7 @@ function generateMeteors(count: number): Meteor[] {
     padding: 16px;
 
     &__title {
-      font-size: 1.4rem;
+      font-size: var(--font-size-h2);
     }
 
     &__background-image {

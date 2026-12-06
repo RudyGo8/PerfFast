@@ -27,14 +27,15 @@ export type ContractSignStatus = "unsigned" | "sign_initiated" | "party_b_signed
 export type ContractTargetSource = "strategy" | "library" | "ai" | "manual";
 
 /** 审批/签约流水的节点与动作 */
-export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign";
+export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign" | "system";
 export type ContractApprovalAction =
   | "submit"
   | "resubmit"
   | "approve"
   | "reject"
   | "sign_b"
-  | "sign_a";
+  | "sign_a"
+  | "legacy_reset";
 
 /** 合约目标行（`uuid` 为稳定明细ID，继承自 BaseType，保存/重提后保持不变） */
 export interface PerfContractTargetItem extends BaseType {
@@ -81,6 +82,14 @@ export interface PerfContractTargetFormItem {
   index_library_id?: string;
 }
 
+/** 审批流水中的逐条意见快照（历史意见：同列被重提覆盖后仍可追溯） */
+export interface PerfContractApprovalOpinion {
+  target_id?: number;
+  index_name?: string | null;
+  field?: string;
+  value?: string | null;
+}
+
 /** 审批流水（详情时间轴） */
 export interface PerfContractApprovalRecord extends BaseType {
   round?: number;
@@ -90,7 +99,19 @@ export interface PerfContractApprovalRecord extends BaseType {
   operator_name?: string;
   comment?: string | null;
   adjustments?: Array<Record<string, unknown>> | null;
+  opinions?: PerfContractApprovalOpinion[] | null;
   operated_time?: string | null;
+}
+
+/** 签署记录：审批流水的 sign_b/sign_a；历史合约由签署时间合成 */
+export interface PerfContractSignRecord {
+  party: "a" | "b";
+  action?: string;
+  operator_id?: number | null;
+  operator_name?: string;
+  comment?: string | null;
+  operated_time?: string | null;
+  version_no?: number;
 }
 
 /** 合约列表/详情公共字段 */
@@ -116,16 +137,77 @@ export interface PerfContractItem extends BaseType {
   party_b_signed_time?: string | null;
   party_a_signed_time?: string | null;
   signed_time?: string | null;
+  /** 当前冻结版本号（0=未冻结；签约后为 1，合约调整后递增） */
+  version_no?: number;
   target_count?: number;
   weight_total?: string | null;
   cap_score_total?: string | null;
   /** 团队管理指标权重合计（提交时须 ≤ 10%） */
   team_weight_total?: string | null;
+  /** 在途但没有进行中的公共流程实例（P2 接入前存量，需受控兼容重置） */
+  legacy_in_flight?: boolean;
+  /** 当前用户持有该合约当前节点的审批待办（服务端权威判定） */
+  can_approve?: boolean;
+  /** 当前用户是该合约当前待签方的服务端权威判定 */
+  can_sign?: boolean;
+  /** 当前用户可签署的签约方 */
+  sign_party?: "a" | "b" | null;
+  /** 当前用户可执行历史在途兼容重置 */
+  can_reset_legacy?: boolean;
+  /** 归档时间（归档后只读） */
+  archived_at?: string | null;
+  archive_reason?: string | null;
+  archived?: boolean;
+}
+
+/** 版本差异中的单个字段变更（OpenMetadata / Frappe 风格） */
+export interface PerfContractVersionFieldChange {
+  name: string;
+  oldValue?: unknown;
+  newValue?: unknown;
+}
+
+/** 版本差异中的目标行变更 */
+export interface PerfContractVersionTargetChange {
+  uuid?: string | null;
+  id?: number | null;
+  seq?: number | null;
+  index_name?: string | null;
+  index_type?: string | null;
+  weight?: string | null;
+  cap_score?: string | null;
+  changes?: PerfContractVersionFieldChange[];
+}
+
+/** 合约版本差异：相对上一版不可变快照生成 */
+export interface PerfContractVersionDiff {
+  previousVersion?: number | null;
+  fieldsAdded?: PerfContractVersionFieldChange[];
+  fieldsUpdated?: PerfContractVersionFieldChange[];
+  fieldsDeleted?: PerfContractVersionFieldChange[];
+  targetsAdded?: PerfContractVersionTargetChange[];
+  targetsRemoved?: PerfContractVersionTargetChange[];
+  targetsUpdated?: PerfContractVersionTargetChange[];
+}
+
+/** 合约冻结版本（签约 V1，后续调整追加 V2+） */
+export interface PerfContractVersion extends BaseType {
+  contract_id?: number;
+  version_no?: number;
+  version_type?: "signed" | "amended" | string;
+  /** 快照来源（signing=真实签约；backfill=历史重建） */
+  snapshot_origin?: "signing" | "backfill" | string;
+  reason?: string | null;
+  operator_name?: string;
+  snapshot?: PerfContractSignedSnapshot;
+  /** 相对上一版本的差异（首个版本为空） */
+  diff?: PerfContractVersionDiff | null;
 }
 
 export interface PerfContractDetail extends PerfContractItem {
   targets?: PerfContractTargetItem[];
   approval_records?: PerfContractApprovalRecord[];
+  sign_records?: PerfContractSignRecord[];
 }
 
 export interface PerfContractPeriodOption {
@@ -157,6 +239,10 @@ export interface PerfContractTargetSheet {
   field_permissions: Record<string, "hidden" | "read" | "edit">;
   /** 当前身份可写的指标类型；null/undefined 表示不限 */
   index_write_types?: string[] | null;
+  /** 服务端权威判定：当前身份可保存该部门目标 */
+  can_edit?: boolean;
+  /** 服务端权威判定：当前身份可提交该部门合约 */
+  can_submit?: boolean;
   dept?: PerfContractDeptOption | null;
   period?: PerfContractPeriodOption | null;
 }
@@ -196,6 +282,8 @@ export interface PerfContractLibraryOption {
 
 /** 已签约合约快照（评价模块取数数据契约） */
 export interface PerfContractSignedTarget {
+  /** 目标行主键（存量自评按此关联；跨模块首选 uuid） */
+  id?: number | null;
   uuid: string;
   seq?: number;
   source?: ContractTargetSource;
@@ -225,8 +313,13 @@ export interface PerfContractSignedSnapshot {
   party_a_name?: string;
   party_b_id?: number | null;
   party_b_name?: string;
+  party_b_signed_time?: string | null;
+  party_a_signed_time?: string | null;
   signed_time?: string | null;
   frozen_time?: string | null;
+  version_no?: number;
+  /** 快照来源（signing=真实签约；backfill=历史重建；live=尚未冻结读取实时数据） */
+  snapshot_origin?: "signing" | "backfill" | "live" | string;
   targets: PerfContractSignedTarget[];
 }
 
@@ -237,6 +330,10 @@ export interface PerfContractFilter {
   approval_status?: ContractApprovalStatus | string;
   sign_status?: ContractSignStatus | string;
   keyword?: string;
+  /** 只看当前用户有审批待办的合约 */
+  todo?: boolean;
+  /** 只看已提交但没有进行中流程实例的历史在途合约 */
+  legacy_only?: boolean;
 }
 
 export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
@@ -245,6 +342,8 @@ export interface PerfContractPendingSignQuery extends PageQuery {
   tab?: "all" | "pending_b" | "pending_a";
   period_id?: number;
   keyword?: string;
+  /** 只看当前用户作为签约方的待签合约 */
+  mine?: boolean;
 }
 
 export interface PerfContractTargetSheetQuery {
@@ -358,6 +457,13 @@ const PerfContractAPI = {
     });
   },
 
+  contractVersions(id: number) {
+    return request<ApiResponse<PerfContractVersion[]>>({
+      url: `${API_PATH}/versions/${id}`,
+      method: "get",
+    });
+  },
+
   signedSnapshot(query: { dept_id: number; period_id?: number; period_code?: string }) {
     return request<ApiResponse<PerfContractSignedSnapshot>>({
       url: `${API_PATH}/signed-snapshot`,
@@ -426,6 +532,97 @@ const PerfContractAPI = {
       data: body,
     });
   },
+
+  /** 历史在途合约受控重置（仅运营/管理员，后端校验无进行中实例） */
+  resetLegacyContract(body: { contract_id: number; reason: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/legacy/reset`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 合约指标季度跟踪（只追加，季度结束后只读） */
+  contractTracking(query: PerfContractTrackingQuery) {
+    return request<ApiResponse<PerfContractTracking>>({
+      url: `${API_PATH}/tracking`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  saveContractTracking(body: PerfContractTrackingPayload) {
+    return request<ApiResponse<PerfContractTracking>>({
+      url: `${API_PATH}/tracking/save`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 变更合约归属人（仅管理员） */
+  transferContract(body: { contract_id: number; new_party_b_id: number; reason: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/transfer`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 按周期一键归档（仅管理员，仅已签约且考核完成） */
+  archiveContract(body: { period_code: string; reason?: string }) {
+    return request<
+      ApiResponse<{ archived_count: number; skipped_count: number; dept_names: string[] }>
+    >({
+      url: `${API_PATH}/archive`,
+      method: "post",
+      data: body,
+    });
+  },
 };
 
 export default PerfContractAPI;
+
+export interface PerfContractTrackingItem {
+  contract_target_id: number;
+  index_name: string;
+  index_type: string;
+  annual_target: string;
+  weight?: string | null;
+  quarter: string;
+  plan_content: string;
+  actual_progress: string;
+  completion_rate?: number | string | null;
+  status: "draft" | "submitted" | "locked" | "empty";
+  revision_count: number;
+  updated_by_name?: string | null;
+  updated_time?: string | null;
+}
+
+export interface PerfContractTracking {
+  period_code: string;
+  dept_id: number;
+  dept_name: string;
+  quarter: string;
+  quarter_options: string[];
+  locked: boolean;
+  items: PerfContractTrackingItem[];
+}
+
+export interface PerfContractTrackingQuery {
+  period_code: string;
+  dept_id: number;
+  quarter?: string;
+}
+
+export interface PerfContractTrackingPayload {
+  period_code: string;
+  dept_id: number;
+  quarter: string;
+  submit?: boolean;
+  items: {
+    contract_target_id: number;
+    plan_content: string;
+    actual_progress: string;
+    completion_rate?: number | string | null;
+  }[];
+}

@@ -191,6 +191,15 @@ class ContractRejectSchema(BaseModel):
     comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因（必填）")
 
 
+class ContractLegacyResetSchema(BaseModel):
+    """历史在途合约兼容重置：接入 P2 前已提交、但没有流程实例的存量数据。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    reason: str = Field(..., min_length=1, max_length=1000, description="重置原因（必填，写入审批时间轴与审计日志）")
+
+
 class ContractSignSchema(BaseModel):
     contract_id: int = Field(..., ge=1, description="合约ID")
     party: Literal["a", "b"] = Field(..., description="签署方（a=甲方/EMT，b=乙方/部门负责人）")
@@ -231,6 +240,7 @@ class ContractApprovalOutSchema(BaseSchema):
     operator_name: str = Field(default="", description="操作人姓名快照")
     comment: str | None = Field(default=None, description="审批意见")
     adjustments: list[dict[str, Any]] | None = Field(default=None, description="初审目标调整明细")
+    opinions: list[dict[str, Any]] | None = Field(default=None, description="本节点逐条意见快照（历史意见）")
     operated_time: DateTimeStr | None = Field(default=None, description="操作时间")
 
 
@@ -247,6 +257,7 @@ class ContractOutSchema(BaseSchema):
     approval_status: ContractApprovalStatus = Field(default="draft", description="审批状态")
     sign_status: ContractSignStatus = Field(default="unsigned", description="签约状态")
     submit_count: int = Field(default=0, description="提交轮次")
+    version_no: int = Field(default=0, description="当前冻结版本号（0=未冻结）")
     reject_reason: str | None = Field(default=None, description="最近驳回原因")
     emt_id: int | None = Field(default=None, description="分管EMT ID")
     emt_name: str = Field(default="", description="分管EMT姓名")
@@ -262,6 +273,15 @@ class ContractOutSchema(BaseSchema):
     weight_total: str | None = Field(default=None, description="权重合计")
     cap_score_total: str | None = Field(default=None, description="赋分上限合计")
     team_weight_total: str | None = Field(default=None, description="团队管理指标权重合计（须 ≤ 10%）")
+    # 以下四项由服务端按当前身份实时判定，前端按钮状态一律以此为准
+    legacy_in_flight: bool = Field(default=False, description="在途但没有进行中的公共流程实例（P2 接入前存量）")
+    can_approve: bool = Field(default=False, description="当前用户持有该合约当前节点的待办")
+    can_sign: bool = Field(default=False, description="当前用户可签署该合约当前待签方")
+    sign_party: Literal["a", "b"] | None = Field(default=None, description="当前用户可签署的签约方")
+    can_reset_legacy: bool = Field(default=False, description="当前用户可执行历史在途兼容重置")
+    archived_at: DateTimeStr | None = Field(default=None, description="归档时间（归档后只读）")
+    archive_reason: str | None = Field(default=None, description="归档原因")
+    archived: bool = Field(default=False, description="是否已归档")
 
     @field_validator("approval_status", mode="before")
     @classmethod
@@ -277,11 +297,41 @@ class ContractOutSchema(BaseSchema):
         return value if value in allowed else "unsigned"
 
 
+class ContractSignRecordOutSchema(BaseModel):
+    """签署记录：取自审批流水的签署动作；历史数据缺失流水时由合约签署时间合成。"""
+
+    party: Literal["a", "b"] = Field(description="签署方（a=甲方，b=乙方）")
+    action: str = Field(default="", description="动作（sign_b/sign_a）")
+    operator_id: int | None = Field(default=None, description="签署人ID")
+    operator_name: str = Field(default="", description="签署人姓名快照")
+    comment: str | None = Field(default=None, description="签署说明")
+    operated_time: DateTimeStr | None = Field(default=None, description="签署时间")
+    version_no: int = Field(default=0, description="该次签署对应的冻结版本号（乙方签署时为 0）")
+
+
 class ContractDetailOutSchema(ContractOutSchema):
-    """合约详情：主体 + 目标 + 审批流水。"""
+    """合约详情：主体 + 目标 + 审批流水 + 签署记录。"""
 
     targets: list[ContractTargetOutSchema] = Field(default_factory=list, description="目标明细")
     approval_records: list[ContractApprovalOutSchema] = Field(default_factory=list, description="审批流水（时间轴）")
+    sign_records: list[ContractSignRecordOutSchema] = Field(default_factory=list, description="签署记录")
+
+
+class ContractVersionOutSchema(BaseSchema):
+    """合约冻结版本（新版本在前；`snapshot` 为签约/调整时的完整镜像）。
+
+    `diff` 对齐 Frappe `Version` 与 OpenMetadata `changeDescription`：由服务端比较
+    相邻两个不可变快照生成，历史版本只读，前端不再自行拼装差异口径。
+    """
+
+    contract_id: int = Field(description="合约ID")
+    version_no: int = Field(description="版本号")
+    version_type: str = Field(description="版本类型（signed/amended）")
+    snapshot_origin: str = Field(description="快照来源（signing=真实签约；backfill=历史重建）")
+    reason: str | None = Field(default=None, description="版本原因")
+    operator_name: str = Field(default="", description="操作人姓名快照")
+    snapshot: dict[str, Any] = Field(default_factory=dict, description="合约完整快照")
+    diff: dict[str, Any] | None = Field(default=None, description="相对上一版本的差异（首个版本为空）")
 
 
 class ContractPeriodOptionSchema(BaseModel):
@@ -321,6 +371,8 @@ class ContractTargetSheetOutSchema(BaseModel):
     index_write_types: list[str] | None = Field(
         default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
     )
+    can_edit: bool = Field(default=False, description="当前身份可保存该部门目标（服务端权威判定）")
+    can_submit: bool = Field(default=False, description="当前身份可提交该部门合约（服务端权威判定）")
     dept: ContractDeptOptionSchema | None = Field(default=None, description="部门信息")
     period: ContractPeriodOptionSchema | None = Field(default=None, description="周期信息")
 
@@ -345,6 +397,8 @@ class ContractQueryParam(BaseModel):
     approval_status: str | None = Field(default=None, max_length=100, description="审批状态（逗号分隔多选）")
     sign_status: str | None = Field(default=None, max_length=100, description="签约状态（逗号分隔多选）")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+    todo: bool = Field(default=False, description="只看当前用户有审批待办的合约")
+    legacy_only: bool = Field(default=False, description="只看已提交但无进行中流程实例的历史在途合约")
 
 
 class ContractPendingSignQueryParam(BaseModel):
@@ -354,6 +408,7 @@ class ContractPendingSignQueryParam(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
+    mine: bool = Field(default=False, description="只看当前用户作为签约方的待签合约")
 
 
 class ContractTargetSheetQueryParam(BaseModel):
@@ -375,6 +430,7 @@ class ContractSignedQueryParam(BaseModel):
 class ContractSignedTargetOutSchema(BaseModel):
     """已签约指标明细契约：以目标 uuid 为稳定主键，冻结后再取数。"""
 
+    id: int | None = Field(default=None, description="目标行主键（存量自评按此关联）")
     uuid: str = Field(..., description="目标明细稳定UUID（跨模块引用键）")
     seq: int = Field(default=0, description="行序号")
     source: ContractTargetSource = Field(default="manual", description="来源")
@@ -389,6 +445,10 @@ class ContractSignedTargetOutSchema(BaseModel):
     strategy_level2_id: str | None = Field(default=None, description="二级战略ID")
     index_library_uuid: str | None = Field(default=None, description="指标库条目UUID")
     index_snapshot: dict[str, Any] | None = Field(default=None, description="指标库引用版本快照")
+    review_opinion: str | None = Field(default=None, description="初审意见")
+    emt_opinion: str | None = Field(default=None, description="分管EMT意见")
+    coo_opinion: str | None = Field(default=None, description="COO意见")
+    ceo_opinion: str | None = Field(default=None, description="CEO意见")
 
     @field_validator("weight", "cap_score", "excess_score", mode="before")
     @classmethod
@@ -413,6 +473,96 @@ class ContractSignedOutSchema(BaseModel):
     party_a_name: str = ""
     party_b_id: int | None = None
     party_b_name: str = ""
+    party_b_signed_time: DateTimeStr | None = None
+    party_a_signed_time: DateTimeStr | None = None
     signed_time: DateTimeStr | None = None
     frozen_time: DateTimeStr | None = Field(default=None, description="冻结时间（= 双方签署完成时间）")
+    version_no: int = Field(default=0, description="冻结版本号（0=历史签约合约，读取实时目标）")
+    snapshot_origin: str = Field(
+        default="live",
+        description="数据来源（signing=真实签约快照；backfill=历史重建快照；live=未冻结，读实时目标）",
+    )
     targets: list[ContractSignedTargetOutSchema] = Field(default_factory=list, description="冻结指标明细")
+
+
+# ==================== P7.6 季度跟踪 / 归属人变更 / 归档 ====================
+
+
+class ContractTrackingQueryParam(BaseModel):
+    """季度跟踪查询条件。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    dept_id: int = Field(..., ge=1, description="部门ID")
+    quarter: str | None = Field(default=None, max_length=10, description="季度编码；为空取第一个未锁定季度")
+
+
+class ContractTrackingSaveItemSchema(BaseModel):
+    """单指标季度填报。"""
+
+    contract_target_id: int = Field(..., ge=1, description="合约指标明细ID")
+    plan_content: str = Field(default="", max_length=5000, description="季度计划")
+    actual_progress: str = Field(default="", max_length=5000, description="实际进展")
+    completion_rate: Decimal | None = Field(default=None, ge=0, le=100, description="完成率（0-100）")
+
+
+class ContractTrackingSaveSchema(BaseModel):
+    """批量保存季度跟踪（只追加 revisions，不回改历史）。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    dept_id: int = Field(..., ge=1, description="部门ID")
+    quarter: str = Field(..., min_length=1, max_length=10, description="季度编码")
+    submit: bool = Field(default=False, description="是否提交（提交后状态为 submitted）")
+    items: list[ContractTrackingSaveItemSchema] = Field(..., min_length=1, description="至少一项")
+
+
+class ContractTrackingItemSchema(BaseModel):
+    """季度跟踪行：指标快照 + 最新填报。"""
+
+    contract_target_id: int = Field(description="合约指标明细ID")
+    index_name: str = Field(description="指标名称快照")
+    index_type: str = Field(default="", description="指标类型")
+    annual_target: str = Field(default="", description="年度目标值")
+    weight: str | None = Field(default=None, description="权重")
+    quarter: str = Field(description="季度编码")
+    plan_content: str = Field(default="", description="季度计划")
+    actual_progress: str = Field(default="", description="实际进展")
+    completion_rate: Decimal | None = Field(default=None, description="完成率（0-100）")
+    status: str = Field(default="draft", description="状态（draft/submitted/locked/empty）")
+    revision_count: int = Field(default=0, description="历史填报次数")
+    updated_by_name: str | None = Field(default=None, description="最近填报人")
+    updated_time: DateTimeStr | None = Field(default=None, description="最近填报时间")
+
+
+class ContractTrackingOutSchema(BaseModel):
+    """季度跟踪整表。"""
+
+    period_code: str = Field(description="周期编码")
+    dept_id: int = Field(description="部门ID")
+    dept_name: str = Field(default="", description="部门名称")
+    quarter: str = Field(description="当前季度")
+    quarter_options: list[str] = Field(default_factory=list, description="本周期可选季度")
+    locked: bool = Field(default=False, description="当前季度是否已锁定（结束后只读）")
+    items: list[ContractTrackingItemSchema] = Field(default_factory=list, description="指标填报")
+
+
+class ContractTransferSchema(BaseModel):
+    """合约归属人变更（管理员，设计 §4.10.2）。"""
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    new_party_b_id: int = Field(..., ge=1, description="新负责人用户ID")
+    reason: str = Field(..., min_length=1, max_length=500, description="变更原因")
+
+
+class ContractArchiveSchema(BaseModel):
+    """按周期一键归档（管理员，设计 §4.10.2/§4.10.3）。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    reason: str = Field(default="", max_length=500, description="归档原因")
+
+
+class ContractArchiveOutSchema(BaseModel):
+    """归档结果。"""
+
+    archived_count: int = Field(default=0, description="本次归档合约数")
+    skipped_count: int = Field(default=0, description="未满足考核完成而跳过的合约数")
+    dept_names: list[str] = Field(default_factory=list, description="已归档部门")

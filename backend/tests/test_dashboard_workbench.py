@@ -11,11 +11,9 @@ from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel
 from app.modules.perf.contract.contract_service import SIGN_BOTH, SIGN_UNSIGNED, STATUS_CEO_APPROVED
-from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.dashboard.dashboard_service import DashboardService
 from app.modules.perf.inbox.constants import KIND_TODO
 from app.modules.perf.inbox.service import InboxService
-from app.modules.perf.period.model import PeriodModel
 
 
 def test_cycle_uses_contract_approval_and_waits_for_all_eligible_signatures():
@@ -61,23 +59,6 @@ def super_auth():
     return AuthSchema(user=CoreUserSchema(id=1, is_superuser=True))
 
 
-async def test_contract_count_includes_drafts(db, super_auth):
-    # 工作台「本周期经营合约数」与合约总表同口径：含草稿，不再排除 draft。
-    db.add(PeriodModel(id=1, period_code="26H1", name="26H1", is_current=True))
-    db.add_all(
-        [
-            ContractModel(period_id=1, dept_id=2, approval_status="draft"),
-            ContractModel(period_id=1, dept_id=3, approval_status=STATUS_CEO_APPROVED),
-        ]
-    )
-    await db.flush()
-
-    count, pending = await DashboardService(super_auth, db)._load_counts(db, 1)
-
-    assert count == 2
-    assert pending == 0
-
-
 async def test_engine_todos_include_registered_business_types(db, super_auth):
     db.add_all(
         [
@@ -89,11 +70,14 @@ async def test_engine_todos_include_registered_business_types(db, super_auth):
     )
     await db.flush()
 
-    page = await InboxService(super_auth, db, role_codes=set()).page(KIND_TODO, page_no=1, page_size=5)
+    inbox = InboxService(super_auth, db, role_codes=set())
+    page = await inbox.page(KIND_TODO, page_no=1, page_size=5)
 
-    total, dashboard_items = await DashboardService(super_auth, db)._load_todos(db, limit=1, role_codes=set())
+    total, dashboard_items = await DashboardService(super_auth, db)._load_todos(inbox, limit=1)
 
     assert total == page.total == 2
     assert {(item.biz_type, item.instance_id) for item in page.items} == {("contract", 1), ("custom_flow", 2)}
     assert len(dashboard_items) == 1
     assert dashboard_items[0].biz_id == page.items[0].biz_id
+    # 待我审批只统计审批引擎来源，与待办总数分开取数。
+    assert await inbox.count_approval_todo() == 2

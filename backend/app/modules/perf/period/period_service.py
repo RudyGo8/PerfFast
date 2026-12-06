@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
-
 from app.modules.perf.org_mapping.schema import STRICT_PERIOD_CODE
 
 from .model import PeriodModel

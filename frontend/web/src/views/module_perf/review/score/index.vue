@@ -4,57 +4,59 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.scoreReview.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.scoreReview.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.scoreReview.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="stageFilter"
-            style="width: 160px"
-            :placeholder="t('module_perf.scoreReview.filterStage')"
-          >
-            <ElOption
-              v-for="item in STAGE_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            style="width: 208px"
-            clearable
-            :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.scoreReview.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
           />
-          <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+        </ElSelect>
+      </template>
+      <template #stage>
+        <ElSelect
+          v-model="stageFilter"
+          class="w-full"
+          :placeholder="t('module_perf.scoreReview.filterStage')"
+        >
+          <ElOption
+            v-for="item in STAGE_OPTIONS"
+            :key="item.value"
+            :label="t(item.labelKey)"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          class="w-full"
+          clearable
+          :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
+        />
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.scoreReview.desc')" placement="top">
+          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.scoreReview.title')" />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
     <ElSplitter class="mt-3 min-h-0 flex-1">
       <ElSplitterPanel size="340px" :min="280" :max="480">
@@ -74,7 +76,7 @@
             </ElAlert>
             <ElEmpty
               v-else-if="!loading && list.length === 0"
-              :image-size="70"
+              :image-size="80"
               :description="t('module_perf.scoreReview.emptyList')"
             />
             <div v-else class="flex flex-col gap-2 py-2">
@@ -123,6 +125,9 @@
                   : t("module_perf.scoreReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton v-if="detail" :icon="Clock" plain @click="openHistory">
+                  {{ t("module_perf.scoreReview.historyTitle") }}
+                </ElButton>
                 <ElButton
                   v-if="canReject"
                   v-hasPerm="'module_perf:review:reject'"
@@ -188,7 +193,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.scoreReview.indicatorTitle") }}
               </h4>
-              <ElTable :data="indicators" border size="small">
+              <ElTable :data="indicators">
                 <ElTableColumn
                   prop="name"
                   v-if="fieldVisible('indexName')"
@@ -380,6 +385,40 @@
         >
       </template>
     </ElDialog>
+
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.scoreReview.historyTitle')"
+      size="480px"
+      @close="historyVisible = false"
+    >
+      <div v-loading="historyLoading" class="pb-4">
+        <ElEmpty
+          v-if="!historyLoading && !historyRows.length"
+          :image-size="60"
+          :description="t('module_perf.scoreReview.historyEmpty')"
+        />
+        <ElTimeline v-else>
+          <ElTimelineItem
+            v-for="(item, index) in historyRows"
+            :key="`${item.operated_time}-${index}`"
+            :timestamp="item.operated_time"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <ElTag size="small" :type="historyTagType(item.action)">{{
+                item.action_label
+              }}</ElTag>
+              <span class="text-sm">{{ item.operator_name || "—" }}</span>
+            </div>
+            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
+            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
+              {{ t("module_perf.scoreReview.rejectReason") }}：{{ item.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+      </div>
+    </FaDrawer>
   </div>
 </template>
 
@@ -393,20 +432,29 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
   type PerfScoreAdjustPair,
   type PerfScoreReviewIndicator,
   type PerfScoreReviewItem,
+  type PerfSelfEvalHistory,
   type ScoreReviewStatus,
 } from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
 const userStore = useUserStore();
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "stage", label: "" },
+  { key: "keyword", label: "" },
+]);
 
 const STATUS_KEYS: Record<ScoreReviewStatus, string> = {
   pending_emt: "module_perf.scoreReview.stage.pending_emt",
@@ -431,6 +479,8 @@ const STAGE_OPTIONS = [
 
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
 const stageFilter = ref("");
 const keyword = ref("");
 const list = ref<PerfScoreReviewItem[]>([]);
@@ -451,6 +501,9 @@ const approving = ref(false);
 const rejecting = ref(false);
 const rejectVisible = ref(false);
 const rejectReason = ref("");
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyRows = ref<PerfSelfEvalHistory[]>([]);
 
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
@@ -462,10 +515,15 @@ const canWriteFields = computed(() =>
 const isEmt = computed(() => roleCodes.value.includes("emt"));
 const isCoo = computed(() => roleCodes.value.includes("coo"));
 
-const canEditIndicator = computed(
-  () =>
-    canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
+const isStageOwner = computed(() =>
+  detail.value?.review_stage === "emt"
+    ? isAdmin.value || isEmt.value
+    : detail.value?.review_stage === "coo"
+      ? isAdmin.value || isCoo.value
+      : false
 );
+// 方案 §4.7.2：EMT 与 COO 两轮都可做分数校正，逐项校正沿用同一写权限。
+const canEditIndicator = computed(() => canWriteFields.value && isStageOwner.value);
 const canEditEmtTeamAi = computed(
   () =>
     canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
@@ -561,6 +619,53 @@ function stageTagType(status?: string) {
         : "primary";
 }
 
+/** 方案 §4.7.2：逐项校正与四项总体调整只要非 0 就必须填写依据（后端同样校验）。 */
+function validateReasons() {
+  const missingItem = indicators.value.find(
+    (item) => Number(item.adjust_score ?? 0) !== 0 && !String(item.adjust_reason ?? "").trim()
+  );
+  if (missingItem) {
+    ElMessage.warning(
+      t("module_perf.scoreReview.reasonRequired", { name: missingItem.name ?? "" })
+    );
+    return false;
+  }
+  const missingTotal = ADJUST_CARDS.find(
+    (card) => Number(adjustForm[card.key].value ?? 0) !== 0 && !adjustForm[card.key].reason.trim()
+  );
+  if (missingTotal) {
+    ElMessage.warning(
+      t("module_perf.scoreReview.totalReasonRequired", { label: t(missingTotal.labelKey) })
+    );
+    return false;
+  }
+  return true;
+}
+
+function historyTagType(action: string) {
+  return (
+    (
+      {
+        adjust: "primary",
+        approve: "success",
+        reject: "danger",
+      } as Record<string, "primary" | "success" | "danger">
+    )[action] ?? "info"
+  );
+}
+
+async function openHistory() {
+  if (!detail.value?.id) return;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await PerfReviewAPI.historyScoreReview(detail.value.id);
+    historyRows.value = res.data.data ?? [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
 function fillDetail(item: PerfScoreReviewItem) {
   detail.value = item;
   indicators.value = (item.indicator_details ?? []).map((row) => ({ ...row }));
@@ -570,8 +675,13 @@ function fillDetail(item: PerfScoreReviewItem) {
   adjustForm.ceo = { ...(item.ceo_adjust ?? { value: 0, reason: "" }) };
 }
 
+/** 请求序号：快速切换周期/阶段/关键词时，列表与详情都只认最新一轮 */
+let listSeq = 0;
+let detailSeq = 0;
+
 async function fetchList() {
   if (!periodCode.value) return;
+  const seq = ++listSeq;
   loading.value = true;
   error.value = false;
   try {
@@ -582,6 +692,7 @@ async function fetchList() {
       stage: stageFilter.value || undefined,
       keyword: keyword.value || undefined,
     });
+    if (seq !== listSeq) return;
     list.value = res.data.data?.items ?? [];
     if (!list.value.some((item) => item.id === activeId.value)) {
       activeId.value = list.value[0]?.id;
@@ -589,21 +700,23 @@ async function fetchList() {
       else detail.value = undefined;
     }
   } catch {
-    error.value = true;
+    if (seq === listSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === listSeq) loading.value = false;
   }
 }
 
 async function selectItem(item: PerfScoreReviewItem) {
   if (!item.id) return;
+  const seq = ++detailSeq;
   activeId.value = item.id;
   const res = await PerfReviewAPI.detailScoreReview(item.id);
-  fillDetail(res.data.data);
+  if (seq === detailSeq) fillDetail(res.data.data);
 }
 
 async function handleSave() {
   if (!detail.value?.id || saving.value) return;
+  if (!validateReasons()) return;
   saving.value = true;
   try {
     const res = await PerfReviewAPI.saveScoreReview(detail.value.id, {
@@ -660,10 +773,14 @@ onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await fetchList();
 });
 
-watch([periodCode, stageFilter], () => void fetchList());
+watch([periodCode, stageFilter], () => {
+  if (initialized) void fetchList();
+});
 let keywordTimer: ReturnType<typeof setTimeout> | undefined;
 watch(keyword, () => {
   if (keywordTimer) clearTimeout(keywordTimer);

@@ -112,6 +112,19 @@ class InboxService:
             items=items,
         )
 
+    async def count_approval_todo(self) -> int:
+        """审批引擎中分配给我、尚未处理的数量；与待办列表使用同一来源与权限口径。
+
+        工作台的「待我审批」只统计审批引擎（线性节点 + 运行任务），业务表投影的
+        待办（如待签署、待确认）计入「我的待办」但不计入审批。
+        """
+        ctx = await self._context()
+        selects = await ENGINE_SOURCE.selects(ctx, KIND_TODO)
+        if not selects:
+            return 0
+        union_subq = union_all(*selects).subquery()
+        return int(await self.db.scalar(select(func.count()).select_from(union_subq)) or 0)
+
     async def counts(self) -> InboxCountSchema:
         """四类数量；与各自列表使用同一查询构造。"""
         ctx = await self._context()
@@ -238,6 +251,9 @@ class InboxService:
             key = f"instance:{row.instance_id}"
         else:
             key = f"{row.biz_type}:{row.biz_id}"
+            if row.period_id:
+                # 业务待办按「周期 + 部门」聚合（指标初审每周期一行），周期入键避免跨周期撞键。
+                key = f"{row.biz_type}:{row.period_id}:{row.biz_id}"
         return InboxItemSchema(
             key=key,
             biz_type=row.biz_type,

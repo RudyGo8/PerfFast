@@ -1019,10 +1019,18 @@ class WorkflowRuntimeEngine:
             raise CustomException(msg=f"节点 {node_def.key} 未解析到处理人，拒绝执行", code=RET.SERVERERR.code)
         if node_def.skip_duplicate and node_def.type == NODE_APPROVAL:
             acted = await self._previous_actors(db, instance)
-            candidates = [person for person in candidates if person.user_id not in acted]
+            remaining = [person for person in candidates if person.user_id not in acted]
+            if not remaining and candidates and all(
+                person.user_id == instance.submitter_id for person in candidates
+            ):
+                # 没有其他审批人时保留发起人本人：必须显式审批并留痕，绝不静默跳过。
+                remaining = candidates
+            candidates = remaining
         if not candidates:
             node.comment = "重复身份，跳过审批"
-            await self._complete_node(db, instance, node, node_def, context, operator)
+            await self._complete_node(
+                db, instance, node, node_def, context, operator, status=NODE_STATUS_SKIPPED
+            )
             self._queue_next(queue, await self._document(instance), node_def, node.branch_key, parent_node_id)
             return
         mode = node_def.approve_mode or APPROVE_ANY
@@ -1381,9 +1389,10 @@ class WorkflowRuntimeEngine:
         operator: PersonRef | None,
         *,
         detail: dict[str, Any] | None = None,
+        status: str = NODE_STATUS_APPROVED,
     ) -> None:
         now = datetime.now(UTC)
-        node.status = NODE_STATUS_APPROVED
+        node.status = status
         node.completed_at = now
         node.acted_at = node.acted_at or now
         node.updated_id = operator.user_id if operator else node.updated_id

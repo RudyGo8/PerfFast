@@ -2,8 +2,7 @@
 # 核心依赖（与数据库、对象存储无关，任何部署方式都需要）
 # 用法：pip install -r requirements/base.txt -r requirements/db/<你的数据库>.txt
 # ============================================================================
-agno==2.5.8                            # AI agent 框架
-aiosqlite==0.22.1                      # AI 模块内嵌知识库固定用 sqlite（与主库类型无关），故列入核心
+aiosqlite==0.22.1                      # 测试用 SQLite 临时库（tests/conftest.py），与主库类型无关
 aiofiles==24.1.0                       # 异步文件操作
 alembic==1.18.4                        # 数据库迁移
 apscheduler==3.11.0                    # 定时任务

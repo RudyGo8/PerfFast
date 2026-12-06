@@ -5,39 +5,41 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.initialReview.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.initialReview.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.initialReview.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.initialReview.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.initialReview.desc')" placement="top">
+          <ElButton
+            link
+            :icon="QuestionFilled"
+            :aria-label="t('module_perf.initialReview.title')"
+          />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
     <ElSplitter class="mt-3 min-h-0 flex-1">
       <ElSplitterPanel size="360px" :min="300" :max="520">
@@ -57,7 +59,7 @@
             </ElAlert>
             <ElEmpty
               v-else-if="!loading && groups.length === 0"
-              :image-size="70"
+              :image-size="80"
               :description="t('module_perf.initialReview.emptyList')"
             />
             <div v-else class="flex flex-col gap-2 py-2">
@@ -111,6 +113,9 @@
                   : t("module_perf.initialReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton v-if="activeGroup" :icon="Clock" plain @click="openHistory">
+                  {{ t("module_perf.initialReview.historyTitle") }}
+                </ElButton>
                 <ElButton
                   v-if="activeGroup"
                   v-hasPerm="'module_perf:review:reject'"
@@ -153,7 +158,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.initialReview.selfEvalTitle") }}
               </h4>
-              <ElTable :data="activeGroup.items" border size="small">
+              <ElTable :data="activeGroup.items">
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.initialReview.col.index')"
@@ -190,7 +195,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.initialReview.scoreTitle") }}
               </h4>
-              <ElTable :data="activeGroup.items" border size="small">
+              <ElTable :data="activeGroup.items">
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.initialReview.col.index')"
@@ -290,6 +295,40 @@
         </ElButton>
       </template>
     </ElDialog>
+
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.initialReview.historyTitle')"
+      size="480px"
+      @close="historyVisible = false"
+    >
+      <div v-loading="historyLoading" class="pb-4">
+        <ElEmpty
+          v-if="!historyLoading && !historyRows.length"
+          :image-size="60"
+          :description="t('module_perf.initialReview.historyEmpty')"
+        />
+        <ElTimeline v-else>
+          <ElTimelineItem
+            v-for="(item, index) in historyRows"
+            :key="`${item.operated_time}-${index}`"
+            :timestamp="item.operated_time"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <ElTag size="small" :type="historyTagType(item.action)">{{
+                item.action_label
+              }}</ElTag>
+              <span class="text-sm">{{ item.operator_name || "—" }}</span>
+            </div>
+            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
+            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
+              {{ t("module_perf.initialReview.rejectReason") }}：{{ item.reason }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
+      </div>
+    </FaDrawer>
   </div>
 </template>
 
@@ -303,21 +342,28 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
   type PerfInitialReviewGroup,
   type PerfInitialReviewItem,
+  type PerfSelfEvalHistory,
   type ProgressGrade,
 } from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
 
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [{ key: "period", label: "" }]);
 const groups = ref<PerfInitialReviewGroup[]>([]);
 const activeDeptId = ref<number>();
 const loading = ref(false);
@@ -326,6 +372,9 @@ const approving = ref(false);
 const rejecting = ref(false);
 const rejectVisible = ref(false);
 const rejectReason = ref("");
+const historyVisible = ref(false);
+const historyLoading = ref(false);
+const historyRows = ref<PerfSelfEvalHistory[]>([]);
 
 const activeGroup = computed(() =>
   groups.value.find((group) => group.dept_id === activeDeptId.value)
@@ -383,20 +432,55 @@ function selectDept(group: PerfInitialReviewGroup) {
   rejectReason.value = "";
 }
 
+function historyTagType(action: string) {
+  return (
+    (
+      {
+        save: "info",
+        submit: "primary",
+        launch: "warning",
+        approve: "success",
+        reject: "danger",
+      } as Record<string, "info" | "primary" | "warning" | "success" | "danger">
+    )[action] ?? "info"
+  );
+}
+
+async function openHistory() {
+  const group = activeGroup.value;
+  if (!group) return;
+  historyVisible.value = true;
+  historyLoading.value = true;
+  try {
+    const res = await PerfReviewAPI.listSelfEvaluationHistory({
+      period_code: group.period_code,
+      dept_id: group.dept_id,
+    });
+    historyRows.value = res.data.data ?? [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+/** 请求序号：快速切换周期时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+
 async function loadData() {
   if (!periodCode.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
     const res = await PerfReviewAPI.listInitialReview({ period_code: periodCode.value });
+    if (seq !== loadSeq) return;
     groups.value = res.data.data ?? [];
     if (!groups.value.some((group) => group.dept_id === activeDeptId.value)) {
       activeDeptId.value = groups.value[0]?.dept_id;
     }
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -450,8 +534,12 @@ onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await loadData();
 });
 
-watch(periodCode, () => void loadData());
+watch(periodCode, () => {
+  if (initialized) void loadData();
+});
 </script>

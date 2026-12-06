@@ -2,7 +2,7 @@
 <template>
   <div class="fa-card p-5 h-110 overflow-hidden">
     <div class="pb-3.5">
-      <p class="text-lg font-medium">{{ title }}</p>
+      <p class="text-h3 font-semibold">{{ title }}</p>
       <p class="text-sm text-g-600">{{ subtitle }}</p>
     </div>
     <ElScrollbar :style="{ height: maxHeight }">

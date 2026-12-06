@@ -7,13 +7,18 @@
       ref="formRef"
       :model="modelValue"
       :label-position="labelPosition"
-      @keyup.enter="emit('search', modelValue)"
+      class="search-form"
+      :class="{ 'search-form--fixed': !showExpand }"
+      @submit.prevent
+      @keyup.enter.exact="handleSearch"
       v-bind="{ ...$attrs }"
     >
-      <ElRow :gutter="gutter">
+      <ElRow :gutter="gutter" class="search-fields">
         <ElCol
           v-for="item in visibleFormItems"
           :key="item.key"
+          class="search-field"
+          :style="{ '--search-field-weight': item.span ?? span }"
           :xs="getColSpan(item.span, 'xs')"
           :sm="getColSpan(item.span, 'sm')"
           :md="getColSpan(item.span, 'md')"
@@ -106,52 +111,57 @@
             </template>
           </ElFormItem>
         </ElCol>
-        <ElCol :xs="24" :sm="24" :md="span" :lg="span" :xl="span" class="action-column">
-          <div class="action-buttons-wrapper" :style="actionButtonsStyle">
-            <div class="form-buttons">
-              <ElTooltip
-                v-if="showReset"
-                :content="t('table.searchBar.resetTooltip')"
-                placement="top"
+      </ElRow>
+      <div
+        v-if="showSearch || showReset || shouldShowExpandToggle || $slots.actions"
+        class="action-column"
+      >
+        <div class="action-buttons-wrapper" :style="actionButtonsStyle">
+          <div class="form-buttons">
+            <!-- 页面级操作（刷新、导出等），排在筛选条件右侧 -->
+            <slot name="actions" />
+            <ElTooltip
+              v-if="showReset"
+              :content="t('table.searchBar.resetTooltip')"
+              placement="top"
+            >
+              <ElButton class="reset-button" @click="handleReset" v-ripple>
+                <template #icon>
+                  <Refresh />
+                </template>
+                {{ t("table.searchBar.reset") }}
+              </ElButton>
+            </ElTooltip>
+            <ElTooltip
+              v-if="showSearch"
+              :content="t('table.searchBar.searchTooltip')"
+              placement="top"
+            >
+              <ElButton
+                type="primary"
+                class="search-button"
+                @click="handleSearch"
+                v-ripple
+                :disabled="disabledSearch"
               >
-                <ElButton class="reset-button" @click="handleReset" v-ripple>
-                  <template #icon>
-                    <Refresh />
-                  </template>
-                  {{ t("table.searchBar.reset") }}
-                </ElButton>
-              </ElTooltip>
-              <ElTooltip
-                v-if="showSearch"
-                :content="t('table.searchBar.searchTooltip')"
-                placement="top"
-              >
-                <ElButton
-                  type="primary"
-                  class="search-button"
-                  @click="handleSearch"
-                  v-ripple
-                  :disabled="disabledSearch"
-                >
-                  <template #icon>
-                    <Search />
-                  </template>
-                  {{ t("table.searchBar.search") }}
-                </ElButton>
-              </ElTooltip>
-            </div>
-            <div v-if="shouldShowExpandToggle" class="filter-toggle" @click="toggleExpand">
-              <span>{{ expandToggleText }}</span>
-              <div class="icon-wrapper">
-                <ElIcon>
-                  <ArrowUpBold v-if="isExpanded" />
-                  <ArrowDownBold v-else />
-                </ElIcon>
-              </div>
+                <template #icon>
+                  <Search />
+                </template>
+                {{ t("table.searchBar.search") }}
+              </ElButton>
+            </ElTooltip>
+          </div>
+          <div v-if="shouldShowExpandToggle" class="filter-toggle" @click="toggleExpand">
+            <span>{{ expandToggleText }}</span>
+            <div class="icon-wrapper">
+              <ElIcon>
+                <ArrowUpBold v-if="isExpanded" />
+                <ArrowDownBold v-else />
+              </ElIcon>
             </div>
           </div>
-        </ElCol>
-      </ElRow>
+        </div>
+      </div>
     </ElForm>
   </section>
 </template>
@@ -407,7 +417,7 @@ const emitImmediateSearch = async () => {
  */
 const visibleFormItems = computed(() => {
   const filteredItems = mergedItems.value.filter((item) => !item.hidden);
-  const shouldShowLess = !props.isExpand && !isExpanded.value;
+  const shouldShowLess = props.showExpand && !props.isExpand && !isExpanded.value;
   if (shouldShowLess) {
     // 收起时：只显示非 expandOnly 的字段，且不超过最大数量
     const nonExpandOnlyItems = filteredItems.filter((item) => !item.expandOnly);
@@ -476,6 +486,7 @@ const handleReset = () => {
  * 处理搜索事件
  */
 const handleSearch = async () => {
+  if (!props.showSearch || props.disabledSearch) return;
   const valid = (await formInstance.value?.validate?.().catch(() => false)) ?? true;
   if (!valid) return;
   // 对外只抛出清洗后的查询参数，避免接口收到空数组/空字符串。
@@ -498,9 +509,29 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
 .fa-search-bar {
   padding: 15px 20px 0;
 
-  .action-column {
+  .search-form {
+    display: flex;
+    column-gap: 12px;
+    align-items: flex-end;
+  }
+
+  .search-fields {
     flex: 1;
-    max-width: 100%;
+    min-inline-size: 0;
+  }
+
+  .search-form--fixed .search-field {
+    flex: var(--search-field-weight) 1 11rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  :deep(.el-form-item) {
+    margin-bottom: 12px;
+  }
+
+  .action-column {
+    flex: 0 0 auto;
 
     .action-buttons-wrapper {
       display: flex;
@@ -548,6 +579,11 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
 @media (width <= 768px) {
   .fa-search-bar {
     padding: 16px 16px 0;
+
+    .search-form {
+      flex-direction: column;
+      align-items: stretch;
+    }
 
     .action-column {
       .action-buttons-wrapper {

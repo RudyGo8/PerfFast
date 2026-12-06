@@ -1,6 +1,6 @@
 <!--
-  指标变更审批：变更单列表 + 详情抽屉（before/after 差异 + 三轮审批时间轴）。
-  审批轮次：总裁办运营 → 分管 EMT → COO；收录候选为总裁办单级。
+  指标变更审批：变更单列表 + 详情抽屉（before/after 差异 + 审批时间轴）。
+  已接入公共流程的申请按实际运行节点渲染审批链；未接入的历史单据仍按旧三轮展示。
 -->
 <template>
   <div class="fa-full-height">
@@ -34,11 +34,10 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="true"
+        :show-reset="false"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-        @reset="onResetSearch"
       />
 
       <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
@@ -111,7 +110,7 @@
             {{ detailItem.applied_at || "—" }}
           </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.index.change.roundProgress')">
-            {{ detailItem.current_round }}/{{ detailItem.total_rounds }}
+            {{ progressText }}
           </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.index.change.indexId')">
             {{ detailItem.index_id ?? "—" }}
@@ -147,8 +146,38 @@
         </ElTable>
 
         <div class="mt-5 mb-2 font-medium">{{ t("module_perf.index.change.timeline") }}</div>
+        <ElTimeline v-if="workflowNodes.length">
+          <ElTimelineItem
+            v-for="node in workflowNodes"
+            :key="node.node_key || node.round"
+            :type="nodeTimelineType(node.status)"
+            :timestamp="formatHistoryTime(node.acted_at)"
+            placement="top"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <b>{{ node.node_name }}</b>
+              <ElTag size="small" :type="nodeStatusTag(node.status)">
+                {{ nodeStatusLabel(node.status) }}
+              </ElTag>
+            </div>
+            <div v-if="node.approvers.length" class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.index.change.approver") }}：{{ node.approvers.join("、") }}
+            </div>
+            <div
+              v-if="node.comment"
+              class="text-xs"
+              :class="
+                node.status === 'rejected'
+                  ? 'text-(--el-color-danger)'
+                  : 'text-(--el-text-color-secondary)'
+              "
+            >
+              {{ node.comment }}
+            </div>
+          </ElTimelineItem>
+        </ElTimeline>
         <ElAlert
-          v-if="detailItem.workflow_instance_id"
+          v-else-if="detailItem.workflow_instance_id"
           :title="t('module_perf.index.change.workflowTimelineHint')"
           type="info"
           :closable="false"
@@ -223,6 +252,15 @@
             t("module_perf.index.common.cancel")
           }}</ElButton>
           <ElButton
+            v-if="canWithdraw"
+            type="info"
+            plain
+            :loading="actionLoading"
+            @click="handleWithdraw"
+          >
+            {{ t("module_perf.index.change.withdraw") }}
+          </ElButton>
+          <ElButton
             v-if="canResubmit"
             type="warning"
             :loading="actionLoading"
@@ -287,6 +325,7 @@ import PerfIndexAPI, {
   type PerfIndexChangeQuery,
   type PerfIndexChangeStatus,
   type PerfIndexChangeType,
+  type PerfIndexWorkflowNode,
 } from "@/api/module_perf/index";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
@@ -438,7 +477,6 @@ const {
   error,
   pagination,
   replaceSearchParams,
-  resetSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
@@ -498,7 +536,10 @@ const {
         prop: "current_round",
         label: t("module_perf.index.change.roundProgress"),
         width: 110,
-        formatter: (row: PerfIndexChangeItem) => `${row.current_round}/${row.total_rounds}`,
+        formatter: (row: PerfIndexChangeItem) =>
+          row.workflow_instance_id
+            ? statusLabel(row.status)
+            : `${row.current_round}/${row.total_rounds}`,
       },
       {
         prop: "status",
@@ -541,12 +582,6 @@ async function handleSearchBarSearch() {
   await getData();
 }
 
-async function onResetSearch() {
-  searchForm.value = emptySearchForm();
-  activeTab.value = "all";
-  await resetSearchParams();
-}
-
 // ── 详情与审批 ──
 const detailVisible = ref(false);
 const detailItem = shallowRef<PerfIndexChangeItem | null>(null);
@@ -556,6 +591,28 @@ const rejectLoading = ref(false);
 const rejectReason = ref("");
 
 const engineActions = ref<string[]>([]);
+const route = useRoute();
+const router = useRouter();
+
+/** 从待办中心跳转时通过 ?id= 直接打开对应审批单。 */
+async function openFromQuery() {
+  const id = Number(route.query.id);
+  if (!id) return;
+  try {
+    const res = await PerfIndexAPI.getChangeDetail(id);
+    detailVisible.value = true;
+    await showDetail(res.data.data);
+  } catch {
+    // 拦截器已提示（无权限或单据不存在）
+  } finally {
+    const query = { ...route.query };
+    delete query.id;
+    void router.replace({ query });
+  }
+}
+
+onMounted(openFromQuery);
+onActivated(openFromQuery);
 
 const canActOnLegacy = computed(() => {
   const item = detailItem.value;
@@ -581,7 +638,7 @@ async function showDetail(item: PerfIndexChangeItem) {
     !item.workflow_instance_id ||
     item.status !== "pending_workflow" ||
     userStore.basicInfo.admin_privilege ||
-    !hasAuth("module_perf:index:approve")
+    !hasAuth("module_perf:index:review")
   )
     return;
   const res = await PerfInboxAPI.detail(
@@ -598,6 +655,16 @@ async function showDetail(item: PerfIndexChangeItem) {
   }
 }
 
+const canWithdraw = computed(() => {
+  const item = detailItem.value;
+  return (
+    item?.status === "pending_workflow" &&
+    !!item.workflow_instance_id &&
+    item.applicant_id === userStore.basicInfo.id &&
+    hasAuth("module_perf:index:add")
+  );
+});
+
 const canResubmit = computed(() => {
   const item = detailItem.value;
   return (
@@ -607,6 +674,25 @@ const canResubmit = computed(() => {
     hasAuth("module_perf:index:add")
   );
 });
+
+async function handleWithdraw() {
+  const item = detailItem.value;
+  if (!item?.id) return;
+  try {
+    await confirmAction(
+      t("module_perf.index.change.withdrawConfirm", { name: item.index_name || "" })
+    );
+    actionLoading.value = true;
+    const res = await PerfIndexAPI.withdrawChange({ id: Number(item.id) });
+    await showDetail(res.data.data);
+    ElMessage.success(t("module_perf.index.change.withdrawSuccess"));
+    await refreshUpdate();
+  } catch {
+    // 用户取消或请求失败（拦截器已提示）
+  } finally {
+    actionLoading.value = false;
+  }
+}
 
 async function handleResubmit() {
   const item = detailItem.value;
@@ -801,6 +887,45 @@ const rounds = computed(() => {
     };
   });
 });
+
+const workflowNodes = computed<PerfIndexWorkflowNode[]>(
+  () => detailItem.value?.workflow_nodes ?? []
+);
+
+const progressText = computed(() => {
+  const item = detailItem.value;
+  if (!item) return "—";
+  if (!item.workflow_instance_id) return `${item.current_round}/${item.total_rounds}`;
+  const current = workflowNodes.value
+    .filter((node) => node.status === "pending" || node.status === "waiting")
+    .map((node) => node.node_name);
+  return current.length ? current.join("、") : statusLabel(item.status);
+});
+
+function nodeStatusLabel(status: string): string {
+  return (
+    {
+      approved: t("module_perf.index.change.roundPassed"),
+      rejected: t("module_perf.index.change.roundRejected"),
+      skipped: t("module_perf.index.change.roundSkipped"),
+      pending: t("module_perf.index.change.roundCurrent"),
+      waiting: t("module_perf.index.change.roundWaiting"),
+    }[status] ?? status
+  );
+}
+
+function nodeStatusTag(status: string): "success" | "danger" | "warning" | "info" {
+  if (status === "approved") return "success";
+  if (status === "rejected") return "danger";
+  if (status === "skipped" || status === "waiting") return "info";
+  return "warning";
+}
+
+function nodeTimelineType(status: string): "success" | "danger" | "warning" | "info" {
+  if (status === "approved") return "success";
+  if (status === "rejected") return "danger";
+  return status === "pending" ? "warning" : "info";
+}
 
 function roundLabel(state: string): string {
   if (state === "passed") return t("module_perf.index.change.roundPassed");

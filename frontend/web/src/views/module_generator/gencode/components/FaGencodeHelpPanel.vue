@@ -81,12 +81,12 @@ const rows = [
 }
 
 .gencode-rules-table :deep(.el-table__cell) {
-  font-size: 12px;
+  font-size: var(--font-size-data);
 }
 
 .gencode-help-footnote code {
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   background: var(--el-fill-color);
   border-radius: 3px;
 }

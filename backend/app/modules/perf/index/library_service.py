@@ -73,6 +73,16 @@ from .workflow_adapter import (
 )
 
 
+def usable_index_conditions(now: datetime):
+    """指标可被新业务引用的统一 SQL 条件。"""
+    return (
+        IndexLibraryModel.is_deleted.is_(False),
+        IndexLibraryModel.status == 0,
+        or_(IndexLibraryModel.effective_at.is_(None), IndexLibraryModel.effective_at <= now),
+        or_(IndexLibraryModel.expired_at.is_(None), IndexLibraryModel.expired_at > now),
+    )
+
+
 class IndexLibraryService:
     """指标库查询与变更申请。"""
 
@@ -113,10 +123,7 @@ class IndexLibraryService:
                 conditions.append(IndexLibraryModel.status == search.status)
             if search.usable:
                 # 可选口径：启用且在生效期内（ERPNext disabled 语义：停用项不进入新单据选择）
-                now = datetime.now(UTC)
-                conditions.append(IndexLibraryModel.status == 0)
-                conditions.append(or_(IndexLibraryModel.effective_at.is_(None), IndexLibraryModel.effective_at <= now))
-                conditions.append(or_(IndexLibraryModel.expired_at.is_(None), IndexLibraryModel.expired_at > now))
+                conditions.extend(usable_index_conditions(datetime.now(UTC))[1:])
             if search.dept_id is not None:
                 # 推荐应用组织为空 = 通用，适用于全部部门，按部门筛选时一并命中
                 conditions.append(
@@ -603,9 +610,15 @@ class IndexLibraryService:
         result.semantic_matches = await self.semantic_duplicates(name)
         return result
 
+    async def exact_duplicates(self, name: str) -> IndexDuplicateOutSchema:
+        """只做归一化精确查重，不触发向量检索；供 AI 查重与既有查重共用。"""
+        return await self._duplicate_snapshot(name)
+
     async def semantic_duplicates(self, name: str) -> list[IndexDuplicateItem]:
-        """AI 语义查重预留接口：P9 接入向量检索，当前返回空列表。"""
-        return []
+        """AI 语义查重：复用 RAG pgvector；未启用或无相似项时返回空列表。"""
+        from app.modules.perf.index_ai.semantic import IndexSemanticCatalog
+
+        return await IndexSemanticCatalog.semantic_duplicates(self.db, name)
 
     async def _duplicate_snapshot(self, name: str, exclude_change_id: int | None = None) -> IndexDuplicateOutSchema:
         """名称归一后精确比对；兼容 `name_norm` 尚未回填的存量行。"""

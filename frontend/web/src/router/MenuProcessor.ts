@@ -4,7 +4,7 @@ import type { AppRouteRecord, RouteMeta } from "@/types/router";
 import { useUserStore } from "@stores";
 import { useAppMode } from "@/hooks/core/useAppMode";
 
-import { ROUTE_COMPONENT_LAYOUT } from "./routes";
+import { HOME_MENU_META, ROUTE_COMPONENT_LAYOUT } from "./routes";
 import { MenuTypeEnum } from "@/enums/system/menu.enum";
 
 /**
@@ -289,6 +289,36 @@ export class MenuProcessor {
 }
 
 // ──────── 菜单合并 ────────
+
+function normalizeMenuPath(path?: string): string {
+  if (!path || !path.trim()) return "";
+  const p = path.trim();
+  return p.startsWith("/") ? p : `/${p}`;
+}
+
+function collectPathsAndNames(items: AppRouteRecord[], paths: Set<string>, names: Set<string>) {
+  for (const r of items) {
+    const np = normalizeMenuPath(r.path as string);
+    if (np) paths.add(np);
+    if (r.name) names.add(String(r.name));
+    if (r.children?.length) collectPathsAndNames(r.children, paths, names);
+  }
+}
+
+/** 将壳层首页补到菜单首位；后端已配同路径/同名菜单时不重复补 */
+export function mergeShellRoutesIntoMenu(menuList: AppRouteRecord[]): AppRouteRecord[] {
+  const paths = new Set<string>();
+  const names = new Set<string>();
+  collectPathsAndNames(menuList, paths, names);
+  const path = normalizeMenuPath("/home");
+  if (paths.has(path) || names.has("Home")) return menuList;
+  const home: AppRouteRecord = {
+    path,
+    name: "Home",
+    meta: { ...HOME_MENU_META, shellRoute: true },
+  };
+  return [home, ...menuList];
+}
 
 /** 按 name 去重合并两套菜单记录 */
 export function mergeAppRouteRecords(

@@ -1,201 +1,250 @@
 <template>
-  <WorkbenchMetrics :items="metrics" />
-  <WorkbenchSection :title="t('workbench.contractAnalysis')" :description="period">
-    <div class="workbench-analysis">
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.contractStatus") }}</h4>
-        <WorkbenchRing :data="contractStatus" />
-      </div>
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.targetTypes") }}</h4>
-        <WorkbenchRing :data="targetTypes" />
-      </div>
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.deptSigning") }}</h4>
-        <FaHBarChart
-          v-if="signing.length"
-          :data="signing.map((row) => (row.signed / row.total) * 100)"
-          :x-axis-data="
-            signing.map(
-              (row) =>
-                `${row.name || t('workbench.department')} (${percentage(row.signed, row.total)})`
-            )
-          "
-          :height="`${Math.max(168, signing.length * 22 + 42)}px`"
-          bar-width="10"
-          percent-axis
-        />
-        <p v-else class="workbench-empty workbench-chart-empty">
-          {{ t(stats?.dept_signing == null ? "workbench.sourceUnavailable" : "workbench.noData") }}
-        </p>
-      </div>
+  <header class="workbench-page-head">
+    <div>
+      <h2>{{ t("workbench.title") }}</h2>
+      <p>{{ periodLine }}</p>
     </div>
-    <div class="workbench-trend">
-      <h4>{{ t("workbench.signingTrend") }}</h4>
-      <FaLineChart
-        v-if="trend.length"
-        :data="[
-          {
-            name: t('workbench.signed'),
-            data: trend.map((row) => row.value),
-            showAreaColor: true,
-            symbol: 'circle',
-            smooth: false,
-          },
-        ]"
-        :x-axis-data="trend.map((row) => row.name)"
-        height="174px"
-      />
-      <p v-else class="workbench-empty workbench-chart-empty">
-        {{
-          t(
-            stats?.signed_by_day == null
-              ? "workbench.sourceUnavailable"
-              : "workbench.noSigningHistory"
-          )
-        }}
-      </p>
+  </header>
+
+  <div class="workbench-kpis">
+    <button
+      v-for="card in kpiCards"
+      :key="card.key"
+      type="button"
+      class="workbench-kpi"
+      :class="`tone-${card.tone}`"
+      :disabled="!card.page"
+      @click="card.page && openPage(card.page)"
+    >
+      <span class="workbench-kpi__label">{{ card.label }}</span>
+      <strong class="workbench-kpi__value">{{ card.text }}</strong>
+      <span class="workbench-kpi__icon"><FaSvgIcon :icon="card.icon" /></span>
+    </button>
+  </div>
+
+  <section class="workbench-section workbench-brief">
+    <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
+    <div class="workbench-brief__text">
+      <h3>{{ t("workbench.aiBrief") }}</h3>
+      <p>{{ t("workbench.aiBriefDesc") }}</p>
     </div>
+    <ElButton
+      link
+      class="workbench-brief__action"
+      :loading="briefRunning"
+      :disabled="briefRunning"
+      @click="generateBrief"
+    >
+      {{ briefActionLabel }}
+      <FaSvgIcon v-if="!briefRunning" icon="ri:arrow-right-line" />
+    </ElButton>
+  </section>
+
+  <div class="workbench-split">
+    <WorkbenchTodos :title="t('workbench.myTodos')" :todos="data.todos" />
+    <section class="workbench-section workbench-shortcuts">
+      <header class="workbench-heading">
+        <h3><FaSvgIcon icon="ri:grid-line" />{{ t("workbench.quickLinks") }}</h3>
+      </header>
+      <div v-if="shortcuts.length" class="workbench-shortcut-grid">
+        <button
+          v-for="item in shortcuts"
+          :key="item.title"
+          type="button"
+          class="workbench-shortcut"
+          @click="openPage(item.page)"
+        >
+          <FaSvgIcon :icon="item.icon" />
+          <span>{{ item.title }}</span>
+        </button>
+      </div>
+      <p v-else class="workbench-empty">{{ t("workbench.noShortcuts") }}</p>
+    </section>
+  </div>
+
+  <WorkbenchSection :title="t('workbench.cycle')" icon="ri:git-commit-line">
+    <WorkbenchCycle :stages="data.workbench?.cycle" />
   </WorkbenchSection>
-  <WorkbenchSection :title="t('workbench.reviewAndProcess')">
-    <div class="workbench-admin-bottom">
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.reviewStatus") }}</h4>
-        <WorkbenchRing :data="reviewStatus" />
-      </div>
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.cycle") }}</h4>
-        <WorkbenchCycle :stages="data.workbench?.cycle" />
-      </div>
-      <div class="workbench-chart">
-        <h4>{{ t("workbench.exceptions") }}</h4>
-        <ul class="workbench-list">
-          <li v-for="item in exceptions" :key="item.label">
-            <FaSvgIcon :icon="item.icon" aria-hidden="true" />
-            <ElButton v-if="item.page" type="primary" link @click="openPage(item.page)">
-              {{ item.label }}
-            </ElButton>
-            <span v-else>{{ item.label }}</span>
-            <ElTag size="small" :type="item.value ? item.tone : 'info'">{{
-              item.value ?? "—"
-            }}</ElTag>
-          </li>
-        </ul>
-      </div>
-    </div>
-  </WorkbenchSection>
+
+  <AdminStats v-if="stats" :stats="stats" :period="period" />
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PerfDashboard } from "@/api/module_perf/dashboard";
-import { percentage, useWorkbenchNavigation } from "../workbench";
+import type { AppRouteRecord } from "@/types/router";
+import { useAgentStore } from "@stores";
+import { requestAgentOpen } from "@/components/ai-agent/open";
+import { getDataRevision } from "@/utils/data-revision";
+import { useWorkbenchNavigation } from "../workbench";
 import WorkbenchCycle from "./WorkbenchCycle.vue";
-import WorkbenchMetrics from "./WorkbenchMetrics.vue";
-import WorkbenchRing from "./WorkbenchRing.vue";
 import WorkbenchSection from "./WorkbenchSection.vue";
+import WorkbenchTodos from "./WorkbenchTodos.vue";
+
+// 统计分析图表推迟到核心区块之后加载，避免首屏被图表初始化阻塞。
+const AdminStats = defineAsyncComponent(() => import("./AdminStats.vue"));
 
 const props = defineProps<{ data: PerfDashboard }>();
 const { t, te } = useI18n();
 const { pages, openPage } = useWorkbenchNavigation();
-const stats = computed(() => props.data.workbench?.admin);
+const store = useAgentStore();
+
+const stats = computed(() => props.data.workbench?.admin ?? null);
 const period = computed(() => props.data.welcome.period_name || t("workbench.noPeriod"));
-const signing = computed(() => stats.value?.dept_signing ?? []);
-const totals = computed(() =>
-  signing.value.reduce(
+const periodLine = computed(() => `${period.value} · ${t("workbench.currentPeriod")}`);
+
+const signingTotals = computed(() =>
+  (stats.value?.dept_signing ?? []).reduce(
     (sum, row) => ({ total: sum.total + row.total, signed: sum.signed + row.signed }),
     { total: 0, signed: 0 }
   )
 );
-const contractStatus = computed(() =>
-  stats.value?.contract_status?.map((row) => ({
-    ...row,
-    name: t(`module_perf.contract.approvalStatus.${row.name}`, row.name),
-  }))
-);
-const targetTypes = computed(() =>
-  stats.value?.target_types?.map((row) => ({
-    ...row,
-    name: te(`workbench.indicatorTypes.${row.name}`)
-      ? t(`workbench.indicatorTypes.${row.name}`)
-      : row.name || t("workbench.uncategorized"),
-  }))
-);
-const reviewStatus = computed(() =>
-  stats.value?.score_status?.map((row) => ({
-    ...row,
-    name: t(`module_perf.scoreReview.stage.${row.name}`, row.name),
-  }))
-);
-const trend = computed(() => {
-  let total = 0;
-  return (
-    stats.value?.signed_by_day?.map((row) => ({ name: row.name, value: (total += row.value) })) ??
-    []
-  );
-});
-const sourceNote = computed(() =>
-  t(props.data.welcome.period_code ? "workbench.sourceUnavailable" : "workbench.noPeriod")
-);
-const metrics = computed(() => [
+
+/** KPI 以服务端口径为准；旧数据缺少对应 key 时回退到工作台统计，避免显示假值。 */
+function kpiValue(key: string, fallback: number | null): { text: string; value: number | null } {
+  const item = props.data.kpis.find((row) => row.key === key);
+  const value = item ? item.value : fallback;
+  if (value == null) return { text: "—", value: null };
+  const percent = (item?.unit ?? "") === "%";
+  const rounded = percent ? Number(value.toFixed(1)) : Math.round(value);
+  return { text: percent ? `${rounded}%` : `${rounded}`, value };
+}
+
+const kpiCards = computed(() => [
   {
-    label: t("workbench.contractCount"),
-    value: stats.value?.dept_signing ? totals.value.total : null,
-    detail: stats.value?.dept_signing ? t("workbench.contractBasis") : sourceNote.value,
-    icon: "ri:file-list-3-line",
+    key: "my_todos",
+    label: t("workbench.myTodos"),
+    icon: "ri:inbox-unarchive-line",
+    tone: "warning" as const,
+    ...kpiValue("my_todos", props.data.todos.total),
+    page: pages.value.get("ModulePerfWorkflowInbox"),
   },
   {
-    label: t("workbench.signed"),
-    value: stats.value?.dept_signing ? totals.value.signed : null,
-    detail: stats.value?.dept_signing
-      ? t("workbench.signingRate", { rate: percentage(totals.value.signed, totals.value.total) })
-      : sourceNote.value,
-    icon: "ri:shake-hands-line",
-    tone: "success" as const,
-  },
-  {
-    label: t("workbench.pendingApproval"),
-    value: stats.value?.pending_contract_approvals,
-    detail:
-      stats.value?.pending_contract_approvals == null
-        ? sourceNote.value
-        : t("workbench.contractApprovalBasis"),
+    key: "pending_review",
+    label: t("workbench.pendingReview"),
     icon: "ri:task-line",
     tone: "warning" as const,
+    ...kpiValue("pending_review", null),
+    page: pages.value.get("ModulePerfWorkflowInbox"),
   },
   {
-    label: t("workbench.overdue"),
-    value: stats.value?.overdue_schedule,
-    detail: stats.value?.overdue_schedule == null ? sourceNote.value : t("workbench.scheduleBasis"),
-    icon: "ri:alert-line",
+    key: "overdue",
+    label: t("workbench.overdueTasks"),
+    icon: "ri:error-warning-line",
     tone: "danger" as const,
-  },
-]);
-const exceptions = computed(() => [
-  {
-    label: t("workbench.contractApprovalBasis"),
-    value: stats.value?.pending_contract_approvals,
-    page: pages.value.get("ModulePerfContractApproval"),
-    icon: "ri:file-list-3-line",
-    tone: "warning" as const,
-  },
-  {
-    label: t("workbench.scheduleBasis"),
-    value: stats.value?.overdue_schedule,
+    ...kpiValue("overdue", stats.value?.overdue_schedule ?? null),
     page: pages.value.get("ModulePerfAssessmentSchedule"),
-    icon: "ri:alert-line",
-    tone: "danger" as const,
   },
   {
-    label: t("workbench.rejectedReviews"),
-    value: stats.value?.score_status?.reduce(
-      (sum, row) => sum + (row.name === "rejected" ? row.value : 0),
-      0
+    key: "signing_rate",
+    label: t("workbench.contractSigningRate"),
+    icon: "ri:file-chart-line",
+    tone: "success" as const,
+    ...kpiValue(
+      "signing_rate",
+      signingTotals.value.total
+        ? Math.round((signingTotals.value.signed * 1000) / signingTotals.value.total) / 10
+        : null
     ),
-    page: pages.value.get("ModulePerfScoreReview"),
-    icon: "ri:information-line",
-    tone: "info" as const,
+    page: pages.value.get("ModulePerfContractSummary"),
   },
 ]);
+
+const pendingReview = computed(() => kpiValue("pending_review", null).value ?? 0);
+const overdue = computed(
+  () => kpiValue("overdue", stats.value?.overdue_schedule ?? null).value ?? 0
+);
+
+/* 简报缓存键：考核周期 + 数据范围；业务身份切换由 store 清空简报，无需再进键。 */
+const briefKey = computed(
+  () => `${props.data.welcome.period_code}|${props.data.workbench?.audience ?? "admin"}`
+);
+const briefRunning = computed(() => store.busy);
+const briefActionLabel = computed(() =>
+  store.brief && store.brief.key === briefKey.value
+    ? t("workbench.viewBrief")
+    : t("workbench.generateBrief")
+);
+
+// 只有成功拿到回答才写入缓存（修订号取完成时刻，含本次会话创建），失败或取消不命中。
+let pendingBriefKey: string | null = null;
+
+function briefContext(): Record<string, unknown> {
+  return {
+    page: "workbench",
+    period_code: props.data.welcome.period_code,
+    period_name: props.data.welcome.period_name,
+    audience: props.data.workbench?.audience ?? "admin",
+    departments: props.data.workbench?.departments ?? [],
+    my_todos: props.data.todos.total,
+    pending_review: pendingReview.value,
+    overdue: overdue.value,
+  };
+}
+
+function briefPrompt(): string {
+  const scope = props.data.workbench?.audience === "admin" ? "全局（权限范围内）" : "个人工作台";
+  return [
+    "请生成工作台「AI 智能简报」，只使用工具返回并经证据核验的真实数据，按以下结构输出：",
+    "1. 业务概况：当前考核周期的整体运行情况；",
+    "2. 战略执行：策略与季度跟踪的进度、执行偏差；",
+    "3. 合约进度：编制、审批、签约与评价环节的进展；",
+    "4. 风险预警：逾期任务、流程阻塞与异常事项；",
+    "5. 行动建议：按优先级列出可执行事项，并说明可在哪个业务页面处理。",
+    "约束：缺少数据源的内容写“暂无数据”，不要推测；区分「我的待办」与权限范围内的全局风险，不要把他人待办当作我的任务。",
+    `当前周期：${props.data.welcome.period_name || "未配置"}（${props.data.welcome.period_code || "—"}）；数据范围：${scope}。`,
+  ].join("\n");
+}
+
+function generateBrief() {
+  // 分析进行中：只展开窗口，避免重复点击产生并发分析任务。
+  if (store.busy) {
+    requestAgentOpen();
+    return;
+  }
+  const cached = store.brief;
+  // 同一身份、同一周期且数据未变：直接查看上次结果，不重复调用模型。
+  if (cached && cached.key === briefKey.value && cached.revision === getDataRevision()) {
+    requestAgentOpen();
+    return;
+  }
+  pendingBriefKey = briefKey.value;
+  requestAgentOpen({ prompt: briefPrompt(), context: briefContext() });
+}
+
+watch(
+  () => store.busy,
+  (busy, wasBusy) => {
+    if (busy || !wasBusy || !pendingBriefKey) return;
+    const last = store.messages[store.messages.length - 1];
+    if (last?.role === "assistant" && !last.error && String(last.content || "").trim()) {
+      store.setBrief(pendingBriefKey, getDataRevision());
+    }
+    pendingBriefKey = null;
+  }
+);
+
+// 快捷入口按固定优先级取当前身份可访问的 4 个页面，权限由菜单路由过滤，不在前端硬编码角色。
+const SHORTCUT_NAMES = [
+  "ModulePerfContractTarget",
+  "ModulePerfContractApproval",
+  "ModulePerfIndexLibrary",
+  "ModulePerfQuarterlyTracking",
+];
+
+function pageTitle(page: AppRouteRecord): string {
+  const title = String(page.meta.title || page.name || "");
+  return te(title) ? t(title) : title;
+}
+
+const shortcuts = computed(() =>
+  SHORTCUT_NAMES.map((name) => pages.value.get(name))
+    .filter((page): page is AppRouteRecord => Boolean(page))
+    .map((page) => ({
+      title: pageTitle(page),
+      page,
+      icon: page.meta.icon || "ri:apps-2-line",
+    }))
+);
 </script>

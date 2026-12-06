@@ -1,0 +1,239 @@
+"""统一 Agent Runner：一轮执行、SSE 事件与 Trace。
+
+Runner 只负责「执行一轮」：加载模型与提示词、构造可信上下文、调用
+``run_planned_agent``、把工作流事件转成可下发的协议帧。消息持久化由
+``service`` 完成；持久任务由 ``worker`` 复用同一套执行入口。
+"""
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from time import perf_counter
+from uuid import uuid4
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+
+from app.common.enums import RET
+from app.config.setting import settings
+from app.core.base_schema import AuthSchema
+from app.core.exceptions import CustomException
+from app.core.logger import logger
+from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内置 RAG 工具
+from app.modules.ai.agent.crud import AgentMessageCRUD
+from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.harness.contracts import Principal, RunContext, configured_budget, current_run
+from app.modules.ai.harness.intent import IntentRouter
+from app.modules.ai.harness.runtime import run_planned_agent
+from app.modules.ai.harness.tools.gateway import tool_gateway
+
+EventSink = Callable[[dict], Awaitable[None]]
+
+
+def identity_key(identity: dict | None) -> tuple:
+    """业务身份的可比较键；缺失时视为管理员/未选择身份的空身份。"""
+    identity = identity or {}
+    return (identity.get("kind") or "", identity.get("role_code") or "", identity.get("dept_id") or 0)
+
+
+def assert_session_identity(session, auth: AuthSchema) -> None:
+    """会话与当前请求的业务身份必须一致，避免切身份后读取他人数据。"""
+    if identity_key(session.identity) != identity_key(auth.identity):
+        raise CustomException(msg="会话身份已变更，请新建会话后重试", code=RET.CONFLICT.code)
+
+
+def _history_messages(rows) -> list[BaseMessage]:
+    messages: list[BaseMessage] = []
+    for row in rows:
+        if row.role == "user":
+            messages.append(HumanMessage(content=row.content))
+        elif row.role == "assistant" and row.content:
+            messages.append(AIMessage(content=row.content))
+    return messages
+
+
+class AgentRunner:
+    """绑定当前请求身份与数据库会话的一轮执行器。"""
+
+    def __init__(
+        self,
+        auth: AuthSchema,
+        db,
+        *,
+        model=None,
+        model_name: str = "",
+        gateway=None,
+        intent_router: IntentRouter | None = None,
+        system_prompt: str | None = None,
+        prompt_code: str = "",
+        plan_provider=None,
+        allowed_tools: set[str] | None = None,
+    ) -> None:
+        self.auth = auth
+        self.db = db
+        self.model = model
+        self.model_name = model_name
+        self.gateway = gateway or tool_gateway
+        self.intent_router = intent_router or IntentRouter()
+        self.system_prompt = system_prompt
+        self.prompt_code = prompt_code
+        self.plan_provider = plan_provider
+        self.allowed_tools = allowed_tools
+
+    async def _resolve(self) -> None:
+        if self.model is None:
+            self.model, self.model_name = await load_chat_model(self.db)
+        elif not self.model_name:
+            self.model_name = str(getattr(self.model, "model_name", "") or "custom")
+        if self.system_prompt is None:
+            self.system_prompt, self.prompt_code = await load_system_prompt(self.db)
+
+    async def history(self, session) -> list[BaseMessage]:
+        rows = await AgentMessageCRUD(self.auth, self.db).history(
+            session.session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES
+        )
+        return _history_messages(rows)
+
+    async def run_turn(
+        self,
+        session,
+        message: str,
+        *,
+        page_context: dict | None = None,
+        emit: EventSink | None = None,
+        history: list[BaseMessage] | None = None,
+    ) -> dict:
+        """执行一轮并返回结构化结果；异常收敛为安全错误信息，不向调用方抛堆栈。"""
+        assert_session_identity(session, self.auth)
+        await self._resolve()
+        principal = Principal.from_auth(self.auth)
+        allowed = (
+            self.allowed_tools
+            if self.allowed_tools is not None
+            else set(self.gateway.registry.authorized_names(principal))
+        )
+        scope = {
+            "identity": dict(session.identity or {}),
+            "page_context": dict(page_context if page_context is not None else (session.page_context or {})),
+            "session_id": session.session_id,
+            "pending": dict((session.context or {}).get("pending") or {}),
+        }
+        events: list[dict] = []
+
+        async def sink(event: dict) -> None:
+            events.append(event)
+            if emit is not None:
+                await emit(event)
+
+        context = RunContext(
+            principal=principal,
+            allowed_tools=frozenset(allowed),
+            task_id=str(uuid4()),
+            session_id=session.session_id,
+            resolved_scope=scope,
+            budget=configured_budget(),
+            stream_answer=emit is not None,
+            emit=sink,
+        )
+        started = perf_counter()
+        token = current_run.set(context)
+        answer, error, result = "", None, {}
+        try:
+            result = await run_planned_agent(
+                message,
+                model=self.model,
+                gateway=self.gateway,
+                scope=scope,
+                history=history if history is not None else await self.history(session),
+                intent_router=self.intent_router,
+                plan_provider=self.plan_provider,
+                system_prompt=self.system_prompt,
+            )
+            answer = result.get("answer", "")
+        except CustomException as exc:
+            error = exc.msg
+            logger.warning(f"Agent 轮次被拒绝 session={session.session_id} code={exc.code}")
+        except Exception as exc:
+            error = "处理失败，请稍后重试。"
+            logger.warning(f"Agent 轮次执行失败 session={session.session_id} 错误类型={type(exc).__name__}")
+        finally:
+            current_run.reset(token)
+        trace = self._trace(result, context, events, started, error)
+        return {
+            "session_id": session.session_id,
+            "answer": answer,
+            "plan": result.get("plan", []),
+            "evidence": result.get("evidence", []),
+            "verification": result.get("verification", []),
+            "outcome": result.get("outcome", ""),
+            "trace": trace,
+            "budget": result.get("budget", context.budget.snapshot()),
+            "error": error,
+        }
+
+    def _trace(self, result: dict, context: RunContext, events: list[dict], started: float, error: str | None) -> dict:
+        """可对外展示的执行事实：模型、用量、耗时、步骤、证据结论与异常。"""
+        runtime_trace = dict(result.get("trace") or {})
+        used = context.budget.snapshot()
+        trace = {
+            **runtime_trace,
+            "model": self.model_name or "custom",
+            "prompt_code": self.prompt_code,
+            "duration_ms": int((perf_counter() - started) * 1000),
+            "token_usage": {"model": self.model_name or "custom", "total_tokens": int(used.get("tokens", 0))},
+            "budget": {**used, "max_seconds": context.budget.max_seconds},
+            "steps": [event for event in events if event.get("type") in {"step", "tool"}],
+            "verification": result.get("verification", []),
+        }
+        if error:
+            trace["error"] = error
+        return trace
+
+    async def stream_turn(
+        self,
+        session,
+        message: str,
+        *,
+        page_context: dict | None = None,
+        on_result: Callable[[dict], Awaitable[None]] | None = None,
+        history: list[BaseMessage] | None = None,
+    ):
+        """产出 SSE 数据帧；生产者在后台执行，消费端断开时取消本轮。"""
+        queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+
+        async def sink(event: dict) -> None:
+            await queue.put(event)
+
+        async def produce() -> None:
+            try:
+                result = await self.run_turn(session, message, page_context=page_context, emit=sink, history=history)
+                if on_result is not None:
+                    await on_result(result)
+                if result.get("error"):
+                    await queue.put({"type": "error", "content": result["error"]})
+                await queue.put(
+                    {
+                        "type": "done",
+                        "session_id": session.session_id,
+                        "trace": result["trace"],
+                        "budget": result["budget"],
+                        "error": result.get("error"),
+                    }
+                )
+            except Exception as exc:
+                logger.warning(f"Agent 流式轮次失败 session={session.session_id} 错误类型={type(exc).__name__}")
+                await queue.put({"type": "error", "content": "处理失败，请稍后重试。"})
+                await queue.put({"type": "done", "session_id": session.session_id, "error": "failed"})
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(produce())
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+            yield "data: [DONE]\n\n"
+        finally:
+            if not task.done():
+                task.cancel()

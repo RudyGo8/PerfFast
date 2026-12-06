@@ -514,7 +514,7 @@ watch(menuOpen, (isMenuOpen: boolean) => {
       margin: 0 10px;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: 15px;
+      font-size: var(--font-size-body);
       white-space: nowrap;
 
       &.is-dual-menu-name {

@@ -17,6 +17,7 @@ from app.core.router_class import OperationLogRoute
 from .schedule_schema import (
     ScheduleCreateSchema,
     ScheduleOutSchema,
+    ScheduleProgressSchema,
     ScheduleQueryParam,
     ScheduleReorderSchema,
     ScheduleStatusSchema,
@@ -85,3 +86,23 @@ async def set_schedule_status_controller(
 ) -> JSONResponse:
     result: ScheduleOutSchema = await ScheduleService(auth, db).set_status(id=id, data=data)
     return SuccessResponse(data=result, msg="更新排期任务状态成功")
+
+
+@ScheduleRouter.get("/progress/{period_id}", summary="查询排期进度", response_model=ResponseSchema[ScheduleProgressSchema])
+async def get_schedule_progress_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:schedule:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_id: Annotated[int, Path(description="考核周期ID", ge=1)],
+) -> JSONResponse:
+    result: ScheduleProgressSchema = await ScheduleService(auth, db).progress(period_id=period_id)
+    return SuccessResponse(data=result, msg="查询排期进度成功")
+
+
+@ScheduleRouter.delete("/delete/{id}", summary="删除排期任务", response_model=ResponseSchema[None])
+async def delete_schedule_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:schedule:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="排期任务ID", ge=1)],
+) -> JSONResponse:
+    await ScheduleService(auth, db).delete(id=id)
+    return SuccessResponse(msg="删除排期任务成功")

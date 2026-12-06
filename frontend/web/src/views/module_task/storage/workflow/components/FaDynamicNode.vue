@@ -197,7 +197,7 @@ onUnmounted(() => {
       max-width: 130px;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: 10px;
+      font-size: var(--font-size-caption);
       color: var(--el-text-color-secondary);
       white-space: nowrap;
     }
@@ -207,7 +207,7 @@ onUnmounted(() => {
       max-width: 140px;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: 10px;
+      font-size: var(--font-size-caption);
       line-height: 1.3;
       color: var(--el-color-primary);
       white-space: nowrap;
@@ -218,7 +218,7 @@ onUnmounted(() => {
       max-width: 140px;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: 10px;
+      font-size: var(--font-size-caption);
       line-height: 1.3;
       color: var(--el-text-color-secondary);
       white-space: nowrap;
@@ -231,7 +231,7 @@ onUnmounted(() => {
     align-items: center;
     padding: 1px 6px;
     margin-left: 6px;
-    font-size: 10px;
+    font-size: var(--font-size-caption);
     line-height: 1.4;
     color: var(--el-text-color-secondary);
     white-space: nowrap;

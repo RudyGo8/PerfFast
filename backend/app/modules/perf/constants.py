@@ -111,8 +111,11 @@ OBJECT_PERF_SUMMARY: Final = "perf_summary"
 MODULE_CONTRACT: Final = "contract"
 MODULE_SELF_EVALUATION: Final = "self_evaluation"
 MODULE_DATA_COLLECTION: Final = "data_collection"
+# P6.1：季度跟踪纳入编辑者授权（需求「十一次修改 4」）。授权按部门生效，
+# 被考核人可把一级策略季度填报交给本部门辅助编辑者，与另外三个模块共用同一张授权表。
+MODULE_QUARTERLY_TRACKING: Final = "quarterly_tracking"
 
-ALL_EDITOR_MODULES: Final = (MODULE_CONTRACT, MODULE_SELF_EVALUATION, MODULE_DATA_COLLECTION)
+ALL_EDITOR_MODULES: Final = (MODULE_CONTRACT, MODULE_SELF_EVALUATION, MODULE_DATA_COLLECTION, MODULE_QUARTERLY_TRACKING)
 
 # 旧模块码 → 新模块码
 LEGACY_MODULE_ALIAS: Final = {"target_setting": MODULE_CONTRACT}
@@ -143,6 +146,7 @@ NODE_REVIEW: Final = "review"
 NODE_EMT: Final = "emt"
 NODE_COO: Final = "coo"
 NODE_CEO: Final = "ceo"
+NODE_COO_SUBMIT: Final = "coo_submit"
 NODE_OPS: Final = "ops"
 
 # ==================== 排期状态 ====================

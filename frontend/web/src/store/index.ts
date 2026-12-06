@@ -17,6 +17,7 @@ export function initStore(app: App<Element>) {
   app.use(store);
 }
 
+export * from "./modules/agent.store";
 export * from "./modules/app.store";
 export * from "./modules/config.store";
 export * from "./modules/dict.store";

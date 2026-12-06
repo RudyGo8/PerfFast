@@ -129,7 +129,7 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************** 验证码配置 ******************* #
     # ================================================= #
-    CAPTCHA_ENABLE: bool = True  # 是否启用验证码
+    CAPTCHA_ENABLE: bool = True  # 仅回环地址监听的开发实例允许关闭
     CAPTCHA_EXPIRE_SECONDS: int = 60 * 1  # 验证码过期时间(秒) 1分钟
     CAPTCHA_MIN_VERIFY_SECONDS: float = 0.2
 
@@ -174,6 +174,14 @@ class Settings(BaseSettings):
     WX_MINI_APP_ID: str = ""  # 小程序 AppID
     WX_MINI_APP_SECRET: str = ""  # 小程序 AppSecret
     WX_MINI_ACCESS_TOKEN_CACHE_TTL: int = 7000  # access_token Redis 缓存秒数（微信上限 7200，留 200s 余量）
+
+    # ================================================= #
+    # ******************* 飞书 / 数据中心 ******************* #
+    # ================================================= #
+    # 仅用于数据中心「飞书多维表格」数据源的只读校验/同步；不在库里保存凭据。
+    # 未配置时数据源配置页明确返回 not_configured，不伪造连接成功。
+    FEISHU_APP_ID: str = ""
+    FEISHU_APP_SECRET: str = ""
 
     # ================================================= #
     # ******************* 外部 HTTP（httpx）******************* #
@@ -277,6 +285,15 @@ class Settings(BaseSettings):
     AI_HARNESS_MCP_ENABLE: bool = False  # 是否发现并接入 MCP 工具
     AI_HARNESS_MCP_CONFIG: str = ""  # MCP 服务配置文件路径；留空用内置模板
     AI_HARNESS_TOOL_MAX_CONCURRENCY: int = 4  # 工具调用并发上限
+    AI_HARNESS_EVIDENCE_TTL_SECONDS: int = 300  # 证据有效期；过期恢复时重新查询
+    AI_HARNESS_REPAIR_MAX_ATTEMPTS: int = 2  # 暂时性失败单步骤最大尝试次数（含首次执行）
+
+    # ================================================= #
+    # ******************* AI Agent 运行时 **************** #
+    # ================================================= #
+    AI_AGENT_MAX_HISTORY_MESSAGES: int = 20  # 单轮注入的历史消息上限（user/assistant）
+    AI_AGENT_WORKER_ENABLE: bool = True  # AI_HARNESS_ENABLE 开启时是否启动常驻任务 worker
+    AI_AGENT_SYSTEM_PROMPT_CODE: str = "agent.system"  # 系统提示词模板编码（scene=agent）
 
     # ================================================= #
     # ******************* RAG 向量检索 ******************* #
@@ -312,6 +329,15 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************* 动态配置 ******************* #
     # ================================================= #
+    @property
+    def captcha_required(self) -> bool:
+        """生产和非回环监听始终要求验证码。"""
+        return (
+            self.CAPTCHA_ENABLE
+            or self.ENVIRONMENT != EnvironmentEnum.DEV
+            or self.SERVER_HOST not in {"localhost", "127.0.0.1", "::1"}
+        )
+
     @property
     def ALLOW_ORIGINS(self) -> list[str]:
         """根据环境动态返回 CORS 允许的域名列表。

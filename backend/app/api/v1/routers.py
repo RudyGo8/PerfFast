@@ -2,7 +2,8 @@
 
 from fastapi import APIRouter
 
-from app.modules.ai.chat.controller import ChatRouter
+from app.modules.ai.agent.controller import AgentRouter
+from app.modules.ai.config.controller import AiModelConfigRouter, AiPromptTemplateRouter
 from app.modules.ai.rag.controller import RagRouter
 from app.modules.common.file.controller import FileRouter
 from app.modules.generator.gencode.controller import GenRouter
@@ -18,20 +19,22 @@ from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.audit.audit_controller import PerfAuditRouter
 from app.modules.perf.contract.contract_controller import ContractRouter
 from app.modules.perf.dashboard.dashboard_controller import PerfDashboardRouter
+from app.modules.perf.data_center.controller import DataCenterRouter
 from app.modules.perf.demand.demand_controller import DemandRouter
 from app.modules.perf.inbox.controller import InboxRouter
 from app.modules.perf.index.controller import PerfIndexRouter
+from app.modules.perf.index_ai.controller import PerfIndexAiRouter
 from app.modules.perf.org.dept_controller import PerfDeptRouter
 from app.modules.perf.org.editor_auth_controller import PerfEditorAuthRouter
 from app.modules.perf.org.feishu_controller import PerfFeishuDeptRouter
 from app.modules.perf.org.field_perm_controller import PerfFieldPermRouter
 from app.modules.perf.org.user_controller import PerfRoleRouter, PerfUserRouter
 from app.modules.perf.org_mapping.controller import OrgMappingRouter
+from app.modules.perf.performance.controller import PerformanceRouter
 from app.modules.perf.period.period_controller import PeriodRouter
 from app.modules.perf.period.schedule_controller import ScheduleRouter
 from app.modules.perf.review.controller import ReviewRouter, SummaryRouter
 from app.modules.perf.strategy.strategy_controller import PerfStrategyRouter
-from app.modules.sop.chat.controller import SopChatRouter
 from app.modules.sop.document.controller import SopDocumentRouter
 from app.modules.system.auth.controller import AuthRouter
 from app.modules.system.dept.controller import DeptRouter
@@ -83,9 +86,10 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         StorageTransferRouter,
         StorageWorkflowRouter,
     ],
-    "/ai": [ChatRouter, RagRouter],
+    "/ai": [AgentRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter],
     "/perf": [
         PerfDashboardRouter,
+        DataCenterRouter,
         PerfDeptRouter,
         OrgMappingRouter,
         PerfFeishuDeptRouter,
@@ -99,14 +103,16 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         WorkflowRouter,
         InboxRouter,
         PerfIndexRouter,
+        PerfIndexAiRouter,
         PerfAuditRouter,
         DemandRouter,
         PerfStrategyRouter,
         ContractRouter,
         ReviewRouter,
         SummaryRouter,
+        PerformanceRouter,
     ],
-    "/sop": [SopChatRouter, SopDocumentRouter],
+    "/sop": [SopDocumentRouter],
     "/generator": [GenRouter],
     "/common": [FileRouter],
     "/ops": [SshRouter, DbConsoleRouter],

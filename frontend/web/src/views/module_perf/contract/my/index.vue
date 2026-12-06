@@ -1,57 +1,32 @@
-<!-- 我的合约：本人相关（可管理部门 ∪ 甲方/乙方）合约列表 + 详情抽屉（目标明细 + 审批时间轴） -->
+<!--
+  我的合约（P5.3）：本人相关（可管理部门 ∪ 甲方/乙方）合约列表 + 详情抽屉。
+  列表展示审批/签约状态、冻结版本与签署人；详情抽屉统一展示目标、历史意见、
+  签署记录与版本差异。签署按钮以后端 `can_sign` 为准，不在前端推断角色。
+-->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.myContract.title") }}</b>
-            <ElTag size="small" type="info">{{
-              t("module_perf.pendingSign.totalTag", { count: pagination.total })
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.myContract.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodId"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.myContract.periodAll')"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="signStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.myContract.signStatusAll')"
-          >
-            <ElOption
-              v-for="item in SIGN_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <ElCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
-        layout="refresh,columns"
+        layout="refresh,size,columns"
         :loading="loading"
         @refresh="loadData"
-      />
+      >
+        <template #left>
+          <span class="text-sm text-(--el-text-color-secondary)">
+            {{ t("module_perf.contract.total", { count: pagination.total }) }}
+          </span>
+        </template>
+      </FaTableHeader>
       <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -67,114 +42,130 @@
         :data="data"
         :columns="columns"
         :pagination="pagination"
+        :size="tableStore.tableSize"
         :empty-text="t('module_perf.myContract.empty')"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
     </ElCard>
 
-    <ElDialog
+    <PerfContractDetailDrawer
       v-model="detailVisible"
-      :title="t('module_perf.myContract.detailTitle')"
-      width="980px"
+      :contract-id="activeContractId"
+      @changed="loadData"
+    />
+
+    <FaDrawer
+      v-model="trackingVisible"
+      :title="t('module_perf.myContract.trackingTitle')"
+      size="920px"
+      @close="trackingVisible = false"
     >
-      <div v-if="detail" class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div v-for="item in detailItems" :key="item.key" class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">{{ t(item.labelKey) }}</div>
-            <div class="truncate text-sm">{{ item.value }}</div>
-          </div>
-        </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.targetsTitle") }}</b>
-          <ElTable :data="detail.targets ?? []" row-key="id" border size="small" class="mt-2">
-            <ElTableColumn
-              type="index"
-              width="48"
-              :label="t('module_perf.contractTarget.col.seq')"
-            />
-            <ElTableColumn
-              prop="strategy_name"
-              :label="t('module_perf.contractTarget.col.strategy')"
-              min-width="120"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_name"
-              :label="t('module_perf.contractTarget.col.index')"
-              min-width="170"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_type"
-              :label="t('module_perf.contractTarget.col.type')"
-              width="120"
-            />
-            <ElTableColumn
-              prop="measure_dimension"
-              :label="t('module_perf.contractTarget.col.dimension')"
-              min-width="160"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="annual_target"
-              :label="t('module_perf.contractTarget.col.target')"
-              min-width="100"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="weight"
-              :label="t('module_perf.contractTarget.col.weight')"
-              width="80"
-            >
-              <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              prop="cap_score"
-              :label="t('module_perf.contractTarget.col.capScore')"
-              width="90"
-            >
-              <template #default="{ row }">{{
-                row.cap_score ? `${row.cap_score}分` : "—"
-              }}</template>
-            </ElTableColumn>
-            <template #empty>
-              <ElEmpty :image-size="50" :description="t('module_perf.myContract.noTargets')" />
-            </template>
-          </ElTable>
-        </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.timelineTitle") }}</b>
-          <ElEmpty
-            v-if="!(detail.approval_records ?? []).length"
-            :image-size="50"
-            :description="t('module_perf.contractApproval.emptyTimeline')"
+      <div class="flex flex-wrap items-center gap-3 pb-3">
+        <span class="text-sm font-medium">{{ tracking?.dept_name || "—" }}</span>
+        <ElSelect
+          v-model="trackingQuarter"
+          style="width: 140px"
+          :placeholder="t('module_perf.myContract.trackingQuarter')"
+          @change="loadTracking"
+        >
+          <ElOption
+            v-for="item in tracking?.quarter_options ?? []"
+            :key="item"
+            :label="item"
+            :value="item"
           />
-          <ElTimeline v-else class="mt-2">
-            <ElTimelineItem
-              v-for="record in detail.approval_records"
-              :key="record.id"
-              :timestamp="record.operated_time ?? ''"
-            >
-              <div class="text-sm">
-                <b>{{ nodeLabel(record.node) }}</b>
-                <span class="mx-1">·</span>
-                <span>{{ actionLabel(record.action) }}</span>
-                <span v-if="record.operator_name" class="ml-2 text-(--el-text-color-secondary)">
-                  {{ record.operator_name }}
-                </span>
-              </div>
-              <div v-if="record.comment" class="mt-1 text-xs">{{ record.comment }}</div>
-            </ElTimelineItem>
-          </ElTimeline>
-        </div>
+        </ElSelect>
+        <ElTag v-if="tracking?.locked" size="small" type="info">
+          {{ t("module_perf.myContract.trackingLocked") }}
+        </ElTag>
+        <ElTag v-else size="small" type="success">
+          {{ t("module_perf.myContract.trackingOpen") }}
+        </ElTag>
+        <span class="text-xs text-(--el-text-color-secondary)">
+          {{ t("module_perf.myContract.trackingHint") }}
+        </span>
       </div>
+
+      <ElTable v-loading="trackingLoading" :data="trackingRows" border size="small">
+        <ElTableColumn
+          prop="index_name"
+          :label="t('module_perf.myContract.trackingIndex')"
+          min-width="150"
+        />
+        <ElTableColumn
+          :label="t('module_perf.myContract.trackingWeight')"
+          width="80"
+          align="center"
+        >
+          <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('module_perf.myContract.trackingPlan')" min-width="180">
+          <template #default="{ row }">
+            <ElInput
+              v-model="row.plan_content"
+              type="textarea"
+              :rows="1"
+              :disabled="tracking?.locked"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('module_perf.myContract.trackingProgress')" min-width="180">
+          <template #default="{ row }">
+            <ElInput
+              v-model="row.actual_progress"
+              type="textarea"
+              :rows="1"
+              :disabled="tracking?.locked"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('module_perf.myContract.trackingRate')" width="120" align="center">
+          <template #default="{ row }">
+            <ElInputNumber
+              v-model="row.completion_rate"
+              :min="0"
+              :max="100"
+              :precision="2"
+              :disabled="tracking?.locked"
+              size="small"
+              controls-position="right"
+              class="w-full"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('module_perf.myContract.trackingStatus')" width="110">
+          <template #default="{ row }">
+            <ElTag size="small" :type="row.status === 'locked' ? 'info' : 'primary'">
+              {{ t(`module_perf.myContract.trackingStatusMap.${row.status}`) }}
+            </ElTag>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+
       <template #footer>
-        <ElButton type="primary" @click="detailVisible = false">{{
-          t("module_perf.myContract.close")
-        }}</ElButton>
+        <ElButton @click="trackingVisible = false">{{ t("common.close") }}</ElButton>
+        <ElButton
+          v-hasPerm="'module_perf:contract:edit'"
+          plain
+          type="primary"
+          :disabled="tracking?.locked"
+          :loading="trackingSaving"
+          @click="handleSaveTracking(false)"
+        >
+          {{ t("module_perf.myContract.trackingSave") }}
+        </ElButton>
+        <ElButton
+          v-hasPerm="'module_perf:contract:edit'"
+          type="primary"
+          :disabled="tracking?.locked"
+          :loading="trackingSaving"
+          @click="handleSaveTracking(true)"
+        >
+          {{ t("module_perf.myContract.trackingSubmit") }}
+        </ElButton>
       </template>
-    </ElDialog>
+    </FaDrawer>
   </div>
 </template>
 
@@ -184,130 +175,100 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { ElMessage, ElTag } from "element-plus";
+import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { useTableStore } from "@stores";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import PerfContractAPI, {
-  type ContractApprovalAction,
   type ContractApprovalStatus,
   type ContractSignStatus,
-  type PerfContractDetail,
   type PerfContractItem,
   type PerfContractPeriodOption,
+  type PerfContractTracking,
+  type PerfContractTrackingItem,
 } from "@/api/module_perf/contract";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
+import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import {
+  CONTRACT_SIGN_META,
+  CONTRACT_SIGN_OPTIONS,
+  CONTRACT_STATUS_META,
+  CONTRACT_STATUS_OPTIONS,
+  periodSelectOptions,
+  resolveApiError,
+  signPartyLabelKey,
+} from "../components/contract-meta";
 
 const { t } = useI18n();
+const tableStore = useTableStore();
 
-const STATUS_META: Record<
-  ContractApprovalStatus,
-  { type: "info" | "warning" | "success" | "danger" | "primary"; labelKey: string }
-> = {
-  draft: { type: "info", labelKey: "module_perf.contract.approvalStatus.draft" },
-  pending_review: {
-    type: "warning",
-    labelKey: "module_perf.contract.approvalStatus.pending_review",
-  },
-  pending_emt: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_emt" },
-  pending_coo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_coo" },
-  pending_ceo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_ceo" },
-  ceo_approved: { type: "success", labelKey: "module_perf.contract.approvalStatus.ceo_approved" },
-  rejected: { type: "danger", labelKey: "module_perf.contract.approvalStatus.rejected" },
-};
-
-const SIGN_META: Record<
-  ContractSignStatus,
-  { type: "info" | "warning" | "primary" | "success"; labelKey: string }
-> = {
-  unsigned: { type: "info", labelKey: "module_perf.contract.signStatus.unsigned" },
-  sign_initiated: { type: "warning", labelKey: "module_perf.contract.signStatus.sign_initiated" },
-  party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
-  both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
-};
-
-const SIGN_OPTIONS = (Object.keys(SIGN_META) as ContractSignStatus[]).map((value) => ({
-  value,
-  labelKey: SIGN_META[value].labelKey,
-}));
-
-const NODE_LABEL: Record<string, string> = {
-  submit: "module_perf.contractApproval.node.submit",
-  review: "module_perf.contractApproval.chain.review",
-  emt: "module_perf.contractApproval.chain.emt",
-  coo: "module_perf.contractApproval.chain.coo",
-  ceo: "module_perf.contractApproval.chain.ceo",
-  sign: "module_perf.contractApproval.node.sign",
-};
-
-const ACTION_LABEL: Record<string, string> = {
-  submit: "module_perf.contractApproval.action.submit",
-  resubmit: "module_perf.contractApproval.action.resubmit",
-  approve: "module_perf.contractApproval.action.approve",
-  reject: "module_perf.contractApproval.action.reject",
-  sign_b: "module_perf.contractApproval.action.sign_b",
-  sign_a: "module_perf.contractApproval.action.sign_a",
-};
+interface ContractSearchForm {
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  sign_status?: ContractSignStatus;
+  keyword?: string;
+}
 
 const periods = ref<PerfContractPeriodOption[]>([]);
-const periodId = ref<number>();
-const signStatus = ref<ContractSignStatus>();
-const detailVisible = ref(false);
-const detail = ref<PerfContractDetail | null>(null);
-
-const detailItems = computed(() => [
-  { key: "dept", labelKey: "module_perf.myContract.dept", value: detail.value?.dept_name ?? "—" },
+const searchForm = ref<ContractSearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
   {
-    key: "period",
-    labelKey: "module_perf.myContract.period",
-    value: detail.value?.period_code ?? "—",
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.periodAll"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
   },
   {
-    key: "approval",
-    labelKey: "module_perf.contractTarget.status",
-    value: statusLabel(detail.value?.approval_status),
+    label: "",
+    key: "approval_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.approvalStatusAll"),
+      clearable: true,
+      options: CONTRACT_STATUS_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
   },
   {
-    key: "sign",
-    labelKey: "module_perf.myContract.signStatus",
-    value: signLabel(detail.value?.sign_status),
+    label: "",
+    key: "sign_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.signStatusAll"),
+      clearable: true,
+      options: CONTRACT_SIGN_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
   },
   {
-    key: "partyB",
-    labelKey: "module_perf.myContract.partyB",
-    value: detail.value?.party_b_name ?? "—",
-  },
-  {
-    key: "partyA",
-    labelKey: "module_perf.myContract.partyA",
-    value: detail.value?.party_a_name ?? "—",
-  },
-  {
-    key: "weight",
-    labelKey: "module_perf.pendingSign.weightTotal",
-    value: detail.value?.weight_total ? `${detail.value.weight_total}%` : "—",
-  },
-  {
-    key: "signedAt",
-    labelKey: "module_perf.myContract.signedAt",
-    value: detail.value?.signed_time ?? "—",
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.myContract.keywordPlaceholder"), clearable: true },
   },
 ]);
+const detailVisible = ref(false);
+const activeContractId = ref<number>();
 
-function statusLabel(status?: ContractApprovalStatus): string {
-  return t(STATUS_META[status ?? "draft"].labelKey);
-}
-
-function signLabel(status?: ContractSignStatus): string {
-  return t(SIGN_META[status ?? "unsigned"].labelKey);
-}
-
-function nodeLabel(node?: string): string {
-  return node && NODE_LABEL[node] ? t(NODE_LABEL[node]) : (node ?? "—");
-}
-
-function actionLabel(action?: ContractApprovalAction): string {
-  return action && ACTION_LABEL[action] ? t(ACTION_LABEL[action]) : (action ?? "—");
-}
+const trackingVisible = ref(false);
+const trackingLoading = ref(false);
+const trackingSaving = ref(false);
+const tracking = ref<PerfContractTracking>();
+const trackingRows = ref<PerfContractTrackingItem[]>([]);
+const trackingQuarter = ref("");
+const trackingPeriodCode = ref("");
+const trackingDeptId = ref<number>();
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
   return [
@@ -316,9 +277,109 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       label: t("module_perf.myContract.viewDetail"),
       artType: "view",
       perm: "module_perf:contract:query",
-      run: () => void openDetail(row),
+      run: () => openDetail(row),
+    },
+    {
+      key: "tracking",
+      label: t("module_perf.myContract.trackingTitle"),
+      artType: "view",
+      perm: "module_perf:contract:query",
+      disabled: row.sign_status !== "both_signed" || row.archived,
+      run: () => void openTracking(row),
+    },
+    {
+      key: "sign",
+      label: row.sign_party
+        ? t(signPartyLabelKey(row.sign_party))
+        : t("module_perf.pendingSign.signB"),
+      artType: "edit",
+      perm: "module_perf:contract:sign",
+      disabled: !row.can_sign,
+      run: () => void handleSign(row),
     },
   ];
+}
+
+async function openTracking(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.period_code || !row.dept_id) return;
+  trackingPeriodCode.value = row.period_code;
+  trackingDeptId.value = row.dept_id;
+  trackingQuarter.value = "";
+  trackingVisible.value = true;
+  await loadTracking();
+}
+
+async function loadTracking(): Promise<void> {
+  if (!trackingPeriodCode.value || !trackingDeptId.value) return;
+  trackingLoading.value = true;
+  try {
+    const res = await PerfContractAPI.contractTracking({
+      period_code: trackingPeriodCode.value,
+      dept_id: trackingDeptId.value,
+      quarter: trackingQuarter.value || undefined,
+    });
+    tracking.value = res.data.data;
+    trackingQuarter.value = res.data.data.quarter;
+    trackingRows.value = res.data.data.items.map((item) => ({ ...item }));
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    trackingLoading.value = false;
+  }
+}
+
+async function handleSaveTracking(submit: boolean): Promise<void> {
+  if (!tracking.value || trackingSaving.value) return;
+  trackingSaving.value = true;
+  try {
+    const res = await PerfContractAPI.saveContractTracking({
+      period_code: tracking.value.period_code,
+      dept_id: tracking.value.dept_id,
+      quarter: tracking.value.quarter,
+      submit,
+      items: trackingRows.value.map((item) => ({
+        contract_target_id: item.contract_target_id,
+        plan_content: item.plan_content,
+        actual_progress: item.actual_progress,
+        completion_rate: item.completion_rate,
+      })),
+    });
+    tracking.value = res.data.data;
+    trackingRows.value = res.data.data.items.map((item) => ({ ...item }));
+    ElMessage.success(
+      submit
+        ? t("module_perf.myContract.trackingSubmitted")
+        : t("module_perf.myContract.trackingSaved")
+    );
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    trackingSaving.value = false;
+  }
+}
+
+async function handleSign(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.sign_party || !row.can_sign) return;
+  try {
+    await ElMessageBox.confirm(
+      t("module_perf.pendingSign.signConfirm", { dept: row.dept_name ?? "" }),
+      t(signPartyLabelKey(row.sign_party)),
+      {
+        type: "warning",
+        confirmButtonText: t("module_perf.pendingSign.confirmSign"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+      }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await PerfContractAPI.signContract({ contract_id: row.id, party: row.sign_party });
+    ElMessage.success(t("module_perf.pendingSign.signSuccess"));
+    await loadData();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.signFailed")));
+  }
 }
 
 const {
@@ -328,8 +389,9 @@ const {
   loading,
   error,
   pagination,
-  searchParams,
   getData,
+  resetSearchParams,
+  replaceSearchParams,
   handleSizeChange,
   handleCurrentChange,
 } = useTable({
@@ -354,7 +416,7 @@ const {
       {
         prop: "target_count",
         label: t("module_perf.myContract.targets"),
-        width: 110,
+        width: 100,
         formatter: (row: PerfContractItem) =>
           row.target_count
             ? t("module_perf.myContract.targetCount", { count: row.target_count })
@@ -363,9 +425,9 @@ const {
       {
         prop: "approval_status",
         label: t("module_perf.contractTarget.status"),
-        width: 130,
+        width: 140,
         formatter: (row: PerfContractItem) => {
-          const meta = STATUS_META[row.approval_status ?? "draft"];
+          const meta = CONTRACT_STATUS_META[row.approval_status ?? "draft"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
       },
@@ -374,9 +436,15 @@ const {
         label: t("module_perf.myContract.signStatus"),
         width: 130,
         formatter: (row: PerfContractItem) => {
-          const meta = SIGN_META[row.sign_status ?? "unsigned"];
+          const meta = CONTRACT_SIGN_META[row.sign_status ?? "unsigned"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
+      },
+      {
+        prop: "version_no",
+        label: t("module_perf.contractVersion.version"),
+        width: 90,
+        formatter: (row: PerfContractItem) => (row.version_no ? `V${row.version_no}` : "—"),
       },
       {
         prop: "signers",
@@ -397,7 +465,7 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 110,
+        width: 140,
         align: "center",
         formatter: (row: PerfContractItem) =>
           renderTableOperationCell(rowActions(row), {
@@ -418,24 +486,30 @@ async function loadPeriods(): Promise<void> {
 }
 
 async function loadData(): Promise<void> {
-  searchParams.period_id = periodId.value;
-  searchParams.sign_status = signStatus.value;
   await getData();
 }
 
-async function openDetail(row: PerfContractItem): Promise<void> {
-  if (!row.id) return;
-  try {
-    const res = await PerfContractAPI.detailContract(row.id);
-    detail.value = res.data.data ?? null;
-    detailVisible.value = true;
-  } catch (error: unknown) {
-    const response = (error as { response?: { data?: { msg?: string } } })?.response;
-    ElMessage.error(response?.data?.msg || t("module_perf.pageState.errorDesc"));
-  }
+async function handleSearch(): Promise<void> {
+  const form = searchForm.value;
+  replaceSearchParams({
+    period_id: form.period_id,
+    approval_status: form.approval_status,
+    sign_status: form.sign_status,
+    keyword: form.keyword?.trim() || undefined,
+  });
+  await loadData();
 }
 
-watch([periodId, signStatus], () => void loadData());
+async function handleSearchReset(): Promise<void> {
+  searchForm.value = {};
+  await resetSearchParams();
+}
+
+function openDetail(row: PerfContractItem): void {
+  if (!row.id) return;
+  activeContractId.value = row.id;
+  detailVisible.value = true;
+}
 
 onMounted(async () => {
   await loadPeriods();

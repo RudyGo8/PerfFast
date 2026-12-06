@@ -31,7 +31,7 @@ class KpiItemSchema(BaseModel):
 
     key: str = Field(..., description="指标标识")
     label: str = Field(..., description="指标名称")
-    value: int | None = Field(default=None, description="指标值；数据源未实现时为 null")
+    value: float | None = Field(default=None, description="指标值；数据源未实现时为 null（签约率等百分比为小数）")
     unit: str = Field(default="", description="单位")
     state: KpiState = Field(default="ok", description="数据状态：ok=真实值，not_implemented=数据源未实现")
 
@@ -52,6 +52,10 @@ class TodoItemSchema(BaseModel):
     biz_id: int = Field(..., description="业务单据ID")
     path: str = Field(..., description="前端跳转路径")
     deadline: DateTimeStr | None = Field(default=None, description="截止时间；审批节点暂无截止字段时为空")
+    biz_type_label: str = Field(default="", description="业务类型名称")
+    dept_name: str = Field(default="", description="责任部门名称")
+    status_label: str = Field(default="", description="当前流程状态名称")
+    submitted_at: DateTimeStr | None = Field(default=None, description="提交时间")
 
 
 class TodoListSchema(BaseModel):

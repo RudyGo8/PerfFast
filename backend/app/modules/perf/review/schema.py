@@ -7,10 +7,11 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.validator import DateTimeStr
+from app.modules.perf.demand.demand_schema import DemandEvidenceItemSchema
 
 # 自评进度 7 档（逐字复刻妙搭 SelfEvaluationItem.progressGrade）
 ReviewProgressGrade = Literal[
@@ -58,19 +59,35 @@ class SelfEvalQueryParam(BaseModel):
     dept_id: int | None = Field(default=None, ge=1, description="部门ID；为空取当前用户可访问的第一个部门")
 
 
+class SelfEvalAttachmentSchema(BaseModel):
+    """自评附件引用（文件由统一存储接口上传，这里只保存引用）。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=255, description="文件名")
+    url: str = Field(..., min_length=1, max_length=1000, description="文件地址")
+    size: int | None = Field(default=None, ge=0, description="文件大小（字节）")
+    type: str | None = Field(default=None, max_length=100, description="文件类型")
+
+
 class SelfEvalSaveItemSchema(BaseModel):
-    """自评单行入参：只允许写进度档位、完成情况、下季度计划。
+    """自评单行入参：只允许写实际完成值、进度档位、完成情况、附件与下季度计划。
 
     指标名称/权重/目标是评价时点快照，由服务端按 `contract_target_id`（合约指标明细稳定 ID）
     定位，**不接受前端改写**；`index_name` 只作展示冗余，未传稳定 ID 时（旧客户端）才回退按名称定位。
+    可省略字段表示「不修改」，避免旧客户端整表保存时把未提供的值清空。
     """
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     contract_target_id: int | None = Field(default=None, ge=1, description="合约指标明细ID（稳定定位键）")
     index_name: str = Field(default="", max_length=500, description="指标名称（展示冗余；无稳定ID时用于回退定位）")
+    actual_value: str | None = Field(default=None, max_length=5000, description="实际完成值（文本，省略则保留）")
     progress_grade: ReviewProgressGrade | None = Field(default=None, description="进度评价 7 档，省略则保留")
     completion_description: str = Field(default="", max_length=5000, description="完成情况说明")
+    attachments: list[SelfEvalAttachmentSchema] | None = Field(
+        default=None, max_length=20, description="附件引用；省略则保留，传空数组表示清空"
+    )
     next_quarter_plan: str = Field(default="", max_length=5000, description="下季度改进计划")
 
     @model_validator(mode="after")
@@ -95,17 +112,34 @@ class SelfEvalOutSchema(BaseSchema):
     dept_id: int = Field(description="部门ID")
     dept_name: str = Field(default="", description="部门名称")
     contract_target_id: int | None = Field(default=None, description="合约指标明细ID（稳定定位键）")
+    index_library_uuid: str | None = Field(default=None, description="指标库条目UUID快照（P6 证据匹配键）")
     index_name: str = Field(description="指标名称")
     index_category: str = Field(default="", description="指标类别")
     annual_target: str = Field(default="", description="年度目标值")
     weight: Decimal = Field(default=Decimal("0"), description="权重（百分数）")
     cap_score: Decimal | None = Field(default=None, description="赋分上限")
     sort_order: int = Field(default=0, description="排序")
+    actual_value: str = Field(default="", description="实际完成值")
     progress_grade: str = Field(default="not_started", description="进度档位")
     self_score: Decimal = Field(default=Decimal("0"), description="档位换算分")
     completion_description: str = Field(default="", description="完成情况说明")
-    supporting_materials: str = Field(default="", description="支撑材料")
+    attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="附件引用")
+    supporting_materials: str = Field(default="", description="旧支撑材料文本")
+
+    @field_validator("attachments", mode="before")
+    @classmethod
+    def _empty_attachments(cls, value):
+        """历史行/未写过的行 attachments 为 NULL，按空列表输出。"""
+        return value or []
     next_quarter_plan: str = Field(default="", description="下季度改进计划")
+    # 初审/校准结果只读回显，事实来源仍是 biz_score_review.indicator_details。
+    review_score: Decimal | None = Field(default=None, description="初审单项分")
+    review_adjust_score: Decimal | None = Field(default=None, description="评审逐项校正分")
+    review_final_score: Decimal | None = Field(default=None, description="评审最终单项分（初审+校正）")
+    review_weighted_score: Decimal | None = Field(default=None, description="评审加权得分（最终单项分×权重/100）")
+    review_comment: str = Field(default="", description="评审意见")
+    review_initial_comment: str = Field(default="", description="初审评价意见（校正后仍保留）")
+    evidence: list[DemandEvidenceItemSchema] = Field(default_factory=list, description="P6 数据合集证据包")
     status: str = Field(default="draft", description="状态")
     reject_reason: str | None = Field(default=None, description="驳回原因")
     submit_count: int = Field(default=0, description="提交次数")
@@ -129,7 +163,25 @@ class SelfEvalListOutSchema(BaseModel):
     index_write_types: list[str] | None = Field(
         default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
     )
+    can_submit: bool = Field(default=False, description="当前身份是否可提交/发起评审（仅被考核人本人、运营或管理员）")
+    evidence_contract_version: str = Field(
+        default="data-collection-evidence/v1", description="P6 证据包契约版本"
+    )
     groups: list[SelfEvalGroupSchema] = Field(default_factory=list, description="按类别分组")
+
+
+class SelfEvalHistorySchema(BaseModel):
+    """自评历史记录（来自业务审计，只追加）。"""
+
+    action: str = Field(description="动作码（save/submit/launch/approve/reject）")
+    action_label: str = Field(description="动作名称")
+    operator_id: int | None = Field(default=None, description="操作人ID")
+    operator_name: str = Field(default="", description="操作人姓名快照")
+    operated_time: DateTimeStr = Field(description="操作时间")
+    summary: str = Field(default="", description="变更摘要")
+    reason: str | None = Field(default=None, description="驳回/退回原因")
+    before_status: str | None = Field(default=None, description="变更前状态")
+    after_status: str | None = Field(default=None, description="变更后状态")
 
 
 class InitialReviewScoreItemSchema(BaseModel):
@@ -205,6 +257,7 @@ class ScoreIndicatorDetailSchema(BaseModel):
     base_score: Decimal = Field(default=Decimal("0"), description="基础分")
     adjust_score: Decimal = Field(default=Decimal("0"), description="细项校正分")
     adjust_reason: str = Field(default="", max_length=2000, description="校正原因")
+    initial_comment: str = Field(default="", max_length=2000, description="初审评价意见（与校正原因分开留存）")
 
 
 class ScoreAdjustPairSchema(BaseModel):
@@ -377,10 +430,15 @@ class CrossReviewSubmissionSchema(BaseSchema):
 
 
 class SummaryQueryParam(BaseModel):
-    """绩效汇总查询条件。"""
+    """绩效汇总查询条件（列表与统计共用，保证筛选联动同口径）。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_type: str | None = Field(default=None, max_length=50, description="组织类型")
+    keyword: str | None = Field(default=None, max_length=100, description="部门/负责人关键词")
+    status: str | None = Field(default=None, max_length=200, description="状态，逗号分隔多个")
+    pbc_grade: str | None = Field(default=None, max_length=20, description="PBC 结果")
+    only_evaluated: bool = Field(default=False, description="只看已完成评价的部门")
+    sort_by: str | None = Field(default=None, max_length=30, description="排序字段（contract_score/final_score/dept_name）")
 
 
 class SummaryItemSchema(BaseSchema):
@@ -394,6 +452,10 @@ class SummaryItemSchema(BaseSchema):
     head_name: str = Field(default="", description="被考核人姓名")
     org_type: str = Field(default="", description="组织类型")
     org_score_range: str = Field(default="", description="组织绩效赋分区间")
+    contract_id: int | None = Field(default=None, description="合约ID（计算时点）")
+    contract_uuid: str | None = Field(default=None, description="合约UUID快照")
+    score_review_id: int | None = Field(default=None, description="得分评审ID（计算时点）")
+    presentation_score_id: int | None = Field(default=None, description="述职打分ID（计算时点）")
     contract_final_score: Decimal = Field(default=Decimal("0"), description="合约初评最终分")
     initial_rank: int | None = Field(default=None, description="初评排序")
     no_team_score: Decimal = Field(default=Decimal("0"), description="去掉团队指标得分")
@@ -435,6 +497,10 @@ class SummaryItemSchema(BaseSchema):
         description="状态（calculating/coo_reviewed/ceo_reviewed/calibrated/archived/pending_evaluation/not_evaluated）",
     )
     archived: bool = Field(default=False, description="是否已存档")
+    archived_at: DateTimeStr | None = Field(default=None, description="归档时间")
+    snapshot_version: int | None = Field(default=None, description="最近冻结快照版本")
+    coo_confirmed: bool = Field(default=False, description="COO 是否已核定")
+    ceo_confirmed: bool = Field(default=False, description="CEO 是否已核定")
     evaluated: bool = Field(default=False, description="是否已完成评价（仅 coo_reviewed/ceo_reviewed/calibrated/archived 为真实得分；未/待评价分数无意义）")
 
 
@@ -481,6 +547,12 @@ class SummaryCalibrateSchema(BaseModel):
     ai_adjust_reason: str = Field(default="", max_length=2000, description="AI 加减分原因")
     ceo_adjust: Decimal = Field(default=Decimal("0"), description="CEO 加减分")
     ceo_adjust_reason: str = Field(default="", max_length=2000, description="CEO 加减分原因")
+    # 汇总表「COO 校准最终得分（含 AI 红黑榜调整）」「组织绩效（经营体单独校准）」为人工口径；
+    # 留 None 表示沿用自动派生值，显式传值才覆盖（0 也是合法人工值）。
+    coo_final_adjusted: Decimal | None = Field(default=None, description="COO 校准最终得分（人工覆盖）")
+    coo_final_adjust_reason: str = Field(default="", max_length=2000, description="COO 最终得分人工口径原因")
+    org_calibrated_score: Decimal | None = Field(default=None, description="组织绩效（经营体单独校准）")
+    org_calibrated_reason: str = Field(default="", max_length=2000, description="经营体单独校准原因")
     special_note: str = Field(default="", max_length=5000, description="特殊说明")
 
 
@@ -561,3 +633,114 @@ class ReviewOptionsSchema(BaseModel):
 
     periods: list[ReviewPeriodOptionSchema] = Field(default_factory=list, description="周期选项")
     depts: list[ReviewDeptOptionSchema] = Field(default_factory=list, description="当前用户可访问部门")
+
+
+# ==================== P7 评价结果契约（P8 消费） ====================
+
+# 契约版本：字段只允许向后追加；修改既有字段语义必须提升版本号。
+# 参考 OpenMetadata EntityHistory 的版本化输出：消费方按版本适配，不跟随内部表结构漂移。
+EVALUATION_RESULT_CONTRACT_VERSION = "contract-evaluation/v1"
+
+
+class EvaluationContractVersionSchema(BaseModel):
+    """签约快照版本信息（评价结果的合同依据）。"""
+
+    contract_id: int = Field(description="合约ID")
+    version_no: int = Field(description="冻结版本号")
+    version_type: str = Field(default="signed", description="版本类型")
+    snapshot_origin: str = Field(default="signing", description="快照来源")
+    signed_time: DateTimeStr | None = Field(default=None, description="签署完成时间")
+
+
+class EvaluationResultItemSchema(BaseModel):
+    """单项评价结果：自评 + 初审 + 逐项校正。"""
+
+    contract_target_id: int | None = Field(default=None, description="合约指标明细ID")
+    index_library_uuid: str | None = Field(default=None, description="指标库条目UUID")
+    index_name: str = Field(description="指标名称快照")
+    index_type: str = Field(default="", description="指标类型快照")
+    annual_target: str = Field(default="", description="年度目标值快照")
+    weight: Decimal = Field(default=Decimal("0"), description="权重（百分数）")
+    cap_score: Decimal | None = Field(default=None, description="赋分上限")
+    actual_value: str = Field(default="", description="实际完成值")
+    progress_grade: str = Field(default="not_started", description="进度档位")
+    self_score: Decimal = Field(default=Decimal("0"), description="自评档位换算分")
+    completion_description: str = Field(default="", description="完成情况说明")
+    attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="附件引用")
+    next_quarter_plan: str = Field(default="", description="下季度改进计划")
+    self_eval_status: str = Field(default="draft", description="自评状态")
+    review_score: Decimal | None = Field(default=None, description="初审单项分")
+    review_adjust_score: Decimal | None = Field(default=None, description="评审逐项校正分")
+    review_final_score: Decimal | None = Field(default=None, description="评审最终单项分")
+    review_weighted_score: Decimal | None = Field(default=None, description="评审加权得分")
+    review_comment: str = Field(default="", description="评审意见")
+    review_initial_comment: str = Field(default="", description="初审评价意见（校正后仍保留）")
+
+
+class EvaluationScoreReviewSchema(BaseModel):
+    """EMT/COO 校准结果（得分评审）。"""
+
+    id: int = Field(description="得分评审ID")
+    status: str = Field(description="状态")
+    review_stage: str = Field(description="当前阶段")
+    total_score: Decimal = Field(default=Decimal("0"), description="加权总分")
+    no_team_score: Decimal = Field(default=Decimal("0"), description="不含团队指标得分")
+    final_score: Decimal = Field(default=Decimal("0"), description="最终得分")
+    emt_score: Decimal | None = Field(default=None, description="EMT 阶段得分")
+    coo_score: Decimal | None = Field(default=None, description="COO 阶段得分")
+    emt_comment: str | None = Field(default=None, description="EMT 评语")
+    coo_comment: str | None = Field(default=None, description="COO 评语")
+    emt_adjust: Decimal = Field(default=Decimal("0"), description="EMT 总体调整值")
+    team_adjust: Decimal = Field(default=Decimal("0"), description="团队建设调整值")
+    ai_adjust: Decimal = Field(default=Decimal("0"), description="AI 建设调整值")
+    ceo_adjust: Decimal = Field(default=Decimal("0"), description="CEO 调整值")
+    adjustment_reason: str | None = Field(default=None, description="驳回原因")
+    emt_reviewer_name: str | None = Field(default=None, description="EMT 评审人姓名")
+    coo_reviewer_name: str | None = Field(default=None, description="COO 评审人姓名")
+    emt_reviewed_at: DateTimeStr | None = Field(default=None, description="EMT 评审时间")
+    coo_reviewed_at: DateTimeStr | None = Field(default=None, description="COO 评审时间")
+
+
+class EvaluationPresentationSchema(BaseModel):
+    """述职打分结果。"""
+
+    id: int = Field(description="述职打分ID")
+    status: str = Field(description="状态")
+    goal_trimmed_score: Decimal = Field(default=Decimal("0"), description="目标达成去极值分")
+    team_trimmed_score: Decimal = Field(default=Decimal("0"), description="团队建设去极值分")
+    ai_trimmed_score: Decimal = Field(default=Decimal("0"), description="AI 建设去极值分")
+    final_score: Decimal = Field(default=Decimal("0"), description="综合得分")
+    overall_comment: str | None = Field(default=None, description="总体评价")
+
+
+class EvaluationDeptResultSchema(BaseModel):
+    """部门评价结果（一个部门一行）。"""
+
+    dept_id: int = Field(description="部门ID")
+    dept_name: str = Field(description="部门名称快照")
+    head_id: int | None = Field(default=None, description="被考核人ID")
+    head_name: str = Field(default="", description="被考核人姓名快照")
+    org_type: str = Field(default="", description="组织类型")
+    contract: EvaluationContractVersionSchema | None = Field(default=None, description="签约快照版本")
+    self_eval_status: str = Field(default="draft", description="自评整表状态")
+    self_eval_submitted_at: DateTimeStr | None = Field(default=None, description="最近提交时间")
+    updated_at: DateTimeStr | None = Field(default=None, description="评价数据最近更新时间")
+    items: list[EvaluationResultItemSchema] = Field(default_factory=list, description="指标评价明细")
+    total_weight: Decimal = Field(default=Decimal("0"), description="权重合计")
+    self_weighted_score: Decimal = Field(default=Decimal("0"), description="自评加权得分（权重归一）")
+    initial_weighted_score: Decimal = Field(default=Decimal("0"), description="初审加权得分（权重归一）")
+    no_team_score: Decimal = Field(default=Decimal("0"), description="不含团队指标得分")
+    final_score: Decimal = Field(default=Decimal("0"), description="评审最终得分")
+    score_review: EvaluationScoreReviewSchema | None = Field(default=None, description="EMT/COO 校准结果")
+    presentation: EvaluationPresentationSchema | None = Field(default=None, description="述职打分结果")
+
+
+class EvaluationResultSchema(BaseModel):
+    """`contract-evaluation/v1`：P8 绩效汇总唯一消费入口。"""
+
+    contract_version: Literal["contract-evaluation/v1"] = Field(
+        default="contract-evaluation/v1", description="契约版本"
+    )
+    period_id: int = Field(description="考核周期ID")
+    period_code: str = Field(description="考核周期编码")
+    depts: list[EvaluationDeptResultSchema] = Field(default_factory=list, description="部门评价结果")

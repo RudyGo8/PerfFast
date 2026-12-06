@@ -89,6 +89,8 @@ class IndexDuplicateItem(BaseModel):
     definition: str | None = Field(default=None, description="指标定义&计算公式")
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
     version: int = Field(default=1, description="当前版本号")
+    similarity: float | None = Field(default=None, description="语义相似度（仅语义查重结果）")
+    match_type: str = Field(default="exact", description="匹配类型（exact/semantic）")
 
 
 class IndexDuplicateApplication(BaseModel):
@@ -219,6 +221,19 @@ class IndexVersionOutSchema(BaseSchema):
     effective_from: DateTimeStr | None = Field(default=None, description="版本生效时间")
 
 
+class IndexChangeWorkflowNodeSchema(BaseModel):
+    """指标申请的工作流审批节点（按实际执行轨迹返回）。"""
+
+    node_key: str | None = Field(default=None, description="定义节点 key")
+    node_name: str = Field(description="节点名称")
+    node_type: str | None = Field(default=None, description="节点类型")
+    status: str = Field(description="节点状态（waiting/pending/approved/rejected/skipped）")
+    round: int = Field(default=1, description="执行轮次")
+    approvers: list[str] = Field(default_factory=list, description="节点处理人姓名")
+    comment: str | None = Field(default=None, description="审批意见或跳过说明")
+    acted_at: DateTimeStr | None = Field(default=None, description="节点完成时间")
+
+
 class IndexChangeOutSchema(BaseSchema):
     """指标变更审批单响应。"""
 
@@ -262,6 +277,9 @@ class IndexChangeOutSchema(BaseSchema):
     applicant_dept_name: str | None = Field(default=None, description="申请人部门快照")
     applicant_role_names: list[str] | None = Field(default=None, description="申请人发起时的业务角色快照")
     workflow_instance_id: int | None = Field(default=None, description="公共工作流实例ID（未接入时为 null）")
+    workflow_nodes: list[IndexChangeWorkflowNodeSchema] = Field(
+        default_factory=list, description="工作流审批节点（详情返回，列表为空）"
+    )
 
 
 class IndexChangeQueryParam(BaseModel):
@@ -294,6 +312,13 @@ class IndexResubmitSchema(BaseModel):
     """公共流程驳回后的重提参数。"""
 
     id: int = Field(..., ge=1, description="审批单ID")
+
+
+class IndexWithdrawSchema(BaseModel):
+    """公共流程撤回参数（仅申请人、且本轮尚无人处理）。"""
+
+    id: int = Field(..., ge=1, description="审批单ID")
+    reason: str | None = Field(default=None, max_length=1000, description="撤回原因")
 
 
 class PendingIndexOutSchema(BaseSchema):

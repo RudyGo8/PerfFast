@@ -48,7 +48,7 @@ async def get_field_permission_objects_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:field_perm:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
 ) -> JSONResponse:
-    """返回 5 个业务对象 / 32 个字段的只读元数据。"""
+    """返回 5 个业务对象 / 34 个字段的只读元数据。"""
     result_list = FieldPermService(auth, db).get_objects()
     return SuccessResponse(data=result_list, msg="获取字段权限对象成功")
 

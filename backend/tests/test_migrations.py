@@ -33,3 +33,33 @@ def test_bootstrap_matches_metadata(test_client: TestClient, versions_before_lay
     for name in produced:  # 清理守卫自身产物，避免污染仓库
         (ALEMBIC_VERSION_DIR / name).unlink()
     assert not produced, f"autogenerate 检出漂移并产出迁移文件: {sorted(produced)}"
+
+
+def test_autogen_guard_blocks_destructive_drift_and_skips_pytest():
+    """迁移自动生成守卫：漂移迁移（batch_op.drop_*）必须判定为破坏性，且测试进程不生成迁移。"""
+    from app.scripts.initialize import InitializeData
+
+    drift = '''
+def upgrade() -> None:
+    with op.batch_alter_table('biz_contract') as batch_op:
+        batch_op.drop_column('version_no')
+    with op.batch_alter_table('biz_contract_approval') as batch_op:
+        batch_op.drop_index(batch_op.f('ix_biz_contract_approval_timeline'))
+
+
+def downgrade() -> None:
+    pass
+'''
+    additive = '''
+def upgrade() -> None:
+    with op.batch_alter_table('biz_contract') as batch_op:
+        batch_op.add_column(sa.Column('note', sa.String(64)))
+
+
+def downgrade() -> None:
+    with op.batch_alter_table('biz_contract') as batch_op:
+        batch_op.drop_column('note')
+'''
+    assert InitializeData.is_destructive_migration(drift)
+    assert not InitializeData.is_destructive_migration(additive)
+    assert InitializeData._InitializeData__is_test_process()

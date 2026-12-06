@@ -36,7 +36,7 @@ async def test_empty_database_loads_full_seed(empty_db):
     assert len(roles) == 13
     assert {"editor", "coo", "ceo", "president_office_ops", "data_provider", "hrbp"} <= roles
     menus = (await empty_db.execute(select(MenuModel.id))).all()
-    assert len(menus) == 253
+    assert len(menus) == 257
 
 
 async def test_existing_database_gets_missing_records_only(empty_db):

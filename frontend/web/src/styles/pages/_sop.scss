@@ -49,7 +49,7 @@
   .sop-date-tag {
     padding: 3px 8px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption);
     font-weight: 500;
     color: #475569;
     background: #f1f5f9;
@@ -107,8 +107,9 @@
   .sop-section-heading h2,
   .sop-section-heading h3 {
     margin: 0;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-title);
     color: var(--sop-title);
   }
 
@@ -154,13 +155,13 @@
     gap: 12px;
     align-items: center;
     justify-content: space-between;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption);
     color: #334155;
   }
 
   .sop-variance-top span {
     padding: 1px 5px;
-    font-size: 10.5px;
+    font-size: var(--font-size-caption);
     font-weight: 700;
     border-radius: 3px;
   }
@@ -180,14 +181,14 @@
     gap: 6px;
     align-items: center;
     margin: 5px 0 0;
-    font-size: 11px;
+    font-size: var(--font-size-caption);
     color: #475569;
   }
 
   .sop-variance-item p b {
     flex: 0 0 auto;
     padding: 1px 5px;
-    font-size: 10px;
+    font-size: var(--font-size-caption);
     color: #92400e;
     background: #fef3c7;
     border-radius: 3px;
@@ -199,8 +200,8 @@
     gap: 8px;
     padding: 8px 10px;
     margin: 0;
-    font-size: 11.5px;
-    line-height: 1.55;
+    font-size: var(--font-size-caption);
+    line-height: var(--line-height-caption);
     color: #475569;
     background: #f8fafc;
     border-radius: 6px;
@@ -217,7 +218,7 @@
     align-items: center;
     padding: 8px 10px;
     margin: 0;
-    font-size: 11.5px;
+    font-size: var(--font-size-caption);
     border-bottom: 1px solid var(--sop-divider);
   }
 
@@ -255,11 +256,11 @@
     --el-table-header-bg-color: #f8fafc;
     --el-table-row-hover-bg-color: #f8fafc;
 
-    font-size: 11.5px;
+    font-size: var(--font-size-data);
   }
 
   .el-table .cell {
-    line-height: 1.45;
+    line-height: var(--line-height-data);
   }
 
   .el-empty {

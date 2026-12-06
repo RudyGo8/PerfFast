@@ -1,0 +1,320 @@
+<template>
+  <section v-if="visible" class="agent-result">
+    <header class="agent-result__head">
+      <div>
+        <h4>数据结果</h4>
+        <p class="agent-result__hint">
+          仅展示证据册核验过的事实；来源批次与版本随行展示，不适用的结论不会出现在这里。
+        </p>
+      </div>
+      <ElTag v-if="status" :type="statusTagType" effect="plain" round>{{ statusLabel }}</ElTag>
+    </header>
+
+    <div v-if="metrics.length" class="agent-metrics" role="list">
+      <div v-for="item in metrics" :key="item.key" class="agent-metric" role="listitem">
+        <span class="agent-metric__label">{{ item.label }}</span>
+        <strong class="agent-metric__value"
+          >{{ item.value }}<small>{{ item.unit }}</small></strong
+        >
+        <span class="agent-metric__meta">{{ item.meta }}</span>
+      </div>
+    </div>
+
+    <div v-if="chart" class="agent-chart" role="img" :aria-label="chart.title">
+      <div class="agent-chart__head">
+        <strong>{{ chart.title }}</strong>
+        <span>{{ chart.unit }}</span>
+      </div>
+      <FaECharts :options="chart.options" height="220px" inherit-theme not-merge />
+    </div>
+
+    <ElTable v-if="rows.length" :data="rows" size="small" class="agent-evidence-table">
+      <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
+      <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
+      <ElTableColumn prop="period" label="期间" width="100" />
+      <ElTableColumn prop="value" label="数值" width="110" align="right" />
+      <ElTableColumn prop="unit" label="单位" width="70" />
+      <ElTableColumn prop="status" label="核验" width="90" align="center">
+        <template #default="{ row }">
+          <ElTag size="small" :type="row.tag" effect="plain">{{ row.status }}</ElTag>
+        </template>
+      </ElTableColumn>
+    </ElTable>
+
+    <div v-if="knowledge.length" class="agent-knowledge">
+      <strong>知识引用</strong>
+      <ul>
+        <li v-for="item in knowledge" :key="item.evidence_id || item.chunk_id">
+          <span>{{ item.filename || "文件名缺失" }}</span>
+          <span v-if="item.page_number">第 {{ item.page_number }} 页</span>
+          <ElTag
+            v-if="item.verification_status"
+            size="small"
+            effect="plain"
+            :type="item.verification_status === 'verified' ? 'success' : 'warning'"
+          >
+            {{ item.verification_status === "verified" ? "原文支持" : "仅供参考" }}
+          </ElTag>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed } from "vue";
+import type { EChartsOption } from "@/plugins/echarts";
+import FaECharts from "@/components/charts/fa-echarts/index.vue";
+import type { AgentEvidenceItem } from "@/api/module_ai/agent";
+
+const props = withDefaults(
+  defineProps<{
+    evidence?: AgentEvidenceItem[];
+    verification?: AgentEvidenceItem[];
+    knowledge?: Record<string, any>[];
+  }>(),
+  { evidence: () => [], verification: () => [], knowledge: () => [] }
+);
+
+const items = computed(() =>
+  props.evidence?.length ? props.evidence : (props.verification ?? [])
+);
+const visible = computed(() => items.value.length > 0 || (props.knowledge?.length ?? 0) > 0);
+
+const status = computed(() => {
+  const list = items.value;
+  if (!list.length) return "";
+  const values = list.map((item) => item.verification_status).filter(Boolean);
+  if (values.every((value) => value === "verified")) return "verified";
+  if (values.some((value) => value === "verified" || value === "partial")) return "partial";
+  return "insufficient";
+});
+const statusLabel = computed(
+  () =>
+    (
+      ({ verified: "已核验", partial: "部分核验", insufficient: "证据不足" }) as Record<
+        string,
+        string
+      >
+    )[status.value] || "证据"
+);
+const statusTagType = computed(() =>
+  status.value === "verified" ? "success" : status.value === "partial" ? "warning" : "info"
+);
+
+const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+function formatValue(value?: string) {
+  if (value === undefined || value === null || value === "") return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? numberFormat.format(number) : String(value);
+}
+
+const metrics = computed(() => {
+  const seen = new Set<string>();
+  return items.value
+    .filter((item) => item.verification_status !== "insufficient" && item.metric)
+    .filter((item) => {
+      const key = `${item.metric}|${item.subject}|${item.period}|${item.unit}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 8)
+    .map((item) => ({
+      key: `${item.metric}|${item.subject}|${item.period}`,
+      label: item.metric,
+      value: formatValue(item.value),
+      unit: item.unit || "",
+      meta: [item.subject, item.period].filter(Boolean).join(" · "),
+    }));
+});
+
+const rows = computed(() =>
+  items.value.slice(0, 30).map((item) => ({
+    ...item,
+    value: formatValue(item.value),
+    status:
+      item.verification_status === "verified"
+        ? "已核验"
+        : item.verification_status === "partial"
+          ? "部分"
+          : item.verification_status === "failed"
+            ? "不一致"
+            : "证据不足",
+    tag:
+      item.verification_status === "verified"
+        ? "success"
+        : item.verification_status === "partial"
+          ? "warning"
+          : "danger",
+  }))
+);
+
+const chart = computed(() => {
+  const seriesMap = new Map<
+    string,
+    { metric: string; unit: string; points: { period: string; value: number }[] }
+  >();
+  for (const item of items.value) {
+    if (!item.metric || !item.period || !item.value) continue;
+    const numeric = Number(item.value);
+    if (!Number.isFinite(numeric)) continue;
+    const key = `${item.metric}|${item.subject ?? ""}|${item.unit ?? ""}`;
+    const entry = seriesMap.get(key) ?? { metric: item.metric, unit: item.unit || "", points: [] };
+    entry.points.push({ period: item.period, value: numeric });
+    seriesMap.set(key, entry);
+  }
+  const candidate = [...seriesMap.values()]
+    .map((entry) => ({
+      ...entry,
+      points: [...new Map(entry.points.map((point) => [point.period, point])).values()].sort(
+        (a, b) => a.period.localeCompare(b.period)
+      ),
+    }))
+    .find((entry) => entry.points.length >= 2);
+  if (!candidate) return null;
+  const options: EChartsOption = {
+    animation: false,
+    grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", renderMode: "richText" },
+    xAxis: {
+      type: "category",
+      data: candidate.points.map((point) => point.period),
+      boundaryGap: false,
+      axisLabel: { hideOverlap: true, fontSize: 11 },
+    },
+    yAxis: { type: "value", axisLabel: { fontSize: 11 } },
+    series: [
+      {
+        name: candidate.metric,
+        type: "line",
+        smooth: true,
+        symbolSize: 5,
+        data: candidate.points.map((point) => point.value),
+        areaStyle: { opacity: 0.08 },
+      },
+    ],
+  };
+  return { title: candidate.metric, unit: candidate.unit, options };
+});
+</script>
+
+<style scoped>
+.agent-result {
+  min-width: 0;
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 12px;
+}
+
+.agent-result__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.agent-result__head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-result__hint {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.agent-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.agent-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+}
+
+.agent-metric__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
+.agent-metric__value {
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--el-text-color-primary);
+}
+
+.agent-metric__value small {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.agent-metric__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
+.agent-chart {
+  padding: 10px 10px 4px;
+  margin-bottom: 12px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+}
+
+.agent-chart__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.agent-evidence-table {
+  margin-bottom: 8px;
+}
+
+.agent-knowledge {
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-light);
+}
+
+.agent-knowledge ul {
+  padding: 0;
+  margin: 6px 0 0;
+  list-style: none;
+}
+
+.agent-knowledge li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+</style>

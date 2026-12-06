@@ -15,11 +15,15 @@ from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
 
 from .demand_schema import (
+    DataDemandAssignSchema,
     DataDemandCreateSchema,
     DataDemandOutSchema,
     DataDemandQueryParam,
     DataDemandStatusSchema,
     DataDemandUpdateSchema,
+    DemandEvidenceSchema,
+    DemandHistorySchema,
+    DemandProgressSchema,
 )
 from .demand_service import DataDemandService
 
@@ -68,7 +72,55 @@ async def change_demand_status_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:status"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="数据需求ID", ge=1)],
-    data: Annotated[DataDemandStatusSchema, Body(description="目标状态")],
+    data: Annotated[DataDemandStatusSchema, Body(description="目标状态与可选运营反馈")],
 ) -> JSONResponse:
     result: DataDemandOutSchema = await DataDemandService(auth, db).change_status(id=id, data=data)
     return SuccessResponse(data=result, msg="数据需求状态流转成功")
+
+
+@DemandRouter.post("/assign/{id}", summary="分配数据需求", response_model=ResponseSchema[DataDemandOutSchema])
+async def assign_demand_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:status"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="数据需求ID", ge=1)],
+    data: Annotated[DataDemandAssignSchema, Body(description="承接部门/负责人/截止时间")],
+) -> JSONResponse:
+    result: DataDemandOutSchema = await DataDemandService(auth, db).assign(id=id, data=data)
+    return SuccessResponse(data=result, msg="分配数据需求成功")
+
+
+@DemandRouter.get("/progress", summary="查询数据需求进度", response_model=ResponseSchema[DemandProgressSchema])
+async def get_demand_progress_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码；为空取当前周期")] = None,
+) -> JSONResponse:
+    result: DemandProgressSchema = await DataDemandService(auth, db).progress(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询数据需求进度成功")
+
+
+@DemandRouter.get("/history/{id}", summary="查询数据需求历史记录", response_model=ResponseSchema[list[DemandHistorySchema]])
+async def get_demand_history_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="数据需求ID", ge=1)],
+) -> JSONResponse:
+    result: list[DemandHistorySchema] = await DataDemandService(auth, db).history(id=id)
+    return SuccessResponse(data=result, msg="查询数据需求历史记录成功")
+
+
+@DemandRouter.get("/evidence", summary="P7 数据合集证据包", response_model=ResponseSchema[DemandEvidenceSchema])
+async def get_demand_evidence_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str, Query(min_length=1, max_length=20, description="周期编码（必填）")],
+    dept_id: Annotated[int | None, Query(ge=1, description="部门ID（按承接或应用部门过滤）")] = None,
+    index_uuid: Annotated[str | None, Query(max_length=64, description="指标库UUID")] = None,
+    index_id: Annotated[int | None, Query(ge=1, description="指标库ID")] = None,
+    index_name: Annotated[str | None, Query(max_length=500, description="指标名称（手工指标兜底匹配）")] = None,
+) -> JSONResponse:
+    """P7 稳定接口契约（`data-collection-evidence/v1`）：只读返回可引用的数据合集证据。"""
+    result: DemandEvidenceSchema = await DataDemandService(auth, db).evidence(
+        period_code=period_code, dept_id=dept_id, index_uuid=index_uuid, index_id=index_id, index_name=index_name,
+    )
+    return SuccessResponse(data=result, msg="查询数据合集证据成功")

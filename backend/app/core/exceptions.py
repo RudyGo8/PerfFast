@@ -196,7 +196,8 @@ def handle_exception(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-        errors = exc.errors()
+        # Pydantic 的 input/ctx 可能包含整个请求体，包括模型密钥和密码。
+        errors = [{key: value for key, value in error.items() if key in {"loc", "msg", "type"}} for error in exc.errors()]
         msg = errors[0].get("msg", str(errors[0])) if errors else "请求参数验证失败"
         if msg.startswith("Value error"):
             msg = msg[11:].lstrip(" ,")

@@ -42,6 +42,13 @@
 - 目录路由不挂组件（`component` 保持 `undefined`），KeepAlive 只在 `layouts/fa-page-content/index.vue` 存在一层。
 - i18n 词条必须同时加到 `locales/langs/zh.json` 与 `en.json`。
 
+## 验收与截图
+
+- UI 验收、截图与 E2E 统一跑本地开发环境（前端 5180、后端 8001），复用开发 PostgreSQL/Redis，不再启动独立验收实例。
+- 登录态用 `pnpm test:e2e:auth --account=<角色>` 采集一次，存 `playwright/.auth/`（Git 忽略、600），用例复用该会话，失效才重新采集。
+- 自动登录类用例只在回环且 `CAPTCHA_ENABLE=false` 的实例运行；生产与非回环监听不得关闭验证码。
+- 验收脚本与日志不得输出密码、令牌或 Cookie。
+
 ## 数据库
 
 - 默认数据库是 PostgreSQL 18（`DATABASE_TYPE=postgres`），MySQL 仅作兼容保留。
@@ -58,7 +65,7 @@
 - 有副作用的工具必须同时声明幂等键与审批要求，否则网关直接拒绝调用。
 - 执行上下文走 `contracts.current_run`（ContextVar），禁止跨请求复用；恢复任务时身份由 `policy.load_principal` 重新加载，不信任任务快照。
 - Checkpoint 仅支持 PostgreSQL，落在独立 schema `ai_agent_checkpoint`；初始化为显式调用，服务启动不会建表。
-- 现有 Agno 聊天（`ai/chat`）保持独立，不与 Harness 混用；两者通过配置开关分别启用。
+- Agent 执行统一走 Harness（LangGraph），由 `AI_HARNESS_ENABLE` 控制；不要在业务模块里另建 Agent 执行循环。
 - `app/modules/ai/rag/` 同样是通用层：向量表统一 `ai_*`，不复制任何业务表名或权限模型。
 - 向量检索仅在 `VECTOR_STORE_ENABLE=True` + PostgreSQL 下启用；维度由 `RAG_EMBEDDING_DIM` 决定，必须与表结构一致。
 - 所有向量读写都必须带 `tenant_id`，`VectorStore` 会对空租户直接报错。

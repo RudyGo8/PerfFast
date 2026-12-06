@@ -18,7 +18,7 @@
           </template>
           <template v-else>
             <div class="fa-carousel__content text-center px-4">
-              <h3 class="text-lg font-medium mb-2">{{ item.label }}</h3>
+              <h3 class="text-h3 font-semibold mb-2">{{ item.label }}</h3>
               <p v-if="item.description" class="text-sm text-gray-500">
                 {{ item.description }}
               </p>

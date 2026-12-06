@@ -54,16 +54,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
-import NoticeAPI from "@/api/module_system/notice";
+import { useNoticeStore } from "@/store/modules/notice.store";
 
 defineOptions({ name: "FaNotification" });
 
 const router = useRouter();
+const noticeStore = useNoticeStore();
 
 interface NoticeItem {
+  id?: number;
   title: string;
   time: string;
   read: boolean;
@@ -84,33 +86,24 @@ const emit = defineEmits<Emits>();
 
 const show = ref(false);
 const visible = ref(false);
-const noticeList = ref<NoticeItem[]>([]);
-const loading = ref(false);
 
 const getNoticeIcon = (type: number) =>
   type === 2 ? "ri:megaphone-line" : "ri:notification-3-line";
 
-const fetchNotices = async () => {
-  loading.value = true;
-  try {
-    const res = await NoticeAPI.listNoticeAvailable();
-    const items = res.data?.data ?? [];
-    noticeList.value = items.map((n) => ({
-      title: n.notice_title ?? "",
-      time: n.created_time ?? "",
-      read: false,
-      type: Number(n.notice_type) || 1,
-    }));
-  } catch {
-    noticeList.value = [];
-  } finally {
-    loading.value = false;
-  }
-};
+/** 通知数据统一由 store 持有：头部铃铛与本面板共用同一次请求与已读状态。 */
+const noticeList = computed<NoticeItem[]>(() =>
+  noticeStore.noticeList.map((item) => ({
+    id: item.id,
+    title: item.notice_title ?? "",
+    time: item.created_time ?? "",
+    read: false,
+    type: Number(item.notice_type) || 1,
+  }))
+);
 
-onMounted(() => fetchNotices());
 watch(visible, (v) => {
-  if (v) fetchNotices();
+  // 打开面板时刷新一次，保持与原先「每次展开取最新通知」的行为；头部挂载不再重复请求
+  if (v) void noticeStore.getNotice(true);
 });
 
 const handleViewAll = () => {
@@ -120,10 +113,7 @@ const handleViewAll = () => {
 
 const handleMarkAsRead = (index: number) => {
   const item = noticeList.value[index];
-  if (item && !item.read) {
-    item.read = true;
-    // 本地标记已读；全局计数由 noticeStore 管理
-  }
+  if (item) noticeStore.markAsRead(item.id);
 };
 
 const showNotice = (open: boolean) => {

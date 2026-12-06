@@ -13,9 +13,7 @@ import type { AppRouteRecord, RouteMeta } from "@/types/router";
 import { defineComponent, h, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { $t } from "@/locales";
-import LayoutComponent from "@/layouts/index.vue";
 import RedirectView from "@views/redirect/index.vue";
-import LoginView from "@views/module_system/auth/login/index.vue";
 import Exception401 from "@views/exception/401/index.vue";
 import Exception403 from "@views/exception/403/index.vue";
 import Exception404 from "@views/exception/404/index.vue";
@@ -146,6 +144,15 @@ export const IframeView = defineComponent({
 // ──────── 静态路由配置 ────────
 
 /**
+ * 布局与登录页按需加载：两者都会经 `@stores` 反向引用 `@/router`，
+ * 静态导入会形成 `routes → layout/login → store → router → routes` 的循环，
+ * 开发态 ESM 严格初始化顺序下会报 `Cannot access 'LayoutComponent' before initialization`
+ * 并导致动态路由注册失败。
+ */
+const LayoutComponent = () => import("@/layouts/index.vue");
+const LoginView = () => import("@views/module_system/auth/login/index.vue");
+
+/**
  * 静态路由配置（不需要权限就能访问的路由）
  *
  * 注意事项：
@@ -172,6 +179,13 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     meta: { hidden: true, isHideTab: true, title: "menus.login.title" },
     component: LoginView,
   },
+  // 菜单迁移兼容：旧「系统管理/组织架构」书签重定向到「运营管理/考核组织」
+  {
+    path: "/system/dept",
+    name: "LegacyDeptRedirect",
+    redirect: "/ops/dept",
+    meta: { hidden: true, isHideTab: true, title: "menus.org" },
+  },
   // 异常页：不在侧栏菜单显示（hidden），也不进入工作标签栏（isHideTab）
   {
     path: "/401",
@@ -197,18 +211,19 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     meta: { hidden: true, isHideTab: true, title: "500" },
     component: Exception500,
   },
-  // 根 Layout：存放壳层路由（fastlink 等）；首页为动态注册的工作台 /dashboard
+  // 根 Layout：存放壳层路由（首页 /home、fastlink 等）；业务页面为动态注册的菜单路由
   {
     path: "/",
     name: ROOT_LAYOUT_ROUTE_NAME,
-    redirect: "/dashboard",
+    redirect: "/home",
     component: LayoutComponent,
     children: [
       {
         path: "home",
         name: HOME_ROUTE_NAME,
         component: () => import("@views/dashboard/home/index.vue"),
-        meta: HOME_MENU_META,
+        // shellRoute：壳层页不是业务功能，AI 悬浮助手等入口只在业务页出现。
+        meta: { ...HOME_MENU_META, shellRoute: true },
       },
       // 隐藏的壳层路由：个人中心
       {
@@ -219,7 +234,12 @@ export const staticRoutes: AppRouteRecordRaw[] = [
           {
             path: "profile",
             name: "FastlinkProfile",
-            meta: { title: $t("menus.system.userCenter"), icon: "ri:user-line", hidden: true },
+            meta: {
+              title: $t("menus.system.userCenter"),
+              icon: "ri:user-line",
+              hidden: true,
+              shellRoute: true,
+            },
             component: () => import("@views/fastlink/current/profile.vue"),
           },
         ],

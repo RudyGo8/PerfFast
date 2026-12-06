@@ -47,8 +47,13 @@ async def execute_task(
     model=None,
     checkpointer=None,
     worker_id: str | None = None,
+    runner=None,
 ) -> dict:
-    """领取并执行一个任务；返回执行结果摘要。"""
+    """领取并执行一个任务；返回执行结果摘要。
+
+    ``runner(task, ctx, checkpointer, generation)`` 由应用层注入计划工作流；
+    未提供时沿用简单 ``run_agent``，框架本身不依赖任何应用模块。
+    """
     store = store or TaskStore()
     worker_id = worker_id or f"worker-{uuid4()}"
     if settings.DATABASE_TYPE != "postgres":
@@ -81,13 +86,16 @@ async def execute_task(
         )
         token = current_run.set(ctx)
         try:
-            result = await run_agent(
-                task.prompt,
-                model=model,
-                tools=None,
-                checkpointer=checkpointer,
-                thread_id=f"{task.thread_id}-{generation}",
-            )
+            if runner is not None:
+                result = await runner(task, ctx, checkpointer, generation)
+            else:
+                result = await run_agent(
+                    task.prompt,
+                    model=model,
+                    tools=None,
+                    checkpointer=checkpointer,
+                    thread_id=f"{task.thread_id}-{generation}",
+                )
         finally:
             current_run.reset(token)
 
@@ -98,7 +106,7 @@ async def execute_task(
             status="completed",
             result=result,
             budget={**ctx.budget.snapshot(), "max_seconds": ctx.budget.max_seconds},
-            steps=[],
+            steps=result.get("plan", []),
         )
         if not ok:
             raise LeaseLost("租约已失效，结果未写入")
@@ -115,7 +123,13 @@ async def execute_task(
         return {"task_id": task.task_id, "status": "failed", "error": type(exc).__name__}
 
 
-async def run_worker_loop(stop_event: asyncio.Event | None = None, *, store: TaskStore | None = None, interval: float = 2.0):
+async def run_worker_loop(
+    stop_event: asyncio.Event | None = None,
+    *,
+    store: TaskStore | None = None,
+    interval: float = 2.0,
+    runner=None,
+):
     """常驻 worker：持续领取可执行任务，直到 stop_event 置位。"""
     store = store or TaskStore()
     stop_event = stop_event or asyncio.Event()
@@ -128,12 +142,12 @@ async def run_worker_loop(stop_event: asyncio.Event | None = None, *, store: Tas
                 for candidate in await store.pending(limit=5):
                     if stop_event.is_set():
                         break
-                    await execute_task(candidate, store=store, checkpointer=checkpointer)
+                    await execute_task(candidate, store=store, checkpointer=checkpointer, runner=runner)
         except Exception as exc:
             logger.warning(f"Agent worker 轮询失败 错误类型={type(exc).__name__}")
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             continue
 
 

@@ -1,4 +1,4 @@
-<!-- 组织架构：基础部门管理与绩效责任人（部门画像）统一入口 -->
+<!-- 考核组织：基础部门管理与绩效责任人（部门画像）统一入口 -->
 <template>
   <div class="fa-full-height">
     <ElTabs v-model="activeTab" :class="{ 'fa-tabs-fill': !showMappingPanel }">
@@ -62,7 +62,7 @@
         </ElCard>
       </ElTabPane>
 
-      <ElTabPane v-if="canViewPerfDept" label="部门画像" name="perf" lazy>
+      <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.perfTab')" name="perf" lazy>
         <PerfDeptPage embedded />
       </ElTabPane>
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.grantsTab')" name="grants" />

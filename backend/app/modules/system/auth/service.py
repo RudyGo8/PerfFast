@@ -10,7 +10,7 @@ from fastapi import Request
 from redis.asyncio.client import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.enums import RET, EnvironmentEnum, RedisInitKeyConfig
+from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema, CoreUserSchema, JWTOutSchema, JWTPayloadSchema
 from app.core.database import async_db_session
@@ -101,23 +101,27 @@ async def _write_login_log(
     request_os: str | None = None,
     request_browser: str | None = None,
     msg: str | None = None,
+    *,
+    db: AsyncSession | None = None,
 ) -> int | None:
-    """写入登录日志；失败不影响登录主流程，返回 None。"""
+    """成功审计随登录事务提交，失败审计独立提交。"""
     try:
-        async with async_db_session() as session, session.begin():
-            _auth = AuthSchema()
-            obj = await LoginLogCRUD(_auth, session).create(
-                data=LoginLogCreateSchema(
-                    username=username,
-                    status=status,
-                    login_ip=login_ip,
-                    login_location=login_location,
-                    request_os=request_os,
-                    request_browser=request_browser,
-                    msg=msg,
-                ),
-            )
-            return obj.id if obj else None
+        data = LoginLogCreateSchema(
+            username=username,
+            status=status,
+            login_ip=login_ip,
+            login_location=login_location,
+            request_os=request_os,
+            request_browser=request_browser,
+            msg=msg,
+        )
+        if db is not None:
+            async with db.begin_nested():
+                obj = await LoginLogCRUD(AuthSchema(), db).create(data=data)
+        else:
+            async with async_db_session() as session, session.begin():
+                obj = await LoginLogCRUD(AuthSchema(), session).create(data=data)
+        return obj.id if obj else None
     except Exception:
         # 登录日志失败不影响主流程，但静默吞会丢失审计线索——至少留应用日志
         logger.warning(f"登录审计日志写入失败: username={username}, msg={msg}", exc_info=True)
@@ -166,8 +170,8 @@ class LoginService:
                                     and identity_scoped
                                     and identity_role_code != ROLE_SUPER_ADMIN
                                     and (
-                                        (menu.permission or "").startswith("module_perf:index:")
-                                        or getattr(menu, "route_name", None) == "ModulePerfIndex"
+                                        (menu.permission or "").startswith(("module_perf:index:", "module_perf:strategy:"))
+                                        or getattr(menu, "route_name", None) in {"ModulePerfIndex", "ModulePerfStrategy"}
                                     )
                                 ):
                                     continue
@@ -214,11 +218,7 @@ class LoginService:
         _login_browser = ua_result.user_agent.family if ua_result.user_agent else "Unknown"
         _login_username = login_form.username
 
-        referer = request.headers.get("referer", "")
-        # docs 豁免仅限非生产环境：Referer 完全由客户端控制，不能作为生产环境的安全边界
-        request_from_docs = settings.ENVIRONMENT != EnvironmentEnum.PROD and referer.endswith(("docs", "redoc"))
-
-        if settings.CAPTCHA_ENABLE and not request_from_docs:
+        if settings.captcha_required:
             if not login_form.captcha_key:
                 raise CustomException(msg="验证码不能为空")
             # 滑块模式：slider_complete 已验证身份，此处仅校验状态
@@ -289,6 +289,7 @@ class LoginService:
             request_os=_login_os,
             request_browser=_login_browser,
             msg="登录成功",
+            db=db,
         )
 
         return cls.build_login_out(token=token, user=user)
@@ -652,7 +653,7 @@ class CaptchaService:
     @staticmethod
     async def get_captcha(redis: Redis, request: Request) -> CaptchaOutSchema:
         """获取拼图验证码：服务端出题，缺口横坐标只保存在 Redis。"""
-        if not settings.CAPTCHA_ENABLE:
+        if not settings.captcha_required:
             return CaptchaOutSchema(enable=False)
 
         captcha_key = get_random_character()
@@ -667,7 +668,6 @@ class CaptchaService:
         )
 
         return CaptchaOutSchema(
-            enable=settings.CAPTCHA_ENABLE,
             key=CaptchaKey(captcha_key),
             img_base=CaptchaBase64(puzzle["img_base"]),
             piece_base=CaptchaBase64(puzzle["piece_base"]),

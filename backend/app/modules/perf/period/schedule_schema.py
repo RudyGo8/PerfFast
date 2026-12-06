@@ -8,7 +8,7 @@
 from datetime import date
 from typing import Annotated, Final
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from app.core.base_schema import BaseSchema
 from app.core.validator import DateStr
@@ -16,6 +16,7 @@ from app.modules.perf.constants import (
     SCHEDULE_COMPLETED,
     SCHEDULE_IN_PROGRESS,
     SCHEDULE_NOT_STARTED,
+    SCHEDULE_OVERDUE,
 )
 
 SCHEDULE_STATUS_SET: Final = frozenset({SCHEDULE_NOT_STARTED, SCHEDULE_IN_PROGRESS, SCHEDULE_COMPLETED})
@@ -104,9 +105,36 @@ class ScheduleOutSchema(BaseSchema):
 
 
 class ScheduleQueryParam(BaseModel):
-    """排期列表查询条件。"""
+    """排期列表查询条件。
+
+    `status=overdue` 是查询态，不落库：服务层翻译成「未完成且结束日期已过」，
+    否则筛选「已逾期」永远查不到数据（持久值里没有 overdue）。
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     phase: str | None = Field(default=None, max_length=100, description="阶段名称（精确匹配）")
-    status: str | None = Field(default=None, max_length=20, description="任务状态（精确匹配）")
+    status: str | None = Field(default=None, max_length=20, description="任务状态（含派生 overdue）")
+    owner_role: str | None = Field(default=None, max_length=50, description="责任角色码")
     task_name: str | None = Field(default=None, max_length=500, description="任务名称（模糊匹配）")
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str | None) -> str | None:
+        if v is not None and v not in (*SCHEDULE_STATUS_SET, SCHEDULE_OVERDUE):
+            raise ValueError("状态仅支持 not_started / in_progress / completed / overdue")
+        return v
+
+
+class ScheduleProgressSchema(BaseModel):
+    """考核排期进度概览（页面头部与工作台共用口径）。"""
+
+    period_id: int = Field(description="考核周期ID")
+    period_code: str = Field(default="", description="周期编码")
+    total: int = Field(default=0, description="任务总数")
+    not_started: int = Field(default=0, description="未开始数")
+    in_progress: int = Field(default=0, description="进行中数")
+    completed: int = Field(default=0, description="已完成数")
+    overdue: int = Field(default=0, description="逾期数（未完成且结束日期已过）")
+    completion_rate: float = Field(default=0.0, description="完成率（0-100，保留两位小数）")

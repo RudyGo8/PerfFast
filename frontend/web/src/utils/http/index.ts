@@ -16,6 +16,7 @@ import { redirectToLogin } from "@/utils/auth";
 import { $t } from "@/locales";
 import AuthAPI from "@/api/module_system/auth";
 import { ResultEnum } from "@/enums/api/result.enum";
+import { bumpDataRevision } from "@/utils/data-revision";
 
 // --- 配置常量 -----------------------------------------------------------------
 
@@ -191,6 +192,49 @@ export const request: AxiosInstance = axios.create({
   paramsSerializer: (params) => qs.stringify(params, { indices: false }),
 });
 
+// --- GET 并发去重 ---------------------------------------------------------------
+
+/**
+ * 同一时刻完全相同的 GET 请求共用一个底层请求，避免多个组件挂载时重复打后端。
+ * 只去重「正在进行中」的请求，不做结果缓存；带取消信号或非 JSON 响应的请求不参与，
+ * 防止一方取消/下载把另一方的结果吞掉。
+ */
+const inflightGets = new Map<string, Promise<AxiosResponse>>();
+const baseAdapter = axios.getAdapter(axios.defaults.adapter);
+
+/** 会话指纹：只用于去重键隔离，不保存、不输出令牌本身 */
+function sessionFingerprint(config: InternalAxiosRequestConfig): string {
+  const auth = config.headers?.Authorization;
+  const raw = typeof auth === "string" && auth ? auth : "anonymous";
+  let hash = 5381;
+  for (let index = 0; index < raw.length; index += 1) {
+    hash = ((hash << 5) + hash + raw.charCodeAt(index)) | 0;
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function dedupeKeyOf(config: InternalAxiosRequestConfig): string | null {
+  if ((config.method ?? "get").toLowerCase() !== "get") return null;
+  if (config.signal) return null;
+  if (config.responseType && config.responseType !== "json") return null;
+  const params = config.params ? qs.stringify(config.params, { indices: false }) : "";
+  // 去重只在同一会话内进行：换账号/换令牌后指纹不同，不会复用他人请求或旧令牌的响应。
+  // 绩效身份切换走整页 reload，在途表随之清空，因此无需再叠加身份维度。
+  return `${sessionFingerprint(config)}|${config.baseURL ?? ""}${config.url ?? ""}?${params}`;
+}
+
+request.defaults.adapter = async (config) => {
+  const key = dedupeKeyOf(config);
+  if (!key) return baseAdapter(config);
+  const pending = inflightGets.get(key);
+  if (pending) return pending;
+  const promise = baseAdapter(config).finally(() => {
+    inflightGets.delete(key);
+  });
+  inflightGets.set(key, promise);
+  return promise;
+};
+
 request.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const accessToken = Auth.getAccessToken();
@@ -255,6 +299,12 @@ request.interceptors.response.use(
       if (extConfig.showSuccessMessage !== false && data.msg) {
         ElMessage.success(data.msg);
       }
+    }
+
+    // 写请求成功后推进数据修订号，供工作台等读缓存失效（读接口不推进）
+    const method = response.config.method?.toUpperCase();
+    if (method && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+      bumpDataRevision();
     }
 
     return response;

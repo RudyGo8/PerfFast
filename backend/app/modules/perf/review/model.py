@@ -7,6 +7,9 @@
 - 分数列统一 `Numeric`，禁止 float 累加（方案 §7.6）。
 - 0-100 分与 1.0~1.15 系数**分精度**：得分 `Numeric(8,2)`，拉平/加速/封顶/最终系数 `Numeric(8,4)`。
 - `biz_perf_summary` 与评价同域：它是评价链路的终点，口径见方案 §7.7。
+- 每个指标只保留一份可编辑自评行：实际完成值/完成说明/附件是**评价过程数据**；初审与校准分数
+  仍以 `biz_score_review.indicator_details` 为唯一事实来源，自评行只做只读回显，避免第二事实来源。
+- 对外输出由 `/perf/review/result` 的 `contract-evaluation/v1` 契约冻结，P8 不再直接读本域表。
 """
 
 from datetime import datetime
@@ -44,6 +47,10 @@ class SelfEvalModel(ModelMixin, UserMixin):
         index=True,
         comment="合约指标明细ID（稳定定位键，跨模块不建外键）",
     )
+    # 指标库 UUID 随签约快照落到评价行：P6 证据包按 UUID 精确匹配，指标改名/停用后仍能对账。
+    index_library_uuid: Mapped[str | None] = mapped_column(
+        String(64), default=None, nullable=True, comment="指标库条目UUID快照（P6 证据匹配键）"
+    )
     cap_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), default=None, nullable=True, comment="赋分上限快照")
 
     period_id: Mapped[int] = mapped_column(
@@ -68,8 +75,11 @@ class SelfEvalModel(ModelMixin, UserMixin):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="指标排序")
     progress_grade: Mapped[str] = mapped_column(String(30), nullable=False, default="not_started", index=True, comment="进度评价 7 档")
     self_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="进度档位换算分（0/15/40/65/85/100/110）")
+    actual_value: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="实际完成值（文本，保留单位/区间/多行口径）")
     completion_description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="完成情况说明")
+    # 支撑材料保留旧文本列做历史兼容；附件引用走 JSONB，结构与数据合集一致（文件由统一存储上传）。
     supporting_materials: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="支撑材料")
+    attachments: Mapped[list | None] = mapped_column(JSONType, default=list, nullable=True, comment="自评附件引用列表")
     next_quarter_plan: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="下季度改进计划")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", index=True, comment="状态（draft/submitted/reviewing/rejected/approved/finalized）")
     reject_reason: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="驳回原因")
@@ -273,6 +283,8 @@ class PerfSummaryModel(ModelMixin, UserMixin):
     __tablename__: str = "biz_perf_summary"
     __table_args__ = (
         UniqueConstraint("period_id", "dept_id", name="uq_biz_perf_summary_period_dept"),
+        # 汇总页按周期 + 组织类型 + 状态筛选，统计与校验同条件复用该索引
+        Index("ix_biz_perf_summary_period_org", "period_id", "org_type", "status"),
         {"comment": "绩效汇总表"},
     )
 
@@ -301,6 +313,18 @@ class PerfSummaryModel(ModelMixin, UserMixin):
     head_name: Mapped[str] = mapped_column(String(100), nullable=False, default="", comment="被考核人姓名快照")
     org_type: Mapped[str] = mapped_column(String(50), nullable=False, default="", index=True, comment="组织类型（PBC 分组依据）")
     org_score_range: Mapped[str] = mapped_column(String(20), nullable=False, default="", comment="组织绩效赋分区间快照（如 0.8-1.3）")
+    # 稳定关联：重算时把「本次计算用了哪份合约、哪次评价结果」固化下来。
+    # 不建跨模块外键：合约调整/重签、评价重跑都不应级联改写已核定的汇总结果。
+    contract_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, index=True, comment="合约ID（计算时点）")
+    contract_uuid: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="合约UUID快照")
+    score_review_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="得分评审ID（计算时点）")
+    presentation_score_id: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="述职打分ID（计算时点）")
+    evaluation_snapshot: Mapped[dict | None] = mapped_column(
+        JSONType,
+        default=None,
+        nullable=True,
+        comment="评价结果输出契约快照（P7 输出：评审/述职/指标明细）",
+    )
     contract_final_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="经营合约初评最终分（0-100）")
     initial_rank: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True, comment="初评排序（全周期按初评最终分）")
     no_team_score: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=0, comment="去掉团队管理指标后的得分")
@@ -352,6 +376,12 @@ class PerfSummaryModel(ModelMixin, UserMixin):
         default="calculating",
         index=True,
         comment="状态（not_evaluated/pending_evaluation/calculating/coo_reviewed/ceo_reviewed/calibrated/archived）",
+    )
+    snapshot_version: Mapped[int | None] = mapped_column(
+        Integer, default=None, nullable=True, comment="最近一次冻结快照版本（biz_perf_summary_snapshot.version）"
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="归档时间（归档后只读，管理员亦不可改）"
     )
 
 

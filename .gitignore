@@ -63,6 +63,9 @@ frontend/web/.env
 frontend/web/.env.development
 frontend/web/.env.production
 frontend/web/test-results/
+frontend/web/playwright/.auth/
+frontend/web/playwright/.perf/
+frontend/web/playwright-report/
 
 # frontend/docs/*
 !frontend/docs/.gitkeep
@@ -83,3 +86,11 @@ miaoda-db-backup-*.tar.gz
 
 # 发布暂存目录
 .release/
+
+# 文档
+*.docx
+
+# 本地工具产物
+.claude/settings.local.json
+.playwright-mcp/
+render-check.pdf

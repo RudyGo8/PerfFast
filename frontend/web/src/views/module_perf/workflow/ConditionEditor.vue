@@ -42,7 +42,12 @@
       :disabled="readonly"
       @update:model-value="emit('change', { ...leaf, field: $event })"
     >
-      <ElOption v-for="field in availableFields" :key="field" :label="field" :value="field" />
+      <ElOption
+        v-for="field in availableFields"
+        :key="field"
+        :label="fieldLabel(field)"
+        :value="field"
+      />
     </ElSelect>
     <ElSelect
       :aria-label="msg('operator')"
@@ -85,7 +90,7 @@ const props = withDefaults(
   { depth: 0 }
 );
 const emit = defineEmits<{ change: [condition: Condition] }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
 const msg = (key: string) => t(`module_perf.workflow.${key}`);
 const group = computed(() => ("logic" in props.condition ? props.condition : undefined));
 const leaf = computed(() => ("field" in props.condition ? props.condition : undefined));
@@ -97,6 +102,15 @@ const availableFields = computed(() => [
       : []),
   ]),
 ]);
+/**
+ * 下拉显示中文，值仍是英文键（后端只认 `context.xxx` / `vars.xxx`）。
+ * 词条键用下划线连接：vue-i18n 会把含点号的键名当路径解析，无法命中扁平键。
+ */
+function fieldLabel(field: string) {
+  if (!field.startsWith("context.")) return field;
+  const key = `module_perf.workflow.contextField_${field.slice(8)}`;
+  return te(key) ? t(key) : field;
+}
 const inputRevision = ref(0);
 function changeChild(index: number, child: Condition) {
   if (!group.value) return;

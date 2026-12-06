@@ -1,4 +1,4 @@
-<!-- 组织架构：左侧考核部门树 + 右侧部门详情与子部门列表 -->
+<!-- 考核组织：左侧考核部门树 + 右侧部门详情与子部门列表 -->
 <template>
   <div class="fa-full-height">
     <ElTabs v-if="!embedded" v-model="activeTab">

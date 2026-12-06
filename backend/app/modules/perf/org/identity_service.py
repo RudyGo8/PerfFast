@@ -100,6 +100,34 @@ class IdentityService:
             stale=stale,
         )
 
+    async def is_active(self, identity: EffectiveIdentity) -> bool:
+        """轻量校验会话身份是否仍可用（认证链路每次请求调用）。
+
+        与 `list()` 的 `stale` 判定同口径，但只校验当前身份所需的最小集合：
+        管理员身份 0 次查询；角色身份 1 次角色查询；部门身份再加一次部门授予查询。
+        不构建完整身份列表，避免每次请求都统计所有角色的部门与部门名。
+        """
+        if identity.kind == IDENTITY_KIND_ADMIN:
+            return await is_admin(self.auth, self.db)
+        roles = {role.code: role for role in await self._granted_roles()}
+        role = roles.get(identity.role_code)
+        if role is None:
+            return False
+        # 与 list() 的生成规则一致：部门型职责只生成 dept 身份，其余职责只生成 role 身份
+        expected_kind = (
+            IDENTITY_KIND_DEPT if role.duty in DEPT_SCOPED_IDENTITY_ROLES else IDENTITY_KIND_ROLE
+        )
+        if identity.kind != expected_kind:
+            return False
+        if identity.kind == IDENTITY_KIND_ROLE:
+            return True
+        if identity.dept_id is None:
+            return False
+        granted = await role_dept_grants(
+            self.auth, self.db, role.duty, selected_role_code=role.code
+        )
+        return identity.dept_id in granted
+
     async def default_identity(self) -> dict[str, Any]:
         options = await self.list()
         target = next((item for item in options.items if item.key == options.default_key), None)

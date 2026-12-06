@@ -23,9 +23,10 @@ import type {
   TooltipComponentOption,
 } from "echarts";
 // 引入柱状、折线和饼图常用图表
-import { BarChart, LineChart, PieChart, RadarChart } from "echarts/charts";
+import { BarChart, CustomChart, LineChart, PieChart, RadarChart } from "echarts/charts";
 // 引入标题，提示框，直角坐标系，数据集，内置数据转换器组件，
 import {
+  DataZoomComponent,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -46,11 +47,13 @@ echarts.use([
   BarChart,
   LineChart,
   PieChart,
+  CustomChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  DataZoomComponent,
 ]);
 
 interface Props {
@@ -74,6 +77,8 @@ const chartRef = ref<HTMLDivElement | null>(null);
 let chartInstance: echarts.ECharts | null = null;
 let observer: ResizeObserver | undefined;
 let themeObserver: MutationObserver | undefined;
+let visibilityObserver: IntersectionObserver | undefined;
+let visibleOnce = false;
 let active = false;
 let dirty = true;
 let appliedTheme = "";
@@ -202,6 +207,7 @@ function render() {
 function activate() {
   if (active || !chartRef.value) return;
   active = true;
+  visibleOnce = true;
   if (themeKey() !== appliedTheme) dirty = true;
   render();
   chartInstance?.resize();
@@ -231,6 +237,26 @@ function activate() {
   }
 }
 
+/** 首屏外/隐藏容器里的图表延后到进入视口再初始化，避免和首屏渲染抢主线程 */
+function activateWhenVisible() {
+  if (active || visibleOnce || !chartRef.value) return;
+  if (typeof IntersectionObserver === "undefined") {
+    activate();
+    return;
+  }
+  visibilityObserver ??= new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      visibilityObserver?.disconnect();
+      visibilityObserver = undefined;
+      activate();
+    },
+    // 严格按视口判断：首屏外图表不初始化，滚动到可见时再渲染
+    { rootMargin: "0px" }
+  );
+  visibilityObserver.observe(chartRef.value);
+}
+
 watch(
   () => [props.options, props.inheritTheme, props.notMerge, props.replaceMerge],
   () => {
@@ -239,8 +265,11 @@ watch(
   },
   { deep: true }
 );
-onMounted(activate);
-onActivated(activate);
+onMounted(activateWhenVisible);
+onActivated(() => {
+  if (visibleOnce) activate();
+  else activateWhenVisible();
+});
 onDeactivated(() => {
   active = false;
   observer?.disconnect();
@@ -250,6 +279,8 @@ onBeforeUnmount(() => {
   active = false;
   observer?.disconnect();
   themeObserver?.disconnect();
+  visibilityObserver?.disconnect();
+  visibilityObserver = undefined;
   chartInstance?.dispose();
   chartInstance = null;
 });

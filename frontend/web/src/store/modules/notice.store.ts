@@ -43,6 +43,8 @@ export const useNoticeStore = defineStore(
     const isNoticeLoaded = ref(false);
     // 已读通知ID集合（前端持久化，避免刷新后重复展示）
     const readIds = ref<number[]>([]);
+    /** 进行中的请求：头部铃铛与通知面板同时挂载时只发一次 */
+    let pending: Promise<void> | null = null;
 
     /**
      * 获取通知列表
@@ -50,9 +52,15 @@ export const useNoticeStore = defineStore(
      */
     async function getNotice(force = false) {
       if (!force && isNoticeLoaded.value) return;
-      const response = await NoticeAPI.listNoticeAvailable();
-      const items = Array.isArray(response.data?.data) ? response.data.data : [];
-      applyNoticeItems(items);
+      if (pending) return pending;
+      pending = (async () => {
+        const response = await NoticeAPI.listNoticeAvailable();
+        const items = Array.isArray(response.data?.data) ? response.data.data : [];
+        applyNoticeItems(items);
+      })().finally(() => {
+        pending = null;
+      });
+      return pending;
     }
 
     function applyNoticeItems(items: NoticeTable[]) {

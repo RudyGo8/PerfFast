@@ -1,6 +1,10 @@
+from typing import Any
+
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
+from app.common.enums import EnvironmentEnum
 from app.config.setting import settings
 from app.core.base_model import MappedBase, is_active_table
 from app.core.logger import logger
@@ -61,16 +65,27 @@ def create_async_engine_and_session(db_url: str = settings.ASYNC_DB_URI) -> tupl
                 cursor.execute("PRAGMA busy_timeout=30000")
                 cursor.close()
         else:
+            pool_kwargs: dict[str, Any] = {}
+            # POOL_SIZE<=0 仅在非生产环境退化为 NullPool：测试里 TestClient 在独立线程/事件循环中跑应用，
+            # 池化连接跨循环复用会报 "Future attached to a different loop"。生产误配时回落到默认池，
+            # 不改变线上连接复用与性能。
+            use_null_pool = settings.POOL_SIZE <= 0 and settings.ENVIRONMENT is not EnvironmentEnum.PROD
+            if use_null_pool:
+                pool_kwargs = {"poolclass": NullPool}
+            else:
+                pool_kwargs = {
+                    "pool_size": settings.POOL_SIZE if settings.POOL_SIZE > 0 else 20,
+                    "max_overflow": settings.MAX_OVERFLOW if settings.POOL_SIZE > 0 else 10,
+                    "pool_timeout": settings.POOL_TIMEOUT,
+                    "pool_use_lifo": settings.POOL_USE_LIFO,
+                }
             async_engine = create_async_engine(
                 url=db_url,
                 echo=settings.DATABASE_ECHO,
                 echo_pool=settings.ECHO_POOL,
                 pool_pre_ping=settings.POOL_PRE_PING,
                 pool_recycle=settings.POOL_RECYCLE,
-                pool_size=settings.POOL_SIZE,
-                max_overflow=settings.MAX_OVERFLOW,
-                pool_timeout=settings.POOL_TIMEOUT,
-                pool_use_lifo=settings.POOL_USE_LIFO,
+                **pool_kwargs,
             )
     except Exception as e:
         logger.error(f"❌ 数据库连接失败 {e}")

@@ -29,11 +29,10 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="true"
+        :show-reset="false"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-        @reset="onResetSearch"
       />
 
       <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
@@ -388,7 +387,6 @@ const {
   loading,
   pagination,
   replaceSearchParams,
-  resetSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
@@ -540,11 +538,6 @@ async function handleSearchBarSearch(params: PendingSearchForm) {
     source: params.source?.trim() || undefined,
   });
   await getData();
-}
-
-async function onResetSearch() {
-  searchForm.value = emptySearchForm();
-  await resetSearchParams();
 }
 
 // ── 新建 / 编辑候选 ──

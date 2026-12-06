@@ -82,7 +82,7 @@ function onChipClick(event: MouseEvent) {
   align-items: center;
   max-width: 220px;
   padding: 3px 10px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;

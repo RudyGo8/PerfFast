@@ -179,31 +179,23 @@ class DashboardService:
             self.db
         )
         role_names = await self._load_role_names(self.db, role_codes)
-        todo_total, todo_items = await self._load_todos(
-            self.db, limit=DASHBOARD_TODO_LIMIT, role_codes=role_codes
-        )
-        contract_count, pending_score_count = await self._load_counts(
-            self.db, period_id
-        )
+        inbox = InboxService(self.auth, self.db, role_codes=role_codes)
+        todo_total, todo_items = await self._load_todos(inbox, limit=DASHBOARD_TODO_LIMIT)
+        # 待我审批只取审批引擎子集；我的待办含业务表投影的全部个人待办。
+        pending_review = await inbox.count_approval_todo()
         workbench = await self._load_workbench(
             self.db, period_id, period_code, role_codes
         )
+        overdue, signing_rate = self._kpi_from_workbench(workbench)
 
-        # 当前只有审批待办一种类型，待我审批与我的待办取同一总数；
-        # 后续接入自评、签约等待办后，我的待办按全部类型汇总，待我审批只保留审批子集。
         kpis = [
+            KpiItemSchema(key="my_todos", label="我的待办", value=todo_total, unit="项"),
             KpiItemSchema(
-                key="pending_review", label="待我审批", value=todo_total, unit=""
+                key="pending_review", label="待我审批", value=pending_review, unit="项"
             ),
-            KpiItemSchema(key="my_todos", label="我的待办", value=todo_total, unit=""),
+            KpiItemSchema(key="overdue", label="逾期任务", value=overdue, unit="项"),
             KpiItemSchema(
-                key="contract_count",
-                label="本周期合约数",
-                value=contract_count,
-                unit="",
-            ),
-            KpiItemSchema(
-                key="pending_score", label="待评分", value=pending_score_count, unit=""
+                key="signing_rate", label="合约签约率", value=signing_rate, unit="%"
             ),
         ]
 
@@ -600,49 +592,6 @@ class DashboardService:
         row = (await db.execute(stmt)).first()
         return (row.id, row.period_code, row.name) if row else (None, "", "")
 
-    async def _load_counts(
-        self, db: AsyncSession, period_id: int | None
-    ) -> tuple[int, int]:
-        """当前周期合约数与待评分数，一条语句两个标量子查询取回。
-
-        口径与各自列表一致：合约数按 `MODULE_CONTRACT` 范围过滤（含草稿）；
-        待评分取未 finalized 的得分评审（按角色部门范围过滤）。无当前周期返回 (0, 0)；
-        空范围由 `in_([])` 直接渲染成 FALSE，不再单独短路。
-        """
-        if period_id is None:
-            return 0, 0
-        contract_scope = await resolve_scope_dept_ids(self.auth, db, MODULE_CONTRACT, period_id)
-        review_scope = await resolve_scope_dept_ids(self.auth, db, period_id=period_id)
-        contract_stmt = (
-            select(func.count())
-            .select_from(ContractModel)
-            .where(
-                ContractModel.period_id == period_id,
-                ContractModel.is_deleted.is_(False),
-            )
-        )
-        if contract_scope is not None:
-            contract_stmt = contract_stmt.where(
-                ContractModel.dept_id.in_(contract_scope)
-            )
-        review_stmt = (
-            select(func.count())
-            .select_from(ScoreReviewModel)
-            .where(
-                ScoreReviewModel.period_id == period_id,
-                ScoreReviewModel.is_deleted.is_(False),
-                ScoreReviewModel.status != "finalized",
-            )
-        )
-        if review_scope is not None:
-            review_stmt = review_stmt.where(ScoreReviewModel.dept_id.in_(review_scope))
-        row = (
-            await db.execute(
-                select(contract_stmt.scalar_subquery(), review_stmt.scalar_subquery())
-            )
-        ).one()
-        return int(row[0] or 0), int(row[1] or 0)
-
     async def _load_schedule_statuses(self, db: AsyncSession) -> list[tuple[str, str]]:
         """取当前周期全部排期任务的 `(phase, status)`，供流程阶段归并。"""
         stmt = (
@@ -666,7 +615,7 @@ class DashboardService:
         return list((await db.execute(stmt)).scalars().all())
 
     async def _load_todos(
-        self, db: AsyncSession, *, limit: int, role_codes: set[str]
+        self, inbox: InboxService, *, limit: int
     ) -> tuple[int, list[TodoItemSchema]]:
         """待办统一走 `perf/inbox`：与待办中心列表使用同一查询构造与权限口径。
 
@@ -674,9 +623,7 @@ class DashboardService:
         通用引擎由引擎来源投影，已接入引擎的单据按实例和任务计数。
         总数取未截断值，明细只取前 `limit` 条。
         """
-        page = await InboxService(self.auth, db, role_codes=role_codes).page(
-            KIND_TODO, page_no=1, page_size=limit
-        )
+        page = await inbox.page(KIND_TODO, page_no=1, page_size=limit)
         items = [
             TodoItemSchema(
                 type=item.biz_type,
@@ -684,7 +631,31 @@ class DashboardService:
                 biz_id=item.biz_id,
                 path=item.detail_path or DEFAULT_TODO_PATH,
                 deadline=None,
+                biz_type_label=item.biz_type_label,
+                dept_name=item.dept_name or "",
+                status_label=item.status_label,
+                submitted_at=item.submitted_at,
             )
             for item in page.items
         ]
         return page.total, items
+
+    @staticmethod
+    def _kpi_from_workbench(
+        workbench: WorkbenchSchema,
+    ) -> tuple[int | None, float | None]:
+        """从工作台统计派生「逾期任务」和「合约签约率」；无统计口径时返回 None。
+
+        签约率按当前身份可见的签约范围合计计算（已签约 / 合约数），
+        与部门签约进度图同源；没有该口径（个人视图或未授权）时不臆造数值。
+        """
+        stats = workbench.admin
+        if stats is None:
+            return None, None
+        signing = stats.dept_signing
+        rate: float | None = None
+        if signing is not None:
+            total = sum(row.total for row in signing)
+            signed = sum(row.signed for row in signing)
+            rate = round(signed * 100 / total, 1) if total else 0.0
+        return stats.overdue_schedule, rate

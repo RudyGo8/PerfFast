@@ -605,8 +605,9 @@ function onKeydown(event: KeyboardEvent) {
 
 .definition-heading h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   overflow-wrap: anywhere;
 }
 
@@ -630,8 +631,9 @@ function onKeydown(event: KeyboardEvent) {
 
 .designer-sidebar h2 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
 }
 
 .palette {
@@ -670,7 +672,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .palette-item small {
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 

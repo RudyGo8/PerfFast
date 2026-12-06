@@ -55,8 +55,6 @@ const MENU_CN_MAP: Record<string, string> = {
   缓存监控: "menuNames.cacheMonitor",
   Swagger文档: "menuNames.swagger",
   代码生成: "menuNames.codeGen",
-  AI智能助手: "menuNames.aiChat",
-  会话记忆: "menuNames.aiMemory",
   定时任务: "menuNames.cron",
   存储管理: "menuNames.storage",
   同事: "menuNames.colleague",

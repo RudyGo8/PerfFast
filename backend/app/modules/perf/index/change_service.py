@@ -16,7 +16,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, false, func, or_, select, text
+from sqlalchemy import and_, delete, false, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, CoreUserSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel, ApprovalNodeModel, WorkflowTaskModel
 from app.modules.perf.constants import (
     ROLE_CEO,
     ROLE_COO,
@@ -40,6 +40,7 @@ from app.modules.perf.org.scope import (
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel
 
 from .constants import (
     CHANGE_ACTIVE_STATUSES,
@@ -64,7 +65,7 @@ from .constants import (
     normalize_index_type,
 )
 from .model import IndexChangeModel, IndexCodeSequenceModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
-from .schema import IndexChangeOutSchema, IndexChangeQueryParam
+from .schema import IndexChangeOutSchema, IndexChangeQueryParam, IndexChangeWorkflowNodeSchema
 
 # 审批轮次写入的字段前缀
 _ROUND_FIELDS = {
@@ -541,6 +542,28 @@ async def validate_index_depts(db: AsyncSession, dept_ids: list[int]) -> list[st
     return [found[dept_id][0] for dept_id in ids]
 
 
+def _engine_task_probe(user_id: int, role_codes: set[str], biz_id: Any) -> Any:
+    """流程实例中与当前用户相关的节点任务探针。
+
+    候选人口径与审批权一致：指定处理人（assignee_id）或角色候选（assignee_role）。
+    审批人需要先能读到申请才能处理，处理完也要能回看，因此不按任务状态收窄。
+    """
+    tasks = WorkflowTaskModel
+    candidates = [tasks.assignee_id == user_id]
+    if role_codes:
+        candidates.append(and_(tasks.assignee_id.is_(None), tasks.assignee_role.in_(sorted(role_codes))))
+    return (
+        select(tasks.id)
+        .join(ApprovalInstanceModel, ApprovalInstanceModel.id == tasks.instance_id)
+        .where(
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == biz_id,
+            tasks.is_deleted.is_(False),  # noqa: E712
+            or_(*candidates),
+        )
+    )
+
+
 def _engine_participated(user_id: int) -> Any:
     """当前用户是否在公共流程实例中留下过审批操作（跨部门调岗后仍可回看已办）。"""
     return (
@@ -577,6 +600,7 @@ async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> li
         IndexChangeModel.emt_approver_id == user_id,
         IndexChangeModel.coo_approver_id == user_id,
         _engine_participated(user_id),
+        _engine_task_probe(user_id, roles, IndexChangeModel.id).exists(),
     )
     dept_scope = await period_dept_scope_filter(
         auth, db, IndexChangeModel.period_id, IndexChangeModel.responsible_dept_id
@@ -613,6 +637,12 @@ async def can_read_index_change(auth: AuthSchema, db: AsyncSession, change: Inde
         )
         .limit(1)
     ):
+        return True
+    # 当前/历史节点候选人：审批人要先读到申请才能处理，处理完也要能回看
+    if await db.scalar(_engine_task_probe(user_id, roles, change.id).limit(1)):
+        return True
+    # 旧三轮单据没有流程实例：当前轮次职责与该轮审批权一致
+    if change.status in CHANGE_ACTIVE_STATUSES and ROUND_ROLE.get(change.current_round) in roles:
         return True
     if change.responsible_dept_id is None:
         return False
@@ -690,7 +720,72 @@ class IndexChangeService:
 
         instance = await workflow_instance_for_change(self.db, obj.id)
         result = IndexChangeOutSchema.model_validate(obj)
-        return result.model_copy(update={"workflow_instance_id": instance.id if instance else None})
+        return result.model_copy(
+            update={
+                "workflow_instance_id": instance.id if instance else None,
+                "workflow_nodes": await self._workflow_nodes(instance) if instance else [],
+            }
+        )
+
+    async def _workflow_nodes(self, instance: ApprovalInstanceModel) -> list[IndexChangeWorkflowNodeSchema]:
+        """按实际执行轨迹返回审批节点；重复身份跳过的节点带说明，便于前端还原流程图。"""
+        nodes = (
+            await self.db.execute(
+                select(ApprovalNodeModel)
+                .where(
+                    ApprovalNodeModel.instance_id == instance.id,
+                    ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(ApprovalNodeModel.seq, ApprovalNodeModel.id)
+            )
+        ).scalars().all()
+        tasks = (
+            await self.db.execute(
+                select(WorkflowTaskModel).where(
+                    WorkflowTaskModel.instance_id == instance.id,
+                    WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        names: dict[int, list[str]] = {}
+        for task in tasks:
+            if not task.assignee_name or task.status not in {"pending", "approved", "rejected"}:
+                continue
+            bucket = names.setdefault(task.node_id, [])
+            if task.assignee_name not in bucket:
+                bucket.append(task.assignee_name)
+        assignee_ids = {node.assignee_id for node in nodes if node.assignee_id and node.id not in names}
+        user_names = (
+            dict((await self.db.execute(select(UserModel.id, UserModel.name).where(UserModel.id.in_(assignee_ids)))).all())
+            if assignee_ids
+            else {}
+        )
+        result: list[IndexChangeWorkflowNodeSchema] = []
+        for node in nodes:
+            if node.node_type and node.node_type != "APPROVAL":
+                continue
+            approvers = names.get(node.id, [])
+            if not approvers and node.assignee_id in user_names:
+                approvers = [user_names[node.assignee_id]]
+            if not approvers:
+                approvers = [
+                    str(candidate.get("name"))
+                    for candidate in ((node.handler_snapshot or {}).get("candidates") or [])
+                    if candidate.get("name")
+                ]
+            result.append(
+                IndexChangeWorkflowNodeSchema(
+                    node_key=node.node_key or node.node_code,
+                    node_name=node.node_name or node.node_code,
+                    node_type=node.node_type,
+                    status=node.status,
+                    round=node.round,
+                    approvers=approvers,
+                    comment=node.comment,
+                    acted_at=node.completed_at or node.acted_at,
+                )
+            )
+        return result
 
     async def approve(self, id: int, round_no: int | None, *, legacy_only: bool = False) -> IndexChangeOutSchema:
         """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。
@@ -799,6 +894,15 @@ class IndexChangeService:
         from .workflow_adapter import resubmit_index_change
 
         await resubmit_index_change(self.db, self.auth, obj)
+        await self.db.refresh(obj)
+        return await self.detail(obj.id)
+
+    async def withdraw(self, id: int, reason: str | None = None) -> IndexChangeOutSchema:
+        """申请人撤回本轮尚未处理的申请；引擎负责校验提交人与处理进度。"""
+        obj = await self._get_or_404(id, for_update=True)
+        from .workflow_adapter import withdraw_index_change
+
+        await withdraw_index_change(self.db, self.auth, obj, reason=reason)
         await self.db.refresh(obj)
         return await self.detail(obj.id)
 

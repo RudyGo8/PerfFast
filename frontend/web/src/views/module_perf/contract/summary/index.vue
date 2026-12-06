@@ -1,59 +1,18 @@
-<!-- 合约总表：统计卡片（真实计数）+ 多条件筛选 + 宽表 + CSV 导出 -->
+<!--
+  合约总表（P5.3）：统计卡片（SQL 聚合）+ 多条件筛选 + 宽表 + CSV 导出 + 详情抽屉。
+  额外提供「仅看历史在途」与受控兼容重置：只对已提交但没有进行中公共流程实例的
+  存量合约开放，操作人限总裁办运营或管理员，重置原因写入审批时间轴与审计日志。
+-->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.contractSummary.title") }}</b>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractSummary.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodId"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterPeriod')"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="approvalStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterStatus')"
-          >
-            <ElOption
-              v-for="item in STATUS_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            class="w-48"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterKeyword')"
-            @keyup.enter="applyFilters"
-          />
-          <ElButton type="primary" plain @click="applyFilters">{{
-            t("module_perf.contractSummary.search")
-          }}</ElButton>
-          <ElButton :icon="Download" :loading="exporting" @click="handleExport">
-            {{ t("module_perf.contractSummary.export") }}
-          </ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-6">
       <ElCard v-for="card in statCards" :key="card.key" class="fa-card-xs mt-0" shadow="hover">
@@ -65,10 +24,24 @@
     <ElCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
-        layout="refresh,columns"
+        layout="refresh,size,columns"
         :loading="loading"
-        @refresh="loadData"
-      />
+        @refresh="refreshAll"
+      >
+        <template #left>
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.contract.total", { count: pagination.total }) }}
+            </span>
+            <ElButton :icon="Download" :loading="exporting" @click="handleExport">
+              {{ t("module_perf.contractSummary.export") }}
+            </ElButton>
+            <ElButton v-if="isAdmin" type="warning" plain @click="openArchive">
+              {{ t("module_perf.contractSummary.archive") }}
+            </ElButton>
+          </div>
+        </template>
+      </FaTableHeader>
       <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -84,97 +57,101 @@
         :data="data"
         :columns="columns"
         :pagination="pagination"
+        :size="tableStore.tableSize"
         :empty-text="t('module_perf.contractSummary.empty')"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
     </ElCard>
 
-    <ElDialog
+    <PerfContractDetailDrawer
       v-model="detailVisible"
-      :title="t('module_perf.myContract.detailTitle')"
-      width="980px"
+      :contract-id="activeContractId"
+      @changed="refreshAll"
+    />
+
+    <ElDialog
+      v-model="transferVisible"
+      :title="t('module_perf.contractSummary.transferTitle')"
+      width="520px"
     >
-      <div v-if="detail" class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.dept") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.dept_name || "—" }}</div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.period") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.period_code || "—" }}</div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.myContract.signStatus") }}
-            </div>
-            <div class="truncate text-sm">
-              {{ t(SIGN_META[detail.sign_status ?? "unsigned"].labelKey) }}
-            </div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractSummary.col.owner") }}
-            </div>
-            <div class="truncate text-sm">{{ detail.owner_name || "—" }}</div>
-          </div>
+      <div class="space-y-3">
+        <div class="text-sm text-(--el-text-color-secondary)">
+          {{ transferRow?.dept_name }} · {{ transferRow?.party_b_name || "—" }}
         </div>
-        <div>
-          <b class="text-sm">{{ t("module_perf.myContract.targetsTitle") }}</b>
-          <ElTable :data="detail.targets ?? []" row-key="uuid" border size="small" class="mt-2">
-            <ElTableColumn
-              type="index"
-              width="48"
-              :label="t('module_perf.contractTarget.col.seq')"
-            />
-            <ElTableColumn
-              prop="index_name"
-              :label="t('module_perf.contractTarget.col.index')"
-              min-width="180"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="index_type"
-              :label="t('module_perf.contractTarget.col.type')"
-              width="120"
-            />
-            <ElTableColumn
-              prop="annual_target"
-              :label="t('module_perf.contractTarget.col.target')"
-              min-width="120"
-              show-overflow-tooltip
-            />
-            <ElTableColumn
-              prop="weight"
-              :label="t('module_perf.contractTarget.col.weight')"
-              width="90"
-            >
-              <template #default="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              prop="cap_score"
-              :label="t('module_perf.contractTarget.col.capScore')"
-              width="100"
-            >
-              <template #default="{ row }">{{
-                row.cap_score ? `${row.cap_score}分` : "—"
-              }}</template>
-            </ElTableColumn>
-            <template #empty>
-              <ElEmpty :image-size="50" :description="t('module_perf.myContract.noTargets')" />
-            </template>
-          </ElTable>
-        </div>
+        <ElSelect
+          v-model="transferUserId"
+          filterable
+          :loading="userLoading"
+          style="width: 100%"
+          :placeholder="t('module_perf.contractSummary.transferOwner')"
+        >
+          <ElOption
+            v-for="item in userOptions"
+            :key="item.id"
+            :label="`${item.name}（${item.username}）`"
+            :value="item.id ?? 0"
+            :disabled="!item.id"
+          />
+        </ElSelect>
+        <ElInput
+          v-model="transferReason"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('module_perf.contractSummary.transferReason')"
+        />
       </div>
       <template #footer>
-        <ElButton type="primary" @click="detailVisible = false">{{
-          t("module_perf.myContract.close")
-        }}</ElButton>
+        <ElButton @click="transferVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="transferLoading"
+          :disabled="!transferUserId || !transferReason.trim()"
+          @click="handleTransfer"
+        >
+          {{ t("module_perf.contractSummary.transferConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="archiveVisible"
+      :title="t('module_perf.contractSummary.archive')"
+      width="520px"
+    >
+      <div class="space-y-3">
+        <ElSelect
+          v-model="archivePeriodCode"
+          style="width: 100%"
+          :placeholder="t('module_perf.contractSummary.archivePeriod')"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.id"
+            :label="`${item.period_code} · ${item.name}`"
+            :value="item.period_code"
+          />
+        </ElSelect>
+        <ElInput
+          v-model="archiveReason"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('module_perf.contractSummary.archiveReason')"
+        />
+        <ElAlert type="warning" :closable="false" show-icon>
+          {{ t("module_perf.contractSummary.archiveHint") }}
+        </ElAlert>
+      </div>
+      <template #footer>
+        <ElButton @click="archiveVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          type="warning"
+          :loading="archiveLoading"
+          :disabled="!archivePeriodCode"
+          @click="handleArchive"
+        >
+          {{ t("module_perf.contractSummary.archiveConfirm") }}
+        </ElButton>
       </template>
     </ElDialog>
   </div>
@@ -187,57 +164,95 @@ defineOptions({
 });
 
 import { Download } from "@element-plus/icons-vue";
-import { ElMessage, ElTag } from "element-plus";
+import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { useTableStore, useUserStore } from "@stores";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
   type ContractApprovalStatus,
   type ContractSignStatus,
-  type PerfContractDetail,
   type PerfContractFilter,
   type PerfContractItem,
   type PerfContractPeriodOption,
   type PerfContractStats,
 } from "@/api/module_perf/contract";
+import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
+import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import {
+  CONTRACT_SIGN_META,
+  CONTRACT_SIGN_OPTIONS,
+  CONTRACT_STATUS_META,
+  CONTRACT_STATUS_OPTIONS,
+  periodSelectOptions,
+  resolveApiError,
+} from "../components/contract-meta";
 
 const { t } = useI18n();
+const tableStore = useTableStore();
 
-const STATUS_META: Record<
-  ContractApprovalStatus,
-  { type: "info" | "warning" | "success" | "danger" | "primary"; labelKey: string }
-> = {
-  draft: { type: "info", labelKey: "module_perf.contract.approvalStatus.draft" },
-  pending_review: {
-    type: "warning",
-    labelKey: "module_perf.contract.approvalStatus.pending_review",
-  },
-  pending_emt: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_emt" },
-  pending_coo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_coo" },
-  pending_ceo: { type: "warning", labelKey: "module_perf.contract.approvalStatus.pending_ceo" },
-  ceo_approved: { type: "success", labelKey: "module_perf.contract.approvalStatus.ceo_approved" },
-  rejected: { type: "danger", labelKey: "module_perf.contract.approvalStatus.rejected" },
-};
-
-const SIGN_META: Record<
-  ContractSignStatus,
-  { type: "info" | "warning" | "primary" | "success"; labelKey: string }
-> = {
-  unsigned: { type: "info", labelKey: "module_perf.contract.signStatus.unsigned" },
-  sign_initiated: { type: "warning", labelKey: "module_perf.contract.signStatus.sign_initiated" },
-  party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
-  both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
-};
-
-const STATUS_OPTIONS = (Object.keys(STATUS_META) as ContractApprovalStatus[]).map((value) => ({
-  value,
-  labelKey: STATUS_META[value].labelKey,
-}));
+interface SummarySearchForm {
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  sign_status?: ContractSignStatus;
+  keyword?: string;
+  legacy_only?: boolean;
+}
 
 const periods = ref<PerfContractPeriodOption[]>([]);
-const periodId = ref<number>();
-const approvalStatus = ref<ContractApprovalStatus>();
-const keyword = ref("");
+const searchForm = ref<SummarySearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  {
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterPeriod"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "approval_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterStatus"),
+      clearable: true,
+      options: CONTRACT_STATUS_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "sign_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterSignStatus"),
+      clearable: true,
+      options: CONTRACT_SIGN_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.contractSummary.filterKeyword"), clearable: true },
+  },
+  {
+    label: "",
+    key: "legacy_only",
+    type: "checkbox",
+    props: { label: t("module_perf.contractSummary.legacyOnly") },
+  },
+]);
 const stats = ref<PerfContractStats>({
   total: 0,
   submitted: 0,
@@ -248,7 +263,22 @@ const stats = ref<PerfContractStats>({
 });
 const exporting = ref(false);
 const detailVisible = ref(false);
-const detail = ref<PerfContractDetail | null>(null);
+const activeContractId = ref<number>();
+const userStore = useUserStore();
+const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
+
+const transferVisible = ref(false);
+const transferRow = ref<PerfContractItem>();
+const transferUserId = ref<number>();
+const transferReason = ref("");
+const transferLoading = ref(false);
+const userLoading = ref(false);
+const userOptions = ref<PerfUserItem[]>([]);
+
+const archiveVisible = ref(false);
+const archivePeriodCode = ref("");
+const archiveReason = ref("");
+const archiveLoading = ref(false);
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
   return [
@@ -257,20 +287,128 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       label: t("module_perf.myContract.viewDetail"),
       artType: "view",
       perm: "module_perf:contract:query",
-      run: () => void openDetail(row),
+      run: () => openDetail(row),
+    },
+    {
+      key: "transfer",
+      label: t("module_perf.contractSummary.transferTitle"),
+      artType: "edit",
+      perm: "module_perf:contract:edit",
+      disabled: !isAdmin.value || row.archived,
+      run: () => void openTransfer(row),
+    },
+    {
+      key: "reset",
+      label: t("module_perf.contractVersion.legacyReset"),
+      artType: "edit",
+      perm: "module_perf:contract:edit",
+      disabled: !row.can_reset_legacy,
+      run: () => void handleResetLegacy(row),
     },
   ];
 }
 
-async function openDetail(row: PerfContractItem): Promise<void> {
+function openDetail(row: PerfContractItem): void {
   if (!row.id) return;
+  activeContractId.value = row.id;
+  detailVisible.value = true;
+}
+
+async function openTransfer(row: PerfContractItem): Promise<void> {
+  if (!row.id || row.archived) return;
+  transferRow.value = row;
+  transferUserId.value = undefined;
+  transferReason.value = "";
+  transferVisible.value = true;
+  userLoading.value = true;
   try {
-    const res = await PerfContractAPI.detailContract(row.id);
-    detail.value = res.data.data ?? null;
-    detailVisible.value = true;
+    const res = await PerfUserAPI.listUser({ page_no: 1, page_size: 100 });
+    userOptions.value = res.data.data?.items ?? [];
+  } finally {
+    userLoading.value = false;
+  }
+}
+
+async function handleTransfer(): Promise<void> {
+  const row = transferRow.value;
+  if (!row?.id || !transferUserId.value || !transferReason.value.trim()) return;
+  transferLoading.value = true;
+  try {
+    await PerfContractAPI.transferContract({
+      contract_id: row.id,
+      new_party_b_id: transferUserId.value,
+      reason: transferReason.value.trim(),
+    });
+    ElMessage.success(t("module_perf.contractSummary.transferSuccess"));
+    transferVisible.value = false;
+    await refreshAll();
   } catch (error: unknown) {
-    const response = (error as { response?: { data?: { msg?: string } } })?.response;
-    ElMessage.error(response?.data?.msg || t("module_perf.pageState.errorDesc"));
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    transferLoading.value = false;
+  }
+}
+
+function openArchive(): void {
+  archivePeriodCode.value =
+    periods.value.find((item) => item.id === searchForm.value.period_id)?.period_code ??
+    periods.value[0]?.period_code ??
+    "";
+  archiveReason.value = "";
+  archiveVisible.value = true;
+}
+
+async function handleArchive(): Promise<void> {
+  if (!archivePeriodCode.value || archiveLoading.value) return;
+  archiveLoading.value = true;
+  try {
+    const res = await PerfContractAPI.archiveContract({
+      period_code: archivePeriodCode.value,
+      reason: archiveReason.value.trim(),
+    });
+    const result = res.data.data;
+    ElMessage.success(
+      t("module_perf.contractSummary.archiveResult", {
+        archived: result?.archived_count ?? 0,
+        skipped: result?.skipped_count ?? 0,
+      })
+    );
+    archiveVisible.value = false;
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    archiveLoading.value = false;
+  }
+}
+
+async function handleResetLegacy(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.can_reset_legacy) return;
+  let reason: string;
+  try {
+    const result = await ElMessageBox.prompt(
+      t("module_perf.contractVersion.legacyResetHint"),
+      t("module_perf.contractVersion.legacyReset"),
+      {
+        type: "warning",
+        confirmButtonText: t("module_perf.contractVersion.confirmReset"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+        inputType: "textarea",
+        inputPlaceholder: t("module_perf.contractVersion.legacyResetPlaceholder"),
+        inputValidator: (value: string) =>
+          Boolean(value?.trim()) || t("module_perf.contractVersion.legacyResetRequired"),
+      }
+    );
+    reason = result.value.trim();
+  } catch {
+    return;
+  }
+  try {
+    await PerfContractAPI.resetLegacyContract({ contract_id: row.id, reason });
+    ElMessage.success(t("module_perf.contractVersion.legacyResetSuccess"));
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
   }
 }
 
@@ -320,8 +458,8 @@ const {
   loading,
   error,
   pagination,
-  searchParams,
   getData,
+  replaceSearchParams,
   handleSizeChange,
   handleCurrentChange,
 } = useTable({
@@ -351,9 +489,9 @@ const {
       {
         prop: "approval_status",
         label: t("module_perf.contractSummary.col.approvalStatus"),
-        width: 130,
+        width: 140,
         formatter: (row: PerfContractItem) => {
-          const meta = STATUS_META[row.approval_status ?? "draft"];
+          const meta = CONTRACT_STATUS_META[row.approval_status ?? "draft"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
       },
@@ -362,9 +500,20 @@ const {
         label: t("module_perf.contractSummary.col.signStatus"),
         width: 130,
         formatter: (row: PerfContractItem) => {
-          const meta = SIGN_META[row.sign_status ?? "unsigned"];
+          const meta = CONTRACT_SIGN_META[row.sign_status ?? "unsigned"];
           return h(ElTag, { size: "small", type: meta.type }, () => t(meta.labelKey));
         },
+      },
+      {
+        prop: "legacy_in_flight",
+        label: t("module_perf.contractVersion.legacyTag"),
+        width: 120,
+        formatter: (row: PerfContractItem) =>
+          row.legacy_in_flight
+            ? h(ElTag, { size: "small", type: "danger", effect: "plain" }, () =>
+                t("module_perf.contractVersion.legacyTag")
+              )
+            : "—",
       },
       {
         prop: "target_count",
@@ -386,6 +535,12 @@ const {
           row.cap_score_total ? `${row.cap_score_total}分` : "—",
       },
       {
+        prop: "version_no",
+        label: t("module_perf.contractVersion.version"),
+        width: 90,
+        formatter: (row: PerfContractItem) => (row.version_no ? `V${row.version_no}` : "—"),
+      },
+      {
         prop: "owner_name",
         label: t("module_perf.contractSummary.col.owner"),
         width: 120,
@@ -400,7 +555,7 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 100,
+        width: 150,
         align: "center",
         fixed: "right",
         formatter: (row: PerfContractItem) =>
@@ -423,11 +578,7 @@ async function loadPeriods(): Promise<void> {
 
 async function loadStats(): Promise<void> {
   try {
-    const res = await PerfContractAPI.statsContract({
-      period_id: periodId.value,
-      approval_status: approvalStatus.value,
-      keyword: keyword.value.trim() || undefined,
-    });
+    const res = await PerfContractAPI.statsContract(currentQuery());
     stats.value = res.data.data ?? {
       total: 0,
       submitted: 0,
@@ -442,24 +593,32 @@ async function loadStats(): Promise<void> {
 }
 
 function currentQuery(): PerfContractFilter {
+  const form = searchForm.value;
   return {
-    period_id: periodId.value,
-    approval_status: approvalStatus.value,
-    keyword: keyword.value.trim() || undefined,
+    period_id: form.period_id,
+    approval_status: form.approval_status,
+    sign_status: form.sign_status,
+    keyword: form.keyword?.trim() || undefined,
+    legacy_only: form.legacy_only === true ? true : undefined,
   };
 }
 
 async function loadData(): Promise<void> {
-  const query = currentQuery();
-  searchParams.period_id = query.period_id;
-  searchParams.approval_status = query.approval_status;
-  searchParams.keyword = query.keyword;
+  replaceSearchParams(currentQuery());
   await getData();
 }
 
-function applyFilters(): void {
-  void loadData();
-  void loadStats();
+async function refreshAll(): Promise<void> {
+  await Promise.all([loadData(), loadStats()]);
+}
+
+async function handleSearch(): Promise<void> {
+  await refreshAll();
+}
+
+async function handleSearchReset(): Promise<void> {
+  searchForm.value = {};
+  await refreshAll();
 }
 
 function csvCell(value: unknown): string {
@@ -470,12 +629,21 @@ function csvCell(value: unknown): string {
 async function handleExport(): Promise<void> {
   exporting.value = true;
   try {
-    const res = await PerfContractAPI.summaryContract({
-      ...currentQuery(),
-      page_no: 1,
-      page_size: 100,
-    });
-    const rows = res.data.data?.items ?? [];
+    // 导出全部匹配行：接口单页上限 100，按 has_next 继续取页，避免只导出第一页
+    const rows: PerfContractItem[] = [];
+    let pageNo = 1;
+    let hasNext = true;
+    while (hasNext && pageNo <= 100) {
+      const res = await PerfContractAPI.summaryContract({
+        ...currentQuery(),
+        page_no: pageNo,
+        page_size: 100,
+      });
+      const page = res.data.data;
+      rows.push(...(page?.items ?? []));
+      hasNext = page?.has_next === true;
+      pageNo += 1;
+    }
     if (!rows.length) {
       ElMessage.warning(t("module_perf.contractSummary.exportEmpty"));
       return;
@@ -489,6 +657,7 @@ async function handleExport(): Promise<void> {
       t("module_perf.contractSummary.col.targetCount"),
       t("module_perf.contractSummary.col.weightTotal"),
       t("module_perf.contractSummary.col.capTotal"),
+      t("module_perf.contractVersion.version"),
       t("module_perf.contractSummary.col.owner"),
       t("module_perf.contractSummary.col.updatedAt"),
     ];
@@ -499,11 +668,12 @@ async function handleExport(): Promise<void> {
           row.dept_name,
           row.dept_type,
           row.period_code,
-          t(STATUS_META[row.approval_status ?? "draft"].labelKey),
-          t(SIGN_META[row.sign_status ?? "unsigned"].labelKey),
+          t(CONTRACT_STATUS_META[row.approval_status ?? "draft"].labelKey),
+          t(CONTRACT_SIGN_META[row.sign_status ?? "unsigned"].labelKey),
           row.target_count ?? 0,
           row.weight_total ?? "",
           row.cap_score_total ?? "",
+          row.version_no ? `V${row.version_no}` : "",
           row.owner_name,
           row.updated_time,
         ]
@@ -511,7 +681,9 @@ async function handleExport(): Promise<void> {
           .join(",")
       );
     }
-    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([`${String.fromCharCode(0xfeff)}${lines.join("\n")}`], {
+      type: "text/csv;charset=utf-8",
+    });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `contract-summary-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -524,9 +696,6 @@ async function handleExport(): Promise<void> {
     exporting.value = false;
   }
 }
-
-watch(periodId, () => applyFilters());
-watch(approvalStatus, () => applyFilters());
 
 onMounted(async () => {
   await loadPeriods();
