@@ -26,6 +26,7 @@ import { useI18n } from "vue-i18n";
 import { useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
 import PerfDashboardAPI, { type PerfDashboard } from "@/api/module_perf/dashboard";
+import { getDataRevision } from "@/utils/data-revision";
 import "@/views/dashboard/home/workbench.scss";
 
 defineOptions({ name: "ModulePerfDashboard", inheritAttrs: false });
@@ -54,10 +55,14 @@ let requestId = 0;
 const loadedAt = ref(0);
 /** 已有数据的复用窗口：页面切回时不立刻重发请求，降低无效刷新 */
 const FRESH_MS = 60_000;
+/** 加载时的数据修订号：别处发生写操作后，即使还在 60s 内也重新拉取 */
+let loadedRevision = 0;
 
 async function load(force = false) {
+  if (canView.value && getDataRevision() !== loadedRevision) force = true;
   if (!force && data.value && Date.now() - loadedAt.value < FRESH_MS) return;
   const current = ++requestId;
+  const revisionAtRequest = getDataRevision();
   failed.value = false;
   // 已有数据时保留旧内容静默刷新，避免切换页面闪骨架屏
   loading.value = !data.value && canView.value;
@@ -67,6 +72,7 @@ async function load(force = false) {
     if (current === requestId) {
       data.value = response.data.data;
       loadedAt.value = Date.now();
+      loadedRevision = revisionAtRequest;
       if (!data.value) failed.value = true;
     }
   } catch {

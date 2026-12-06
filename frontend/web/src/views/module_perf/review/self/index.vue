@@ -717,8 +717,12 @@ function buildPayload(): PerfSelfEvalPayload {
   };
 }
 
+/** 请求序号：快速切换周期/部门时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+
 async function loadData() {
   if (!PERF_REVIEW_API_READY || !periodCode.value || !deptId.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
@@ -726,12 +730,13 @@ async function loadData() {
       period_code: periodCode.value,
       dept_id: Number(deptId.value),
     });
+    if (seq !== loadSeq) return;
     data.value = res.data.data;
     if (!data.value?.dept_id) error.value = true;
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 

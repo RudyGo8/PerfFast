@@ -24,6 +24,8 @@
 - 开发后端因未装 `watchfiles`，uvicorn 退化为 `StatReload`，**每 0.25s 递归扫描整个 backend（含 .venv）并把一个 CPU 核跑满**；
 - 全局缺少并发 GET 去重，重复请求只能靠各页面自觉避免。
 
+> 第二轮（P0 正确性、P1 渲染、P2 地图、P3 生产构建、P4 鉴权开销）见 **第 11 节**；第二轮新增可操作时间与 network idle 的 P50/P95 双指标。
+
 ## 2. 测试环境与测量口径
 
 | 项 | 值 |
@@ -307,3 +309,97 @@ npx vitest run src/utils/http/index.spec.ts src/views/module_perf/strategy/map/_
 cd ../../backend
 .venv/bin/python -m pytest tests/test_data_center_unit.py tests/test_data_center_api.py tests/test_strategy_dashboard.py -q
 ```
+
+## 11. 第二轮优化（基于 commit 040d19b）
+
+第二轮只触碰第一轮遗留的正确性风险与重点页面的渲染/构建开销，不重复第一轮的请求去重与链路合并。测量仍用同一个 `perf-probe.mjs`，新增 `--repeat=N` 与「可操作时间 / network idle」双指标：
+
+- **可操作时间（interactive）**：加载遮罩消失且表格/画布/空态出现时的 `performance.now()`；
+- **network idle**：页面加载后连续 500 ms 无新请求（原 `wallMs`）；
+- 每个页面采样 5 次，取最近秩 P50 / P95；基线为第一轮结束时的 `after-final-super.json`（commit 040d19b）。
+
+### 11.1 P0：正确性修复
+
+| # | 问题 | 修复 | 位置 |
+| --- | --- | --- | --- |
+| 1 | GET 并发去重没有身份维度，换账号/换令牌后可能复用旧会话的在途请求 | 去重键加入访问令牌指纹（djb2，不保存令牌原文）；绩效身份切换本身会整页 reload，在途表随之清空 | `frontend/web/src/utils/http/index.ts:204` |
+| 2 | 工作台 60s 缓存不会因别处的写操作失效 | 新增进程内数据修订号：任何成功写请求 +1；工作台加载时记录修订号，激活时发现变化即强制刷新 | `frontend/web/src/utils/data-revision.ts`、`views/module_perf/dashboard/index.vue:53` |
+| 3 | 战略承接指标异步补齐与保存/提交、快速切部门存在竞争 | 增加 `mergeSeq` + `mergePromise`：旧响应不得落到新表；保存/提交先等待在途补齐，权重校验基于完整行集 | `views/module_perf/contract/target/index.vue:794`、`:1097` |
+| 4 | 快速切换周期/筛选时，旧响应可能覆盖新数据 | 互评、汇总、自评、初评、得分、述职全部加请求序号，只应用最新一轮响应；得分页列表与详情分别加序号 | 6 个评价页 `loadData/fetchList/loadAll` |
+
+### 11.2 P1：DOM 与主线程
+
+| 页面 | DOM（前→后） | 长任务合计（前→后） | 可操作 P50/P95 | network idle P50/P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 跨部门互评 | 4002 → **1693（-58%）** | 655 → **311 ms（-53%）** | 530 / 531 ms | 1260 / 1263 ms（前 1757） |
+| 绩效汇总 | 4296 → 4288 | 425 → 398 ms（-6%） | 539 / 552 ms | 1390 / 1478 ms |
+| 战略仪表盘 | 1602 → 1602 | 436 → **382 ms（-12%）** | 642 / 659 ms | 1277 / 1295 ms |
+| 战略地图 | 1432 → 1425 | 406 → **377 ms（-7%）** | 1413 / 1456 ms | 1446 / 1489 ms |
+| 工作台 | 836 → 836 | 247 → 240 ms | 601 / 641 ms | 1130 / 2523 ms |
+| 目标制定 | 1107 → 1099 | 253 → 247 ms | 559 / 561 ms | 1294 / 2704 ms |
+
+- **互评 4 张表 → 1 张**：原模板在每个 `ElTabPane` 里各挂一张完整 `FaTable`，4 个面板同时挂载（136 行、840 个单元格）。改为仅渲染当前 Tab，切换 Tab 实测 1 张表、行数按类型正确过滤（34/11/3/1）。
+- **战略仪表盘**：`FaECharts` 改为进入视口才初始化（`rootMargin: 0`），首屏外图表不再参与首屏渲染；首屏内 2 张图仍即时渲染。长任务 436 → 382 ms（-12%），剩余开销主要是 Element Plus 表格与原生布局，不是图表 JS。
+- **绩效汇总**：34 行 × 33 列 = 1122 个 `td` 是宽表 UI 的 DOM 下限；4 个 `.el-drawer` 均为空壳（各 9 个节点）。未改表格列、分页或交互，因此本轮不做进一步裁剪。
+- **重复组件挂载**：互评的 4 份表格是唯一确认的重复挂载；汇总/仪表盘无重复业务组件。地图节点点击实测无长任务（16 条连线），未发现连线更新的主线程瓶颈。
+
+### 11.3 P2：战略地图
+
+- **年度切换**：未缓存季度时改为一次 `GET /perf/strategy/map`（原来先仪表盘再串行取树）；已缓存季度仍只发一次 `tree`。切换前在途树请求用 `treeSeq` 作废。
+- **抽屉布局**：去掉 `querySelectorAll(".vue-flow__node-map")` + 逐节点 `getBoundingClientRect`，改用固定节点尺寸、`positions` 与当前视口计算屏幕坐标，避免强制同步布局。
+- **连线更新**：实测选中节点后长任务为空，未对边对象做额外重构，避免为微小收益引入复杂度。
+- **非必要加载**：地图首屏仍需要 options（年度/部门筛选来源）与完整树；部门选项只在编辑二级策略时加载。
+
+### 11.4 P3：生产构建
+
+`pnpm build:prod`（terser，27 s）产物：
+
+| 项 | 结果 |
+| --- | --- |
+| 首屏静态 JS | 约 2.20 MB → **2.04 MB**（原始），gzip 约 528 → **495 KB** |
+| 首屏 modulepreload | 30 个；移除 `highlight` 161 KB（34 KB gzip） |
+| 入口 / vue-vendor | 980 KB / 599 KB（gzip 259 / 137 KB） |
+| 首屏 CSS | 225 KB（单文件） |
+| 字体 | 无 webfont 请求，使用 `Inter / Glow Sans SC / PingFang SC / Noto Sans CJK` 系统字体栈 |
+| 大型功能块 | echarts 1.71 MB、exceljs 1.45 MB、wangeditor 954 KB、codemirror 683 KB、vue-flow 520 KB，均按路由/功能懒加载，未进入首屏 preload |
+| 图标 | 已有 `build/iconSubset.ts` 按源码与菜单种子生成子集；完整 `ri/line-md` 集合仅运行时按需加载 |
+
+**已修复**：全局 `v-highlight` 指令原先在入口静态导入 highlight.js 核心 + 10 种语言（161 KB），但项目当前没有页面使用该指令。改为指令首次处理代码块时动态 `import()`，首屏不再预加载，功能保持不变。
+
+**未改动（需产品确认）**：`public/` 下 `dashboard.png`（1.1 MB）、`gencode.png`（1.0 MB）等展示图未压缩；它们不在首屏关键路径，但建议后续转 WebP/压缩。入口 980 KB 主要是应用壳与 Element Plus 首屏组件，进一步拆分需调整按组件分包策略，风险高于本轮收益。
+
+### 11.5 P4：鉴权开销
+
+- **身份有效性校验**：认证链路原先每请求调用 `IdentityService.list()` 构建完整身份列表（管理员身份 2–4 条查询）。新增 `is_active()` 只校验当前身份：管理员身份 0 次查询，角色身份 1 次，部门身份再加 1 次；口径与 `list().stale` 一致（含 kind/duty 匹配）。
+- **数据权限范围**：`AuthSchema` 新增 `data_scopes`，认证时用本次请求已加载的角色直接计算；`Permission` 不再为每个数据权限查询重复查角色表。角色仍来自本次请求的数据库读取，权限实时性不变。
+- 未做跨请求认证缓存（会延迟权限回收）。
+
+接口中位数（curl 直连 8001，9 次）：
+
+| 接口 | 第一轮后 | 第二轮后 |
+| --- | ---: | ---: |
+| `/system/notice/available` | 14.4 ms | **12.8 ms** |
+| `/perf/user/identity/options` | 14.4 ms | **13.3 ms** |
+| `/perf/data-center/status` | 17.3 ms | **15.6 ms** |
+| `/system/user/current/info` | 39.0 ms | 38.1 ms（154 KB 响应体主导） |
+
+### 11.6 回归结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 后端 ruff（改动文件） | 通过 |
+| 前端 vue-tsc / ESLint（改动文件） | 通过 |
+| 前端 vitest：http、map graph、FaUserMenu | 12 passed |
+| 后端 pytest：`test_effective_permission`、`test_finance_hrbp_write_scope` | 18 passed |
+| 后端 pytest：`test_identity_api` | 8 passed |
+| 浏览器检查：互评 Tab 切换、地图选中/抽屉、通知面板、6 个重点页 5 次采样 | 0 控制台错误 |
+| 竞态验证：互评先输入 `zzz`（人为延迟 900ms）再输入 `中心` | 最终展示 18 行「中心」结果，慢响应未覆盖新结果 |
+
+说明：`tests/test_user_authorization.py::test_system_and_business_grants_survive_each_other_and_account_disable` 失败，原因是测试仍匹配旧提示语「组织架构人员映射」，实际提示在 commit 2580b77 已改为「周期责任角色（dept_head）只能通过考核组织人员映射维护」；与第二轮改动无关，未修改测试。
+
+### 11.7 未覆盖项
+
+- **年度切换**：dev 库只有 `2026年度` 一个周期，无法做真实切换测量；改动已通过类型检查与代码审查。
+- **战略承接合并**：当前 dev 库所有部门 26H2 均无合约目标（sheet 为空），无法做保存/切换部门的运行时验证。
+- **工作台缓存失效**：没有安全的业务写入口可用于触发修订号；逻辑为纯前端信号，未做破坏性写入验证。
+- **全量 E2E / 生产预览**：按本轮策略未执行，发布前补跑。生产构建已完成产物分析，但未启动 preview 做真实网络测量。

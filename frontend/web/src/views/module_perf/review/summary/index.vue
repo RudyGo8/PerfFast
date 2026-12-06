@@ -1570,8 +1570,13 @@ function query() {
   };
 }
 
+/** 请求序号：快速切换周期/筛选时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+let validationSeq = 0;
+
 async function loadAll() {
   if (!periodCode.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
@@ -1579,6 +1584,7 @@ async function loadAll() {
       PerfReviewAPI.listSummary({ ...query(), page_no: 1, page_size: 100 }),
       PerfReviewAPI.statsSummary(query()),
     ]);
+    if (seq !== loadSeq) return;
     list.value = listRes.data.data?.items ?? [];
     totalCount.value = listRes.data.data?.total ?? list.value.length;
     seenOrgTypes.value = Array.from(
@@ -1589,19 +1595,20 @@ async function loadAll() {
     ).sort();
     stats.value = statsRes.data.data;
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function loadValidation() {
   if (!periodCode.value) return;
+  const seq = ++validationSeq;
   try {
     const res = await PerfPerformanceAPI.validate(periodCode.value);
-    validation.value = res.data.data;
+    if (seq === validationSeq) validation.value = res.data.data;
   } catch {
-    validation.value = undefined;
+    if (seq === validationSeq) validation.value = undefined;
   }
 }
 

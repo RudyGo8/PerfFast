@@ -793,6 +793,9 @@ const optionsLoading = ref(true);
 const strategyMergedKey = ref("");
 let tempSeq = 0;
 let loadSeq = 0;
+/** 战略承接补齐的序号与在途 Promise：切部门/周期后旧响应不得落到新表上 */
+let mergeSeq = 0;
+let mergePromise: Promise<void> | null = null;
 let savedTargets = "";
 /** 已加载 / 加载中的「部门-周期」组合：避免初始化阶段 watch 与 onMounted 重复请求同一张表 */
 const loadedKey = ref("");
@@ -1073,8 +1076,12 @@ async function loadSheet(): Promise<void> {
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
     loadedKey.value = key;
-    // 战略承接指标独立补齐：合约表先渲染，不把首屏卡在第二支请求上
-    void mergeStrategyTargets();
+    // 战略承接指标独立补齐：合约表先渲染，不把首屏卡在第二支请求上；
+    // 保存/提交会等待该 Promise，避免在承接行尚未落表时生成不完整 payload。
+    const mergeVersion = ++mergeSeq;
+    mergePromise = mergeStrategyTargets(mergeVersion).finally(() => {
+      if (mergeSeq === mergeVersion) mergePromise = null;
+    });
   } catch {
     if (seq === loadSeq) {
       loadError.value = true;
@@ -1088,7 +1095,7 @@ async function loadSheet(): Promise<void> {
 }
 
 /** 战略指标按部门承接补齐（后端保存时同样按战略ID去重，前端只负责展示与权重填写）。 */
-async function mergeStrategyTargets(): Promise<void> {
+async function mergeStrategyTargets(version: number): Promise<void> {
   // 受限角色不维护战略指标，战略承接由后端保存时补齐，避免前端插入不可保存的行
   if (!canImportStrategy.value || !deptId.value) return;
   const key = sheetKey.value;
@@ -1096,7 +1103,7 @@ async function mergeStrategyTargets(): Promise<void> {
   strategyMergedKey.value = key;
   try {
     const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
-    if (sheetKey.value !== key || !canImportStrategy.value) return;
+    if (version !== mergeSeq || sheetKey.value !== key || !canImportStrategy.value) return;
     const items = res.data.data ?? [];
     const existing = new Set(
       rows.value
@@ -1109,7 +1116,7 @@ async function mergeStrategyTargets(): Promise<void> {
     rows.value = [...missing.map((item) => toStrategyRow(item)), ...rows.value];
   } catch {
     // 战略承接不可用（无权限/模块异常）时不阻断目标编辑，只是不自动带入
-    if (strategyMergedKey.value === key) strategyMergedKey.value = "";
+    if (version === mergeSeq && strategyMergedKey.value === key) strategyMergedKey.value = "";
   }
 }
 
@@ -1283,6 +1290,9 @@ function validateBeforeSave(): boolean {
 }
 
 async function handleSave(): Promise<void> {
+  if (!canSaveDraft.value) return;
+  // 等战略承接行补齐后再生成 payload，避免保存快照缺少自动带入的行
+  if (mergePromise) await mergePromise;
   if (!canSaveDraft.value || !validateBeforeSave()) return;
   saving.value = true;
   try {
@@ -1303,6 +1313,9 @@ async function handleSave(): Promise<void> {
 }
 
 async function handleSubmit(): Promise<void> {
+  if (!canSubmit.value) return;
+  // 承接行的补齐会改变权重校验与 payload，先等它完成
+  if (mergePromise) await mergePromise;
   if (!canSubmit.value) return;
   const contractId = contract.value?.id;
   if (!contractId) {

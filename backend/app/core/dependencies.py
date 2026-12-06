@@ -223,10 +223,29 @@ async def _authenticate(
             raw_identity = default_identity
     auth.identity = raw_identity if isinstance(raw_identity, dict) else {}
     identity = EffectiveIdentity.parse(auth.identity)
-    active = identity and not (await service.list()).stale
+    # 只校验当前身份是否仍授予，不构建完整身份列表（认证链路的每请求开销）
+    active = bool(identity) and await service.is_active(identity)
     auth.permissions, auth.menu_ids = LoginService._collect_permissions(
         user_obj, identity_role_code=identity.role_code if active and identity else "",
     )
+    # 数据权限范围直接取本次已加载的角色，避免每个 Permission 查询再重复查一次角色表；
+    # 角色仍来自本次请求的数据库读取，权限变更的实时性不变。
+    raw_identity_dict = auth.identity if isinstance(auth.identity, dict) else None
+    identity_role_code = (
+        raw_identity_dict.get("role_code") if raw_identity_dict is not None else None
+    )
+    auth.data_scopes = {
+        int(role.data_scope)
+        for role in user_obj.roles
+        if role.status == 0
+        and not role.is_deleted
+        and bool(role.system_scope_enabled)
+        and (
+            raw_identity_dict is None
+            or role.duty_code is None
+            or role.code == identity_role_code
+        )
+    }
     if not active:
         auth.permissions = [perm for perm in auth.permissions if not perm.startswith("module_perf:") or perm == "module_perf:dashboard:query"]
     return auth

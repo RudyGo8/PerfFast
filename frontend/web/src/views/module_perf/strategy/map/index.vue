@@ -734,20 +734,23 @@ const detailDocked = computed(() => detailOpen.value && isWide.value);
 watch(detailDocked, (docked) => {
   const el = canvasRef.value;
   if (!el) return;
-  const nodes = Array.from(el.querySelectorAll<HTMLElement>(".vue-flow__node-map"));
-  if (!nodes.length) return;
-  const bounds = nodes.map((node) => node.getBoundingClientRect());
-  const minX = Math.min(...bounds.map((box) => box.left));
-  const maxRight = Math.max(...bounds.map((box) => box.right));
+  const ids = visibleIds();
+  if (!ids.length) return;
+  // 固定节点尺寸 + 当前视口即可算出屏幕坐标，不再逐节点 getBoundingClientRect 强制布局
+  const bounds = nodeBounds(ids);
+  if (!Number.isFinite(bounds.minX)) return;
+  const zoom = viewport.value.zoom;
+  const paneLeft = el.getBoundingClientRect().left;
+  const minX = paneLeft + viewport.value.x + bounds.minX * zoom;
+  const maxRight = paneLeft + viewport.value.x + bounds.maxX * zoom;
   const width = el.clientWidth + (docked ? -DETAIL_WIDTH : DETAIL_WIDTH);
   if (width <= 0) return;
-  const left = el.getBoundingClientRect().left;
   const padding = 40;
   const contentWidth = maxRight - minX;
   const shift =
     contentWidth <= width - padding * 2
-      ? left + width / 2 - (minX + maxRight) / 2
-      : left + padding - minX;
+      ? paneLeft + width / 2 - (minX + maxRight) / 2
+      : paneLeft + padding - minX;
   if (Math.abs(shift) < 1) return;
   const current = getViewport();
   void setViewport(
@@ -1089,17 +1092,26 @@ async function onPeriodChange(value: string) {
   loading.value = true;
   error.value = "";
   try {
-    let nextQuarter = periodQuarterCache.get(value);
-    if (!nextQuarter) {
-      // 顺带补全年度/部门选项：首屏请求未返回就切换年度时也不会丢失筛选来源
-      const res = await PerfStrategyAPI.getDashboard({ period: value, include_options: true });
-      if (res.data.data.options) options.value = res.data.data.options;
-      nextQuarter = res.data.data.quarter;
-      periodQuarterCache.set(value, nextQuarter);
+    const nextQuarter = periodQuarterCache.get(value);
+    if (nextQuarter) {
+      if (seq !== periodSeq) return;
+      quarter.value = nextQuarter;
+      await reloadTree(false, "entry");
+      return;
     }
+    // 未缓存季度时用 /map 一次拿齐季度、选项与完整树：原来要先仪表盘再串行取树
+    const res = await PerfStrategyAPI.getMap({
+      period: value,
+      level: "full",
+      dept_name: deptName.value || undefined,
+    });
     if (seq !== periodSeq) return;
-    quarter.value = nextQuarter;
-    await reloadTree(false, "entry");
+    const snapshot = res.data.data;
+    options.value = snapshot.options;
+    quarter.value = snapshot.quarter;
+    if (snapshot.period) periodQuarterCache.set(snapshot.period, snapshot.quarter);
+    ++treeSeq; // 作废切换前仍在途的树请求
+    await applyTree(snapshot.tree ?? [], "entry");
   } catch (err) {
     if (seq === periodSeq) {
       error.value = err instanceof Error ? err.message : t("module_perf.common.errorDesc");

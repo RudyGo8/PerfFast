@@ -675,8 +675,13 @@ function fillDetail(item: PerfScoreReviewItem) {
   adjustForm.ceo = { ...(item.ceo_adjust ?? { value: 0, reason: "" }) };
 }
 
+/** 请求序号：快速切换周期/阶段/关键词时，列表与详情都只认最新一轮 */
+let listSeq = 0;
+let detailSeq = 0;
+
 async function fetchList() {
   if (!periodCode.value) return;
+  const seq = ++listSeq;
   loading.value = true;
   error.value = false;
   try {
@@ -687,6 +692,7 @@ async function fetchList() {
       stage: stageFilter.value || undefined,
       keyword: keyword.value || undefined,
     });
+    if (seq !== listSeq) return;
     list.value = res.data.data?.items ?? [];
     if (!list.value.some((item) => item.id === activeId.value)) {
       activeId.value = list.value[0]?.id;
@@ -694,17 +700,18 @@ async function fetchList() {
       else detail.value = undefined;
     }
   } catch {
-    error.value = true;
+    if (seq === listSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === listSeq) loading.value = false;
   }
 }
 
 async function selectItem(item: PerfScoreReviewItem) {
   if (!item.id) return;
+  const seq = ++detailSeq;
   activeId.value = item.id;
   const res = await PerfReviewAPI.detailScoreReview(item.id);
-  fillDetail(res.data.data);
+  if (seq === detailSeq) fillDetail(res.data.data);
 }
 
 async function handleSave() {

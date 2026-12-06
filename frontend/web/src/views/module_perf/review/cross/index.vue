@@ -76,7 +76,8 @@
           :label="tab.label"
           :name="tab.value"
         >
-          <div class="flex min-h-0 flex-1 flex-col pb-3">
+          <!-- 只渲染当前 Tab 的表格：此前 4 个面板各挂一张完整表格，DOM 与渲染开销翻 4 倍 -->
+          <div v-if="activeType === tab.value" class="flex min-h-0 flex-1 flex-col pb-3">
             <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
               <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
               <ElButton size="small" type="primary" plain class="mt-2" @click="loadAll">
@@ -370,6 +371,9 @@ function levelOf(row: PerfCrossReviewSubmission, code: string) {
   return row.dimension_scores?.find((item) => item.code === code)?.level;
 }
 
+/** 请求序号：快速切换周期/关键词时，只允许最新一轮响应落到页面 */
+let requestSeq = 0;
+
 async function loadTemplate(force = false) {
   if (templateLoaded && !force) return;
   const res = await PerfReviewAPI.listCrossReviewTemplate();
@@ -378,59 +382,62 @@ async function loadTemplate(force = false) {
 }
 
 /** 部门列表随周期/关键词变化；模板与提交记录不依赖关键词。 */
-async function loadDepts() {
+async function loadDepts(seq: number) {
   const res = await PerfReviewAPI.listCrossReviewDept({
     period_code: periodCode.value,
     keyword: keyword.value || undefined,
   });
-  depts.value = res.data.data ?? [];
+  if (seq === requestSeq) depts.value = res.data.data ?? [];
 }
 
-async function loadSubmissions() {
+async function loadSubmissions(seq: number) {
   const res = await PerfReviewAPI.listCrossReviewSubmission({
     period_code: periodCode.value,
   });
-  submissions.value = res.data.data ?? [];
+  if (seq === requestSeq) submissions.value = res.data.data ?? [];
 }
 
 /** 关键词只过滤部门列表，模板与提交记录保持不动 */
 async function searchDepts() {
   if (!periodCode.value) return;
+  const seq = ++requestSeq;
   loading.value = true;
   error.value = false;
   try {
-    await loadDepts();
+    await loadDepts(seq);
   } catch {
-    error.value = true;
+    if (seq === requestSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) loading.value = false;
   }
 }
 
 async function loadPeriodScoped() {
   if (!periodCode.value) return;
+  const seq = ++requestSeq;
   loading.value = true;
   error.value = false;
   try {
-    await Promise.all([loadDepts(), loadSubmissions()]);
+    await Promise.all([loadDepts(seq), loadSubmissions(seq)]);
   } catch {
-    error.value = true;
+    if (seq === requestSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) loading.value = false;
   }
 }
 
 /** 刷新按钮：模板、部门、提交记录全部重新拉取。 */
 async function loadAll() {
   if (!periodCode.value) return;
+  const seq = ++requestSeq;
   loading.value = true;
   error.value = false;
   try {
-    await Promise.all([loadTemplate(true), loadDepts(), loadSubmissions()]);
+    await Promise.all([loadTemplate(true), loadDepts(seq), loadSubmissions(seq)]);
   } catch {
-    error.value = true;
+    if (seq === requestSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) loading.value = false;
   }
 }
 

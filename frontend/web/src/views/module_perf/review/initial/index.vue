@@ -462,20 +462,25 @@ async function openHistory() {
   }
 }
 
+/** 请求序号：快速切换周期时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+
 async function loadData() {
   if (!periodCode.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
     const res = await PerfReviewAPI.listInitialReview({ period_code: periodCode.value });
+    if (seq !== loadSeq) return;
     groups.value = res.data.data ?? [];
     if (!groups.value.some((group) => group.dept_id === activeDeptId.value)) {
       activeDeptId.value = groups.value[0]?.dept_id;
     }
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 

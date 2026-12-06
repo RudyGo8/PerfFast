@@ -218,3 +218,5 @@ class AuthSchema(BaseModel):
     identity: dict[str, Any] | None = Field(default=None, description="当前生效的绩效身份")
     # 会话编号（Redis key 后缀），身份切换等会话级操作需要回写会话
     session_id: str | None = Field(default=None, description="会话编号")
+    # 认证时从本次请求已加载的角色计算的数据权限范围；None 表示未计算，Permission 回退查库
+    data_scopes: set[int] | None = Field(default=None, description="角色数据权限范围", exclude=True)

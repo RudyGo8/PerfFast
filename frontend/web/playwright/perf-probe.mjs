@@ -27,6 +27,7 @@ const BASE = process.env.E2E_BASE_URL ?? "http://127.0.0.1:5180";
 const role = args.role ?? "head";
 const tag = args.tag ?? "run";
 const only = args.only ? String(args.only).split(",") : null;
+const repeat = Math.max(1, Number(args.repeat ?? 1));
 const pagesFile = args.pages ? String(args.pages) : resolve(here, "perf-pages.json");
 const pages = JSON.parse(readFileSync(pagesFile, "utf8")).filter(
   (item) => !only || only.includes(item.name)
@@ -38,6 +39,13 @@ const IDLE_MS = 500; // 连续 500ms 没有新请求视为网络空闲
 const MAX_WAIT_MS = 25_000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 最近秩百分位；样本为空返回 null */
+function percentile(values, p) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))];
+}
 
 async function snapshot(page) {
   return page.evaluate(() => {
@@ -177,12 +185,40 @@ function summarizeRequests(requests) {
   };
 }
 
-async function measure(page, recorder, label, action) {
+/** 页面主内容可操作：加载遮罩消失且表格/树/空态已出现 */
+async function waitReady(page, timeout = 15_000) {
+  await page
+    .waitForFunction(
+      () => {
+        const visible = (el) =>
+          el instanceof HTMLElement &&
+          el.offsetParent !== null &&
+          el.getBoundingClientRect().height > 0;
+        const masks = Array.from(document.querySelectorAll(".el-loading-mask")).some(visible);
+        if (masks) return false;
+        return Boolean(
+          document.querySelector(
+            ".el-table__row, .vue-flow__node, .workbench-section, .el-descriptions__body, .el-empty"
+          )
+        );
+      },
+      { timeout }
+    )
+    .catch(() => {});
+}
+
+async function measure(page, recorder, label, action, options = {}) {
   recorder.requests = [];
   recorder.inflight = 0;
   recorder.lastEvent = Date.now();
   const started = Date.now();
   if (action) await action();
+  // 可操作时间：主内容渲染完成（不等网络空闲）；网络空闲另行统计
+  let interactiveMs = null;
+  if (options.ready) {
+    await waitReady(page);
+    interactiveMs = await page.evaluate(() => performance.now());
+  }
   const idle = await waitIdle(recorder);
   await page.evaluate(
     () =>
@@ -194,6 +230,7 @@ async function measure(page, recorder, label, action) {
     label,
     idle,
     wallMs: Date.now() - started,
+    interactiveMs: interactiveMs == null ? null : Math.round(interactiveMs),
     ...metrics,
     ...summarizeRequests(requests),
     requests: requests.map((item) => ({
@@ -259,43 +296,77 @@ async function main() {
     let coldPage;
     let coldRecorder;
     try {
-      // 冷启动：新开标签页保证是全新文档，同时复用同一 context 的模块缓存与登录态。
+      // 冷启动：每个 run 新开标签页（全新文档），重复 N 次取 P50/P95。
       // Vite 有时在页面加载后推送一次 full-reload，导致整页请求翻倍；检测到多份
-      // Document 请求就重测，保证基线是单次文档加载。
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        coldPage = await context.newPage();
-        const coldCdp = await context.newCDPSession(coldPage);
-        await coldCdp.send("Network.enable");
-        coldRecorder = newRecorder();
-        attachNetwork(coldCdp, coldRecorder);
-        await coldPage.addInitScript(() => {
-          window.__perfLongTasks = [];
-          try {
-            new PerformanceObserver((list) => {
-              for (const entry of list.getEntries()) {
-                window.__perfLongTasks.push({ start: entry.startTime, dur: entry.duration });
-              }
-            }).observe({ type: "longtask", buffered: true });
-          } catch {
-            /* noop */
+      // Document 请求就重测，保证每次采样都是单次文档加载。
+      entry.coldRuns = [];
+      for (let run = 0; run < repeat; run += 1) {
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          coldPage = await context.newPage();
+          const coldCdp = await context.newCDPSession(coldPage);
+          await coldCdp.send("Network.enable");
+          coldRecorder = newRecorder();
+          attachNetwork(coldCdp, coldRecorder);
+          await coldPage.addInitScript(() => {
+            window.__perfLongTasks = [];
+            try {
+              new PerformanceObserver((list) => {
+                for (const entry of list.getEntries()) {
+                  window.__perfLongTasks.push({ start: entry.startTime, dur: entry.duration });
+                }
+              }).observe({ type: "longtask", buffered: true });
+            } catch {
+              /* noop */
+            }
+          });
+          const coldErrors = [];
+          coldPage.on("console", (msg) => {
+            if (msg.type() === "error") coldErrors.push(msg.text().slice(0, 300));
+          });
+          const cold = await measure(
+            coldPage,
+            coldRecorder,
+            "cold",
+            () => coldPage.goto(target, { waitUntil: "domcontentloaded" }),
+            { ready: true }
+          );
+          cold.consoleErrors = coldErrors;
+          const documents = cold.requests.filter((item) => item.type === "Document").length;
+          if (documents > 1) {
+            await coldPage.close();
+            coldPage = undefined;
+            await sleep(1000);
+            continue;
           }
-        });
-        const coldErrors = [];
-        coldPage.on("console", (msg) => {
-          if (msg.type() === "error") coldErrors.push(msg.text().slice(0, 300));
-        });
-        entry.attempts = attempt;
-        entry.cold = await measure(coldPage, coldRecorder, "cold", () =>
-          coldPage.goto(target, { waitUntil: "domcontentloaded" })
-        );
-        entry.cold.consoleErrors = coldErrors;
-        const documents = entry.cold.requests.filter((item) => item.type === "Document").length;
-        if (documents <= 1) break;
-        await coldPage.close();
-        coldPage = undefined;
-        await sleep(1000);
+          entry.attempts = attempt;
+          entry.coldRuns.push(cold);
+          break;
+        }
+        if (!coldPage) throw new Error("页面被反复重载，冷启动测量不可用");
+        if (run < repeat - 1) {
+          await coldPage.close();
+          coldPage = undefined;
+        }
       }
-      if (!coldPage) throw new Error("页面被反复重载，冷启动测量不可用");
+      if (!coldPage) throw new Error("冷启动采样失败");
+      entry.cold = entry.coldRuns[entry.coldRuns.length - 1];
+      const values = (key) =>
+        entry.coldRuns.map((run) => run[key]).filter((value) => typeof value === "number");
+      entry.summary = {
+        runs: entry.coldRuns.length,
+        interactive: {
+          p50: percentile(values("interactiveMs"), 0.5),
+          p95: percentile(values("interactiveMs"), 0.95),
+        },
+        idle: {
+          p50: percentile(values("wallMs"), 0.5),
+          p95: percentile(values("wallMs"), 0.95),
+        },
+        apiCount: {
+          p50: percentile(values("apiCount"), 0.5),
+          p95: percentile(values("apiCount"), 0.95),
+        },
+      };
 
       // 二次进入：先切到另一个页面，再切回当前页面，观察 KeepAlive 是否复用数据
       const visit = async (hash) => {
@@ -355,10 +426,12 @@ async function main() {
     entry.endedAtMs = Date.now();
     results.push(entry);
     const cold = entry.cold ?? {};
+    const summary = entry.summary ?? {};
     console.log(
-      `[${tag}] ${item.name} cold=${cold.wallMs ?? "-"}ms api=${cold.apiCount ?? "-"} ` +
-        `dup=${cold.duplicates?.length ?? "-"} reentry=${entry.reentry?.apiCount ?? "-"} ` +
-        `reenter=${entry.reenter?.apiCount ?? "-"} ${entry.error ? "ERROR" : ""}`
+      `[${tag}] ${item.name} interactive=${summary.interactive?.p50 ?? "-"}/${summary.interactive?.p95 ?? "-"}ms ` +
+        `idle=${summary.idle?.p50 ?? "-"}/${summary.idle?.p95 ?? "-"}ms ` +
+        `api=${summary.apiCount?.p50 ?? cold.apiCount ?? "-"} dup=${cold.duplicates?.length ?? "-"} ` +
+        `reentry=${entry.reentry?.apiCount ?? "-"} ${entry.error ? "ERROR" : ""}`
     );
   }
 

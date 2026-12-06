@@ -486,8 +486,12 @@ function removeJudge(index: number) {
   judgeScores.value.splice(index, 1);
 }
 
+/** 请求序号：快速切换周期/部门时，只允许最新一轮响应落到页面 */
+let loadSeq = 0;
+
 async function fetchList() {
   if (!periodCode.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
@@ -495,11 +499,12 @@ async function fetchList() {
       period_code: periodCode.value,
       dept_id: deptFilter.value,
     });
+    if (seq !== loadSeq) return;
     list.value = res.data.data ?? [];
   } catch {
-    error.value = true;
+    if (seq === loadSeq) error.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
