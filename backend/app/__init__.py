@@ -37,6 +37,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
     await SchedulerUtil.init_scheduler(redis=app.state.redis)
     logger.info("✅ 定时任务调度器 初始化完成")
     from app.modules.ai.agent.worker import start_agent_worker
+    from app.modules.perf.ai_tools import register_perf_tools
+    register_perf_tools()
     await start_agent_worker()
 
     console_start(

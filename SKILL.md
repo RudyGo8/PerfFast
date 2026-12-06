@@ -228,6 +228,11 @@ P3 起前端提供智能问答、会话列表、后台任务与全局悬浮助�
 浏览器验收：
 `pnpm exec playwright test playwright/agent-console.spec.ts --project=operations`。
 
+P4.1 起应用启动时注册绩效只读工具（`app/modules/perf/ai_tools/`），复用业务
+Service 与权限/数据范围，统一输入输出 Schema、证据事实与来源；不暴露写操作。
+清单与验收见 `docs/ai/perf-business-tools-p4.md`；增量测试：
+`uv run pytest tests/test_perf_ai_tools.py -q`。
+
 ---
 
 ## 6. RAG 向量检索

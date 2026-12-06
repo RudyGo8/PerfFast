@@ -1,0 +1,128 @@
+"""绩效业务工具的可信上下文：身份、页面范围、标准载荷与证据事实。
+
+工具只读：所有业务数据都经由现有 Service 查询，权限与数据范围由 Service 内部判定；
+这里仅把 Harness 的执行身份还原成 Service 需要的 ``AuthSchema``，并统一返回结构。
+"""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from app.common.enums import RET
+from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.exceptions import CustomException
+from app.modules.ai.harness.contracts import current_run
+
+PERF_DOMAIN = "perf"
+
+
+def tool_auth() -> AuthSchema:
+    """从当前 RunContext 还原业务身份；权限仍以登录态重新加载的结果为准。"""
+    ctx = current_run.get()
+    if ctx is None:
+        raise PermissionError("工具缺少可信执行上下文")
+    scope = dict(ctx.resolved_scope or {})
+    identity = dict(scope.get("identity") or {})
+    user = CoreUserSchema(
+        id=ctx.principal.user_id,
+        username=ctx.principal.username,
+        is_superuser=ctx.principal.is_superuser,
+        dept_id=identity.get("dept_id"),
+    )
+    return AuthSchema(
+        user=user,
+        is_admin=ctx.principal.is_superuser,
+        permissions=list(ctx.principal.permissions),
+        identity=identity,
+    )
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def page_defaults() -> dict[str, Any]:
+    """页面上下文里的部门/周期作为缺省值；显式参数优先。"""
+    ctx = current_run.get()
+    scope = dict(ctx.resolved_scope or {}) if ctx else {}
+    page = dict(scope.get("page_context") or {})
+    filters = dict(page.get("filters") or {})
+    identity = dict(scope.get("identity") or {})
+    return {
+        "dept_id": _as_int(filters.get("dept_id")) or _as_int(page.get("dept_id")) or identity.get("dept_id"),
+        "period_id": _as_int(filters.get("period_id")) or _as_int(page.get("period_id")),
+        "period_code": filters.get("period_code") or page.get("period_code") or None,
+    }
+
+
+def resolve_scope(*, dept_id: int | None = None, period_id: int | None = None, period_code: str | None = None) -> dict[str, Any]:
+    defaults = page_defaults()
+    return {
+        "dept_id": dept_id if dept_id is not None else defaults["dept_id"],
+        "period_id": period_id if period_id is not None else defaults["period_id"],
+        "period_code": period_code if period_code is not None else defaults["period_code"],
+        "identity": dict((current_run.get().resolved_scope or {}).get("identity") or {}) if current_run.get() else {},
+    }
+
+
+def fact(metric: str, subject: str, value: Any, unit: str = "", period: str = "") -> dict[str, Any]:
+    """业务事实：数值由 Service 返回，证据册按 ``required_domains`` 复核来源。"""
+    return {
+        "metric": metric,
+        "subject": subject,
+        "value": str(value),
+        "unit": unit,
+        "period": period,
+        "required_domains": [PERF_DOMAIN],
+        "path": "",
+    }
+
+
+def provenance(source_table: str, batch: str | None = None) -> list[dict[str, Any]]:
+    """只读查询的来源：实时库表快照，批次用周期或 live 标识。"""
+    return [
+        {
+            "domain": PERF_DOMAIN,
+            "source_system": "perf_fast",
+            "source_table": source_table,
+            "snapshot_at": datetime.now(UTC).isoformat(),
+            "batch_id": batch or "live",
+        }
+    ]
+
+
+def ok_payload(
+    scope: dict[str, Any],
+    data: dict[str, Any],
+    *,
+    source_table: str,
+    facts: list[dict[str, Any]] | None = None,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "scope": scope,
+        "data": data,
+        "facts": facts or [],
+        "provenance": provenance(source_table, batch=str(scope.get("period_code") or scope.get("period_id") or "live")),
+        "warnings": warnings or [],
+    }
+
+
+def error_payload(exc: Exception) -> dict[str, Any]:
+    """业务错误转步骤结果：权限不足进入 permission_denied，其余按无效结果处理。"""
+    if isinstance(exc, CustomException):
+        message = exc.msg
+        error_type = "permission_denied" if exc.code == RET.FORBIDDEN.code else "invalid_result"
+    elif isinstance(exc, PermissionError):
+        message = str(exc) or "无权限执行该查询"
+        error_type = "permission_denied"
+    else:
+        message = "业务查询失败，未取得可核验结果"
+        error_type = "invalid_result"
+    return {"status": "error", "error": message, "error_type": error_type, "data": {}, "facts": [], "provenance": []}

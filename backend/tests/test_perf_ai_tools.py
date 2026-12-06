@@ -1,0 +1,210 @@
+"""P4.1 绩效业务只读工具：注册契约、范围感知、权限与证据核验。"""
+
+import asyncio
+import inspect
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from app.common.enums import RET
+from app.core.base_schema import PageResultSchema
+from app.core.exceptions import CustomException
+from app.modules.ai.harness.contracts import Principal, RunContext, current_run
+from app.modules.ai.harness.evidence import EvidenceBook
+from app.modules.ai.harness.tools.gateway import ToolGateway
+from app.modules.ai.harness.tools.registry import TOOL_REGISTRY
+from app.modules.perf.ai_tools import TOOL_NAMES, register_perf_tools
+from app.modules.perf.ai_tools import tools as perf_tools
+from app.modules.perf.ai_tools.schemas import PerfToolResult
+
+ADMIN = {"kind": "admin", "role_code": "SUPER_ADMIN", "dept_id": None}
+
+
+class _Item(BaseModel):
+    id: int = 1
+    name: str = "item"
+    dept_id: int = 1
+    dept_name: str = "部门A"
+    period_code: str = "2026H2"
+    comprehensive_score: str | None = "80"
+    final_score: str | None = "85"
+
+
+class _DummyDb:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def _principal(*, superuser=True, permissions=frozenset()) -> Principal:
+    return Principal(user_id=1, username="tester", permissions=permissions, is_superuser=superuser)
+
+
+def _context(*, identity=None, filters=None, permissions=frozenset(), superuser=True) -> RunContext:
+    return RunContext(
+        principal=_principal(superuser=superuser, permissions=permissions),
+        allowed_tools=frozenset(TOOL_NAMES),
+        resolved_scope={
+            "identity": dict(identity or ADMIN),
+            "page_context": {"filters": dict(filters or {}), "title": "指标库"},
+        },
+    )
+
+
+def _run(coro, ctx):
+    token = current_run.set(ctx)
+    try:
+        return asyncio.run(coro)
+    finally:
+        current_run.reset(token)
+
+
+def _fake_page(items=None, total=None):
+    items = items or []
+    return PageResultSchema(page_no=1, page_size=10, total=total if total is not None else len(items), has_next=False, items=items)
+
+
+def test_tools_registered_as_readonly_with_schemas():
+    register_perf_tools()
+    for name in TOOL_NAMES:
+        spec = TOOL_REGISTRY.get(name)
+        assert spec is not None, name
+        assert spec.side_effect == "read"
+        assert spec.required_permissions, name
+        assert spec.output_schema is PerfToolResult, name
+        assert spec.evidence_domains == frozenset({"perf"}), name
+        assert spec.tool is not None
+
+
+def test_contract_tool_uses_page_scope_and_service(monkeypatch):
+    register_perf_tools()
+    captured = {}
+
+    class _FakeContractService:
+        def __init__(self, auth, db):
+            captured["auth"] = auth
+
+        async def page(self, page_no, page_size, search):
+            captured["search"] = search
+            return _fake_page([_Item()])
+
+    monkeypatch.setattr(perf_tools, "ContractService", _FakeContractService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    ctx = _context(filters={"dept_id": "7", "period_id": "3", "period_code": "2026H2"})
+
+    spec = TOOL_REGISTRY.get("perf_query_contracts")
+    payload = _run(spec.tool.ainvoke({}), ctx)
+
+    assert payload["status"] == "ok"
+    assert captured["search"].dept_id == 7
+    assert captured["search"].period_id == 3
+    assert captured["search"].period_code == "2026H2"
+    assert payload["scope"]["dept_id"] == 7
+    assert payload["facts"][0]["metric"] == "经营合约数量"
+    assert payload["provenance"][0]["domain"] == "perf"
+
+
+def test_summary_tool_produces_verifiable_evidence(monkeypatch):
+    register_perf_tools()
+
+    class _FakeSummaryService:
+        def __init__(self, auth, db):
+            pass
+
+        async def page(self, page_no, page_size, search):
+            return _fake_page([_Item(dept_id=7, dept_name="部门A", period_code="2026H2", comprehensive_score="88.5", final_score="90")])
+
+    monkeypatch.setattr(perf_tools, "SummaryService", _FakeSummaryService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    ctx = _context(filters={"period_code": "2026H2"})
+
+    spec = TOOL_REGISTRY.get("perf_query_summary")
+    payload = _run(spec.tool.ainvoke({}), ctx)
+    book = EvidenceBook("task-t")
+    added = book.add("perf_query_summary", payload)
+    report = book.report()
+
+    assert payload["status"] == "ok"
+    assert {item.metric for item in added} == {"综合得分", "绩效最终得分"}
+    assert all(item["verification_status"] == "verified" for item in report)
+    assert any(item["value"] == "88.5" for item in report)
+
+
+def test_tool_passes_identity_and_permissions_to_service(monkeypatch):
+    register_perf_tools()
+    seen = []
+
+    class _FakeSummaryService:
+        def __init__(self, auth, db):
+            seen.append((auth.identity.get("role_code"), auth.permissions))
+
+        async def page(self, page_no, page_size, search):
+            return _fake_page([])
+
+    monkeypatch.setattr(perf_tools, "SummaryService", _FakeSummaryService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    ctx = _context(
+        identity={"kind": "role", "role_code": "dept_head", "dept_id": 7},
+        permissions=frozenset({"module_perf:review:query"}),
+        superuser=False,
+    )
+    spec = TOOL_REGISTRY.get("perf_query_summary")
+    _run(spec.tool.ainvoke({}), ctx)
+    assert seen == [("dept_head", ["module_perf:review:query"])]
+
+
+def test_gateway_denies_tool_without_permission():
+    register_perf_tools()
+    ctx = _context(permissions=frozenset(), superuser=False)
+
+    async def call():
+        gateway = ToolGateway(TOOL_REGISTRY)
+        tools = await gateway.get_tools(allowed_local={"perf_query_summary"})
+        tool = next(item for item in tools if item.name == "perf_query_summary")
+        await tool.ainvoke({})
+
+    with pytest.raises(PermissionError):
+        _run(call(), ctx)
+
+
+def test_permission_error_maps_to_step_error(monkeypatch):
+    register_perf_tools()
+
+    class _Denied:
+        def __init__(self, auth, db):
+            pass
+
+        async def page(self, *args, **kwargs):
+            raise CustomException(msg="无权限查看绩效汇总", code=RET.FORBIDDEN.code)
+
+    monkeypatch.setattr(perf_tools, "SummaryService", _Denied)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    spec = TOOL_REGISTRY.get("perf_query_summary")
+    payload = _run(spec.tool.ainvoke({}), _context())
+    assert payload["status"] == "error"
+    assert payload["error_type"] == "permission_denied"
+
+
+def test_org_tool_reuses_real_service(test_client):
+    """真实 SQLite 种子库：组织查询走 DeptService，不直接查表。"""
+    register_perf_tools()
+    ctx = _context()
+    token = current_run.set(ctx)
+    try:
+        payload = asyncio.run(perf_tools._query_org())
+    finally:
+        current_run.reset(token)
+    assert payload["status"] == "ok"
+    assert payload["provenance"][0]["source_table"] == "sys_dept"
+    assert payload["facts"][0]["metric"] == "组织部门数量"
+    assert int(payload["facts"][0]["value"]) >= 1
+    assert isinstance(payload["data"]["items"], list)
+
+
+def test_tools_file_contains_no_direct_sql():
+    source = Path(inspect.getsourcefile(perf_tools)).read_text(encoding="utf-8")
+    for forbidden in ("select(", "db.execute(", "op.execute(", "text("):
+        assert forbidden not in source, forbidden
