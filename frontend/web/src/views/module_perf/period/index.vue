@@ -4,53 +4,44 @@
     <ElSplitter class="min-h-0 flex-1">
       <!-- 左侧：考核周期 -->
       <ElSplitterPanel size="320px" :min="260" :max="460">
-        <div class="h-full pr-2">
+        <div class="h-full pr-1">
           <ElCard class="fa-table-card mt-0 h-full" :body-style="{ padding: '12px' }">
             <div class="flex min-h-0 flex-1 flex-col">
               <div class="flex shrink-0 items-center justify-between gap-2">
                 <b class="text-sm">{{ t("module_perf.period.title") }}</b>
-                <div class="flex items-center gap-1">
-                  <ElButton
-                    link
-                    :icon="Refresh"
-                    :loading="loading"
-                    :title="t('module_perf.period.refresh')"
-                    @click="refreshData"
-                  />
-                  <ElButton
-                    v-hasPerm="'module_perf:period:add'"
-                    size="small"
-                    type="primary"
-                    plain
-                    :icon="Plus"
-                    :loading="periodCreateLoading"
-                    @click="handleAddPeriod"
-                  >
-                    {{ t("module_perf.period.createPeriod") }}
-                  </ElButton>
-                </div>
+                <ElButton
+                  v-hasPerm="'module_perf:period:add'"
+                  size="small"
+                  type="primary"
+                  plain
+                  :icon="Plus"
+                  :loading="periodCreateLoading"
+                  @click="handleAddPeriod"
+                >
+                  {{ t("module_perf.period.createPeriod") }}
+                </ElButton>
               </div>
 
               <ElInput
                 v-model="periodKeyword"
-                class="mt-2 shrink-0"
+                class="mt-1.5 shrink-0"
                 size="small"
                 clearable
                 :prefix-icon="Search"
                 :placeholder="t('module_perf.period.searchPeriod')"
               />
 
-              <ElScrollbar class="mt-2 min-h-0 flex-1">
+              <ElScrollbar v-loading="loading" class="mt-1.5 min-h-0 flex-1">
                 <ElEmpty
                   v-if="!filteredPeriods.length"
                   :image-size="56"
                   :description="t('module_perf.period.emptyPeriod')"
                 />
-                <div v-else class="flex flex-col gap-0.5 pr-1">
+                <div v-else class="flex flex-col pr-1">
                   <div
                     v-for="period in filteredPeriods"
                     :key="period.id"
-                    class="group flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 transition-colors"
+                    class="group flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 transition-colors"
                     :class="
                       period.id === activePeriodId
                         ? 'bg-(--el-color-primary-light-9)'
@@ -58,9 +49,9 @@
                     "
                     @click="selectPeriod(period)"
                   >
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5">
-                        <span class="truncate text-sm font-medium">
+                    <div class="min-w-0 flex-1 leading-5">
+                      <div class="flex items-center gap-1">
+                        <span class="truncate text-[13px] font-medium">
                           {{ period.period_code || "—" }}
                         </span>
                         <ElTag v-if="period.is_current" size="small" type="success" effect="plain">
@@ -115,7 +106,7 @@
 
       <!-- 右侧：排期 -->
       <ElSplitterPanel :min="560">
-        <div class="flex h-full min-h-0 min-w-0 flex-col pl-2">
+        <div class="flex h-full min-h-0 min-w-0 flex-col pl-1">
           <ElCard class="fa-table-card mt-0 min-h-0 flex-1" :body-style="{ padding: '0' }">
             <div
               class="flex shrink-0 items-center justify-between gap-2 border-b border-(--el-border-color-lighter) px-4 py-2.5"
@@ -191,7 +182,7 @@
               <ElSelect
                 v-model="scheduleFilters.status"
                 size="small"
-                class="w-32"
+                style="width: 128px"
                 clearable
                 :placeholder="t('module_perf.period.statusFilter')"
                 @change="loadSchedules"
@@ -206,7 +197,7 @@
               <ElInput
                 v-model="scheduleFilters.task_name"
                 size="small"
-                class="w-52"
+                style="width: 208px"
                 clearable
                 :placeholder="t('module_perf.period.taskKeyword')"
                 @clear="loadSchedules"
@@ -276,7 +267,7 @@
                     <div
                       v-for="task in group.tasks"
                       :key="task.id"
-                      class="flex flex-wrap items-center gap-3 border-t border-(--el-border-color-lighter) px-3 py-2"
+                      class="flex flex-wrap items-center gap-2 border-t border-(--el-border-color-lighter) px-3 py-1.5"
                     >
                       <ElIcon
                         class="schedule-drag-handle cursor-move text-(--el-text-color-secondary)"
@@ -286,8 +277,10 @@
                       >
                         <Rank />
                       </ElIcon>
-                      <div class="min-w-[200px] flex-1">
-                        <div class="text-sm">{{ task.task_name }}</div>
+                      <div class="min-w-0 flex-1">
+                        <div class="truncate text-sm" :title="task.task_name ?? ''">
+                          {{ task.task_name }}
+                        </div>
                         <div class="text-xs text-(--el-text-color-secondary)">
                           {{ task.start_date ?? "—" }} ~ {{ task.end_date ?? "—" }} ·
                           {{ task.work_days ?? 0 }} 工作日 ·
@@ -313,7 +306,7 @@
                       <ElSelect
                         :model-value="task.status"
                         size="small"
-                        class="w-28"
+                        style="width: 112px"
                         :disabled="!canEditSchedule"
                         @change="(value) => handleStatusChange(task, value)"
                       >
@@ -520,7 +513,7 @@ function taskBar(task: PerfScheduleItem) {
 
 const periodKeyword = ref("");
 
-const { data, loading, refreshData, refreshCreate, refreshUpdate } = useTable({
+const { data, loading, refreshCreate, refreshUpdate } = useTable({
   core: {
     apiFn: PerfPeriodAPI.listPeriod,
     apiParams: {

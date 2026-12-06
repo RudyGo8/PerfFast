@@ -19,6 +19,7 @@ from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.audit.audit_controller import PerfAuditRouter
 from app.modules.perf.contract.contract_controller import ContractRouter
 from app.modules.perf.dashboard.dashboard_controller import PerfDashboardRouter
+from app.modules.perf.data_center.controller import DataCenterRouter
 from app.modules.perf.demand.demand_controller import DemandRouter
 from app.modules.perf.inbox.controller import InboxRouter
 from app.modules.perf.index.controller import PerfIndexRouter
@@ -88,6 +89,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
     "/ai": [ChatRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter],
     "/perf": [
         PerfDashboardRouter,
+        DataCenterRouter,
         PerfDeptRouter,
         OrgMappingRouter,
         PerfFeishuDeptRouter,

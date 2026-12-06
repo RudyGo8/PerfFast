@@ -777,40 +777,9 @@ class InitialReviewSource:
 
     async def selects(self, ctx: InboxContext, kind: str, biz_id: int | None = None) -> list[Select]:
         if kind == KIND_TODO:
-            if ROLE_PRESIDENT_OFFICE_OPS not in ctx.role_codes:
-                return []
-            conditions: list[Any] = [
-                SelfEvalModel.is_deleted.is_(False),
-                SelfEvalModel.status == "submitted",
-                await period_dept_scope_filter(
-                    ctx.auth, ctx.db, SelfEvalModel.period_id, SelfEvalModel.dept_id
-                ),
-            ]
-            if biz_id is not None:
-                conditions.append(SelfEvalModel.dept_id == biz_id)
-            pending = (
-                select(
-                    SelfEvalModel.dept_id.label("dept_id"),
-                    SelfEvalModel.dept_name.label("dept_name"),
-                    SelfEvalModel.period_id.label("period_id"),
-                    func.max(func.coalesce(SelfEvalModel.submitted_at, SelfEvalModel.updated_time)).label("submitted_at"),
-                )
-                .where(*conditions)
-                .group_by(SelfEvalModel.dept_id, SelfEvalModel.dept_name, SelfEvalModel.period_id)
-            )
-            return [
-                item_select(
-                    biz_type=literal("initial_review", String()),
-                    biz_id=pending.c.dept_id,
-                    title=_concat(pending.c.dept_name, literal(" 指标初审", String())),
-                    status=literal("submitted", String()),
-                    submitted_at=pending.c.submitted_at,
-                    sort_time=pending.c.submitted_at,
-                    period_id=pending.c.period_id,
-                    dept_id=pending.c.dept_id,
-                    dept_name=pending.c.dept_name,
-                ).select_from(pending)
-            ]
+            # 初审已接入公共流程（图 3.1.2）：待办由 WorkflowEngineSource 按流程任务投影，
+            # 业务来源再按自评状态投影会与流程任务重复计数，因此这里不再产出待办。
+            return []
         if kind == KIND_DONE:
             done = (
                 select(

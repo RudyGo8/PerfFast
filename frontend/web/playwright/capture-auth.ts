@@ -20,6 +20,8 @@ import { accountForm, CAPTCHA, ensureIdentity } from "./login";
 
 const baseURL = resolveBaseURL();
 const accounts = readAccounts();
+/** 登录窗口的浏览器通道，与 playwright.config.ts 保持一致：默认内置 Chromium。 */
+const browserChannel = process.env.E2E_BROWSER_CHANNEL || undefined;
 
 function selectedNames(): string[] {
   const args = process.argv.slice(2);
@@ -48,7 +50,7 @@ async function stillValid(name: string, account: Account): Promise<boolean> {
 
 async function capture(name: string, account: Account): Promise<void> {
   const request = await apiRequest.newContext({ baseURL: baseURL.origin });
-  const browser = await chromium.launch({ headless: false });
+  const browser = await chromium.launch({ headless: false, channel: browserChannel });
   try {
     const captchaEnabled = (await (await request.get(CAPTCHA)).json()).data?.enable === true;
     const context = await browser.newContext({ baseURL: baseURL.origin, serviceWorkers: "block" });

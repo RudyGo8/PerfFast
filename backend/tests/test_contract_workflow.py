@@ -14,15 +14,25 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalLogModel,
+    ApprovalNodeModel,
+    WorkflowNotificationModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
+from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
@@ -121,6 +131,7 @@ async def _seed_business_data(
             return {
                 "dept_id": dept.id,
                 "period_id": period.id,
+                "strategy_root_id": theme.id if strategy_targets else None,
                 "strategy_ids": strategy_ids,
                 "library_id": library_id,
                 "limited_library_id": limited_library_id,
@@ -129,11 +140,66 @@ async def _seed_business_data(
         await engine.dispose()
 
 
+async def _cleanup_business_data(business: dict[str, Any]) -> None:
+    """删除本次 seed 产生的部门/周期/战略/指标与合约审批链，避免污染真实库。"""
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db, db.begin():
+            contract_ids = (await db.execute(select(ContractModel.id).where(ContractModel.dept_id == business["dept_id"]))).scalars().all()
+            instance_ids = []
+            if contract_ids:
+                instance_ids = (
+                    (
+                        await db.execute(
+                            select(ApprovalInstanceModel.id).where(
+                                ApprovalInstanceModel.biz_type == "contract",
+                                ApprovalInstanceModel.biz_id.in_(contract_ids),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            if instance_ids:
+                outbox_ids = (
+                    (
+                        await db.execute(
+                            select(WorkflowOutboxModel.id).where(
+                                WorkflowOutboxModel.aggregate_type == "instance",
+                                WorkflowOutboxModel.aggregate_id.in_([str(instance_id) for instance_id in instance_ids]),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if outbox_ids:
+                    await db.execute(delete(WorkflowNotificationModel).where(WorkflowNotificationModel.outbox_id.in_(outbox_ids)))
+                    await db.execute(delete(WorkflowOutboxModel).where(WorkflowOutboxModel.id.in_(outbox_ids)))
+                await db.execute(delete(ApprovalLogModel).where(ApprovalLogModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(WorkflowTaskModel).where(WorkflowTaskModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(ApprovalNodeModel).where(ApprovalNodeModel.instance_id.in_(instance_ids)))
+                await db.execute(delete(ApprovalInstanceModel).where(ApprovalInstanceModel.id.in_(instance_ids)))
+            if contract_ids:
+                await db.execute(delete(ContractModel).where(ContractModel.id.in_(contract_ids)))
+            if business.get("strategy_root_id"):
+                await db.execute(delete(StrategyModel).where(StrategyModel.id == business["strategy_root_id"]))
+            library_ids = [value for value in (business.get("library_id"), business.get("limited_library_id")) if value]
+            if library_ids:
+                await db.execute(delete(IndexLibraryModel).where(IndexLibraryModel.id.in_(library_ids)))
+            await db.execute(delete(DeptModel).where(DeptModel.id == business["dept_id"]))
+            await db.execute(delete(PeriodModel).where(PeriodModel.id == business["period_id"]))
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture
 def seed() -> Any:
+    created: list[dict[str, Any]] = []
+
     def _factory(*, strategy_targets: list[str] | None = None, with_library: bool = False) -> dict[str, Any]:
         suffix = uuid.uuid4().hex[:10]
-        return asyncio.run(
+        business = asyncio.run(
             _seed_business_data(
                 period_code=f"T{suffix[:8]}",
                 dept_code=f"T{suffix}",
@@ -141,8 +207,13 @@ def seed() -> Any:
                 with_library=with_library,
             )
         )
+        created.append(business)
+        return business
 
-    return _factory
+    yield _factory
+    if os.getenv("AI_INTEGRATION_PG") == "1":
+        for business in created:
+            asyncio.run(_cleanup_business_data(business))
 
 
 def _data(response: Any) -> Any:

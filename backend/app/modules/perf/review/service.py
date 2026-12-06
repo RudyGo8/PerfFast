@@ -23,6 +23,7 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.approval.workflow_constants import ACTION_APPROVE, ACTION_REJECT
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.constants import (
@@ -105,6 +106,12 @@ from .schema import (
     SummaryRuleOutSchema,
     SummaryScoreDistributionSchema,
     SummaryStatsSchema,
+)
+from .workflow import (
+    act_review_initial,
+    ensure_review_instance,
+    pending_review_instance,
+    start_review_initial,
 )
 
 # ==================== 口径常量 ====================
@@ -1010,6 +1017,27 @@ class ReviewService:
             row.updated_id = self._user_id
             submitted += 1
         await self.db.flush()
+        # 整批全部提交才发起初审流程：对照图 3.1.2「乙方提交审批 → 总裁办运营初审」
+        if submitted:
+            remaining = (
+                await self.db.execute(
+                    select(SelfEvalModel.id).where(
+                        SelfEvalModel.period_id == period.id,
+                        SelfEvalModel.dept_id == dept.id,
+                        SelfEvalModel.status != "submitted",
+                        SelfEvalModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                )
+            ).first()
+            if remaining is None:
+                await start_review_initial(
+                    self.db,
+                    self.auth,
+                    period_id=period.id,
+                    dept_id=dept.id,
+                    dept_name=dept.name,
+                    submit_count=max(row.submit_count for row in rows),
+                )
         await self._audit(
             AUDIT_TYPE_SUBMIT,
             AUDIT_MODULE_REVIEW,
@@ -1458,6 +1486,18 @@ class ReviewService:
         ).scalars().all()
         if not rows:
             raise CustomException(msg="未找到待初审的自评记录", code=RET.NOT_FOUND.code)
+        # 公共流程授权与推进：初审通过后实例进入 EMT 校准节点（图 3.1.2）
+        await ensure_review_instance(
+            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
+        )
+        await act_review_initial(
+            self.db,
+            self.auth,
+            period_id=period.id,
+            dept_id=dept.id,
+            action=ACTION_APPROVE,
+            comment="初审通过",
+        )
 
         score_by_target = {item.contract_target_id: item for item in data.scores if item.contract_target_id}
         score_by_name = {item.index_name: item for item in data.scores if not item.contract_target_id and item.index_name}
@@ -1590,6 +1630,17 @@ class ReviewService:
         ).scalars().all()
         if not rows:
             raise CustomException(msg="未找到待初审的自评记录", code=RET.NOT_FOUND.code)
+        await ensure_review_instance(
+            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
+        )
+        await act_review_initial(
+            self.db,
+            self.auth,
+            period_id=period.id,
+            dept_id=dept.id,
+            action=ACTION_REJECT,
+            comment=data.reason,
+        )
         for row in rows:
             row.status = "rejected"
             row.reject_reason = data.reason
@@ -1912,6 +1963,16 @@ class ReviewService:
         if row.review_stage == "emt":
             if not self._admin_override() and ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可通过此阶段评审", code=RET.FORBIDDEN.code)
+            # 图 3.1.2 的 EMT 校准节点：有在途实例才推进，历史批次保持原样
+            if await pending_review_instance(self.db, row.period_id, row.dept_id) is not None:
+                await act_review_initial(
+                    self.db,
+                    self.auth,
+                    period_id=row.period_id,
+                    dept_id=row.dept_id,
+                    action=ACTION_APPROVE,
+                    comment="EMT 校准通过",
+                )
             row.review_stage = "coo"
             row.status = "pending_coo"
             row.emt_reviewed_at = now
@@ -1958,6 +2019,15 @@ class ReviewService:
         if stage == "emt":
             if not self._admin_override() and ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可驳回此阶段评审", code=RET.FORBIDDEN.code)
+            if await pending_review_instance(self.db, row.period_id, row.dept_id) is not None:
+                await act_review_initial(
+                    self.db,
+                    self.auth,
+                    period_id=row.period_id,
+                    dept_id=row.dept_id,
+                    action=ACTION_REJECT,
+                    comment=reason,
+                )
             row.review_stage = "emt"
             row.status = "rejected"
         elif stage == "coo":

@@ -32,10 +32,10 @@ from .schema import (
 
 # 导航建议：页面关键词/匹配词 -> 路由
 _NAVIGATION_ROUTES: list[tuple[tuple[str, ...], str, str]] = [
-    (("用户管理", "用户"), "/system/user", "用户管理"),
+    (("用户管理", "用户"), "/perf-system/user", "用户管理"),
     (("角色管理", "角色"), "/system/role", "角色管理"),
     (("菜单管理", "菜单"), "/system/menu", "菜单管理"),
-    (("部门管理", "部门"), "/system/dept", "部门管理"),
+    (("考核组织", "部门管理", "部门"), "/ops/dept", "考核组织"),
     (("字典管理", "字典"), "/system/dict", "字典管理"),
     (("系统日志", "日志"), "/system/log", "系统日志"),
 ]

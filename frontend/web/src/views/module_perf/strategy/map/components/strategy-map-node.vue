@@ -269,7 +269,7 @@ const showProgress = computed(
 }
 
 .is-company .map-node__level {
-  color: rgb(255 255 255 / 62%);
+  color: rgb(255 255 255 / 70%);
   letter-spacing: 0.04em;
 }
 
@@ -280,7 +280,7 @@ const showProgress = computed(
   align-items: center;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   white-space: nowrap;
 }
 
@@ -289,18 +289,6 @@ const showProgress = computed(
   height: 6px;
   background: var(--state-color);
   border-radius: 50%;
-}
-
-.state-warning .map-node__state {
-  color: var(--el-color-warning);
-}
-
-.state-risk .map-node__state {
-  color: var(--map-risk, #f97316);
-}
-
-.state-severe .map-node__state {
-  color: var(--el-color-danger);
 }
 
 .state-not_reported .map-node__state-dot {
@@ -333,7 +321,7 @@ const showProgress = computed(
 }
 
 .is-level2 .map-node__level {
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .is-level2 .map-node__meta {
@@ -348,13 +336,13 @@ const showProgress = computed(
   overflow: hidden;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   white-space: nowrap;
 }
 
 .is-company .map-node__meta {
   min-height: 18px;
-  color: rgb(255 255 255 / 64%);
+  color: rgb(255 255 255 / 72%);
 }
 
 .map-node__owner,
@@ -377,7 +365,7 @@ const showProgress = computed(
   flex-shrink: 0;
   margin-left: auto;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-regular);
 }
 
 .map-node__bar {
@@ -411,7 +399,7 @@ const showProgress = computed(
   font-size: var(--font-size-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   cursor: pointer;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);

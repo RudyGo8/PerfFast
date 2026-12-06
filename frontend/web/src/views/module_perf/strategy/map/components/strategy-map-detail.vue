@@ -7,7 +7,8 @@
   <FaDrawer
     :model-value="modelValue"
     :title="t('module_perf.strategy.map.detailTitle')"
-    size="min(720px, 100vw)"
+    :size="size"
+    :resizable="false"
     drawer-class="strategy-detail-drawer"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -339,6 +340,7 @@ const props = defineProps<{
   period: string;
   quarter: string;
   canEdit: boolean;
+  size: string | number;
 }>();
 
 const emit = defineEmits<{
@@ -555,7 +557,7 @@ function levelLabelOf(item: MapNodeData) {
 .detail-root {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
   min-width: 0;
   overflow-x: clip;
 }
@@ -563,7 +565,7 @@ function levelLabelOf(item: MapNodeData) {
 .detail-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -576,7 +578,7 @@ function levelLabelOf(item: MapNodeData) {
 
 .detail-head__caliber {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .detail-head__title {
@@ -607,7 +609,7 @@ function levelLabelOf(item: MapNodeData) {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-regular);
+  color: var(--el-text-color-primary);
   white-space: nowrap;
   cursor: pointer;
   background: transparent;
@@ -637,7 +639,7 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .detail-summary {
-  padding: 2px 14px;
+  padding: 4px 16px;
   background: var(--el-fill-color-light);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
@@ -645,11 +647,11 @@ function levelLabelOf(item: MapNodeData) {
 
 .detail-summary__row {
   display: flex;
-  gap: 16px;
+  gap: 20px;
   align-items: flex-start;
   justify-content: space-between;
   min-width: 0;
-  padding: 10px 0;
+  padding: 12px 0;
 }
 
 .detail-summary__row + .detail-summary__row {
@@ -663,7 +665,7 @@ function levelLabelOf(item: MapNodeData) {
 .detail-summary__label {
   flex-shrink: 0;
   font-size: var(--font-size-data);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .detail-summary__value {
@@ -683,7 +685,7 @@ function levelLabelOf(item: MapNodeData) {
   -webkit-line-clamp: 3;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
-  color: var(--el-text-color-regular);
+  color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   -webkit-box-orient: vertical;
@@ -707,10 +709,10 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .detail-note {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -729,7 +731,7 @@ function levelLabelOf(item: MapNodeData) {
 .detail-pane {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
   min-width: 0;
 }
 
@@ -738,7 +740,7 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .detail-field > h3 {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
@@ -746,14 +748,14 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .detail-field--year {
-  margin-top: 16px;
+  margin-top: 20px;
 }
 
 .detail-text {
   margin: 0;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
-  color: var(--el-text-color-regular);
+  color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -779,9 +781,9 @@ function levelLabelOf(item: MapNodeData) {
 .quarter-item {
   position: relative;
   display: flex;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-  padding-bottom: 14px;
+  padding-bottom: 18px;
 }
 
 .quarter-item::before {
@@ -811,7 +813,7 @@ function levelLabelOf(item: MapNodeData) {
   height: 24px;
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   background: var(--el-fill-color);
   border-radius: 6px;
 }
@@ -821,18 +823,18 @@ function levelLabelOf(item: MapNodeData) {
   background: var(--el-color-primary);
 }
 
+/* 只有当前季度保留一张轻量卡片，其余季度直接排在时间线上，减少重复边框。 */
 .quarter-item__body {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+  padding: 1px 0 0;
 }
 
 .quarter-item.is-current .quarter-item__body {
-  background: color-mix(in srgb, var(--el-color-primary) 5%, var(--el-bg-color));
-  border-color: color-mix(in srgb, var(--el-color-primary) 38%, var(--el-border-color));
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--el-color-primary) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 26%, var(--el-border-color-lighter));
+  border-radius: 8px;
 }
 
 .quarter-item__head {
@@ -845,7 +847,7 @@ function levelLabelOf(item: MapNodeData) {
 
 .quarter-item__label {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .quarter-item__sub {
@@ -854,7 +856,7 @@ function levelLabelOf(item: MapNodeData) {
 
 .quarter-item__sub > span {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .quarter-item__sub > p {
@@ -867,7 +869,7 @@ function levelLabelOf(item: MapNodeData) {
   display: inline-block;
   margin-top: 6px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
 }
 
 .detail-index {
@@ -901,12 +903,12 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .detail-index__meta dt {
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .detail-index__meta dd {
   margin: 0;
-  color: var(--el-text-color-regular);
+  color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
 }
 
@@ -928,7 +930,7 @@ function levelLabelOf(item: MapNodeData) {
   display: flex;
   gap: 12px;
   min-width: 0;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
 }
 
 .relation-timeline__item::before {
@@ -958,7 +960,7 @@ function levelLabelOf(item: MapNodeData) {
   height: 24px;
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   border: 1px solid var(--el-border-color);
   border-radius: 50%;
 }
@@ -979,7 +981,7 @@ function levelLabelOf(item: MapNodeData) {
 
 .relation-timeline__level {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
 }
 
 .relation-timeline__name {
@@ -1026,6 +1028,10 @@ button.relation-timeline__name:hover {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+:global(.strategy-detail-drawer .core-overlay-drawer__title) {
+  font-weight: var(--font-weight-semibold);
 }
 
 :global(.strategy-detail-drawer .el-drawer__body) {

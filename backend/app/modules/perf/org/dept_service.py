@@ -134,7 +134,7 @@ class DeptService:
                 created_id=user_id, updated_id=user_id,
             )
             self.db.add(profile)
-        # 责任人快照由组织架构人员映射确认时同步，部门编辑只维护基础属性
+        # 责任人快照由考核组织人员映射确认时同步，部门编辑只维护基础属性
         profile.dept_type = data.dept_type
         profile.system_name = data.system_name
         profile.feishu_dept_id = data.feishu_dept_id

@@ -49,7 +49,7 @@ test.describe("P4 指标管理：菜单权限", () => {
     await expect(page.getByText("指标库").first()).toBeVisible();
   });
 
-  test("指标管理：按 index:manage 授权显示", async ({ page, account }) => {
+  test("指标申请：按 index:manage 授权显示", async ({ page, account }) => {
     const name = account.identityKey;
     const isOps = name.startsWith("role:president_office_ops");
     const isEmt = name.startsWith("role:emt");
@@ -68,15 +68,15 @@ test.describe("P4 指标管理：菜单权限", () => {
     expect(expectManage !== expectHidden, `身份 ${name} 未归类`).toBe(true);
 
     await openPage(page, "/#/index/management");
-    const visible = await menuItem(page, "指标管理").count();
+    const visible = await menuItem(page, "指标申请").count();
     if (expectManage) {
-      expect(visible, `${name} 应看到「指标管理」菜单`).toBeGreaterThan(0);
+      expect(visible, `${name} 应看到「指标申请」菜单`).toBeGreaterThan(0);
     } else {
-      expect(visible, `${name} 不应看到「指标管理」菜单`).toBe(0);
+      expect(visible, `${name} 不应看到「指标申请」菜单`).toBe(0);
     }
   });
 
-  test("指标变更审批：按 index:review 授权显示", async ({ page, account }) => {
+  test("指标审批：按 index:review 授权显示", async ({ page, account }) => {
     const name = account.identityKey;
     const expectReview =
       name.startsWith("role:president_office_ops") ||
@@ -86,11 +86,11 @@ test.describe("P4 指标管理：菜单权限", () => {
       name.startsWith("dept:editor");
 
     await openPage(page, "/#/index/change-approval");
-    const visible = await menuItem(page, "指标变更审批").count();
+    const visible = await menuItem(page, "指标审批").count();
     if (expectReview) {
-      expect(visible, `${name} 应看到「指标变更审批」`).toBeGreaterThan(0);
+      expect(visible, `${name} 应看到「指标审批」`).toBeGreaterThan(0);
     } else {
-      expect(visible, `${name} 不应看到「指标变更审批」`).toBe(0);
+      expect(visible, `${name} 不应看到「指标审批」`).toBe(0);
     }
   });
 

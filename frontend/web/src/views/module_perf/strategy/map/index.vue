@@ -4,7 +4,11 @@
   布局采用固定节点尺寸的 LR 分层（参考 G6 compact-box / ECharts tree 的紧凑树思路）。
 -->
 <template>
-  <div class="strategy-map fa-full-height flex flex-col" :class="{ 'is-dark': settings.isDark }">
+  <div
+    class="strategy-map fa-full-height flex flex-col"
+    :class="{ 'is-dark': settings.isDark, 'has-detail': detailOpen, 'is-wide': isWide }"
+    :style="{ '--map-detail-width': DETAIL_SIZE }"
+  >
     <!-- 筛选与操作 -->
     <ElCard
       class="map-toolbar-card fa-card-xs mt-0 shrink-0"
@@ -329,7 +333,9 @@
     <PerfStrategyMapDetail
       v-model="drawerVisible"
       :modal="false"
+      :modal-penetrable="true"
       :lock-scroll="false"
+      :size="DETAIL_SIZE"
       :node="selectedNode"
       :chain="detailChain"
       :period="period"
@@ -383,7 +389,7 @@ import {
   ZoomOut,
 } from "@element-plus/icons-vue";
 import { ElMessage, ElResult } from "element-plus";
-import { refDebounced } from "@vueuse/core";
+import { refDebounced, useMediaQuery } from "@vueuse/core";
 import FaFlowCanvasTools from "@/components/workflow/FaFlowCanvasTools.vue";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useSettingsStore } from "@/store/modules/setting.store";
@@ -430,6 +436,10 @@ const PROGRESS_GRADES: PerfStrategyProgressGrade[] = [
   "completed",
   "exceeded",
 ];
+/** 详情抽屉宽度：画布在宽屏下按同一宽度让位，避免被抽屉覆盖。 */
+const DETAIL_WIDTH = 680;
+const DETAIL_SIZE = `min(${DETAIL_WIDTH}px, 100vw)`;
+const DETAIL_DOCK_QUERY = "(min-width: 1440px)";
 const RISKY_STATES = new Set<MapState>(["attention", "warning", "risk", "severe"]);
 const STATE_COLORS: Record<MapState, string> = {
   normal: "var(--el-color-success)",
@@ -445,6 +455,8 @@ const { t } = useI18n();
 const labels = useStrategyFieldLabels();
 const { hasAuth } = useAuth();
 const settings = useSettingsStore();
+const isWide = useMediaQuery(DETAIL_DOCK_QUERY);
+const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 const canEdit = computed(() => hasAuth("module_perf:strategy:maintain"));
 
 const { zoomIn, zoomOut, setCenter, setViewport, getViewport } = useVueFlow();
@@ -709,6 +721,34 @@ const detailChain = computed<MapNodeData[]>(() => {
       : undefined;
   }
   return chain;
+});
+const detailOpen = computed(() => drawerVisible.value && !!selectedNode.value);
+const detailDocked = computed(() => detailOpen.value && isWide.value);
+
+/** 抽屉让位/复位时按剩余画布重新摆放当前可见节点：能放下就居中，超宽则左侧对齐。 */
+watch(detailDocked, (docked) => {
+  const el = canvasRef.value;
+  if (!el) return;
+  const nodes = Array.from(el.querySelectorAll<HTMLElement>(".vue-flow__node-map"));
+  if (!nodes.length) return;
+  const bounds = nodes.map((node) => node.getBoundingClientRect());
+  const minX = Math.min(...bounds.map((box) => box.left));
+  const maxRight = Math.max(...bounds.map((box) => box.right));
+  const width = el.clientWidth + (docked ? -DETAIL_WIDTH : DETAIL_WIDTH);
+  if (width <= 0) return;
+  const left = el.getBoundingClientRect().left;
+  const padding = 40;
+  const contentWidth = maxRight - minX;
+  const shift =
+    contentWidth <= width - padding * 2
+      ? left + width / 2 - (minX + maxRight) / 2
+      : left + padding - minX;
+  if (Math.abs(shift) < 1) return;
+  const current = getViewport();
+  void setViewport(
+    { ...current, x: current.x + shift },
+    { duration: reduceMotion.value ? 0 : 280 }
+  );
 });
 
 function visibleIds(): string[] {
@@ -1162,6 +1202,13 @@ onMounted(() => {
   --map-company-border: rgb(255 255 255 / 10%);
   --map-company-accent: #e64a19;
   --map-company-dot: #292e34;
+
+  transition: padding-right 0.28s ease;
+}
+
+/* 宽屏把右侧抽屉的宽度让出来：画布只占剩余空间，不再伸到抽屉下面。 */
+.strategy-map.is-wide.has-detail {
+  padding-right: var(--map-detail-width);
 }
 
 .strategy-map.is-dark {
@@ -1501,6 +1548,10 @@ onMounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .strategy-map {
+    transition: none;
+  }
+
   .map-columns__item {
     transition: none;
   }

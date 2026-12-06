@@ -1,28 +1,53 @@
-<!-- 字段权限：对象 × 字段 × 角色 矩阵，按对象全量保存 -->
+<!--
+  字段权限：对象 × 字段 × 角色矩阵。
+  - 单元格按「可编辑 / 只读 / 隐藏」展示，点击才出现下拉，不再整表常驻下拉框；
+    没有落库配置的格子显示「未配置」，保存时不回传，仍由服务端基线规则生效；
+  - 逐格与载入基线比对，底栏显示修改数量，保存前二次确认差异，可整表放弃修改；
+  - 保存仍按对象全量覆盖，人员级配置（target_type 非 role）原样回传，默认权限规则不变。
+-->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-sm">{{ t("module_perf.fieldPerm.object") }}</span>
-          <ElSelect
-            v-model="objectCode"
-            class="w-56"
-            placeholder="请选择业务对象"
-            @change="loadConfig"
-          >
-            <ElOption
-              v-for="item in objectOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </ElSelect>
+    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '10px 16px' }">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span class="text-sm text-(--el-text-color-secondary)">
+          {{ t("module_perf.fieldPerm.object") }}
+        </span>
+        <ElSelect
+          v-model="objectCode"
+          style="width: 220px"
+          :placeholder="t('module_perf.fieldPerm.emptyObject')"
+          @change="loadConfig"
+        >
+          <ElOption
+            v-for="item in objectOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+        <span class="ml-3 text-sm text-(--el-text-color-secondary)">
+          {{ t("module_perf.fieldPerm.roleFilter") }}
+        </span>
+        <ElSelect
+          v-model="roleFilter"
+          multiple
+          collapse-tags
+          clearable
+          :max-collapse-tags="2"
+          style="width: 240px"
+          :placeholder="t('module_perf.fieldPerm.allRoles')"
+        >
+          <ElOption
+            v-for="item in roleOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+        <div class="ml-auto flex items-center gap-2">
           <ElButton :icon="Refresh" :loading="loading" @click="loadConfig">
             {{ t("module_perf.fieldPerm.refresh") }}
           </ElButton>
-        </div>
-        <div class="flex items-center gap-2">
           <ElButton
             v-hasPerm="'module_perf:field_perm:edit'"
             :disabled="!canEdit || !objectCode"
@@ -31,10 +56,78 @@
           >
             {{ t("module_perf.fieldPerm.init") }}
           </ElButton>
+        </div>
+      </div>
+      <!-- 状态图例：与单元格渲染共用 LEVEL_META -->
+      <div class="mt-2 flex flex-wrap items-center gap-4 text-xs">
+        <span
+          v-for="level in LEVEL_META"
+          :key="level.value"
+          class="inline-flex items-center gap-1"
+          :class="level.class"
+        >
+          <ElIcon :size="12"><component :is="level.icon" /></ElIcon>
+          {{ t(level.labelKey) }}
+        </span>
+        <span class="text-(--el-text-color-secondary)">
+          {{ t("module_perf.fieldPerm.cellHint") }}
+        </span>
+      </div>
+    </ElCard>
+
+    <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
+      <div class="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
+        <div class="flex min-w-0 items-center gap-2">
+          <b class="text-sm">{{ t("module_perf.fieldPerm.matrixTitle") }}</b>
+          <span class="text-xs text-(--el-text-color-secondary)">
+            {{
+              t("module_perf.fieldPerm.matrixSize", {
+                fields: rows.length,
+                roles: visibleRoles.length,
+              })
+            }}
+          </span>
+        </div>
+      </div>
+
+      <FaTable :loading="loading" :data="rows" :columns="matrixColumns" :empty-text="emptyText">
+        <template #role-cell="{ row, prop }">
+          <PerfEditableCell
+            v-model="row.values[prop]"
+            type="select"
+            :options="levelOptions"
+            :editable="canEdit"
+            :dirty="isDirty(row, prop)"
+          >
+            <template #display="{ value }">
+              <span class="inline-flex items-center gap-1" :class="levelMeta(value).class">
+                <ElIcon :size="12"><component :is="levelMeta(value).icon" /></ElIcon>
+                {{ t(levelMeta(value).labelKey) }}
+              </span>
+            </template>
+          </PerfEditableCell>
+        </template>
+      </FaTable>
+
+      <div
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--el-border-color-lighter) px-4 py-2"
+      >
+        <span
+          class="text-xs"
+          :class="
+            changedCells.length ? 'text-(--el-color-warning)' : 'text-(--el-text-color-secondary)'
+          "
+        >
+          {{ t("module_perf.fieldPerm.changed", { count: changedCells.length }) }}
+        </span>
+        <div class="flex items-center gap-2">
+          <ElButton :disabled="!changedCells.length" @click="handleDiscard">
+            {{ t("module_perf.fieldPerm.discard") }}
+          </ElButton>
           <ElButton
             v-hasPerm="'module_perf:field_perm:edit'"
             type="primary"
-            :disabled="!canEdit || !objectCode"
+            :disabled="!canEdit || !changedCells.length"
             :loading="saving"
             @click="handleSave"
           >
@@ -42,21 +135,6 @@
           </ElButton>
         </div>
       </div>
-    </ElCard>
-
-    <ElCard class="fa-table-card">
-      <FaTable :loading="loading" :data="rows" :columns="matrixColumns" :empty-text="emptyText">
-        <template #role-cell="{ row, prop }">
-          <ElSelect v-model="row.values[prop]" size="small" :disabled="!canEdit">
-            <ElOption
-              v-for="level in levelOptions"
-              :key="level.value"
-              :label="level.label"
-              :value="level.value"
-            />
-          </ElSelect>
-        </template>
-      </FaTable>
     </ElCard>
   </div>
 </template>
@@ -67,7 +145,8 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { EditPen, Hide, Minus, Refresh, View } from "@element-plus/icons-vue";
+import type { Component } from "vue";
 import PerfFieldPermAPI, {
   type FieldPermItem,
   type FieldPermObject,
@@ -75,16 +154,27 @@ import PerfFieldPermAPI, {
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
 import type { FieldPermissionLevel, FieldPermissionObjectCode } from "@/api/module_perf/types";
 import FaTable from "@/components/tables/fa-table/index.vue";
+import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
 import type { ColumnOption } from "@/types/component";
 import { ElMessage } from "element-plus";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
 
+/** 空串表示该「字段×角色」没有落库配置，服务端按基线规则生效，页面不臆造等级 */
+type CellLevel = FieldPermissionLevel | "";
+
 interface MatrixRow {
   field_code: string;
   field_name: string;
-  values: Record<string, FieldPermissionLevel>;
+  values: Record<string, CellLevel>;
+}
+
+interface ChangedCell {
+  fieldName: string;
+  roleName: string;
+  from: CellLevel;
+  to: CellLevel;
 }
 
 const objects = ref<FieldPermObject[]>([]);
@@ -96,8 +186,57 @@ const preservedItems = ref<FieldPermItem[]>([]);
 const loading = ref(false);
 const saving = ref(false);
 const initLoading = ref(false);
+/** 角色筛选：空表示展示全部角色列 */
+const roleFilter = ref<string[]>([]);
+/** 载入时的权限基线，用于「已修改未保存」标记与保存前差异 */
+const baseline = ref<Record<string, CellLevel>>({});
 
 const canEdit = computed(() => hasAuth("module_perf:field_perm:edit"));
+
+/** 三态 + 未配置：颜色与图标语义固定，单元格、图例共用 */
+const LEVEL_META: Array<{
+  value: CellLevel;
+  labelKey: string;
+  icon: Component;
+  class: string;
+}> = [
+  {
+    value: "edit",
+    labelKey: "module_perf.fieldLevel.edit",
+    icon: EditPen,
+    class: "text-(--el-color-success)",
+  },
+  {
+    value: "read",
+    labelKey: "module_perf.fieldLevel.read",
+    icon: View,
+    class: "text-(--el-text-color-secondary)",
+  },
+  {
+    value: "hidden",
+    labelKey: "module_perf.fieldLevel.hidden",
+    icon: Hide,
+    class: "text-(--el-color-warning)",
+  },
+  {
+    value: "",
+    labelKey: "module_perf.fieldPerm.unconfigured",
+    icon: Minus,
+    class: "text-(--el-text-color-placeholder)",
+  },
+];
+
+function levelMeta(value?: string): (typeof LEVEL_META)[number] {
+  return LEVEL_META.find((item) => item.value === (value ?? "")) ?? LEVEL_META[3]!;
+}
+
+/** 下拉只提供三种真实等级；未配置格子被选中后即落库 */
+const levelOptions = computed(() =>
+  LEVEL_META.filter((item) => item.value !== "").map((item) => ({
+    label: t(item.labelKey),
+    value: item.value,
+  }))
+);
 
 const objectOptions = computed(() =>
   objects.value
@@ -108,11 +247,17 @@ const objectOptions = computed(() =>
     }))
 );
 
-const levelOptions = computed(() => [
-  { label: t("module_perf.fieldLevel.hidden"), value: "hidden" as FieldPermissionLevel },
-  { label: t("module_perf.fieldLevel.read"), value: "read" as FieldPermissionLevel },
-  { label: t("module_perf.fieldLevel.edit"), value: "edit" as FieldPermissionLevel },
-]);
+const roleOptions = computed(() =>
+  roles.value
+    .filter((role) => role.code)
+    .map((role) => ({ label: role.name ?? String(role.code), value: String(role.code) }))
+);
+
+const visibleRoles = computed(() => {
+  const all = roles.value.filter((role) => role.code);
+  if (!roleFilter.value.length) return all;
+  return all.filter((role) => roleFilter.value.includes(String(role.code)));
+});
 
 const matrixColumns = computed<ColumnOption[]>(() => [
   {
@@ -126,26 +271,67 @@ const matrixColumns = computed<ColumnOption[]>(() => [
         h("div", { class: "text-xs text-(--el-text-color-secondary)" }, row.field_code),
       ]),
   },
-  ...roles.value
-    .filter((role) => role.code)
-    .map((role) => ({
-      prop: role.code as string,
-      label: role.name ?? role.code ?? "",
-      width: 150,
-      align: "center" as const,
-      useSlot: true,
-      slotName: "role-cell",
-    })),
+  ...visibleRoles.value.map((role) => ({
+    prop: role.code as string,
+    label: role.name ?? role.code ?? "",
+    width: 150,
+    align: "center" as const,
+    useSlot: true,
+    slotName: "role-cell",
+  })),
 ]);
 
 const emptyText = computed(() =>
   objectCode.value ? t("module_perf.fieldPerm.emptyField") : t("module_perf.fieldPerm.emptyObject")
 );
 
+function baselineKey(fieldCode: string, roleCode: string) {
+  return `${fieldCode}:${roleCode}`;
+}
+
+function isDirty(
+  row: { field_code?: string; values: Record<string, FieldPermissionLevel> },
+  role: string
+) {
+  if (!row.field_code) return false;
+  const before = baseline.value[baselineKey(row.field_code, role)] ?? "";
+  return (row.values[role] ?? "") !== before;
+}
+
+/** 全部未保存的逐格改动，用于底栏计数与保存前差异 */
+const changedCells = computed<ChangedCell[]>(() => {
+  const result: ChangedCell[] = [];
+  for (const row of rows.value) {
+    for (const role of roles.value) {
+      if (!role.code) continue;
+      const code = String(role.code);
+      const before = baseline.value[baselineKey(row.field_code, code)] ?? "";
+      const after = row.values[code] ?? "";
+      if (before === after) continue;
+      result.push({
+        fieldName: row.field_name,
+        roleName: role.name ?? code,
+        from: before,
+        to: after,
+      });
+    }
+  }
+  return result;
+});
+
+function escapeHtml(text: string) {
+  return text.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string
+  );
+}
+
 async function loadConfig() {
   if (!objectCode.value) {
     rows.value = [];
     preservedItems.value = [];
+    baseline.value = {};
     return;
   }
   loading.value = true;
@@ -170,13 +356,18 @@ async function loadConfig() {
           values: Object.fromEntries(
             roles.value
               .filter((role) => role.code)
-              .map((role) => [
-                String(role.code),
-                levelMap.get(`${fieldCode}:${role.code}`) ?? "edit",
-              ])
-          ) as Record<string, FieldPermissionLevel>,
+              .map((role) => [String(role.code), levelMap.get(`${fieldCode}:${role.code}`) ?? ""])
+          ) as Record<string, CellLevel>,
         };
       });
+    baseline.value = Object.fromEntries(
+      rows.value.flatMap((row) =>
+        Object.entries(row.values).map(([roleCode, level]) => [
+          baselineKey(row.field_code, roleCode),
+          level,
+        ])
+      )
+    );
   } finally {
     loading.value = false;
   }
@@ -184,17 +375,51 @@ async function loadConfig() {
 
 async function handleSave() {
   const code = objectCode.value;
-  if (!code) return;
+  if (!code || !changedCells.value.length) return;
+  const changes = changedCells.value;
+  const preview = changes
+    .slice(0, 12)
+    .map(
+      (item) =>
+        `<li style="margin-bottom:2px">${escapeHtml(item.fieldName)} · ${escapeHtml(item.roleName)}：${t(levelMeta(item.from).labelKey)} → ${t(levelMeta(item.to).labelKey)}</li>`
+    )
+    .join("");
+  const more =
+    changes.length > 12
+      ? `<li>${escapeHtml(t("module_perf.fieldPerm.saveConfirmMore", { count: changes.length - 12 }))}</li>`
+      : "";
+  try {
+    await ElMessageBox.confirm(
+      `<div>${escapeHtml(t("module_perf.fieldPerm.saveConfirmIntro", { count: changes.length }))}</div>` +
+        `<ul style="max-height:220px;overflow:auto;padding-left:18px;margin:6px 0 0;list-style:disc">${preview}${more}</ul>`,
+      t("module_perf.fieldPerm.saveConfirmTitle"),
+      {
+        dangerouslyUseHTMLString: true,
+        type: "warning",
+        confirmButtonText: t("module_perf.fieldPerm.save"),
+        cancelButtonText: t("common.cancel"),
+      }
+    );
+  } catch {
+    return;
+  }
+  // 未配置的格子不回传：整表按对象覆盖后，缺行仍由服务端基线规则生效
   const items: FieldPermItem[] = rows.value.flatMap((row) =>
     roles.value
       .filter((role) => role.code)
-      .map((role) => ({
-        object_code: code,
-        field_code: row.field_code,
-        target_type: "role" as const,
-        target_value: String(role.code),
-        permission_level: row.values[String(role.code)] ?? "edit",
-      }))
+      .flatMap((role) => {
+        const level = row.values[String(role.code)] ?? "";
+        if (!level) return [];
+        return [
+          {
+            object_code: code,
+            field_code: row.field_code,
+            target_type: "role" as const,
+            target_value: String(role.code),
+            permission_level: level,
+          },
+        ];
+      })
   );
   saving.value = true;
   try {
@@ -207,6 +432,23 @@ async function handleSave() {
   } finally {
     saving.value = false;
   }
+}
+
+/** 放弃修改：只回滚到本次载入的基线，不请求后端 */
+async function handleDiscard() {
+  if (!changedCells.value.length) return;
+  try {
+    await confirmAction(t("module_perf.fieldPerm.discardConfirm"));
+  } catch {
+    return;
+  }
+  rows.value.forEach((row) => {
+    for (const role of roles.value) {
+      if (!role.code) continue;
+      const code = String(role.code);
+      row.values[code] = baseline.value[baselineKey(row.field_code, code)] ?? "";
+    }
+  });
 }
 
 async function handleInit() {

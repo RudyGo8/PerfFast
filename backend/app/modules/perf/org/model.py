@@ -9,7 +9,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Computed, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Computed, ForeignKey, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base_model import JSONType, ModelMixin, UserMixin
@@ -96,6 +96,13 @@ class FeishuDeptModel(ModelMixin, UserMixin):
     leader_open_id: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, comment="部门负责人 open_id")
     leader_name: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, comment="部门负责人姓名")
     member_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="成员数")
+    member_count_synced: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+        comment="成员数是否由同步入参提供（false 表示未同步，不按 0 人展示）",
+    )
     dept_path: Mapped[list | None] = mapped_column(JSONType, default=None, nullable=True, comment="部门路径（open_id 数组）")
     dept_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="部门层级")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active", comment="状态（active/inactive）")

@@ -64,7 +64,7 @@
         </div>
         <div class="mb-3 text-sm text-(--el-text-color-secondary)">
           周期责任角色（部门负责人、分管 EMT、人力
-          BP、签约甲方）由组织架构人员映射维护，此处只授予其他业务角色。
+          BP、签约甲方）由考核组织人员映射维护，此处只授予其他业务角色。
         </div>
         <FaForm
           :key="grantFormRenderKey"
@@ -328,7 +328,7 @@ function grantKey(roleCode: string) {
   return `role_${roleCode}`;
 }
 
-/** 周期责任角色由组织架构人员映射维护，此处只授予其余业务角色 */
+/** 周期责任角色由考核组织人员映射维护，此处只授予其余业务角色 */
 const editableRoles = computed(() =>
   roles.value.filter((role) => role.code && !role.period_managed)
 );

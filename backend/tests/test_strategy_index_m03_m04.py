@@ -12,20 +12,30 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema, CoreUserSchema
-from app.modules.perf.approval.model import ApprovalInstanceModel, WorkflowTaskModel
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalLogModel,
+    ApprovalNodeModel,
+    WorkflowNotificationModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
 from app.modules.perf.index.change_service import IndexChangeService, _engine_task_probe
 from app.modules.perf.index.constants import INDEX_BIZ_TYPE, STATUS_APPROVED
-from app.modules.perf.index.model import IndexChangeModel
+from app.modules.perf.index.model import IndexChangeModel, IndexLibraryModel
 from app.modules.perf.org.scope import get_user_role_codes
+from app.modules.perf.strategy.model import StrategyModel
+from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
 
 BASE = "/api/v1"
@@ -58,6 +68,61 @@ def applicant(_api_client):
     return {"Authorization": f"Bearer {resp.json()['data']['access_token']}"}
 
 
+_CREATED_DEPTS: list[int] = []
+_CREATED_STRATEGIES: list[int] = []
+_CREATED_INDEXES: list[int] = []
+_CREATED_CHANGES: list[int] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _cleanup_created_rows():
+    """真实库模式下清理本模块创建的部门/战略/指标/审批链；SQLite 临时库无需处理。"""
+    yield
+    if os.getenv("AI_INTEGRATION_PG") == "1":
+        asyncio.run(_delete_created_rows())
+
+
+async def _delete_created_rows() -> None:
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db, db.begin():
+            if _CREATED_CHANGES:
+                instance_ids = (
+                    (
+                        await db.execute(
+                            select(ApprovalInstanceModel.id).where(
+                                ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+                                ApprovalInstanceModel.biz_id.in_(_CREATED_CHANGES),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if instance_ids:
+                    outbox_ids = (await db.execute(select(WorkflowOutboxModel.id).where(WorkflowOutboxModel.aggregate_id.in_([str(instance_id) for instance_id in instance_ids])))).scalars().all()
+                    if outbox_ids:
+                        await db.execute(delete(WorkflowNotificationModel).where(WorkflowNotificationModel.outbox_id.in_(outbox_ids)))
+                        await db.execute(delete(WorkflowOutboxModel).where(WorkflowOutboxModel.id.in_(outbox_ids)))
+                    await db.execute(delete(ApprovalLogModel).where(ApprovalLogModel.instance_id.in_(instance_ids)))
+                    await db.execute(delete(WorkflowTaskModel).where(WorkflowTaskModel.instance_id.in_(instance_ids)))
+                    await db.execute(delete(ApprovalNodeModel).where(ApprovalNodeModel.instance_id.in_(instance_ids)))
+                    await db.execute(delete(ApprovalInstanceModel).where(ApprovalInstanceModel.id.in_(instance_ids)))
+                await db.execute(delete(IndexChangeModel).where(IndexChangeModel.id.in_(_CREATED_CHANGES)))
+            if _CREATED_STRATEGIES:
+                await db.execute(delete(StrategyModel).where(StrategyModel.id.in_(_CREATED_STRATEGIES)))
+            if _CREATED_INDEXES:
+                await db.execute(delete(IndexLibraryModel).where(IndexLibraryModel.id.in_(_CREATED_INDEXES)))
+            if _CREATED_DEPTS:
+                await db.execute(delete(DeptModel).where(DeptModel.id.in_(_CREATED_DEPTS)))
+        _CREATED_DEPTS.clear()
+        _CREATED_STRATEGIES.clear()
+        _CREATED_INDEXES.clear()
+        _CREATED_CHANGES.clear()
+    finally:
+        await engine.dispose()
+
+
 def _unique(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex[:8]}"
 
@@ -65,7 +130,9 @@ def _unique(prefix: str) -> str:
 def _create_dept(test_client, headers, name: str) -> int:
     """建一个一级考核部门（`D-` 前缀才进入承接部门/取数源选项）。"""
     payload = {"name": name, "code": f"DTEST{uuid4().hex[:10].upper()}", "order": 1, "status": 0}
-    return int(_data(test_client.post(f"{BASE}/perf/dept/create", json=payload, headers=headers))["id"])
+    dept_id = int(_data(test_client.post(f"{BASE}/perf/dept/create", json=payload, headers=headers))["id"])
+    _CREATED_DEPTS.append(dept_id)
+    return dept_id
 
 
 def _approve_pending(change_id: int) -> None:
@@ -101,9 +168,7 @@ async def _approve_pending_tasks(change_id: int) -> None:
                 assert task is not None, f"流程已无待办任务但申请未通过: {change.status}"
                 user = await db.get(UserModel, task.assignee_id)
                 assert user is not None, f"待办处理人不存在: {task.assignee_id}"
-                identity = (
-                    {"kind": "role", "role_code": task.assignee_role} if task.assignee_role else None
-                )
+                identity = {"kind": "role", "role_code": task.assignee_role} if task.assignee_role else None
                 auth = AuthSchema(user=CoreUserSchema.model_validate(user), identity=identity)
                 await IndexChangeService(auth, db).approve(change_id, None)
             raise AssertionError("审批轮次超过预期，流程未收敛")
@@ -122,9 +187,12 @@ def _create_index(test_client, headers, applicant, name: str, index_type: str = 
         **extra,
     }
     change = _data(test_client.post(f"{BASE}/perf/index/create", json=payload, headers=applicant))
+    _CREATED_CHANGES.append(int(change["id"]))
     _approve_pending(int(change["id"]))
     approved = _data(test_client.get(f"{BASE}/perf/index/change/detail/{change['id']}", headers=headers))
-    return int(approved["index_id"])
+    index_id = int(approved["index_id"])
+    _CREATED_INDEXES.append(index_id)
+    return index_id
 
 
 # ============================ M04 指标库 ============================
@@ -168,6 +236,7 @@ def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers,
             headers=auth_headers,
         )
     )
+    _CREATED_CHANGES.append(int(change["id"]))
     _approve_pending(int(change["id"]))
 
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
@@ -188,6 +257,7 @@ def test_index_delete_marks_expired_and_keeps_searchable(test_client, auth_heade
     count = _data(test_client.request("DELETE", f"{BASE}/perf/index/delete", json=[index_id], headers=auth_headers))["count"]
     assert count == 1
     change_id = int(_data(test_client.get(f"{BASE}/perf/index/change/list?index_name={name}", headers=auth_headers))["items"][0]["id"])
+    _CREATED_CHANGES.append(change_id)
     _approve_pending(change_id)
 
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
@@ -206,10 +276,15 @@ def test_index_change_read_scope_is_instance_and_identity_bound(test_client, aut
 
     def create(name: str) -> int:
         payload = {
-            "name": name, "index_type": "业务指标", "category": "回归",
-            "definition": "权限回归", "source_dept_id": dept_id,
+            "name": name,
+            "index_type": "业务指标",
+            "category": "回归",
+            "definition": "权限回归",
+            "source_dept_id": dept_id,
         }
-        return int(_data(test_client.post(f"{BASE}/perf/index/create", json=payload, headers=applicant))["id"])
+        change_id = int(_data(test_client.post(f"{BASE}/perf/index/create", json=payload, headers=applicant))["id"])
+        _CREATED_CHANGES.append(change_id)
+        return change_id
 
     change_a, change_b = create(_unique("回归-指标")), create(_unique("回归-指标"))
     asyncio.run(_assert_candidate_scope(change_a, change_b))
@@ -244,26 +319,30 @@ async def _assert_candidate_scope(change_a: int, change_b: int) -> None:
 
             async def probe_ids(user_id: int, role_codes: set[str]) -> set[int]:
                 return set(
-                    (await db.scalars(
-                        select(IndexChangeModel.id).where(
-                            IndexChangeModel.id.in_([change_obj_a.id, change_obj_b.id]),
-                            _engine_task_probe(user_id, role_codes, IndexChangeModel.id).exists(),
+                    (
+                        await db.scalars(
+                            select(IndexChangeModel.id).where(
+                                IndexChangeModel.id.in_([change_obj_a.id, change_obj_b.id]),
+                                _engine_task_probe(user_id, role_codes, IndexChangeModel.id).exists(),
+                            )
                         )
-                    )).all()
+                    ).all()
                 )
 
             # 候选人只命中自己有待办的实例（两张在途单都派给了他，因此都可见）
             expected = set(
-                (await db.scalars(
-                    select(ApprovalInstanceModel.biz_id)
-                    .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
-                    .where(
-                        ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
-                        ApprovalInstanceModel.biz_id.in_([change_obj_a.id, change_obj_b.id]),
-                        WorkflowTaskModel.assignee_id == user.id,
-                        WorkflowTaskModel.is_deleted.is_(False),
+                (
+                    await db.scalars(
+                        select(ApprovalInstanceModel.biz_id)
+                        .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+                        .where(
+                            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+                            ApprovalInstanceModel.biz_id.in_([change_obj_a.id, change_obj_b.id]),
+                            WorkflowTaskModel.assignee_id == user.id,
+                            WorkflowTaskModel.is_deleted.is_(False),
+                        )
                     )
-                )).all()
+                ).all()
             )
             assert expected and await probe_ids(user.id, roles) == expected
 
@@ -302,6 +381,7 @@ def _create_strategy_chain(test_client, headers, dept_id: int, year: int | None 
             headers=headers,
         ),
     )
+    _CREATED_STRATEGIES.append(int(strategy["id"]))
     l1 = _data(
         test_client.post(
             f"{BASE}/perf/strategy/l1",

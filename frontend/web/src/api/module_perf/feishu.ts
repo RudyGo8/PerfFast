@@ -9,25 +9,27 @@ export interface FeishuDeptItem {
   department_id?: string;
   name?: string;
   parent_open_department_id?: string;
+  parent_id?: number | null;
   leader_open_id?: string;
   leader_name?: string;
   member_count?: number;
+  /** 成员数是否由同步入参提供；false 表示未同步，不能按 0 人展示 */
+  member_count_synced?: boolean;
+  dept_path?: string[] | null;
   dept_level?: number;
   status?: string;
-  sync_batch?: string;
+  sync_batch?: string | null;
+  updated_time?: string | null;
   children?: FeishuDeptItem[];
 }
 
 /** 最近一次同步批次 */
 export interface FeishuSyncStatus {
-  sync_batch?: string;
-  started_time?: string;
-  finished_time?: string;
-  total?: number;
-  created?: number;
-  updated?: number;
-  skipped?: number;
-  status?: string;
+  sync_batch?: string | null;
+  last_sync_time?: string | null;
+  dept_count?: number;
+  member_synced_count?: number;
+  member_missing_count?: number;
 }
 
 const PerfFeishuAPI = {

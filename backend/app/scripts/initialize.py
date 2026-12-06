@@ -359,17 +359,23 @@ class InitializeData:
     @staticmethod
     async def __sync_tree_rows(db: AsyncSession, model: type, nodes: list[dict]) -> int:
         """树形种子：父级已存在则复用其 ID，缺失节点连同子节点一起补齐。"""
-        # 菜单同名节点分属不同目录/页面，标题按钮也没有路由名，故用「父级 + 权限或路由 + 名称」定位
+        # 路由菜单以 route_name 作为稳定业务键：父级调整/改名只由菜单对账脚本处理，
+        # 种子导入不能因此再插入一条同名同路由的重复菜单。按钮仍按「父级 + 权限 + 名称」定位。
         is_menu = model.__tablename__ == "sys_menu"
 
         def item_key(item: dict, parent_id: int | None) -> tuple:
             if is_menu:
-                return (parent_id, item.get("permission") or item.get("route_name"), item.get("name"))
+                route_name = item.get("route_name")
+                if route_name:
+                    return ("route", route_name)
+                return ("button", parent_id, item.get("permission"), item.get("name"))
             return (parent_id, item.get("code"))
 
         def row_key(row: object) -> tuple:
             if is_menu:
-                return (row.parent_id, row.permission or row.route_name, row.name)  # type: ignore[attr-defined]
+                if row.route_name:  # type: ignore[attr-defined]
+                    return ("route", row.route_name)  # type: ignore[attr-defined]
+                return ("button", row.parent_id, row.permission, row.name)  # type: ignore[attr-defined]
             return (row.parent_id, row.code)  # type: ignore[attr-defined]
 
         existing = {row_key(row): row.id for row in (await db.scalars(select(model))).all()}

@@ -4,6 +4,8 @@ const keys = [
   "attributePlaceholder",
   "sourceDept",
   "sourceDeptPlaceholder",
+  "sourceDeptRequired",
+  "recommendedDepts",
   "version",
   "usageCount",
   "effectiveAt",
@@ -29,6 +31,9 @@ const keys = [
   "ownerDept",
   "responsibleDept",
   "responsibleDeptPlaceholder",
+  "responsibleDeptRequired",
+  "autoResolvedDept",
+  "keepOwnerDept",
   "indexCreator",
   "actionDirectCreate",
   "actionDirectUpdate",
@@ -93,6 +98,9 @@ const keys = [
   "metaRetry",
   "emptySearchResult",
   "detailLoadFailed",
+  "extensionInfo",
+  "extensionHint",
+  "systemFieldsHint",
 ] as const;
 
 export type IndexLabelKey = (typeof keys)[number];

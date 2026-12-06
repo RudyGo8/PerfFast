@@ -12,6 +12,8 @@ export default defineConfig({
   workers: Number(process.env.E2E_WORKERS ?? 1),
   use: {
     ...devices["Desktop Chrome"],
+    // 浏览器通道：默认内置 Chromium；E2E_BROWSER_CHANNEL=msedge 时改用系统 Edge
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
     baseURL: baseURL.origin,
     serviceWorkers: "block",
     trace: "off",

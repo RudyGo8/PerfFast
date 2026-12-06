@@ -518,6 +518,10 @@
   },
   {
    "role_code": "president_office_ops",
+   "permission": "module_system:dept:query"
+  },
+  {
+   "role_code": "president_office_ops",
    "permission": "module_perf:editor_auth:add"
   },
   {
@@ -967,6 +971,106 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_perf:strategy:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_sync:run"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_snapshot:create"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_quality:handle"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_perf:data_source:config"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_sync:run"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_snapshot:create"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_quality:handle"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_perf:data_source:config"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_sync:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_snapshot:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_perf:data_source:query"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_perf:data_quality:query"
   }
  ],
  "corrections": [

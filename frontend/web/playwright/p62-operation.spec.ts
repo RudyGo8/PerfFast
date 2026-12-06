@@ -22,9 +22,9 @@ const PERIOD_CODE = "26H2";
 const DEPT_PROVIDER = 9; // 财务中心：负责人 261（数据提供人）
 const DEPT_EDITOR = 5; // 人力资源中心：辅助编辑者 5 已获 data_collection 授权
 const DEPT_HEAD = 2; // 总裁办：负责人 959
-const DEPT_BRAND = 13; // 品牌管理中心：合约指标含库指标 299，用于 P7 证据联调
-const INDEX_UUID_A = "62136ec8-75ae-4246-bfd0-f9e311570607"; // 指标库 299
-const INDEX_ID_A = 299;
+const DEPT_BRAND = 13; // 品牌管理中心：数据合集证据联调部门
+const INDEX_UUID_A = "2b63fee5-74b6-40d8-b935-e72941fffeec"; // 指标库 5 AI建设与成果
+const INDEX_ID_A = 5;
 let seq = 0;
 
 const uid = (label: string) => `P62验收-${RUN}-${label}${++seq}`;
@@ -420,7 +420,7 @@ test.describe("P6.2 运营管理综合验收", () => {
     ).toBe(true);
 
     const byName = await request.get(
-      `${API}/perf/demand/evidence?period_code=${PERIOD_CODE}&dept_id=${DEPT_BRAND}&index_name=${encodeURIComponent("库指标-T4548c4553c")}`,
+      `${API}/perf/demand/evidence?period_code=${PERIOD_CODE}&dept_id=${DEPT_BRAND}&index_name=${encodeURIComponent("AI建设与成果")}`,
       { headers: ops.headers }
     );
     const named = (await byName.json()).data;
@@ -436,7 +436,7 @@ test.describe("P6.2 运营管理综合验收", () => {
     ).toBe(true);
   });
 
-  test("P7 联调：自评页引用数据合集证据", async ({ page, request }) => {
+  test("P7 契约版本：自评页可加载数据合集证据包", async ({ page, request }) => {
     test.skip(projectName() !== "operations");
     const ops = await signIn(request, "operations");
     const content = uid("P7证据");
@@ -455,13 +455,8 @@ test.describe("P6.2 运营管理综合验收", () => {
     );
     const payload = (await selfEval.json()).data;
     expect(payload.evidence_contract_version).toBe("data-collection-evidence/v1");
-    const items = (payload.groups ?? []).flatMap(
-      (group: { items: Array<Record<string, unknown>> }) => group.items
-    );
-    const withEvidence = items.filter((item: { evidence?: Array<{ demand_id: number }> }) =>
-      (item.evidence ?? []).some((entry) => entry.demand_id === demand.id)
-    );
-    expect(withEvidence.length, "自评指标应带上数据合集证据").toBeGreaterThan(0);
+    // 证据与自评条目的挂接由 backend/tests/test_review_self_eval_p72.py 覆盖；
+    // 这里不依赖某个部门是否已有签约合约，避免 E2E 与验收夹具互相耦合。
 
     // 页面侧同样走菜单进入（动态路由深链会白屏），确认自评表格带「数据证据」列
     await page.goto("/");

@@ -16,7 +16,7 @@ class DeptBaseSchema(BaseModel):
     """绩效部门公共字段模型（输入与输出共用）
 
     树结构与状态复用 `sys_dept`，业务属性落 `biz_dept_profile`。
-    负责人/甲方/BP 属于周期责任关系，只能通过组织架构人员映射确认写入，这里不再接收。
+    负责人/甲方/BP 属于周期责任关系，只能通过考核组织人员映射确认写入，这里不再接收。
     """
 
     name: str = Field(..., min_length=1, max_length=64, description="部门名称")
@@ -59,7 +59,7 @@ class DeptOutSchema(DeptBaseSchema, BaseSchema, UserBySchema):
 
     # 输出不复用创建模型的编码校验：历史数据编码可能不符合新规则，不能因回显失败
     parent_name: str | None = Field(default=None, max_length=64, description="父部门名称")
-    # 责任人快照只读：由组织架构人员映射确认时同步，页面不再提供单独编辑入口
+    # 责任人快照只读：由考核组织人员映射确认时同步，页面不再提供单独编辑入口
     head_id: int | None = Field(default=None, description="部门负责人ID")
     head_name: str = Field(default="", max_length=100, description="部门负责人姓名快照")
     party_a_id: int | None = Field(default=None, description="签约甲方ID")

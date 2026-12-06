@@ -27,12 +27,13 @@ SEED_FILE = Path(__file__).resolve().parents[1] / "sql" / "sys_menu.json"
 NATIVE_ROOTS = {"System", "Monitor", "Swagger", "Generator", "Task"}
 MOVED = {
     "ModulePerfUser": ("ModulePerfSystem",),
-    "ModulePerfOrg": ("ModulePerfOps",),
+    "ModulePerfOrg": ("ModulePerfSystem",),
     "ModulePerfFieldPerm": ("ModulePerfSystem",),
     "ModulePerfFeishu": ("ModulePerfSystem",),
     "ModulePerfAudit": ("ModulePerfSystem",),
+    "Dept": ("System",),
 }
-LEGACY_EQUIVALENTS = {"ModulePerfUser": "User", "ModulePerfOrg": "Dept"}
+LEGACY_EQUIVALENTS = {"ModulePerfUser": "User"}
 USER_REVOKE = {
     "User": ("create", "update", "delete", "patch", "export", "import", "download", "detail"),
     "Role": ("detail", "query", "permission"),
@@ -54,7 +55,12 @@ def menu_specs(hide_legacy: bool = False, enable_sensitive: bool = False) -> lis
     roots = json.loads(SEED_FILE.read_text(encoding="utf-8"))
     specs: list[MenuSpec] = []
 
-    def walk(menu: dict, parent: MenuKey | None = None, enabled: bool = False) -> None:
+    def walk(
+        menu: dict,
+        parent: MenuKey | None = None,
+        enabled: bool = False,
+        include_buttons: bool = True,
+    ) -> None:
         route_name = menu.get("route_name")
         if route_name:
             key = (route_name,)
@@ -72,15 +78,20 @@ def menu_specs(hide_legacy: bool = False, enable_sensitive: bool = False) -> lis
         values.update(route_name=route_name, permission=menu["permission"], type=menu["type"])
         specs.append(MenuSpec(key, parent, MOVED.get(route_name, parent), values))
         for child in menu.get("children", ()):
-            walk(child, key, enabled)
+            if not include_buttons and child.get("type") == 3:
+                continue
+            walk(child, key, enabled, include_buttons)
 
     for menu in roots:
         route_name = menu["route_name"]
         if route_name in NATIVE_ROOTS:
             walk(menu, enabled=enable_sensitive and route_name in {"Generator", "Task"})
-        elif route_name in {"ModulePerfSystem", "ModulePerfOps", "ModulePerfDashboard"}:
-            # Their top-level identities are retained; only System's displaced children move.
+        elif route_name in {"ModulePerfSystem", "ModulePerfDashboard"}:
+            # Their top-level identities are retained but they have no managed children.
             walk({**menu, "children": []})
+        elif route_name in {"ModulePerfOps", "ModulePerfDataCenter"}:
+            # 运营管理/数据中心承载迁移后的业务菜单；按钮权限由各自模块负责，不在本脚本对账。
+            walk(menu, include_buttons=False)
     return specs
 
 
@@ -126,9 +137,17 @@ def build_plan(
         for action in actions
     } & grants if user_id is not None else set()
 
-    system_id = matches[("System",)]["id"]
-    moved_ids = {matches[(route,)]["id"] for route in MOVED}
-    add = {(role_id, system_id) for role_id, menu_id in grants if menu_id in moved_ids} - grants
+    # 被移动菜单的角色需要同时拥有新的父级目录；目标父级以种子树为准。
+    moved_parents = {
+        matches[spec.key]["id"]: matches[spec.parent]["id"]
+        for spec in specs
+        if len(spec.key) == 1 and spec.key[0] in MOVED and spec.parent is not None
+    }
+    add = {
+        (role_id, moved_parents[menu_id])
+        for role_id, menu_id in grants
+        if menu_id in moved_parents
+    } - grants
     hidden_routes = {spec.key[0] for spec in specs if spec.values.get("hidden")}
     for fallback in LEGACY_EQUIVALENTS:
         if fallback in hidden_routes:

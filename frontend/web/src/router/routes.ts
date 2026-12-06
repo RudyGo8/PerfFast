@@ -179,6 +179,13 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     meta: { hidden: true, isHideTab: true, title: "menus.login.title" },
     component: LoginView,
   },
+  // 菜单迁移兼容：旧「系统管理/组织架构」书签重定向到「运营管理/考核组织」
+  {
+    path: "/system/dept",
+    name: "LegacyDeptRedirect",
+    redirect: "/ops/dept",
+    meta: { hidden: true, isHideTab: true, title: "menus.org" },
+  },
   // 异常页：不在侧栏菜单显示（hidden），也不进入工作标签栏（isHideTab）
   {
     path: "/401",

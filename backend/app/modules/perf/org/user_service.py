@@ -141,7 +141,7 @@ class PerfUserService:
         事务边界由 `db_getter` 的请求级事务提供（与 system 模块一致）：删除旧授予、
         重建 `sys_user_roles` 与 `biz_user_role_dept` 全部落在同一事务内。
         只重建可编辑的非周期责任角色；系统角色绑定与周期责任角色绑定保持不变，
-        周期责任关系只能通过组织架构人员映射确认。
+        周期责任关系只能通过考核组织人员映射确认。
         """
         coordinator = UserService(self.auth, self.db)
         user = (await coordinator._lock_users([id], target_in_scope=False, business=True))[0]
@@ -157,7 +157,7 @@ class PerfUserService:
         period_roles = sorted(set(merged) & PERIOD_MAPPED_ROLES)
         if period_roles:
             raise CustomException(
-                msg=f"周期责任角色（{', '.join(period_roles)}）只能通过组织架构人员映射维护",
+                msg=f"周期责任角色（{', '.join(period_roles)}）只能通过考核组织人员映射维护",
                 code=RET.FORBIDDEN.code,
             )
 

@@ -85,3 +85,11 @@ miaoda-db-backup-*.tar.gz
 
 # 发布暂存目录
 .release/
+
+# 文档
+*.docx
+
+# 本地工具产物
+.claude/settings.local.json
+.playwright-mcp/
+render-check.pdf

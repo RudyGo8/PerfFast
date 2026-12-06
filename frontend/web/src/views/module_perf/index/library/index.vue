@@ -54,11 +54,6 @@
                   })
                 }}
               </ElTag>
-              <FaTableHeaderLeft
-                :perm-create="['module_perf:index:add']"
-                :create-loading="createLoading"
-                @add="openCreate"
-              />
             </div>
           </template>
         </FaTableHeader>
@@ -70,11 +65,11 @@
           </div>
         </ElAlert>
 
-        <div v-loading="loading" class="relative min-h-0 flex-1">
+        <div ref="tableBoxRef" v-loading="loading" class="relative min-h-0 flex-1 overflow-hidden">
           <FaTableV2
             :columns="v2Columns"
             :data="data"
-            :width="2485"
+            :width="tableWidth"
             :height="tableHeight"
             row-key="id"
           />
@@ -91,13 +86,13 @@
             :page="pagination.current"
             :limit="pagination.size"
             :total="pagination.total"
+            layout="sizes, prev, pager, next"
             @pagination="handlePageChange"
           />
         </div>
       </ElCard>
     </template>
 
-    <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" />
     <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
   </div>
 </template>
@@ -108,22 +103,19 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { useWindowSize } from "@vueuse/core";
+import { useElementSize } from "@vueuse/core";
 import PerfIndexAPI, {
   type PerfIndexAttribute,
   type PerfIndexItem,
   type PerfIndexStatus,
 } from "@/api/module_perf/index";
-import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
-import { useIndexWaste } from "../components/use-index-waste";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
-import FaTableHeaderLeft from "@/components/tables/fa-table-header-left/index.vue";
 import FaTableV2 from "@/components/tables/fa-table-v2/index.vue";
 import FaPagination from "@/components/tables/fa-pagination/index.vue";
 import { renderTableOperationCell, type TableError, type TableOperationAction } from "@utils";
@@ -132,8 +124,10 @@ import { h } from "vue";
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
-const { height: windowHeight } = useWindowSize();
-const tableHeight = computed(() => `${Math.max(320, windowHeight.value - 470)}px`);
+/** 表格高度跟随卡片内的实际剩余空间，避免用窗口高度估算导致底部留白或压到分页 */
+const tableBoxRef = ref<HTMLElement>();
+const { height: tableBoxHeight } = useElementSize(tableBoxRef);
+const tableHeight = computed(() => `${Math.max(320, Math.round(tableBoxHeight.value))}px`);
 
 const {
   meta,
@@ -258,7 +252,6 @@ const {
   handleSizeChange,
   handleCurrentChange,
   refreshData,
-  refreshUpdate,
 } = useTable({
   core: {
     apiFn: PerfIndexAPI.listIndex,
@@ -303,12 +296,8 @@ function openDetail(row: PerfIndexItem) {
   detailVisible.value = true;
 }
 
-// ── 新增 / 变更 / 废弃 ──
-const { submitWaste } = useIndexWaste();
-const editorRef = ref<InstanceType<typeof PerfIndexChangeDialog> | null>(null);
-const createLoading = ref(false);
-
 function rowActions(row: PerfIndexItem): TableOperationAction[] {
+  // 指标库只做查询：新增 / 变更 / 废弃统一到「指标管理」发起，这里只保留详情
   return [
     {
       key: "detail",
@@ -317,57 +306,16 @@ function rowActions(row: PerfIndexItem): TableOperationAction[] {
       perm: "module_perf:index:query",
       run: () => openDetail(row),
     },
-    {
-      key: "edit",
-      label: labels.value.changeEntry,
-      artType: "edit",
-      perm: "module_perf:index:edit",
-      disabled: row.status === 1,
-      run: () => void openEdit(row),
-    },
-    {
-      key: "waste",
-      label: labels.value.wasteEntry,
-      artType: "delete",
-      perm: "module_perf:index:delete",
-      disabled: row.status === 1,
-      run: () => void handleWaste(row),
-    },
   ];
 }
 
-async function openCreate() {
-  if (createLoading.value) return;
-  createLoading.value = true;
-  try {
-    await editorRef.value?.openCreate();
-  } finally {
-    createLoading.value = false;
-  }
-}
-
-async function openEdit(row: PerfIndexItem) {
-  if (row.status === 1) return;
-  await editorRef.value?.openEdit(row);
-}
-
-async function handleWaste(row: PerfIndexItem) {
-  if (row.status === 1) return;
-  const submitted = await submitWaste(row);
-  if (submitted) await refreshUpdate();
-}
-
-async function handleSaved() {
-  await refreshData();
-}
-
-// ElTableV2 列：宽度合计与 :width 保持一致
+// ElTableV2 列：:width 由列宽合计推出，保证横向滚动与列头对齐
 const v2Columns = computed<any[]>(() => [
   {
     key: "name",
     dataKey: "name",
     title: t("module_perf.index.common.name"),
-    width: 220,
+    width: 240,
     cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
       h(
         ElButton,
@@ -396,7 +344,7 @@ const v2Columns = computed<any[]>(() => [
     key: "category",
     dataKey: "category",
     title: t("module_perf.index.common.category"),
-    width: 140,
+    width: 150,
   },
   {
     key: "depts",
@@ -458,7 +406,7 @@ const v2Columns = computed<any[]>(() => [
   {
     key: "operation",
     title: t("module_perf.index.common.operation"),
-    width: 180,
+    width: 90,
     align: "center",
     cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
       renderTableOperationCell(rowActions(rowData), {
@@ -466,4 +414,9 @@ const v2Columns = computed<any[]>(() => [
       }),
   },
 ]);
+
+/** ElTableV2 的总宽度必须等于各列宽度之和，否则横向滚动条与列位置对不上 */
+const tableWidth = computed(() =>
+  v2Columns.value.reduce((sum: number, column: any) => sum + (Number(column.width) || 0), 0)
+);
 </script>

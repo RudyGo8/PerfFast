@@ -67,7 +67,10 @@ class FeishuDeptService:
         created = 0
         updated = 0
         for open_department_id, item in item_map.items():
-            payload = item.model_dump()
+            # 入参不提供成员数时写 0 但标记未同步；显式 0 视为真实 0 人。
+            payload = item.model_dump(exclude={"member_count"})
+            payload["member_count"] = item.member_count or 0
+            payload["member_count_synced"] = item.member_count is not None
             row = existing_map.get(open_department_id)
             if row is None:
                 self.db.add(FeishuDeptModel(**payload, sync_batch=sync_batch, created_id=user_id, updated_id=user_id))
@@ -103,8 +106,20 @@ class FeishuDeptService:
             )
             or 0
         )
+        member_synced_count = (
+            await self.db.scalar(
+                select(func.count(FeishuDeptModel.id)).where(
+                    FeishuDeptModel.sync_batch == latest.sync_batch,
+                    FeishuDeptModel.is_deleted == False,  # noqa: E712
+                    FeishuDeptModel.member_count_synced.is_(True),
+                )
+            )
+            or 0
+        )
         return FeishuSyncStatusSchema(
             sync_batch=latest.sync_batch,
             last_sync_time=latest.updated_time,
             dept_count=dept_count,
+            member_synced_count=member_synced_count,
+            member_missing_count=max(dept_count - member_synced_count, 0),
         )
