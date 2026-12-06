@@ -341,4 +341,6 @@ POST /perf/index/ai/{recommend|check|duplicates|draft}
 3. **索引**：当前数据量无证据支持新增索引；`biz_data_snapshot(domain, captured_at desc, id desc)`、日志表按时间过滤在 10 万行后复查。
 4. **多 worker 扩容**：需同步降低 `POOL_SIZE`（当前 30 连接/worker），并在 1 CPU 限制下先做基准。
 5. **AI 模型耗时**：dev `glm-5.3` 单次 40–70 s，属模型/网络环境，不是代码阻塞；TTFT 与 Token 结论需在稳定模型环境复测。
-6. **前端生产预览**：dev 编译耗时不计入正式指标，最终对比需 `pnpm build:prod` + `vite preview`。
+6. **Python 聚合未下推**：工作台/评价页的聚合对象是几十到几百行的小结果集（如 34 份合约），下推为 SQL 会增加查询复杂度且无测量收益；数据质量规则本身已是 SQL 判定。
+7. **长耗时操作未迁入持久任务**：目录同步首次 147 ms、质量扫描热 25 ms、导入导出已在线程池；真正长耗时的是 LLM 调用，已由 Harness 持久任务承载，未重复建设任务平台。
+8. **生产预览测量**：本轮已用 `pnpm build:prod` + `vite preview`（5181）完成页面指标；正式发布前仍建议在 nginx 同源环境复测一次。
