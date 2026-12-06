@@ -121,6 +121,20 @@ agent-console.spec.ts              3 passed in 14.5s
 > 浏览器说明：当前 WSL 环境未安装 Microsoft Edge，验收使用 Playwright 内置 Chromium；
 > `playwright.config.ts` 已支持 `E2E_BROWSER_CHANNEL=msedge`，在装有 Edge 的机器上可直接切换。
 
+## 6.1 最终验收（2026-12-06）
+
+- 独立提交：`c8acbd8 feat(ai): 新增 AI 交互前台与业务控制台`（仅前端/菜单/权限/文档）。
+- Alembic 多 head：`7a29340 chore(db): 线性化绩效菜单图标与 Agent 运行时迁移`，
+  纳入并行菜单图标迁移与合并节点；仓库 tracked heads 为单一 `20261218_merge_agent_menu`，
+  全新 PostgreSQL 库 `upgrade head` 已验证建表成功。
+- 真实模型：`backend/env/.env.dev` 的 `OPENAI_API_KEY` 为 12 位占位符，DeepSeek 返回 401，
+  **真实 LLM 问答暂无法验收**；需替换为有效密钥后重跑。
+- 编排链路：使用本地 OpenAI 兼容 stub 驱动真实后端，SSE 事件
+  `intent → plan → step → tool → evidence → content → done` 全部正常；
+  证据 `组织部门数量=38` 经证据册核验为 `verified`。
+- 身份隔离（真实 API）：EMT 切换身份后原会话对话返回 409；跨用户读取会话返回 404。
+- 数据隔离（P4.1 工具）：同一问题下 head 看到合约 0 份，operations/emt/super 看到 1 份。
+
 ## 7. 未纳入 P3
 
 1. 绩效专业 Agent 与业务工具/证据提取器（P4）。
