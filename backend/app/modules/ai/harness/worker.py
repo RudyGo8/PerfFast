@@ -129,26 +129,71 @@ async def run_worker_loop(
     store: TaskStore | None = None,
     interval: float = 2.0,
     runner=None,
+    concurrency: int | None = None,
 ):
-    """常驻 worker：持续领取可执行任务，直到 stop_event 置位。"""
+    """常驻 worker：有界并发领取任务，直到 stop_event 置位。
+
+    并发上限即背压：只在有空闲槽位时按剩余容量领取，不会一次性把队列取空。
+    每个任务独立租约与代次，取消/超时由 ``TaskStore`` 的 fencing 保证不会误写。
+    """
     store = store or TaskStore()
     stop_event = stop_event or asyncio.Event()
     if not settings.AI_HARNESS_ENABLE:
         logger.info("AI_HARNESS_ENABLE 未开启，worker 不启动")
         return
-    while not stop_event.is_set():
-        try:
-            async with open_checkpointer() as checkpointer:
-                for candidate in await store.pending(limit=5):
-                    if stop_event.is_set():
-                        break
-                    await execute_task(candidate, store=store, checkpointer=checkpointer, runner=runner)
-        except Exception as exc:
-            logger.warning(f"Agent worker 轮询失败 错误类型={type(exc).__name__}")
+    limit = max(1, int(concurrency or settings.AI_AGENT_WORKER_CONCURRENCY))
+    inflight: set[asyncio.Task] = set()
+
+    async def _idle() -> None:
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval)
         except TimeoutError:
-            continue
+            pass
+
+    async def _run(candidate) -> None:
+        """每个任务独立 Checkpoint 连接（psycopg 连接不可并发复用）。"""
+        async with open_checkpointer() as checkpointer:
+            await execute_task(candidate, store=store, checkpointer=checkpointer, runner=runner)
+
+    try:
+        while not stop_event.is_set():
+            for task in [item for item in inflight if item.done()]:
+                inflight.discard(task)
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                if exc is not None:
+                    logger.warning(f"Agent 任务执行异常 错误类型={type(exc).__name__}")
+            capacity = limit - len(inflight)
+            if capacity > 0:
+                try:
+                    candidates = await store.pending(limit=capacity)
+                except Exception as exc:
+                    logger.warning(f"Agent worker 轮询失败 错误类型={type(exc).__name__}")
+                    candidates = []
+                for candidate in candidates:
+                    if stop_event.is_set():
+                        break
+                    inflight.add(
+                        asyncio.create_task(_run(candidate), name=f"agent-task-{candidate.task_id}")
+                    )
+            await _idle()
+    finally:
+        # 停止信号后给在跑任务 5s 完成窗口；超时或再次取消则立即取消子任务，
+        # 避免 worker 退出后仍有任务继续占用模型与数据库连接。
+        pending = inflight
+        cancelled = False
+        if inflight:
+            try:
+                _, pending = await asyncio.wait(inflight, timeout=5)
+            except asyncio.CancelledError:
+                cancelled = True
+                pending = inflight
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*inflight, return_exceptions=True)
+        if cancelled:
+            raise
 
 
 def next_expiry(seconds: int = 60) -> datetime:
