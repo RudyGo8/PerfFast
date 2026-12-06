@@ -198,7 +198,7 @@ async function waitReady(page, timeout = 15_000) {
         if (masks) return false;
         return Boolean(
           document.querySelector(
-            ".el-table__row, .vue-flow__node, .workbench-section, .el-descriptions__body, .el-empty"
+            ".el-table__row, .vue-flow__node, .workbench-section, .el-descriptions__body, .el-empty, .entry-grid"
           )
         );
       },

@@ -40,6 +40,18 @@ export default ({ mode }: { mode: string }) => {
       "import.meta.env.VITE_VERSION": JSON.stringify(version),
     },
     base: env.VITE_BASE_URL,
+    // 生产构建预览：性能验收必须基于构建产物，而不是 dev 的按需编译。
+    // 生产 env 不含 VITE_API_BASE_URL（同源部署由 nginx 托管），预览时回落到本机后端。
+    preview: {
+      host: "127.0.0.1",
+      port: Number(env.VITE_PREVIEW_PORT || 5181),
+      proxy: {
+        [env.VITE_APP_BASE_API]: {
+          target: env.VITE_API_BASE_URL || "http://127.0.0.1:8001",
+          changeOrigin: true,
+        },
+      },
+    },
     server: {
       // 必须显式绑 127.0.0.1：WSL2 镜像网络模式下，绑定通配地址 0.0.0.0 的端口
       // 不会暴露给 Windows 宿主，浏览器访问会白屏；绑回环地址才能通过 localhost 互通。
@@ -105,6 +117,8 @@ export default ({ mode }: { mode: string }) => {
             if (!id.includes("node_modules")) return;
             // 针对大型库进行单独拆分
             if (id.includes("echarts") || id.includes("zrender")) return "echarts";
+            // Element Plus 不做独立分块：它与入口共享模块，独立 chunk 会把懒加载页面
+            // 用到的组件一并打进首屏（实测首屏 2.2 MB → 4.3 MB），保持随入口按需引入。
             if (id.includes("element-plus")) return;
             if (id.includes("@wangeditor")) return "wangeditor";
             if (id.includes("codemirror")) return "codemirror";
