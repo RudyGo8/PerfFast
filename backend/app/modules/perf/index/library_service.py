@@ -611,8 +611,10 @@ class IndexLibraryService:
         return result
 
     async def semantic_duplicates(self, name: str) -> list[IndexDuplicateItem]:
-        """AI 语义查重预留接口：P9 接入向量检索，当前返回空列表。"""
-        return []
+        """AI 语义查重：复用 RAG pgvector；未启用或无相似项时返回空列表。"""
+        from app.modules.perf.index_ai.semantic import IndexSemanticCatalog
+
+        return await IndexSemanticCatalog.semantic_duplicates(self.db, name)
 
     async def _duplicate_snapshot(self, name: str, exclude_change_id: int | None = None) -> IndexDuplicateOutSchema:
         """名称归一后精确比对；兼容 `name_norm` 尚未回填的存量行。"""

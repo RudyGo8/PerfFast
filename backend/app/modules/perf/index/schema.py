@@ -89,6 +89,8 @@ class IndexDuplicateItem(BaseModel):
     definition: str | None = Field(default=None, description="指标定义&计算公式")
     status: int = Field(default=0, description="状态(0:启用 1:停用)")
     version: int = Field(default=1, description="当前版本号")
+    similarity: float | None = Field(default=None, description="语义相似度（仅语义查重结果）")
+    match_type: str = Field(default="exact", description="匹配类型（exact/semantic）")
 
 
 class IndexDuplicateApplication(BaseModel):

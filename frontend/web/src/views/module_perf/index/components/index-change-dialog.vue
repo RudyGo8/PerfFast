@@ -28,6 +28,69 @@
       </div>
     </ElAlert>
 
+    <section v-if="dialog.type === 'create'" class="index-ai-assist">
+      <button
+        type="button"
+        class="index-ai-assist__head"
+        :aria-expanded="aiExpanded"
+        aria-controls="index-ai-assist-body"
+        @click="aiExpanded = !aiExpanded"
+      >
+        <span class="index-ai-assist__spark" aria-hidden="true">
+          <FaSvgIcon icon="ri:sparkling-line" />
+        </span>
+        <strong>AI 辅助填写</strong>
+        <span class="index-ai-assist__hint">可选</span>
+        <FaSvgIcon
+          class="index-ai-assist__chevron"
+          :icon="aiExpanded ? 'ri:arrow-up-s-line' : 'ri:arrow-down-s-line'"
+        />
+      </button>
+      <div v-show="aiExpanded" id="index-ai-assist-body" class="index-ai-assist__body">
+        <ElInput
+          v-model="aiDescription"
+          type="textarea"
+          :rows="2"
+          resize="none"
+          maxlength="2000"
+          placeholder="例如：我想衡量研发部门的项目交付效率"
+          :disabled="aiLoading"
+          class="index-ai-assist__input"
+          @keydown.ctrl.enter.prevent="generateDraft"
+        />
+        <div class="index-ai-assist__foot">
+          <span>根据业务描述生成指标内容，申请责任部门仍由系统解析</span>
+          <ElButton
+            type="primary"
+            :loading="aiLoading"
+            :disabled="!aiDescription.trim() || aiLoading"
+            @click="generateDraft"
+          >
+            智能生成
+          </ElButton>
+        </div>
+        <ElAlert v-if="aiError" type="error" :closable="false" show-icon class="mt-2">
+          {{ aiError }}
+        </ElAlert>
+        <div v-if="aiResult" class="index-ai-assist__result">
+          <span>
+            依据：{{ aiResult.basis_name || "指标库无直接匹配" }}
+            <template v-if="aiResult.reason"> · {{ aiResult.reason }}</template>
+          </span>
+          <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
+        </div>
+        <ElAlert
+          v-if="aiResult?.warnings?.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mt-2"
+        >
+          {{ aiResult.warnings.join("；") }}
+        </ElAlert>
+      </div>
+    </section>
+
     <FaForm
       :key="formRenderKey"
       ref="formRef"
@@ -148,12 +211,13 @@ import PerfIndexAPI, {
   type PerfIndexItem,
 } from "@/api/module_perf/index";
 import PerfIdentityAPI from "@/api/module_perf/identity";
+import IndexAIAPI, { type IndexAiDraftResult } from "@/api/module_perf/index-ai";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
-import { ElAlert, ElButton, ElMessage } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElMessageBox } from "element-plus";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
 import { useIndexMeta } from "./use-index-meta";
@@ -247,6 +311,11 @@ const initialForm: PerfIndexForm = {
   request_id: undefined,
 };
 const formData = ref<PerfIndexForm>({ ...initialForm });
+const aiExpanded = ref(false);
+const aiDescription = ref("");
+const aiLoading = ref(false);
+const aiError = ref("");
+const aiResult = ref<IndexAiDraftResult | null>(null);
 
 const formRules = computed(() => ({
   name: [
@@ -417,11 +486,80 @@ async function openCreate() {
   resetDuplicateState();
   loadedResponsibleDeptName.value = null;
   extensionActive.value = [];
+  aiExpanded.value = false;
+  aiDescription.value = "";
+  aiLoading.value = false;
+  aiError.value = "";
+  aiResult.value = null;
   await loadIdentityDept();
   await handleOpenDialog("create");
   formData.value.request_id = newRequestId();
   formData.value.duplicate_confirmed = false;
   formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
+}
+
+const aiFieldLabels: Record<string, string> = {
+  name: t("module_perf.index.common.name"),
+  index_type: t("module_perf.index.common.indexType"),
+  attribute: labels.value.attribute,
+  category: t("module_perf.index.common.category"),
+  definition: t("module_perf.index.common.definition"),
+  target_ref: t("module_perf.index.common.targetRef"),
+  source_dept_id: labels.value.sourceDept,
+};
+
+/** 把 AI 草稿写入现有表单；申请责任部门与审批字段不参与回填。 */
+async function generateDraft() {
+  const description = aiDescription.value.trim();
+  if (!description || aiLoading.value) return;
+  aiLoading.value = true;
+  aiError.value = "";
+  try {
+    const response = await IndexAIAPI.generateDraft({
+      description,
+      // 优先使用已选的推荐应用组织；未选时才用当前身份部门。
+      dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
+    });
+    const result = response.data?.data;
+    if (!result) throw new Error("AI 未返回草稿");
+    aiResult.value = result;
+    const draft = result.draft;
+    const prefill: Partial<PerfIndexForm> = {};
+    if (draft.name?.trim()) prefill.name = draft.name.trim();
+    if (draft.index_type?.trim()) prefill.index_type = draft.index_type.trim();
+    if (draft.category?.trim()) prefill.category = draft.category.trim();
+    if (draft.attribute?.trim()) prefill.attribute = draft.attribute as PerfIndexForm["attribute"];
+    if (draft.definition?.trim()) prefill.definition = draft.definition.trim();
+    if (draft.target_ref?.trim()) prefill.target_ref = draft.target_ref.trim();
+    if (draft.source_dept_id) prefill.source_dept_id = draft.source_dept_id;
+
+    const overwritten = Object.keys(prefill).filter((key) => {
+      const current = formData.value[key as keyof PerfIndexForm];
+      return (
+        String(current ?? "").trim() !== "" &&
+        String(current) !== String(prefill[key as keyof PerfIndexForm])
+      );
+    });
+    if (overwritten.length) {
+      try {
+        await ElMessageBox.confirm(
+          `将覆盖已填写的字段：${overwritten.map((key) => aiFieldLabels[key] || key).join("、")}。是否继续？`,
+          "AI 辅助填写",
+          { confirmButtonText: "覆盖并填入", cancelButtonText: "保留原内容", type: "warning" }
+        );
+      } catch {
+        return;
+      }
+    }
+    Object.assign(formData.value, prefill);
+    // 责任部门由系统解析，AI 结果不得改写。
+    formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
+    ElMessage.success("已填入指标草稿，请核对后提交");
+  } catch (exc: any) {
+    aiError.value = exc?.message || "AI 生成失败，请稍后重试";
+  } finally {
+    aiLoading.value = false;
+  }
 }
 
 async function openEdit(row: Pick<PerfIndexItem, "id">) {
@@ -619,3 +757,91 @@ const formItems = computed<FormItem[]>(() => {
 
 defineExpose({ openCreate, openEdit });
 </script>
+
+<style scoped>
+.index-ai-assist {
+  margin-bottom: 14px;
+  overflow: hidden;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+}
+
+.index-ai-assist__head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.index-ai-assist__head:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+
+.index-ai-assist__spark {
+  display: inline-flex;
+  color: var(--el-color-primary);
+}
+
+.index-ai-assist__hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--el-text-color-placeholder);
+}
+
+.index-ai-assist__chevron {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+}
+
+.index-ai-assist__body {
+  padding: 0 14px 12px;
+}
+
+.index-ai-assist__input :deep(.el-textarea__inner) {
+  background: var(--el-bg-color);
+  border-radius: 8px;
+}
+
+.index-ai-assist__foot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.index-ai-assist__result {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-regular);
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+@media (width < 600px) {
+  .index-ai-assist__foot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+</style>

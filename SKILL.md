@@ -238,6 +238,12 @@ Service 与权限/数据范围，统一输入输出 Schema、证据事实与来�
 `docs/ai/floating-assistant-parity.md`；浏览器验收：
 `pnpm exec playwright test playwright/floating-parity.spec.ts --project=operations`。
 
+P4.2.1 起「新增指标」弹窗提供可折叠的 AI 辅助填写：自然语言生成草稿并回填现有表单，
+申请责任部门仍由系统解析，覆盖已有内容前必须人工确认；不落库、不提交审批。
+说明见 `docs/ai/index-ai-assist-p4-2-1.md`；增量测试：
+`uv run pytest tests/test_perf_index_ai.py -q`，
+`pnpm exec playwright test playwright/index-ai-assist.spec.ts --project=operations`。
+
 ---
 
 ## 6. RAG 向量检索

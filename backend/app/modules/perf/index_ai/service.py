@@ -1,0 +1,755 @@
+"""指标推荐与质量检查（只读）。
+
+推荐链路：部门/战略/历史合约上下文 → 指标库关键词 + pgvector 语义召回 → 规则打分
+→ LLM 只补充理由与建议维度 → EvidenceBook 核验事实。
+质量链路：8 项确定性规则 + 精确/语义查重 → LLM 复核语义一致性与修改建议。
+两条链路都不写业务表，采纳动作由前端填入现有新增申请草稿，人工确认后才提交。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.base_schema import AuthSchema
+from app.core.exceptions import CustomException
+from app.core.logger import logger
+from app.modules.ai.agent.model_runtime import load_chat_model
+from app.modules.ai.harness.evidence import EvidenceBook, register_evidence_extractor
+from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.perf.contract.contract_service import ContractService
+from app.modules.perf.index.change_service import current_period_id
+from app.modules.perf.index.constants import INDEX_ATTRIBUTES
+from app.modules.perf.index.library_service import IndexLibraryService
+from app.modules.perf.index.schema import IndexDuplicateItem, IndexOutSchema, IndexQueryParam
+from app.modules.perf.org.dept_schema import DeptQueryParam
+from app.modules.perf.org.dept_service import DeptService
+from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
+from app.modules.perf.strategy.strategy_service import StrategyService
+
+from .schema import (
+    IndexDraftFields,
+    IndexDraftOut,
+    IndexDraftRequest,
+    IndexDraftReview,
+    IndexQualityCheckRequest,
+    IndexQualityIssue,
+    IndexQualityOut,
+    IndexRecommendation,
+    IndexRecommendOut,
+    IndexRecommendRequest,
+    QualityReview,
+    RecommendationReview,
+)
+from .semantic import IndexSemanticCatalog
+
+SYSTEM_PROMPT = (
+    "你是企业指标治理助手。只能使用给定的指标库、历史合约、战略和查重结果，"
+    "不要编造指标、数字或来源。规则结论已经确定，你只补充推荐理由、维度建议和语义一致性问题。"
+)
+
+_STOP_TERMS = {
+    "指标",
+    "目标",
+    "管理",
+    "提升",
+    "部门",
+    "公司",
+    "情况",
+    "水平",
+    "能力",
+    "工作",
+    "业务",
+    "进行",
+    "完成",
+    "相关",
+    "数据",
+}
+
+
+def _terms(text: str) -> set[str]:
+    """中文按二元词、英文/数字按整词切分；用于关键词召回与匹配说明。"""
+    value = text or ""
+    result = {word.lower() for word in re.findall(r"[A-Za-z0-9]{2,}", value)}
+    for chunk in re.findall(r"[一-鿿]{2,}", value):
+        for index in range(len(chunk) - 1):
+            result.add(chunk[index : index + 2])
+    return {item for item in result if item not in _STOP_TERMS}
+
+
+def _matched_terms(text: str, terms: set[str]) -> list[str]:
+    haystack = (text or "").lower()
+    return sorted(term for term in terms if term and term in haystack)[:6]
+
+
+def _contains_any(text: str, words: tuple[str, ...]) -> bool:
+    return any(word in (text or "") for word in words)
+
+
+def _has_number(text: str) -> bool:
+    return bool(re.search(r"\d", text or ""))
+
+
+def _fallback_name(description: str) -> str:
+    text = re.sub(r"[\s，。；;,.!?！？]+", " ", description or "").strip()
+    return text[:40] or "待命名指标"
+
+
+def _evidence_payload(scope: dict, facts: list[dict], *, tool_name: str) -> tuple[dict, list[dict], list[dict]]:
+    """构造事实/来源并交证据册核验，返回 (payload, 核验报告, 证据明细)。"""
+    provenance = [
+        {
+            "domain": "perf",
+            "batch_id": str(scope.get("period_code") or "live"),
+            "source_system": "perf_fast",
+            "snapshot_at": datetime.now(UTC).isoformat(),
+        }
+    ]
+    payload = {
+        "status": "ok",
+        "scope": scope,
+        "data": scope,
+        "facts": facts,
+        "provenance": provenance,
+    }
+    book = EvidenceBook(f"index-ai-{tool_name}")
+    book.add(tool_name, payload)
+    return payload, book.report(), book.dump()
+
+
+def _fact(metric: str, subject: str, value: float, unit: str = "", *, path: str = "") -> dict:
+    return {
+        "metric": metric,
+        "subject": subject,
+        "value": str(Decimal(str(round(float(value), 4)))),
+        "unit": unit,
+        "period": "",
+        "dimensions": {},
+        "required_domains": ["perf"],
+        "path": path,
+    }
+
+
+class IndexAdvisorService:
+    """指标推荐与质量检查；依赖现有 Service，不直接写业务表。"""
+
+    def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
+        self.auth = auth
+        self.db = db
+
+    # ------------------------------------------------------------------ #
+    # 推荐
+    # ------------------------------------------------------------------ #
+    async def recommend(self, data: IndexRecommendRequest, *, use_llm: bool = True) -> IndexRecommendOut:
+        identity = self.auth.identity or {}
+        dept_id = data.dept_id or identity.get("dept_id")
+        period_id = data.period_id or await current_period_id(self.db)
+        dept_name = await self._dept_name(dept_id)
+        strategy_names = await self._strategy_names(dept_name)
+        historical = await self._historical_targets(dept_id, period_id)
+        history_names = [item["index_name"] for item in historical if item.get("index_name")]
+        history_strategy = [item["strategy_name"] for item in historical if item.get("strategy_name")]
+
+        query_text = " ".join(
+            part
+            for part in [data.keyword, dept_name, *strategy_names[:8], *history_strategy[:6], *history_names[:6]]
+            if part
+        )
+        semantic_scores = dict(
+            await IndexSemanticCatalog.search_dense(self.db, query_text, top_k=max(data.limit * 3, 8))
+        ) if data.semantic and query_text else {}
+
+        library = await IndexLibraryService(self.auth, self.db).page(
+            1,
+            100,
+            IndexQueryParam(status=0, usable=True, dept_id=dept_id),
+        )
+        terms = _terms(" ".join([data.keyword, dept_name, *strategy_names, *history_strategy, *history_names]))
+        scored: list[IndexRecommendation] = []
+        for item in library.items:
+            candidate = self._score_candidate(
+                item,
+                terms=terms,
+                keyword=data.keyword,
+                dept_id=dept_id,
+                dept_name=dept_name,
+                strategy_names=strategy_names,
+                history_names=history_names,
+                semantic_score=semantic_scores.get(item.id),
+            )
+            if candidate is not None:
+                scored.append(candidate)
+
+        recommendations = sorted(scored, key=lambda item: (-item.score, -item.historical_usage, item.id))[
+            : data.limit
+        ]
+        if data.keyword:
+            exact, semantic = await self._duplicate_checks(data.keyword)
+        else:
+            exact, semantic = [], []
+
+        model_name = ""
+        if use_llm:
+            reasons = await self._recommendation_reasons(
+                data=data,
+                dept_name=dept_name,
+                strategies=strategy_names,
+                history_names=history_names,
+                recommendations=recommendations,
+            )
+            if reasons is not None:
+                model_name = reasons[0]
+                for candidate in recommendations:
+                    review = reasons[1].get(candidate.id)
+                    if review and review.reason.strip():
+                        candidate.reason = review.reason.strip()
+                    if review and review.suggested_dimension.strip():
+                        candidate.reason = f"{candidate.reason} 建议维度：{review.suggested_dimension.strip()}".strip()
+
+        facts = []
+        for position, candidate in enumerate(recommendations):
+            facts.append(_fact("指标推荐匹配度", candidate.name, candidate.score, "分", path=f"recommendations[{position}].score"))
+            if candidate.historical_usage:
+                facts.append(
+                    _fact(
+                        "历史合约使用次数",
+                        candidate.name,
+                        candidate.historical_usage,
+                        "次",
+                        path=f"recommendations[{position}].historical_usage",
+                    )
+                )
+        scope = {
+            "dept_id": dept_id,
+            "dept_name": dept_name,
+            "period_id": period_id,
+            "period_code": await self._period_code(period_id),
+            "keyword": data.keyword,
+        }
+        _, report, evidence = _evidence_payload(scope, facts, tool_name="index_recommend")
+        by_subject: dict[str, list[str]] = {}
+        for row in report:
+            by_subject.setdefault(str(row.get("subject")), []).extend(row.get("evidence_ids") or [])
+        for candidate in recommendations:
+            candidate.evidence_ids = by_subject.get(candidate.name, [])
+
+        return IndexRecommendOut(
+            scope=scope,
+            keyword=data.keyword,
+            recommendations=recommendations,
+            duplicate_exact=exact,
+            duplicate_semantic=semantic,
+            facts=facts,
+            evidence=report,
+            provenance=[{"domain": "perf", "source_system": "perf_fast"}],
+            warnings=[] if (model_name or not use_llm) else ["模型不可用，已使用规则与检索结果生成推荐理由"],
+            model=model_name,
+            generated_at=datetime.now(UTC).isoformat(),
+        )
+
+    def _score_candidate(
+        self,
+        item: IndexOutSchema,
+        *,
+        terms: set[str],
+        keyword: str,
+        dept_id: int | None,
+        dept_name: str,
+        strategy_names: list[str],
+        history_names: list[str],
+        semantic_score: float | None,
+    ) -> IndexRecommendation | None:
+        haystack = " ".join(
+            part for part in [item.name, item.definition or "", item.category, item.depts or ""] if part
+        )
+        matched = _matched_terms(haystack, terms)
+        name_matches = _matched_terms(item.name, terms)
+        dept_match = (
+            not item.depts
+            or item.depts in {"通用", "全部"}
+            or (dept_name and dept_name in item.depts)
+            or (dept_id is not None and dept_id in item.dept_ids)
+        )
+        history_count = sum(
+            1
+            for name in history_names
+            if name and (name == item.name or item.name in name or name in item.name)
+        )
+        usage = max(item.usage_count or 0, history_count)
+        strategy_refs = sorted(
+            {
+                name
+                for name in strategy_names
+                if name and (name in haystack or any(term in name for term in matched))
+            }
+        )[:4]
+        semantic = max(0.0, float(semantic_score or 0))
+        keyword_score = len(name_matches) * 3 + len(matched) * 1.2
+        if keyword and not matched and semantic < 0.62:
+            return None
+        if keyword and not matched and not dept_match and semantic < 0.7:
+            return None
+        score = (
+            0.2
+            + min(keyword_score, 12)
+            + (2.0 if dept_match else 0)
+            + min(usage * 1.5, 6)
+            + min(len(strategy_refs) * 2, 4)
+            + semantic * 5
+        )
+        reason_parts = []
+        if matched:
+            reason_parts.append(f"命中关键词：{'、'.join(matched[:4])}")
+        if dept_match and dept_name:
+            reason_parts.append(f"适用于{dept_name}")
+        if usage:
+            reason_parts.append(f"历史合约引用 {usage} 次")
+        if strategy_refs:
+            reason_parts.append(f"承接战略：{'、'.join(strategy_refs[:2])}")
+        if semantic >= 0.6:
+            reason_parts.append(f"语义相似度 {semantic:.2f}")
+        quality = self._quality_issues(
+            IndexQualityCheckRequest(
+                name=item.name,
+                index_type=item.index_type,
+                category=item.category,
+                attribute=item.attribute,
+                definition=item.definition or "",
+                target_ref=item.target_ref or "",
+                source_dept_id=item.source_dept_id,
+                dept_id=dept_id,
+            ),
+            exact=[],
+            semantic=[],
+        )
+        return IndexRecommendation(
+            id=item.id,
+            name=item.name,
+            code=item.code,
+            index_type=item.index_type,
+            category=item.category,
+            attribute=item.attribute,
+            definition=item.definition,
+            target_ref=item.target_ref,
+            depts=item.depts,
+            source_dept_id=item.source_dept_id,
+            score=round(score, 2),
+            reason="；".join(reason_parts) or "指标库候选",
+            matched_on=matched,
+            historical_usage=usage,
+            strategy_refs=strategy_refs,
+            semantic_score=round(semantic, 4) if semantic else None,
+            quality=[issue for issue in quality if issue.status != "pass"][:3],
+        )
+
+    async def _recommendation_reasons(
+        self,
+        *,
+        data: IndexRecommendRequest,
+        dept_name: str,
+        strategies: list[str],
+        history_names: list[str],
+        recommendations: list[IndexRecommendation],
+    ) -> tuple[str, dict[int, object]] | None:
+        if not recommendations:
+            return None
+        try:
+            model, model_name = await load_chat_model(self.db)
+        except Exception as exc:
+            logger.warning(f"指标推荐模型不可用 错误类型={type(exc).__name__}")
+            return None
+        context = {
+            "keyword": data.keyword,
+            "dept_name": dept_name,
+            "strategies": strategies[:8],
+            "historical_indexes": history_names[:8],
+            "candidates": [
+                {
+                    "index_id": item.id,
+                    "name": item.name,
+                    "definition": item.definition,
+                    "matched_on": item.matched_on,
+                    "historical_usage": item.historical_usage,
+                    "strategy_refs": item.strategy_refs,
+                    "semantic_score": item.semantic_score,
+                }
+                for item in recommendations
+            ],
+        }
+        messages = [
+            SystemMessage(content=SYSTEM_PROMPT),
+            HumanMessage(
+                content=(
+                    "为每个候选指标写一句可核验的推荐理由（引用给定关键词/战略/历史使用，不得新增事实），"
+                    "并给出建议衡量维度。只返回 JSON。\n"
+                    + json.dumps(context, ensure_ascii=False)
+                )
+            ),
+        ]
+        try:
+            parsed = await budgeted_call(model, messages, schema=RecommendationReview, output_tokens=3000)
+        except Exception as exc:
+            logger.warning(f"指标推荐 LLM 复核失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
+            return None
+        return model_name, {item.index_id: item for item in parsed.items}
+
+    # ------------------------------------------------------------------ #
+    # 质量检查
+    # ------------------------------------------------------------------ #
+    async def check(self, data: IndexQualityCheckRequest) -> IndexQualityOut:
+        exact, semantic = await self._duplicate_checks(data.name)
+        issues = self._quality_issues(data, exact=exact, semantic=semantic)
+        model_name = ""
+        summary = ""
+        try:
+            model, model_name = await load_chat_model(self.db)
+            messages = [
+                SystemMessage(content=SYSTEM_PROMPT),
+                HumanMessage(
+                    content=(
+                        "复核指标草稿的名称、定义、衡量维度、目标值、属性、数据源与任务/结果一致性；"
+                        "规则已经给出的通过项不要重复报问题。只补充语义一致性问题与修改建议，返回 JSON。\n"
+                        + json.dumps(
+                            {
+                                "draft": data.model_dump(),
+                                "rule_issues": [issue.model_dump() for issue in issues],
+                                "exact_duplicates": [item.name for item in exact],
+                                "semantic_duplicates": [
+                                    {"name": item.name, "similarity": item.similarity} for item in semantic
+                                ],
+                            },
+                            ensure_ascii=False,
+                        )
+                    ),
+                ),
+            ]
+            parsed: QualityReview = await budgeted_call(
+                model, messages, schema=QualityReview, output_tokens=3000
+            )
+            summary = parsed.summary.strip()
+            known = {issue.code for issue in issues}
+            for item in parsed.issues[:5]:
+                code = item.code.strip() or "llm_consistency"
+                if code in known:
+                    continue
+                known.add(code)
+                issues.append(
+                    IndexQualityIssue(
+                        code=code,
+                        label=item.label.strip() or "语义一致性",
+                        status=item.status,
+                        detail=item.detail.strip(),
+                        suggestion=item.suggestion.strip(),
+                        source="llm",
+                    )
+                )
+        except Exception as exc:
+            logger.warning(f"指标质量检查 LLM 复核失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
+            model_name = ""
+
+        failed = sum(1 for issue in issues if issue.status == "fail")
+        warned = sum(1 for issue in issues if issue.status == "warn")
+        score = max(0, min(100, 100 - failed * 15 - warned * 5))
+        if not summary:
+            summary = f"通过 {len(issues) - failed - warned} 项，提示 {warned} 项，未通过 {failed} 项。"
+        scope = {"dept_id": data.dept_id, "period_id": data.period_id, "period_code": await self._period_code(data.period_id)}
+        facts = [
+            _fact("同名指标数量", data.name, len(exact), "条", path="duplicate_exact"),
+            _fact("语义相似指标数量", data.name, len(semantic), "条", path="duplicate_semantic"),
+        ]
+        _, report, _ = _evidence_payload(scope, facts, tool_name="index_quality")
+        return IndexQualityOut(
+            name=data.name,
+            score=score,
+            summary=summary,
+            issues=issues,
+            duplicate_exact=exact,
+            duplicate_semantic=semantic,
+            facts=facts,
+            evidence=report,
+            provenance=[{"domain": "perf", "source_system": "perf_fast"}],
+            warnings=[] if model_name else ["模型不可用，已使用规则与查重结果完成体检"],
+            model=model_name,
+            generated_at=datetime.now(UTC).isoformat(),
+        )
+
+    def _quality_issues(
+        self,
+        data: IndexQualityCheckRequest,
+        *,
+        exact: list[IndexDuplicateItem],
+        semantic: list[IndexDuplicateItem],
+    ) -> list[IndexQualityIssue]:
+        issues: list[IndexQualityIssue] = []
+
+        def add(code: str, label: str, status: str, detail: str, suggestion: str = "") -> None:
+            issues.append(
+                IndexQualityIssue(
+                    code=code,
+                    label=label,
+                    status=status,  # type: ignore[arg-type]
+                    detail=detail,
+                    suggestion=suggestion,
+                )
+            )
+
+        name = data.name.strip()
+        if not name:
+            add("name", "名称完整性", "fail", "指标名称为空。", "填写可识别的指标名称。")
+        elif len(name) < 4:
+            add("name", "名称完整性", "warn", "名称过短，可能无法说明衡量对象。", "补充对象或口径，例如“部门AI应用成果数量”。")
+        else:
+            add("name", "名称完整性", "pass", "名称非空。")
+
+        definition = data.definition.strip()
+        if not definition:
+            add("definition", "定义与公式", "fail", "缺少指标定义与计算公式。", "补充统计口径、公式和数据来源。")
+        elif not _contains_any(definition, ("=", "计算", "公式", "口径")):
+            add("definition", "定义与公式", "warn", "定义未体现计算方式或口径。", "补充计算公式或明确统计口径。")
+        else:
+            add("definition", "定义与公式", "pass", "定义包含口径或计算说明。")
+
+        dimension = data.measure_dimension.strip()
+        if not dimension:
+            add("dimension", "衡量维度与目标一致", "warn", "未填写衡量维度。", "补充衡量维度，并确认其与指标目标一致。")
+        else:
+            overlap = _terms(dimension) & _terms(f"{name} {definition}")
+            if overlap:
+                add("dimension", "衡量维度与目标一致", "pass", f"维度与名称/定义有交集：{'、'.join(sorted(overlap)[:3])}。")
+            else:
+                add("dimension", "衡量维度与目标一致", "warn", "衡量维度与名称/定义未发现共同关键词。", "核对维度是否描述了同一业务结果。")
+
+        target = data.target_ref.strip()
+        if not target:
+            add("target", "基准值/目标值明确", "fail", "未填写目标参考。", "填写目标值、基准值或明确的目标描述。")
+        elif not _has_number(target) and not _contains_any(target, ("目标", "基准", "≥", "≤", "以上", "以下")):
+            add("target", "基准值/目标值明确", "warn", "目标参考缺少数值或明确方向。", "补充数值、单位或达成方向。")
+        else:
+            add("target", "基准值/目标值明确", "pass", "目标参考包含数值或明确方向。")
+
+        attribute = (data.attribute or "").strip()
+        if not attribute:
+            add("attribute", "承诺型/挑战型标记", "fail", "未标记指标属性。", "标记承诺型或挑战型，便于后续权重与考核。")
+        elif attribute not in INDEX_ATTRIBUTES:
+            add("attribute", "承诺型/挑战型标记", "warn", f"属性“{attribute}”不在标准枚举中。", "使用底限型/权重指标/红黑榜等标准属性。")
+        else:
+            add("attribute", "承诺型/挑战型标记", "pass", f"已标记为{attribute}。")
+
+        source_text = definition + data.result_indicator
+        if data.source_dept_id:
+            add("source", "数据源明确性", "pass", "已指定取数源部门。")
+        elif _contains_any(source_text, ("数据源", "取数", "统计", "系统", "口径")):
+            add("source", "数据源明确性", "warn", "定义中提到数据来源，但未绑定取数源部门。", "绑定取数源部门或补充系统名称。")
+        else:
+            add("source", "数据源明确性", "fail", "未说明数据来源或取数源。", "补充数据源、取数周期与责任部门。")
+
+        task = data.task_description.strip()
+        result = data.result_indicator.strip()
+        if task and result:
+            if task == result or (len(result) > 8 and result in task):
+                add("task_result", "任务描述与结果指标识别", "warn", "结果指标与任务描述几乎相同，可能仍是任务而非结果。", "用可量化的结果替代任务动作描述。")
+            else:
+                add("task_result", "任务描述与结果指标识别", "pass", "任务与结果指标已区分。")
+        elif task or result:
+            add("task_result", "任务描述与结果指标识别", "warn", "任务描述或结果指标只填写了一项。", "同时填写任务动作与可量化的结果指标。")
+        else:
+            add("task_result", "任务描述与结果指标识别", "warn", "未提供任务描述与结果指标，无法判断类型。", "补充任务描述与结果指标。")
+
+        if exact:
+            add("duplicate", "指标查重", "fail", f"指标库已存在同名指标：{exact[0].name}（{exact[0].code or '无编号'}）。", "优先复用或变更已有指标，不要重复新增。")
+        elif semantic:
+            best = semantic[0]
+            add("duplicate", "指标查重", "warn", f"发现语义相似指标：{best.name}（相似度 {best.similarity:.2f}）。", "核对该指标是否可复用；若确有差异，在定义中说明。")
+        else:
+            add("duplicate", "指标查重", "pass", "未发现同名或高相似指标。")
+        return issues
+
+    async def generate_draft(self, data: IndexDraftRequest) -> IndexDraftOut:
+        """把自然语言描述变成新增表单草稿；只在内存返回，不落库、不提交。"""
+        recommendation = await self.recommend(
+            IndexRecommendRequest(
+                keyword=data.description,
+                dept_id=data.dept_id,
+                period_id=data.period_id,
+                limit=3,
+                semantic=True,
+            ),
+            use_llm=False,
+        )
+        basis = recommendation.recommendations[0] if recommendation.recommendations else None
+        draft = IndexDraftFields(
+            name=basis.name if basis and basis.name else _fallback_name(data.description),
+            index_type=(basis.index_type if basis else "") or "业务指标",
+            category=(basis.category if basis else "") or "通用业务",
+            attribute=(basis.attribute if basis else None) or "权重指标",
+            definition=(basis.definition if basis else "") or data.description.strip(),
+            target_ref=(basis.target_ref if basis else "") or "",
+            measure_dimension="",
+            source_dept_id=basis.source_dept_id if basis else None,
+        )
+        model_name = ""
+        warnings = list(recommendation.warnings)
+        try:
+            model, model_name = await load_chat_model(self.db)
+            context = {
+                "description": data.description,
+                "dept_name": recommendation.scope.get("dept_name", ""),
+                "candidates": [
+                    {
+                        "name": item.name,
+                        "index_type": item.index_type,
+                        "category": item.category,
+                        "attribute": item.attribute,
+                        "definition": item.definition,
+                        "target_ref": item.target_ref,
+                    }
+                    for item in recommendation.recommendations
+                ],
+            }
+            messages = [
+                SystemMessage(
+                    content=(
+                        "你是企业指标治理助手。只基于业务描述和候选指标生成草稿，"
+                        "不编造数据来源，不生成申请责任部门。"
+                    )
+                ),
+                HumanMessage(
+                    content=(
+                        "根据业务描述生成新增指标草稿，必须填写 name、index_type、category、attribute、definition 五个字段；"
+                        "target_ref 在无法给出可验证目标时留空；measure_dimension 写清衡量维度。"
+                        "只返回结构化结果。\n"
+                        + json.dumps(context, ensure_ascii=False)
+                    )
+                ),
+            ]
+            parsed: IndexDraftReview = await budgeted_call(
+                model, messages, schema=IndexDraftReview, output_tokens=3000
+            )
+            for field in ("name", "index_type", "category", "attribute", "definition", "target_ref", "measure_dimension"):
+                value = str(getattr(parsed, field, "") or "").strip()
+                if value:
+                    setattr(draft, field, value)
+        except Exception as exc:
+            logger.warning(f"AI 辅助填写模型失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
+            warnings.append("模型不可用，已使用指标库候选和业务描述生成草稿")
+        if basis is None:
+            warnings.append("指标库未找到直接匹配，建议人工核对类型、分类与目标值")
+
+        facts = (
+            [_fact("指标推荐匹配度", basis.name, basis.score, "分", path="draft.basis")]
+            if basis is not None
+            else []
+        )
+        _, report, _ = _evidence_payload(
+            {
+                "dept_id": recommendation.scope.get("dept_id"),
+                "period_code": recommendation.scope.get("period_code"),
+            },
+            facts,
+            tool_name="index_draft",
+        )
+        return IndexDraftOut(
+            draft=draft,
+            basis_id=basis.id if basis else None,
+            basis_name=basis.name if basis else "",
+            reason=basis.reason if basis else "根据业务描述生成",
+            warnings=warnings,
+            model=model_name,
+            facts=facts,
+            evidence=report,
+            provenance=recommendation.provenance,
+            generated_at=datetime.now(UTC).isoformat(),
+        )
+
+    async def _duplicate_checks(self, name: str) -> tuple[list[IndexDuplicateItem], list[IndexDuplicateItem]]:
+        service = IndexLibraryService(self.auth, self.db)
+        exact = await service.check_duplicate(name)
+        return exact.matches, exact.semantic_matches
+
+    # ------------------------------------------------------------------ #
+    # 上下文
+    # ------------------------------------------------------------------ #
+    async def _dept_name(self, dept_id: int | None) -> str:
+        if not dept_id:
+            return ""
+        try:
+            nodes = await DeptService(self.auth, self.db).tree(DeptQueryParam())
+        except Exception:
+            return ""
+        stack = list(nodes)
+        while stack:
+            node = stack.pop()
+            if int(node.get("id") or 0) == int(dept_id):
+                return str(node.get("name") or "")
+            stack.extend(node.get("children") or [])
+        return ""
+
+    async def _strategy_names(self, dept_name: str) -> list[str]:
+        try:
+            nodes = await StrategyService(self.auth, self.db).tree(
+                StrategyTreeQueryParam(level="strategy_level1", dept_name=dept_name or None)
+            )
+        except Exception:
+            return []
+        names: list[str] = []
+        for strategy in nodes:
+            for value in (strategy.name, strategy.theme):
+                if value:
+                    names.append(value)
+            for level1 in strategy.children:
+                names.append(level1.name)
+                for level2 in level1.children:
+                    names.append(level2.name)
+        return list(dict.fromkeys(names))[:20]
+
+    async def _historical_targets(self, dept_id: int | None, period_id: int | None) -> list[dict]:
+        if not dept_id:
+            return []
+        try:
+            sheet = await ContractService(self.auth, self.db).target_sheet(None, dept_id, period_id)
+        except CustomException:
+            return []
+        except Exception as exc:
+            logger.warning(f"指标推荐历史合约读取失败 错误类型={type(exc).__name__}")
+            return []
+        return [
+            {
+                "index_name": str(target.index_name or "").strip(),
+                "strategy_name": str(target.strategy_name or "").strip(),
+                "measure_dimension": str(target.measure_dimension or "").strip(),
+            }
+            for target in sheet.targets
+            if target.index_name
+        ]
+
+    async def _period_code(self, period_id: int | None) -> str:
+        if not period_id:
+            return ""
+        from app.modules.perf.period.model import PeriodModel
+
+        row = await self.db.get(PeriodModel, period_id)
+        return str(row.period_code) if row is not None else ""
+
+
+def _extract_recommend(payload: dict):
+    return payload.get("facts", [])
+
+
+def _extract_quality(payload: dict):
+    return payload.get("facts", [])
+
+
+for _name, _extractor in (
+    ("index_recommend", _extract_recommend),
+    ("index_quality", _extract_quality),
+    ("index_draft", _extract_quality),
+):
+    try:
+        register_evidence_extractor(_name)(_extractor)
+    except ValueError:
+        pass
