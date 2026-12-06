@@ -8,7 +8,13 @@
 - 失败可恢复：图状态由 Checkpoint 持久化，恢复时重新加载身份与权限。
 """
 
+import asyncio
+import inspect
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
+from time import perf_counter
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -17,7 +23,12 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
 from app.modules.ai.harness.contracts import BudgetExceeded, RunContext, current_run
+from app.modules.ai.harness.evidence import EvidenceBook
+from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
 from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.planning import Plan, Step, propose_plan, validate_plan
+from app.modules.ai.harness.tools.gateway import tool_gateway
+from app.modules.ai.harness.tools.registry import ToolRegistry
 
 SYSTEM_PROMPT = (
     "你是一个严谨的智能助手。回答只能基于本轮工具返回的证据；"
@@ -142,9 +153,8 @@ def _route_after_execute(state: AgentState) -> Literal["execute", "verify"]:
     return "execute" if step < len(plan) else "verify"
 
 
-def build_workflow(model, tools, *, checkpointer: BaseCheckpointSaver | None = None, max_steps: int | None = None):
+def build_workflow(model, tools, *, checkpointer: BaseCheckpointSaver | None = None):
     """编译 LangGraph 工作流；传入 checkpointer 即获得持久任务能力。"""
-    limit = settings.AI_HARNESS_MAX_STEPS if max_steps is None else max_steps
     graph = StateGraph(AgentState)
     # 用 partial 而非 lambda：lambda 会包成同步函数，LangGraph 不再等待其中的协程。
     graph.add_node("plan", partial(plan_node, model=model, tools=tools))
@@ -181,6 +191,439 @@ async def run_agent(
         "plan": state.get("plan", []),
         "evidence": state.get("evidence", []),
         "steps": state.get("step", 0),
+        "tool_results": ctx.tool_results,
+        "budget": ctx.budget.snapshot(),
+    }
+
+
+# ==================================================================== #
+# 有界计划工作流：plan → execute → verify → repair → synthesize
+# ==================================================================== #
+
+PLANNED_SYSTEM_PROMPT = (
+    "你是一个严谨的智能助手。回答只能基于本轮证据册中已核验的事实；"
+    "证据不足时明确说明缺少什么，不要编造数字、来源或结论。"
+)
+
+STEP_ERRORS = frozenset(
+    {"transient", "invalid_result", "missing_data", "permission_denied", "budget_exceeded", "version_conflict"}
+)
+TERMINAL_STEP_STATUSES = frozenset({"completed", "failed", "skipped", "cancelled"})
+
+
+class PlannedState(TypedDict, total=False):
+    question: str
+    history: list[BaseMessage]
+    scope: dict
+    decision: dict
+    plan: list[dict]
+    results: list[dict]
+    answer: str
+    verification: list[dict]
+    outcome: str
+    repair_count: int
+    evidence_collected_at: str | None
+    trace: dict
+
+
+def _payload(result) -> dict | None:
+    if isinstance(result, dict):
+        return result
+    try:
+        parsed = json.loads(result)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def evidence_expired(collected_at: str | None) -> bool:
+    """采集超过 TTL 的证据在恢复或重规划时失效，必须重新查询。"""
+    if not collected_at:
+        return False
+    try:
+        parsed = datetime.fromisoformat(collected_at)
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - parsed).total_seconds() > settings.AI_HARNESS_EVIDENCE_TTL_SECONDS
+
+
+def step_repairable(step: Step, registry: ToolRegistry) -> bool:
+    """只有暂时性失败、只读幂等且未达尝试上限的步骤允许修复。"""
+    spec = registry.get(step.tool)
+    return (
+        step.status == "failed"
+        and step.error_type == "transient"
+        and step.attempts < settings.AI_HARNESS_REPAIR_MAX_ATTEMPTS
+        and spec is not None
+        and spec.idempotent
+        and spec.side_effect == "read"
+        and not spec.requires_approval
+    )
+
+
+def execution_outcome(state: PlannedState, registry: ToolRegistry) -> str:
+    """聚合步骤状态：优先有界修复，其次完成/部分完成/失败；权限或预算失败不进入修复。"""
+    plan = Plan(steps=state["plan"])
+    blocked = any(step.error_type in {"permission_denied", "budget_exceeded"} for step in plan.steps)
+    if not blocked and not state.get("repair_count", 0) and any(step_repairable(step, registry) for step in plan.steps):
+        return "repair"
+    payloads = [_payload(record["result"]) for record in state.get("results", [])]
+    partial = any((payload or {}).get("status") == "partial" for payload in payloads)
+    if all(step.status == "completed" for step in plan.steps) and not partial:
+        return "completed"
+    return "partial" if any(step.status == "completed" for step in plan.steps) else "failed"
+
+
+def _verification_status(report: list[dict]) -> str:
+    statuses = [item["verification_status"] for item in report]
+    if statuses and all(status == "verified" for status in statuses):
+        return "verified"
+    return "partial" if any(status in {"verified", "partial"} for status in statuses) else "insufficient"
+
+
+async def _resolve_plan(provider, decision, allowed):
+    plan = provider(decision, allowed)
+    return await plan if inspect.isawaitable(plan) else plan
+
+
+def build_planned_workflow(
+    model,
+    gateway=None,
+    *,
+    checkpointer: BaseCheckpointSaver | None = None,
+    intent_router: IntentRouter | None = None,
+    plan_provider=None,
+    evidence_book_factory=None,
+    required_tools: set[str] | None = None,
+):
+    """编译有界计划工作流；``model`` 只在意图、规划与回答编排时使用。"""
+    gateway = gateway or tool_gateway
+    registry = gateway.registry
+    book_factory = evidence_book_factory or (lambda task_id: EvidenceBook(task_id))
+
+    async def _emit(ctx, step=None, **event):
+        if ctx.emit is None:
+            return
+        await ctx.emit({"type": "step", "status": "running", **(step or {}), **event})
+
+    async def plan_node(state: PlannedState) -> dict:
+        ctx = _run()
+        # 证据过期的恢复任务不能沿用旧计划结果，必须整轮重新查询。
+        expired = evidence_expired(state.get("evidence_collected_at"))
+        if not isinstance(ctx.evidence_book, EvidenceBook) or expired:
+            ctx.evidence_book = book_factory(ctx.task_id)
+        question = state["question"]
+        history = state.get("history") or []
+        if intent_router is not None:
+            decision = await intent_router.route(question, history=history, context=state.get("scope") or {}, model=model)
+        else:
+            decision = IntentDecision(intent="execute")
+        trace = {"intent": decision.model_dump()}
+        if decision.intent == "clarify":
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": clarification_message(decision), "trace": trace}
+        if decision.intent == "general":
+            if model is None:
+                raise RuntimeError("通用问答未配置模型")
+            response = await budgeted_call(
+                model, [SystemMessage(content=PLANNED_SYSTEM_PROMPT), HumanMessage(content=question)]
+            )
+            content = response.content if isinstance(response.content, str) else str(response.content)
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": content.strip(), "trace": trace}
+        allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
+        if not allowed:
+            raise PermissionError("当前执行身份没有可用工具")
+        scope = dict(state.get("scope") or ctx.resolved_scope or {})
+        if ctx.resolved_scope and scope != ctx.resolved_scope:
+            raise PermissionError("恢复任务不能修改已冻结的查询范围")
+        ctx.resolved_scope = scope
+        allowed_entities = frozenset(decision.entities) if decision.entities else None
+        if plan_provider is None:
+            if model is None:
+                raise RuntimeError("计划生成未配置模型或计划提供器")
+            plan = await propose_plan(
+                model,
+                question=question,
+                registry=registry,
+                allowed_tools=allowed,
+                scope=scope,
+                allowed_entities=allowed_entities,
+                required_tools=required_tools,
+            )
+        else:
+            plan = await _resolve_plan(plan_provider, decision, allowed)
+            plan = validate_plan(
+                Plan.model_validate(plan),
+                registry=registry,
+                allowed_tools=allowed,
+                scope=scope,
+                allowed_entities=allowed_entities,
+                required_tools=required_tools,
+            )
+        trace["plan"] = plan.model_dump()
+        return {
+            "decision": decision.model_dump(),
+            "scope": scope,
+            "plan": [step.model_dump() for step in plan.steps],
+            "results": [],
+            "trace": trace,
+        }
+
+    async def _invoke_step(step: Step, arguments: dict, ctx: RunContext):
+        step.status = "running"
+        step.attempts += 1
+        step.error = step.error_type = None
+        started = perf_counter()
+        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool}, status="running")
+        tools = {tool.name: tool for tool in await gateway.get_tools(allowed_local={step.tool}, include_mcp=False)}
+        if step.tool not in tools:
+            raise PermissionError("计划工具当前不可用")
+        result = None
+        try:
+            result = await tools[step.tool].ainvoke(arguments)
+        except (TimeoutError, ConnectionError):
+            step.error_type = "transient"
+            result = json.dumps({"status": "error", "error": "查询超时或暂不可用"}, ensure_ascii=False)
+        except (PermissionError, BudgetExceeded):
+            raise
+        except Exception:
+            step.error_type = "invalid_result"
+            result = json.dumps({"status": "error", "error": "本步骤查询或响应无效，未取得可核验结果"}, ensure_ascii=False)
+        payload = _payload(result)
+        if payload is None and not isinstance(result, str):
+            step.error_type = step.error_type or "invalid_result"
+        failure = (payload or {}).get("error_type")
+        if failure in STEP_ERRORS:
+            step.error_type = failure
+        elif payload and payload.get("status") in {"empty", "not_found", "unavailable"}:
+            step.error_type = "missing_data"
+        elif payload and payload.get("status") == "error":
+            step.error_type = step.error_type or "invalid_result"
+        step.status = "failed" if step.error_type else "completed"
+        step.error = "未取得有效结果" if step.error_type else None
+        step.duration_ms = int((perf_counter() - started) * 1000)
+        record = {"tool_name": step.tool, "arguments": arguments, "step_id": step.step_id, "result": result}
+        ctx.events.append({"type": "step_completed", "step_id": step.step_id, "status": step.status})
+        await _emit(
+            ctx,
+            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "duration_ms": step.duration_ms},
+            status=step.status,
+            **({"error": step.error, "error_type": step.error_type} if step.error_type else {}),
+        )
+        return record
+
+    async def _run_step(step: Step, arguments: dict):
+        parent = current_run.get()
+        parent.budget.consume("steps")
+        child = replace(
+            parent,
+            agent_name=step.tool,
+            step_id=step.step_id,
+            step_tool=step.tool,
+            step_arguments=arguments,
+            allowed_tools=frozenset({step.tool}).intersection(parent.allowed_tools),
+            resolved_scope=dict(parent.resolved_scope),
+            tool_results=[],
+            events=[],
+            evidence=[],
+            evidence_book=None,
+        )
+        token = current_run.set(child)
+        try:
+            return await _invoke_step(step, arguments, child)
+        finally:
+            parent.tool_results.extend(child.tool_results)
+            parent.events.extend(child.events)
+            current_run.reset(token)
+
+    async def execute_node(state: PlannedState) -> dict:
+        ctx = _run()
+        plan = Plan(steps=state["plan"])
+        lookup = {step.step_id: step for step in plan.steps}
+        results = list(state.get("results", []))
+        ready = []
+        for step in plan.steps:
+            if step.status in TERMINAL_STEP_STATUSES:
+                continue
+            dependencies = [lookup[name] for name in step.dependencies]
+            if any(dep.status in {"failed", "skipped", "cancelled"} for dep in dependencies):
+                step.status, step.error = "skipped", "依赖步骤失败，未执行本步骤"
+                await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool}, status="skipped")
+            elif all(dep.status == "completed" for dep in dependencies):
+                ready.append(step)
+        ready = ready[: settings.AI_HARNESS_TOOL_MAX_CONCURRENCY]
+        calls = []
+        for step in ready:
+            arguments = dict(step.arguments)
+            for argument, binding in step.bindings.items():
+                record = next((row for row in results if row.get("step_id") == binding.step_id), None)
+                value = ((_payload(record["result"]) or {}).get("data") or {}).get(binding.field) if record else None
+                if not isinstance(value, str) or not value:
+                    step.status, step.error = "skipped", f"上游未取得可用 {binding.field}"
+                    await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool}, status="skipped")
+                    break
+                arguments[argument] = value
+            if step.status != "skipped":
+                calls.append((step, arguments))
+        tasks = [asyncio.create_task(_run_step(step, arguments)) for step, arguments in calls]
+        try:
+            if tasks:
+                results.extend(await asyncio.gather(*tasks))
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        order = {step.step_id: index for index, step in enumerate(plan.steps)}
+        results.sort(key=lambda row: order.get(row.get("step_id"), len(order)))
+        book = book_factory(ctx.task_id)
+        for record in results:
+            payload = _payload(record["result"])
+            added = book.add(record["tool_name"], payload) if payload is not None else []
+            knowledge = book.add_knowledge(record["knowledge_evidence"], step_id=record.get("step_id", "")) if record.get("knowledge_evidence") else []
+            if record.get("step_id") in lookup:
+                lookup[record["step_id"]].evidence_refs = [item.evidence_id for item in added] + [item["evidence_id"] for item in knowledge]
+        ctx.evidence_book = book
+        collected_at = state.get("evidence_collected_at") or datetime.now(UTC).isoformat()
+        cursor = sum(step.status in TERMINAL_STEP_STATUSES for step in plan.steps)
+        return {
+            "plan": [step.model_dump() for step in plan.steps],
+            "scope": state["scope"],
+            "results": results,
+            "evidence_collected_at": collected_at,
+            "trace": {**state.get("trace", {}), "cursor": cursor},
+        }
+
+    async def verify_node(state: PlannedState) -> dict:
+        ctx = _run()
+        await _emit(ctx, {"step_id": "verify", "node": "核验证据、来源与适用范围"}, status="running")
+        outcome = execution_outcome(state, registry)
+        if outcome == "repair":
+            await _emit(ctx, {"step_id": "verify", "node": "暂时性失败进入有界修复"}, status="completed")
+            return {"outcome": outcome}
+        book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
+        report = book.report()
+        status = _verification_status(report)
+        missing = [step for step in state["plan"] if step["status"] != "completed"]
+        if (missing or any((_payload(record["result"]) or {}).get("status") == "partial" for record in state.get("results", []))) and status == "verified":
+            status = "partial"
+        trace = {
+            **state.get("trace", {}),
+            "outcome": outcome,
+            "repair_count": state.get("repair_count", 0),
+            "verification_status": status,
+            "verification": report,
+            "budget_usage": ctx.budget.snapshot(),
+        }
+        await _emit(ctx, {"step_id": "verify", "node": "证据与适用范围核验完成", "verification_status": status}, status="completed")
+        return {"outcome": outcome, "verification": report, "trace": trace}
+
+    async def repair_node(state: PlannedState) -> dict:
+        plan = Plan(steps=state["plan"])
+        retry_ids = {step.step_id for step in plan.steps if step_repairable(step, registry)}
+        for step in plan.steps:
+            if step.status == "skipped" and set(step.dependencies) & retry_ids:
+                retry_ids.add(step.step_id)
+            if step.step_id in retry_ids:
+                step.status, step.error, step.error_type, step.evidence_refs = "pending", None, None, []
+        ctx = _run()
+        validate_plan(plan, registry=registry, allowed_tools=set(ctx.allowed_tools), scope=ctx.resolved_scope, require_pending=False)
+        return {
+            "plan": [step.model_dump() for step in plan.steps],
+            "results": [record for record in state.get("results", []) if record.get("step_id") not in retry_ids],
+            "repair_count": state.get("repair_count", 0) + 1,
+        }
+
+    async def synthesize_node(state: PlannedState) -> dict:
+        ctx = _run()
+        if state.get("answer"):
+            return {"answer": state["answer"]}
+        book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
+        evidence_text = book.render()
+        missing = [step for step in state["plan"] if step["status"] != "completed"]
+        await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
+        if model is None:
+            answer = evidence_text
+        else:
+            response = await budgeted_call(
+                model,
+                [
+                    SystemMessage(content=PLANNED_SYSTEM_PROMPT),
+                    HumanMessage(content=f"问题：{state['question']}\n\n{evidence_text}"),
+                ],
+            )
+            content = response.content if isinstance(response.content, str) else str(response.content)
+            answer = content.strip()
+        if missing:
+            answer += "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
+                f"{step['tool']}：{step.get('error') or '未完成'}" for step in missing
+            )
+        await _emit(ctx, {"step_id": "synthesize", "node": "回答组织完成"}, status="completed")
+        trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
+        return {"answer": answer, "trace": trace}
+
+    graph = StateGraph(PlannedState)
+    graph.add_node("plan", plan_node)
+    graph.add_node("execute", execute_node)
+    graph.add_node("verify", verify_node)
+    graph.add_node("repair", repair_node)
+    graph.add_node("synthesize", synthesize_node)
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", lambda state: END if not state.get("plan") else "execute")
+    graph.add_conditional_edges("execute", lambda state: "execute" if state.get("trace", {}).get("cursor", 0) < len(state["plan"]) else "verify")
+    graph.add_conditional_edges("verify", lambda state: "repair" if state.get("outcome") == "repair" else "synthesize")
+    graph.add_edge("repair", "execute")
+    graph.add_edge("synthesize", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+async def run_planned_agent(
+    question: str,
+    *,
+    model=None,
+    gateway=None,
+    scope: dict | None = None,
+    history: list[BaseMessage] | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
+    thread_id: str | None = None,
+    intent_router: IntentRouter | None = None,
+    plan_provider=None,
+    evidence_book_factory=None,
+    required_tools: set[str] | None = None,
+) -> dict:
+    """在工作流中执行一次有界计划请求；调用方负责设置 ``current_run``。"""
+    ctx = _run()
+    if not settings.AI_HARNESS_ENABLE:
+        raise RuntimeError("AI_HARNESS_ENABLE 未开启，LangGraph Harness 不可用")
+    workflow = build_planned_workflow(
+        model,
+        gateway,
+        checkpointer=checkpointer,
+        intent_router=intent_router,
+        plan_provider=plan_provider,
+        evidence_book_factory=evidence_book_factory,
+        required_tools=required_tools,
+    )
+    config = {"configurable": {"thread_id": thread_id or ctx.task_id}, "recursion_limit": settings.AI_HARNESS_MAX_STEPS * 2}
+    initial: PlannedState = {
+        "question": question,
+        "history": history or [],
+        "scope": scope or {},
+        "plan": [],
+        "results": [],
+        "repair_count": 0,
+    }
+    state = await workflow.ainvoke(initial, config)
+    book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else None
+    return {
+        "answer": state.get("answer", ""),
+        "plan": state.get("plan", []),
+        "evidence": book.dump() if book is not None else [],
+        "verification": state.get("verification", []),
+        "outcome": state.get("outcome", ""),
+        "repair_count": state.get("repair_count", 0),
+        "trace": state.get("trace", {}),
         "tool_results": ctx.tool_results,
         "budget": ctx.budget.snapshot(),
     }

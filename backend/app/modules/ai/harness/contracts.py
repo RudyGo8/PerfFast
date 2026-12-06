@@ -123,6 +123,8 @@ class RunContext:
     events: list = field(default_factory=list)
     skill_instructions: str = ""
     approval_record: dict | None = None
+    # 单轮证据册：核验、回答编排与展示复用同一份事实，恢复任务时为空并重建。
+    evidence_book: object | None = None
     persist_budget: Callable[[], Awaitable[bool]] | None = None
     emit: Callable[[dict], Awaitable[None]] | None = None
 

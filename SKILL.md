@@ -205,6 +205,17 @@ async def my_tool(param: str) -> str:
 Checkpoint 落在独立 schema `ai_agent_checkpoint`，与业务表、RAG 向量数据互不干扰。
 MySQL / SQLite 不提供持久任务能力。
 
+P1 起 Harness 还提供意图识别、有界计划 DAG、证据册与有界修复。业务侧只通过
+`IntentRule`、`ToolSpec(scope_keys/entity_keys/result_scope_keys)` 与
+`register_evidence_extractor` 接入，不修改框架内核：
+
+```python
+from app.modules.ai.harness import IntentRouter, build_planned_workflow, run_planned_agent
+```
+
+架构差异、迁移清单与验收记录见 `docs/ai/harness-migration-p1.md`；
+增量测试：`uv run pytest tests/test_ai_harness_planned.py -q`。
+
 ---
 
 ## 6. RAG 向量检索

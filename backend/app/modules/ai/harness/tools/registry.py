@@ -23,6 +23,8 @@ class ToolSpec:
     - ``any_permissions``：命中任意一个即可（用于「二选一」权限场景）
     - ``side_effect``：非 ``read`` 时必须声明幂等键与审批要求
     - ``scope_keys``：参与任务范围冻结的参数名，调用时与 ``RunContext.resolved_scope`` 合并
+    - ``entity_keys``：标识业务对象的参数名，计划校验时不得超出意图已确认的对象
+    - ``result_scope_keys``：工具返回的 ``scope`` 必须与本次冻结参数一致，否则结果作废
     """
 
     name: str
@@ -39,6 +41,8 @@ class ToolSpec:
     agent_enabled: bool = True
     timeout_seconds: float = 30.0
     scope_keys: frozenset[str] = frozenset()
+    entity_keys: frozenset[str] = frozenset()
+    result_scope_keys: frozenset[str] = frozenset()
 
     def allows(self, principal) -> bool:
         if not principal.allows(self.required_permissions):
@@ -74,6 +78,18 @@ class ToolRegistry:
     def agent_tools(self) -> dict[str, ToolSpec]:
         return {name: spec for name, spec in self._specs.items() if spec.agent_enabled}
 
+    def authorized_names(self, principal, *, include_writes: bool = False) -> frozenset[str]:
+        """按身份计算可用工具集；有副作用工具还需声明幂等键并通过审批。"""
+        names = set()
+        for name, spec in self._specs.items():
+            if not spec.agent_enabled or not spec.allows(principal):
+                continue
+            if spec.side_effect == "read" or (
+                include_writes and spec.idempotent and spec.requires_approval and bool(spec.idempotency_key_arg)
+            ):
+                names.add(name)
+        return frozenset(names)
+
 
 TOOL_REGISTRY = ToolRegistry()
 
@@ -92,6 +108,8 @@ def register_tool(
     agent_enabled: bool = True,
     timeout_seconds: float | None = None,
     scope_keys: frozenset[str] = frozenset(),
+    entity_keys: frozenset[str] = frozenset(),
+    result_scope_keys: frozenset[str] = frozenset(),
     registry: ToolRegistry | None = None,
 ):
     """业务侧注册工具的统一入口（可作装饰器使用）。"""
@@ -112,6 +130,8 @@ def register_tool(
                 agent_enabled=agent_enabled,
                 timeout_seconds=settings.AI_HARNESS_TOOL_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds,
                 scope_keys=scope_keys,
+                entity_keys=entity_keys,
+                result_scope_keys=result_scope_keys,
             )
         )
         return func

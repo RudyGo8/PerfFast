@@ -14,8 +14,8 @@ from langchain_core.tools import tool as lc_tool
 
 from app.modules.ai.harness.approval import validate_approval
 from app.modules.ai.harness.contracts import current_run, persist_reserved_budget
-from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry, ToolSpec
 from app.modules.ai.harness.tools.mcp import mcp_client_manager
+from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry, ToolSpec
 
 
 def freeze_arguments(spec: ToolSpec, arguments: dict, resolved_scope: dict) -> dict:
@@ -54,7 +54,27 @@ def _authorize(spec: ToolSpec, arguments: dict):
     return ctx, operation_key
 
 
+def _scope_mismatch(spec: ToolSpec, arguments: dict, result):
+    """工具返回的 scope 必须与本次冻结参数一致；越界结果不能进入证据与回答。"""
+    if not spec.result_scope_keys:
+        return False
+    payload = result
+    if isinstance(result, str):
+        try:
+            payload = json.loads(result)
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(payload, dict) or payload.get("status") not in {"ok", "partial", "empty"}:
+        return False
+    scope = payload.get("scope")
+    if not isinstance(scope, dict):
+        return False
+    return any(key in arguments and str(scope.get(key)) != str(arguments[key]) for key in spec.result_scope_keys)
+
+
 def _record(ctx, spec: ToolSpec, arguments: dict, result):
+    if _scope_mismatch(spec, arguments, result):
+        result = json.dumps({"status": "error", "error": "工具返回范围与冻结任务条件不一致"}, ensure_ascii=False)
     if ctx is not None:
         record = {"tool_name": spec.name, "arguments": dict(arguments), "result": result}
         if ctx.step_id:
@@ -114,6 +134,10 @@ class ToolGateway:
     def __init__(self, registry: ToolRegistry | None = None, mcp_manager=None):
         self._registry = registry or TOOL_REGISTRY
         self._mcp = mcp_manager
+
+    @property
+    def registry(self) -> ToolRegistry:
+        return self._registry
 
     async def get_tools(self, allowed_local: set[str] | None = None, include_mcp: bool = True):
         local = [
