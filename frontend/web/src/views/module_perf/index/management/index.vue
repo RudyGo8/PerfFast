@@ -28,11 +28,10 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="true"
+        :show-reset="false"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-        @reset="onResetSearch"
       />
 
       <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
@@ -220,7 +219,7 @@ function rowActions(row: PerfIndexItem): TableOperationAction[] {
     },
     {
       key: "edit",
-      label: t("module_perf.index.common.edit"),
+      label: labels.value.changeEntry,
       artType: "edit",
       perm: "module_perf:index:edit",
       // 已停用指标不允许再提交修改申请（后端同口径）
@@ -248,7 +247,6 @@ const {
   loading,
   pagination,
   replaceSearchParams,
-  resetSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
@@ -365,11 +363,6 @@ async function handleSearchBarSearch(params: IndexSearchForm) {
     status: params.status,
   });
   await getData();
-}
-
-async function onResetSearch() {
-  searchForm.value = emptySearchForm();
-  await resetSearchParams();
 }
 
 // ── 详情（列表行已包含详情全部字段，直接打开，避免重复请求） ──

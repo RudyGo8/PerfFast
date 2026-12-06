@@ -109,6 +109,22 @@ pnpm ts:check             # vue-tsc 类型检查，改完 TS/Vue 必跑
 pnpm lint                 # eslint + prettier + stylelint（全量，勿在提交钩子外手动跑）
 ```
 
+### Web 登录态 E2E 与截图验收
+
+验收直接用本地开发环境（前端 5180、后端 8001，`./run.sh` 起的那一套），复用开发 PostgreSQL/Redis，不再单独起验收实例。
+
+```bash
+cd frontend/web
+pnpm test:e2e:auth --account=operations   # 首次采集登录态：有头浏览器正常登录一次（验证码照旧）
+pnpm test:e2e                             # 默认 http://127.0.0.1:5180，复用登录态
+pnpm test:e2e --project=head              # 只跑指定角色
+```
+
+- 登录态保存在 `playwright/.auth/<角色>.json`（Git 忽略、600、12 小时），失效才重新采集；脚本不打印密码、令牌或 Cookie。
+- 账号清单是仓库外共享文件 `~/.config/perffast/e2e/accounts.json`（700/600），只读，不得另存副本。
+- 同一账号的上下文共享一个会话，默认 `workers=1`，需要并行时用 `E2E_WORKERS` 放开。
+- 自动登录类用例（`auth.spec.ts` 的账号密码登录、`session-isolation.spec.ts`、`contract.spec.ts`、`p62-operation.spec.ts`）只在回环且 `CAPTCHA_ENABLE=false` 的实例运行，验证码开启时自动跳过。
+
 ### 移动端
 
 ```bash

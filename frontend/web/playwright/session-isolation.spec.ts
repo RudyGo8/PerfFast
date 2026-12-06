@@ -9,6 +9,10 @@ import { test } from "./fixtures";
  */
 const API = "/api/v1";
 
+test.beforeEach(({ captchaEnabled }) => {
+  test.skip(captchaEnabled, "并发登录用例需要关闭验证码的回环实例");
+});
+
 interface Session {
   token: string;
   headers: { Authorization: string };

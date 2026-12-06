@@ -8,27 +8,6 @@
         <div class="flex items-center flex-wrap gap-3">
           <ElTag :type="roleTagType" size="small" effect="plain">{{ roleText }}</ElTag>
           <span v-if="deptName" class="text-sm opacity-90">{{ deptName }}</span>
-          <span v-if="periodText" class="text-sm opacity-90">
-            {{ periodLabel }}：{{ periodText }}
-          </span>
-          <ElPopover v-if="canShowIdentity" placement="bottom-start" :width="260" trigger="click">
-            <template #reference>
-              <ElButton size="small" plain>{{ t("workbench.identity") }}</ElButton>
-            </template>
-            <div class="identity-fields">
-              <strong>{{ t("workbench.role") }}</strong>
-              <span>{{ roleText }}</span>
-              <template v-if="periodText">
-                <strong>{{ periodLabel }}</strong>
-                <span>{{ periodText }}</span>
-              </template>
-              <template v-if="departments.length">
-                <strong>{{ t("workbench.department") }}</strong>
-                <span>{{ departments.join(" · ") }}</span>
-              </template>
-              <p>可在右上角头像菜单中切换当前生效身份。</p>
-            </div>
-          </ElPopover>
         </div>
       </div>
       <div class="flex flex-wrap gap-6 md:justify-end">
@@ -50,36 +29,22 @@ import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } fro
 import { useI18n } from "vue-i18n";
 import { useUserStore } from "@stores";
 
-import type { PerfDashboardWelcome } from "@/api/module_perf/dashboard";
-
-const props = withDefaults(
-  defineProps<{ compact?: boolean; info?: PerfDashboardWelcome; departments?: string[] }>(),
-  { compact: false, departments: () => [] }
-);
-const { t, te } = useI18n();
+withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
+const { t } = useI18n();
 const userStore = useUserStore();
 const basicInfo = computed(() => userStore.basicInfo);
 
-const displayName = computed(
-  () => props.info?.name || basicInfo.value?.name || basicInfo.value?.username || "-"
-);
+const displayName = computed(() => basicInfo.value?.name || basicInfo.value?.username || "-");
 
-const roles = computed(() => {
-  const values = props.info?.role_names.length
-    ? props.info.role_names
-    : basicInfo.value?.role_names;
-  return [...new Set(values?.filter((value): value is string => !!value) ?? [])];
-});
-const deptName = computed(() => props.info?.dept_name || basicInfo.value?.dept_name);
-const periodLabel = computed(() => (te("workbench.period") ? t("workbench.period") : "考核周期"));
-const periodText = computed(() => props.info?.period_name || props.info?.period_code || "");
+const roles = computed(() => [
+  ...new Set(basicInfo.value?.role_names?.filter((value): value is string => !!value) ?? []),
+]);
+const deptName = computed(() => basicInfo.value?.dept_name);
+
 const roleText = computed(() => {
   if (basicInfo.value?.admin_privilege) return t("home.superAdmin");
   return roles.value.join(" · ") || t("workbench.noRole");
 });
-const canShowIdentity = computed(
-  () => props.compact && (roles.value.length > 1 || props.departments.length > 1)
-);
 
 const roleTagType = computed(() => (basicInfo.value?.admin_privilege ? "danger" : "primary"));
 
@@ -145,16 +110,6 @@ onDeactivated(stopTimer);
 
 .welcome-banner.is-compact > div {
   padding: 22px 28px;
-}
-
-.identity-fields {
-  display: grid;
-  gap: 6px;
-}
-
-.identity-fields p {
-  margin: 0;
-  color: var(--el-text-color-secondary);
 }
 
 @media (width < 600px) {

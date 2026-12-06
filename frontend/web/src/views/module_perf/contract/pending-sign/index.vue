@@ -5,70 +5,39 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.pendingSign.title") }}</b>
-            <ElTag size="small" type="info">{{
-              t("module_perf.pendingSign.totalTag", { count: pagination.total })
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.pendingSign.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElCheckbox v-model="mineOnly" @change="applyFilters">
-            {{ t("module_perf.pendingSign.mineOnly") }}
-          </ElCheckbox>
-          <ElSelect
-            v-model="periodId"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.pendingSign.period')"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            class="w-56"
-            clearable
-            :placeholder="t('module_perf.pendingSign.searchPlaceholder')"
-            @keyup.enter="applyFilters"
-          />
-          <ElButton type="primary" plain @click="applyFilters">{{
-            t("module_perf.pendingSign.search")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <ElCard class="fa-table-card">
-      <template #header>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <ElRadioGroup v-model="activeTab" size="small" @change="applyFilters">
-            <ElRadioButton value="all">{{ t("module_perf.pendingSign.tab.all") }}</ElRadioButton>
-            <ElRadioButton value="pending_b">{{
-              t("module_perf.pendingSign.tab.pendingB")
-            }}</ElRadioButton>
-            <ElRadioButton value="pending_a">{{
-              t("module_perf.pendingSign.tab.pendingA")
-            }}</ElRadioButton>
-          </ElRadioGroup>
-          <FaTableHeader
-            v-model:columns="columnChecks"
-            layout="refresh,columns"
-            :loading="loading"
-            @refresh="loadData"
-          />
-        </div>
-      </template>
+      <FaTableHeader
+        v-model:columns="columnChecks"
+        layout="refresh,size,columns"
+        :loading="loading"
+        @refresh="loadData"
+      >
+        <template #left>
+          <div class="flex flex-wrap items-center gap-3">
+            <ElRadioGroup v-model="activeTab" size="small" @change="applyFilters">
+              <ElRadioButton value="all">{{ t("module_perf.pendingSign.tab.all") }}</ElRadioButton>
+              <ElRadioButton value="pending_b">{{
+                t("module_perf.pendingSign.tab.pendingB")
+              }}</ElRadioButton>
+              <ElRadioButton value="pending_a">{{
+                t("module_perf.pendingSign.tab.pendingA")
+              }}</ElRadioButton>
+            </ElRadioGroup>
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.contract.total", { count: pagination.total }) }}
+            </span>
+          </div>
+        </template>
+      </FaTableHeader>
 
       <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
@@ -86,6 +55,7 @@
         :data="data"
         :columns="columns"
         :pagination="pagination"
+        :size="tableStore.tableSize"
         :empty-text="t('module_perf.pendingSign.empty')"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
@@ -107,6 +77,9 @@ defineOptions({
 });
 
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { useTableStore } from "@stores";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
@@ -117,19 +90,49 @@ import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
   CONTRACT_SIGN_META,
+  periodSelectOptions,
   resolveApiError,
   signPartyLabelKey,
 } from "../components/contract-meta";
 
 const { t } = useI18n();
+const tableStore = useTableStore();
 
 type SignTab = "all" | "pending_b" | "pending_a";
 
+interface SignSearchForm {
+  period_id?: number;
+  keyword?: string;
+  mine?: boolean;
+}
+
 const periods = ref<PerfContractPeriodOption[]>([]);
 const activeTab = ref<SignTab>("all");
-const mineOnly = ref(false);
-const periodId = ref<number>();
-const keyword = ref("");
+const searchForm = ref<SignSearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  {
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.pendingSign.period"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.pendingSign.searchPlaceholder"), clearable: true },
+  },
+  {
+    label: "",
+    key: "mine",
+    type: "checkbox",
+    props: { label: t("module_perf.pendingSign.mineOnly") },
+  },
+]);
 const detailVisible = ref(false);
 const activeContractId = ref<number>();
 const signingId = ref<number>();
@@ -163,8 +166,8 @@ const {
   loading,
   error,
   pagination,
-  searchParams,
   getData,
+  replaceSearchParams,
   handleSizeChange,
   handleCurrentChange,
 } = useTable({
@@ -249,15 +252,27 @@ async function loadPeriods(): Promise<void> {
 }
 
 async function loadData(): Promise<void> {
-  searchParams.tab = activeTab.value;
-  searchParams.period_id = periodId.value;
-  searchParams.keyword = keyword.value.trim() || undefined;
-  searchParams.mine = mineOnly.value ? true : undefined;
   await getData();
 }
 
+async function handleSearch(): Promise<void> {
+  const form = searchForm.value;
+  replaceSearchParams({
+    tab: activeTab.value,
+    period_id: form.period_id,
+    keyword: form.keyword?.trim() || undefined,
+    mine: form.mine === true ? true : undefined,
+  });
+  await loadData();
+}
+
+async function handleSearchReset(): Promise<void> {
+  searchForm.value = {};
+  await handleSearch();
+}
+
 function applyFilters(): void {
-  void loadData();
+  void handleSearch();
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -292,8 +307,6 @@ async function handleSign(row: PerfContractItem): Promise<void> {
     signingId.value = undefined;
   }
 }
-
-watch(periodId, () => void loadData());
 
 onMounted(async () => {
   await loadPeriods();

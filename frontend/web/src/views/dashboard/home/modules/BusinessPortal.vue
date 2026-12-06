@@ -20,7 +20,7 @@
       <p v-else class="workbench-empty">{{ t("workbench.noShortcuts") }}</p>
     </WorkbenchSection>
 
-    <div class="portal-columns">
+    <div class="portal-columns" :class="{ 'recent-only': !data && !$slots.default }">
       <WorkbenchSection :title="t('workbench.recent')" icon="ri:time-line">
         <template #action>
           <ElButton v-if="recent.length" link @click="visits.clearVisits(ownerId)">
@@ -52,7 +52,7 @@
           <span>{{ t("workbench.noRecent") }}</span>
         </div>
       </WorkbenchSection>
-      <div class="portal-stack">
+      <div v-if="data || $slots.default" class="portal-stack">
         <slot />
         <template v-if="data">
           <WorkbenchTodos :title="t('workbench.myTodos')" :todos="data.todos" />

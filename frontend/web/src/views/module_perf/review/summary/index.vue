@@ -5,95 +5,93 @@
 -->
 <template>
   <div class="fa-full-height flex flex-col">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.perfSummary.title") }}</b>
-            <ElTag size="small" type="info">{{ t("module_perf.perfSummary.phase") }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.perfSummary.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 140px"
-            :placeholder="t('module_perf.perfSummary.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElSelect v-model="orgType" style="width: 140px" :placeholder="t('module_perf.perfSummary.filterDeptType')">
-            <ElOption v-for="item in ORG_TYPE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
-          </ElSelect>
-          <ElSelect v-model="statusFilter" style="width: 150px" :placeholder="t('module_perf.perfSummary.filterStatus')">
-            <ElOption v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </ElSelect>
-          <ElSelect v-model="pbcFilter" style="width: 120px" :placeholder="t('module_perf.perfSummary.filterPbc')">
-            <ElOption v-for="item in pbcOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            style="width: 180px"
-            clearable
-            :placeholder="t('module_perf.perfSummary.searchPlaceholder')"
-            @keyup.enter="loadAll"
-            @clear="loadAll"
-          >
-            <template #prefix><ElIcon><Search /></ElIcon></template>
-          </ElInput>
-          <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-          <ElButton plain :icon="CircleCheck" :loading="validating" @click="openValidation">{{
-            t("module_perf.perfSummary.validate")
-          }}</ElButton>
-          <ElButton
-            v-hasPerm="'module_perf:review:calibrate'"
-            plain
-            type="primary"
-            :loading="recalculating"
-            @click="handleRecalculate"
-          >
-            {{ t("module_perf.perfSummary.recalculate") }}
-          </ElButton>
-          <ElButton
-            v-hasPerm="'module_perf:review:calibrate'"
-            type="primary"
-            plain
-            :loading="confirming"
-            @click="openConfirm('coo')"
-          >
-            {{ t("module_perf.perfSummary.cooReview") }}
-          </ElButton>
-          <ElButton
-            v-hasPerm="'module_perf:review:archive'"
-            type="primary"
-            :loading="confirming"
-            @click="openConfirm('ceo')"
-          >
-            {{ t("module_perf.perfSummary.ceoReview") }}
-          </ElButton>
-          <ElButton
-            v-hasPerm="'module_perf:review:archive'"
-            type="danger"
-            plain
-            :loading="archiving"
-            @click="openConfirm('archive')"
-          >
-            {{ t("module_perf.perfSummary.archive") }}
-          </ElButton>
-          <ElButton plain :icon="Clock" @click="openHistory">{{ t("module_perf.perfSummary.history") }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.perfSummary.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #orgType>
+        <ElSelect
+          v-model="orgType"
+          class="w-full"
+          :placeholder="t('module_perf.perfSummary.filterDeptType')"
+        >
+          <ElOption
+            v-for="item in ORG_TYPE_OPTIONS"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #status>
+        <ElSelect
+          v-model="statusFilter"
+          class="w-full"
+          :placeholder="t('module_perf.perfSummary.filterStatus')"
+        >
+          <ElOption
+            v-for="item in statusOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #pbc>
+        <ElSelect
+          v-model="pbcFilter"
+          class="w-full"
+          :placeholder="t('module_perf.perfSummary.filterPbc')"
+        >
+          <ElOption
+            v-for="item in pbcOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          class="w-full"
+          clearable
+          :placeholder="t('module_perf.perfSummary.searchPlaceholder')"
+          @keyup.enter="loadAll"
+          @clear="loadAll"
+        >
+          <template #prefix
+            ><ElIcon><Search /></ElIcon
+          ></template>
+        </ElInput>
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.perfSummary.desc')" placement="top">
+          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.perfSummary.title')" />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
     <div class="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
       <ElCard class="fa-card-xs mt-0" shadow="never">
@@ -106,7 +104,9 @@
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.perfSummary.evaluated") }}
         </div>
-        <div class="mt-1 text-2xl font-bold text-[var(--el-color-success)]">{{ evaluatedCount }}</div>
+        <div class="mt-1 text-2xl font-bold text-[var(--el-color-success)]">
+          {{ evaluatedCount }}
+        </div>
       </ElCard>
       <ElCard class="fa-card-xs mt-0" shadow="never">
         <div class="text-xs text-(--el-text-color-secondary)">
@@ -118,12 +118,21 @@
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.perfSummary.archivedCard") }}
         </div>
-        <div class="mt-1 text-2xl font-bold text-[var(--el-color-primary)]">{{ archivedCount }}</div>
+        <div class="mt-1 text-2xl font-bold text-[var(--el-color-primary)]">
+          {{ archivedCount }}
+        </div>
       </ElCard>
-      <ElCard v-for="item in pbcCards.slice(0, 3)" :key="item.grade" class="fa-card-xs mt-0" shadow="never">
+      <ElCard
+        v-for="item in pbcCards.slice(0, 3)"
+        :key="item.grade"
+        class="fa-card-xs mt-0"
+        shadow="never"
+      >
         <div class="flex items-center justify-between">
           <ElTag :type="pbcTagType(item.grade)" effect="dark" size="small">{{ item.grade }}</ElTag>
-          <span class="text-xs text-(--el-text-color-secondary)">{{ formatNumber(item.percent) }}%</span>
+          <span class="text-xs text-(--el-text-color-secondary)"
+            >{{ formatNumber(item.percent) }}%</span
+          >
         </div>
         <div class="mt-1 text-2xl font-bold">{{ item.count }}</div>
       </ElCard>
@@ -132,8 +141,12 @@
           {{ t("module_perf.perfSummary.anomalies") }}
         </div>
         <div class="mt-1 flex items-baseline gap-1">
-          <span class="text-2xl font-bold text-[var(--el-color-danger)]">{{ validation?.error_count ?? 0 }}</span>
-          <span class="text-xs text-(--el-text-color-secondary)">/ {{ validation?.warning_count ?? 0 }}</span>
+          <span class="text-2xl font-bold text-[var(--el-color-danger)]">{{
+            validation?.error_count ?? 0
+          }}</span>
+          <span class="text-xs text-(--el-text-color-secondary)"
+            >/ {{ validation?.warning_count ?? 0 }}</span
+          >
         </div>
       </ElCard>
     </div>
@@ -146,7 +159,12 @@
       show-icon
     >
       <template #title>
-        {{ t("module_perf.perfSummary.validationSummary", { error: validation.error_count, warning: validation.warning_count }) }}
+        {{
+          t("module_perf.perfSummary.validationSummary", {
+            error: validation.error_count,
+            warning: validation.warning_count,
+          })
+        }}
         <ElButton link type="primary" size="small" class="ml-2" @click="openValidation">
           {{ t("module_perf.perfSummary.viewIssues") }}
         </ElButton>
@@ -156,8 +174,55 @@
     <ElCard class="fa-table-card mt-3 min-h-0 flex-1">
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <b>{{ t("module_perf.perfSummary.tableTitle") }}</b>
-          <span class="text-xs text-(--el-text-color-secondary)">{{ t("module_perf.perfSummary.tableHint") }}</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <b>{{ t("module_perf.perfSummary.tableTitle") }}</b>
+            <span class="text-xs text-(--el-text-color-secondary)">{{
+              t("module_perf.perfSummary.tableHint")
+            }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <ElButton plain :icon="CircleCheck" :loading="validating" @click="openValidation">{{
+              t("module_perf.perfSummary.validate")
+            }}</ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:review:calibrate'"
+              plain
+              type="primary"
+              :loading="recalculating"
+              @click="handleRecalculate"
+            >
+              {{ t("module_perf.perfSummary.recalculate") }}
+            </ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:review:calibrate'"
+              type="primary"
+              plain
+              :loading="confirming"
+              @click="openConfirm('coo')"
+            >
+              {{ t("module_perf.perfSummary.cooReview") }}
+            </ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:review:archive'"
+              type="primary"
+              :loading="confirming"
+              @click="openConfirm('ceo')"
+            >
+              {{ t("module_perf.perfSummary.ceoReview") }}
+            </ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:review:archive'"
+              type="danger"
+              plain
+              :loading="archiving"
+              @click="openConfirm('archive')"
+            >
+              {{ t("module_perf.perfSummary.archive") }}
+            </ElButton>
+            <ElButton plain :icon="Clock" @click="openHistory">{{
+              t("module_perf.perfSummary.history")
+            }}</ElButton>
+          </div>
         </div>
       </template>
       <ElScrollbar v-loading="loading" class="min-h-0 flex-1 px-3 pb-3">
@@ -172,7 +237,7 @@
           :image-size="80"
           :description="t('module_perf.perfSummary.empty')"
         />
-        <ElTable v-else :data="list" border size="small" class="w-full" @row-dblclick="openDetail">
+        <ElTable v-else :data="list" class="w-full" @row-dblclick="openDetail">
           <ElTableColumn :label="t('module_perf.perfSummary.groupBase')" align="center">
             <ElTableColumn
               prop="dept_name"
@@ -187,33 +252,73 @@
               :label="t('module_perf.perfSummary.col.assessee')"
               width="96"
             />
-            <ElTableColumn prop="org_type" :label="t('module_perf.perfSummary.col.deptType')" width="112" />
-            <ElTableColumn prop="org_score_range" :label="t('module_perf.perfSummary.col.range')" width="96" />
+            <ElTableColumn
+              prop="org_type"
+              :label="t('module_perf.perfSummary.col.deptType')"
+              width="112"
+            />
+            <ElTableColumn
+              prop="org_score_range"
+              :label="t('module_perf.perfSummary.col.range')"
+              width="96"
+            />
           </ElTableColumn>
 
           <ElTableColumn :label="t('module_perf.perfSummary.groupScore')" align="center">
-            <ElTableColumn :label="t('module_perf.perfSummary.col.contractScore')" width="112" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.contractScore')"
+              width="112"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.contract_final_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.initialRank')" width="80" align="center">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.initialRank')"
+              width="80"
+              align="center"
+            >
               <template #default="{ row }">{{ row.initial_rank ?? "—" }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.noTeamScore')" width="118" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.noTeamScore')"
+              width="118"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.no_team_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.noTeamRank')" width="86" align="center">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.noTeamRank')"
+              width="86"
+              align="center"
+            >
               <template #default="{ row }">{{ row.no_team_rank ?? "—" }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.goalScore')" width="104" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.goalScore')"
+              width="104"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.goal_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.teamScore')" width="104" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.teamScore')"
+              width="104"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.team_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.aiScore')" width="96" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.aiScore')"
+              width="96"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.ai_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.overallAvg')" width="112" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.overallAvg')"
+              width="112"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.overall_avg_score) }}</template>
             </ElTableColumn>
           </ElTableColumn>
@@ -225,50 +330,108 @@
               width="104"
               align="right"
             >
-              <template #default="{ row }"><b>{{ scoreCell(row, row.comprehensive_score) }}</b></template>
+              <template #default="{ row }"
+                ><b>{{ scoreCell(row, row.comprehensive_score) }}</b></template
+              >
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.leveling')" width="100" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.leveling')"
+              width="100"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.performance_leveling) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.accelerated')" width="104" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.accelerated')"
+              width="104"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.accelerated_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.emtAdjust')" width="96" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.emtAdjust')"
+              width="96"
+              align="right"
+            >
               <template #default="{ row }"
-                ><span :class="signedClass(row.emt_adjust)">{{ signedCell(row, row.emt_adjust) }}</span></template
+                ><span :class="signedClass(row.emt_adjust)">{{
+                  signedCell(row, row.emt_adjust)
+                }}</span></template
               >
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.teamAdjust')" width="96" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.teamAdjust')"
+              width="96"
+              align="right"
+            >
               <template #default="{ row }"
-                ><span :class="signedClass(row.team_adjust)">{{ signedCell(row, row.team_adjust) }}</span></template
+                ><span :class="signedClass(row.team_adjust)">{{
+                  signedCell(row, row.team_adjust)
+                }}</span></template
               >
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.aiAdjust')" width="92" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.aiAdjust')"
+              width="92"
+              align="right"
+            >
               <template #default="{ row }"
-                ><span :class="signedClass(row.ai_adjust)">{{ signedCell(row, row.ai_adjust) }}</span></template
+                ><span :class="signedClass(row.ai_adjust)">{{
+                  signedCell(row, row.ai_adjust)
+                }}</span></template
               >
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.cooTotal')" width="112" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.cooTotal')"
+              width="112"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.coo_total_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.cooFinalScore')" width="122" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.cooFinalScore')"
+              width="122"
+              align="right"
+            >
               <template #default="{ row }">{{ scoreCell(row, row.coo_final_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.cooFinalAdjusted')" width="120" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.cooFinalAdjusted')"
+              width="120"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.coo_final_adjusted) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.cooCapped')" width="112" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.cooCapped')"
+              width="112"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.coo_capped_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.orgDirect')" width="112" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.orgDirect')"
+              width="112"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.org_direct_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.orgCalibrated')" width="120" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.orgCalibrated')"
+              width="120"
+              align="right"
+            >
               <template #default="{ row }">{{ coefCell(row, row.org_calibrated_score) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.ceoAdjust')" width="96" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.ceoAdjust')"
+              width="96"
+              align="right"
+            >
               <template #default="{ row }"
-                ><span :class="signedClass(row.ceo_adjust)">{{ signedCell(row, row.ceo_adjust) }}</span></template
+                ><span :class="signedClass(row.ceo_adjust)">{{
+                  signedCell(row, row.ceo_adjust)
+                }}</span></template
               >
             </ElTableColumn>
           </ElTableColumn>
@@ -281,42 +444,82 @@
               align="right"
             >
               <template #default="{ row }"
-                ><b class="text-(--el-color-primary)">{{ coefCell(row, row.final_score) }}</b></template
+                ><b class="text-(--el-color-primary)">{{
+                  coefCell(row, row.final_score)
+                }}</b></template
               >
             </ElTableColumn>
-            <ElTableColumn v-if="fieldVisible('finalScore')" :label="t('module_perf.perfSummary.col.pbc')" width="86" align="center">
+            <ElTableColumn
+              v-if="fieldVisible('finalScore')"
+              :label="t('module_perf.perfSummary.col.pbc')"
+              width="86"
+              align="center"
+            >
               <template #default="{ row }">
-                <ElTag v-if="row.pbc_grade" :type="pbcTagType(row.pbc_grade)" size="small" effect="dark">{{
-                  row.pbc_grade
-                }}</ElTag>
+                <ElTag
+                  v-if="row.pbc_grade"
+                  :type="pbcTagType(row.pbc_grade)"
+                  size="small"
+                  effect="dark"
+                  >{{ row.pbc_grade }}</ElTag
+                >
                 <span v-else>—</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn v-if="fieldVisible('ranking')" :label="t('module_perf.perfSummary.col.rank')" width="70" align="center">
+            <ElTableColumn
+              v-if="fieldVisible('ranking')"
+              :label="t('module_perf.perfSummary.col.rank')"
+              width="70"
+              align="center"
+            >
               <template #default="{ row }">{{ row.rank ?? "—" }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.snapshotVersion')" width="86" align="center">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.snapshotVersion')"
+              width="86"
+              align="center"
+            >
               <template #default="{ row }">
-                <ElTag v-if="row.snapshot_version" size="small" effect="plain">V{{ row.snapshot_version }}</ElTag>
+                <ElTag v-if="row.snapshot_version" size="small" effect="plain"
+                  >V{{ row.snapshot_version }}</ElTag
+                >
                 <span v-else>—</span>
               </template>
             </ElTableColumn>
           </ElTableColumn>
 
-          <ElTableColumn :label="t('module_perf.perfSummary.col.confirm')" width="150" align="center">
+          <ElTableColumn
+            :label="t('module_perf.perfSummary.col.confirm')"
+            width="150"
+            align="center"
+          >
             <template #default="{ row }">
               <div class="flex flex-col items-center gap-1">
                 <ElTag :type="row.coo_confirmed ? 'success' : 'info'" size="small" effect="plain">
-                  COO {{ row.coo_confirmed ? t("module_perf.perfSummary.confirmed") : t("module_perf.perfSummary.unconfirmed") }}
+                  COO
+                  {{
+                    row.coo_confirmed
+                      ? t("module_perf.perfSummary.confirmed")
+                      : t("module_perf.perfSummary.unconfirmed")
+                  }}
                 </ElTag>
                 <ElTag :type="row.ceo_confirmed ? 'success' : 'info'" size="small" effect="plain">
-                  CEO {{ row.ceo_confirmed ? t("module_perf.perfSummary.confirmed") : t("module_perf.perfSummary.unconfirmed") }}
+                  CEO
+                  {{
+                    row.ceo_confirmed
+                      ? t("module_perf.perfSummary.confirmed")
+                      : t("module_perf.perfSummary.unconfirmed")
+                  }}
                 </ElTag>
               </div>
             </template>
           </ElTableColumn>
 
-          <ElTableColumn :label="t('module_perf.perfSummary.col.status')" width="104" align="center">
+          <ElTableColumn
+            :label="t('module_perf.perfSummary.col.status')"
+            width="104"
+            align="center"
+          >
             <template #default="{ row }">
               <ElTag :type="statusTagType(row.status)" size="small" effect="plain">{{
                 t(STATUS_KEYS[row.status as string] ?? "module_perf.perfSummary.status.calculating")
@@ -332,7 +535,12 @@
             <template #default="{ row }">{{ row.special_note || "—" }}</template>
           </ElTableColumn>
 
-          <ElTableColumn :label="t('module_perf.perfSummary.col.action')" width="210" fixed="right" align="center">
+          <ElTableColumn
+            :label="t('module_perf.perfSummary.col.action')"
+            width="210"
+            fixed="right"
+            align="center"
+          >
             <template #default="{ row }">
               <ElButton link type="primary" size="small" @click="openDetail(row)">
                 {{ t("module_perf.perfSummary.detailAction") }}
@@ -369,7 +577,7 @@
     </ElCard>
 
     <!-- 部门绩效详情 -->
-    <ElDrawer
+    <FaDrawer
       v-model="detailVisible"
       :title="`${t('module_perf.perfSummary.detailTitle')} — ${detail?.summary.dept_name ?? ''}`"
       size="min(880px, 100vw)"
@@ -378,70 +586,162 @@
         <template v-if="detail">
           <div class="flex flex-wrap items-center gap-2">
             <ElTag :type="statusTagType(detail.summary.status)" effect="dark" size="small">
-              {{ t(STATUS_KEYS[detail.summary.status as string] ?? "module_perf.perfSummary.status.calculating") }}
+              {{
+                t(
+                  STATUS_KEYS[detail.summary.status as string] ??
+                    "module_perf.perfSummary.status.calculating"
+                )
+              }}
             </ElTag>
-            <ElTag v-if="detail.summary.pbc_grade" :type="pbcTagType(detail.summary.pbc_grade)" effect="dark" size="small">
+            <ElTag
+              v-if="detail.summary.pbc_grade"
+              :type="pbcTagType(detail.summary.pbc_grade)"
+              effect="dark"
+              size="small"
+            >
               PBC {{ detail.summary.pbc_grade }}
             </ElTag>
-            <ElTag :type="detail.summary.coo_confirmed ? 'success' : 'info'" size="small" effect="plain">
-              COO {{ detail.summary.coo_confirmed ? t("module_perf.perfSummary.confirmed") : t("module_perf.perfSummary.unconfirmed") }}
+            <ElTag
+              :type="detail.summary.coo_confirmed ? 'success' : 'info'"
+              size="small"
+              effect="plain"
+            >
+              COO
+              {{
+                detail.summary.coo_confirmed
+                  ? t("module_perf.perfSummary.confirmed")
+                  : t("module_perf.perfSummary.unconfirmed")
+              }}
             </ElTag>
-            <ElTag :type="detail.summary.ceo_confirmed ? 'success' : 'info'" size="small" effect="plain">
-              CEO {{ detail.summary.ceo_confirmed ? t("module_perf.perfSummary.confirmed") : t("module_perf.perfSummary.unconfirmed") }}
+            <ElTag
+              :type="detail.summary.ceo_confirmed ? 'success' : 'info'"
+              size="small"
+              effect="plain"
+            >
+              CEO
+              {{
+                detail.summary.ceo_confirmed
+                  ? t("module_perf.perfSummary.confirmed")
+                  : t("module_perf.perfSummary.unconfirmed")
+              }}
             </ElTag>
             <ElTag v-if="detail.summary.snapshot_version" size="small" effect="plain">
               V{{ detail.summary.snapshot_version }}
             </ElTag>
             <span class="text-xs text-(--el-text-color-secondary)">
               {{ t("module_perf.perfSummary.ruleState") }}:
-              {{ detail.rule_configured ? t("module_perf.perfSummary.ruleReady") : t("module_perf.perfSummary.ruleMissing") }}
+              {{
+                detail.rule_configured
+                  ? t("module_perf.perfSummary.ruleReady")
+                  : t("module_perf.perfSummary.ruleMissing")
+              }}
             </span>
           </div>
 
           <ElDescriptions :column="3" border size="small">
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.dept')">{{ detail.summary.dept_name }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.assessee')">{{ detail.summary.head_name || "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.deptType')">{{ detail.summary.org_type || "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.contractScore')">{{ formatScore(detail.summary.contract_final_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.noTeamScore')">{{ formatScore(detail.summary.no_team_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.comprehensive')">{{ formatScore(detail.summary.comprehensive_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.leveling')">{{ formatCoefficient(detail.summary.performance_leveling) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.accelerated')">{{ formatCoefficient(detail.summary.accelerated_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.cooTotal')">{{ formatCoefficient(detail.summary.coo_total_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.cooFinalScore')">{{ formatScore(detail.summary.coo_final_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.orgDirect')">{{ formatCoefficient(detail.summary.org_direct_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.final')">{{ formatCoefficient(detail.summary.final_score) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.rank')">{{ detail.summary.rank ?? "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.pbc')">{{ detail.summary.pbc_grade ?? "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.range')">{{ detail.summary.org_score_range || "—" }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.dept')">{{
+              detail.summary.dept_name
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.assessee')">{{
+              detail.summary.head_name || "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.deptType')">{{
+              detail.summary.org_type || "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.contractScore')">{{
+              formatScore(detail.summary.contract_final_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.noTeamScore')">{{
+              formatScore(detail.summary.no_team_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.comprehensive')">{{
+              formatScore(detail.summary.comprehensive_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.leveling')">{{
+              formatCoefficient(detail.summary.performance_leveling)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.accelerated')">{{
+              formatCoefficient(detail.summary.accelerated_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.cooTotal')">{{
+              formatCoefficient(detail.summary.coo_total_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.cooFinalScore')">{{
+              formatScore(detail.summary.coo_final_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.orgDirect')">{{
+              formatCoefficient(detail.summary.org_direct_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.final')">{{
+              formatCoefficient(detail.summary.final_score)
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.rank')">{{
+              detail.summary.rank ?? "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.pbc')">{{
+              detail.summary.pbc_grade ?? "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.range')">{{
+              detail.summary.org_score_range || "—"
+            }}</ElDescriptionsItem>
           </ElDescriptions>
-          <div v-if="detail.summary.special_note" class="rounded-md bg-(--el-fill-color-lighter) p-3 text-xs">
+          <div
+            v-if="detail.summary.special_note"
+            class="rounded-md bg-(--el-fill-color-lighter) p-3 text-xs"
+          >
             {{ t("module_perf.perfSummary.specialNote") }}: {{ detail.summary.special_note }}
           </div>
 
           <ElCard shadow="never" class="fa-card-xs">
-            <template #header><b>{{ t("module_perf.perfSummary.contractLink") }}</b></template>
+            <template #header
+              ><b>{{ t("module_perf.perfSummary.contractLink") }}</b></template
+            >
             <ElDescriptions v-if="detail.contract" :column="3" size="small" border>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractNo')">#{{ detail.contract.id }}</ElDescriptionsItem>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractVersion')">V{{ detail.contract.version_no }}</ElDescriptionsItem>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractStatus')">{{ detail.contract.approval_status }} / {{ detail.contract.sign_status }}</ElDescriptionsItem>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractOwner')">{{ detail.contract.owner_name || "—" }}</ElDescriptionsItem>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractEmt')">{{ detail.contract.emt_name || "—" }}</ElDescriptionsItem>
-              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractWeight')">{{ formatScore(detail.contract.total_weight) }}%</ElDescriptionsItem>
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractNo')"
+                >#{{ detail.contract.id }}</ElDescriptionsItem
+              >
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractVersion')"
+                >V{{ detail.contract.version_no }}</ElDescriptionsItem
+              >
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractStatus')"
+                >{{ detail.contract.approval_status }} /
+                {{ detail.contract.sign_status }}</ElDescriptionsItem
+              >
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractOwner')">{{
+                detail.contract.owner_name || "—"
+              }}</ElDescriptionsItem>
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractEmt')">{{
+                detail.contract.emt_name || "—"
+              }}</ElDescriptionsItem>
+              <ElDescriptionsItem :label="t('module_perf.perfSummary.contractWeight')"
+                >{{ formatScore(detail.contract.total_weight) }}%</ElDescriptionsItem
+              >
             </ElDescriptions>
-            <ElEmpty v-else :image-size="60" :description="t('module_perf.perfSummary.noContract')" />
+            <ElEmpty
+              v-else
+              :image-size="60"
+              :description="t('module_perf.perfSummary.noContract')"
+            />
           </ElCard>
 
           <ElCard shadow="never" class="fa-card-xs">
-            <template #header><b>{{ t("module_perf.perfSummary.evaluationLink") }}</b></template>
-            <ElAlert v-if="detail.restricted" type="info" :closable="false" :title="t('module_perf.perfSummary.restricted')" />
+            <template #header
+              ><b>{{ t("module_perf.perfSummary.evaluationLink") }}</b></template
+            >
+            <ElAlert
+              v-if="detail.restricted"
+              type="info"
+              :closable="false"
+              :title="t('module_perf.perfSummary.restricted')"
+            />
             <template v-else-if="detail.evaluation">
               <div class="mb-3 grid grid-cols-1 gap-2 md:grid-cols-2">
                 <div class="rounded-md bg-(--el-fill-color-lighter) p-3 text-xs">
                   <div class="mb-1 font-bold">{{ t("module_perf.perfSummary.scoreReview") }}</div>
                   <div v-if="detail.evaluation.score_review">
                     {{ t("module_perf.perfSummary.scoreReviewState") }}:
-                    {{ detail.evaluation.score_review.status }} · {{ t("module_perf.perfSummary.col.contractScore") }}:
+                    {{ detail.evaluation.score_review.status }} ·
+                    {{ t("module_perf.perfSummary.col.contractScore") }}:
                     {{ formatScore(detail.evaluation.score_review.final_score) }}
                   </div>
                   <div v-else>—</div>
@@ -459,46 +759,110 @@
                   <div v-else>—</div>
                 </div>
               </div>
-              <ElTable :data="detail.evaluation.items" border size="small">
-                <ElTableColumn prop="index_name" :label="t('module_perf.perfSummary.indicator.name')" min-width="160" show-overflow-tooltip />
-                <ElTableColumn prop="index_type" :label="t('module_perf.perfSummary.indicator.type')" width="110" />
-                <ElTableColumn :label="t('module_perf.perfSummary.indicator.weight')" width="90" align="right">
+              <ElTable :data="detail.evaluation.items">
+                <ElTableColumn
+                  prop="index_name"
+                  :label="t('module_perf.perfSummary.indicator.name')"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
+                <ElTableColumn
+                  prop="index_type"
+                  :label="t('module_perf.perfSummary.indicator.type')"
+                  width="110"
+                />
+                <ElTableColumn
+                  :label="t('module_perf.perfSummary.indicator.weight')"
+                  width="90"
+                  align="right"
+                >
                   <template #default="{ row }">{{ formatScore(row.weight) }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.perfSummary.indicator.cap')" width="90" align="right">
-                  <template #default="{ row }">{{ row.cap_score == null ? "—" : formatScore(row.cap_score) }}</template>
+                <ElTableColumn
+                  :label="t('module_perf.perfSummary.indicator.cap')"
+                  width="90"
+                  align="right"
+                >
+                  <template #default="{ row }">{{
+                    row.cap_score == null ? "—" : formatScore(row.cap_score)
+                  }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.perfSummary.indicator.base')" width="90" align="right">
-                  <template #default="{ row }">{{ row.review_score == null ? "—" : formatScore(row.review_score) }}</template>
+                <ElTableColumn
+                  :label="t('module_perf.perfSummary.indicator.base')"
+                  width="90"
+                  align="right"
+                >
+                  <template #default="{ row }">{{
+                    row.review_score == null ? "—" : formatScore(row.review_score)
+                  }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.perfSummary.indicator.adjust')" width="90" align="right">
+                <ElTableColumn
+                  :label="t('module_perf.perfSummary.indicator.adjust')"
+                  width="90"
+                  align="right"
+                >
                   <template #default="{ row }">{{ signed(row.review_adjust_score) }}</template>
                 </ElTableColumn>
-                <ElTableColumn :label="t('module_perf.perfSummary.indicator.final')" width="90" align="right">
+                <ElTableColumn
+                  :label="t('module_perf.perfSummary.indicator.final')"
+                  width="90"
+                  align="right"
+                >
                   <template #default="{ row }">
-                    <b>{{ row.review_final_score == null ? "—" : formatScore(row.review_final_score) }}</b>
+                    <b>{{
+                      row.review_final_score == null ? "—" : formatScore(row.review_final_score)
+                    }}</b>
                   </template>
                 </ElTableColumn>
-                <ElTableColumn prop="review_comment" :label="t('module_perf.perfSummary.indicator.reason')" min-width="140" show-overflow-tooltip />
+                <ElTableColumn
+                  prop="review_comment"
+                  :label="t('module_perf.perfSummary.indicator.reason')"
+                  min-width="140"
+                  show-overflow-tooltip
+                />
               </ElTable>
             </template>
-            <ElEmpty v-else :image-size="60" :description="t('module_perf.perfSummary.noEvaluation')" />
+            <ElEmpty
+              v-else
+              :image-size="60"
+              :description="t('module_perf.perfSummary.noEvaluation')"
+            />
           </ElCard>
 
           <ElCard shadow="never" class="fa-card-xs">
             <template #header>
               <div class="flex items-center justify-between">
                 <b>{{ t("module_perf.perfSummary.validationTitle") }}</b>
-                <ElTag :type="detail.anomalies.length ? 'warning' : 'success'" size="small" effect="plain">
+                <ElTag
+                  :type="detail.anomalies.length ? 'warning' : 'success'"
+                  size="small"
+                  effect="plain"
+                >
                   {{ detail.anomalies.length }}
                 </ElTag>
               </div>
             </template>
-            <ElEmpty v-if="!detail.anomalies.length" :image-size="50" :description="t('module_perf.perfSummary.noIssues')" />
+            <ElEmpty
+              v-if="!detail.anomalies.length"
+              :image-size="60"
+              :description="t('module_perf.perfSummary.noIssues')"
+            />
             <div v-else class="space-y-2">
-              <div v-for="item in detail.anomalies" :key="item.code + (item.field ?? '')" class="flex items-start gap-2 text-xs">
-                <ElTag :type="item.severity === 'error' ? 'danger' : 'warning'" size="small" effect="dark">
-                  {{ item.severity === "error" ? t("module_perf.perfSummary.severityError") : t("module_perf.perfSummary.severityWarning") }}
+              <div
+                v-for="item in detail.anomalies"
+                :key="item.code + (item.field ?? '')"
+                class="flex items-start gap-2 text-xs"
+              >
+                <ElTag
+                  :type="item.severity === 'error' ? 'danger' : 'warning'"
+                  size="small"
+                  effect="dark"
+                >
+                  {{
+                    item.severity === "error"
+                      ? t("module_perf.perfSummary.severityError")
+                      : t("module_perf.perfSummary.severityWarning")
+                  }}
                 </ElTag>
                 <span>{{ item.message }}</span>
               </div>
@@ -506,20 +870,38 @@
           </ElCard>
 
           <ElCard shadow="never" class="fa-card-xs">
-            <template #header><b>{{ t("module_perf.perfSummary.versions") }}</b></template>
-            <ElEmpty v-if="!detail.versions.length" :image-size="50" :description="t('module_perf.perfSummary.noVersions')" />
-            <ElTable v-else :data="detail.versions" border size="small">
-              <ElTableColumn :label="t('module_perf.perfSummary.version')" width="80" align="center">
+            <template #header
+              ><b>{{ t("module_perf.perfSummary.versions") }}</b></template
+            >
+            <ElEmpty
+              v-if="!detail.versions.length"
+              :image-size="60"
+              :description="t('module_perf.perfSummary.noVersions')"
+            />
+            <ElTable v-else :data="detail.versions">
+              <ElTableColumn
+                :label="t('module_perf.perfSummary.version')"
+                width="80"
+                align="center"
+              >
                 <template #default="{ row }">V{{ row.version }}</template>
               </ElTableColumn>
               <ElTableColumn :label="t('module_perf.perfSummary.kind')" width="110">
                 <template #default="{ row }">{{ kindLabel(row.kind) }}</template>
               </ElTableColumn>
-              <ElTableColumn prop="operator_name" :label="t('module_perf.perfSummary.operator')" width="110" />
+              <ElTableColumn
+                prop="operator_name"
+                :label="t('module_perf.perfSummary.operator')"
+                width="110"
+              />
               <ElTableColumn :label="t('module_perf.perfSummary.frozenAt')" min-width="150">
                 <template #default="{ row }">{{ row.frozen_at ?? "—" }}</template>
               </ElTableColumn>
-              <ElTableColumn :label="t('module_perf.perfSummary.col.action')" width="90" align="center">
+              <ElTableColumn
+                :label="t('module_perf.perfSummary.col.action')"
+                width="90"
+                align="center"
+              >
                 <template #default="{ row }">
                   <ElButton link type="primary" size="small" @click="viewSnapshot(row.id)">{{
                     t("module_perf.perfSummary.viewSnapshot")
@@ -530,44 +912,84 @@
           </ElCard>
         </template>
       </div>
-    </ElDrawer>
+    </FaDrawer>
 
     <!-- 校验明细 -->
-    <ElDrawer v-model="validationVisible" :title="t('module_perf.perfSummary.validationTitle')" size="min(720px, 100vw)">
+    <FaDrawer
+      v-model="validationVisible"
+      :title="t('module_perf.perfSummary.validationTitle')"
+      size="min(720px, 100vw)"
+    >
       <div class="mb-3 flex items-center gap-2 text-sm">
-        <ElTag type="danger" effect="dark">{{ validation?.error_count ?? 0 }} {{ t("module_perf.perfSummary.severityError") }}</ElTag>
-        <ElTag type="warning" effect="dark">{{ validation?.warning_count ?? 0 }} {{ t("module_perf.perfSummary.severityWarning") }}</ElTag>
+        <ElTag type="danger" effect="dark"
+          >{{ validation?.error_count ?? 0 }}
+          {{ t("module_perf.perfSummary.severityError") }}</ElTag
+        >
+        <ElTag type="warning" effect="dark"
+          >{{ validation?.warning_count ?? 0 }}
+          {{ t("module_perf.perfSummary.severityWarning") }}</ElTag
+        >
         <span class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.perfSummary.checkedCount", { count: validation?.checked_count ?? 0 }) }}
         </span>
       </div>
       <ElEmpty
         v-if="!validation || validation.items.length === 0"
-        :image-size="70"
+        :image-size="60"
         :description="t('module_perf.perfSummary.noIssues')"
       />
-      <ElTable v-else :data="validation.items" border size="small" max-height="70vh">
+      <ElTable v-else :data="validation.items" max-height="70vh">
         <ElTableColumn :label="t('module_perf.perfSummary.severity')" width="90" align="center">
           <template #default="{ row }">
-            <ElTag :type="row.severity === 'error' ? 'danger' : 'warning'" size="small" effect="dark">
-              {{ row.severity === "error" ? t("module_perf.perfSummary.severityError") : t("module_perf.perfSummary.severityWarning") }}
+            <ElTag
+              :type="row.severity === 'error' ? 'danger' : 'warning'"
+              size="small"
+              effect="dark"
+            >
+              {{
+                row.severity === "error"
+                  ? t("module_perf.perfSummary.severityError")
+                  : t("module_perf.perfSummary.severityWarning")
+              }}
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="dept_name" :label="t('module_perf.perfSummary.col.dept')" width="130" />
-        <ElTableColumn prop="message" :label="t('module_perf.perfSummary.issueMessage')" min-width="240" />
+        <ElTableColumn
+          prop="dept_name"
+          :label="t('module_perf.perfSummary.col.dept')"
+          width="130"
+        />
+        <ElTableColumn
+          prop="message"
+          :label="t('module_perf.perfSummary.issueMessage')"
+          min-width="240"
+        />
         <ElTableColumn prop="code" :label="t('module_perf.perfSummary.issueCode')" width="190" />
       </ElTable>
-    </ElDrawer>
+    </FaDrawer>
 
     <!-- 历史周期与版本 -->
-    <ElDrawer v-model="historyVisible" :title="t('module_perf.perfSummary.history')" size="min(860px, 100vw)">
+    <FaDrawer
+      v-model="historyVisible"
+      :title="t('module_perf.perfSummary.history')"
+      size="min(860px, 100vw)"
+    >
       <div v-loading="historyLoading" class="space-y-4">
         <ElCard shadow="never" class="fa-card-xs">
-          <template #header><b>{{ t("module_perf.perfSummary.periodOverview") }}</b></template>
-          <ElTable :data="periodOverview" border size="small" max-height="320">
-            <ElTableColumn prop="period_code" :label="t('module_perf.perfSummary.period')" width="90" />
-            <ElTableColumn prop="period_name" :label="t('module_perf.perfSummary.periodName')" min-width="130" />
+          <template #header
+            ><b>{{ t("module_perf.perfSummary.periodOverview") }}</b></template
+          >
+          <ElTable :data="periodOverview" max-height="320">
+            <ElTableColumn
+              prop="period_code"
+              :label="t('module_perf.perfSummary.period')"
+              width="90"
+            />
+            <ElTableColumn
+              prop="period_name"
+              :label="t('module_perf.perfSummary.periodName')"
+              min-width="130"
+            />
             <ElTableColumn :label="t('module_perf.perfSummary.total')" width="70" align="right">
               <template #default="{ row }">{{ row.total_count }}</template>
             </ElTableColumn>
@@ -577,15 +999,31 @@
             <ElTableColumn :label="t('module_perf.perfSummary.pending')" width="80" align="right">
               <template #default="{ row }">{{ row.pending_count }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.archivedCard')" width="80" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.archivedCard')"
+              width="80"
+              align="right"
+            >
               <template #default="{ row }">{{ row.archived_count }}</template>
             </ElTableColumn>
             <ElTableColumn :label="t('module_perf.perfSummary.version')" width="80" align="center">
-              <template #default="{ row }">{{ row.latest_version ? `V${row.latest_version}` : "—" }}</template>
+              <template #default="{ row }">{{
+                row.latest_version ? `V${row.latest_version}` : "—"
+              }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.action')" width="110" align="center">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.action')"
+              width="110"
+              align="center"
+            >
               <template #default="{ row }">
-                <ElButton link type="primary" size="small" :disabled="row.period_code === periodCode" @click="switchPeriod(row.period_code)">
+                <ElButton
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="row.period_code === periodCode"
+                  @click="switchPeriod(row.period_code)"
+                >
                   {{ t("module_perf.perfSummary.switchPeriod") }}
                 </ElButton>
               </template>
@@ -594,23 +1032,41 @@
         </ElCard>
 
         <ElCard shadow="never" class="fa-card-xs">
-          <template #header><b>{{ t("module_perf.perfSummary.versions") }} · {{ periodCode }}</b></template>
-          <ElEmpty v-if="!historyVersions.length" :image-size="60" :description="t('module_perf.perfSummary.noVersions')" />
-          <ElTable v-else :data="historyVersions" border size="small">
+          <template #header
+            ><b>{{ t("module_perf.perfSummary.versions") }} · {{ periodCode }}</b></template
+          >
+          <ElEmpty
+            v-if="!historyVersions.length"
+            :image-size="60"
+            :description="t('module_perf.perfSummary.noVersions')"
+          />
+          <ElTable v-else :data="historyVersions">
             <ElTableColumn :label="t('module_perf.perfSummary.version')" width="80" align="center">
               <template #default="{ row }">V{{ row.version }}</template>
             </ElTableColumn>
             <ElTableColumn :label="t('module_perf.perfSummary.kind')" width="110">
               <template #default="{ row }">{{ kindLabel(row.kind) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.frozenRows')" width="80" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.frozenRows')"
+              width="80"
+              align="right"
+            >
               <template #default="{ row }">{{ row.row_count }}</template>
             </ElTableColumn>
-            <ElTableColumn prop="operator_name" :label="t('module_perf.perfSummary.operator')" width="110" />
+            <ElTableColumn
+              prop="operator_name"
+              :label="t('module_perf.perfSummary.operator')"
+              width="110"
+            />
             <ElTableColumn :label="t('module_perf.perfSummary.frozenAt')" min-width="150">
               <template #default="{ row }">{{ row.frozen_at ?? "—" }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.col.action')" width="90" align="center">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.col.action')"
+              width="90"
+              align="center"
+            >
               <template #default="{ row }">
                 <ElButton link type="primary" size="small" @click="viewSnapshot(row.id)">{{
                   t("module_perf.perfSummary.viewSnapshot")
@@ -620,41 +1076,86 @@
           </ElTable>
         </ElCard>
       </div>
-    </ElDrawer>
+    </FaDrawer>
 
     <!-- 冻结快照 -->
-    <ElDialog v-model="snapshotVisible" :title="t('module_perf.perfSummary.snapshotTitle')" width="860px">
+    <ElDialog
+      v-model="snapshotVisible"
+      :title="t('module_perf.perfSummary.snapshotTitle')"
+      width="860px"
+    >
       <div v-loading="snapshotLoading" class="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
         <template v-if="snapshot">
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <ElTag effect="dark" size="small">V{{ snapshot.version }}</ElTag>
             <ElTag size="small" effect="plain">{{ kindLabel(snapshot.kind) }}</ElTag>
-            <span>{{ t("module_perf.perfSummary.operator") }}: {{ snapshot.operator_name || "—" }}</span>
-            <span>{{ t("module_perf.perfSummary.frozenAt") }}: {{ snapshot.frozen_at ?? "—" }}</span>
+            <span
+              >{{ t("module_perf.perfSummary.operator") }}:
+              {{ snapshot.operator_name || "—" }}</span
+            >
+            <span
+              >{{ t("module_perf.perfSummary.frozenAt") }}: {{ snapshot.frozen_at ?? "—" }}</span
+            >
           </div>
           <div v-if="snapshot.note" class="rounded-md bg-(--el-fill-color-lighter) p-2 text-xs">
             {{ snapshot.note }}
           </div>
           <ElDescriptions :column="3" border size="small">
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.dept')">{{ snap("dept_name") }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.assessee')">{{ snap("head_name") }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.deptType')">{{ snap("org_type") }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.contractScore')">{{ formatScore(snap("contract_final_score")) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.comprehensive')">{{ formatScore(snap("comprehensive_score")) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.final')">{{ formatCoefficient(snap("final_score")) }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.pbc')">{{ snap("pbc_grade") ?? "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.rank')">{{ snap("rank") ?? "—" }}</ElDescriptionsItem>
-            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.status')">{{ snapshot.status }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.dept')">{{
+              snap("dept_name")
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.assessee')">{{
+              snap("head_name")
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.deptType')">{{
+              snap("org_type")
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.contractScore')">{{
+              formatScore(snap("contract_final_score"))
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.comprehensive')">{{
+              formatScore(snap("comprehensive_score"))
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.final')">{{
+              formatCoefficient(snap("final_score"))
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.pbc')">{{
+              snap("pbc_grade") ?? "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.rank')">{{
+              snap("rank") ?? "—"
+            }}</ElDescriptionsItem>
+            <ElDescriptionsItem :label="t('module_perf.perfSummary.col.status')">{{
+              snapshot.status
+            }}</ElDescriptionsItem>
           </ElDescriptions>
-          <ElTable v-if="snapshotIndicators.length" :data="snapshotIndicators" border size="small">
-            <ElTableColumn prop="index_name" :label="t('module_perf.perfSummary.indicator.name')" min-width="150" />
-            <ElTableColumn :label="t('module_perf.perfSummary.indicator.weight')" width="80" align="right">
+          <ElTable v-if="snapshotIndicators.length" :data="snapshotIndicators">
+            <ElTableColumn
+              prop="index_name"
+              :label="t('module_perf.perfSummary.indicator.name')"
+              min-width="150"
+            />
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.indicator.weight')"
+              width="80"
+              align="right"
+            >
               <template #default="{ row }">{{ formatScore(row.weight) }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.indicator.base')" width="80" align="right">
-              <template #default="{ row }">{{ row.review_score == null ? "—" : formatScore(row.review_score) }}</template>
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.indicator.base')"
+              width="80"
+              align="right"
+            >
+              <template #default="{ row }">{{
+                row.review_score == null ? "—" : formatScore(row.review_score)
+              }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('module_perf.perfSummary.indicator.final')" width="80" align="right">
+            <ElTableColumn
+              :label="t('module_perf.perfSummary.indicator.final')"
+              width="80"
+              align="right"
+            >
               <template #default="{ row }">
                 {{ row.review_final_score == null ? "—" : formatScore(row.review_final_score) }}
               </template>
@@ -662,9 +1163,12 @@
           </ElTable>
           <div v-if="snapshot.anomalies.length" class="space-y-1">
             <div v-for="item in snapshot.anomalies" :key="item.code" class="text-xs">
-              <ElTag :type="item.severity === 'error' ? 'danger' : 'warning'" size="small" effect="plain">{{
-                item.code
-              }}</ElTag>
+              <ElTag
+                :type="item.severity === 'error' ? 'danger' : 'warning'"
+                size="small"
+                effect="plain"
+                >{{ item.code }}</ElTag
+              >
               <span class="ml-2">{{ item.message }}</span>
             </div>
           </div>
@@ -703,7 +1207,9 @@
           <div class="mb-1 text-sm">{{ t("module_perf.perfSummary.specialNote") }}</div>
           <ElInput v-model="calibrateForm.special_note" type="textarea" :rows="3" />
         </div>
-        <div class="rounded-md bg-(--el-fill-color-lighter) p-3 text-xs text-(--el-text-color-secondary)">
+        <div
+          class="rounded-md bg-(--el-fill-color-lighter) p-3 text-xs text-(--el-text-color-secondary)"
+        >
           {{ t("module_perf.perfSummary.calibrateHint") }}
         </div>
       </div>
@@ -717,8 +1223,15 @@
 
     <!-- 冻结 -->
     <ElDialog v-model="freezeVisible" :title="t('module_perf.perfSummary.freeze')" width="460px">
-      <p class="mb-2 text-sm">{{ t("module_perf.perfSummary.freezeHint", { dept: freezeItem?.dept_name ?? "" }) }}</p>
-      <ElInput v-model="freezeNote" type="textarea" :rows="3" :placeholder="t('module_perf.perfSummary.freezeNote')" />
+      <p class="mb-2 text-sm">
+        {{ t("module_perf.perfSummary.freezeHint", { dept: freezeItem?.dept_name ?? "" }) }}
+      </p>
+      <ElInput
+        v-model="freezeNote"
+        type="textarea"
+        :rows="3"
+        :placeholder="t('module_perf.perfSummary.freezeNote')"
+      />
       <template #footer>
         <ElButton @click="freezeVisible = false">{{ t("common.cancel") }}</ElButton>
         <ElButton type="warning" :loading="freezing" @click="handleFreeze">{{
@@ -761,14 +1274,15 @@
 
 <script setup lang="ts">
 import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
-const { loadFieldPermissions, fieldVisible, fieldEditable } = usePerfFieldPermissions("perf_summary");
+const { loadFieldPermissions, fieldVisible, fieldEditable } =
+  usePerfFieldPermissions("perf_summary");
 
 defineOptions({
   name: "ModulePerfPerfSummary",
   inheritAttrs: false,
 });
 
-import { CircleCheck, Clock, Refresh, Search } from "@element-plus/icons-vue";
+import { CircleCheck, Clock, QuestionFilled, Refresh, Search } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import PerfPerformanceAPI, {
   type PerfPerformanceDetail,
@@ -777,11 +1291,26 @@ import PerfPerformanceAPI, {
   type PerfSummarySnapshotBrief,
   type PerfValidationReport,
 } from "@/api/module_perf/performance";
-import PerfReviewAPI, { type PbcGrade, type PerfSummaryItem, type PerfSummaryStats } from "@/api/module_perf/review";
+import PerfReviewAPI, {
+  type PbcGrade,
+  type PerfSummaryItem,
+  type PerfSummaryStats,
+} from "@/api/module_perf/review";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "orgType", label: "" },
+  { key: "status", label: "" },
+  { key: "pbc", label: "" },
+  { key: "keyword", label: "" },
+]);
 
 // 组织类型以真实汇总数据为准（dev 为「有战略指标-非经营体」等），固定三项只负责常见名称翻译
 const ORG_TYPE_LABELS: Record<string, string> = {
@@ -814,10 +1343,26 @@ const STATUS_KEYS: Record<string, string> = {
 };
 
 const CALIBRATE_FIELDS = [
-  { key: "emt_adjust" as const, reasonKey: "emt_adjust_reason" as const, labelKey: "module_perf.perfSummary.col.emtAdjust" },
-  { key: "team_adjust" as const, reasonKey: "team_adjust_reason" as const, labelKey: "module_perf.perfSummary.col.teamAdjust" },
-  { key: "ai_adjust" as const, reasonKey: "ai_adjust_reason" as const, labelKey: "module_perf.perfSummary.col.aiAdjust" },
-  { key: "ceo_adjust" as const, reasonKey: "ceo_adjust_reason" as const, labelKey: "module_perf.perfSummary.col.ceoAdjust" },
+  {
+    key: "emt_adjust" as const,
+    reasonKey: "emt_adjust_reason" as const,
+    labelKey: "module_perf.perfSummary.col.emtAdjust",
+  },
+  {
+    key: "team_adjust" as const,
+    reasonKey: "team_adjust_reason" as const,
+    labelKey: "module_perf.perfSummary.col.teamAdjust",
+  },
+  {
+    key: "ai_adjust" as const,
+    reasonKey: "ai_adjust_reason" as const,
+    labelKey: "module_perf.perfSummary.col.aiAdjust",
+  },
+  {
+    key: "ceo_adjust" as const,
+    reasonKey: "ceo_adjust_reason" as const,
+    labelKey: "module_perf.perfSummary.col.ceoAdjust",
+  },
   {
     key: "coo_final_adjusted" as const,
     reasonKey: "coo_final_adjust_reason" as const,
@@ -873,7 +1418,10 @@ const pbcOptions = computed(() => [
 const pbcCards = computed(() => stats.value?.pbc_distribution ?? []);
 const evaluatedCount = computed(() => list.value.filter((item) => item.evaluated).length);
 const pendingCount = computed(
-  () => list.value.filter((item) => item.status === "not_evaluated" || item.status === "pending_evaluation").length
+  () =>
+    list.value.filter(
+      (item) => item.status === "not_evaluated" || item.status === "pending_evaluation"
+    ).length
 );
 const archivedCount = computed(() => list.value.filter((item) => item.archived).length);
 
@@ -892,7 +1440,9 @@ const snapshotVisible = ref(false);
 const snapshotLoading = ref(false);
 const snapshot = ref<PerfSnapshotDetail>();
 const snapshotIndicators = computed<Record<string, unknown>[]>(() => {
-  const evaluation = snapshot.value?.evaluation as { items?: Record<string, unknown>[] } | undefined;
+  const evaluation = snapshot.value?.evaluation as
+    | { items?: Record<string, unknown>[] }
+    | undefined;
   return evaluation?.items ?? [];
 });
 
@@ -939,7 +1489,13 @@ const confirmHint = computed(() =>
 );
 
 function pbcTagType(grade?: PbcGrade | string | null) {
-  return grade === "A" ? "success" : grade === "B+" ? "primary" : grade === "B" ? "warning" : "info";
+  return grade === "A"
+    ? "success"
+    : grade === "B+"
+      ? "primary"
+      : grade === "B"
+        ? "warning"
+        : "info";
 }
 
 function statusTagType(status?: string) {
@@ -994,7 +1550,11 @@ function signedCell(row: PerfSummaryItem, value?: number | string | null) {
 
 function signedClass(value?: number | string | null) {
   const num = Number(value ?? 0);
-  return num > 0 ? "text-[var(--el-color-success)]" : num < 0 ? "text-[var(--el-color-danger)]" : "";
+  return num > 0
+    ? "text-[var(--el-color-success)]"
+    : num < 0
+      ? "text-[var(--el-color-danger)]"
+      : "";
 }
 
 function query() {
@@ -1020,7 +1580,10 @@ async function loadAll() {
     list.value = listRes.data.data?.items ?? [];
     totalCount.value = listRes.data.data?.total ?? list.value.length;
     seenOrgTypes.value = Array.from(
-      new Set([...seenOrgTypes.value, ...list.value.map((item) => item.org_type).filter((value): value is string => !!value)])
+      new Set([
+        ...seenOrgTypes.value,
+        ...list.value.map((item) => item.org_type).filter((value): value is string => !!value),
+      ])
     ).sort();
     stats.value = statsRes.data.data;
     void loadValidation();
@@ -1054,14 +1617,18 @@ async function openValidation() {
 async function handleRecalculate() {
   if (recalculating.value) return;
   try {
-    await confirmAction(t("module_perf.perfSummary.recalculateConfirm", { period: periodCode.value }));
+    await confirmAction(
+      t("module_perf.perfSummary.recalculateConfirm", { period: periodCode.value })
+    );
   } catch {
     return;
   }
   recalculating.value = true;
   try {
     const res = await PerfReviewAPI.recalculateSummary(periodCode.value);
-    ElMessage.success(t("module_perf.perfSummary.recalculateSuccess", { count: res.data.data?.dept_count ?? 0 }));
+    ElMessage.success(
+      t("module_perf.perfSummary.recalculateSuccess", { count: res.data.data?.dept_count ?? 0 })
+    );
     await loadAll();
   } finally {
     recalculating.value = false;
@@ -1091,12 +1658,16 @@ function openCalibrate(row: PerfSummaryItem) {
   calibrateForm.ai_adjust_reason = row.adjustment_records?.aiAdjust?.reason ?? "";
   calibrateForm.ceo_adjust = Number(row.ceo_adjust ?? 0);
   calibrateForm.ceo_adjust_reason = row.adjustment_records?.ceoAdjust?.reason ?? "";
-  calibrateForm.coo_final_adjusted = row.coo_final_adjusted == null ? undefined : Number(row.coo_final_adjusted);
+  calibrateForm.coo_final_adjusted =
+    row.coo_final_adjusted == null ? undefined : Number(row.coo_final_adjusted);
   calibrateForm.coo_final_adjust_reason =
-    (row.adjustment_records as Record<string, { reason?: string }> | null)?.cooFinalAdjust?.reason ?? "";
-  calibrateForm.org_calibrated_score = row.org_calibrated_score == null ? undefined : Number(row.org_calibrated_score);
+    (row.adjustment_records as Record<string, { reason?: string }> | null)?.cooFinalAdjust
+      ?.reason ?? "";
+  calibrateForm.org_calibrated_score =
+    row.org_calibrated_score == null ? undefined : Number(row.org_calibrated_score);
   calibrateForm.org_calibrated_reason =
-    (row.adjustment_records as Record<string, { reason?: string }> | null)?.orgCalibrated?.reason ?? "";
+    (row.adjustment_records as Record<string, { reason?: string }> | null)?.orgCalibrated?.reason ??
+    "";
   calibrateForm.special_note = row.special_note ?? "";
   calibrateVisible.value = true;
 }
@@ -1129,7 +1700,9 @@ async function handleFreeze() {
   freezing.value = true;
   try {
     const res = await PerfPerformanceAPI.freeze(freezeItem.value.id, freezeNote.value);
-    ElMessage.success(t("module_perf.perfSummary.freezeSuccess", { version: res.data.data?.version ?? "—" }));
+    ElMessage.success(
+      t("module_perf.perfSummary.freezeSuccess", { version: res.data.data?.version ?? "—" })
+    );
     freezeVisible.value = false;
     await loadAll();
   } finally {

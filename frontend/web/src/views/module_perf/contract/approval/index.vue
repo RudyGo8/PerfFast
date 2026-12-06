@@ -14,24 +14,18 @@
   <div class="fa-full-height">
     <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.contractApproval.title") }}</b>
-            <ElTag size="small" type="info">{{
-              t("module_perf.contractApproval.pendingTag", { count: total })
-            }}</ElTag>
-            <ElRadioGroup v-model="listMode" size="small" class="ml-2" @change="handleModeChange">
-              <ElRadioButton value="todo">
-                {{ t("module_perf.contractApproval.modeTodo") }}
-              </ElRadioButton>
-              <ElRadioButton value="all">
-                {{ t("module_perf.contractApproval.modeAll") }}
-              </ElRadioButton>
-            </ElRadioGroup>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractApproval.desc") }}
-          </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <ElRadioGroup v-model="listMode" size="small" @change="handleModeChange">
+            <ElRadioButton value="todo">
+              {{ t("module_perf.contractApproval.modeTodo") }}
+            </ElRadioButton>
+            <ElRadioButton value="all">
+              {{ t("module_perf.contractApproval.modeAll") }}
+            </ElRadioButton>
+          </ElRadioGroup>
+          <ElTag size="small" type="info">{{
+            t("module_perf.contractApproval.pendingTag", { count: total })
+          }}</ElTag>
         </div>
         <div class="flex flex-wrap items-center gap-1 text-xs">
           <template v-for="(node, index) in APPROVAL_CHAIN" :key="node">
@@ -48,6 +42,17 @@
       </div>
     </ElCard>
 
+    <div class="mt-3 shrink-0">
+      <FaSearchBar
+        v-model="searchForm"
+        :items="searchItems"
+        :span="4"
+        :show-expand="false"
+        @search="handleSearch"
+        @reset="handleSearchReset"
+      />
+    </div>
+
     <ElRow :gutter="12" class="mt-3 min-h-0 flex-1">
       <ElCol :xs="24" :lg="8" class="h-full min-h-0">
         <ElCard class="fa-table-card mt-0 h-full">
@@ -59,45 +64,6 @@
               </ElButton>
             </div>
           </template>
-
-          <div class="flex flex-wrap items-center gap-2 px-3 pb-2">
-            <ElSelect
-              v-model="filterPeriodId"
-              class="w-36"
-              clearable
-              :placeholder="t('module_perf.contractApproval.filterPeriod')"
-            >
-              <ElOption
-                v-for="item in periods"
-                :key="item.id"
-                :label="item.period_code"
-                :value="item.id"
-              />
-            </ElSelect>
-            <ElSelect
-              v-model="filterStatus"
-              class="w-36"
-              clearable
-              :placeholder="t('module_perf.contractApproval.filterStatus')"
-            >
-              <ElOption
-                v-for="item in STATUS_OPTIONS"
-                :key="item.value"
-                :label="t(item.labelKey)"
-                :value="item.value"
-              />
-            </ElSelect>
-            <ElInput
-              v-model="filterKeyword"
-              class="w-40"
-              clearable
-              :placeholder="t('module_perf.contractApproval.filterKeyword')"
-              @keyup.enter="loadList()"
-            />
-            <ElButton type="primary" plain @click="loadList()">
-              {{ t("module_perf.contractApproval.search") }}
-            </ElButton>
-          </div>
 
           <ElScrollbar v-loading="listLoading" class="min-h-0 flex-1 px-3 pb-3">
             <ElAlert v-if="listError" type="error" :closable="false" show-icon>
@@ -375,6 +341,8 @@ import PerfContractAPI, {
   type PerfContractTargetOpinion,
 } from "@/api/module_perf/contract";
 import type { ColumnOption } from "@/types/component";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfContractApprovalRecords from "../components/contract-approval-records.vue";
 import PerfContractTargetTable from "../components/contract-target-table.vue";
@@ -383,6 +351,7 @@ import {
   CONTRACT_STATUS_META,
   CONTRACT_STATUS_NODE,
   OPINION_COLUMNS,
+  periodSelectOptions,
   resolveApiError,
 } from "../components/contract-meta";
 
@@ -395,6 +364,7 @@ const APPROVAL_CHAIN = [
   "module_perf.contractApproval.chain.ceo",
 ];
 
+/** 审批中的四种状态：本页只关心待处理节点，不含草稿/已通过/已驳回 */
 const STATUS_OPTIONS: Array<{ value: ContractApprovalStatus; labelKey: string }> = [
   { value: "pending_review", labelKey: "module_perf.contract.approvalStatus.pending_review" },
   { value: "pending_emt", labelKey: "module_perf.contract.approvalStatus.pending_emt" },
@@ -404,11 +374,46 @@ const STATUS_OPTIONS: Array<{ value: ContractApprovalStatus; labelKey: string }>
 
 type OpinionField = "review_opinion" | "emt_opinion" | "coo_opinion" | "ceo_opinion";
 
+interface ApprovalSearchForm {
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  keyword?: string;
+}
+
 const periods = ref<PerfContractPeriodOption[]>([]);
 const listMode = ref<"todo" | "all">("todo");
-const filterPeriodId = ref<number>();
-const filterStatus = ref<ContractApprovalStatus>();
-const filterKeyword = ref("");
+const searchForm = ref<ApprovalSearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  {
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractApproval.filterPeriod"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "approval_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractApproval.filterStatus"),
+      clearable: true,
+      options: STATUS_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.contractApproval.filterKeyword"), clearable: true },
+  },
+]);
 const contracts = ref<PerfContractItem[]>([]);
 const total = ref(0);
 const pageNo = ref(1);
@@ -573,9 +578,9 @@ async function loadList(keepSelection = false): Promise<void> {
     const res = await PerfContractAPI.pendingApproval({
       page_no: pageNo.value,
       page_size: pageSize.value,
-      period_id: filterPeriodId.value,
-      approval_status: filterStatus.value,
-      keyword: filterKeyword.value.trim() || undefined,
+      period_id: searchForm.value.period_id,
+      approval_status: searchForm.value.approval_status,
+      keyword: searchForm.value.keyword?.trim() || undefined,
       todo: listMode.value === "todo" ? true : undefined,
     });
     contracts.value = res.data.data?.items ?? [];
@@ -718,10 +723,15 @@ function handleModeChange(): void {
   void loadList();
 }
 
-watch([filterPeriodId, filterStatus], () => {
+function handleSearch(): void {
   pageNo.value = 1;
   void loadList();
-});
+}
+
+function handleSearchReset(): void {
+  searchForm.value = {};
+  handleSearch();
+}
 
 onMounted(async () => {
   await loadOptions();

@@ -232,8 +232,8 @@ const progressColor = computed(() => {
 
 .map-node__level {
   padding: 0 6px;
-  font-size: 10px;
-  line-height: 16px;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
   background: var(--el-fill-color-light);
@@ -249,8 +249,8 @@ const progressColor = computed(() => {
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  font-size: 10px;
-  line-height: 16px;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
@@ -342,7 +342,7 @@ const progressColor = computed(() => {
   align-items: center;
   min-height: 15px;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
@@ -367,7 +367,7 @@ const progressColor = computed(() => {
 .map-node__untracked {
   flex-shrink: 0;
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
@@ -397,7 +397,7 @@ const progressColor = computed(() => {
   justify-content: center;
   height: 22px;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   cursor: pointer;
   background: var(--el-bg-color);

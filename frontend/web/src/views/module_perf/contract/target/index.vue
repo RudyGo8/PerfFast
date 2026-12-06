@@ -144,26 +144,26 @@
     </ElAlert>
 
     <ElCard class="fa-table-card">
-      <template #header>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
+      <FaTableHeader layout="refresh,size" :loading="loading" @refresh="loadSheet">
+        <template #left>
+          <div class="flex flex-wrap items-center gap-2">
             <b>{{ t("module_perf.contractTarget.matrixTitle") }}</b>
             <span class="text-xs text-(--el-text-color-secondary)">
               {{ t("module_perf.contractTarget.matrixHint") }}
             </span>
+            <ElButton link type="primary" @click="matrixVisible = !matrixVisible">
+              {{
+                matrixVisible
+                  ? t("module_perf.contractTarget.hideMatrix")
+                  : t("module_perf.contractTarget.showMatrix")
+              }}
+            </ElButton>
           </div>
-          <ElButton link type="primary" @click="matrixVisible = !matrixVisible">
-            {{
-              matrixVisible
-                ? t("module_perf.contractTarget.hideMatrix")
-                : t("module_perf.contractTarget.showMatrix")
-            }}
-          </ElButton>
-        </div>
-      </template>
+        </template>
+      </FaTableHeader>
 
       <!-- 4 来源 × 7 字段锁定矩阵：与行内单元格使用同一份 LOCK_RULES -->
-      <div v-show="matrixVisible" class="mb-3 overflow-x-auto">
+      <div v-show="matrixVisible" class="mb-3 shrink-0 overflow-x-auto">
         <div
           class="mb-1 flex flex-wrap items-center gap-2 text-xs text-(--el-text-color-secondary)"
         >
@@ -211,13 +211,25 @@
         </table>
       </div>
 
-      <ElTable
-        v-loading="loading"
+      <ElAlert v-if="loadError" class="mb-2 shrink-0" type="error" :closable="false" show-icon>
+        <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
+        <div class="flex flex-wrap items-center gap-2">
+          <span>{{ t("module_perf.pageState.errorDesc") }}</span>
+          <ElButton size="small" type="primary" plain @click="loadSheet">
+            {{ t("module_perf.pageState.retry") }}
+          </ElButton>
+        </div>
+      </ElAlert>
+
+      <FaTable
+        :loading="loading"
         :data="rows"
         row-key="row_key"
         border
-        class="w-full"
+        disable-row-drag
+        :size="tableStore.tableSize"
         :row-class-name="rowClassName"
+        :empty-text="emptyText"
       >
         <ElTableColumn
           type="index"
@@ -401,34 +413,10 @@
             <span v-else class="text-xs text-(--el-text-color-secondary)">—</span>
           </template>
         </ElTableColumn>
-
-        <template #empty>
-          <div class="w-full px-2">
-            <ElSkeleton v-if="loading" :rows="4" animated />
-            <ElAlert v-else-if="loadError" type="error" :closable="false" show-icon>
-              <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
-              <div class="flex flex-wrap items-center gap-2">
-                <span>{{ t("module_perf.pageState.errorDesc") }}</span>
-                <ElButton size="small" type="primary" plain @click="loadSheet">
-                  {{ t("module_perf.pageState.retry") }}
-                </ElButton>
-              </div>
-            </ElAlert>
-            <ElEmpty
-              v-else-if="!rows.length"
-              :image-size="70"
-              :description="
-                contract
-                  ? t('module_perf.contractTarget.emptyTargets')
-                  : t('module_perf.contractTarget.empty')
-              "
-            />
-          </div>
-        </template>
-      </ElTable>
+      </FaTable>
 
       <div
-        class="mt-2 flex flex-col gap-1 rounded-md border border-(--el-border-color-lighter) p-3 text-xs"
+        class="mt-2 flex shrink-0 flex-col gap-1 rounded-md border border-(--el-border-color-lighter) p-3 text-xs"
       >
         <div class="flex items-center justify-between">
           <span class="font-medium">{{ t("module_perf.contractTarget.footerTotal") }}</span>
@@ -641,6 +629,9 @@ import {
   Share,
 } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useTableStore } from "@stores";
+import FaTable from "@/components/tables/fa-table/index.vue";
+import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
   PERF_CONTRACT_API_READY,
   type ContractApprovalStatus,
@@ -659,6 +650,7 @@ import { useUserStore } from "@stores";
 const { t } = useI18n();
 const { hasAuth } = useAuth();
 const userStore = useUserStore();
+const tableStore = useTableStore();
 
 /** 手工录入可选类型：战略指标只能由部门战略承接带入，不在下拉中提供 */
 const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"] as const;
@@ -854,6 +846,11 @@ const strategy = reactive({
 
 const status = computed<ContractApprovalStatus>(() => contract.value?.approval_status ?? "draft");
 const statusMeta = computed(() => STATUS_META[status.value] ?? STATUS_META.draft);
+const emptyText = computed(() =>
+  contract.value
+    ? t("module_perf.contractTarget.emptyTargets")
+    : t("module_perf.contractTarget.empty")
+);
 const editable = computed(() => status.value === "draft" || status.value === "rejected");
 const sheetKey = computed(() =>
   deptId.value && periodId.value ? `${deptId.value}-${periodId.value}` : ""

@@ -2,6 +2,7 @@ import type {
   ContractApprovalAction,
   ContractApprovalStatus,
   ContractSignStatus,
+  PerfContractPeriodOption,
 } from "@/api/module_perf/contract";
 
 /** 合约审批状态展示元数据（与后端 7 态一一对应） */
@@ -31,6 +32,20 @@ export const CONTRACT_SIGN_META: Record<
   party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
   both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
 };
+
+/** 审批 / 签约状态下拉项：搜索栏与筛选共用一份，页面不再各自推导 */
+export const CONTRACT_STATUS_OPTIONS = (
+  Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]
+).map((value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey }));
+
+export const CONTRACT_SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map(
+  (value) => ({ value, labelKey: CONTRACT_SIGN_META[value].labelKey })
+);
+
+/** 考核周期下拉项：统一「周期编码 · 名称」展示 */
+export function periodSelectOptions(periods: PerfContractPeriodOption[]) {
+  return periods.map((item) => ({ label: `${item.period_code} · ${item.name}`, value: item.id }));
+}
 
 /** 审批流水节点 → i18n 词条 */
 export const APPROVAL_NODE_LABEL_KEYS: Record<string, string> = {

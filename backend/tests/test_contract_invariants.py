@@ -88,7 +88,8 @@ def test_signed_snapshot_payload_round_trip() -> None:
     assert out.targets[0].review_opinion == "初审：口径已确认"
 
 
-def test_contract_chain_template_is_the_confirmed_four_round_chain() -> None:
+def test_contract_chain_template_is_the_confirmed_chain() -> None:
+    """审批链按 docs/flows/2.1.2：EMT → 运营 → COO；EMT/运营驳回退回乙方，COO 驳回退回运营。"""
     from app.modules.perf.approval.workflow_schema import WorkflowHandlerRuleSchema
     from app.modules.perf.contract.workflow import (
         contract_chain_issues,
@@ -99,12 +100,17 @@ def test_contract_chain_template_is_the_confirmed_four_round_chain() -> None:
     assert contract_chain_issues(document) == []
     assert [node.key for node in document.nodes] == [
         "start",
-        "ops_review",
         "emt_review",
+        "ops_review",
         "coo_review",
-        "ceo_review",
         "end",
     ]
+    reject_targets = {node.key: node.reject_to for node in document.nodes if node.type == "APPROVAL"}
+    assert reject_targets == {
+        "emt_review": "start",
+        "ops_review": "start",
+        "coo_review": "ops_review",
+    }
 
     tampered = document.model_copy(
         update={"nodes": [node.model_copy(update={"handler": WorkflowHandlerRuleSchema(mode="ROLE", role_codes=["coo"])}) if node.key == "emt_review" else node for node in document.nodes]}
@@ -112,6 +118,6 @@ def test_contract_chain_template_is_the_confirmed_four_round_chain() -> None:
     issues = contract_chain_issues(tampered)
     assert issues and "处理人" in issues[0]
 
-    without_ceo = document.model_copy(update={"nodes": [node for node in document.nodes if node.key != "ceo_review"]})
-    issues = contract_chain_issues(without_ceo)
+    without_coo = document.model_copy(update={"nodes": [node for node in document.nodes if node.key != "coo_review"]})
+    issues = contract_chain_issues(without_coo)
     assert issues

@@ -1,21 +1,15 @@
 import { defineConfig, devices } from "@playwright/test";
-import { readAccounts } from "./playwright/accounts";
+import { readAccounts, resolveBaseURL } from "./playwright/accounts";
 
-const baseURL = new URL(process.env.E2E_BASE_URL ?? "http://127.0.0.1:5180");
-if (
-  !["http:", "https:"].includes(baseURL.protocol) ||
-  !["127.0.0.1", "localhost", "[::1]"].includes(baseURL.hostname) ||
-  baseURL.username ||
-  baseURL.password ||
-  baseURL.href !== `${baseURL.origin}/`
-) {
-  throw new Error("E2E_BASE_URL 必须是本地回环地址的 origin。");
-}
+const baseURL = resolveBaseURL();
 
 export default defineConfig({
   testDir: "./playwright",
   reporter: "line",
   timeout: 60_000,
+  // 同一账号的测试上下文复用一个持久化会话；后端把并发使用旧 refresh token 视为重放并撤销会话，
+  // 因此默认串行，确需并行时用 E2E_WORKERS 显式放开。
+  workers: Number(process.env.E2E_WORKERS ?? 1),
   use: {
     ...devices["Desktop Chrome"],
     baseURL: baseURL.origin,

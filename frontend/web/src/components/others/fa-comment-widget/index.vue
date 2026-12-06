@@ -26,7 +26,7 @@
     </ElForm>
 
     <ul>
-      <div class="pb-5 text-lg font-medium">评论 {{ internalComments.length }}</div>
+      <div class="pb-5 text-h3 font-semibold">评论 {{ internalComments.length }}</div>
       <FaCommentItem
         v-for="comment in internalComments.slice().reverse()"
         :key="comment.id"

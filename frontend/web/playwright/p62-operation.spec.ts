@@ -1,7 +1,7 @@
 /**
  * P6.2 运营管理综合验收：数据合集闭环、编辑者授权、权限隔离与 P7 证据契约。
  *
- * 账号与身份来自 playwright/.auth/accounts.json（真实业务用户 + 既有授权），
+ * 账号与身份来自仓库外的共享配置 ~/.config/perffast/e2e/accounts.json（真实业务用户 + 既有授权），
  * 数据统一使用 `P62验收-<runId>-` 前缀，便于验收后精确清理。
  * 每个用例按 Playwright 项目名限定执行角色，跨角色步骤通过同一真实账号的 API 会话完成，
  * 不使用管理员代登录、不新增测试用户或授权。
@@ -10,6 +10,10 @@ import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import { readAccounts } from "./accounts";
 import type { APIRequestContext, Page } from "@playwright/test";
+
+test.beforeEach(({ captchaEnabled }) => {
+  test.skip(captchaEnabled, "跨角色 API 登录用例需要关闭验证码的回环实例");
+});
 
 const API = "/api/v1";
 const RUN = process.env.P62_RUN_ID ?? "local";

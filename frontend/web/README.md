@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-默认开发端口由 **`.env`** 中的 **`VITE_PORT`** 决定（当前模板为 **5173**）。
+默认开发端口由 **`.env`** 中的 **`VITE_PORT`** 决定（当前模板为 **5180**）。
 
 ### 与后端联调
 
@@ -79,21 +79,9 @@ main.ts 启动
 
 ## 登录态 E2E 验收
 
-1. 使用现有开发 PostgreSQL 和 Redis。在 `backend/` 单独启动回环验收实例：
+验收统一跑在本地开发环境：前端 **5180**、后端 **8001**（`./run.sh` 一键启动），复用开发 PostgreSQL 与 Redis，不再需要独立的验收后端/前端实例。
 
-   ```bash
-   SERVER_HOST=127.0.0.1 SERVER_PORT=8016 CAPTCHA_ENABLE=false uv run main.py run --env=dev
-   ```
-
-   生产环境以及监听非回环地址的开发实例始终要求验证码。验收实例和它的前端代理都应只监听回环地址。
-
-2. 在 `frontend/web/` 启动前端，给并行 worktree 分配不同端口：
-
-   ```bash
-   VITE_API_BASE_URL=http://127.0.0.1:8016 pnpm dev --host 127.0.0.1 --port 5196 --strictPort
-   ```
-
-3. 所有 worktree 共用一份仓库外的私有账号配置 `~/.config/perffast/e2e/accounts.json`（目录 700、文件 600）。`E2E_ACCOUNTS_FILE` 可覆盖默认路径，未设置时读取该文件。每个键对应一个 Playwright 项目，值为 `username` / `password` / `identityKey`；`identityKey` 使用已授权的实际身份键，可从登录后的 `/api/v1/perf/user/identity/options` 响应取得。
+1. 所有 worktree 共用一份仓库外的私有账号配置 `~/.config/perffast/e2e/accounts.json`（目录 700、文件 600）。`E2E_ACCOUNTS_FILE` 可覆盖默认路径，未设置时读取该文件。每个键对应一个 Playwright 项目，值为 `username` / `password` / `identityKey`；`identityKey` 使用已授权的实际身份键，可从登录后的 `/api/v1/perf/user/identity/options` 响应取得。
 
    ```bash
    install -d -m 700 ~/.config/perffast/e2e
@@ -117,20 +105,38 @@ main.ts 启动
 
    各业务验收复用的角色别名：
 
-   | 别名 | 业务角色 |
-   | --- | --- |
-   | `operations` / `ops` | 总裁办运营（`ops` 为合约链路历史别名） |
-   | `head` | 人力资源中心被考核人（合约编制与签署） |
+   | 别名                              | 业务角色                                 |
+   | --------------------------------- | ---------------------------------------- |
+   | `operations` / `ops`              | 总裁办运营（`ops` 为合约链路历史别名）   |
+   | `head`                            | 人力资源中心被考核人（合约编制与签署）   |
    | `department` / `other-department` | 总裁办与其他部门被考核人（数据需求隔离） |
-   | `provider` / `editor` | 数据提供人与辅助编辑者 |
-   | `emt` / `coo` / `ceo` | 分管 EMT、COO、CEO |
-   | `party-a` / `finance` / `hrbp` | 经营合约甲方签署、财务与人力 BP |
+   | `provider` / `editor`             | 数据提供人与辅助编辑者                   |
+   | `emt` / `coo` / `ceo`             | 分管 EMT、COO、CEO                       |
+   | `party-a` / `finance` / `hrbp`    | 经营合约甲方签署、财务与人力 BP          |
 
-   账号文件是**只读共享配置**：任何 worktree 都不得在 `playwright/.auth/` 下另存 `accounts.json`，也不得覆盖、删除或重建共享文件。读取时会校验文件权限必须为 600。
+2. 首次为角色采集登录态。脚本打开有头浏览器，用正常登录界面完成一次登录（验证码照旧，需人工拖滑块），把 `storageState` 存到 Git 忽略目录：
 
-4. 运行 `pnpm exec playwright install chromium` 安装浏览器，再运行 `E2E_BASE_URL=http://127.0.0.1:5196 pnpm test:e2e`。可用 `--project=operations` 只跑指定角色。
+   ```bash
+   pnpm test:e2e:auth --account=operations   # 多个角色用逗号分隔；--all 采集全部
+   ```
 
-业务验收用例从 `playwright/fixtures.ts` 导入 `test`。每个 worker 通过正常登录建立自己的 Redis 会话，通过现有接口选择业务身份，再让各测试的新浏览器上下文复用该 worker 的 `storageState`。认证文件 `playwright/.auth/<project>-*/state.json` 按 worktree 和 worker 隔离并在正常退出时清理；同一账号被多个 worktree/worker 并发登录时，令牌与业务身份按会话独立保存，`playwright/session-isolation.spec.ts` 覆盖该场景。凭证、Token 和 Cookie 都应留在本地，不得提交 Git 或输出到日志。
+   文件为 `playwright/.auth/<角色>.json`，目录 700、文件 600，随令牌 12 小时有效。脚本只打印角色与路径，不输出密码、令牌或 Cookie；登录态仍有效时命令直接跳过，只有失效才会重新认证。
+
+3. 运行验收：
+
+   ```bash
+   pnpm exec playwright install chromium   # 一次性安装浏览器
+   pnpm test:e2e                           # 默认 http://127.0.0.1:5180
+   pnpm test:e2e --project=operations      # 只跑指定角色
+   ```
+
+   `E2E_BASE_URL` 可覆盖前端地址，只接受回环 origin。业务用例从 `playwright/fixtures.ts` 导入 `test`，测试进程不再自行登录：直接复用 `playwright/.auth/<角色>.json`，启动前校验令牌与业务身份，失效时报错提示重新执行 `test:e2e:auth`。
+
+   同一账号的多个测试上下文复用一个会话，后端会把并发使用旧 refresh token 视为重放并撤销会话，因此默认 `workers=1`；确需并行时用 `E2E_WORKERS` 显式放开。截图类用例（如 `zz-strategy-dashboard-shots.spec.ts`）同样复用该登录态，图片写到 `SHOT_DIR`（默认 `/tmp/strategy-shots`），不入库。
+
+4. 自动登录用例（`auth.spec.ts` 的账号密码登录、`session-isolation.spec.ts`、`contract.spec.ts` 链路、`p62-operation.spec.ts`）保留原有安全校验：只允许在回环且 `CAPTCHA_ENABLE=false` 的开发实例运行，生产与非回环监听始终要求验证码。开发实例开启验证码时这些用例自动跳过，不影响视觉验收。
+
+5. 账号文件是**只读共享配置**：任何 worktree 都不得在 `playwright/.auth/` 下另存 `accounts.json`，也不得覆盖、删除或重建共享文件。读取时会校验文件权限必须为 600。
 
 ## 目录结构（src）
 

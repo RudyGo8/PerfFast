@@ -23,9 +23,10 @@ import type {
   TooltipComponentOption,
 } from "echarts";
 // 引入柱状、折线和饼图常用图表
-import { BarChart, LineChart, PieChart, RadarChart } from "echarts/charts";
+import { BarChart, CustomChart, LineChart, PieChart, RadarChart } from "echarts/charts";
 // 引入标题，提示框，直角坐标系，数据集，内置数据转换器组件，
 import {
+  DataZoomComponent,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -46,11 +47,13 @@ echarts.use([
   BarChart,
   LineChart,
   PieChart,
+  CustomChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  DataZoomComponent,
 ]);
 
 interface Props {

@@ -7,14 +7,90 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.selfEvaluation.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #dept>
+        <ElSelect
+          v-model="deptId"
+          class="w-full"
+          :placeholder="t('module_perf.selfEvaluation.filterDept')"
+          :loading="optionsLoading"
+        >
+          <ElOption v-for="item in depts" :key="item.id" :label="item.name" :value="item.id" />
+        </ElSelect>
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.selfEvaluation.desc')" placement="top">
+          <ElButton
+            link
+            :icon="QuestionFilled"
+            :aria-label="t('module_perf.selfEvaluation.title')"
+          />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+        <ElButton :icon="Clock" plain :disabled="!data?.dept_id" @click="openHistory">
+          {{ t("module_perf.selfEvaluation.historyTitle") }}
+        </ElButton>
+        <ElButton
+          v-if="editable && canSubmit"
+          v-hasPerm="'module_perf:review:save'"
+          type="primary"
+          plain
+          :loading="saving"
+          :disabled="writableItems.length === 0"
+          @click="handleSave"
+        >
+          {{ t("module_perf.selfEvaluation.saveDraft") }}
+        </ElButton>
+        <ElButton
+          v-if="editable && canSubmit"
+          v-hasPerm="'module_perf:review:submit'"
+          type="primary"
+          :loading="submitting"
+          :disabled="writableItems.length === 0"
+          @click="handleSubmit"
+        >
+          {{ t("module_perf.selfEvaluation.submit") }}
+        </ElButton>
+        <ElButton
+          v-if="canLaunch"
+          v-hasPerm="'module_perf:review:launch'"
+          type="warning"
+          :loading="launching"
+          @click="handleLaunch"
+        >
+          {{ t("module_perf.selfEvaluation.launchReview") }}
+        </ElButton>
+      </template>
+    </FaSearchBar>
+
+    <ElCard class="fa-table-card">
+      <template #header>
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.selfEvaluation.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
+            <b>{{ data?.dept_name || "—" }} · {{ t("module_perf.selfEvaluation.groupTitle") }}</b>
             <ElTag
               v-if="overallStatus"
               size="small"
@@ -24,76 +100,6 @@
               {{ t(SELF_EVAL_STATUS_KEYS[overallStatus]) }}
             </ElTag>
           </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.selfEvaluation.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.selfEvaluation.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="deptId"
-            style="width: 208px"
-            :placeholder="t('module_perf.selfEvaluation.filterDept')"
-            :loading="optionsLoading"
-          >
-            <ElOption v-for="item in depts" :key="item.id" :label="item.name" :value="item.id" />
-          </ElSelect>
-          <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-          <ElButton :icon="Clock" plain :disabled="!data?.dept_id" @click="openHistory">
-            {{ t("module_perf.selfEvaluation.historyTitle") }}
-          </ElButton>
-          <ElButton
-            v-if="editable && canSubmit"
-            v-hasPerm="'module_perf:review:save'"
-            type="primary"
-            plain
-            :loading="saving"
-            :disabled="writableItems.length === 0"
-            @click="handleSave"
-          >
-            {{ t("module_perf.selfEvaluation.saveDraft") }}
-          </ElButton>
-          <ElButton
-            v-if="editable && canSubmit"
-            v-hasPerm="'module_perf:review:submit'"
-            type="primary"
-            :loading="submitting"
-            :disabled="writableItems.length === 0"
-            @click="handleSubmit"
-          >
-            {{ t("module_perf.selfEvaluation.submit") }}
-          </ElButton>
-          <ElButton
-            v-if="canLaunch"
-            v-hasPerm="'module_perf:review:launch'"
-            type="warning"
-            :loading="launching"
-            @click="handleLaunch"
-          >
-            {{ t("module_perf.selfEvaluation.launchReview") }}
-          </ElButton>
-        </div>
-      </div>
-    </ElCard>
-
-    <ElCard class="fa-table-card">
-      <template #header>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <b>{{ data?.dept_name || "—" }} · {{ t("module_perf.selfEvaluation.groupTitle") }}</b>
           <span class="text-xs text-(--el-text-color-secondary)">
             {{ data?.period_code || "—" }} ·
             {{ t("module_perf.selfEvaluation.groupCount", { count: itemCount }) }}
@@ -162,7 +168,7 @@
                 >{{ group.items.length }} 项</span
               >
             </div>
-            <ElTable :data="group.items" border size="small" class="w-full">
+            <ElTable :data="group.items" class="w-full">
               <ElTableColumn
                 v-if="fieldVisible('indexName')"
                 prop="index_name"
@@ -174,19 +180,20 @@
                 prop="annual_target"
                 :label="t('module_perf.selfEvaluation.col.target')"
                 min-width="150"
+                align="right"
                 show-overflow-tooltip
               />
               <ElTableColumn
                 :label="t('module_perf.selfEvaluation.col.weight')"
                 width="90"
-                align="center"
+                align="right"
               >
                 <template #default="{ row }">{{ formatNumber(row.weight) }}%</template>
               </ElTableColumn>
               <ElTableColumn
                 :label="t('module_perf.selfEvaluation.col.cap')"
                 width="90"
-                align="center"
+                align="right"
               >
                 <template #default="{ row }">{{ formatNumber(row.cap_score) }}</template>
               </ElTableColumn>
@@ -489,7 +496,7 @@ defineOptions({
 });
 
 import type { AxiosResponse } from "axios";
-import { Clock, Document, Refresh } from "@element-plus/icons-vue";
+import { Clock, Document, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import type { UploadRequestOptions } from "element-plus";
 import { ElMessage } from "element-plus";
 import { request } from "@utils";
@@ -503,12 +510,18 @@ import PerfReviewAPI, {
   type SelfEvalStatus,
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
 
-const PHASE = "P7";
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "dept", label: "" },
+]);
 
 const SELF_EVAL_STATUS_KEYS: Record<SelfEvalStatus, string> = {
   draft: "module_perf.reviewStatus.draft",

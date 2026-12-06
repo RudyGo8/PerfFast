@@ -33,6 +33,7 @@ import { ref, computed } from "vue";
 import type { AppRouteRecord } from "@/types/router";
 import { getFirstMenuPath } from "@utils";
 import { HOME_PAGE_PATH } from "@/router";
+import { mergeShellRoutesIntoMenu } from "@/router/MenuProcessor";
 
 /**
  * 菜单状态管理
@@ -61,8 +62,9 @@ export const useMenuStore = defineStore(
      * @param list 菜单路由记录数组
      */
     const setMenuList = (list: AppRouteRecord[]) => {
-      menuList.value = list;
-      setHomePath(HOME_PAGE_PATH || getFirstMenuPath(list));
+      const merged = mergeShellRoutesIntoMenu(list);
+      menuList.value = merged;
+      setHomePath(HOME_PAGE_PATH || getFirstMenuPath(merged));
     };
 
     /**

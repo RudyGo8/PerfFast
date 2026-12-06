@@ -5,78 +5,14 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.contractSummary.title") }}</b>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractSummary.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodId"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterPeriod')"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="approvalStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterStatus')"
-          >
-            <ElOption
-              v-for="item in STATUS_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="signStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterSignStatus')"
-          >
-            <ElOption
-              v-for="item in SIGN_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            class="w-48"
-            clearable
-            :placeholder="t('module_perf.contractSummary.filterKeyword')"
-            @keyup.enter="applyFilters"
-          />
-          <ElCheckbox v-model="legacyOnly" @change="applyFilters">
-            {{ t("module_perf.contractSummary.legacyOnly") }}
-          </ElCheckbox>
-          <ElButton type="primary" plain @click="applyFilters">{{
-            t("module_perf.contractSummary.search")
-          }}</ElButton>
-          <ElButton :icon="Download" :loading="exporting" @click="handleExport">
-            {{ t("module_perf.contractSummary.export") }}
-          </ElButton>
-          <ElButton v-if="isAdmin" type="warning" plain @click="openArchive">
-            {{ t("module_perf.contractSummary.archive") }}
-          </ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-6">
       <ElCard v-for="card in statCards" :key="card.key" class="fa-card-xs mt-0" shadow="hover">
@@ -88,10 +24,24 @@
     <ElCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
-        layout="refresh,columns"
+        layout="refresh,size,columns"
         :loading="loading"
-        @refresh="loadData"
-      />
+        @refresh="refreshAll"
+      >
+        <template #left>
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.contract.total", { count: pagination.total }) }}
+            </span>
+            <ElButton :icon="Download" :loading="exporting" @click="handleExport">
+              {{ t("module_perf.contractSummary.export") }}
+            </ElButton>
+            <ElButton v-if="isAdmin" type="warning" plain @click="openArchive">
+              {{ t("module_perf.contractSummary.archive") }}
+            </ElButton>
+          </div>
+        </template>
+      </FaTableHeader>
       <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -107,6 +57,7 @@
         :data="data"
         :columns="columns"
         :pagination="pagination"
+        :size="tableStore.tableSize"
         :empty-text="t('module_perf.contractSummary.empty')"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
@@ -214,7 +165,9 @@ defineOptions({
 
 import { Download } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
-import { useUserStore } from "@stores";
+import { useTableStore, useUserStore } from "@stores";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import PerfContractAPI, {
@@ -230,26 +183,76 @@ import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
   CONTRACT_SIGN_META,
+  CONTRACT_SIGN_OPTIONS,
   CONTRACT_STATUS_META,
+  CONTRACT_STATUS_OPTIONS,
+  periodSelectOptions,
   resolveApiError,
 } from "../components/contract-meta";
 
 const { t } = useI18n();
+const tableStore = useTableStore();
 
-const STATUS_OPTIONS = (Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]).map(
-  (value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey })
-);
-const SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map((value) => ({
-  value,
-  labelKey: CONTRACT_SIGN_META[value].labelKey,
-}));
+interface SummarySearchForm {
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  sign_status?: ContractSignStatus;
+  keyword?: string;
+  legacy_only?: boolean;
+}
 
 const periods = ref<PerfContractPeriodOption[]>([]);
-const periodId = ref<number>();
-const approvalStatus = ref<ContractApprovalStatus>();
-const signStatus = ref<ContractSignStatus>();
-const keyword = ref("");
-const legacyOnly = ref(false);
+const searchForm = ref<SummarySearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  {
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterPeriod"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "approval_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterStatus"),
+      clearable: true,
+      options: CONTRACT_STATUS_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "sign_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterSignStatus"),
+      clearable: true,
+      options: CONTRACT_SIGN_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.contractSummary.filterKeyword"), clearable: true },
+  },
+  {
+    label: "",
+    key: "legacy_only",
+    type: "checkbox",
+    props: { label: t("module_perf.contractSummary.legacyOnly") },
+  },
+]);
 const stats = ref<PerfContractStats>({
   total: 0,
   submitted: 0,
@@ -348,7 +351,7 @@ async function handleTransfer(): Promise<void> {
 
 function openArchive(): void {
   archivePeriodCode.value =
-    periods.value.find((item) => item.id === periodId.value)?.period_code ??
+    periods.value.find((item) => item.id === searchForm.value.period_id)?.period_code ??
     periods.value[0]?.period_code ??
     "";
   archiveReason.value = "";
@@ -379,7 +382,8 @@ async function handleArchive(): Promise<void> {
   }
 }
 
-async function handleResetLegacy(row: PerfContractItem): Promise<void> {  if (!row.id || !row.can_reset_legacy) return;
+async function handleResetLegacy(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.can_reset_legacy) return;
   let reason: string;
   try {
     const result = await ElMessageBox.prompt(
@@ -454,8 +458,8 @@ const {
   loading,
   error,
   pagination,
-  searchParams,
   getData,
+  replaceSearchParams,
   handleSizeChange,
   handleCurrentChange,
 } = useTable({
@@ -589,32 +593,32 @@ async function loadStats(): Promise<void> {
 }
 
 function currentQuery(): PerfContractFilter {
+  const form = searchForm.value;
   return {
-    period_id: periodId.value,
-    approval_status: approvalStatus.value,
-    sign_status: signStatus.value,
-    keyword: keyword.value.trim() || undefined,
-    legacy_only: legacyOnly.value ? true : undefined,
+    period_id: form.period_id,
+    approval_status: form.approval_status,
+    sign_status: form.sign_status,
+    keyword: form.keyword?.trim() || undefined,
+    legacy_only: form.legacy_only === true ? true : undefined,
   };
 }
 
 async function loadData(): Promise<void> {
-  const query = currentQuery();
-  searchParams.period_id = query.period_id;
-  searchParams.approval_status = query.approval_status;
-  searchParams.sign_status = query.sign_status;
-  searchParams.keyword = query.keyword;
-  searchParams.legacy_only = query.legacy_only;
+  replaceSearchParams(currentQuery());
   await getData();
-}
-
-function applyFilters(): void {
-  void loadData();
-  void loadStats();
 }
 
 async function refreshAll(): Promise<void> {
   await Promise.all([loadData(), loadStats()]);
+}
+
+async function handleSearch(): Promise<void> {
+  await refreshAll();
+}
+
+async function handleSearchReset(): Promise<void> {
+  searchForm.value = {};
+  await refreshAll();
 }
 
 function csvCell(value: unknown): string {
@@ -692,8 +696,6 @@ async function handleExport(): Promise<void> {
     exporting.value = false;
   }
 }
-
-watch([periodId, approvalStatus, signStatus], () => applyFilters());
 
 onMounted(async () => {
   await loadPeriods();

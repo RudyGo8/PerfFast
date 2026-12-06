@@ -5,39 +5,41 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.initialReview.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.initialReview.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.initialReview.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.initialReview.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.initialReview.desc')" placement="top">
+          <ElButton
+            link
+            :icon="QuestionFilled"
+            :aria-label="t('module_perf.initialReview.title')"
+          />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
     <ElSplitter class="mt-3 min-h-0 flex-1">
       <ElSplitterPanel size="360px" :min="300" :max="520">
@@ -57,7 +59,7 @@
             </ElAlert>
             <ElEmpty
               v-else-if="!loading && groups.length === 0"
-              :image-size="70"
+              :image-size="80"
               :description="t('module_perf.initialReview.emptyList')"
             />
             <div v-else class="flex flex-col gap-2 py-2">
@@ -156,7 +158,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.initialReview.selfEvalTitle") }}
               </h4>
-              <ElTable :data="activeGroup.items" border size="small">
+              <ElTable :data="activeGroup.items">
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.initialReview.col.index')"
@@ -193,7 +195,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.initialReview.scoreTitle") }}
               </h4>
-              <ElTable :data="activeGroup.items" border size="small">
+              <ElTable :data="activeGroup.items">
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.initialReview.col.index')"
@@ -340,7 +342,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Clock, Refresh } from "@element-plus/icons-vue";
+import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
@@ -350,13 +352,16 @@ import PerfReviewAPI, {
   type ProgressGrade,
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
 
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
 const periodCode = ref("");
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [{ key: "period", label: "" }]);
 const groups = ref<PerfInitialReviewGroup[]>([]);
 const activeDeptId = ref<number>();
 const loading = ref(false);

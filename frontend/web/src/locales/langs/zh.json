@@ -1036,6 +1036,17 @@
       "priority": "优先级（值越小越先匹配）",
       "condition": "分支条件",
       "conditionField": "条件字段",
+      "contextField_period_id": "考核周期",
+      "contextField_dept_id": "责任部门",
+      "contextField_biz_type": "业务类型",
+      "contextField_biz_id": "业务对象 ID",
+      "contextField_submitter_id": "发起人 ID",
+      "contextField_initiator_id": "发起人 ID（同提交人）",
+      "contextField_initiator_role": "发起人角色",
+      "contextField_initiator_dept_id": "发起人部门",
+      "contextField_business_creator_id": "业务创建人 ID",
+      "contextField_business_owner_id": "业务责任人 ID",
+      "contextField_previous_assignee_id": "上一节点处理人 ID",
       "conditionValue": "比较值（JSON）",
       "operator": "运算符",
       "logic": "组合方式",
@@ -1466,7 +1477,6 @@
       "createSchedule": "新增任务",
       "updateSchedule": "修改任务",
       "editTask": "编辑",
-      "viewSchedule": "查看排期",
       "setCurrent": "设为当前",
       "setCurrentConfirm": "确定将「{name}」设为当前考核周期吗？",
       "setCurrentSuccess": "当前周期已切换",
@@ -1478,10 +1488,28 @@
       "completionRate": "完成率",
       "statusFilter": "任务状态",
       "taskKeyword": "搜索任务名称",
+      "owner": "负责人",
       "reorderDisabledTip": "筛选状态下不可拖拽排序",
       "deleteTask": "删除",
       "deleteConfirm": "确定删除排期任务「{name}」吗？",
-      "deleteSuccess": "排期任务已删除"
+      "deleteSuccess": "排期任务已删除",
+      "title": "考核周期",
+      "searchPeriod": "搜索周期",
+      "emptyPeriod": "没有匹配的考核周期",
+      "currentTag": "当前",
+      "disabledTag": "停用",
+      "viewList": "列表",
+      "viewGantt": "甘特图",
+      "today": "今天",
+      "week": "周",
+      "month": "月",
+      "year": "年",
+      "monthUnit": "月",
+      "taskCount": "{count} 项",
+      "invalidDate": "日期异常",
+      "unscheduled": "未排期",
+      "expand": "展开",
+      "collapse": "收起"
     },
     "scheduleStatus": {
       "not_started": "未开始",
@@ -1504,6 +1532,7 @@
       "summary": "汇总与工作台"
     },
     "contract": {
+      "total": "共 {count} 条",
       "approvalStatus": {
         "draft": "草稿",
         "pending_review": "待初审",
@@ -1607,8 +1636,6 @@
       "emptyTargets": "暂无指标，请新增或从指标库/战略承接引入"
     },
     "contractApproval": {
-      "title": "合约审核",
-      "desc": "左列表右详情；审批链为串行 4 级，任一级可驳回，CEO 通过后才发起签约。",
       "chain": {
         "review": "总裁办运营初审",
         "emt": "EMT",
@@ -1637,7 +1664,6 @@
       "emptyTimeline": "暂无审批流水",
       "pendingTag": "待审批 {count}",
       "refresh": "刷新",
-      "search": "查询",
       "round": "第 {round} 轮",
       "actionTitle": "审批操作",
       "currentNode": "当前节点：{node}",
@@ -1680,8 +1706,6 @@
       "signPartyB": "乙方签署"
     },
     "pendingSign": {
-      "title": "合约签署",
-      "desc": "签约独立于审批：未发起 → 待签约 → 乙方已签 → 双方已签。",
       "statusAll": "签约状态",
       "searchPlaceholder": "部门 / 签署人",
       "dept": "考核部门",
@@ -1691,8 +1715,6 @@
       "partyA": "甲方负责人",
       "updatedAt": "更新时间",
       "empty": "当前没有待签署的合约",
-      "totalTag": "共 {count} 条",
-      "search": "查询",
       "signA": "甲方签署",
       "signB": "乙方签署",
       "weightTotal": "权重合计",
@@ -1710,8 +1732,6 @@
       "mineOnly": "只看我的待签"
     },
     "myContract": {
-      "title": "我的合约",
-      "desc": "本人相关合约与签约状态；点击详情查看目标明细与审批流水。",
       "periodAll": "考核周期",
       "signStatusAll": "签约状态",
       "period": "周期",
@@ -1755,8 +1775,6 @@
       "trackingSubmitted": "季度跟踪已提交"
     },
     "contractSummary": {
-      "title": "合约总表",
-      "desc": "部门 × 周期 × 合约宽表，支持周期/状态/关键字筛选与 CSV 导出。",
       "filterPeriod": "考核周期",
       "filterStatus": "审批状态",
       "export": "导出",
@@ -1785,7 +1803,6 @@
       },
       "empty": "当前条件下暂无合约数据",
       "filterKeyword": "部门/负责人",
-      "search": "查询",
       "exportEmpty": "当前条件下没有可导出的数据",
       "exportSuccess": "已导出 {count} 条合约",
       "exportFailed": "导出失败，请稍后重试",
@@ -2040,7 +2057,7 @@
     "perfSummary": {
       "title": "组织绩效汇总",
       "phase": "P8 绩效结果应用",
-      "desc": "组织绩效汇总表、结果校验、部门详情、COO/CEO 核定与冻结归档；具体审批流程统一留至 P10。",
+      "desc": "组织绩效汇总表、结果校验、部门详情、COO/CEO 核定与冻结归档。",
       "filterPeriod": "考核周期",
       "filterDeptType": "组织类型",
       "filterStatus": "状态",
@@ -2547,7 +2564,8 @@
         "dimension": "衡量维度",
         "l2Untracked": "二级策略暂无进度跟踪",
         "riskLegend": "风险状态图例",
-        "overallProgress": "整体进度"
+        "overallProgress": "整体进度",
+        "noData": "暂无数据"
       },
       "map": {
         "title": "战略地图",

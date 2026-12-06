@@ -5,80 +5,28 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-base">{{ t("module_perf.myContract.title") }}</b>
-            <ElTag size="small" type="info">{{
-              t("module_perf.pendingSign.totalTag", { count: pagination.total })
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.myContract.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodId"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.myContract.periodAll')"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="approvalStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.myContract.approvalStatusAll')"
-          >
-            <ElOption
-              v-for="item in STATUS_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="signStatus"
-            class="w-40"
-            clearable
-            :placeholder="t('module_perf.myContract.signStatusAll')"
-          >
-            <ElOption
-              v-for="item in SIGN_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            class="w-48"
-            clearable
-            :placeholder="t('module_perf.myContract.keywordPlaceholder')"
-            @keyup.enter="applyFilters"
-          />
-          <ElButton type="primary" plain @click="applyFilters">
-            {{ t("module_perf.pendingSign.search") }}
-          </ElButton>
-        </div>
-      </div>
-    </ElCard>
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <ElCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
-        layout="refresh,columns"
+        layout="refresh,size,columns"
         :loading="loading"
         @refresh="loadData"
-      />
+      >
+        <template #left>
+          <span class="text-sm text-(--el-text-color-secondary)">
+            {{ t("module_perf.contract.total", { count: pagination.total }) }}
+          </span>
+        </template>
+      </FaTableHeader>
       <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -94,6 +42,7 @@
         :data="data"
         :columns="columns"
         :pagination="pagination"
+        :size="tableStore.tableSize"
         :empty-text="t('module_perf.myContract.empty')"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
@@ -171,11 +120,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn
-          :label="t('module_perf.myContract.trackingRate')"
-          width="120"
-          align="center"
-        >
+        <ElTableColumn :label="t('module_perf.myContract.trackingRate')" width="120" align="center">
           <template #default="{ row }">
             <ElInputNumber
               v-model="row.completion_rate"
@@ -231,6 +176,9 @@ defineOptions({
 });
 
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { useTableStore } from "@stores";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
@@ -246,26 +194,70 @@ import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
   CONTRACT_SIGN_META,
+  CONTRACT_SIGN_OPTIONS,
   CONTRACT_STATUS_META,
+  CONTRACT_STATUS_OPTIONS,
+  periodSelectOptions,
   resolveApiError,
   signPartyLabelKey,
 } from "../components/contract-meta";
 
 const { t } = useI18n();
+const tableStore = useTableStore();
 
-const STATUS_OPTIONS = (Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]).map(
-  (value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey })
-);
-const SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map((value) => ({
-  value,
-  labelKey: CONTRACT_SIGN_META[value].labelKey,
-}));
+interface ContractSearchForm {
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  sign_status?: ContractSignStatus;
+  keyword?: string;
+}
 
 const periods = ref<PerfContractPeriodOption[]>([]);
-const periodId = ref<number>();
-const approvalStatus = ref<ContractApprovalStatus>();
-const signStatus = ref<ContractSignStatus>();
-const keyword = ref("");
+const searchForm = ref<ContractSearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  {
+    label: "",
+    key: "period_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.periodAll"),
+      clearable: true,
+      options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "approval_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.approvalStatusAll"),
+      clearable: true,
+      options: CONTRACT_STATUS_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "sign_status",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.myContract.signStatusAll"),
+      clearable: true,
+      options: CONTRACT_SIGN_OPTIONS.map((item) => ({
+        label: t(item.labelKey),
+        value: item.value,
+      })),
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    props: { placeholder: t("module_perf.myContract.keywordPlaceholder"), clearable: true },
+  },
+]);
 const detailVisible = ref(false);
 const activeContractId = ref<number>();
 
@@ -366,7 +358,8 @@ async function handleSaveTracking(submit: boolean): Promise<void> {
   }
 }
 
-async function handleSign(row: PerfContractItem): Promise<void> {  if (!row.id || !row.sign_party || !row.can_sign) return;
+async function handleSign(row: PerfContractItem): Promise<void> {
+  if (!row.id || !row.sign_party || !row.can_sign) return;
   try {
     await ElMessageBox.confirm(
       t("module_perf.pendingSign.signConfirm", { dept: row.dept_name ?? "" }),
@@ -396,8 +389,9 @@ const {
   loading,
   error,
   pagination,
-  searchParams,
   getData,
+  resetSearchParams,
+  replaceSearchParams,
   handleSizeChange,
   handleCurrentChange,
 } = useTable({
@@ -492,15 +486,23 @@ async function loadPeriods(): Promise<void> {
 }
 
 async function loadData(): Promise<void> {
-  searchParams.period_id = periodId.value;
-  searchParams.approval_status = approvalStatus.value;
-  searchParams.sign_status = signStatus.value;
-  searchParams.keyword = keyword.value.trim() || undefined;
   await getData();
 }
 
-function applyFilters(): void {
-  void loadData();
+async function handleSearch(): Promise<void> {
+  const form = searchForm.value;
+  replaceSearchParams({
+    period_id: form.period_id,
+    approval_status: form.approval_status,
+    sign_status: form.sign_status,
+    keyword: form.keyword?.trim() || undefined,
+  });
+  await loadData();
+}
+
+async function handleSearchReset(): Promise<void> {
+  searchForm.value = {};
+  await resetSearchParams();
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -508,8 +510,6 @@ function openDetail(row: PerfContractItem): void {
   activeContractId.value = row.id;
   detailVisible.value = true;
 }
-
-watch([periodId, approvalStatus, signStatus], () => void loadData());
 
 onMounted(async () => {
   await loadPeriods();

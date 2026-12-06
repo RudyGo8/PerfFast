@@ -4,57 +4,59 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.scoreReview.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.scoreReview.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.scoreReview.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElSelect
-            v-model="stageFilter"
-            style="width: 160px"
-            :placeholder="t('module_perf.scoreReview.filterStage')"
-          >
-            <ElOption
-              v-for="item in STAGE_OPTIONS"
-              :key="item.value"
-              :label="t(item.labelKey)"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            style="width: 208px"
-            clearable
-            :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.scoreReview.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
           />
-          <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+        </ElSelect>
+      </template>
+      <template #stage>
+        <ElSelect
+          v-model="stageFilter"
+          class="w-full"
+          :placeholder="t('module_perf.scoreReview.filterStage')"
+        >
+          <ElOption
+            v-for="item in STAGE_OPTIONS"
+            :key="item.value"
+            :label="t(item.labelKey)"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          class="w-full"
+          clearable
+          :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
+        />
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.scoreReview.desc')" placement="top">
+          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.scoreReview.title')" />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
     <ElSplitter class="mt-3 min-h-0 flex-1">
       <ElSplitterPanel size="340px" :min="280" :max="480">
@@ -74,7 +76,7 @@
             </ElAlert>
             <ElEmpty
               v-else-if="!loading && list.length === 0"
-              :image-size="70"
+              :image-size="80"
               :description="t('module_perf.scoreReview.emptyList')"
             />
             <div v-else class="flex flex-col gap-2 py-2">
@@ -191,7 +193,7 @@
               <h4 class="mb-2 text-sm font-medium">
                 {{ t("module_perf.scoreReview.indicatorTitle") }}
               </h4>
-              <ElTable :data="indicators" border size="small">
+              <ElTable :data="indicators">
                 <ElTableColumn
                   prop="name"
                   v-if="fieldVisible('indexName')"
@@ -430,7 +432,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Clock, Refresh } from "@element-plus/icons-vue";
+import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
@@ -441,11 +443,18 @@ import PerfReviewAPI, {
   type ScoreReviewStatus,
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
 const userStore = useUserStore();
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "stage", label: "" },
+  { key: "keyword", label: "" },
+]);
 
 const STATUS_KEYS: Record<ScoreReviewStatus, string> = {
   pending_emt: "module_perf.scoreReview.stage.pending_emt",
@@ -620,8 +629,7 @@ function validateReasons() {
     return false;
   }
   const missingTotal = ADJUST_CARDS.find(
-    (card) =>
-      Number(adjustForm[card.key].value ?? 0) !== 0 && !adjustForm[card.key].reason.trim()
+    (card) => Number(adjustForm[card.key].value ?? 0) !== 0 && !adjustForm[card.key].reason.trim()
   );
   if (missingTotal) {
     ElMessage.warning(

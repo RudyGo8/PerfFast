@@ -28,11 +28,10 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="true"
+        :show-reset="false"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-        @reset="onResetSearch"
       />
 
       <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
@@ -255,7 +254,6 @@ const {
   loading,
   pagination,
   replaceSearchParams,
-  resetSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
@@ -286,11 +284,6 @@ async function handleSearchBarSearch(params: LibrarySearchForm) {
     dept_id: params.dept_id,
   });
   await getData();
-}
-
-async function onResetSearch() {
-  searchForm.value = emptySearchForm();
-  await resetSearchParams();
 }
 
 function handlePageChange({ page, limit }: { page: number; limit: number }) {

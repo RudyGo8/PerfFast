@@ -1036,6 +1036,17 @@
       "priority": "Priority (lower values match first)",
       "condition": "Branch condition",
       "conditionField": "Condition field",
+      "contextField_period_id": "Assessment period",
+      "contextField_dept_id": "Responsible department",
+      "contextField_biz_type": "Business type",
+      "contextField_biz_id": "Business object ID",
+      "contextField_submitter_id": "Submitter ID",
+      "contextField_initiator_id": "Initiator ID (same as submitter)",
+      "contextField_initiator_role": "Initiator role",
+      "contextField_initiator_dept_id": "Initiator department",
+      "contextField_business_creator_id": "Business creator ID",
+      "contextField_business_owner_id": "Business owner ID",
+      "contextField_previous_assignee_id": "Previous assignee ID",
       "conditionValue": "Comparison value (JSON)",
       "operator": "Operator",
       "logic": "Group logic",
@@ -1466,7 +1477,6 @@
       "createSchedule": "New Task",
       "updateSchedule": "Edit Task",
       "editTask": "Edit",
-      "viewSchedule": "View Schedule",
       "setCurrent": "Set Current",
       "setCurrentConfirm": "Set \"{name}\" as the current appraisal period?",
       "setCurrentSuccess": "Current period switched",
@@ -1478,10 +1488,28 @@
       "completionRate": "Completion rate",
       "statusFilter": "Task status",
       "taskKeyword": "Search task name",
+      "owner": "Owner",
       "reorderDisabledTip": "Reordering is disabled while filtering",
       "deleteTask": "Delete",
       "deleteConfirm": "Delete scheduled task \"{name}\"?",
-      "deleteSuccess": "Scheduled task deleted"
+      "deleteSuccess": "Scheduled task deleted",
+      "title": "Periods",
+      "searchPeriod": "Search periods",
+      "emptyPeriod": "No matching period",
+      "currentTag": "Current",
+      "disabledTag": "Disabled",
+      "viewList": "List",
+      "viewGantt": "Gantt",
+      "today": "Today",
+      "week": "Week",
+      "month": "Month",
+      "year": "Year",
+      "monthUnit": "",
+      "taskCount": "{count} tasks",
+      "invalidDate": "Invalid dates",
+      "unscheduled": "Not scheduled",
+      "expand": "Expand",
+      "collapse": "Collapse"
     },
     "scheduleStatus": {
       "not_started": "Not Started",
@@ -1504,6 +1532,7 @@
       "summary": "Summary & Workspace"
     },
     "contract": {
+      "total": "{count} total",
       "approvalStatus": {
         "draft": "Draft",
         "pending_review": "Pending initial review",
@@ -1607,8 +1636,6 @@
       "emptyTargets": "No targets. Add one or import from the index library / strategy."
     },
     "contractApproval": {
-      "title": "Contract Review",
-      "desc": "Master list on the left, detail on the right; four serial approval levels, any of which can reject, and signing starts only after CEO approval.",
       "chain": {
         "review": "Presidential Office review",
         "emt": "EMT",
@@ -1637,7 +1664,6 @@
       "emptyTimeline": "No approval records",
       "pendingTag": "Pending {count}",
       "refresh": "Refresh",
-      "search": "Search",
       "round": "Round {round}",
       "actionTitle": "Approval action",
       "currentNode": "Current node: {node}",
@@ -1680,8 +1706,6 @@
       "signPartyB": "Party B signs"
     },
     "pendingSign": {
-      "title": "Contract Signing",
-      "desc": "Signing is independent of approval: not initiated → pending → signed by party B → signed by both.",
       "statusAll": "Signature status",
       "searchPlaceholder": "Department / signer",
       "dept": "Department",
@@ -1691,8 +1715,6 @@
       "partyA": "Party A owner",
       "updatedAt": "Updated at",
       "empty": "No contracts awaiting signature",
-      "totalTag": "{count} contracts",
-      "search": "Search",
       "signA": "Party A signs",
       "signB": "Party B signs",
       "weightTotal": "Weight total",
@@ -1710,8 +1732,6 @@
       "mineOnly": "Only my signatures"
     },
     "myContract": {
-      "title": "My Contracts",
-      "desc": "Contracts related to you and their signing status; open detail for targets and approval history.",
       "periodAll": "Period",
       "signStatusAll": "Signature status",
       "period": "Period",
@@ -1755,8 +1775,6 @@
       "trackingSubmitted": "Quarterly tracking submitted"
     },
     "contractSummary": {
-      "title": "Contract Summary",
-      "desc": "Wide table of department × period × contract, with filters and CSV export.",
       "filterPeriod": "Period",
       "filterStatus": "Approval status",
       "export": "Export",
@@ -1785,7 +1803,6 @@
       },
       "empty": "No contract data for the current filters",
       "filterKeyword": "Department / owner",
-      "search": "Search",
       "exportEmpty": "No data to export",
       "exportSuccess": "Exported {count} contracts",
       "exportFailed": "Export failed, please retry",
@@ -2040,7 +2057,7 @@
     "perfSummary": {
       "title": "Organizational Performance Summary",
       "phase": "P8 Result Application",
-      "desc": "Summary table, validation, department details, COO/CEO confirmation and frozen archive; detailed approval flows are deferred to P10.",
+      "desc": "Summary table, validation, department details, COO/CEO confirmation and frozen archive.",
       "filterPeriod": "Period",
       "filterDeptType": "Org type",
       "filterStatus": "Status",
@@ -2547,7 +2564,8 @@
         "dimension": "Dimension",
         "l2Untracked": "Level 2 has no progress tracking",
         "riskLegend": "Risk Legend",
-        "overallProgress": "Overall Progress"
+        "overallProgress": "Overall Progress",
+        "noData": "No data"
       },
       "map": {
         "title": "Strategy Map",

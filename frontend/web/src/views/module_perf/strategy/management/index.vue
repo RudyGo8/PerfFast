@@ -814,8 +814,8 @@ onMounted(() => {
 
 .block-body {
   margin: 0;
-  font-size: var(--font-size-default);
-  line-height: 1.6;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

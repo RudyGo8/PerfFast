@@ -34,11 +34,10 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="true"
+        :show-reset="false"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-        @reset="onResetSearch"
       />
 
       <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
@@ -469,7 +468,6 @@ const {
   error,
   pagination,
   replaceSearchParams,
-  resetSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
@@ -573,12 +571,6 @@ async function handleSearchBarSearch() {
   await searchBarRef.value?.validate?.();
   replaceSearchParams(searchParams());
   await getData();
-}
-
-async function onResetSearch() {
-  searchForm.value = emptySearchForm();
-  activeTab.value = "all";
-  await resetSearchParams();
 }
 
 // ── 详情与审批 ──

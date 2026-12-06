@@ -335,7 +335,7 @@ onBeforeUnmount(cancelActiveStream);
 }
 
 .side-title small {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--sop-faint);
 }
 
@@ -364,7 +364,7 @@ onBeforeUnmount(cancelActiveStream);
 
 .side-label {
   padding: 6px 16px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
   color: var(--sop-faint);
   letter-spacing: 1px;
@@ -427,7 +427,7 @@ onBeforeUnmount(cancelActiveStream);
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12.5px;
+  font-size: var(--font-size-data);
   font-weight: 600;
   color: var(--sop-body);
   white-space: nowrap;
@@ -440,7 +440,7 @@ onBeforeUnmount(cancelActiveStream);
 .session-meta {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--sop-faint);
 }
 
@@ -521,14 +521,15 @@ onBeforeUnmount(cancelActiveStream);
 
 .welcome h2 {
   margin: 0 0 6px;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--sop-title);
 }
 
 .welcome p {
   margin: 0 0 18px;
-  font-size: 12.5px;
+  font-size: var(--font-size-data);
   color: var(--sop-muted);
 }
 
@@ -544,7 +545,7 @@ onBeforeUnmount(cancelActiveStream);
   gap: 10px;
   align-items: center;
   padding: 10px 14px;
-  font-size: 12.5px;
+  font-size: var(--font-size-data);
   color: #475569;
   text-align: left;
   cursor: pointer;
@@ -605,8 +606,8 @@ onBeforeUnmount(cancelActiveStream);
 
 .msg-bubble {
   padding: 11px 15px;
-  font-size: 13.5px;
-  line-height: 1.7;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   color: #1e293b;
   overflow-wrap: break-word;
   background: var(--sop-subtle);
@@ -628,7 +629,7 @@ onBeforeUnmount(cancelActiveStream);
   align-items: center;
   padding: 2px 8px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--sop-faint);
   background: var(--sop-subtle);
   border-radius: 999px;
@@ -706,8 +707,8 @@ onBeforeUnmount(cancelActiveStream);
 
 .composer-box :deep(.el-textarea__inner) {
   padding: 7px 0;
-  font-size: 13.5px;
-  line-height: 1.6;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   background: transparent;
   border: none;
   box-shadow: none !important;
@@ -745,7 +746,7 @@ onBeforeUnmount(cancelActiveStream);
 .composer-hint {
   max-width: 860px;
   margin: 8px auto 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: #b6c2d2;
   text-align: center;
 }

@@ -204,11 +204,11 @@ export const staticRoutes: AppRouteRecordRaw[] = [
     meta: { hidden: true, isHideTab: true, title: "500" },
     component: Exception500,
   },
-  // 根 Layout：存放壳层路由（fastlink 等）；首页为动态注册的工作台 /dashboard
+  // 根 Layout：存放壳层路由（首页 /home、fastlink 等）；业务页面为动态注册的菜单路由
   {
     path: "/",
     name: ROOT_LAYOUT_ROUTE_NAME,
-    redirect: "/dashboard",
+    redirect: "/home",
     component: LayoutComponent,
     children: [
       {

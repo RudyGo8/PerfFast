@@ -23,8 +23,7 @@
   margin-bottom: 16px;
 }
 
-.workbench-heading h3,
-.workbench-operations > h3 {
+.workbench-heading h3 {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -310,20 +309,16 @@
   align-items: start;
 }
 
+.portal-columns.recent-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .portal-stack .workbench-metrics {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .portal-stack .workbench-metric {
   background: var(--el-fill-color-extra-light);
-}
-
-.workbench-operations {
-  overflow-x: clip;
-}
-
-.workbench-operations > h3 {
-  margin: 0 0 16px;
 }
 
 @media (width < 1250px) {

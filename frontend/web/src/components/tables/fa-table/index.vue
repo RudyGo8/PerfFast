@@ -51,7 +51,7 @@
             @selection-change="(val: any[]) => emit('selection-change', val)"
             v-bind="mergedTableProps"
           >
-            <template v-for="col in columns" :key="col.prop || col.type">
+            <template v-for="col in displayColumns" :key="col.prop || col.type">
               <ElTableColumn v-if="col.type === 'globalIndex'" v-bind="{ ...col }">
                 <template #default="{ $index }">
                   <span>{{ getGlobalIndex($index) }}</span>
@@ -398,6 +398,42 @@ const headerCellStyle = computed(() => ({
     : "var(--default-box-color)",
   ...(props.headerCellStyle || {}), // 合并用户传入的样式
 }));
+
+/**
+ * 表格列对齐（system-ui 规范）：数值与百分比右对齐，文本与标识符左对齐；
+ * 表头沿用 Element Plus 的 header-align 默认值（继承 align），保证同列上下一致。
+ */
+const IDENTIFIER_PROP = /(^|[_.])(id|code|no|sn|phone|mobile|account|version)$/i;
+const NUMERIC_TEXT = /^-?\d[\d,]*(\.\d+)?\s*(%|分|元|万元|次|个|人|天|小时|ms)?$/;
+
+/** 读取列值，支持 a.b 形式的嵌套 prop */
+function readCellValue(row: Record<string, any>, prop: string) {
+  return prop
+    .split(".")
+    .reduce<any>((value, key) => (value === null || value === undefined ? value : value[key]), row);
+}
+
+function isNumericColumn(column: ColumnOption, rows: Record<string, any>[]) {
+  if (!column.prop || IDENTIFIER_PROP.test(column.prop)) return false;
+  const samples = rows
+    .slice(0, 50)
+    .map((row) => readCellValue(row, column.prop!))
+    .filter((value) => value !== null && value !== undefined && String(value).trim() !== "");
+  if (samples.length < 3) return false;
+  const numeric = samples.filter(
+    (value) => typeof value === "number" || NUMERIC_TEXT.test(String(value).trim())
+  ).length;
+  return numeric / samples.length >= 0.8;
+}
+
+/** 渲染用列：未显式声明 align 的数值列自动右对齐；操作列等显式 align 与特殊列保持原样 */
+const displayColumns = computed(() => {
+  const rows = props.data ?? [];
+  return props.columns.map((column) => {
+    if (column.align || column.type) return column;
+    return isNumericColumn(column, rows) ? { ...column, align: "right" } : column;
+  });
+});
 
 const mergedTableProps = computed(() => {
   const { expandRowKeys: _ignored, ...restProps } = props;

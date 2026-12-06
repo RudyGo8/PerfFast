@@ -1,14 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { readAccounts } from "./accounts";
-import { signIn } from "./fixtures";
+import { signIn, test } from "./fixtures";
 
 /**
  * 经营合约编制链路验收（真实浏览器交互）。
  *
  * 运行方式（单项目、单 worker，避免多项目并发重复执行）：
- *   E2E_BASE_URL=http://127.0.0.1:5198 E2E_CONTRACT=1 \
- *   pnpm exec playwright test contract.spec.ts --project=head --workers=1
+ *   E2E_CONTRACT=1 pnpm exec playwright test contract.spec.ts --project=head
+ *
+ * 链路用账号密码自动登录，验证码必须关闭：在 dev 后端设 CAPTCHA_ENABLE=false 并只监听回环地址。
  *
  * 覆盖：目标制定（战略承接带入 / 手工新增 / 指标库选择 / 权重与赋分上限）
  * → 提交 → 初审驳回 → 被考核人重编重提 → 四级审批 → 双签 → 冻结版本快照；
@@ -16,6 +17,10 @@ import { signIn } from "./fixtures";
  *
  * 注意：链路会把测试数据写入当前 dev 库的 26H2 周期，运行后需按输出里的 contract id 清理。
  */
+
+test.beforeEach(({ captchaEnabled }) => {
+  test.skip(captchaEnabled, "自动登录链路需要关闭验证码的回环实例");
+});
 
 const CHAIN = process.env.E2E_CONTRACT === "1";
 const DEPT = "人力资源中心";

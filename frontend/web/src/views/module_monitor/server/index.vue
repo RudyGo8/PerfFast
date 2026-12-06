@@ -175,9 +175,9 @@
                 />
               </template>
             </ElTableColumn>
-            <ElTableColumn label="总大小" prop="total" align="center" width="100" />
-            <ElTableColumn label="已用" prop="used" align="center" width="100" />
-            <ElTableColumn label="可用" prop="free" align="center" width="100" />
+            <ElTableColumn label="总大小" prop="total" align="right" width="100" />
+            <ElTableColumn label="已用" prop="used" align="right" width="100" />
+            <ElTableColumn label="可用" prop="free" align="right" width="100" />
           </ElTable>
         </ElCard>
       </ElCol>

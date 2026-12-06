@@ -57,7 +57,12 @@ html.dark .el-card {
   --el-card-bg-color: var(--default-box-color) !important;
 }
 
-// 修改 el-pagination 大小
+// 修改 el-pagination 大小（文字用 Data 档，与表格正文一致）
+.el-pagination {
+  --el-pagination-font-size: var(--font-size-data);
+  --el-pagination-font-size-small: var(--font-size-caption);
+}
+
 .el-pagination--default {
   --el-pagination-button-width: 32px !important;
   --el-pagination-button-height: var(--el-pagination-button-width) !important;
@@ -143,6 +148,7 @@ html.dark .el-card {
   .el-dialog__title {
     font-size: var(--font-size-h3);
     font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-title);
   }
 }
 
@@ -195,6 +201,7 @@ html.dark .el-card {
   .el-drawer__title {
     font-size: var(--font-size-h3);
     font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-title);
   }
 }
 
@@ -458,7 +465,9 @@ html.dark .el-card {
 }
 
 .el-message-box__title {
+  font-size: var(--font-size-h3) !important;
   font-weight: var(--font-weight-semibold) !important;
+  line-height: var(--line-height-title);
 }
 
 .el-table__column-filter-trigger i {
@@ -639,6 +648,9 @@ html.dark .el-card {
 }
 
 // ── ElTable 表格样式优化 ──
+// 排版遵循 system-ui 规范：表头 13/600、正文 13/400、文字行高 1.5、层级行高 44/36。
+// 数值与百分比右对齐、文本与标识符左对齐；数值列的对齐由 FaTable 依列数据推断写入列配置，
+// 表头沿用 Element Plus 的 header-align 默认值（继承 align），保证同列上下对齐一致。
 // 表格密度 Token：标准 / 紧凑两档，字号统一为 Data 层（13px）。
 :root {
   --table-font-size: var(--font-size-data);
@@ -656,6 +668,10 @@ html.dark .el-card {
   th.el-table__cell {
     font-size: var(--table-font-size) !important;
     font-weight: var(--table-header-font-weight);
+
+    .cell {
+      line-height: var(--line-height-data);
+    }
   }
 
   // 数值列（右对齐）统一等宽数字，避免行间抖动
@@ -876,8 +892,13 @@ html.dark .el-card {
 }
 
 .el-descriptions__label {
+  font-size: var(--font-size-data) !important;
   font-weight: var(--font-weight-medium) !important;
   color: var(--fa-gray-600) !important;
+}
+
+.el-descriptions__content {
+  font-size: var(--font-size-data) !important;
 }
 
 // ── ElResult 结果页优化 ──

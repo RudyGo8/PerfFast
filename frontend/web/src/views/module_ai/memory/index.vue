@@ -190,7 +190,9 @@ onMounted(loadSessions);
 
 .memory-heading h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 

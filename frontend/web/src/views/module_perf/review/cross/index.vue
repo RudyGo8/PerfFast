@@ -5,47 +5,47 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <b class="text-base">{{ t("module_perf.crossReview.title") }}</b>
-            <ElTag size="small" type="info">{{
-              `${PHASE} ${t("module_perf.phase.review")}`
-            }}</ElTag>
-          </div>
-          <p class="mt-1 mb-0 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.crossReview.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <ElSelect
-            v-model="periodCode"
-            style="width: 144px"
-            :placeholder="t('module_perf.crossReview.filterPeriod')"
-            :loading="optionsLoading"
-          >
-            <ElOption
-              v-for="item in periods"
-              :key="item.period_code"
-              :label="item.name || item.period_code"
-              :value="item.period_code"
-            />
-          </ElSelect>
-          <ElInput
-            v-model="keyword"
-            style="width: 224px"
-            clearable
-            :placeholder="t('module_perf.crossReview.searchPlaceholder')"
+    <FaSearchBar
+      :items="searchItems"
+      :span="4"
+      :show-search="false"
+      :show-reset="false"
+      class="shrink-0"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodCode"
+          class="w-full"
+          :placeholder="t('module_perf.crossReview.filterPeriod')"
+          :loading="optionsLoading"
+        >
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="item.name || item.period_code"
+            :value="item.period_code"
           />
-          <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
-            t("module_perf.pageState.refresh")
-          }}</ElButton>
-        </div>
-      </div>
-    </ElCard>
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          class="w-full"
+          clearable
+          :placeholder="t('module_perf.crossReview.searchPlaceholder')"
+        />
+      </template>
+      <template #actions>
+        <ElTooltip :content="t('module_perf.crossReview.desc')" placement="top">
+          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.crossReview.title')" />
+        </ElTooltip>
+        <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
+          t("module_perf.pageState.refresh")
+        }}</ElButton>
+      </template>
+    </FaSearchBar>
 
-    <ElCard class="fa-table-card mt-3" style="flex: 2">
+    <ElCard class="fa-table-card" style="flex: 2">
       <ElTabs v-model="activeType" class="fa-tabs-fill">
         <ElTabPane
           v-for="tab in DEPT_TYPE_TABS"
@@ -141,10 +141,10 @@
       <ElScrollbar class="min-h-0 flex-1 px-3 pb-3">
         <ElEmpty
           v-if="submissions.length === 0"
-          :image-size="70"
+          :image-size="60"
           :description="t('module_perf.crossReview.emptySubmissions')"
         />
-        <ElTable v-else :data="submissions" border size="small">
+        <ElTable v-else :data="submissions">
           <ElTableColumn
             prop="dept_name"
             :label="t('module_perf.crossReview.col.dept')"
@@ -177,7 +177,7 @@
       </ElScrollbar>
     </ElCard>
 
-    <ElDialog
+    <FaDialog
       v-model="dialogVisible"
       :title="
         activeDept
@@ -229,7 +229,7 @@
           {{ t("module_perf.crossReview.submit") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 
@@ -239,7 +239,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Refresh } from "@element-plus/icons-vue";
+import { QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
@@ -248,10 +248,17 @@ import PerfReviewAPI, {
   type PerfCrossReviewDimension,
   type PerfCrossReviewSubmission,
 } from "@/api/module_perf/review";
+import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import FaDialog from "@/components/modal/fa-dialog/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-const PHASE = "P4";
+/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: "" },
+  { key: "keyword", label: "" },
+]);
 
 const DEPT_TYPE_TABS = [
   { value: "all", label: t("module_perf.crossReview.tab.all") },

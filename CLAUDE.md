@@ -42,6 +42,13 @@
 - 目录路由不挂组件（`component` 保持 `undefined`），KeepAlive 只在 `layouts/fa-page-content/index.vue` 存在一层。
 - i18n 词条必须同时加到 `locales/langs/zh.json` 与 `en.json`。
 
+## 验收与截图
+
+- UI 验收、截图与 E2E 统一跑本地开发环境（前端 5180、后端 8001），复用开发 PostgreSQL/Redis，不再启动独立验收实例。
+- 登录态用 `pnpm test:e2e:auth --account=<角色>` 采集一次，存 `playwright/.auth/`（Git 忽略、600），用例复用该会话，失效才重新采集。
+- 自动登录类用例只在回环且 `CAPTCHA_ENABLE=false` 的实例运行；生产与非回环监听不得关闭验证码。
+- 验收脚本与日志不得输出密码、令牌或 Cookie。
+
 ## 数据库
 
 - 默认数据库是 PostgreSQL 18（`DATABASE_TYPE=postgres`），MySQL 仅作兼容保留。

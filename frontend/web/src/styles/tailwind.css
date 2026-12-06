@@ -70,6 +70,20 @@
   --text-2xl--line-height: var(--line-height-h1);
   --text-3xl: var(--font-size-h1);
   --text-3xl--line-height: var(--line-height-h1);
+
+  /* 六级语义字号：需要表达层级时优先用 text-h1/h2/h3/body/data/caption，不再写任意字号 */
+  --text-h1: var(--font-size-h1);
+  --text-h1--line-height: var(--line-height-h1);
+  --text-h2: var(--font-size-h2);
+  --text-h2--line-height: var(--line-height-title);
+  --text-h3: var(--font-size-h3);
+  --text-h3--line-height: var(--line-height-title);
+  --text-body: var(--font-size-body);
+  --text-body--line-height: var(--line-height-body);
+  --text-data: var(--font-size-data);
+  --text-data--line-height: var(--line-height-data);
+  --text-caption: var(--font-size-caption);
+  --text-caption--line-height: var(--line-height-caption);
 }
 
 /* ==================== Custom Border Radius Utilities ==================== */
@@ -359,11 +373,11 @@
 
     .title {
       h4 {
-        @apply text-lg font-medium text-g-900;
+        @apply text-h3 font-semibold text-g-900;
       }
 
       p {
-        @apply mt-1 text-sm text-g-600;
+        @apply mt-1 text-data text-g-600;
 
         span {
           @apply ml-2 font-medium;
