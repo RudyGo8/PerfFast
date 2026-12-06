@@ -205,20 +205,39 @@ async def _test_lifespan(app) -> AsyncGenerator[Any, None]:
     await InitializeData().init_db()
     app.state.redis = Redis.from_url(_real_redis_url, decode_responses=True) if _real_redis_url else _mock_redis
 
-    # 将唯一管理员账号 super 的密码重置为已知密码 "admin123"
-    from sqlalchemy import update
+    # 临时把唯一管理员账号 super 的口令换成已知口令 "admin123"，供用例登录。
+    # 集成模式（AI_INTEGRATION_PG=1）连的是真实库，结束时必须还原原哈希，
+    # 否则每跑一次测试就会把开发库管理员的口令改成 admin123。
+    from sqlalchemy import select, update
 
     from app.core.database import async_db_session
     from app.modules.system.user.model import UserModel
     from app.utils.password_util import PwdUtil
 
+    original_password: str | None = None
     async with async_db_session() as db:
-        await db.execute(update(UserModel).where(UserModel.username == "super").values(password=PwdUtil.hash_password("admin123")))
-        await db.commit()
+        original_password = await db.scalar(
+            select(UserModel.password).where(UserModel.username == "super")
+        )
+        if original_password is not None:
+            await db.execute(
+                update(UserModel)
+                .where(UserModel.username == "super")
+                .values(password=PwdUtil.hash_password("admin123"))
+            )
+            await db.commit()
 
     try:
         yield
     finally:
+        if original_password is not None:
+            async with async_db_session() as db:
+                await db.execute(
+                    update(UserModel)
+                    .where(UserModel.username == "super")
+                    .values(password=original_password)
+                )
+                await db.commit()
         if _real_redis_url:
             await app.state.redis.aclose()
 
