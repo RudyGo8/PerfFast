@@ -1,0 +1,152 @@
+import { flushPromises } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetAgentPageContext, setAgentPageContext } from "@/components/ai-agent/context";
+
+const {
+  createSession,
+  listSessions,
+  sessionDetail,
+  updateSession,
+  deleteSessions,
+  streamAgentChat,
+  tasksCreate,
+  tasksList,
+} = vi.hoisted(() => ({
+  createSession: vi.fn(),
+  listSessions: vi.fn(),
+  sessionDetail: vi.fn(),
+  updateSession: vi.fn(),
+  deleteSessions: vi.fn(),
+  streamAgentChat: vi.fn(),
+  tasksCreate: vi.fn(),
+  tasksList: vi.fn(),
+}));
+
+vi.mock("@/api/module_ai/agent", () => ({
+  default: {
+    createSession,
+    listSessions,
+    sessionDetail,
+    updateSession,
+    deleteSessions,
+    tasks: { create: tasksCreate, list: tasksList, cancel: vi.fn(), resume: vi.fn() },
+  },
+  streamAgentChat,
+}));
+
+vi.mock("@/api/module_perf/identity", () => ({
+  default: { options: vi.fn().mockResolvedValue({ data: { data: { active: "role:hrbp:2" } } }) },
+}));
+
+import { useAgentStore } from "../agent.store";
+
+const session = {
+  session_id: "s1",
+  title: "",
+  identity: {},
+  page_context: {},
+  context: {},
+  status: 0,
+  message_count: 0,
+  messages: [],
+};
+
+describe("agent store", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    resetAgentPageContext();
+    vi.clearAllMocks();
+    listSessions.mockResolvedValue({ data: { data: { items: [] } } });
+    createSession.mockResolvedValue({ data: { data: session } });
+  });
+
+  it("streams a turn and keeps trace/evidence on the assistant message", async () => {
+    setAgentPageContext({ page: "perf-index", entity: "A1", title: "指标库" });
+    streamAgentChat.mockImplementation(async (_payload, handlers) => {
+      handlers.onEvent({ type: "intent", intent: { intent: "execute" } });
+      handlers.onEvent({ type: "plan", steps: [{ step_id: "s1", tool: "search" }] });
+      handlers.onEvent({ type: "tool", tool: "search", step_id: "s1", status: "running" });
+      handlers.onEvent({
+        type: "tool",
+        tool: "search",
+        step_id: "s1",
+        status: "completed",
+        duration_ms: 12,
+      });
+      handlers.onContent("结论");
+      handlers.onEvent({
+        type: "evidence",
+        items: [{ metric: "销售额", subject: "A1", value: "10", verification_status: "verified" }],
+      });
+      handlers.onEvent({
+        type: "done",
+        trace: { model: "fake", duration_ms: 20 },
+        budget: { tokens: 3 },
+      });
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    await store.send("查一下");
+
+    const payload = streamAgentChat.mock.calls[0]![0];
+    expect(payload.page_context).toMatchObject({
+      page: "perf-index",
+      entity: "A1",
+      identity_key: "role:hrbp:2",
+    });
+    expect(store.messages).toHaveLength(2);
+    const assistant = store.messages[1]!;
+    expect(assistant.content).toBe("结论");
+    expect(assistant.pending).toBe(false);
+    expect(assistant.evidence?.[0]?.metric).toBe("销售额");
+    expect(assistant.trace?.model).toBe("fake");
+    expect(assistant.steps).toHaveLength(1);
+    expect(assistant.steps?.[0]?.status).toBe("completed");
+    expect(store.busy).toBe(false);
+  });
+
+  it("stop aborts the request and marks the pending message", async () => {
+    streamAgentChat.mockImplementation(
+      (_payload, _handlers, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        })
+    );
+    const store = useAgentStore();
+    const pending = store.send("长任务");
+    await flushPromises();
+    store.stop();
+    await pending;
+    expect(store.busy).toBe(false);
+    expect(store.messages[1]!.pending).toBe(false);
+    expect(store.messages[1]!.error).toBe("已停止生成");
+  });
+
+  it("opens an existing session and maps persisted trace", async () => {
+    sessionDetail.mockResolvedValue({
+      data: {
+        data: {
+          ...session,
+          title: "历史会话",
+          messages: [
+            { session_id: "s1", role: "user", content: "问题", extra: {} },
+            {
+              session_id: "s1",
+              role: "assistant",
+              content: "回答",
+              extra: { trace: { model: "m" }, evidence: [{ metric: "x" }], verification: [] },
+            },
+          ],
+        },
+      },
+    });
+    const store = useAgentStore();
+    await store.openSession("s1");
+    expect(store.messages).toHaveLength(2);
+    expect(store.messages[1]!.trace?.model).toBe("m");
+    expect(store.messages[1]!.evidence).toEqual([{ metric: "x" }]);
+  });
+});

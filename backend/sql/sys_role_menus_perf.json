@@ -1071,6 +1071,110 @@
   {
    "role_code": "emt",
    "permission": "module_perf:data_quality:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "SUPER_ADMIN",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "ceo",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "contract_party_a",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "coo",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "data_provider",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "data_provider",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "dept_head",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "dept_head",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "editor",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "editor",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "emt",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "finance",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "hrbp",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "index_collab",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "president_office_ops",
+   "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_ai:agent:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_ai:agent:task"
   }
  ],
  "corrections": [

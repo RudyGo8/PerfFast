@@ -222,6 +222,12 @@ P2 起提供 Agent 运行时 API（`/ai/agent/session|chat|task`）：
 `docs/ai/agent-runtime-p2.md`；增量测试：
 `uv run pytest tests/test_ai_agent_runtime.py -q`。
 
+P3 起前端提供智能问答、会话列表、后台任务与全局悬浮助手
+（`/#/ai-assistant/agent|sessions|tasks`），共用 `components/ai-agent` 与
+`agent.store`。迁移清单、接口对接与截图见 `docs/ai/agent-console-p3.md`；
+浏览器验收：
+`pnpm exec playwright test playwright/agent-console.spec.ts --project=operations`。
+
 ---
 
 ## 6. RAG 向量检索
