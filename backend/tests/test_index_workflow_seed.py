@@ -6,16 +6,16 @@ from app.modules.perf.approval.workflow_constants import NODE_CC
 from app.modules.perf.approval.workflow_validation import validate_definition
 from scripts.seed_index_workflows import build_documents
 
-APPROVER_ID = 201
 CC_ID = 202
+EXECUTIVE_IDS = [201, 203, 204]
 
 
 def _nodes(scene: str) -> dict:
-    return {node.key: node for node in build_documents(APPROVER_ID, CC_ID)[scene].nodes}
+    return {node.key: node for node in build_documents(CC_ID, EXECUTIVE_IDS)[scene].nodes}
 
 
 def test_all_scene_documents_are_publishable() -> None:
-    documents = build_documents(APPROVER_ID, CC_ID)
+    documents = build_documents(CC_ID, EXECUTIVE_IDS)
     assert set(documents) == {"create", "update", "delete", "inclusion"}
     for scene, document in documents.items():
         result = validate_definition(document)
@@ -25,7 +25,9 @@ def test_all_scene_documents_are_publishable() -> None:
 def test_create_flow_has_identity_branch_skip_and_cc() -> None:
     nodes = _nodes("create")
     assert nodes["ops_review"].handler.role_codes == ["president_office_ops"]
-    assert nodes["designated_review"].handler.user_ids == [APPROVER_ID]
+    assert nodes["designated_review"].handler.mode == "USER"
+    assert nodes["designated_review"].handler.user_ids == EXECUTIVE_IDS
+    assert nodes["designated_review"].approve_mode == "ANY"
     assert nodes["ops_review"].skip_duplicate and nodes["designated_review"].skip_duplicate
     assert nodes["cc_kong"].type == NODE_CC
     assert nodes["cc_kong"].handler.user_ids == [CC_ID]
@@ -36,13 +38,13 @@ def test_change_flow_reviews_creator_then_ops_and_ccs_both_paths() -> None:
     assert nodes["creator_review"].handler.mode == "BIZ_CREATOR"
     assert nodes["creator_review"].skip_duplicate
     assert nodes["ops_review"].skip_duplicate
-    assert nodes["designated_review"].handler.user_ids == [APPROVER_ID]
+    assert nodes["designated_review"].handler.user_ids == EXECUTIVE_IDS
     assert nodes["cc_kong"].handler.user_ids == [CC_ID]
     assert nodes["cc_creator"].handler.mode == "BIZ_CREATOR"
 
 
 def test_inclusion_flow_is_single_ops_round() -> None:
-    document = build_documents(APPROVER_ID, CC_ID)["inclusion"]
+    document = build_documents(CC_ID, EXECUTIVE_IDS)["inclusion"]
     approvals = [node for node in document.nodes if node.type == "APPROVAL"]
     assert [node.key for node in approvals] == ["ops_review"]
     assert approvals[0].handler.role_codes == ["president_office_ops"]

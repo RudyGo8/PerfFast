@@ -252,6 +252,15 @@
             t("module_perf.index.common.cancel")
           }}</ElButton>
           <ElButton
+            v-if="canWithdraw"
+            type="info"
+            plain
+            :loading="actionLoading"
+            @click="handleWithdraw"
+          >
+            {{ t("module_perf.index.change.withdraw") }}
+          </ElButton>
+          <ElButton
             v-if="canResubmit"
             type="warning"
             :loading="actionLoading"
@@ -629,7 +638,7 @@ async function showDetail(item: PerfIndexChangeItem) {
     !item.workflow_instance_id ||
     item.status !== "pending_workflow" ||
     userStore.basicInfo.admin_privilege ||
-    !hasAuth("module_perf:index:approve")
+    !hasAuth("module_perf:index:review")
   )
     return;
   const res = await PerfInboxAPI.detail(
@@ -646,6 +655,16 @@ async function showDetail(item: PerfIndexChangeItem) {
   }
 }
 
+const canWithdraw = computed(() => {
+  const item = detailItem.value;
+  return (
+    item?.status === "pending_workflow" &&
+    !!item.workflow_instance_id &&
+    item.applicant_id === userStore.basicInfo.id &&
+    hasAuth("module_perf:index:add")
+  );
+});
+
 const canResubmit = computed(() => {
   const item = detailItem.value;
   return (
@@ -655,6 +674,25 @@ const canResubmit = computed(() => {
     hasAuth("module_perf:index:add")
   );
 });
+
+async function handleWithdraw() {
+  const item = detailItem.value;
+  if (!item?.id) return;
+  try {
+    await confirmAction(
+      t("module_perf.index.change.withdrawConfirm", { name: item.index_name || "" })
+    );
+    actionLoading.value = true;
+    const res = await PerfIndexAPI.withdrawChange({ id: Number(item.id) });
+    await showDetail(res.data.data);
+    ElMessage.success(t("module_perf.index.change.withdrawSuccess"));
+    await refreshUpdate();
+  } catch {
+    // 用户取消或请求失败（拦截器已提示）
+  } finally {
+    actionLoading.value = false;
+  }
+}
 
 async function handleResubmit() {
   const item = detailItem.value;

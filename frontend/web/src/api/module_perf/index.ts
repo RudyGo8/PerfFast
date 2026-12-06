@@ -404,6 +404,14 @@ const PerfIndexAPI = {
     });
   },
 
+  withdrawChange(body: { id: number; reason?: string }) {
+    return request<ApiResponse<PerfIndexChangeItem>>({
+      url: `${API_PATH}/change/withdraw`,
+      method: "post",
+      data: body,
+    });
+  },
+
   // ---------- 待确认指标库 ----------
   listPending(query: PerfPendingIndexQuery) {
     return request<ApiResponse<PageResult<PerfPendingIndexItem>>>({

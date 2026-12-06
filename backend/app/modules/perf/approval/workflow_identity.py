@@ -509,8 +509,14 @@ class WorkflowPermissionChecker:
         action: str,
         context: WorkflowContext,
     ) -> bool:
-        """统一的节点授权条件：身份域 ∩ 当前候选人 ∩ 字段权限 ∩ 编辑者范围。"""
-        if node.handler is None or not await self._in_scope(db, duty, context):
+        """统一的节点授权条件：身份域 ∩ 当前候选人 ∩ 字段权限 ∩ 编辑者范围。
+
+        明确指派到人的节点以定义里的指派为准：部门范围只约束「按职责领取」的候选人，
+        否则高管委这类跨部门指派会因为 EMT 没有该部门授权而永远无人可审。
+        """
+        if node.handler is None:
+            return False
+        if node.handler.mode != HANDLER_USER and not await self._in_scope(db, duty, context):
             return False
         target = await self._candidate(db, node.handler, user_id, duty, context)
         if target is None or not self._identity_matches(identity, duty, target, context):

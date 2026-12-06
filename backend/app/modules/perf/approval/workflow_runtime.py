@@ -1019,7 +1019,13 @@ class WorkflowRuntimeEngine:
             raise CustomException(msg=f"节点 {node_def.key} 未解析到处理人，拒绝执行", code=RET.SERVERERR.code)
         if node_def.skip_duplicate and node_def.type == NODE_APPROVAL:
             acted = await self._previous_actors(db, instance)
-            candidates = [person for person in candidates if person.user_id not in acted]
+            remaining = [person for person in candidates if person.user_id not in acted]
+            if not remaining and candidates and all(
+                person.user_id == instance.submitter_id for person in candidates
+            ):
+                # 没有其他审批人时保留发起人本人：必须显式审批并留痕，绝不静默跳过。
+                remaining = candidates
+            candidates = remaining
         if not candidates:
             node.comment = "重复身份，跳过审批"
             await self._complete_node(

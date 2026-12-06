@@ -897,6 +897,15 @@ class IndexChangeService:
         await self.db.refresh(obj)
         return await self.detail(obj.id)
 
+    async def withdraw(self, id: int, reason: str | None = None) -> IndexChangeOutSchema:
+        """申请人撤回本轮尚未处理的申请；引擎负责校验提交人与处理进度。"""
+        obj = await self._get_or_404(id, for_update=True)
+        from .workflow_adapter import withdraw_index_change
+
+        await withdraw_index_change(self.db, self.auth, obj, reason=reason)
+        await self.db.refresh(obj)
+        return await self.detail(obj.id)
+
     # ------------------------------------------------------------------ #
     # 审批辅助
     # ------------------------------------------------------------------ #

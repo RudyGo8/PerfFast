@@ -1219,18 +1219,19 @@ class WorkflowEngineSource:
             )
         else:
             identity, duty = ctx.runtime_identity
-            matched = or_(
-                and_(task.assignee_id == ctx.user_id, or_(
-                    self._has_runtime_definition(), task.assignee_role.is_(None), task.assignee_role == duty,
-                )),
-                and_(task.assignee_id.is_(None), task.candidate_key == f"role:{duty}"),
-            )
+            direct = and_(task.assignee_id == ctx.user_id, or_(
+                self._has_runtime_definition(), task.assignee_role.is_(None), task.assignee_role == duty,
+            ))
+            # 部门范围只约束「按职责领取」的任务；流程明确指派给本人的任务，
+            # 不能再被周期部门授权过滤掉，否则审批人看不到自己的待办。
+            by_role = and_(task.assignee_id.is_(None), task.candidate_key == f"role:{duty}")
             if identity.dept_id is not None:
-                matched = and_(matched, ApprovalInstanceModel.dept_id == identity.dept_id)
+                by_role = and_(by_role, ApprovalInstanceModel.dept_id == identity.dept_id)
             if duty in DEPT_GRANTED_ROLES:
-                matched = and_(matched, await period_dept_scope_filter(
+                by_role = and_(by_role, await period_dept_scope_filter(
                     ctx.auth, ctx.db, ApprovalInstanceModel.period_id, ApprovalInstanceModel.dept_id,
                 ))
+            matched = or_(direct, by_role)
         pending = (
             self._instance_select(
                 task_id=WorkflowTaskModel.id,
@@ -1386,7 +1387,9 @@ class WorkflowEngineSource:
             dept_id=ApprovalInstanceModel.dept_id,
             submitter_id=ApprovalInstanceModel.submitter_id,
             round_no=ApprovalInstanceModel.round,
-            total_rounds=ApprovalInstanceModel.total_nodes,
+            # total_nodes 是节点总数，不是审批轮次；引擎实例没有固定轮次上限，
+            # 直接留空，避免待办列表把 6 个节点显示成「第 1/6 轮」。
+            total_rounds=None,
             instance_id=ApprovalInstanceModel.id,
             node_label=node_label,
             task_id=task_id,

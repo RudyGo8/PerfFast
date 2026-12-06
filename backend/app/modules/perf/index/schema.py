@@ -312,6 +312,13 @@ class IndexResubmitSchema(BaseModel):
     id: int = Field(..., ge=1, description="审批单ID")
 
 
+class IndexWithdrawSchema(BaseModel):
+    """公共流程撤回参数（仅申请人、且本轮尚无人处理）。"""
+
+    id: int = Field(..., ge=1, description="审批单ID")
+    reason: str | None = Field(default=None, max_length=1000, description="撤回原因")
+
+
 class PendingIndexOutSchema(BaseSchema):
     """待确认指标（候选池）响应。"""
 

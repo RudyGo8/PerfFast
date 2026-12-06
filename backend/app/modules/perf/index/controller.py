@@ -30,6 +30,7 @@ from .schema import (
     IndexResubmitSchema,
     IndexUpdateSchema,
     IndexVersionOutSchema,
+    IndexWithdrawSchema,
     PendingIndexCreateSchema,
     PendingIndexOutSchema,
     PendingIndexQueryParam,
@@ -189,6 +190,22 @@ async def resubmit_index_change_controller(
 ) -> JSONResponse:
     result: IndexChangeOutSchema = await IndexChangeService(auth, db).resubmit(id=data.id)
     return SuccessResponse(data=result, msg="重新提交成功")
+
+
+@PerfIndexRouter.post(
+    "/change/withdraw",
+    summary="撤回指标审批申请",
+    response_model=ResponseSchema[IndexChangeOutSchema],
+)
+async def withdraw_index_change_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexWithdrawSchema, Body(description="撤回参数")],
+) -> JSONResponse:
+    result: IndexChangeOutSchema = await IndexChangeService(auth, db).withdraw(
+        id=data.id, reason=data.reason
+    )
+    return SuccessResponse(data=result, msg="撤回成功")
 
 
 # ============================ 待确认指标库 ============================
