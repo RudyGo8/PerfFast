@@ -72,3 +72,39 @@ def test_worker_limits_concurrency_and_drains(monkeypatch):
     assert state["peak"] == 3
     assert max(state["issued_at_once"]) <= 3
     assert store.issued == 7
+
+
+def test_worker_cancels_children_when_stopped(monkeypatch):
+    """取消 worker 时子任务必须被回收，且不抛 RuntimeError。"""
+    monkeypatch.setattr(worker_module.settings, "AI_HARNESS_ENABLE", True)
+    monkeypatch.setattr(worker_module, "open_checkpointer", _fake_checkpointer)
+    monkeypatch.setattr(worker_module, "DRAIN_SECONDS", 0.05)
+
+    started = asyncio.Event()
+    child_cancelled = {"value": False}
+
+    async def fake_execute(candidate, *, store, checkpointer, runner):
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            child_cancelled["value"] = True
+            raise
+
+    monkeypatch.setattr(worker_module, "execute_task", fake_execute)
+
+    async def scenario():
+        stop = asyncio.Event()
+        loop_task = asyncio.create_task(
+            worker_module.run_worker_loop(stop, store=_FakeStore(1), interval=0.01, concurrency=1)
+        )
+        await asyncio.wait_for(started.wait(), timeout=2)
+        loop_task.cancel()
+        try:
+            await loop_task
+        except asyncio.CancelledError:
+            pass
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+    assert child_cancelled["value"] is True

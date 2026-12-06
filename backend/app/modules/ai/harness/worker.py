@@ -19,6 +19,8 @@ from app.modules.ai.harness.runtime import run_agent
 from app.modules.ai.harness.tasks import MAX_GENERATIONS, TaskStore
 
 LEASE_SECONDS = 60
+# 停止信号后给在跑任务的优雅完成窗口（秒）；超时后立即取消
+DRAIN_SECONDS = 5
 
 
 class LeaseLost(RuntimeError):
@@ -182,18 +184,18 @@ async def run_worker_loop(
         # 停止信号后给在跑任务 5s 完成窗口；超时或再次取消则立即取消子任务，
         # 避免 worker 退出后仍有任务继续占用模型与数据库连接。
         pending = inflight
-        cancelled = False
+        cancelled: asyncio.CancelledError | None = None
         if inflight:
             try:
-                _, pending = await asyncio.wait(inflight, timeout=5)
-            except asyncio.CancelledError:
-                cancelled = True
+                _, pending = await asyncio.wait(inflight, timeout=DRAIN_SECONDS)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
                 pending = inflight
             for task in pending:
                 task.cancel()
             await asyncio.gather(*inflight, return_exceptions=True)
-        if cancelled:
-            raise
+        if cancelled is not None:
+            raise cancelled
 
 
 def next_expiry(seconds: int = 60) -> datetime:
