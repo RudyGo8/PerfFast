@@ -2979,6 +2979,38 @@
         "redirect": null,
         "description": "Prompt 配置",
         "children": []
+      },
+      {
+        "name": "Agent 对话",
+        "type": 3,
+        "order": 7,
+        "permission": "module_ai:agent:query",
+        "route_name": null,
+        "route_path": null,
+        "component_path": null,
+        "icon": null,
+        "status": 1,
+        "keep_alive": true,
+        "hidden": false,
+        "always_show": false,
+        "title": "Agent 对话",
+        "description": "Agent 会话、流式对话与消息历史"
+      },
+      {
+        "name": "Agent 任务",
+        "type": 3,
+        "order": 8,
+        "permission": "module_ai:agent:task",
+        "route_name": null,
+        "route_path": null,
+        "component_path": null,
+        "icon": null,
+        "status": 1,
+        "keep_alive": true,
+        "hidden": false,
+        "always_show": false,
+        "title": "Agent 任务",
+        "description": "持久 Agent 任务的创建、取消与恢复"
       }
     ],
     "link": null,

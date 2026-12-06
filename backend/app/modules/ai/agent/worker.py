@@ -1,0 +1,147 @@
+"""持久任务执行器：复用统一 Runner 执行规划工作流，并回写会话消息。
+
+身份由 Harness worker 重新加载权限；任务里的业务身份快照只用于确定数据范围，
+恢复前已在任务 API 校验过与当前身份一致。
+"""
+
+import asyncio
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from sqlalchemy import select
+
+from app.config.setting import settings
+from app.core.database import async_db_session
+from app.core.logger import logger
+from app.modules.ai.agent.crud import utcnow
+from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
+from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.harness.intent import IntentRouter
+from app.modules.ai.harness.runtime import run_planned_agent
+from app.modules.ai.harness.tools.gateway import tool_gateway
+from app.modules.ai.harness.worker import run_worker_loop
+
+_worker_task: asyncio.Task | None = None
+_stop_event: asyncio.Event | None = None
+
+
+def _history(rows) -> list[BaseMessage]:
+    messages: list[BaseMessage] = []
+    for row in rows:
+        if row.role == "user":
+            messages.append(HumanMessage(content=row.content))
+        elif row.role == "assistant" and row.content:
+            messages.append(AIMessage(content=row.content))
+    return messages
+
+
+async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
+    """Harness worker 注入的 runner：加载模型/提示词并执行计划工作流。"""
+    async with async_db_session() as db:
+        model, _ = await load_chat_model(db)
+        system_prompt, _ = await load_system_prompt(db)
+        session = await db.scalar(
+            select(AiAgentSessionModel).where(
+                AiAgentSessionModel.session_id == task.session_id,
+                AiAgentSessionModel.owner_id == task.owner_id,
+                AiAgentSessionModel.is_deleted.is_(False),
+            )
+        )
+        history = []
+        if session is not None:
+            rows = (
+                await db.scalars(
+                    select(AiAgentMessageModel)
+                    .where(
+                        AiAgentMessageModel.session_id == task.session_id,
+                        AiAgentMessageModel.owner_id == task.owner_id,
+                        AiAgentMessageModel.is_deleted.is_(False),
+                    )
+                    .order_by(AiAgentMessageModel.id.desc())
+                    .limit(settings.AI_AGENT_MAX_HISTORY_MESSAGES)
+                )
+            ).all()
+            history = _history(list(reversed(rows)))
+    ctx.allowed_tools = frozenset(tool_gateway.registry.authorized_names(ctx.principal))
+    ctx.stream_answer = False
+    result = await run_planned_agent(
+        task.prompt,
+        model=model,
+        gateway=tool_gateway,
+        scope=dict(task.resolved_scope or {}),
+        history=history,
+        intent_router=IntentRouter(),
+        system_prompt=system_prompt,
+        checkpointer=checkpointer,
+        thread_id=f"{task.thread_id}-{generation}",
+    )
+    if session is not None:
+        await _persist_result(task, result)
+    return result
+
+
+async def _persist_result(task, result: dict) -> None:
+    async with async_db_session() as db:
+        session = await db.scalar(
+            select(AiAgentSessionModel).where(
+                AiAgentSessionModel.session_id == task.session_id,
+                AiAgentSessionModel.owner_id == task.owner_id,
+                AiAgentSessionModel.is_deleted.is_(False),
+            )
+        )
+        if session is None:
+            return
+        db.add(
+            AiAgentMessageModel(
+                session_id=task.session_id,
+                owner_id=task.owner_id,
+                role="assistant",
+                content=result.get("answer") or "",
+                extra={
+                    "trace": result.get("trace") or {},
+                    "plan": result.get("plan") or [],
+                    "evidence": result.get("evidence") or [],
+                    "verification": result.get("verification") or [],
+                    "outcome": result.get("outcome") or "",
+                    "source": "task",
+                },
+            )
+        )
+        context = dict(session.context or {})
+        intent = (result.get("trace") or {}).get("intent") or {}
+        if intent.get("intent") == "clarify":
+            context["pending"] = {
+                "question": task.prompt,
+                "missing_fields": intent.get("missing_fields") or [],
+                "entities": intent.get("entities") or [],
+            }
+        else:
+            context.pop("pending", None)
+        context["last_intent"] = intent.get("intent")
+        session.context = context
+        session.last_active_time = utcnow()
+        await db.commit()
+
+
+async def start_agent_worker() -> None:
+    """AI_HARNESS_ENABLE 时启动常驻任务 worker；重复调用只启动一次。"""
+    global _worker_task, _stop_event
+    if not settings.AI_HARNESS_ENABLE or not settings.AI_AGENT_WORKER_ENABLE:
+        return
+    if _worker_task is not None and not _worker_task.done():
+        return
+    _stop_event = asyncio.Event()
+    _worker_task = asyncio.create_task(run_worker_loop(_stop_event, runner=run_agent_task))
+    logger.info("Agent 持久任务 worker 已启动")
+
+
+async def stop_agent_worker() -> None:
+    global _worker_task, _stop_event
+    if _stop_event is not None:
+        _stop_event.set()
+    if _worker_task is not None:
+        try:
+            await asyncio.wait_for(_worker_task, timeout=5)
+        except (TimeoutError, asyncio.CancelledError):
+            _worker_task.cancel()
+    _worker_task = None
+    _stop_event = None

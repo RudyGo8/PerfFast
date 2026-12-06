@@ -36,6 +36,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
     logger.info("✅ Redis数据字典 初始化完成")
     await SchedulerUtil.init_scheduler(redis=app.state.redis)
     logger.info("✅ 定时任务调度器 初始化完成")
+    from app.modules.ai.agent.worker import start_agent_worker
+    await start_agent_worker()
 
     console_start(
         host=settings.SERVER_HOST,
@@ -50,6 +52,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
     yield
 
     try:
+        from app.modules.ai.agent.worker import stop_agent_worker
+        await stop_agent_worker()
         await SchedulerUtil.shutdown(wait=True)
         logger.info("✅ 定时任务调度器已关闭")
         await redis_connect(app, status=False)

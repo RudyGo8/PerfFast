@@ -216,6 +216,12 @@ from app.modules.ai.harness import IntentRouter, build_planned_workflow, run_pla
 架构差异、迁移清单与验收记录见 `docs/ai/harness-migration-p1.md`；
 增量测试：`uv run pytest tests/test_ai_harness_planned.py -q`。
 
+P2 起提供 Agent 运行时 API（`/ai/agent/session|chat|task`）：
+`AI_HARNESS_ENABLE=True` 时按 `AI_AGENT_WORKER_ENABLE` 启动常驻任务 worker，
+会话/消息表由 Alembic 管理。SSE 事件协议、Trace 字段与隔离规则见
+`docs/ai/agent-runtime-p2.md`；增量测试：
+`uv run pytest tests/test_ai_agent_runtime.py -q`。
+
 ---
 
 ## 6. RAG 向量检索

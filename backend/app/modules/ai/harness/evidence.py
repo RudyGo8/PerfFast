@@ -68,7 +68,9 @@ class Evidence(Claim):
 
 
 Extractor = Callable[[dict], Iterable[Fact]]
+KnowledgeExtractor = Callable[[dict], dict | None]
 EXTRACTORS: dict[str, Extractor] = {}
+KNOWLEDGE_EXTRACTORS: dict[str, KnowledgeExtractor] = {}
 
 
 def register_evidence_extractor(tool_name: str):
@@ -78,6 +80,18 @@ def register_evidence_extractor(tool_name: str):
         if tool_name in EXTRACTORS:
             raise ValueError(f"工具已登记证据提取器：{tool_name}")
         EXTRACTORS[tool_name] = func
+        return func
+
+    return decorator
+
+
+def register_knowledge_extractor(tool_name: str):
+    """登记工具结果到知识引用的转换规则；返回载荷见 ``EvidenceBook.add_knowledge``。"""
+
+    def decorator(func: KnowledgeExtractor) -> KnowledgeExtractor:
+        if tool_name in KNOWLEDGE_EXTRACTORS:
+            raise ValueError(f"工具已登记知识提取器：{tool_name}")
+        KNOWLEDGE_EXTRACTORS[tool_name] = func
         return func
 
     return decorator

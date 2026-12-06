@@ -34,7 +34,11 @@ def _authorize(spec: ToolSpec, arguments: dict):
     if not spec.agent_enabled or spec.name not in ctx.allowed_tools or not spec.allows(ctx.principal):
         raise PermissionError("当前执行身份未获准调用此工具")
     frozen = freeze_arguments(spec, arguments, ctx.resolved_scope)
-    if ctx.step_arguments is not None and (spec.name != ctx.step_tool or frozen != ctx.step_arguments):
+    # 绑定步骤只允许 schema 补齐默认值，不能改写或新增已绑定参数。
+    if ctx.step_arguments is not None and (
+        spec.name != ctx.step_tool
+        or any(frozen.get(key) != value for key, value in ctx.step_arguments.items())
+    ):
         raise PermissionError("子任务不能修改当前步骤绑定的工具或参数")
     operation_key = None
     if spec.side_effect != "read" or spec.requires_approval:

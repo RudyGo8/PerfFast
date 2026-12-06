@@ -23,9 +23,9 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
 from app.modules.ai.harness.contracts import BudgetExceeded, RunContext, current_run
-from app.modules.ai.harness.evidence import EvidenceBook
+from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
-from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.middleware import budgeted_call, budgeted_stream
 from app.modules.ai.harness.planning import Plan, Step, propose_plan, validate_plan
 from app.modules.ai.harness.tools.gateway import tool_gateway
 from app.modules.ai.harness.tools.registry import ToolRegistry
@@ -297,6 +297,7 @@ def build_planned_workflow(
     plan_provider=None,
     evidence_book_factory=None,
     required_tools: set[str] | None = None,
+    system_prompt: str = PLANNED_SYSTEM_PROMPT,
 ):
     """编译有界计划工作流；``model`` 只在意图、规划与回答编排时使用。"""
     gateway = gateway or tool_gateway
@@ -327,7 +328,7 @@ def build_planned_workflow(
             if model is None:
                 raise RuntimeError("通用问答未配置模型")
             response = await budgeted_call(
-                model, [SystemMessage(content=PLANNED_SYSTEM_PROMPT), HumanMessage(content=question)]
+                model, [SystemMessage(content=system_prompt), HumanMessage(content=question)]
             )
             content = response.content if isinstance(response.content, str) else str(response.content)
             return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": content.strip(), "trace": trace}
@@ -362,6 +363,10 @@ def build_planned_workflow(
                 required_tools=required_tools,
             )
         trace["plan"] = plan.model_dump()
+        if ctx.emit is not None:
+            # 意图与计划先行下发，前端才能在步骤开始前渲染任务结构。
+            await ctx.emit({"type": "intent", "intent": decision.model_dump()})
+            await ctx.emit({"type": "plan", "steps": [step.model_dump() for step in plan.steps]})
         return {
             "decision": decision.model_dump(),
             "scope": scope,
@@ -376,6 +381,8 @@ def build_planned_workflow(
         step.error = step.error_type = None
         started = perf_counter()
         await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool}, status="running")
+        if ctx.emit is not None:
+            await ctx.emit({"type": "tool", "tool": step.tool, "step_id": step.step_id, "status": "running"})
         tools = {tool.name: tool for tool in await gateway.get_tools(allowed_local={step.tool}, include_mcp=False)}
         if step.tool not in tools:
             raise PermissionError("计划工具当前不可用")
@@ -411,6 +418,17 @@ def build_planned_workflow(
             status=step.status,
             **({"error": step.error, "error_type": step.error_type} if step.error_type else {}),
         )
+        if ctx.emit is not None:
+            await ctx.emit(
+                {
+                    "type": "tool",
+                    "tool": step.tool,
+                    "step_id": step.step_id,
+                    "status": step.status,
+                    "duration_ms": step.duration_ms,
+                    **({"error_type": step.error_type} if step.error_type else {}),
+                }
+            )
         return record
 
     async def _run_step(step: Step, arguments: dict):
@@ -481,7 +499,12 @@ def build_planned_workflow(
         for record in results:
             payload = _payload(record["result"])
             added = book.add(record["tool_name"], payload) if payload is not None else []
-            knowledge = book.add_knowledge(record["knowledge_evidence"], step_id=record.get("step_id", "")) if record.get("knowledge_evidence") else []
+            knowledge_payload = record.get("knowledge_evidence")
+            if knowledge_payload is None and payload is not None:
+                extractor = KNOWLEDGE_EXTRACTORS.get(record["tool_name"])
+                if extractor is not None:
+                    knowledge_payload = extractor(payload)
+            knowledge = book.add_knowledge(knowledge_payload, step_id=record.get("step_id", "")) if knowledge_payload else []
             if record.get("step_id") in lookup:
                 lookup[record["step_id"]].evidence_refs = [item.evidence_id for item in added] + [item["evidence_id"] for item in knowledge]
         ctx.evidence_book = book
@@ -516,6 +539,8 @@ def build_planned_workflow(
             "verification": report,
             "budget_usage": ctx.budget.snapshot(),
         }
+        if ctx.emit is not None:
+            await ctx.emit({"type": "evidence", "items": report, "verification_status": status, "knowledge": book.knowledge_report()})
         await _emit(ctx, {"step_id": "verify", "node": "证据与适用范围核验完成", "verification_status": status}, status="completed")
         return {"outcome": outcome, "verification": report, "trace": trace}
 
@@ -543,18 +568,27 @@ def build_planned_workflow(
         evidence_text = book.render()
         missing = [step for step in state["plan"] if step["status"] != "completed"]
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
+        messages = [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=f"问题：{state['question']}\n\n{evidence_text}"),
+        ]
+        streamed = bool(ctx.stream_answer and ctx.emit is not None and model is not None)
         if model is None:
             answer = evidence_text
+        elif streamed:
+            parts = []
+            async for chunk in budgeted_stream(model, messages):
+                content = chunk.content if isinstance(chunk.content, str) else ""
+                if content:
+                    parts.append(content)
+                    await ctx.emit({"type": "content", "content": content})
+            answer = "".join(parts).strip()
         else:
-            response = await budgeted_call(
-                model,
-                [
-                    SystemMessage(content=PLANNED_SYSTEM_PROMPT),
-                    HumanMessage(content=f"问题：{state['question']}\n\n{evidence_text}"),
-                ],
-            )
+            response = await budgeted_call(model, messages)
             content = response.content if isinstance(response.content, str) else str(response.content)
             answer = content.strip()
+        if ctx.emit is not None and not streamed:
+            await ctx.emit({"type": "content", "content": answer})
         if missing:
             answer += "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
                 f"{step['tool']}：{step.get('error') or '未完成'}" for step in missing
@@ -591,6 +625,7 @@ async def run_planned_agent(
     plan_provider=None,
     evidence_book_factory=None,
     required_tools: set[str] | None = None,
+    system_prompt: str = PLANNED_SYSTEM_PROMPT,
 ) -> dict:
     """在工作流中执行一次有界计划请求；调用方负责设置 ``current_run``。"""
     ctx = _run()
@@ -604,6 +639,7 @@ async def run_planned_agent(
         plan_provider=plan_provider,
         evidence_book_factory=evidence_book_factory,
         required_tools=required_tools,
+        system_prompt=system_prompt,
     )
     config = {"configurable": {"thread_id": thread_id or ctx.task_id}, "recursion_limit": settings.AI_HARNESS_MAX_STEPS * 2}
     initial: PlannedState = {

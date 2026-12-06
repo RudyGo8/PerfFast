@@ -289,6 +289,13 @@ class Settings(BaseSettings):
     AI_HARNESS_REPAIR_MAX_ATTEMPTS: int = 2  # 暂时性失败单步骤最大尝试次数（含首次执行）
 
     # ================================================= #
+    # ******************* AI Agent 运行时 **************** #
+    # ================================================= #
+    AI_AGENT_MAX_HISTORY_MESSAGES: int = 20  # 单轮注入的历史消息上限（user/assistant）
+    AI_AGENT_WORKER_ENABLE: bool = True  # AI_HARNESS_ENABLE 开启时是否启动常驻任务 worker
+    AI_AGENT_SYSTEM_PROMPT_CODE: str = "agent.system"  # 系统提示词模板编码（scene=agent）
+
+    # ================================================= #
     # ******************* RAG 向量检索 ******************* #
     # ================================================= #
     # 总开关复用 VECTOR_STORE_ENABLE：关闭时不建向量表、不要求 pgvector

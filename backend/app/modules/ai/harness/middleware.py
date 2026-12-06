@@ -77,6 +77,35 @@ async def budgeted_call(
     return result
 
 
+async def budgeted_stream(
+    model,
+    messages,
+    *,
+    output_tokens: int | None = None,
+    timeout_seconds: float | None = None,
+    context_tokens: int | None = None,
+):
+    """流式调用模型：与主模型共用预算，Token 按最后一个分片的真实用量结算。"""
+    output_tokens = settings.AI_HARNESS_OUTPUT_TOKENS if output_tokens is None else output_tokens
+    timeout_seconds = settings.AI_HARNESS_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    context_tokens = settings.AI_HARNESS_CONTEXT_TOKENS if context_tokens is None else context_tokens
+    messages = list(messages)
+    if count_tokens_approximately(messages) > context_tokens:
+        raise BudgetExceeded("辅助模型输入超过上下文预算")
+    budget, reservation, timeout = _reserve(messages, output_tokens, timeout_seconds)
+    await persist_reserved_budget()
+    configured = model.bind(max_tokens=output_tokens) if hasattr(model, "bind") else model
+    last = None
+    try:
+        async with asyncio.timeout(timeout):
+            async for chunk in configured.astream(messages):
+                last = chunk
+                yield chunk
+    finally:
+        # 拿不到用量时保留全部预留，不把未知消耗当零。
+        _settle(budget, reservation, last)
+
+
 def _project_tool(message, max_tokens):
     """把超长工具结果投影为带截断标记的预览，原始结果仍保存在 tool_results。"""
     if not isinstance(message, ToolMessage) or count_tokens_approximately([message]) <= max_tokens:

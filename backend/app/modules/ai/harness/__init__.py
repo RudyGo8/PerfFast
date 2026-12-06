@@ -29,6 +29,7 @@ from app.modules.ai.harness.evidence import (
     EvidenceBook,
     Fact,
     register_evidence_extractor,
+    register_knowledge_extractor,
 )
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, IntentRule, clarification_message
 from app.modules.ai.harness.planning import Plan, ResultBinding, Step, propose_plan, validate_plan
@@ -53,6 +54,7 @@ __all__ = [
     "EvidenceBook",
     "Fact",
     "register_evidence_extractor",
+    "register_knowledge_extractor",
     "IntentDecision",
     "IntentRouter",
     "IntentRule",
