@@ -18,11 +18,15 @@ import type {
 
 export const COMPANY_NAME = "青岛迈金智能科技股份有限公司";
 
+/**
+ * 固定节点尺寸：同层统一宽高，跨层只保留高度差，保证横向分层严格对齐。
+ * 高度已覆盖 2 行标题 + 状态行 + 进度条，避免长标题把节点撑开。
+ */
 export const MAP_NODE_SIZES = {
-  company: { width: 248, height: 88 },
-  strategy: { width: 248, height: 98 },
-  level1: { width: 252, height: 104 },
-  level2: { width: 228, height: 76 },
+  company: { width: 240, height: 104 },
+  strategy: { width: 240, height: 104 },
+  level1: { width: 240, height: 104 },
+  level2: { width: 240, height: 96 },
 } as const;
 
 export type MapLevel = keyof typeof MAP_NODE_SIZES;
@@ -326,11 +330,11 @@ export function layoutMapGraph(
   layout.setDefaultEdgeLabel(() => ({}));
   layout.setGraph({
     rankdir: "LR",
-    nodesep: 18,
-    ranksep: 112,
+    nodesep: 16,
+    ranksep: 96,
     edgesep: 12,
-    marginx: 36,
-    marginy: 36,
+    marginx: 24,
+    marginy: 24,
   });
   graph.nodes.forEach((node) => {
     layout.setNode(node.id, { width: node.data.width, height: node.data.height });

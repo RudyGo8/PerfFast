@@ -1,6 +1,7 @@
 <!--
   战略地图节点：公司 / 战略 / 一级策略 / 二级策略四种视觉层级。
-  节点尺寸由布局常量决定，组件内只负责固定尺寸内的信息层级与风险状态表达。
+  层级用左侧色条 + 顶部层级文字表达，风险只用右上角状态点与边框着色，
+  避免风险色覆盖层级色。尺寸由布局常量决定，组件只负责固定尺寸内的信息层级。
 -->
 <template>
   <div
@@ -28,19 +29,28 @@
       </span>
     </div>
 
-    <div class="map-node__title" :title="data.name">{{ data.name }}</div>
+    <ElTooltip
+      v-if="data.level !== 'company'"
+      :content="data.name"
+      placement="top"
+      :show-after="400"
+      :disabled="!data.name"
+    >
+      <div class="map-node__title">{{ data.name }}</div>
+    </ElTooltip>
+    <div v-else class="map-node__title">{{ data.name }}</div>
 
     <div class="map-node__meta">
       <template v-if="data.level === 'company'">
-        <span>{{
+        <span class="map-node__count">{{
           t("module_perf.strategy.map.strategyCount", { count: data.childrenCount })
         }}</span>
       </template>
       <template v-else-if="data.level === 'level2'">
-        <span class="map-node__dept">{{ data.deptName || "—" }}</span>
+        <span class="map-node__dept" :title="data.deptName">{{ data.deptName || "—" }}</span>
       </template>
       <template v-else>
-        <span class="map-node__owner">{{ data.ownerName || "—" }}</span>
+        <span class="map-node__owner" :title="data.ownerName">{{ data.ownerName || "—" }}</span>
         <span v-if="data.reported" class="map-node__percent">{{ data.progressPercent }}%</span>
         <span v-else class="map-node__untracked">{{
           t("module_perf.strategy.dashboard.not_reported")
@@ -48,13 +58,8 @@
       </template>
     </div>
 
-    <div v-if="showProgress" class="map-node__bar">
-      <span
-        :style="{
-          width: `${Math.min(100, Math.max(0, data.progressPercent ?? 0))}%`,
-          backgroundColor: progressColor,
-        }"
-      />
+    <div v-if="showProgress" class="map-node__bar" aria-hidden="true">
+      <span :style="{ width: `${Math.min(100, Math.max(0, data.progressPercent ?? 0))}%` }" />
     </div>
 
     <button
@@ -70,7 +75,7 @@
       @click.stop="emit('toggle')"
       @pointerdown.stop
     >
-      <ElIcon :size="11">
+      <ElIcon :size="10">
         <ArrowDown v-if="!data.collapsed" />
         <ArrowRight v-else />
       </ElIcon>
@@ -94,7 +99,11 @@ const props = defineProps<{
 const emit = defineEmits<{ toggle: [] }>();
 const { t } = useI18n();
 
-const levelLabel = computed(() => t(`module_perf.strategy.level.${props.data.level}`));
+const levelLabel = computed(() =>
+  props.data.level === "company"
+    ? t("module_perf.strategy.map.companyEyebrow")
+    : t(`module_perf.strategy.level.${props.data.level}`)
+);
 const stateLabel = computed(() =>
   props.data.state === "not_reported"
     ? t("module_perf.strategy.dashboard.not_reported")
@@ -107,38 +116,46 @@ const hasToggle = computed(
 const showProgress = computed(
   () => props.data.reported && props.data.level !== "company" && props.data.level !== "level2"
 );
-const progressColor = computed(() => {
-  const grade = props.data.progressGrade;
-  if (grade === "completed" || grade === "exceeded") return "var(--el-color-success)";
-  if (grade === "steady_progress" || grade === "final_stage") return "var(--el-color-primary)";
-  if (grade === "planning" || grade === "mid_execution") return "var(--el-color-warning)";
-  return "var(--el-text-color-placeholder)";
-});
 </script>
 
 <style scoped>
+/* 节点内部只用六级字号里的 Body / Data / Caption 三档。 */
 .map-node {
+  --level-accent: var(--map-accent-l2, var(--el-border-color-darker));
+  --state-color: var(--el-text-color-placeholder);
+
   position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
+  gap: 3px;
+  padding: 12px 14px 12px 16px;
   overflow: visible;
+  font-family: var(--brand-font);
   cursor: pointer;
   user-select: none;
-  background: var(--el-bg-color);
+  background: var(--map-node-bg, var(--el-bg-color));
   border: 1px solid var(--el-border-color);
-  border-radius: 10px;
-  box-shadow: var(--el-box-shadow-lighter);
+  border-radius: 8px;
   transition:
     opacity 0.18s ease,
-    box-shadow 0.18s ease,
-    border-color 0.18s ease;
+    border-color 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.map-node::before {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 3px;
+  content: "";
+  background: var(--level-accent);
+  border-radius: 0 2px 2px 0;
 }
 
 .map-node:hover {
-  box-shadow: var(--el-box-shadow-light);
+  border-color: var(--el-border-color-darker);
 }
 
 .map-node__handle {
@@ -152,74 +169,85 @@ const progressColor = computed(() => {
   opacity: 0;
 }
 
-.map-node.is-company {
-  padding-left: 16px;
-  color: #fff;
-  background: linear-gradient(135deg, #2e5763 0%, #1b3942 100%);
-  border-color: transparent;
-  box-shadow: 0 10px 24px rgb(46 87 99 / 26%);
-}
-
-.map-node.is-company::before {
-  position: absolute;
-  top: 14px;
-  bottom: 14px;
-  left: 8px;
-  width: 3px;
-  content: "";
-  background: #df603b;
-  border-radius: 2px;
-}
-
+/* 层级：战略主题品牌橙，一级策略石板蓝灰，二级策略中性浅灰。 */
 .map-node.is-strategy {
-  background: linear-gradient(180deg, var(--el-bg-color) 0%, var(--el-fill-color-extra-light) 100%);
-  border-left: 3px solid #df603b;
+  --level-accent: var(--map-accent-strategy, #e64a19);
 }
 
 .map-node.is-level1 {
-  border-left: 3px solid #2e5763;
+  --level-accent: var(--map-accent-l1, #475569);
 }
 
 .map-node.is-level2 {
-  background: var(--el-fill-color-light);
-  border-left: 3px solid var(--el-border-color-darker);
+  background: var(--map-level2-bg, #f5f7fa);
+}
+
+/* 风险只染状态点与文字，不改变层级色条和节点底色。 */
+.map-node.state-normal {
+  --state-color: var(--el-color-success);
 }
 
 .map-node.state-attention {
-  border-left-color: var(--el-color-info);
+  --state-color: var(--el-color-info);
 }
 
 .map-node.state-warning {
-  border-left-color: var(--el-color-warning);
+  --state-color: var(--el-color-warning);
 }
 
 .map-node.state-risk {
-  border-left-color: #f97316;
+  --state-color: var(--map-risk, #f97316);
 }
 
 .map-node.state-severe {
-  border-left-color: var(--el-color-danger);
-  box-shadow:
-    0 0 0 1px var(--el-color-danger-light-7),
-    0 0 20px var(--el-color-danger-light-7);
+  --state-color: var(--el-color-danger);
+}
+
+.map-node.state-closed {
+  --state-color: var(--el-text-color-disabled);
+}
+
+.map-node.state-not_reported {
+  --state-color: var(--el-text-color-placeholder);
 }
 
 .map-node.is-dimmed {
-  opacity: 0.2;
+  opacity: 0.16;
 }
 
 .map-node.is-active {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
-  box-shadow: var(--el-box-shadow);
 }
 
-.map-node.is-matched:not(.is-active) {
-  border-color: var(--el-color-primary-light-5);
-}
-
+.map-node.is-matched:not(.is-active),
 .map-node.is-chain:not(.is-active) {
   border-color: var(--el-color-primary-light-5);
+}
+
+/* 公司根节点：石墨深灰 + 品牌橙侧标；深浅主题都保持深色底。 */
+.map-node.is-company {
+  --level-accent: var(--map-company-accent, var(--brand-orange));
+
+  justify-content: center;
+  padding: 14px 16px 14px 20px;
+  color: #fff;
+  background: var(--map-company-bg, #2b2f34);
+  border-color: var(--map-company-border, rgb(255 255 255 / 9%));
+}
+
+.map-node.is-company::before {
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+}
+
+.map-node.is-company:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--map-company-accent, var(--brand-orange)) 42%,
+    var(--map-company-border)
+  );
 }
 
 .map-node__head {
@@ -227,26 +255,27 @@ const progressColor = computed(() => {
   gap: 6px;
   align-items: center;
   justify-content: space-between;
-  min-height: 18px;
+  min-height: 16px;
 }
 
 .map-node__level {
-  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--level-accent);
   white-space: nowrap;
-  background: var(--el-fill-color-light);
-  border-radius: 4px;
 }
 
 .is-company .map-node__level {
-  color: rgb(255 255 255 / 82%);
-  background: rgb(255 255 255 / 14%);
+  color: rgb(255 255 255 / 62%);
+  letter-spacing: 0.04em;
 }
 
 .map-node__state {
   display: inline-flex;
+  flex-shrink: 0;
   gap: 4px;
   align-items: center;
   font-size: var(--font-size-caption);
@@ -258,42 +287,8 @@ const progressColor = computed(() => {
 .map-node__state-dot {
   width: 6px;
   height: 6px;
-  background: var(--el-text-color-placeholder);
+  background: var(--state-color);
   border-radius: 50%;
-}
-
-.state-normal .map-node__state-dot {
-  background: var(--el-color-success);
-}
-
-.state-attention .map-node__state-dot {
-  background: var(--el-color-info);
-}
-
-.state-warning .map-node__state-dot {
-  background: var(--el-color-warning);
-}
-
-.state-risk .map-node__state-dot {
-  background: #f97316;
-}
-
-.state-severe .map-node__state-dot {
-  background: var(--el-color-danger);
-  animation: map-risk-pulse 1.6s ease-in-out infinite;
-}
-
-.state-closed .map-node__state-dot {
-  background: var(--el-text-color-disabled);
-}
-
-.state-not_reported .map-node__state-dot {
-  background: transparent;
-  border: 1px dashed var(--el-text-color-placeholder);
-}
-
-.state-attention .map-node__state {
-  color: var(--el-color-info);
 }
 
 .state-warning .map-node__state {
@@ -301,58 +296,70 @@ const progressColor = computed(() => {
 }
 
 .state-risk .map-node__state {
-  color: #f97316;
+  color: var(--map-risk, #f97316);
 }
 
 .state-severe .map-node__state {
   color: var(--el-color-danger);
 }
 
+.state-not_reported .map-node__state-dot {
+  background: transparent;
+  border: 1px dashed var(--state-color);
+}
+
 .map-node__title {
   display: -webkit-box;
   overflow: hidden;
+  -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   line-height: 18px;
   color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-}
-
-.is-company .map-node__title,
-.is-strategy .map-node__title {
-  font-size: 14px;
-  line-height: 19px;
-}
-
-.is-level2 .map-node__title {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
 }
 
 .is-company .map-node__title {
+  font-size: var(--font-size-body);
+  line-height: 20px;
   color: #fff;
+}
+
+.is-level2 .map-node__title {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: 16px;
+}
+
+.is-level2 .map-node__level {
+  color: var(--el-text-color-secondary);
+}
+
+.is-level2 .map-node__meta {
+  color: var(--el-text-color-regular);
 }
 
 .map-node__meta {
   display: flex;
   gap: 6px;
   align-items: center;
-  min-height: 15px;
+  min-height: 16px;
   overflow: hidden;
   font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .is-company .map-node__meta {
-  color: rgb(255 255 255 / 78%);
+  min-height: 18px;
+  color: rgb(255 255 255 / 64%);
 }
 
 .map-node__owner,
-.map-node__dept {
+.map-node__dept,
+.map-node__count {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -360,7 +367,9 @@ const progressColor = computed(() => {
 .map-node__percent {
   flex-shrink: 0;
   margin-left: auto;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
   color: var(--el-text-color-primary);
 }
 
@@ -372,38 +381,41 @@ const progressColor = computed(() => {
 }
 
 .map-node__bar {
-  height: 3px;
+  height: 4px;
   margin-top: auto;
   overflow: hidden;
-  background: var(--el-fill-color-darker);
-  border-radius: 2px;
+  background: var(--el-fill-color);
+  border-radius: 999px;
 }
 
 .map-node__bar > span {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  background: var(--map-progress, #e64a19);
+  border-radius: 999px;
   transition: width 0.3s ease;
 }
 
 .map-node__toggle {
   position: absolute;
   top: 50%;
-  right: -17px;
+  right: -14px;
   z-index: 2;
   display: inline-flex;
   gap: 1px;
   align-items: center;
   justify-content: center;
-  height: 22px;
+  min-width: 20px;
+  height: 20px;
   padding: 0 5px;
   font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   color: var(--el-text-color-secondary);
   cursor: pointer;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
   border-radius: 999px;
-  box-shadow: var(--el-box-shadow-lighter);
   transform: translateY(-50%);
 }
 
@@ -415,12 +427,16 @@ const progressColor = computed(() => {
 @keyframes map-risk-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 var(--el-color-danger-light-5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--state-color) 45%, transparent);
   }
 
   50% {
     box-shadow: 0 0 0 4px transparent;
   }
+}
+
+.state-severe .map-node__state-dot {
+  animation: map-risk-pulse 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

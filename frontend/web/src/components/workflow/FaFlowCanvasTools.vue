@@ -1,5 +1,5 @@
 <template>
-  <Controls :show-interactive="showInteractive" />
+  <Controls v-if="showControls" :show-interactive="showInteractive" />
   <Background :pattern-color="patternColor" :gap="16" />
   <MiniMap pannable zoomable />
 </template>
@@ -13,8 +13,12 @@ import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/controls/dist/style.css";
 import "@vue-flow/minimap/dist/style.css";
 
-withDefaults(defineProps<{ patternColor?: string; showInteractive?: boolean }>(), {
-  patternColor: "#aaa",
-  showInteractive: true,
-});
+withDefaults(
+  defineProps<{ patternColor?: string; showInteractive?: boolean; showControls?: boolean }>(),
+  {
+    patternColor: "#aaa",
+    showInteractive: true,
+    showControls: true,
+  }
+);
 </script>
