@@ -41,6 +41,10 @@ export interface PerfDashboardTodoItem {
   biz_id: number;
   path: string;
   deadline: string | null;
+  biz_type_label?: string;
+  dept_name?: string;
+  status_label?: string;
+  submitted_at?: string | null;
 }
 
 /** 待办列表：total 为未截断总数 */

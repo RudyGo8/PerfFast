@@ -10,13 +10,19 @@
         {{ t("workbench.viewAll") }}
       </ElButton>
     </template>
-    <ul v-if="items.length" class="workbench-list">
-      <li v-for="item in items" :key="`${item.type}-${item.biz_id}`">
-        <FaSvgIcon icon="ri:task-line" aria-hidden="true" />
-        <ElButton link @click="openTodo(item)">
-          {{ item.title }}
-        </ElButton>
+    <ul v-if="items.length" class="workbench-todos">
+      <li v-for="item in items" :key="`${item.type}-${item.biz_id}`" class="workbench-todo">
+        <FaSvgIcon icon="ri:task-line" aria-hidden="true" class="workbench-todo__icon" />
+        <div class="workbench-todo__body">
+          <ElButton link class="workbench-todo__title" @click="openTodo(item)">
+            {{ item.title }}
+          </ElButton>
+          <p v-if="todoMeta(item)" class="workbench-todo__meta">{{ todoMeta(item) }}</p>
+        </div>
         <time v-if="item.deadline" :datetime="item.deadline">{{ item.deadline }}</time>
+        <ElButton link type="primary" class="workbench-todo__action" @click="openTodo(item)">
+          {{ t("workbench.handleNow") }}
+        </ElButton>
       </li>
     </ul>
     <p v-else class="workbench-empty">
@@ -31,12 +37,18 @@
         <p>
           {{ t("workbench.todoCount", { shown: allItems.length, total: allTodos.total }) }}
         </p>
-        <ul class="workbench-list">
-          <li v-for="item in allItems" :key="`${item.type}-${item.biz_id}`">
-            <ElButton link @click="openTodo(item)">
-              {{ item.title }}
+        <ul class="workbench-todos">
+          <li v-for="item in allItems" :key="`${item.type}-${item.biz_id}`" class="workbench-todo">
+            <FaSvgIcon icon="ri:task-line" aria-hidden="true" class="workbench-todo__icon" />
+            <div class="workbench-todo__body">
+              <ElButton link class="workbench-todo__title" @click="openTodo(item)">
+                {{ item.title }}
+              </ElButton>
+              <p v-if="todoMeta(item)" class="workbench-todo__meta">{{ todoMeta(item) }}</p>
+            </div>
+            <ElButton link type="primary" class="workbench-todo__action" @click="openTodo(item)">
+              {{ t("workbench.handleNow") }}
             </ElButton>
-            <time v-if="item.deadline" :datetime="item.deadline">{{ item.deadline }}</time>
           </li>
         </ul>
       </template>
@@ -65,6 +77,11 @@ const visibleItems = (todos?: PerfDashboardTodos) =>
   todos?.items.filter((item) => pageByPath(item.path)) ?? [];
 const items = computed(() => visibleItems(props.todos));
 const allItems = computed(() => visibleItems(allTodos.value));
+
+/** 待办元信息：业务类型 · 责任部门 · 当前状态，缺项时不留空分隔符。 */
+function todoMeta(item: PerfDashboardTodoItem): string {
+  return [item.biz_type_label, item.dept_name, item.status_label].filter(Boolean).join(" · ");
+}
 
 function openTodo(item: PerfDashboardTodoItem) {
   const page = pageByPath(item.path);

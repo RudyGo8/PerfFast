@@ -45,6 +45,7 @@ import { useRoute } from "vue-router";
 import { useAgentStore, useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
 import { agentPageContext, useRouteAgentContext } from "./context";
+import { agentOpenRequest } from "./open";
 import AgentAvatar from "./AgentAvatar.vue";
 
 withDefaults(defineProps<{ target?: string }>(), { target: "body" });
@@ -172,6 +173,11 @@ watch(
   },
   { flush: "sync" }
 );
+
+// 页面主动唤起（如工作台「查看分析」）：与点击入口同一套可见性判定。
+watch(agentOpenRequest, () => {
+  if (allowed.value) open();
+});
 
 // 真实一轮对话完成后播放一次微笑；手动停止或失败不触发。
 watch(
