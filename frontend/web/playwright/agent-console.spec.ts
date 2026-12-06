@@ -244,7 +244,7 @@ test.describe("P3 AI 交互体系", () => {
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
   });
 
-  test("全局悬浮助手与页面共用核心组件", async ({ page }) => {
+  test("全局悬浮助手停靠展开、最小化与恢复", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "全局验收只需要跑一次");
     await injectSuperAuth(page);
     await mockAgentApis(page);
@@ -252,10 +252,18 @@ test.describe("P3 AI 交互体系", () => {
     const launcher = page.getByTestId("agent-launcher");
     await expect(launcher).toBeVisible({ timeout: 20_000 });
     await launcher.click();
-    await expect(page.getByTestId("agent-floating")).toBeVisible();
-    await expect(page.getByTestId("agent-floating")).toContainText("AI 助手");
-    await expect(page.getByTestId("agent-floating").locator(".agent-chat")).toBeVisible();
+    const floating = page.getByTestId("agent-floating");
+    await expect(floating).toBeVisible();
+    await expect(floating).toContainText("AI 智能分析");
+    await expect(page.getByTestId("agent-dock")).toBeVisible();
     await page.screenshot({ path: join(SHOT_DIR, "02-floating-assistant.png") });
+
+    await floating.getByRole("button", { name: "最小化" }).click();
+    await expect(floating).toHaveCount(0);
+    await expect(page.getByTestId("agent-dock")).toBeHidden();
+    await expect(launcher).toBeVisible();
+    await launcher.click();
+    await expect(floating).toBeVisible();
   });
 
   test("会话列表与后台任务页面", async ({ page }) => {

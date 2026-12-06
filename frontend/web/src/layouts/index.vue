@@ -21,15 +21,16 @@
       <div id="app-header">
         <FaHeaderBar />
       </div>
-      <div id="app-content">
-        <FaPageContent />
-      </div>
+      <AgentWorkspace>
+        <div id="app-content">
+          <FaPageContent />
+        </div>
+      </AgentWorkspace>
     </main>
 
     <!-- 全局浮层层（引导、通知等跨页面组件） -->
     <div id="app-global">
       <FaGlobalComponent />
-      <AgentLauncher />
       <FaGuide v-if="guideVisible" v-model="guideVisible" @skip="onGuideFinished" />
     </div>
   </div>
@@ -49,7 +50,7 @@
  */
 import { computed } from "vue";
 import { useAppStore, useSettingsStore, useUserStore } from "@stores";
-import AgentLauncher from "@/components/ai-agent/AgentLauncher.vue";
+import AgentWorkspace from "@/components/ai-agent/AgentWorkspace.vue";
 import AppConfig from "@/config";
 
 defineOptions({ name: "AppLayout" });

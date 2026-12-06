@@ -1,0 +1,467 @@
+<template>
+  <span class="agent-ai-avatar" :class="{ 'is-complete': complete }" aria-hidden="true">
+    <svg class="agent-ai-avatar__svg" viewBox="0 0 64 64" focusable="false" aria-hidden="true">
+      <defs>
+        <radialGradient :id="badgeBaseId" cx="32%" cy="24%" r="85%">
+          <stop offset="0" stop-color="var(--agent-ai-glass-top)" stop-opacity="0.8" />
+          <stop offset="0.5" stop-color="var(--agent-ai-glass-mid)" stop-opacity="0.8" />
+          <stop offset="1" stop-color="var(--agent-ai-glass-bottom)" stop-opacity="0.8" />
+        </radialGradient>
+        <linearGradient :id="headId" x1="20" y1="16" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#ffffff" />
+          <stop offset="0.7" stop-color="#fdfefe" />
+          <stop offset="1" stop-color="#eef5f8" />
+        </linearGradient>
+        <linearGradient
+          :id="visorId"
+          x1="20"
+          y1="24"
+          x2="44"
+          y2="38"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stop-color="#243e50" />
+          <stop offset="1" stop-color="#102331" />
+        </linearGradient>
+        <linearGradient :id="eyeId" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#ffffff" />
+          <stop offset="0.45" stop-color="#a5f1e5" />
+          <stop offset="1" stop-color="#46cbb9" />
+        </linearGradient>
+        <linearGradient :id="leafId" x1="32" y1="10" x2="32" y2="20" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#ffffff" />
+          <stop offset="0.6" stop-color="#f2fbf7" />
+          <stop offset="1" stop-color="#cce9df" />
+        </linearGradient>
+        <radialGradient :id="earId" cx="35%" cy="30%" r="75%">
+          <stop offset="0" stop-color="#ffffff" />
+          <stop offset="1" stop-color="#eef5f8" />
+        </radialGradient>
+        <radialGradient :id="auraId" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stop-color="#d8f6f8" stop-opacity="0.06" />
+          <stop offset="0.55" stop-color="#d8f6f8" stop-opacity="0.03" />
+          <stop offset="1" stop-color="#b0e4eb" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+
+      <circle cx="32" cy="32" r="31.1" :fill="`url(#${badgeBaseId})`" />
+      <circle
+        cx="32"
+        cy="32"
+        r="30.6"
+        fill="none"
+        stroke="var(--agent-ai-ring)"
+        stroke-opacity="var(--agent-ai-ring-opacity)"
+        stroke-width="0.95"
+      />
+      <circle
+        cx="32"
+        cy="32"
+        r="29.4"
+        fill="none"
+        stroke="#ffffff"
+        stroke-opacity="0.12"
+        stroke-width="0.65"
+      />
+      <path
+        d="M9.5 21.5A25 25 0 0 1 26 7.7"
+        fill="none"
+        stroke="#ffffff"
+        stroke-opacity="0.45"
+        stroke-width="1.4"
+        stroke-linecap="round"
+      />
+      <ellipse class="ai-aura" cx="32" cy="31" rx="22" ry="21" :fill="`url(#${auraId})`" />
+
+      <g transform="rotate(18 11 31)">
+        <ellipse class="ai-ear" cx="11" cy="31" rx="5.5" ry="3.8" :fill="`url(#${earId})`" />
+        <ellipse class="ai-ear-shade" cx="11.8" cy="31.4" rx="2.8" ry="1.7" />
+      </g>
+      <g transform="rotate(-18 53 31)">
+        <ellipse class="ai-ear" cx="53" cy="31" rx="5.5" ry="3.8" :fill="`url(#${earId})`" />
+        <ellipse class="ai-ear-shade" cx="52.2" cy="31.4" rx="2.8" ry="1.7" />
+      </g>
+
+      <rect
+        class="ai-head"
+        x="14.2"
+        y="14.4"
+        width="35.6"
+        height="31.2"
+        rx="12"
+        :fill="`url(#${headId})`"
+      />
+      <path class="ai-head-glint" d="M19.2 21.8c2.5-3.7 6-5.6 10.2-5.9" />
+
+      <path class="ai-leaf" d="M32 17c-6 1-9-3-9-7 6 0 9 2 9 7Z" :fill="`url(#${leafId})`" />
+      <path class="ai-leaf" d="M32 17c6 1 9-3 9-7-6 0-9 2-9 7Z" :fill="`url(#${leafId})`" />
+      <path class="ai-leaf-vein" d="m27 13 4 3m6-3-4 3" />
+      <path class="ai-stem" d="M32 19.5q-.5-2 0-4" />
+
+      <rect
+        class="ai-visor"
+        x="19.2"
+        y="23.6"
+        width="25.6"
+        height="13.8"
+        rx="5.8"
+        :fill="`url(#${visorId})`"
+      />
+      <path class="ai-visor-glint" d="M22.9 26c2.1-1.2 4.3-1.8 6.7-1.8" />
+
+      <g class="ai-eyes-track">
+        <g class="ai-expression ai-expression--open">
+          <g class="ai-eye ai-eye--left">
+            <rect class="ai-eye-glow" x="24.7" y="24.4" width="5.6" height="9.9" rx="2.8" />
+            <rect
+              class="ai-eye-core"
+              x="25.4"
+              y="25.1"
+              width="4.2"
+              height="8.5"
+              rx="2.1"
+              :fill="`url(#${eyeId})`"
+            />
+            <ellipse class="ai-eye-shine" cx="26.7" cy="26.9" rx="0.75" ry="1.15" />
+          </g>
+          <g class="ai-eye ai-eye--right">
+            <rect class="ai-eye-glow" x="33.7" y="24.4" width="5.6" height="9.9" rx="2.8" />
+            <rect
+              class="ai-eye-core"
+              x="34.4"
+              y="25.1"
+              width="4.2"
+              height="8.5"
+              rx="2.1"
+              :fill="`url(#${eyeId})`"
+            />
+            <ellipse class="ai-eye-shine" cx="35.7" cy="26.9" rx="0.75" ry="1.15" />
+          </g>
+        </g>
+
+        <g class="ai-expression ai-expression--smile">
+          <path class="ai-smile-glow" d="M23.4 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
+          <path class="ai-smile-glow" d="M31.6 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
+          <path class="ai-smile-eye" d="M23.4 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
+          <path class="ai-smile-eye" d="M31.6 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
+        </g>
+      </g>
+
+      <path class="ai-mouth" d="M28.8 40.3c.8 1.8 1.9 2.7 3.2 2.7s2.4-.9 3.2-2.7" />
+
+      <g class="ai-label">
+        <line class="ai-label-line" x1="16.8" y1="51.4" x2="21.8" y2="51.4" />
+        <line class="ai-label-line" x1="42.2" y1="51.4" x2="47.2" y2="51.4" />
+        <text class="ai-label-text" x="32" y="54.2" text-anchor="middle">AI</text>
+      </g>
+    </svg>
+  </span>
+</template>
+
+<script setup lang="ts">
+import { useId } from "vue";
+
+defineOptions({ name: "AgentAvatar" });
+withDefaults(defineProps<{ complete?: boolean }>(), { complete: false });
+const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+const badgeBaseId = `agent-ai-badge-base-${uid}`;
+const headId = `agent-ai-head-${uid}`;
+const visorId = `agent-ai-visor-${uid}`;
+const eyeId = `agent-ai-eye-${uid}`;
+const leafId = `agent-ai-leaf-${uid}`;
+const earId = `agent-ai-ear-${uid}`;
+const auraId = `agent-ai-aura-${uid}`;
+</script>
+
+<style scoped>
+.agent-ai-avatar {
+  --agent-ai-glass-top: #eefbff;
+  --agent-ai-glass-mid: #cae9f1;
+  --agent-ai-glass-bottom: #8fbdcd;
+  --agent-ai-ring: #77a8b9;
+  --agent-ai-ring-opacity: 0.6;
+  --agent-ai-label: #426d7b;
+
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow:
+    0 6px 16px rgb(55 111 133 / 9%),
+    0 0 16px rgb(99 200 200 / 9%);
+  isolation: isolate;
+}
+
+:global(html.dark .agent-ai-avatar) {
+  --agent-ai-glass-top: #335e6d;
+  --agent-ai-glass-mid: #214452;
+  --agent-ai-glass-bottom: #142f3c;
+  --agent-ai-ring: #8ed6e3;
+  --agent-ai-ring-opacity: 0.85;
+  --agent-ai-label: #c1e7ef;
+
+  box-shadow:
+    0 4px 14px rgb(0 0 0 / 24%),
+    0 0 12px rgb(84 197 221 / 18%);
+}
+
+:global(html.dark .agent-ai-avatar::before) {
+  background: radial-gradient(
+    circle at 48% 50%,
+    rgb(151 229 241 / 25%) 30%,
+    rgb(89 197 218 / 45%) 46%,
+    rgb(55 136 171 / 20%) 61%,
+    transparent 77%
+  );
+}
+
+/* 柔和冰蓝光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
+.agent-ai-avatar::before {
+  position: absolute;
+  inset: -8px;
+  z-index: -1;
+  content: "";
+  background: radial-gradient(
+    circle at 48% 50%,
+    rgb(255 255 255 / 95%) 30%,
+    rgb(208 242 246 / 70%) 46%,
+    rgb(152 209 224 / 30%) 61%,
+    transparent 77%
+  );
+  border-radius: 50%;
+  opacity: 0.204;
+  filter: blur(7.5px);
+  transform: scale(1);
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+}
+
+:global(.agent-ai-launcher:hover .agent-ai-avatar::before) {
+  opacity: 0.288;
+  transform: scale(1.07);
+}
+
+.agent-ai-avatar__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ai-stem {
+  opacity: 0.9;
+  fill: none;
+  stroke: #a5c8ba;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.ai-leaf {
+  filter: drop-shadow(0 1px 2px rgb(48 110 110 / 22%));
+  stroke: #abcabe;
+  stroke-width: 0.7;
+}
+
+.ai-leaf-vein {
+  fill: none;
+  stroke: rgb(133 174 158 / 65%);
+  stroke-width: 0.65;
+  stroke-linecap: round;
+}
+
+.ai-aura {
+  opacity: 0.7;
+}
+
+.ai-ear {
+  stroke: rgb(255 255 255 / 55%);
+  stroke-width: 0.6;
+}
+
+.ai-ear-shade {
+  opacity: 0.5;
+  fill: #d0e5ec;
+}
+
+.ai-head {
+  filter: drop-shadow(0 2px 2.5px rgb(31 73 92 / 25%));
+  stroke: rgb(255 255 255 / 95%);
+  stroke-width: 0.7;
+}
+
+.ai-head-glint {
+  opacity: 0.75;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.ai-visor {
+  filter: drop-shadow(0 0 2px rgb(89 175 192 / 28%));
+  stroke: rgb(255 255 255 / 10%);
+  stroke-width: 0.6;
+}
+
+.ai-visor-glint {
+  fill: none;
+  stroke: rgb(255 255 255 / 22%);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.ai-eyes-track {
+  transform: translate(var(--sop-eye-x, 0), var(--sop-eye-y, 0));
+  transition: transform 0.12s ease-out;
+}
+
+.ai-expression--smile {
+  opacity: 0;
+}
+
+.ai-eye {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: agent-ai-blink 3.6s infinite;
+  /* 首次出现后约一秒内眨眼，之后仍按原周期播放。 */
+  animation-delay: -2.5s;
+}
+
+.ai-eye-glow {
+  opacity: 0.5;
+  fill: #6de0d0;
+}
+
+.ai-eye-core {
+  filter: drop-shadow(0 0 2px rgb(174 248 229 / 95%));
+}
+
+.ai-eye-shine {
+  opacity: 0.95;
+  fill: #fff;
+}
+
+.ai-mouth {
+  fill: none;
+  stroke: #389e98;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+
+.ai-smile-glow {
+  opacity: 0.22;
+  fill: none;
+  stroke: #a0eee2;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+}
+
+.ai-smile-eye {
+  fill: none;
+  stroke: #d5fff5;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.ai-label-line {
+  opacity: 0.92;
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.ai-label-text {
+  font-family: var(--brand-font);
+  font-size: 8.8px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  fill: var(--agent-ai-label);
+}
+
+.agent-ai-avatar.is-complete .ai-expression--open {
+  animation: agent-ai-open-hide 1.6s ease both;
+}
+
+.agent-ai-avatar.is-complete .ai-expression--smile {
+  animation: agent-ai-smile-show 1.6s ease both;
+}
+
+/* 约 3.6 秒一次眨眼，全部由 CSS 驱动，不占用主线程。 */
+@keyframes agent-ai-blink {
+  0%,
+  89%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  91.5%,
+  94% {
+    transform: scaleY(0.08);
+  }
+
+  96% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes agent-ai-open-hide {
+  0%,
+  12% {
+    opacity: 1;
+  }
+
+  16%,
+  84% {
+    opacity: 0;
+  }
+
+  92%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes agent-ai-smile-show {
+  0%,
+  12% {
+    opacity: 0;
+  }
+
+  16%,
+  84% {
+    opacity: 1;
+  }
+
+  92%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 仅为头像眨眼保留原周期，覆盖 SOP 页面统一的动画限速。 */
+  .agent-ai-avatar .ai-eye {
+    animation-duration: 3.6s !important;
+  }
+
+  .agent-ai-avatar.is-complete .ai-expression--open,
+  .agent-ai-avatar.is-complete .ai-expression--smile {
+    animation: none;
+  }
+
+  .ai-eyes-track {
+    transition: none;
+  }
+
+  .agent-ai-avatar::before {
+    transform: none;
+    transition: none;
+  }
+
+  :global(.agent-ai-launcher:hover .agent-ai-avatar::before) {
+    transform: none;
+  }
+}
+</style>

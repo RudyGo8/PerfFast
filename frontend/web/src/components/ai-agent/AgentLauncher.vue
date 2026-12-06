@@ -1,200 +1,338 @@
 <template>
-  <Teleport to="body">
+  <template v-if="allowed">
     <button
-      v-if="allowed && !pageHidden"
-      class="agent-launcher"
+      v-if="!opened || minimized"
+      ref="launcher"
       type="button"
-      aria-label="打开 AI 助手"
-      :aria-expanded="open"
+      class="agent-ai-launcher"
       data-testid="agent-launcher"
-      @click="open = !open"
+      :class="{ 'is-minimized': minimized, 'is-error': loadError, 'is-page-hidden': pageHidden }"
+      :aria-label="launcherLabel"
+      :aria-expanded="opened && !minimized"
+      @click="open"
+      @pointermove="trackEyes"
+      @pointerleave="resetEyes"
+      @blur="resetEyes"
     >
-      <ElIcon :size="20"><ChatDotRound /></ElIcon>
-      <span class="agent-launcher__tip">AI 助手</span>
+      <AgentAvatar class="agent-ai-float" :complete="completed" />
+      <span class="agent-ai-tip" aria-hidden="true">{{ launcherLabel }}</span>
     </button>
-
-    <section
-      v-if="open && allowed"
-      class="agent-floating"
-      :class="{ 'is-minimized': minimized }"
-      data-testid="agent-floating"
-    >
-      <header class="agent-floating__head">
-        <div>
-          <strong>AI 助手</strong>
-          <span>{{ store.sessionTitle || "新会话" }}</span>
-        </div>
-        <div class="agent-floating__actions">
-          <ElButton text circle aria-label="新建会话" @click="store.newSession()">
-            <ElIcon><Plus /></ElIcon>
-          </ElButton>
-          <ElButton text circle aria-label="最小化" @click="minimized = !minimized">
-            <ElIcon><Minus /></ElIcon>
-          </ElButton>
-          <ElButton text circle aria-label="关闭" @click="open = false">
-            <ElIcon><Close /></ElIcon>
-          </ElButton>
-        </div>
-      </header>
-      <AgentChatCore v-show="!minimized" mode="floating" class="agent-floating__body" />
-    </section>
-  </Teleport>
+    <AsyncWindow
+      v-if="opened"
+      :key="generation"
+      :visible="!minimized"
+      :target="target"
+      @minimize="minimize"
+      @close="close"
+      @complete="completed = true"
+      @start="completed = false"
+    />
+    <p v-if="loadError" role="alert" class="agent-ai-load-error">AI 智能分析加载失败，请重试</p>
+  </template>
 </template>
-
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  ref,
+  shallowRef,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+} from "vue";
 import { useRoute } from "vue-router";
-import { ChatDotRound, Close, Minus, Plus } from "@element-plus/icons-vue";
-
-import AgentChatCore from "./AgentChatCore.vue";
-import { useRouteAgentContext } from "./context";
+import { useAgentStore, useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
-import { useAgentStore } from "@stores";
+import { agentPageContext, useRouteAgentContext } from "./context";
+import AgentAvatar from "./AgentAvatar.vue";
 
-defineOptions({ name: "AgentLauncher" });
-
+withDefaults(defineProps<{ target?: string }>(), { target: "body" });
+const emit = defineEmits<{ dockChange: [opened: boolean] }>();
 const route = useRoute();
+const user = useUserStore();
 const store = useAgentStore();
-const open = ref(false);
+const opened = ref(false);
 const minimized = ref(false);
-const viewportWidth = ref(window.innerWidth);
+const loadError = ref(false);
+const completed = ref(false);
+const generation = ref(0);
+const launcher = ref<HTMLButtonElement>();
+const pageHidden = ref(false);
 
 useRouteAgentContext();
 
-const allowed = computed(() => checkPerm("module_ai:agent:query"));
-// 问答页面本身已有完整会话，不再显示重复入口。
-const pageHidden = computed(() => route.name === "AiAgent");
+function syncPageVisibility() {
+  pageHidden.value = document.hidden;
+}
+onMounted(() => {
+  syncPageVisibility();
+  document.addEventListener("visibilitychange", syncPageVisibility);
+});
 
-function onResize() {
-  viewportWidth.value = window.innerWidth;
-  if (viewportWidth.value < 720) minimized.value = false;
+function trackEyes(event: PointerEvent) {
+  const button = event.currentTarget as HTMLElement | null;
+  if (!button || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const rect = button.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = Math.max(
+    -1,
+    Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2))
+  );
+  const y = Math.max(
+    -1,
+    Math.min(1, (event.clientY - rect.top - rect.height / 2) / (rect.height / 2))
+  );
+  // 直接写 CSS 变量，不进入 Vue 响应式，避免悬浮移动引发业务页重渲染。
+  button.style.setProperty("--agent-eye-x", `${(x * 1.3).toFixed(2)}px`);
+  button.style.setProperty("--agent-eye-y", `${(y * 0.8).toFixed(2)}px`);
 }
 
-onMounted(() => window.addEventListener("resize", onResize));
-onBeforeUnmount(() => window.removeEventListener("resize", onResize));
-</script>
+function resetEyes(event: Event) {
+  const button = event.currentTarget as HTMLElement | null;
+  if (!button) return;
+  button.style.setProperty("--agent-eye-x", "0px");
+  button.style.setProperty("--agent-eye-y", "0px");
+}
 
+const launcherLabel = computed(() => (minimized.value ? "恢复 AI 智能分析" : "AI 智能分析"));
+const hasContext = computed(() => !!agentPageContext.page || !!agentPageContext.path);
+// 与 SopFast 一致：入口只出现在业务页；完整问答页已有会话，不再显示重复入口。
+const allowed = computed(
+  () =>
+    !!user.basicInfo.id &&
+    hasContext.value &&
+    route.name !== "AiAgent" &&
+    checkPerm("module_ai:agent:query")
+);
+
+function makeWindow() {
+  return defineAsyncComponent({
+    loader: () => import("./AgentFloatingWindow.vue"),
+    onError(_error, _retry, fail) {
+      opened.value = false;
+      loadError.value = true;
+      fail();
+    },
+  });
+}
+const AsyncWindow = shallowRef(makeWindow());
+
+watch(
+  () => allowed.value && opened.value && !minimized.value && !loadError.value,
+  (value) => emit("dockChange", value),
+  { immediate: true, flush: "sync" }
+);
+
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncPageVisibility);
+  emit("dockChange", false);
+});
+
+function open() {
+  if (loadError.value) AsyncWindow.value = makeWindow();
+  loadError.value = false;
+  completed.value = false;
+  opened.value = true;
+  minimized.value = false;
+}
+
+function focusLauncher() {
+  void nextTick(() => launcher.value?.focus());
+}
+
+function minimize() {
+  minimized.value = true;
+  focusLauncher();
+}
+
+function close(restoreFocus = true) {
+  opened.value = false;
+  minimized.value = false;
+  if (restoreFocus) focusLauncher();
+}
+
+// 真实一轮对话完成后播放一次微笑；手动停止或失败不触发。
+watch(
+  () => store.busy,
+  (busy, wasBusy) => {
+    if (busy) {
+      completed.value = false;
+      return;
+    }
+    if (!wasBusy) return;
+    const last = store.messages[store.messages.length - 1];
+    if (last?.role === "assistant" && String(last.content || "").trim() && !last.error) {
+      completed.value = true;
+    }
+  }
+);
+
+// 权限撤回、账号更换或进入完整问答页时关闭私有窗口；业务页切换保持会话与开关状态。
+watch(
+  () => [allowed.value, user.basicInfo.id, user.prems.join("|"), user.basicInfo.is_superuser],
+  ([isAllowed]) => {
+    if (!isAllowed) {
+      close(false);
+      generation.value++;
+      loadError.value = false;
+      completed.value = false;
+    }
+  },
+  { flush: "sync" }
+);
+</script>
 <style scoped>
-.agent-launcher {
+.agent-ai-launcher {
   position: fixed;
-  right: 20px;
-  bottom: 28px;
-  z-index: 2100;
-  display: grid;
-  place-items: center;
+  /* 与 SopFast 一致：相对旧位置（38%）上移 100px，短屏用 96px 兜底避免贴顶。 */
+  top: max(96px, calc(38% - 100px));
+  right: 16px;
+  z-index: 1800;
+  box-sizing: border-box;
   width: 46px;
   height: 46px;
-  color: var(--el-color-white);
+  padding: 0;
   cursor: pointer;
-  background: var(--el-color-primary);
+  background: transparent;
   border: 0;
   border-radius: 50%;
-  box-shadow: 0 8px 22px var(--el-color-primary-light-5);
+  transform: translateY(-50%);
   transition:
     transform 0.18s ease,
-    box-shadow 0.18s ease;
+    filter 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.agent-launcher:hover {
-  box-shadow: 0 10px 26px var(--el-color-primary-light-3);
-  transform: translateY(-2px);
+.agent-ai-launcher:hover {
+  filter: brightness(1.03) saturate(1.04);
+  transform: translateY(-50%) scale(1.06);
 }
 
-.agent-launcher:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 3px;
+.agent-ai-launcher:active {
+  transform: translateY(-50%) scale(0.98);
 }
 
-.agent-launcher__tip {
+.agent-ai-launcher:focus-visible {
+  outline: 2px solid var(--brand-orange);
+  outline-offset: 4px;
+}
+
+.agent-ai-launcher.is-error {
+  box-shadow: 0 0 0 2px rgb(244 63 94 / 62%);
+}
+
+.agent-ai-launcher.is-minimized :deep(.agent-ai-avatar::before) {
+  opacity: 0.165;
+}
+
+.agent-ai-float {
+  pointer-events: none;
+  animation: agent-ai-float 14s ease-in-out infinite;
+}
+
+.agent-ai-launcher:is(:hover, :focus-visible, .is-page-hidden) .agent-ai-float {
+  animation-play-state: paused;
+}
+
+/* 前 2 秒升起、再用 2 秒回落，剩余 10 秒保持原位。 */
+@keyframes agent-ai-float {
+  0%,
+  28.571429%,
+  100% {
+    transform: translateY(0);
+  }
+
+  14.285714% {
+    transform: translateY(-8px);
+  }
+}
+
+.agent-ai-tip {
   position: absolute;
-  right: calc(100% + 10px);
-  padding: 5px 9px;
-  font-size: 12px;
+  top: 50%;
+  right: calc(100% + 12px);
+  padding: 6px 10px;
+  font: 500 12px/1.5 var(--brand-font);
   color: var(--el-text-color-primary);
   white-space: nowrap;
   pointer-events: none;
   background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
+  border: 1px solid var(--brand-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 10%);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transform: translate(4px, -50%);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
 }
 
-.agent-launcher:hover .agent-launcher__tip,
-.agent-launcher:focus-visible .agent-launcher__tip {
-  opacity: 1;
-}
-
-.agent-floating {
-  position: fixed;
-  right: 20px;
-  bottom: 86px;
-  z-index: 2100;
-  display: flex;
-  flex-direction: column;
-  width: min(430px, calc(100vw - 32px));
-  height: min(640px, calc(100vh - 120px));
-  overflow: hidden;
+.agent-ai-tip::after {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: 6px;
+  height: 6px;
+  content: "";
   background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 14px;
-  box-shadow: 0 18px 48px rgb(0 0 0 / 16%);
+  border-top: 1px solid var(--brand-border);
+  border-right: 1px solid var(--brand-border);
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
-.agent-floating.is-minimized {
-  height: auto;
+.agent-ai-launcher:hover .agent-ai-tip,
+.agent-ai-launcher:focus-visible .agent-ai-tip {
+  opacity: 1;
+  transform: translate(0, -50%);
 }
 
-.agent-floating__head {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--el-fill-color-lighter);
-  border-bottom: 1px solid var(--el-border-color-lighter);
+.agent-ai-load-error {
+  position: fixed;
+  top: calc(max(96px, calc(38% - 100px)) + 34px);
+  right: 16px;
+  z-index: 1800;
+  max-width: 240px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-color-danger);
+  background: var(--el-bg-color);
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 35%, var(--brand-border));
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 8%);
 }
 
-.agent-floating__head > div:first-child {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.agent-floating__head strong {
-  font-size: 13px;
-}
-
-.agent-floating__head span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-
-.agent-floating__actions {
-  display: flex;
-  flex: none;
-  gap: 2px;
-}
-
-.agent-floating__body {
-  flex: 1;
-  min-height: 0;
-}
-
-@media (width < 480px) {
-  .agent-launcher {
-    right: 12px;
-    bottom: 18px;
+@media (width < 600px) {
+  .agent-ai-launcher {
+    right: 10px;
+    width: 40px;
+    height: 40px;
   }
 
-  .agent-floating {
-    right: 8px;
-    bottom: 74px;
-    width: calc(100vw - 16px);
-    height: min(560px, calc(100vh - 100px));
+  .agent-ai-tip {
+    right: calc(100% + 8px);
+  }
+
+  .agent-ai-load-error {
+    top: calc(max(96px, calc(38% - 100px)) + 28px);
+    right: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-ai-float {
+    animation: none;
+  }
+
+  .agent-ai-launcher,
+  .agent-ai-tip {
+    transition: none;
+  }
+
+  .agent-ai-launcher:hover,
+  .agent-ai-launcher:active {
+    transform: translateY(-50%);
   }
 }
 </style>

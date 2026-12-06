@@ -233,6 +233,11 @@ Service 与权限/数据范围，统一输入输出 Schema、证据事实与来�
 清单与验收见 `docs/ai/perf-business-tools-p4.md`；增量测试：
 `uv run pytest tests/test_perf_ai_tools.py -q`。
 
+全局悬浮助手已按 SopFast 最新 feature 的停靠布局对齐（头像入口、右侧停靠窗、
+最小化/关闭、跨页保持、深浅主题与窄屏）。对照截图与验收见
+`docs/ai/floating-assistant-parity.md`；浏览器验收：
+`pnpm exec playwright test playwright/floating-parity.spec.ts --project=operations`。
+
 ---
 
 ## 6. RAG 向量检索
