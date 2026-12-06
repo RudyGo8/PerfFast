@@ -105,6 +105,22 @@ def create_async_engine_and_session(db_url: str = settings.ASYNC_DB_URI) -> tupl
 engine = create_sync_engine()
 async_engine, async_db_session = create_async_engine_and_session()
 
+
+async def release_db_session(db: AsyncSession) -> None:
+    """等待外部服务（LLM/Embedding/HTTP）前归还数据库连接。
+
+    仅对 ``db_getter`` 创建的请求会话生效（``info["request_managed"]``）；其它
+    调用方自己持有 ``session.begin()`` 上下文时不做任何事，避免破坏其事务。
+    仅用于只读阶段：回滚当前事务并关闭会话，连接立即回到池中；同一会话后续
+    查询会自动开启新事务。调用方不得在此之前存在未提交的写入。
+    """
+    if not db.info.get("request_managed"):
+        return
+    if db.in_transaction():
+        await db.rollback()
+    await db.close()
+
+
 async def create_tables() -> None:
     """创建数据库表（根据 ORM metadata）。
 

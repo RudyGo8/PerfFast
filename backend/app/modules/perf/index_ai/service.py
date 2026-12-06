@@ -18,6 +18,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_schema import AuthSchema
+from app.core.database import release_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
@@ -368,6 +369,7 @@ class IndexAdvisorService:
         except Exception as exc:
             logger.warning(f"指标推荐模型不可用 错误类型={type(exc).__name__}")
             return None
+        await release_db_session(self.db)
         context = {
             "keyword": data.keyword,
             "dept_name": dept_name,
@@ -413,6 +415,7 @@ class IndexAdvisorService:
         summary = ""
         try:
             model, model_name = await load_chat_model(self.db)
+            await release_db_session(self.db)
             messages = [
                 SystemMessage(content=SYSTEM_PROMPT),
                 HumanMessage(
@@ -714,6 +717,7 @@ class IndexAdvisorService:
             model, model_name = await load_chat_model(self.db)
         except Exception:
             return ""
+        await release_db_session(self.db)
         context = {
             "draft": {"name": data.name, "definition": data.definition, "target_ref": data.target_ref},
             "similar": [
@@ -783,6 +787,7 @@ class IndexAdvisorService:
         warnings = list(recommendation.warnings)
         try:
             model, model_name = await load_chat_model(self.db)
+            await release_db_session(self.db)
             context = {
                 "description": data.description,
                 "dept_name": recommendation.scope.get("dept_name", ""),

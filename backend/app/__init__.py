@@ -55,7 +55,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
 
     try:
         from app.modules.ai.agent.worker import stop_agent_worker
+        from app.modules.ai.rag.embedding import close_embedding_client
         await stop_agent_worker()
+        await close_embedding_client()
         await SchedulerUtil.shutdown(wait=True)
         logger.info("✅ 定时任务调度器已关闭")
         await redis_connect(app, status=False)

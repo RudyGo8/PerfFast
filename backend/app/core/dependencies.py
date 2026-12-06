@@ -13,7 +13,7 @@ from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
 from app.core.admin import is_admin_identity
 from app.core.base_schema import AuthSchema, CoreUserSchema
-from app.core.database import async_db_session
+from app.core.database import async_db_session, release_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.core.redis_crud import RedisCURD
@@ -23,11 +23,23 @@ from app.core.security import OAuth2Schema, decode_access_token
 async def db_getter() -> AsyncGenerator[AsyncSession, None]:
     """数据库会话 — 请求级生命周期管理。
 
-    一个 HTTP 请求内所有 SQL 共享同一个事务：要么全成功，要么全失败。
+    一个 HTTP 请求内所有 SQL 默认共享同一个事务：要么全成功，要么全失败。
     读操作也走这个事务（牺牲一点 MVCC 隔离换取读已写一致性）。
+
+    长耗时 AI 接口可在等待外部服务前调用 ``release_db_session`` 归还连接，
+    会话仍可继续使用，下一次查询自动开启新事务；因此这里不使用
+    ``session.begin()`` 上下文（它会禁止关闭后复用）。
     """
-    async with async_db_session() as session, session.begin():
-        yield session
+    async with async_db_session() as session:
+        session.info["request_managed"] = True
+        try:
+            yield session
+        except BaseException:
+            await session.rollback()
+            raise
+        else:
+            if session.in_transaction():
+                await session.commit()
 
 
 async def redis_getter(request: Request) -> Redis:
@@ -48,7 +60,11 @@ async def get_current_user(
     token: str = Depends(OAuth2Schema),
 ) -> AuthSchema:
     """获取当前用户"""
-    return await _authenticate(token, db, redis)
+    auth = await _authenticate(token, db, redis)
+    # 认证只读：立即归还连接，业务查询会自动开启新事务。
+    # 这样 SSE 等长连接在模型生成期间也不会占住连接池。
+    await release_db_session(db)
+    return auth
 
 
 async def _authenticate(
