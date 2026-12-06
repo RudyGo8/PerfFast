@@ -16,15 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
 from app.core.logger import logger
+from app.modules.ai.rag.chunker import lexical_embedding
 from app.modules.ai.rag.embedding import embed_texts
-from app.modules.ai.rag.service import RagService
 from app.modules.ai.rag.store import VectorStore
 from app.modules.perf.index.constants import normalize_index_type
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index.schema import IndexDuplicateItem
 
 INDEX_TENANT = "perf_index"
-CATALOG_FILENAME = "perf-index-catalog"
+CATALOG_PREFIX = "perf-index:"
 _INDEX_MARKER = re.compile(r"\[INDEX:(\d+)\]")
 _CACHE_TTL_SECONDS = 300
 # 语义查重阈值：低于该值只作为关键词命中，不报“疑似重复”。
@@ -66,7 +66,7 @@ class IndexSemanticCatalog:
 
     @classmethod
     async def ensure_synced(cls, db: AsyncSession) -> bool:
-        """指标目录变化后按内容哈希重建一次；失败时返回 False 由调用方降级。"""
+        """每个指标写成一个独立文档，保证稠密相似度按指标而不是按目录块计算。"""
         if not _enabled():
             return False
         rows = list(
@@ -83,18 +83,41 @@ class IndexSemanticCatalog:
         )
         if not rows:
             return False
-        content = cls.catalog_text(rows)
-        digest = sha256(content.encode("utf-8")).hexdigest()
+        documents = {
+            f"{CATALOG_PREFIX}{row.id}": cls.catalog_text([row]) for row in rows
+        }
+        digest = sha256("\n".join(f"{name}\n{text}" for name, text in documents.items()).encode("utf-8")).hexdigest()
         if cls._cache and cls._cache[0] == digest and monotonic() - cls._cache[1] < _CACHE_TTL_SECONDS:
             return True
         try:
-            await RagService.ingest_document(
-                db,
-                filename=CATALOG_FILENAME,
-                content=content,
-                file_type="index_catalog",
-                tenant_id=INDEX_TENANT,
-            )
+            existing = await VectorStore.document_stats(db, tenant_id=INDEX_TENANT)
+            for item in existing:
+                filename = str(item.get("filename") or "")
+                if filename.startswith(CATALOG_PREFIX) or filename == "perf-index-catalog":
+                    await VectorStore.delete_document(db, tenant_id=INDEX_TENANT, filename=filename)
+            names = list(documents)
+            vectors = await embed_texts([documents[name] for name in names])
+            for name, vector in zip(names, vectors, strict=True):
+                text = documents[name]
+                await VectorStore.replace_document(
+                    db,
+                    tenant_id=INDEX_TENANT,
+                    filename=name,
+                    children=[
+                        {
+                            "chunk_id": name,
+                            "text": text,
+                            "filename": name,
+                            "file_type": "index_catalog",
+                            "page_number": None,
+                            "parent_chunk_id": "",
+                            "chunk_level": 1,
+                            "dense_embedding": vector,
+                            "sparse_embedding": lexical_embedding(text),
+                        }
+                    ],
+                    parents=[],
+                )
         except Exception as exc:
             logger.warning(f"指标目录向量化失败 错误类型={type(exc).__name__}")
             return False
@@ -126,7 +149,7 @@ class IndexSemanticCatalog:
     async def semantic_duplicates(
         cls,
         db: AsyncSession,
-        name: str,
+        query: str,
         *,
         top_k: int = 5,
         threshold: float = SEMANTIC_DUPLICATE_THRESHOLD,
@@ -134,7 +157,7 @@ class IndexSemanticCatalog:
         """语义查重；同名精确匹配由调用方负责，这里只返回相似指标。"""
         matched = [
             (index_id, score)
-            for index_id, score in await cls.search_dense(db, name, top_k=top_k)
+            for index_id, score in await cls.search_dense(db, query, top_k=top_k)
             if score >= threshold
         ]
         if not matched:

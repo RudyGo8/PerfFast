@@ -12,6 +12,7 @@ import json
 import re
 from datetime import UTC, datetime
 from decimal import Decimal
+from time import perf_counter
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,16 +34,20 @@ from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
 
 from .schema import (
+    DuplicateReview,
     IndexDraftFields,
     IndexDraftOut,
     IndexDraftRequest,
     IndexDraftReview,
+    IndexDuplicateCheckOut,
+    IndexDuplicateCheckRequest,
     IndexQualityCheckRequest,
     IndexQualityIssue,
     IndexQualityOut,
     IndexRecommendation,
     IndexRecommendOut,
     IndexRecommendRequest,
+    IndexSimilarItem,
     QualityReview,
     RecommendationReview,
 )
@@ -569,6 +574,188 @@ class IndexAdvisorService:
             add("duplicate", "指标查重", "pass", "未发现同名或高相似指标。")
         return issues
 
+    async def duplicates(self, data: IndexDuplicateCheckRequest) -> IndexDuplicateCheckOut:
+        """名称 + 定义 + 公式混合查重：精确同名优先，向量相似度真实可核验。"""
+        started = perf_counter()
+        library = IndexLibraryService(self.auth, self.db)
+        exact_result = await library.exact_duplicates(data.name)
+        exact = list(exact_result.matches)
+        exact_ids = {item.id for item in exact}
+        query = "\n".join(part for part in [data.name, data.definition, data.target_ref] if part.strip())
+        warnings: list[str] = []
+        similar: list[IndexSimilarItem] = [
+            IndexSimilarItem(
+                id=item.id,
+                uuid=item.uuid,
+                name=item.name,
+                code=item.code,
+                index_type=item.index_type,
+                definition=item.definition,
+                status=item.status,
+                version=item.version,
+                similarity=1.0,
+                match_type="exact",
+                level="high",
+                difference="名称完全一致；请优先复用已有指标，或发起变更申请。",
+                suggestion="复用或变更已有指标，避免重复新增。",
+            )
+            for item in exact
+        ]
+        semantic_items: list[IndexSimilarItem] = []
+        source: str = "exact"
+        if query.strip():
+            try:
+                semantic = await IndexSemanticCatalog.semantic_duplicates(
+                    self.db, query, top_k=max(6, len(exact) + 3), threshold=0.5
+                )
+            except Exception as exc:
+                logger.warning(f"指标语义查重失败 错误类型={type(exc).__name__}")
+                semantic = []
+                warnings.append("向量检索不可用，已降级为关键词与精确查重")
+            for item in semantic:
+                if item.id in exact_ids:
+                    continue
+                score = float(item.similarity or 0)
+                level = "high" if score >= 0.8 else "medium" if score >= 0.55 else "low"
+                semantic_items.append(
+                    IndexSimilarItem(
+                        id=item.id,
+                        uuid=item.uuid,
+                        name=item.name,
+                        code=item.code,
+                        index_type=item.index_type,
+                        definition=item.definition,
+                        status=item.status,
+                        version=item.version,
+                        similarity=round(score, 4),
+                        match_type="semantic",
+                        level=level,
+                        difference="名称/口径与草稿接近，请核对统计对象、周期与取数源。",
+                        suggestion="相似度高时优先复用，确需新增请在定义中说明差异。",
+                    )
+                )
+            if semantic_items:
+                source = "vector"
+        if not semantic_items:
+            keyword_items = await self._keyword_similar(data, exact_ids)
+            if keyword_items:
+                semantic_items = keyword_items
+                if source != "vector":
+                    source = "keyword"
+        similar.extend(semantic_items)
+        model_name = await self._duplicate_differences(data, similar)
+        if not model_name and any(item.level in {"high", "medium"} for item in similar):
+            warnings.append("模型不可用，口径差异已按规则生成")
+        has_risk = bool(exact) or any(item.level == "high" for item in similar)
+        facts = [
+            _fact("同名指标数量", data.name, len(exact), "条", path="exact"),
+            *[
+                _fact("指标语义相似度", item.name, item.similarity, "比例", path=f"similar[{position}]")
+                for position, item in enumerate(similar)
+                if item.similarity is not None and item.match_type != "exact"
+            ],
+        ]
+        _, report, _ = _evidence_payload(
+            {"dept_id": data.dept_id, "period_code": await self._period_code(None)},
+            facts,
+            tool_name="index_duplicates",
+        )
+        return IndexDuplicateCheckOut(
+            name=data.name,
+            exact=exact,
+            similar=similar,
+            has_risk=has_risk,
+            source=source,  # type: ignore[arg-type]
+            warnings=warnings,
+            model=model_name,
+            facts=facts,
+            evidence=report,
+            elapsed_ms=int((perf_counter() - started) * 1000),
+            generated_at=datetime.now(UTC).isoformat(),
+        )
+
+    async def _keyword_similar(
+        self, data: IndexDuplicateCheckRequest, exact_ids: set[int]
+    ) -> list[IndexSimilarItem]:
+        """向量不可用时的关键词降级：只返回名称命中的真实指标，不伪造相似度。"""
+        page = await IndexLibraryService(self.auth, self.db).page(
+            1,
+            8,
+            IndexQueryParam(keyword=data.name, status=0, usable=True, dept_id=data.dept_id),
+        )
+        return [
+            IndexSimilarItem(
+                id=item.id,
+                uuid=getattr(item, "uuid", None),
+                name=item.name,
+                code=item.code,
+                index_type=item.index_type,
+                category=item.category,
+                definition=item.definition,
+                status=item.status,
+                version=item.version,
+                similarity=None,
+                match_type="keyword",
+                level="keyword",
+                difference="关键词命中；未能计算语义相似度，请人工核对口径。",
+                suggestion="核对定义、周期与取数源后再决定复用或新增。",
+            )
+            for item in page.items
+            if item.id not in exact_ids
+        ]
+
+    async def _duplicate_differences(
+        self, data: IndexDuplicateCheckRequest, items: list[IndexSimilarItem]
+    ) -> str:
+        review_items = [item for item in items if item.level in {"high", "medium"}][:6]
+        if not review_items:
+            return ""
+        try:
+            model, model_name = await load_chat_model(self.db)
+        except Exception:
+            return ""
+        context = {
+            "draft": {"name": data.name, "definition": data.definition, "target_ref": data.target_ref},
+            "similar": [
+                {
+                    "index_id": item.id,
+                    "name": item.name,
+                    "definition": item.definition,
+                    "similarity": item.similarity,
+                }
+                for item in review_items
+            ],
+        }
+        messages = [
+            SystemMessage(
+                content=(
+                    "你是企业指标治理助手。只比较给定草稿与真实指标库候选的名称和定义，"
+                    "指出口径、周期、对象或取数源的差异；不得编造相似度或新指标。"
+                )
+            ),
+            HumanMessage(
+                content=(
+                    "为每个相似指标写一句口径差异和一句处理建议；相似度已由系统计算，不要改写。"
+                    "只返回 JSON。\n" + json.dumps(context, ensure_ascii=False)
+                )
+            ),
+        ]
+        try:
+            parsed: DuplicateReview = await budgeted_call(
+                model, messages, schema=DuplicateReview, output_tokens=3000
+            )
+        except Exception as exc:
+            logger.warning(f"指标口径差异 LLM 失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
+            return ""
+        by_id = {item.index_id: item for item in parsed.items}
+        for item in items:
+            review = by_id.get(item.id)
+            if review and review.difference.strip():
+                item.difference = review.difference.strip()
+            if review and review.suggestion.strip():
+                item.suggestion = review.suggestion.strip()
+        return model_name
+
     async def generate_draft(self, data: IndexDraftRequest) -> IndexDraftOut:
         """把自然语言描述变成新增表单草稿；只在内存返回，不落库、不提交。"""
         recommendation = await self.recommend(
@@ -748,6 +935,7 @@ for _name, _extractor in (
     ("index_recommend", _extract_recommend),
     ("index_quality", _extract_quality),
     ("index_draft", _extract_quality),
+    ("index_duplicates", _extract_quality),
 ):
     try:
         register_evidence_extractor(_name)(_extractor)

@@ -133,7 +133,7 @@
       </ElCard>
     </template>
 
-    <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" />
+    <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
     <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
   </div>
 </template>
@@ -418,6 +418,13 @@ const detailItem = ref<PerfIndexItem | null>(null);
 function openDetail(row: PerfIndexItem) {
   detailItem.value = row;
   detailVisible.value = true;
+}
+
+/** AI 查重结果里的“查看原指标”：按 ID 取详情后复用现有抽屉。 */
+async function openAdvisorDetail(id: number) {
+  const response = await PerfIndexAPI.getIndexDetail(id);
+  const item = response.data?.data;
+  if (item) openDetail(item);
 }
 
 // ── 新增 / 变更 / 废弃 ──

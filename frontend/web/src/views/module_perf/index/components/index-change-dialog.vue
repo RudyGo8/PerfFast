@@ -52,42 +52,165 @@
           type="textarea"
           :rows="2"
           resize="none"
-          maxlength="2000"
+          maxlength="500"
+          show-word-limit
           placeholder="例如：我想衡量研发部门的项目交付效率"
-          :disabled="aiLoading"
+          :disabled="aiLoading || duplicateLoading"
           class="index-ai-assist__input"
           @keydown.ctrl.enter.prevent="generateDraft"
         />
         <div class="index-ai-assist__foot">
-          <span>根据业务描述生成指标内容，申请责任部门仍由系统解析</span>
-          <ElButton
-            type="primary"
-            :loading="aiLoading"
-            :disabled="!aiDescription.trim() || aiLoading"
-            @click="generateDraft"
-          >
-            智能生成
-          </ElButton>
+          <span>基于自然语言描述生成建议，查重使用真实指标库与向量检索</span>
+          <div class="index-ai-assist__actions">
+            <ElButton
+              type="primary"
+              :icon="MagicStick"
+              :loading="aiLoading"
+              :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
+              @click="generateDraft"
+            >
+              智能生成
+            </ElButton>
+            <ElButton
+              :icon="Search"
+              :loading="duplicateLoading"
+              :disabled="!formData.name?.trim() || aiLoading || duplicateLoading"
+              @click="checkDuplicates(false)"
+            >
+              AI 查重
+            </ElButton>
+          </div>
         </div>
         <ElAlert v-if="aiError" type="error" :closable="false" show-icon class="mt-2">
           {{ aiError }}
         </ElAlert>
-        <div v-if="aiResult" class="index-ai-assist__result">
-          <span>
-            依据：{{ aiResult.basis_name || "指标库无直接匹配" }}
-            <template v-if="aiResult.reason"> · {{ aiResult.reason }}</template>
-          </span>
-          <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
-        </div>
-        <ElAlert
-          v-if="aiResult?.warnings?.length"
-          type="warning"
-          :closable="false"
-          show-icon
-          class="mt-2"
-        >
-          {{ aiResult.warnings.join("；") }}
+        <ElAlert v-if="duplicateError" type="error" :closable="false" show-icon class="mt-2">
+          {{ duplicateError }}
         </ElAlert>
+
+        <div v-if="aiHasContent" class="index-ai-tabs" role="tablist" aria-label="AI 结果">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="aiTab === 'generation'"
+            :class="{ 'is-active': aiTab === 'generation' }"
+            @click="aiTab = 'generation'"
+          >
+            生成结果
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="aiTab === 'similar'"
+            :class="{ 'is-active': aiTab === 'similar' }"
+            @click="aiTab = 'similar'"
+          >
+            相似指标
+            <span v-if="duplicateResult?.similar?.length" class="index-ai-tabs__count">
+              {{ duplicateResult.similar.length }}
+            </span>
+          </button>
+        </div>
+
+        <div v-show="aiTab === 'generation' && aiHasContent" class="index-ai-pane">
+          <div v-if="aiResult" class="index-ai-assist__result">
+            <span>
+              依据：{{ aiResult.basis_name || "指标库无直接匹配" }}
+              <template v-if="aiResult.reason"> · {{ aiResult.reason }}</template>
+            </span>
+            <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
+          </div>
+          <p v-else class="index-ai-empty">使用上方输入生成指标草稿。</p>
+          <ElAlert
+            v-if="aiResult?.warnings?.length"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="mt-2"
+          >
+            {{ aiResult.warnings.join("；") }}
+          </ElAlert>
+        </div>
+
+        <div v-show="aiTab === 'similar' && aiHasContent" class="index-ai-pane">
+          <div v-if="duplicateLoading" class="index-ai-empty">正在检索指标库并计算语义相似度…</div>
+          <template v-else-if="duplicateResult">
+            <p class="index-ai-similar__summary">
+              为你找到 {{ duplicateResult.similar.length }} 个相似指标，建议优先参考或复用：
+              <span class="index-ai-similar__meta">
+                {{ duplicateSourceLabel }} · {{ (duplicateResult.elapsed_ms / 1000).toFixed(1) }}s
+              </span>
+            </p>
+            <ElAlert
+              v-if="duplicateResult.warnings?.length"
+              type="warning"
+              :closable="false"
+              show-icon
+              class="mb-2"
+            >
+              {{ duplicateResult.warnings.join("；") }}
+            </ElAlert>
+            <div v-if="duplicateResult.has_risk" class="index-ai-risk">
+              <span>存在重复风险，提交前需确认是复用已有指标还是继续新增。</span>
+              <ElButton
+                v-if="!aiDuplicateAccepted"
+                type="warning"
+                size="small"
+                @click="confirmContinue"
+              >
+                确认继续新增
+              </ElButton>
+              <ElTag v-else type="success" size="small" effect="plain">已确认继续新增</ElTag>
+            </div>
+            <ul v-if="duplicateResult.similar.length" class="index-ai-similar">
+              <li
+                v-for="item in duplicateResult.similar"
+                :key="item.id"
+                class="index-ai-similar__item"
+              >
+                <div class="index-ai-similar__head">
+                  <FaSvgIcon
+                    class="index-ai-similar__icon"
+                    :icon="
+                      item.match_type === 'exact' ? 'ri:error-warning-line' : 'ri:file-search-line'
+                    "
+                  />
+                  <strong>{{ item.name }}</strong>
+                  <span v-if="item.code" class="index-ai-similar__code">{{ item.code }}</span>
+                  <span class="index-ai-similar__score">{{ similarityLabel(item) }}</span>
+                  <ElTag size="small" effect="plain" :type="similarityTagType(item)">
+                    {{ similarityLevelLabel(item) }}
+                  </ElTag>
+                </div>
+                <p class="index-ai-similar__definition">{{ item.definition || "暂无定义" }}</p>
+                <p v-if="item.difference" class="index-ai-similar__difference">
+                  口径差异：{{ item.difference }}
+                </p>
+                <p v-if="item.suggestion" class="index-ai-similar__suggestion">
+                  建议：{{ item.suggestion }}
+                </p>
+                <div class="index-ai-similar__actions">
+                  <ElButton link type="primary" size="small" @click="viewSimilar(item)">
+                    查看原指标
+                  </ElButton>
+                  <ElButton
+                    v-if="canChangeExisting"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="changeSimilar(item)"
+                  >
+                    发起变更申请
+                  </ElButton>
+                </div>
+              </li>
+            </ul>
+            <p v-else class="index-ai-empty">未发现同名或语义相似指标。</p>
+          </template>
+          <p v-else class="index-ai-empty">
+            点击「AI 查重」检查当前名称、定义与计算公式；也可先智能生成再自动查重。
+          </p>
+        </div>
       </div>
     </section>
 
@@ -211,18 +334,26 @@ import PerfIndexAPI, {
   type PerfIndexItem,
 } from "@/api/module_perf/index";
 import PerfIdentityAPI from "@/api/module_perf/identity";
-import IndexAIAPI, { type IndexAiDraftResult } from "@/api/module_perf/index-ai";
+import IndexAIAPI, {
+  type IndexAiDraftResult,
+  type IndexAiDuplicateResult,
+  type IndexAiSimilarItem,
+} from "@/api/module_perf/index-ai";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
 import { ElAlert, ElButton, ElMessage, ElMessageBox } from "element-plus";
+import { MagicStick, Search } from "@element-plus/icons-vue";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
 import { useIndexMeta } from "./use-index-meta";
 
-const emit = defineEmits<{ saved: [mode: "create" | "update"] }>();
+const emit = defineEmits<{
+  saved: [mode: "create" | "update"];
+  viewIndex: [id: number];
+}>();
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
@@ -316,6 +447,24 @@ const aiDescription = ref("");
 const aiLoading = ref(false);
 const aiError = ref("");
 const aiResult = ref<IndexAiDraftResult | null>(null);
+const aiTab = ref<"generation" | "similar">("generation");
+const duplicateLoading = ref(false);
+const duplicateError = ref("");
+const duplicateResult = ref<IndexAiDuplicateResult | null>(null);
+const duplicateSignature = ref("");
+const aiDuplicateAccepted = ref(false);
+let applyingAi = false;
+
+const aiHasContent = computed(
+  () =>
+    !!aiResult.value || !!duplicateResult.value || duplicateLoading.value || !!duplicateError.value
+);
+const duplicateSourceLabel = computed(() => {
+  const source = duplicateResult.value?.source;
+  if (source === "vector") return "向量检索";
+  if (source === "keyword") return "关键词降级";
+  return "精确查重";
+});
 
 const formRules = computed(() => ({
   name: [
@@ -491,6 +640,12 @@ async function openCreate() {
   aiLoading.value = false;
   aiError.value = "";
   aiResult.value = null;
+  aiTab.value = "generation";
+  duplicateLoading.value = false;
+  duplicateError.value = "";
+  duplicateResult.value = null;
+  duplicateSignature.value = "";
+  aiDuplicateAccepted.value = false;
   await loadIdentityDept();
   await handleOpenDialog("create");
   formData.value.request_id = newRequestId();
@@ -509,6 +664,99 @@ const aiFieldLabels: Record<string, string> = {
 };
 
 /** 把 AI 草稿写入现有表单；申请责任部门与审批字段不参与回填。 */
+function duplicateInputSignature(): string {
+  return JSON.stringify({
+    name: formData.value.name?.trim() || "",
+    definition: formData.value.definition?.trim() || "",
+    target_ref: formData.value.target_ref?.trim() || "",
+    index_type: formData.value.index_type || "",
+  });
+}
+
+function similarityLabel(item: IndexAiSimilarItem): string {
+  if (item.match_type === "exact") return "100% 匹配";
+  if (item.similarity == null) return "关键词匹配";
+  return `${Math.round(item.similarity * 100)}% 匹配`;
+}
+
+function similarityLevelLabel(item: IndexAiSimilarItem): string {
+  if (item.match_type === "exact" || item.level === "high") return "建议复用";
+  if (item.level === "keyword") return "关键词命中";
+  return "可参考";
+}
+
+function similarityTagType(item: IndexAiSimilarItem): "warning" | "info" {
+  return item.match_type === "exact" || item.level === "high" ? "warning" : "info";
+}
+
+async function checkDuplicates(auto = false) {
+  const name = formData.value.name?.trim() || "";
+  if (!name) {
+    if (!auto) ElMessage.warning("请先填写指标名称");
+    return;
+  }
+  if (duplicateLoading.value) return;
+  const signature = duplicateInputSignature();
+  duplicateLoading.value = true;
+  duplicateError.value = "";
+  try {
+    const response = await IndexAIAPI.checkDuplicates({
+      name,
+      definition: formData.value.definition?.trim() || "",
+      target_ref: formData.value.target_ref?.trim() || "",
+      dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
+    });
+    // 请求期间表单又被修改时，旧结果作废。
+    if (signature !== duplicateInputSignature()) return;
+    const result = response.data?.data;
+    if (!result) throw new Error("AI 查重未返回结果");
+    duplicateResult.value = result;
+    duplicateSignature.value = signature;
+    aiDuplicateAccepted.value = false;
+    aiTab.value = result.similar.length ? "similar" : "generation";
+  } catch (exc: any) {
+    duplicateError.value = exc?.message || "AI 查重失败，请稍后重试";
+  } finally {
+    duplicateLoading.value = false;
+  }
+}
+
+function confirmContinue() {
+  aiDuplicateAccepted.value = true;
+  ElMessage.success("已确认继续新增；提交时仍会执行精确查重与审批校验");
+}
+
+function viewSimilar(item: IndexAiSimilarItem) {
+  emit("viewIndex", item.id);
+}
+
+async function changeSimilar(item: IndexAiSimilarItem) {
+  await startChangeFromDuplicate({
+    id: item.id,
+    uuid: item.uuid,
+    name: item.name,
+    code: item.code,
+    index_type: item.index_type,
+    definition: item.definition,
+    status: item.status,
+    version: item.version,
+  });
+}
+
+watch(
+  duplicateInputSignature,
+  (signature) => {
+    if (applyingAi) return;
+    if (duplicateResult.value && signature !== duplicateSignature.value) {
+      duplicateResult.value = null;
+      duplicateSignature.value = "";
+      aiDuplicateAccepted.value = false;
+      if (aiTab.value === "similar") aiTab.value = "generation";
+    }
+  },
+  { flush: "sync" }
+);
+
 async function generateDraft() {
   const description = aiDescription.value.trim();
   if (!description || aiLoading.value) return;
@@ -551,10 +799,13 @@ async function generateDraft() {
         return;
       }
     }
+    applyingAi = true;
     Object.assign(formData.value, prefill);
     // 责任部门由系统解析，AI 结果不得改写。
     formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
-    ElMessage.success("已填入指标草稿，请核对后提交");
+    applyingAi = false;
+    ElMessage.success("已填入指标草稿，正在自动查重");
+    void checkDuplicates(true);
   } catch (exc: any) {
     aiError.value = exc?.message || "AI 生成失败，请稍后重试";
   } finally {
@@ -593,6 +844,22 @@ async function handleFormSubmit() {
   if (dialog.type !== "create") {
     await handleSubmit();
     return;
+  }
+  if (
+    duplicateResult.value?.has_risk &&
+    duplicateSignature.value === duplicateInputSignature() &&
+    !aiDuplicateAccepted.value
+  ) {
+    try {
+      await ElMessageBox.confirm(
+        "AI 查重发现同名或高度相似指标。请优先复用或发起变更；如确需新增，请确认后继续。",
+        "指标查重提醒",
+        { confirmButtonText: "仍然继续", cancelButtonText: "返回核对", type: "warning" }
+      );
+      aiDuplicateAccepted.value = true;
+    } catch {
+      return;
+    }
   }
   const name = formData.value.name?.trim();
   if (!name) {
@@ -842,6 +1109,176 @@ defineExpose({ openCreate, openEdit });
   .index-ai-assist__foot {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+</style>
+<style scoped>
+.index-ai-assist__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.index-ai-tabs {
+  display: flex;
+  gap: 18px;
+  margin-top: 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.index-ai-tabs button {
+  padding: 5px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.index-ai-tabs button.is-active {
+  font-weight: 600;
+  color: var(--el-color-primary);
+  border-bottom-color: var(--el-color-primary);
+}
+
+.index-ai-tabs__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  font-size: 10px;
+  color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  border-radius: 8px;
+}
+
+.index-ai-pane {
+  padding-top: 10px;
+}
+
+.index-ai-empty {
+  padding: 10px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-bg-color);
+  border: 1px dashed var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.index-ai-similar__summary {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+
+.index-ai-similar__meta {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+
+.index-ai-similar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.index-ai-similar__item {
+  padding: 9px 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.index-ai-similar__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.index-ai-similar__icon {
+  color: var(--el-color-primary);
+}
+
+.index-ai-similar__head strong {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+.index-ai-similar__code {
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+
+.index-ai-similar__score {
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+  border-radius: 8px;
+}
+
+.index-ai-similar__definition {
+  display: -webkit-box;
+  margin: 5px 0 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-regular);
+  -webkit-box-orient: vertical;
+}
+
+.index-ai-similar__difference,
+.index-ai-similar__suggestion {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+
+.index-ai-similar__suggestion {
+  color: var(--el-color-warning-dark-2);
+}
+
+.index-ai-similar__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.index-ai-risk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--el-color-warning-dark-2);
+  background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-warning) 30%, var(--el-border-color-lighter));
+  border-radius: 8px;
+}
+
+@media (width < 600px) {
+  .index-ai-assist__foot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .index-ai-assist__actions {
+    justify-content: flex-end;
+    width: 100%;
   }
 }
 </style>

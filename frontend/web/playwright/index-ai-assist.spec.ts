@@ -64,6 +64,29 @@ async function openCreateDialog(page: Page) {
       body: JSON.stringify({ code: 0, msg: "ok", data: DRAFT }),
     })
   );
+  // 生成后会自动查重；这里固定为空结果，避免浏览器验收依赖真实模型/向量库。
+  await page.route("**/api/v1/perf/index/ai/duplicates", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 0,
+        data: {
+          name: DRAFT.draft.name,
+          exact: [],
+          similar: [],
+          has_risk: false,
+          source: "vector",
+          warnings: [],
+          model: "glm-5.3",
+          facts: [],
+          evidence: [],
+          elapsed_ms: 20,
+          generated_at: "",
+        },
+      }),
+    })
+  );
   await page.goto("/#/index/management");
   const tour = page.locator(".el-tour");
   await tour.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});

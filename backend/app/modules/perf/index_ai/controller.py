@@ -14,6 +14,8 @@ from app.core.router_class import OperationLogRoute
 from .schema import (
     IndexDraftOut,
     IndexDraftRequest,
+    IndexDuplicateCheckOut,
+    IndexDuplicateCheckRequest,
     IndexQualityCheckRequest,
     IndexQualityOut,
     IndexRecommendOut,
@@ -52,6 +54,20 @@ async def generate_index_draft_controller(
 ) -> JSONResponse:
     result = await IndexAdvisorService(auth, db).generate_draft(data)
     return SuccessResponse(data=result, msg="AI 草稿生成完成")
+
+
+@PerfIndexAiRouter.post(
+    "/duplicates",
+    summary="AI 语义查重：名称+定义+公式混合检索",
+    response_model=ResponseSchema[IndexDuplicateCheckOut],
+)
+async def check_index_duplicates_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexDuplicateCheckRequest, Body(description="待查重指标")],
+) -> JSONResponse:
+    result = await IndexAdvisorService(auth, db).duplicates(data)
+    return SuccessResponse(data=result, msg="指标查重完成")
 
 
 @PerfIndexAiRouter.post(

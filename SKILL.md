@@ -243,6 +243,11 @@ P4.2.1 起「新增指标」弹窗提供可折叠的 AI 辅助填写：自然语
 说明见 `docs/ai/index-ai-assist-p4-2-1.md`；增量测试：
 `uv run pytest tests/test_perf_index_ai.py -q`，
 `pnpm exec playwright test playwright/index-ai-assist.spec.ts --project=operations`。
+P4.2.2 起新增指标弹窗提供 AI 语义查重：名称+定义+公式真实 pgvector 混合检索、
+精确查重、口径差异与相似指标 Tab；提交风险确认与原有审批治理并存。
+说明见 `docs/ai/index-ai-duplicates-p4-2-2.md`；增量测试：
+`uv run pytest tests/test_perf_index_ai.py -q`，
+`pnpm exec playwright test playwright/index-ai-duplicates.spec.ts --project=operations`。
 
 ---
 

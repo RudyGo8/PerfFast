@@ -610,6 +610,10 @@ class IndexLibraryService:
         result.semantic_matches = await self.semantic_duplicates(name)
         return result
 
+    async def exact_duplicates(self, name: str) -> IndexDuplicateOutSchema:
+        """只做归一化精确查重，不触发向量检索；供 AI 查重与既有查重共用。"""
+        return await self._duplicate_snapshot(name)
+
     async def semantic_duplicates(self, name: str) -> list[IndexDuplicateItem]:
         """AI 语义查重：复用 RAG pgvector；未启用或无相似项时返回空列表。"""
         from app.modules.perf.index_ai.semantic import IndexSemanticCatalog

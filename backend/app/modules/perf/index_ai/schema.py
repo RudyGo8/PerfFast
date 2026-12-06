@@ -101,6 +101,63 @@ class IndexQualityOut(BaseModel):
     generated_at: str = ""
 
 
+class IndexDuplicateCheckRequest(BaseModel):
+    """AI 语义查重输入：名称、定义与目标参考共同决定相似度。"""
+
+    name: str = Field(..., min_length=1, max_length=500)
+    definition: str = Field(default="", max_length=5000)
+    target_ref: str = Field(default="", max_length=5000)
+    category: str = Field(default="", max_length=100)
+    dept_id: int | None = Field(default=None, ge=1)
+
+
+class IndexSimilarItem(BaseModel):
+    """相似指标及真实相似度/口径差异；similarity 为空表示关键词降级结果。"""
+
+    id: int
+    uuid: str | None = None
+    name: str
+    code: str | None = None
+    index_type: str = ""
+    category: str = ""
+    definition: str | None = None
+    status: int = 0
+    version: int = 1
+    similarity: float | None = None
+    match_type: Literal["exact", "semantic", "keyword"] = "semantic"
+    level: Literal["high", "medium", "low", "keyword"] = "medium"
+    difference: str = ""
+    suggestion: str = ""
+
+
+class IndexDuplicateCheckOut(BaseModel):
+    """查重结果；exact 为精确同名，similar 为语义/关键词相似。"""
+
+    name: str
+    exact: list[IndexDuplicateItem] = Field(default_factory=list)
+    similar: list[IndexSimilarItem] = Field(default_factory=list)
+    has_risk: bool = False
+    source: Literal["vector", "keyword", "exact"] = "exact"
+    warnings: list[str] = Field(default_factory=list)
+    model: str = ""
+    facts: list[dict] = Field(default_factory=list)
+    evidence: list[dict] = Field(default_factory=list)
+    elapsed_ms: int = 0
+    generated_at: str = ""
+
+
+class _DuplicateDifference(BaseModel):
+    index_id: int
+    difference: str = ""
+    suggestion: str = ""
+
+
+class DuplicateReview(BaseModel):
+    """LLM 只补充口径差异与建议，不改变真实检索分。"""
+
+    items: list[_DuplicateDifference] = Field(default_factory=list)
+
+
 class IndexDraftRequest(BaseModel):
     """新增指标弹窗的 AI 辅助填写输入。"""
 

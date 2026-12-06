@@ -197,3 +197,87 @@ def test_evidence_book_verifies_recommendation_fact():
     book = EvidenceBook("t")
     book.add("index_recommend", payload)
     assert book.report()[0]["verification_status"] == "verified"
+
+
+async def test_duplicates_uses_real_vector_score_and_evidence(monkeypatch):
+    from app.modules.perf.index.schema import IndexDuplicateItem, IndexDuplicateOutSchema
+    from app.modules.perf.index_ai import service as service_module
+    from app.modules.perf.index_ai.schema import IndexDuplicateCheckRequest
+
+    advisor = _service()
+
+    async def exact(_self, name):
+        return IndexDuplicateOutSchema(name=name, normalized_name=name, matches=[])
+
+    async def semantic(_db, _query, **_kwargs):
+        return [
+            IndexDuplicateItem(
+                id=7,
+                name="准时交付率（OTD）",
+                code="B018",
+                index_type="业务指标",
+                definition="统计订单准时交付占比",
+                status=0,
+                version=1,
+                similarity=0.91,
+                match_type="semantic",
+            )
+        ]
+
+    async def no_model(_db):
+        raise RuntimeError("model unavailable")
+
+    import app.modules.perf.index.library_service as library_module
+
+    monkeypatch.setattr(library_module.IndexLibraryService, "exact_duplicates", exact)
+    monkeypatch.setattr(service_module.IndexSemanticCatalog, "semantic_duplicates", semantic)
+    monkeypatch.setattr(service_module, "load_chat_model", no_model)
+
+    result = await advisor.duplicates(
+        IndexDuplicateCheckRequest(name="研发项目按时交付率", definition="研发项目按时交付占比")
+    )
+    assert result.source == "vector"
+    assert result.has_risk is True
+    assert result.similar[0].similarity == 0.91
+    assert result.similar[0].level == "high"
+    assert result.similar[0].difference
+    assert result.evidence[0]["verification_status"] == "verified"
+    assert result.elapsed_ms >= 0
+
+
+async def test_duplicates_falls_back_to_keyword_without_fake_similarity(monkeypatch):
+    from app.modules.perf.index.schema import IndexDuplicateOutSchema
+    from app.modules.perf.index_ai import service as service_module
+    from app.modules.perf.index_ai.schema import IndexDuplicateCheckRequest
+
+    advisor = _service()
+    item = _candidate(id=8, name="研发交付数量", definition="统计研发项目交付数量")
+
+    async def exact(_self, name):
+        return IndexDuplicateOutSchema(name=name, normalized_name=name, matches=[])
+
+    async def semantic(_db, _query, **_kwargs):
+        return []
+
+    async def keyword(_self, page_no, page_size, search):
+        from app.core.base_schema import PageResultSchema
+
+        return PageResultSchema(page_no=1, page_size=8, total=1, has_next=False, items=[item])
+
+    async def no_model(_db):
+        raise RuntimeError("model unavailable")
+
+    import app.modules.perf.index.library_service as library_module
+
+    monkeypatch.setattr(library_module.IndexLibraryService, "exact_duplicates", exact)
+    monkeypatch.setattr(library_module.IndexLibraryService, "page", keyword)
+    monkeypatch.setattr(service_module.IndexSemanticCatalog, "semantic_duplicates", semantic)
+    monkeypatch.setattr(service_module, "load_chat_model", no_model)
+
+    result = await advisor.duplicates(
+        IndexDuplicateCheckRequest(name="研发交付数量", definition="统计研发项目交付数量")
+    )
+    assert result.source == "keyword"
+    assert result.similar[0].similarity is None
+    assert result.similar[0].match_type == "keyword"
+    assert result.has_risk is False
