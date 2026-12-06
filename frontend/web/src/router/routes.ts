@@ -222,7 +222,8 @@ export const staticRoutes: AppRouteRecordRaw[] = [
         path: "home",
         name: HOME_ROUTE_NAME,
         component: () => import("@views/dashboard/home/index.vue"),
-        meta: HOME_MENU_META,
+        // shellRoute：壳层页不是业务功能，AI 悬浮助手等入口只在业务页出现。
+        meta: { ...HOME_MENU_META, shellRoute: true },
       },
       // 隐藏的壳层路由：个人中心
       {
@@ -233,7 +234,12 @@ export const staticRoutes: AppRouteRecordRaw[] = [
           {
             path: "profile",
             name: "FastlinkProfile",
-            meta: { title: $t("menus.system.userCenter"), icon: "ri:user-line", hidden: true },
+            meta: {
+              title: $t("menus.system.userCenter"),
+              icon: "ri:user-line",
+              hidden: true,
+              shellRoute: true,
+            },
             component: () => import("@views/fastlink/current/profile.vue"),
           },
         ],

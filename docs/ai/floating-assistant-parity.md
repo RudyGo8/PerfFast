@@ -26,8 +26,9 @@
   与 SopFast 同结构。
 - 最小化：销毁窗口内容、收起停靠栏，入口恢复；再次点击恢复同一会话。
 - 关闭：收起停靠栏，保留 store 中的会话与消息。
-- 跨页面：布局级组件不随路由卸载，窗口与消息保持；范围栏随当前页面更新。
-  进入完整问答页或权限/账号变化时自动关闭。
+- 跨页面：与 SopFast 一致，切换路由即收起浮窗，只有再次点击入口才展开；
+  会话与消息保留在 store 中，重新展开可见上一轮内容，范围栏随当前页面更新。
+  进入首页/个人中心等壳层页、完整问答页或权限/账号变化时同样收起。
 - 主题：全部使用 `--brand-*`、`--el-*` 与 `color-mix`；`html.dark` 下窗口边框、
   阴影、头像变量均按 SopFast 定义。
 - 响应式：`width <= 1100px` 时工作区改为上下分区，助手占下方 52% 高度，
@@ -38,6 +39,9 @@
 ## 3. 与 PerfFast 的适配
 
 - 权限：`module_ai:agent:query`；完整问答页（`AiAgent`）隐藏入口。
+- 页面范围：与 SopFast 一致，入口只出现在业务页。兜底上下文对所有路由都成立，
+  因此壳层页（`meta.shellRoute`：首页 `/home`、个人中心 `/fastlink/profile`）要显式排除，
+  否则首页也会出现悬浮入口。
 - 上下文：复用 `agentPageContext`（页面、标题、实体、筛选）；范围栏只展示
   当前页面与筛选，不复制业务响应。
 - 状态：复用 `useAgentStore`；浮窗与问答页共享会话、流式消息、Trace、证据与预算。
@@ -53,10 +57,11 @@
 
 ```text
 Playwright（operations，Chromium）
-  floating-parity.spec.ts   3 passed
+  floating-parity.spec.ts   4 passed
     - 入口/展开/最小化三态：PerfFast vs SopFast 几何与样式断言
     - 窄屏上下停靠：两系统 dock 宽度一致、页面无横向溢出
-    - 最小化恢复与跨页面状态保持
+    - 切换页面收起浮窗、最小化恢复与会话保留（工作台 → 指标库）
+    - 首页不出现入口，业务页显示
   agent-console.spec.ts     3 passed（P3 回归，选择器已更新）
 
 Vitest
@@ -83,7 +88,7 @@ eslint（新增/修改文件）                            通过
 | `02-perf-expanded.png` / `05-sop-expanded.png` | 两系统展开态 |
 | `03-perf-minimized.png` / `06-sop-minimized.png` | 两系统最小化 |
 | `02b-perf-dark.png` / `05b-sop-dark.png` | 深色主题 |
-| `07-perf-cross-page.png` | 跨页面保持 |
+| `07-perf-cross-page.png` | 切换页面后入口保留、浮窗收起 |
 | `08-perf-narrow.png` / `09-sop-narrow.png` | 1000px 窄屏上下停靠 |
 | `10-real-answer.png` / `11-real-evidence.png` | 真实模型回答与证据页签 |
 | `12-real-minimized.png` | 真实回答后最小化 |

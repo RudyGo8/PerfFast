@@ -9,8 +9,8 @@
         </radialGradient>
         <linearGradient :id="headId" x1="20" y1="16" x2="44" y2="46" gradientUnits="userSpaceOnUse">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="0.7" stop-color="#fdfefe" />
-          <stop offset="1" stop-color="#eef5f8" />
+          <stop offset="0.7" stop-color="#fefdff" />
+          <stop offset="1" stop-color="#f1e9fb" />
         </linearGradient>
         <linearGradient
           :id="visorId"
@@ -25,22 +25,22 @@
         </linearGradient>
         <linearGradient :id="eyeId" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="0.45" stop-color="#a5f1e5" />
-          <stop offset="1" stop-color="#46cbb9" />
+          <stop offset="0.45" stop-color="#c4b5fd" />
+          <stop offset="1" stop-color="#8b6be0" />
         </linearGradient>
         <linearGradient :id="leafId" x1="32" y1="10" x2="32" y2="20" gradientUnits="userSpaceOnUse">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="0.6" stop-color="#f2fbf7" />
-          <stop offset="1" stop-color="#cce9df" />
+          <stop offset="0.6" stop-color="#f7f3ff" />
+          <stop offset="1" stop-color="#d9ccf2" />
         </linearGradient>
         <radialGradient :id="earId" cx="35%" cy="30%" r="75%">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="1" stop-color="#eef5f8" />
+          <stop offset="1" stop-color="#f1e9fb" />
         </radialGradient>
         <radialGradient :id="auraId" cx="50%" cy="50%" r="50%">
-          <stop offset="0" stop-color="#d8f6f8" stop-opacity="0.06" />
-          <stop offset="0.55" stop-color="#d8f6f8" stop-opacity="0.03" />
-          <stop offset="1" stop-color="#b0e4eb" stop-opacity="0" />
+          <stop offset="0" stop-color="#e4dafb" stop-opacity="0.06" />
+          <stop offset="0.55" stop-color="#e4dafb" stop-opacity="0.03" />
+          <stop offset="1" stop-color="#b49af0" stop-opacity="0" />
         </radialGradient>
       </defs>
 
@@ -175,12 +175,12 @@ const auraId = `agent-ai-aura-${uid}`;
 
 <style scoped>
 .agent-ai-avatar {
-  --agent-ai-glass-top: #eefbff;
-  --agent-ai-glass-mid: #cae9f1;
-  --agent-ai-glass-bottom: #8fbdcd;
-  --agent-ai-ring: #77a8b9;
+  --agent-ai-glass-top: #f5f0ff;
+  --agent-ai-glass-mid: #ddd0f7;
+  --agent-ai-glass-bottom: #b19adb;
+  --agent-ai-ring: #9b82c8;
   --agent-ai-ring-opacity: 0.6;
-  --agent-ai-label: #426d7b;
+  --agent-ai-label: #6d4ba3;
 
   position: relative;
   display: block;
@@ -188,35 +188,35 @@ const auraId = `agent-ai-aura-${uid}`;
   height: 100%;
   border-radius: 50%;
   box-shadow:
-    0 6px 16px rgb(55 111 133 / 9%),
-    0 0 16px rgb(99 200 200 / 9%);
+    0 6px 16px rgb(109 75 163 / 9%),
+    0 0 16px rgb(196 181 253 / 9%);
   isolation: isolate;
 }
 
 :global(html.dark .agent-ai-avatar) {
-  --agent-ai-glass-top: #335e6d;
-  --agent-ai-glass-mid: #214452;
-  --agent-ai-glass-bottom: #142f3c;
-  --agent-ai-ring: #8ed6e3;
+  --agent-ai-glass-top: #51416f;
+  --agent-ai-glass-mid: #382950;
+  --agent-ai-glass-bottom: #241b38;
+  --agent-ai-ring: #b49af0;
   --agent-ai-ring-opacity: 0.85;
-  --agent-ai-label: #c1e7ef;
+  --agent-ai-label: #ddd6fe;
 
   box-shadow:
     0 4px 14px rgb(0 0 0 / 24%),
-    0 0 12px rgb(84 197 221 / 18%);
+    0 0 12px rgb(180 154 240 / 18%);
 }
 
 :global(html.dark .agent-ai-avatar::before) {
   background: radial-gradient(
     circle at 48% 50%,
-    rgb(151 229 241 / 25%) 30%,
-    rgb(89 197 218 / 45%) 46%,
-    rgb(55 136 171 / 20%) 61%,
+    rgb(196 181 253 / 25%) 30%,
+    rgb(155 130 200 / 45%) 46%,
+    rgb(109 75 163 / 20%) 61%,
     transparent 77%
   );
 }
 
-/* 柔和冰蓝光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
+/* 柔和冰紫光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
 .agent-ai-avatar::before {
   position: absolute;
   inset: -8px;
@@ -225,8 +225,8 @@ const auraId = `agent-ai-aura-${uid}`;
   background: radial-gradient(
     circle at 48% 50%,
     rgb(255 255 255 / 95%) 30%,
-    rgb(208 242 246 / 70%) 46%,
-    rgb(152 209 224 / 30%) 61%,
+    rgb(237 233 254 / 70%) 46%,
+    rgb(196 181 253 / 30%) 61%,
     transparent 77%
   );
   border-radius: 50%;
@@ -253,20 +253,20 @@ const auraId = `agent-ai-aura-${uid}`;
 .ai-stem {
   opacity: 0.9;
   fill: none;
-  stroke: #a5c8ba;
+  stroke: #a98fcb;
   stroke-width: 1.2;
   stroke-linecap: round;
 }
 
 .ai-leaf {
-  filter: drop-shadow(0 1px 2px rgb(48 110 110 / 22%));
-  stroke: #abcabe;
+  filter: drop-shadow(0 1px 2px rgb(80 55 120 / 22%));
+  stroke: #b49ad6;
   stroke-width: 0.7;
 }
 
 .ai-leaf-vein {
   fill: none;
-  stroke: rgb(133 174 158 / 65%);
+  stroke: rgb(155 130 200 / 65%);
   stroke-width: 0.65;
   stroke-linecap: round;
 }
@@ -282,11 +282,11 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-ear-shade {
   opacity: 0.5;
-  fill: #d0e5ec;
+  fill: #d9ccf2;
 }
 
 .ai-head {
-  filter: drop-shadow(0 2px 2.5px rgb(31 73 92 / 25%));
+  filter: drop-shadow(0 2px 2.5px rgb(60 36 92 / 25%));
   stroke: rgb(255 255 255 / 95%);
   stroke-width: 0.7;
 }
@@ -300,7 +300,7 @@ const auraId = `agent-ai-aura-${uid}`;
 }
 
 .ai-visor {
-  filter: drop-shadow(0 0 2px rgb(89 175 192 / 28%));
+  filter: drop-shadow(0 0 2px rgb(139 107 200 / 28%));
   stroke: rgb(255 255 255 / 10%);
   stroke-width: 0.6;
 }
@@ -331,11 +331,11 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-eye-glow {
   opacity: 0.5;
-  fill: #6de0d0;
+  fill: #b49af0;
 }
 
 .ai-eye-core {
-  filter: drop-shadow(0 0 2px rgb(174 248 229 / 95%));
+  filter: drop-shadow(0 0 2px rgb(196 181 253 / 95%));
 }
 
 .ai-eye-shine {
@@ -345,7 +345,7 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-mouth {
   fill: none;
-  stroke: #389e98;
+  stroke: #7c5ac4;
   stroke-width: 1.3;
   stroke-linecap: round;
 }
@@ -353,14 +353,14 @@ const auraId = `agent-ai-aura-${uid}`;
 .ai-smile-glow {
   opacity: 0.22;
   fill: none;
-  stroke: #a0eee2;
+  stroke: #c4b5fd;
   stroke-width: 5.5;
   stroke-linecap: round;
 }
 
 .ai-smile-eye {
   fill: none;
-  stroke: #d5fff5;
+  stroke: #ede9fe;
   stroke-width: 2;
   stroke-linecap: round;
 }

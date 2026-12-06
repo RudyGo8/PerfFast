@@ -248,7 +248,8 @@ test.describe("P3 AI 交互体系", () => {
     test.skip(test.info().project.name !== "operations", "全局验收只需要跑一次");
     await injectSuperAuth(page);
     await mockAgentApis(page);
-    await goto(page, "#/home");
+    // 首页是壳层页（meta.shellRoute），不出现悬浮入口；验收进业务页「工作台」。
+    await goto(page, "#/dashboard");
     const launcher = page.getByTestId("agent-launcher");
     await expect(launcher).toBeVisible({ timeout: 20_000 });
     await launcher.click();

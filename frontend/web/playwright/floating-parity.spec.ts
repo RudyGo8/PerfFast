@@ -98,18 +98,12 @@ async function mockAgentApis(page: Page) {
   );
 }
 
+const sidebar = (page: Page) => page.locator("#app-sidebar");
+
+/** 首页是壳层页（meta.shellRoute），没有悬浮入口：验收统一直接进业务页「工作台」。 */
 async function gotoPerf(page: Page) {
-  await page.goto("/#/home");
-  const tour = page.locator(".el-tour");
-  await tour.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
-  if (await tour.count()) {
-    const skip = tour.getByRole("button", { name: /跳过|Skip/i });
-    if (await skip.count())
-      await skip
-        .first()
-        .click({ timeout: 2000 })
-        .catch(() => {});
-  }
+  await page.goto("/#/dashboard");
+  await expect(page.getByTestId("agent-launcher")).toBeVisible({ timeout: 20_000 });
 }
 
 const SOP_MENUS = [
@@ -303,7 +297,7 @@ test.describe("全局悬浮助手与 SopFast 对齐", () => {
     await page.screenshot({ path: join(SHOT_DIR, "09-sop-narrow.png") });
   });
 
-  test("最小化恢复与跨页面状态保持", async ({ page }) => {
+  test("切换页面收起浮窗、最小化恢复与会话保留", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "交互验收只需要跑一次");
     await injectSuperAuth(page);
     await mockAgentApis(page);
@@ -319,17 +313,45 @@ test.describe("全局悬浮助手与 SopFast 对齐", () => {
       timeout: 20_000,
     });
 
-    await page.locator("#app-sidebar .el-menu-item").filter({ hasText: "工作台" }).first().click();
+    // 与 SopFast 一致：切到其他页面不保留展开的浮窗，只保留入口。
+    await sidebar(page).locator(".el-sub-menu__title", { hasText: "指标管理" }).first().click();
+    await sidebar(page).locator(".el-menu-item", { hasText: "指标库" }).first().click();
+    await page.waitForURL(/#\/index\/library/, { timeout: 15_000 });
+    await expect(floating).toHaveCount(0);
+    await expect(page.getByTestId("agent-dock")).toBeHidden();
+    await expect(launcher).toBeVisible();
+    await page.screenshot({ path: join(SHOT_DIR, "07-perf-cross-page.png") });
+
+    // 再次点击入口才展开，上一轮的会话与消息仍在 store 中。
+    await launcher.click();
     await expect(floating).toBeVisible();
     await expect(floating.locator(".ai-turn.is-assistant")).toContainText("跨页回答保持");
-    await expect(page.getByTestId("agent-dock")).toBeVisible();
-    await page.screenshot({ path: join(SHOT_DIR, "07-perf-cross-page.png") });
 
     await floating.getByRole("button", { name: "最小化" }).click();
     await expect(floating).toHaveCount(0);
     await expect(page.getByTestId("agent-dock")).toBeHidden();
-    await expect(launcher).toBeVisible();
     await launcher.click();
     await expect(floating).toBeVisible();
+  });
+
+  test("首页不出现悬浮入口，只有业务页显示", async ({ page }) => {
+    test.skip(test.info().project.name !== "operations", "入口可见性验收只需要跑一次");
+    await injectSuperAuth(page);
+    await mockAgentApis(page);
+    await page.goto("/#/home");
+    await expect(
+      sidebar(page).locator(".el-menu-item", { hasText: "工作台" }).first()
+    ).toBeVisible();
+    // 与 SopFast 一致：壳层首页不发布业务语境，入口与窗口都不出现。
+    await expect(page.locator(".agent-ai-launcher")).toHaveCount(0);
+    await expect(page.locator(".agent-ai-window")).toHaveCount(0);
+
+    await sidebar(page).locator(".el-menu-item", { hasText: "工作台" }).first().click();
+    await page.waitForURL(/#\/dashboard/, { timeout: 15_000 });
+    await expect(page.getByTestId("agent-launcher")).toBeVisible();
+
+    await sidebar(page).locator(".el-menu-item", { hasText: "首页" }).first().click();
+    await page.waitForURL(/#\/home/, { timeout: 15_000 });
+    await expect(page.locator(".agent-ai-launcher")).toHaveCount(0);
   });
 });

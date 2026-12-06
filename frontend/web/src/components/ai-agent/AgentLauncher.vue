@@ -105,11 +105,13 @@ function resetEyes(event: Event) {
 
 const launcherLabel = computed(() => (minimized.value ? "恢复 AI 智能分析" : "AI 智能分析"));
 const hasContext = computed(() => !!agentPageContext.page || !!agentPageContext.path);
-// 与 SopFast 一致：入口只出现在业务页；完整问答页已有会话，不再显示重复入口。
+// 与 SopFast 一致：入口只出现在业务页。兜底上下文对所有路由都成立，
+// 因此壳层页（meta.shellRoute：首页、个人中心）与已有完整会话的问答页要显式排除。
 const allowed = computed(
   () =>
     !!user.basicInfo.id &&
     hasContext.value &&
+    !route.meta.shellRoute &&
     route.name !== "AiAgent" &&
     checkPerm("module_ai:agent:query")
 );
@@ -162,6 +164,15 @@ function close(restoreFocus = true) {
   if (restoreFocus) focusLauncher();
 }
 
+// 与 SopFast 一致：切换页面即收起浮窗，只有再次点击入口才显示；会话与消息保留在 store。
+watch(
+  () => route.path,
+  () => {
+    if (opened.value) close(false);
+  },
+  { flush: "sync" }
+);
+
 // 真实一轮对话完成后播放一次微笑；手动停止或失败不触发。
 watch(
   () => store.busy,
@@ -178,7 +189,7 @@ watch(
   }
 );
 
-// 权限撤回、账号更换或进入完整问答页时关闭私有窗口；业务页切换保持会话与开关状态。
+// 权限撤回、账号更换或进入完整问答页时关闭私有窗口。
 watch(
   () => [allowed.value, user.basicInfo.id, user.prems.join("|"), user.basicInfo.is_superuser],
   ([isAllowed]) => {
