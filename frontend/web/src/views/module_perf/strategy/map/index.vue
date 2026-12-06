@@ -275,7 +275,15 @@
           @viewport-change="onViewportChange"
         >
           <template #node-map="{ id, data, selected }">
-            <PerfStrategyMapNode :data="data" :selected="selected" @toggle="toggleNode(id)" />
+            <PerfStrategyMapNode
+              :data="data"
+              :selected="selected"
+              :active="selectedId === id"
+              :dimmed="!!highlightIds && !highlightIds.has(id)"
+              :chain="!!chainIds?.has(id)"
+              :matched="matches.matched.has(id)"
+              @toggle="toggleNode(id)"
+            />
           </template>
           <FaFlowCanvasTools :pattern-color="patternColor" :show-controls="false" />
         </VueFlow>
@@ -629,17 +637,14 @@ const flowNodes = computed<Node<MapNodeData>[]>(() =>
     id: item.id,
     type: "map",
     position: positions.value[item.id] ?? { x: 0, y: 0 },
-    data: {
-      ...item.data,
-      dimmed: !!highlightIds.value && !highlightIds.value.has(item.id),
-      chain: !!chainIds.value?.has(item.id),
-      matched: matches.value.matched.has(item.id),
-      active: selectedId.value === item.id,
-    },
+    // 交互态（选中/高亮/链路）通过节点插槽 props 传入，节点对象只随树与布局变化，
+    // 否则每次点击都会重建整张图的节点数据，Vue Flow 需要逐节点重新 diff。
+    data: item.data,
     draggable: true,
     selectable: false,
     focusable: false,
-    zIndex: item.data.level === "company" ? 3 : selectedId.value === item.id ? 2 : 1,
+    // 选中节点的层级交给 CSS（:has(.is-active)），节点对象不随选中变化
+    zIndex: item.data.level === "company" ? 3 : undefined,
   }))
 );
 
@@ -1049,14 +1054,21 @@ async function loadDashboard() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await PerfStrategyAPI.getDashboard({ include_options: true });
+    // 首屏一次请求拿齐选项、默认周期与完整树，不再「仪表盘 → 树」串行两次往返
+    const res = await PerfStrategyAPI.getMap({
+      level: "full",
+      period: period.value || undefined,
+      // 未选周期时由服务端决定默认季度，避免客户端 q3 覆盖服务端结论
+      quarter: period.value ? quarter.value : undefined,
+      dept_name: deptName.value || undefined,
+    });
     if (seq !== dashboardSeq) return;
     const snapshot = res.data.data;
-    options.value = snapshot.options ?? undefined;
+    options.value = snapshot.options;
     period.value = snapshot.period ?? "";
     quarter.value = snapshot.quarter;
     if (snapshot.period) periodQuarterCache.set(snapshot.period, snapshot.quarter);
-    await reloadTree(false, "entry");
+    await applyTree(snapshot.tree ?? [], "entry");
   } catch (err) {
     if (seq === dashboardSeq) {
       error.value = err instanceof Error ? err.message : t("module_perf.common.errorDesc");
@@ -1097,6 +1109,25 @@ async function onPeriodChange(value: string) {
   }
 }
 
+async function applyTree(
+  nodes: PerfStrategyNode[],
+  focus: "entry" | "fit" | "none",
+  expandBranches = false,
+  resetExpansion = false
+) {
+  tree.value = nodes;
+  const valid = expandableIds(nodes);
+  let next = resetExpansion
+    ? new Set<string>()
+    : new Set([...expanded.value].filter((id) => valid.has(id)));
+  if (expandBranches) next = expandableIds(nodes);
+  if (!next.size && nodes.length) next = defaultExpandedIds(nodes);
+  expanded.value = next;
+  manualPositions.value = {};
+  if (focus === "entry") await focusEntry();
+  else if (focus === "fit") requestFit();
+}
+
 async function reloadTree(
   expandBranches = false,
   focus: "entry" | "fit" | "none" = "none",
@@ -1117,18 +1148,7 @@ async function reloadTree(
       dept_name: deptName.value || undefined,
     });
     if (seq !== treeSeq) return;
-    const nodes = res.data.data ?? [];
-    tree.value = nodes;
-    const valid = expandableIds(nodes);
-    let next = resetExpansion
-      ? new Set<string>()
-      : new Set([...expanded.value].filter((id) => valid.has(id)));
-    if (expandBranches) next = expandableIds(nodes);
-    if (!next.size && nodes.length) next = defaultExpandedIds(nodes);
-    expanded.value = next;
-    manualPositions.value = {};
-    if (focus === "entry") await focusEntry();
-    else if (focus === "fit") requestFit();
+    await applyTree(res.data.data ?? [], focus, expandBranches, resetExpansion);
   } catch (err) {
     if (seq === treeSeq) {
       error.value = err instanceof Error ? err.message : t("module_perf.common.errorDesc");
@@ -1412,6 +1432,11 @@ onMounted(() => {
   padding: 0;
   background: transparent;
   border: none;
+}
+
+/* 选中节点压在相邻节点之上；状态类在节点组件内部，故用 :has 选择 */
+.map-flow :deep(.vue-flow__node:has(.map-node.is-active)) {
+  z-index: 2;
 }
 
 .map-columns {

@@ -10,10 +10,10 @@
       `is-${data.level}`,
       data.state ? `state-${data.state}` : '',
       {
-        'is-dimmed': data.dimmed,
-        'is-chain': data.chain,
-        'is-matched': data.matched,
-        'is-active': data.active || selected,
+        'is-dimmed': dimmed,
+        'is-chain': chain,
+        'is-matched': matched,
+        'is-active': active || selected,
       },
     ]"
     :style="{ width: `${data.width}px`, height: `${data.height}px` }"
@@ -94,7 +94,17 @@ import { ArrowDown, ArrowRight } from "@element-plus/icons-vue";
 const props = defineProps<{
   data: MapNodeData;
   selected?: boolean;
+  /** 选中/筛选等交互态由地图页按节点传入，避免重建整张节点数据对象 */
+  active?: boolean;
+  dimmed?: boolean;
+  chain?: boolean;
+  matched?: boolean;
 }>();
+
+const active = computed(() => props.active === true);
+const dimmed = computed(() => props.dimmed === true);
+const chain = computed(() => props.chain === true);
+const matched = computed(() => props.matched === true);
 
 const emit = defineEmits<{ toggle: [] }>();
 const { t } = useI18n();

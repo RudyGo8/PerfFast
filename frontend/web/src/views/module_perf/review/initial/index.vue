@@ -360,6 +360,8 @@ const { t } = useI18n();
 
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
 /** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
 const searchItems = computed<SearchFormItem[]>(() => [{ key: "period", label: "" }]);
 const groups = ref<PerfInitialReviewGroup[]>([]);
@@ -527,8 +529,12 @@ onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await loadData();
 });
 
-watch(periodCode, () => void loadData());
+watch(periodCode, () => {
+  if (initialized) void loadData();
+});
 </script>

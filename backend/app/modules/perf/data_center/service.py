@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.common.enums import RET
 from app.config.setting import settings
@@ -102,27 +103,16 @@ class DataCenterService:
 
     async def ensure_builtin_sources(self) -> None:
         """幂等补齐四个内置数据源；不创建任何业务数据。"""
-        existing = (
-            await self.db.scalars(
-                select(DataSourceModel).where(
+        rows = (
+            await self.db.execute(
+                select(DataSourceModel.domain, DataSourceModel.is_builtin, DataSourceModel.is_primary).where(
                     DataSourceModel.is_deleted.is_(False),
                     DataSourceModel.domain.in_(DOMAIN_KEYS),
-                    DataSourceModel.is_builtin.is_(True),
                 )
             )
         ).all()
-        existing_domains = {row.domain for row in existing}
-        primary_domains = set(
-            (
-                await self.db.scalars(
-                    select(DataSourceModel.domain).where(
-                        DataSourceModel.is_deleted.is_(False),
-                        DataSourceModel.is_primary.is_(True),
-                        DataSourceModel.domain.in_(DOMAIN_KEYS),
-                    )
-                )
-            ).all()
-        )
+        existing_domains = {domain for domain, is_builtin, _ in rows if is_builtin}
+        primary_domains = {domain for domain, _, is_primary in rows if is_primary}
         for key, definition in DATA_DOMAINS.items():
             if key in existing_domains:
                 continue
@@ -163,13 +153,33 @@ class DataCenterService:
                 )
         return result
 
-    async def _latest_snapshot(self, domain: str) -> DataSnapshotModel | None:
-        return await self.db.scalar(
-            select(DataSnapshotModel)
-            .where(DataSnapshotModel.is_deleted.is_(False), DataSnapshotModel.domain == domain)
-            .order_by(DataSnapshotModel.captured_at.desc(), DataSnapshotModel.id.desc())
-            .limit(1)
+    async def _latest_snapshots(self) -> dict[str, DataSnapshotModel]:
+        """一次取回每个数据域的最新快照（窗口函数兼容 PostgreSQL/MySQL）。"""
+        snapshot = aliased(DataSnapshotModel)
+        ranked = (
+            select(
+                snapshot.id.label("id"),
+                func.row_number()
+                .over(
+                    partition_by=snapshot.domain,
+                    order_by=(snapshot.captured_at.desc(), snapshot.id.desc()),
+                )
+                .label("rn"),
+            )
+            .where(
+                snapshot.is_deleted.is_(False),
+                snapshot.domain.in_(DOMAIN_KEYS),
+            )
+            .subquery()
         )
+        rows = (
+            await self.db.scalars(
+                select(DataSnapshotModel)
+                .join(ranked, ranked.c.id == DataSnapshotModel.id)
+                .where(ranked.c.rn == 1)
+            )
+        ).all()
+        return {row.domain: row for row in rows}
 
     # ── 总览 ──────────────────────────────────────────────────────
     async def status(self) -> DataCenterStatusOutSchema:
@@ -183,11 +193,12 @@ class DataCenterService:
             )
         ).all()
         open_issues = {str(domain): int(count) for domain, count in issue_rows}
+        latest_by_domain = await self._latest_snapshots()
         domains: list[DomainStatusOutSchema] = []
         fresh = 0
         last_sync_at: datetime | None = None
         for key, definition in DATA_DOMAINS.items():
-            latest = await self._latest_snapshot(key)
+            latest = latest_by_domain.get(key)
             source = sources.get(key)
             captured = _ensure_aware(latest.captured_at) if latest else None
             if captured and (last_sync_at is None or captured > last_sync_at):

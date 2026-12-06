@@ -396,6 +396,15 @@ class StrategyDashboardOut(BaseModel):
     options: StrategyDashboardOptions | None = None
 
 
+class StrategyMapOut(BaseModel):
+    """战略地图首屏：筛选选项、默认周期与完整战略树一次返回，避免地图页串行两次请求。"""
+
+    period: str | None
+    quarter: TrackedQuarter
+    options: StrategyDashboardOptions
+    tree: list[StrategyOutSchema]
+
+
 class StrategyDashboardDetail(StrategyDashboardRow):
     annual_target: str | None = None
     quarterly_target: str | None = None

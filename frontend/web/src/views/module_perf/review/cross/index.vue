@@ -278,6 +278,10 @@ const depts = ref<PerfCrossReviewDept[]>([]);
 const submissions = ref<PerfCrossReviewSubmission[]>([]);
 const loading = ref(false);
 const error = ref(false);
+/** 模板在周期内不变，只在首次进入或手动刷新时拉取 */
+let templateLoaded = false;
+/** 初始化期间 periodCode 的赋值不应触发重复加载 */
+let initialized = false;
 
 /** 我的提交记录默认折叠 */
 const openSubmissions = ref<string[]>([]);
@@ -366,22 +370,63 @@ function levelOf(row: PerfCrossReviewSubmission, code: string) {
   return row.dimension_scores?.find((item) => item.code === code)?.level;
 }
 
+async function loadTemplate(force = false) {
+  if (templateLoaded && !force) return;
+  const res = await PerfReviewAPI.listCrossReviewTemplate();
+  template.value = res.data.data ?? [];
+  templateLoaded = true;
+}
+
+/** 部门列表随周期/关键词变化；模板与提交记录不依赖关键词。 */
+async function loadDepts() {
+  const res = await PerfReviewAPI.listCrossReviewDept({
+    period_code: periodCode.value,
+    keyword: keyword.value || undefined,
+  });
+  depts.value = res.data.data ?? [];
+}
+
+async function loadSubmissions() {
+  const res = await PerfReviewAPI.listCrossReviewSubmission({
+    period_code: periodCode.value,
+  });
+  submissions.value = res.data.data ?? [];
+}
+
+/** 关键词只过滤部门列表，模板与提交记录保持不动 */
+async function searchDepts() {
+  if (!periodCode.value) return;
+  loading.value = true;
+  error.value = false;
+  try {
+    await loadDepts();
+  } catch {
+    error.value = true;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadPeriodScoped() {
+  if (!periodCode.value) return;
+  loading.value = true;
+  error.value = false;
+  try {
+    await Promise.all([loadDepts(), loadSubmissions()]);
+  } catch {
+    error.value = true;
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 刷新按钮：模板、部门、提交记录全部重新拉取。 */
 async function loadAll() {
   if (!periodCode.value) return;
   loading.value = true;
   error.value = false;
   try {
-    const [templateRes, deptRes, submissionRes] = await Promise.all([
-      PerfReviewAPI.listCrossReviewTemplate(),
-      PerfReviewAPI.listCrossReviewDept({
-        period_code: periodCode.value,
-        keyword: keyword.value || undefined,
-      }),
-      PerfReviewAPI.listCrossReviewSubmission({ period_code: periodCode.value }),
-    ]);
-    template.value = templateRes.data.data ?? [];
-    depts.value = deptRes.data.data ?? [];
-    submissions.value = submissionRes.data.data ?? [];
+    await Promise.all([loadTemplate(true), loadDepts(), loadSubmissions()]);
   } catch {
     error.value = true;
   } finally {
@@ -413,7 +458,7 @@ async function handleSubmit() {
     });
     ElMessage.success(t("module_perf.crossReview.submitSuccess"));
     dialogVisible.value = false;
-    await loadAll();
+    await loadPeriodScoped();
   } finally {
     submitting.value = false;
   }
@@ -422,14 +467,20 @@ async function handleSubmit() {
 onMounted(async () => {
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  // 初始化赋值触发的 watcher 在微任务里执行，先让它跑完（此时守卫仍关闭）
+  await nextTick();
+  initialized = true;
   await loadAll();
 });
 
-watch(periodCode, () => void loadAll());
+watch(periodCode, () => {
+  if (initialized) void loadPeriodScoped();
+});
 let keywordTimer: ReturnType<typeof setTimeout> | undefined;
 watch(keyword, () => {
+  if (!initialized) return;
   if (keywordTimer) clearTimeout(keywordTimer);
-  keywordTimer = setTimeout(() => void loadAll(), 300);
+  keywordTimer = setTimeout(() => void searchDepts(), 300);
 });
 </script>
 

@@ -529,7 +529,7 @@ class PerformanceService:
 
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
         restricted = any(levels.get(code) == "hidden" for code in ("compositeScore", "finalScore", "ranking"))
-        summary_out: SummaryItemSchema = await self.summary._summary_out(row, period_code)
+        summary_out: SummaryItemSchema = self.summary._summary_out(row, period_code, None, levels)
         return PerformanceDetailSchema(
             summary=summary_out,
             contract=self._contract_out(contract, targets),

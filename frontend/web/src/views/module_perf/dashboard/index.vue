@@ -3,7 +3,7 @@
     <template v-if="isAdmin">
       <FaDashboardSkeleton v-if="loading" />
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
-        <ElButton link type="primary" @click="load">{{ t("workbench.retry") }}</ElButton>
+        <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <AdminWorkbench v-else-if="data" :data="data" />
       <p v-else class="workbench-section workbench-empty">{{ t("workbench.noAccess") }}</p>
@@ -11,7 +11,7 @@
     <BusinessPortal v-else :data="data">
       <FaDashboardSkeleton v-if="loading" />
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
-        <ElButton link type="primary" @click="load">{{ t("workbench.retry") }}</ElButton>
+        <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <p v-else-if="!data" class="workbench-section workbench-empty">
         {{ t("workbench.noAccess") }}
@@ -51,32 +51,38 @@ const isAdmin = computed(() =>
 );
 
 let requestId = 0;
-async function load() {
+const loadedAt = ref(0);
+/** 已有数据的复用窗口：页面切回时不立刻重发请求，降低无效刷新 */
+const FRESH_MS = 60_000;
+
+async function load(force = false) {
+  if (!force && data.value && Date.now() - loadedAt.value < FRESH_MS) return;
   const current = ++requestId;
-  data.value = undefined;
   failed.value = false;
-  loading.value = canView.value;
+  // 已有数据时保留旧内容静默刷新，避免切换页面闪骨架屏
+  loading.value = !data.value && canView.value;
   if (!canView.value) return;
   try {
     const response = await PerfDashboardAPI.getDashboard();
     if (current === requestId) {
       data.value = response.data.data;
+      loadedAt.value = Date.now();
       if (!data.value) failed.value = true;
     }
   } catch {
-    if (current === requestId) failed.value = true;
+    if (current === requestId && !data.value) failed.value = true;
   } finally {
     if (current === requestId) loading.value = false;
   }
 }
-watch([ownerId, canView], load, { immediate: true });
+watch([ownerId, canView], () => void load(true), { immediate: true });
 
 let returnFromAnotherPage = false;
 onDeactivated(() => {
   returnFromAnotherPage = true;
 });
 onActivated(() => {
-  if (returnFromAnotherPage && !loading.value) void load();
+  if (returnFromAnotherPage) void load();
   returnFromAnotherPage = false;
 });
 </script>

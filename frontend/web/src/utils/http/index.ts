@@ -191,6 +191,36 @@ export const request: AxiosInstance = axios.create({
   paramsSerializer: (params) => qs.stringify(params, { indices: false }),
 });
 
+// --- GET 并发去重 ---------------------------------------------------------------
+
+/**
+ * 同一时刻完全相同的 GET 请求共用一个底层请求，避免多个组件挂载时重复打后端。
+ * 只去重「正在进行中」的请求，不做结果缓存；带取消信号或非 JSON 响应的请求不参与，
+ * 防止一方取消/下载把另一方的结果吞掉。
+ */
+const inflightGets = new Map<string, Promise<AxiosResponse>>();
+const baseAdapter = axios.getAdapter(axios.defaults.adapter);
+
+function dedupeKeyOf(config: InternalAxiosRequestConfig): string | null {
+  if ((config.method ?? "get").toLowerCase() !== "get") return null;
+  if (config.signal) return null;
+  if (config.responseType && config.responseType !== "json") return null;
+  const params = config.params ? qs.stringify(config.params, { indices: false }) : "";
+  return `${config.baseURL ?? ""}${config.url ?? ""}?${params}`;
+}
+
+request.defaults.adapter = async (config) => {
+  const key = dedupeKeyOf(config);
+  if (!key) return baseAdapter(config);
+  const pending = inflightGets.get(key);
+  if (pending) return pending;
+  const promise = baseAdapter(config).finally(() => {
+    inflightGets.delete(key);
+  });
+  inflightGets.set(key, promise);
+  return promise;
+};
+
 request.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const accessToken = Auth.getAccessToken();

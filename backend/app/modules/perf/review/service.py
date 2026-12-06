@@ -2454,15 +2454,22 @@ class SummaryService:
             )
         ).scalars().all()
         name_map = await self._reviewer_name_map(rows)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
         return PageResultSchema(
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[await self._summary_out(row, period.period_code, name_map) for row in rows],
+            items=[self._summary_out(row, period.period_code, name_map, levels) for row in rows],
         )
 
-    async def _summary_out(self, row: PerfSummaryModel, period_code: str, name_map: dict[int, str] | None = None) -> SummaryItemSchema:
+    def _summary_out(
+        self,
+        row: PerfSummaryModel,
+        period_code: str,
+        name_map: dict[int, str] | None,
+        levels: dict[str, str],
+    ) -> SummaryItemSchema:
         out = SummaryItemSchema.model_validate(row)
         out.period_code = period_code
         out.archived = row.status == "archived"
@@ -2472,7 +2479,6 @@ class SummaryService:
         names = name_map or {}
         out.coo_reviewer_name = names.get(row.coo_reviewer_id) if row.coo_reviewer_id else None
         out.ceo_reviewer_name = names.get(row.ceo_reviewer_id) if row.ceo_reviewer_id else None
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
         return mask_hidden_fields(out, levels, SUMMARY_FIELDS)
 
     async def stats(self, search) -> SummaryStatsSchema:
@@ -3052,7 +3058,8 @@ class SummaryService:
             before_data=before,
             after_data={"final_score": row.final_score, "adjustment_records": records},
         )
-        return await self._summary_out(row, period_code)
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        return self._summary_out(row, period_code, None, levels)
 
     async def mark_coo_reviewed(self, period_code: str, remark: str = "") -> list[PerfSummaryModel]:
         """COO 核定：整周期确认 COO 校准分值与 PBC 结果（规则未配置时拒绝）。

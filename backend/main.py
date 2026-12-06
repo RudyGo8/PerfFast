@@ -32,6 +32,7 @@ def run(
     from app.utils.banner import worship
 
     typer.secho(message=f"{worship()}", fg=typer.colors.GREEN)
+    from app.config.path_conf import BASE_DIR
     from app.config.setting import settings
 
     uvicorn.run(
@@ -40,6 +41,9 @@ def run(
         host=settings.SERVER_HOST,
         port=settings.SERVER_PORT,
         reload=settings.DEBUG,
+        # 未安装 watchfiles 时 uvicorn 退化为 StatReload：每 0.25s 递归扫描 reload_dirs，
+        # 默认扫整个 backend（含 .venv 上万文件）会把一个核跑满；限定到 app/ 后只扫业务代码。
+        reload_dirs=[str(BASE_DIR / "app")] if settings.DEBUG else None,
         workers=settings.WORKERS,
         log_config=None,
         timeout_graceful_shutdown=5,

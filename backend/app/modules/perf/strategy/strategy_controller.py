@@ -31,6 +31,7 @@ from .strategy_schema import (
     StrategyL2CreateSchema,
     StrategyL2OutSchema,
     StrategyL2UpdateSchema,
+    StrategyMapOut,
     StrategyOutSchema,
     StrategyStatsOutSchema,
     StrategySupportOutSchema,
@@ -79,6 +80,16 @@ async def get_strategy_dashboard_detail(
     id: Annotated[int, Path(ge=1)],
 ) -> JSONResponse:
     return SuccessResponse(data=await StrategyService(auth, db).dashboard_detail(search, level, id))
+
+
+@PerfStrategyRouter.get("/map", summary="查询战略地图首屏（选项 + 完整树）", response_model=ResponseSchema[StrategyMapOut])
+async def get_strategy_map_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[StrategyTreeQueryParam, Query(description="战略地图筛选条件")],
+) -> JSONResponse:
+    result: StrategyMapOut = await StrategyService(auth, db).map(search)
+    return SuccessResponse(data=result, msg="查询战略地图成功")
 
 
 @PerfStrategyRouter.get("/tree", summary="查询战略三级树", response_model=ResponseSchema[list[StrategyOutSchema]])

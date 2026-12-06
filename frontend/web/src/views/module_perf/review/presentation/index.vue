@@ -367,6 +367,8 @@ const {
   defaultPeriodCode,
 } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
 const deptFilter = ref<number>();
 const list = ref<PerfPresentationScoreItem[]>([]);
 const loading = ref(false);
@@ -540,8 +542,12 @@ async function handleSave() {
 onMounted(async () => {
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await fetchList();
 });
 
-watch([periodCode, deptFilter], () => void fetchList());
+watch([periodCode, deptFilter], () => {
+  if (initialized) void fetchList();
+});
 </script>

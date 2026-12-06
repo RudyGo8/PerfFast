@@ -64,6 +64,7 @@ frontend/web/.env.development
 frontend/web/.env.production
 frontend/web/test-results/
 frontend/web/playwright/.auth/
+frontend/web/playwright/.perf/
 frontend/web/playwright-report/
 
 # frontend/docs/*

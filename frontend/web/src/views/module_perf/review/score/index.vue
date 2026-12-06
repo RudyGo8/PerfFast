@@ -479,6 +479,8 @@ const STAGE_OPTIONS = [
 
 const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
 const stageFilter = ref("");
 const keyword = ref("");
 const list = ref<PerfScoreReviewItem[]>([]);
@@ -764,10 +766,14 @@ onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
+  await nextTick();
+  initialized = true;
   await fetchList();
 });
 
-watch([periodCode, stageFilter], () => void fetchList());
+watch([periodCode, stageFilter], () => {
+  if (initialized) void fetchList();
+});
 let keywordTimer: ReturnType<typeof setTimeout> | undefined;
 watch(keyword, () => {
   if (keywordTimer) clearTimeout(keywordTimer);

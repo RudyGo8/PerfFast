@@ -401,6 +401,13 @@ export interface StrategyDashboard {
   options: StrategyDashboardOptions | null;
 }
 
+export interface StrategyMapPayload {
+  period: string | null;
+  quarter: PerfTrackingQuarter;
+  options: StrategyDashboardOptions;
+  tree: PerfStrategyNode[];
+}
+
 const PerfStrategyAPI = {
   getDashboard(params: StrategyDashboardQuery) {
     return request<ApiResponse<StrategyDashboard>>({
@@ -438,6 +445,15 @@ const PerfStrategyAPI = {
   getTree(query: PerfStrategyTreeQuery = {}) {
     return request<ApiResponse<PerfStrategyNode[]>>({
       url: `${API_PATH}/tree`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  /** 战略地图首屏：筛选选项 + 默认周期 + 完整树，单次往返 */
+  getMap(query: PerfStrategyTreeQuery = {}) {
+    return request<ApiResponse<StrategyMapPayload>>({
+      url: `${API_PATH}/map`,
       method: "get",
       params: query,
     });

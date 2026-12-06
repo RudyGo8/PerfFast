@@ -555,6 +555,8 @@ const {
   defaultPeriodCode,
 } = useReviewOptions();
 const periodCode = ref("");
+/** 初始化期间下拉默认值的赋值不应触发二次加载 */
+let initialized = false;
 const deptId = ref<number>();
 const data = ref<PerfSelfEvalList>();
 const groups = computed(() => data.value?.groups ?? []);
@@ -786,8 +788,12 @@ onMounted(async () => {
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   deptId.value = depts.value[0]?.id;
+  await nextTick();
+  initialized = true;
   await loadData();
 });
 
-watch([periodCode, deptId], () => void loadData());
+watch([periodCode, deptId], () => {
+  if (initialized) void loadData();
+});
 </script>

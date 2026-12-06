@@ -72,6 +72,7 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategyL2CreateSchema,
     StrategyL2OutSchema,
     StrategyL2UpdateSchema,
+    StrategyMapOut,
     StrategyOutSchema,
     StrategyStatsOutSchema,
     StrategySupportOutSchema,
@@ -307,6 +308,30 @@ class StrategyService:
             )
             for row in strategies
         ]
+
+    async def map(self, query: StrategyTreeQueryParam) -> StrategyMapOut:
+        """战略地图首屏：同一次请求内解析周期并返回完整树与筛选选项。
+
+        地图页原先先取仪表盘（仅为了拿到默认周期与选项）再串行取树，两次 HTTP
+        往返都是首屏阻塞点；这里复用同一套服务逻辑，一次往返完成。
+        """
+        # 置空 quarter 是为了让 `_dashboard_period` 始终计算选项所需的周期列表，
+        # 显式传入的 quarter 在解析后覆盖默认值。
+        period_query = StrategyDashboardQuery(
+            **{**query.model_dump(), "quarter": None, "include_options": False}
+        )
+        period, quarter, periods = await self._dashboard_period(period_query)
+        if query.quarter:
+            quarter = query.quarter
+        tree = await self.tree(
+            StrategyTreeQueryParam(**{**query.model_dump(), "period": period, "quarter": quarter})
+        )
+        return StrategyMapOut(
+            period=period,
+            quarter=quarter,
+            options=await self._dashboard_options(periods),
+            tree=tree,
+        )
 
     async def dashboard(self, query: StrategyDashboardQuery) -> StrategyDashboardOut:
         """总览只查询计数所需字段与根节点，执行状态筛选只作用于明细树。"""

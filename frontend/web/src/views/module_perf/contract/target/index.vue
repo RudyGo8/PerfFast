@@ -1073,7 +1073,8 @@ async function loadSheet(): Promise<void> {
     deptInfo.value = sheet.dept ?? null;
     resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
     loadedKey.value = key;
-    await mergeStrategyTargets();
+    // 战略承接指标独立补齐：合约表先渲染，不把首屏卡在第二支请求上
+    void mergeStrategyTargets();
   } catch {
     if (seq === loadSeq) {
       loadError.value = true;

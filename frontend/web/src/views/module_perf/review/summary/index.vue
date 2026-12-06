@@ -1394,6 +1394,8 @@ const error = ref(false);
 const recalculating = ref(false);
 const archiving = ref(false);
 const confirming = ref(false);
+/** 初始化期间 periodCode 的赋值不应触发重复加载 */
+let initialized = false;
 
 function statusLabel(code: string) {
   return t(STATUS_KEYS[code] ?? "module_perf.perfSummary.status.calculating");
@@ -1586,7 +1588,6 @@ async function loadAll() {
       ])
     ).sort();
     stats.value = statsRes.data.data;
-    void loadValidation();
   } catch {
     error.value = true;
   } finally {
@@ -1778,8 +1779,17 @@ onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
-  await loadAll();
+  // 初始化赋值触发的 watcher 在微任务里执行，先让它跑完（此时守卫仍关闭）
+  await nextTick();
+  initialized = true;
+  await Promise.all([loadAll(), loadValidation()]);
 });
 
-watch([periodCode, orgType, statusFilter, pbcFilter], () => void loadAll());
+watch([periodCode, orgType, statusFilter, pbcFilter], () => {
+  if (initialized) void loadAll();
+});
+// 期次变化才需要重算校验结果，组织/状态/PBC 过滤不触发
+watch(periodCode, () => {
+  if (initialized) void loadValidation();
+});
 </script>
