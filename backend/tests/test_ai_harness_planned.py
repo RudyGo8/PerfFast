@@ -8,7 +8,8 @@ import json
 from decimal import Decimal
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from pydantic import BaseModel
 
 from app.config.setting import settings
 from app.modules.ai.harness.contracts import Budget, Principal, RunContext, current_run
@@ -19,6 +20,7 @@ from app.modules.ai.harness.evidence import (
     register_evidence_extractor,
 )
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
+from app.modules.ai.harness.middleware import budgeted_call
 from app.modules.ai.harness.planning import Plan, ResultBinding, Step, propose_plan, validate_plan
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import ToolGateway
@@ -407,3 +409,77 @@ def test_harness_does_not_import_business_modules():
         text = path.read_text(encoding="utf-8")
         offenders.extend(f"{path.name}:{name}" for name in forbidden if name in text)
     assert offenders == []
+
+
+# ─────────────────── 结构化调用兜底（强制 tool_choice 返回空） ───────────────────
+
+
+class _Payload(BaseModel):
+    value: int
+
+
+class _EmptyStructured:
+    def __init__(self, raw):
+        self.raw = raw
+
+    async def ainvoke(self, messages, **kwargs):
+        return {"parsed": None, "raw": self.raw, "parsing_error": None}
+
+
+class _AutoFallbackModel:
+    """强制 tool_choice 返回空响应；auto 模式返回同名工具调用。"""
+
+    def __init__(self, *, forced_raw=None, tool_args=None):
+        self.forced_raw = forced_raw
+        self.tool_args = tool_args
+
+    def bind(self, **kwargs):
+        return self
+
+    def with_structured_output(self, schema, **kwargs):
+        return _EmptyStructured(self.forced_raw)
+
+    async def ainvoke(self, messages, **kwargs):
+        if self.tool_args is None:
+            return AIMessage(content="我先说明一下思路")
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": _Payload.__name__, "args": self.tool_args, "id": "call-1"}],
+        )
+
+
+def test_structured_call_falls_back_to_auto_when_forced_call_is_empty():
+    model = _AutoFallbackModel(tool_args={"value": 7})
+    result = asyncio.run(budgeted_call(model, [HumanMessage(content="生成计划")], schema=_Payload))
+    assert result == _Payload(value=7)
+
+
+def test_structured_call_reports_empty_after_auto_fallback():
+    model = _AutoFallbackModel()
+    with pytest.raises(ValueError, match="结构化模型未返回有效结果"):
+        asyncio.run(budgeted_call(model, [HumanMessage(content="生成计划")], schema=_Payload))
+
+
+def test_structured_fallback_settles_tokens_once():
+    forced = AIMessage(content="", usage_metadata={"input_tokens": 2, "output_tokens": 3, "total_tokens": 5})
+
+    class _WithUsage(_AutoFallbackModel):
+        async def ainvoke(self, messages, **kwargs):
+            return AIMessage(
+                content="",
+                tool_calls=[{"name": _Payload.__name__, "args": {"value": 1}, "id": "call-1"}],
+                usage_metadata={"input_tokens": 1, "output_tokens": 2, "total_tokens": 3},
+            )
+
+    budget = Budget()
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset(), budget=budget)
+    token = current_run.set(ctx)
+    try:
+        result = asyncio.run(
+            budgeted_call(_WithUsage(forced_raw=forced), [HumanMessage(content="生成计划")], schema=_Payload)
+        )
+    finally:
+        current_run.reset(token)
+    assert result == _Payload(value=1)
+    # 两次调用合并结算一次：5 + 3，不能触发「预留不存在或已结算」
+    assert budget.snapshot()["tokens"] == 8

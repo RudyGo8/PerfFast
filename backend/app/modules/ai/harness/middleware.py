@@ -33,13 +33,34 @@ def _reserve(messages, output_tokens, timeout_seconds, *, tools=None):
     return budget, reservation, min(timeout_seconds, remaining)
 
 
-def _settle(budget, reservation, result):
-    if budget is None:
-        return
+def _usage_tokens(result) -> int | None:
+    """取一次模型调用的可靠 Token 用量；拿不到时返回 None。"""
     usage = getattr(result, "usage_metadata", None) or (getattr(result, "response_metadata", None) or {}).get("token_usage")
     if usage and isinstance(usage.get("total_tokens"), int) and usage["total_tokens"] >= 0:
-        budget.settle_tokens(reservation, usage["total_tokens"])
+        return usage["total_tokens"]
+    return None
+
+
+def _settle(budget, reservation, tokens: int | None) -> None:
+    if budget is None or tokens is None:
+        return
     # 没有可靠用量或调用失败时保留全部预留，不把未知消耗当零。
+    budget.settle_tokens(reservation, tokens)
+
+
+async def _structured_with_auto(model, messages, schema, output_tokens: int):
+    """在 `tool_choice=auto` 下再请求一次结构化结果。
+
+    部分 OpenAI 兼容模型（如当前 DashScope 上的 glm-5.3）在被强制指向复杂 schema 时
+    返回空响应；auto 模式下会正常发起同名工具调用。返回值只认与 schema 同名的工具。
+    """
+    tool = convert_to_openai_tool(schema)
+    bound = model.bind(tools=[tool], tool_choice="auto", max_tokens=output_tokens) if hasattr(model, "bind") else model
+    message = await bound.ainvoke(messages, **({} if hasattr(bound, "bind") else {"max_tokens": output_tokens}))
+    for call in getattr(message, "tool_calls", None) or []:
+        if call.get("name") == tool["function"]["name"]:
+            return schema.model_validate(call.get("args") or {}), message
+    return None, message
 
 
 async def budgeted_call(
@@ -67,13 +88,22 @@ async def budgeted_call(
     async with asyncio.timeout(timeout):
         result = await configured.ainvoke(messages, **({} if hasattr(configured, "bind") else {"max_tokens": output_tokens}))
     if schema is not None:
-        _settle(budget, reservation, result.get("raw"))
+        first = _usage_tokens(result.get("raw"))
         if result.get("parsing_error"):
+            _settle(budget, reservation, first)
             raise result["parsing_error"]
-        if result.get("parsed") is None:
+        if result.get("parsed") is not None:
+            _settle(budget, reservation, first)
+            return result["parsed"]
+        # 兜底：强制工具调用返回空时改用 auto 重试；两次用量合并结算一次。
+        parsed, raw = await _structured_with_auto(model, messages, schema, output_tokens)
+        second = _usage_tokens(raw)
+        total = None if first is None and second is None else (first or 0) + (second or 0)
+        _settle(budget, reservation, total)
+        if parsed is None:
             raise ValueError("结构化模型未返回有效结果")
-        return result["parsed"]
-    _settle(budget, reservation, result)
+        return parsed
+    _settle(budget, reservation, _usage_tokens(result))
     return result
 
 
@@ -102,8 +132,7 @@ async def budgeted_stream(
                 last = chunk
                 yield chunk
     finally:
-        # 拿不到用量时保留全部预留，不把未知消耗当零。
-        _settle(budget, reservation, last)
+        _settle(budget, reservation, _usage_tokens(last))
 
 
 def _project_tool(message, max_tokens):

@@ -131,6 +131,8 @@ agent-console.spec.ts     3 passed   （智能问答页、悬浮助手、会话/
 - mock SSE 端到端：自动提交 1 次、分析中重复点击不新增请求、成功后重复点击 0 新增请求、
   失败显示「模型不可用」且不写缓存。
 - 截图：`06-brief-light.png`、`07-brief-dark.png`、`08-brief-running-mock.png`、`09-brief-error.png`。
+- 真实模型端到端（`qwen-plus`）：27.1s 完成，按钮变为「查看简报」，回答含业务概况/数据结果/知识引用，
+  证据面板 18 条全部「已核验」；截图 `10-brief-real.png`。
 
 ### 真实模型阻塞（既有问题，非本次引入）
 
@@ -140,5 +142,11 @@ agent-console.spec.ts     3 passed   （智能问答页、悬浮助手、会话/
   `tool_choice` 指向复杂 `Plan` schema；当前 glm-5.3（DashScope 兼容模式）对强制调用返回
   空响应（`content=""`、`tool_calls=[]`），而 `tool_choice="auto"` 与简单 schema 均正常。
 - 影响：所有需要生成计划的问答都会失败（20:42 的普通问题同样失败），不限于工作台简报。
-- 建议：在 `budgeted_call` 增加「强制调用为空时用 `auto` 重试并按 schema 解析工具参数」的兜底，
-  或整体改用 auto + 手动解析。该改动属于通用 Harness，未在本轮实施。
+- 已处理：
+  1. `budgeted_call` 增加兜底：强制调用返回空时改用 `tool_choice=auto` 重试并按 schema 解析工具参数，
+     两次用量合并结算一次（单测覆盖，54 个 Harness 用例通过）。
+  2. 实测该模型的函数调用对复杂 `Plan` schema 依然不稳定（auto 也返回空），
+     **换成 `qwen-plus` 后完全正常**：同一简报请求 23.7s 完成，10 步计划 / 10 个工具 /
+     18 条证据全部核验通过，结论对缺数据项显式写「暂无数据」。
+- 结论：问题可解决，建议把默认模型从 `glm-5.3` 换成支持复杂函数调用的模型（当前验证用 `qwen-plus`）。
+  临时验证用的模型配置行已删除，运行环境仍保持原默认配置。
