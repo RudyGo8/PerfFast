@@ -174,9 +174,12 @@ watch(
   { flush: "sync" }
 );
 
-// 页面主动唤起（如工作台「查看分析」）：与点击入口同一套可见性判定。
-watch(agentOpenRequest, () => {
-  if (allowed.value) open();
+// 页面主动唤起（如工作台「生成简报」）：与点击入口同一套可见性判定；
+// 带问题时沿用同一套 SSE/证据链路自动提交，正在分析时不重复发起。
+watch(agentOpenRequest, (request) => {
+  if (!request || !allowed.value) return;
+  open();
+  if (request.prompt && !store.busy) void store.send(request.prompt, request.context);
 });
 
 // 真实一轮对话完成后播放一次微笑；手动停止或失败不触发。

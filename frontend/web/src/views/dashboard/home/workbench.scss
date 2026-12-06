@@ -437,48 +437,66 @@
   border-radius: 9px;
 }
 
-/* AI 业务洞察：默认确定性汇总，详细分析交右侧助手 */
-.workbench-insight__text {
-  margin: 0;
-  font-size: var(--font-size-body);
-  line-height: 1.75;
-  color: var(--el-text-color-regular);
-}
+/* AI 智能简报：紧凑横向卡片；仅 AI 元素用科技紫，业务元素保持品牌色 */
+.workbench-brief {
+  --workbench-ai: #7c3aed;
 
-.workbench-insight__list {
-  display: grid;
-  gap: 8px;
-  padding: 0;
-  margin: 12px 0 0;
-  list-style: none;
-}
-
-.workbench-insight__list li {
   display: flex;
-  gap: 10px;
+  gap: 14px;
   align-items: center;
-  padding: 8px 12px;
-  background: var(--el-fill-color-lighter);
-  border-radius: 9px;
+  min-height: 76px;
+  padding: 14px 20px;
 }
 
-.workbench-insight__label {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
+html.dark .workbench-brief {
+  --workbench-ai: #a78bfa;
+}
+
+.workbench-brief__icon {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  height: 36px;
+  font-size: 18px;
+  color: var(--workbench-ai);
+  background: color-mix(in srgb, var(--workbench-ai) 12%, transparent);
+  border-radius: 10px;
+}
+
+.workbench-brief__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.workbench-brief__text h3 {
+  margin: 0;
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-semibold);
+  color: var(--el-text-color-primary);
+}
+
+.workbench-brief__text p {
+  margin: 4px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-data);
-  color: var(--el-text-color-regular);
-}
-
-.workbench-insight__label svg {
-  flex-shrink: 0;
   color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 
-.workbench-insight__list .el-button {
+.workbench-brief__action {
+  --el-button-text-color: var(--workbench-ai);
+  --el-button-hover-text-color: var(--workbench-ai);
+
+  flex: none;
   height: auto;
   padding: 0;
-  margin-inline-start: auto;
+  font-size: var(--font-size-data);
+}
+
+.workbench-brief__action svg {
+  margin-left: 4px;
+  font-size: 14px;
 }
 
 /* 我的待办 + 快捷入口 */
@@ -581,6 +599,13 @@
 }
 
 @media (width < 1000px) {
+  .workbench-brief__text p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
   .workbench-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

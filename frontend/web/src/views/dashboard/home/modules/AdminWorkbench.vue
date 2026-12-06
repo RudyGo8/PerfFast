@@ -22,26 +22,22 @@
     </button>
   </div>
 
-  <section class="workbench-section workbench-insight">
-    <header class="workbench-heading">
-      <h3><FaSvgIcon icon="ri:sparkling-2-line" />{{ t("workbench.aiInsight") }}</h3>
-      <ElButton link type="primary" @click="openAssistant">
-        {{ t("workbench.viewAnalysis") }}
-      </ElButton>
-    </header>
-    <p class="workbench-insight__text">{{ insightText }}</p>
-    <ul v-if="suggestions.length" class="workbench-insight__list">
-      <li v-for="item in suggestions" :key="item.label">
-        <span class="workbench-insight__label">
-          <FaSvgIcon :icon="item.icon" />
-          {{ item.label }}
-        </span>
-        <ElTag size="small" :type="item.tone">{{ item.value }}</ElTag>
-        <ElButton v-if="item.page" link type="primary" @click="openPage(item.page)">
-          {{ t("workbench.handleNow") }}
-        </ElButton>
-      </li>
-    </ul>
+  <section class="workbench-section workbench-brief">
+    <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
+    <div class="workbench-brief__text">
+      <h3>{{ t("workbench.aiBrief") }}</h3>
+      <p>{{ t("workbench.aiBriefDesc") }}</p>
+    </div>
+    <ElButton
+      link
+      class="workbench-brief__action"
+      :loading="briefRunning"
+      :disabled="briefRunning"
+      @click="generateBrief"
+    >
+      {{ briefActionLabel }}
+      <FaSvgIcon v-if="!briefRunning" icon="ri:arrow-right-line" />
+    </ElButton>
   </section>
 
   <div class="workbench-split">
@@ -74,12 +70,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PerfDashboard } from "@/api/module_perf/dashboard";
 import type { AppRouteRecord } from "@/types/router";
+import { useAgentStore } from "@stores";
 import { requestAgentOpen } from "@/components/ai-agent/open";
-import { percentage, useWorkbenchNavigation } from "../workbench";
+import { getDataRevision } from "@/utils/data-revision";
+import { useWorkbenchNavigation } from "../workbench";
 import WorkbenchCycle from "./WorkbenchCycle.vue";
 import WorkbenchSection from "./WorkbenchSection.vue";
 import WorkbenchTodos from "./WorkbenchTodos.vue";
@@ -90,6 +88,7 @@ const AdminStats = defineAsyncComponent(() => import("./AdminStats.vue"));
 const props = defineProps<{ data: PerfDashboard }>();
 const { t, te } = useI18n();
 const { pages, openPage } = useWorkbenchNavigation();
+const store = useAgentStore();
 
 const stats = computed(() => props.data.workbench?.admin ?? null);
 const period = computed(() => props.data.welcome.period_name || t("workbench.noPeriod"));
@@ -157,61 +156,73 @@ const overdue = computed(
   () => kpiValue("overdue", stats.value?.overdue_schedule ?? null).value ?? 0
 );
 
-/** 默认洞察只做确定性汇总，不调用模型；详细分析由用户点击后交给右侧助手。 */
-const insightText = computed(() => {
-  const parts: string[] = [];
-  if (stats.value?.dept_signing) {
-    parts.push(
-      t("workbench.insightContracts", {
-        count: signingTotals.value.total,
-        rate: percentage(signingTotals.value.signed, signingTotals.value.total),
-      })
-    );
-  }
-  if (pendingReview.value > 0) {
-    parts.push(t("workbench.insightPending", { count: pendingReview.value }));
-  }
-  if (overdue.value > 0) {
-    parts.push(t("workbench.insightOverdue", { count: overdue.value }));
-  }
-  if (props.data.todos.total > 0) {
-    parts.push(
-      t("workbench.insightTodos", {
-        total: props.data.todos.total,
-        approval: pendingReview.value,
-      })
-    );
-  }
-  return parts.length ? parts.join("") : t("workbench.insightNormal");
-});
+/* 简报缓存键：考核周期 + 数据范围；业务身份切换由 store 清空简报，无需再进键。 */
+const briefKey = computed(
+  () => `${props.data.welcome.period_code}|${props.data.workbench?.audience ?? "admin"}`
+);
+const briefRunning = computed(() => store.busy);
+const briefActionLabel = computed(() =>
+  store.brief && store.brief.key === briefKey.value
+    ? t("workbench.viewBrief")
+    : t("workbench.generateBrief")
+);
 
-const suggestions = computed(() =>
-  [
-    {
-      label: t("workbench.contractApprovalBasis"),
-      value: stats.value?.pending_contract_approvals,
-      page: pages.value.get("ModulePerfContractApproval"),
-      icon: "ri:file-list-3-line",
-      tone: "warning" as const,
-    },
-    {
-      label: t("workbench.scheduleBasis"),
-      value: stats.value?.overdue_schedule,
-      page: pages.value.get("ModulePerfAssessmentSchedule"),
-      icon: "ri:alert-line",
-      tone: "danger" as const,
-    },
-    {
-      label: t("workbench.rejectedReviews"),
-      value: stats.value?.score_status?.reduce(
-        (sum, row) => sum + (row.name === "rejected" ? row.value : 0),
-        0
-      ),
-      page: pages.value.get("ModulePerfScoreReview"),
-      icon: "ri:information-line",
-      tone: "info" as const,
-    },
-  ].filter((item) => (item.value ?? 0) > 0)
+// 只有成功拿到回答才写入缓存（修订号取完成时刻，含本次会话创建），失败或取消不命中。
+let pendingBriefKey: string | null = null;
+
+function briefContext(): Record<string, unknown> {
+  return {
+    page: "workbench",
+    period_code: props.data.welcome.period_code,
+    period_name: props.data.welcome.period_name,
+    audience: props.data.workbench?.audience ?? "admin",
+    departments: props.data.workbench?.departments ?? [],
+    my_todos: props.data.todos.total,
+    pending_review: pendingReview.value,
+    overdue: overdue.value,
+  };
+}
+
+function briefPrompt(): string {
+  const scope = props.data.workbench?.audience === "admin" ? "全局（权限范围内）" : "个人工作台";
+  return [
+    "请生成工作台「AI 智能简报」，只使用工具返回并经证据核验的真实数据，按以下结构输出：",
+    "1. 业务概况：当前考核周期的整体运行情况；",
+    "2. 战略执行：策略与季度跟踪的进度、执行偏差；",
+    "3. 合约进度：编制、审批、签约与评价环节的进展；",
+    "4. 风险预警：逾期任务、流程阻塞与异常事项；",
+    "5. 行动建议：按优先级列出可执行事项，并说明可在哪个业务页面处理。",
+    "约束：缺少数据源的内容写“暂无数据”，不要推测；区分「我的待办」与权限范围内的全局风险，不要把他人待办当作我的任务。",
+    `当前周期：${props.data.welcome.period_name || "未配置"}（${props.data.welcome.period_code || "—"}）；数据范围：${scope}。`,
+  ].join("\n");
+}
+
+function generateBrief() {
+  // 分析进行中：只展开窗口，避免重复点击产生并发分析任务。
+  if (store.busy) {
+    requestAgentOpen();
+    return;
+  }
+  const cached = store.brief;
+  // 同一身份、同一周期且数据未变：直接查看上次结果，不重复调用模型。
+  if (cached && cached.key === briefKey.value && cached.revision === getDataRevision()) {
+    requestAgentOpen();
+    return;
+  }
+  pendingBriefKey = briefKey.value;
+  requestAgentOpen({ prompt: briefPrompt(), context: briefContext() });
+}
+
+watch(
+  () => store.busy,
+  (busy, wasBusy) => {
+    if (busy || !wasBusy || !pendingBriefKey) return;
+    const last = store.messages[store.messages.length - 1];
+    if (last?.role === "assistant" && !last.error && String(last.content || "").trim()) {
+      store.setBrief(pendingBriefKey, getDataRevision());
+    }
+    pendingBriefKey = null;
+  }
 );
 
 // 快捷入口按固定优先级取当前身份可访问的 4 个页面，权限由菜单路由过滤，不在前端硬编码角色。
@@ -236,8 +247,4 @@ const shortcuts = computed(() =>
       icon: page.meta.icon || "ri:apps-2-line",
     }))
 );
-
-function openAssistant() {
-  requestAgentOpen();
-}
 </script>

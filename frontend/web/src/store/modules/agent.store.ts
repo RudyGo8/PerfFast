@@ -72,6 +72,8 @@ export const useAgentStore = defineStore("agentStore", () => {
   const identityKey = ref("");
   // 当前 store 归属的登录账号；账号切换后必须清空，避免上一账号的会话与消息残留。
   const ownerId = ref(0);
+  // 工作台简报缓存：记录生成时的身份/周期键与数据修订号，数据或身份变化后自动失效。
+  const brief = ref<{ key: string; revision: number } | null>(null);
   const trace = computed(
     () => [...messages.value].reverse().find((item) => item.role === "assistant")?.trace ?? null
   );
@@ -108,6 +110,7 @@ export const useAgentStore = defineStore("agentStore", () => {
         sessionTitle.value = "";
         messages.value = [];
         error.value = "";
+        brief.value = null;
       }
       identityKey.value = active;
     } catch {
@@ -119,6 +122,11 @@ export const useAgentStore = defineStore("agentStore", () => {
   function bindOwner(userId: number) {
     if (ownerId.value && ownerId.value !== userId) reset();
     ownerId.value = userId;
+  }
+
+  /** 记录本次简报对应的身份/周期键与数据修订号；数据或身份变化后不再命中。 */
+  function setBrief(key: string, revision: number) {
+    brief.value = { key, revision };
   }
 
   function reset() {
@@ -134,6 +142,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     tasks.value = [];
     tasksLoading.value = false;
     identityKey.value = "";
+    brief.value = null;
   }
 
   async function loadSessions() {
@@ -201,7 +210,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, extraContext: Record<string, unknown> = {}) {
     const content = text.trim();
     if (!content || busy.value) return;
     error.value = "";
@@ -232,7 +241,12 @@ export const useAgentStore = defineStore("agentStore", () => {
     busy.value = true;
     const activeController = new AbortController();
     controller = activeController;
-    const payload = { session_id: sessionId, message: content, page_context: contextPayload() };
+    // 页面可补充周期、范围等上下文；仍以服务端身份与权限为准。
+    const payload = {
+      session_id: sessionId,
+      message: content,
+      page_context: { ...contextPayload(), ...extraContext },
+    };
 
     const finish = () => {
       assistant.pending = false;
@@ -362,6 +376,8 @@ export const useAgentStore = defineStore("agentStore", () => {
     tasksLoading,
     identityKey,
     ownerId,
+    brief,
+    setBrief,
     bindOwner,
     reset,
     syncIdentity,
