@@ -35,9 +35,15 @@ def _authorize(spec: ToolSpec, arguments: dict):
         raise PermissionError("当前执行身份未获准调用此工具")
     frozen = freeze_arguments(spec, arguments, ctx.resolved_scope)
     # 绑定步骤只允许 schema 补齐默认值，不能改写或新增已绑定参数。
+    # 计划里模型偶尔会多写 schema 不存在的参数，LangChain 在进入网关前已丢弃，
+    # 比对时同样只看工具 schema 声明的字段，避免把无效参数误判成越权。
+    bound = ctx.step_arguments or {}
+    schema_fields = getattr(getattr(spec.tool, "args_schema", None), "model_fields", None)
+    if schema_fields:
+        bound = {key: value for key, value in bound.items() if key in schema_fields}
     if ctx.step_arguments is not None and (
         spec.name != ctx.step_tool
-        or any(frozen.get(key) != value for key, value in ctx.step_arguments.items())
+        or any(frozen.get(key) != value for key, value in bound.items())
     ):
         raise PermissionError("子任务不能修改当前步骤绑定的工具或参数")
     operation_key = None

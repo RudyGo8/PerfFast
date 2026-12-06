@@ -156,6 +156,50 @@ def test_tool_passes_identity_and_permissions_to_service(monkeypatch):
     assert seen == [("dept_head", ["module_perf:review:query"])]
 
 
+def test_gateway_ignores_step_arguments_outside_tool_schema(monkeypatch):
+    """规划器多写的参数已被 LangChain 丢弃，不应被误判成篡改绑定参数。"""
+    register_perf_tools()
+
+    class _FakeDeptService:
+        def __init__(self, auth, db):
+            pass
+
+        async def tree(self, query):
+            return []
+
+    monkeypatch.setattr(perf_tools, "DeptService", _FakeDeptService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    ctx = _context()
+    ctx.step_tool = "perf_query_org"
+    ctx.step_arguments = {"entity": "部门"}
+
+    async def call():
+        gateway = ToolGateway(TOOL_REGISTRY)
+        tools = await gateway.get_tools(allowed_local={"perf_query_org"})
+        tool = next(item for item in tools if item.name == "perf_query_org")
+        return await tool.ainvoke({})
+
+    payload = _run(call(), ctx)
+    assert payload["status"] == "ok"
+    assert payload["facts"][0]["value"] == "0"
+
+
+def test_gateway_still_denies_changed_step_arguments():
+    register_perf_tools()
+    ctx = _context()
+    ctx.step_tool = "perf_query_org"
+    ctx.step_arguments = {"keyword": "A"}
+
+    async def call():
+        gateway = ToolGateway(TOOL_REGISTRY)
+        tools = await gateway.get_tools(allowed_local={"perf_query_org"})
+        tool = next(item for item in tools if item.name == "perf_query_org")
+        await tool.ainvoke({"keyword": "B"})
+
+    with pytest.raises(PermissionError):
+        _run(call(), ctx)
+
+
 def test_gateway_denies_tool_without_permission():
     register_perf_tools()
     ctx = _context(permissions=frozenset(), superuser=False)

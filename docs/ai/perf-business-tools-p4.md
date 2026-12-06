@@ -69,11 +69,11 @@ agent/runner (P2) → Tool Gateway (P1) → perf_query_*（本轮）
 ## 5. 测试
 
 ```text
-tests/test_perf_ai_tools.py                         8 passed
+tests/test_perf_ai_tools.py                         10 passed
 tests/test_ai_harness.py                           26 passed
 tests/test_ai_harness_planned.py                   25 passed
 tests/test_ai_agent_runtime.py                      9 passed
-合计                                               68 passed in 33.66s
+合计                                                70 passed in 33.96s
 ```
 
 覆盖：
@@ -85,21 +85,25 @@ tests/test_ai_agent_runtime.py                      9 passed
 - 真实 SQLite 种子库调用 `DeptService`（不直接查表）；
 - 静态检查：工具文件不含 `select(` / `db.execute(` / `text(`。
 
-## 6. 真实链路验收（OpenAI 兼容 stub）
+## 6. 真实链路验收
 
-真实模型因 `.env.dev` 的 `OPENAI_API_KEY` 为占位符（DeepSeek 401）暂不可用；
-使用本地 OpenAI 兼容 stub 驱动**真实 FastAPI 后端 + 真实工具 + 真实 Service + 真实 SSE**：
+真实模型：DashScope OpenAI 兼容接口 `glm-5.3`（`.env.dev` 已配置有效密钥，
+`AI_HARNESS_ENABLE=True`、`VECTOR_STORE_ENABLE=True`）。
 
 ```text
-事件：intent → plan → step → tool → step → tool → step → evidence → step → content → done
+问题：当前组织一共有多少个部门？
+事件：intent → plan → step → tool → step → tool → step → evidence
+      → step → step → content ×11 → done
+工具：perf_query_org
 证据：组织部门数量 = 38，verification_status = verified
-角色隔离：
-  operations / emt / super → 经营合约数量 1
-  head                     → 经营合约数量 0（部门数据范围收敛）
-身份隔离（真实 API）：
-  切换业务身份后继续原会话 → 409「会话身份已变更」
-  跨用户读取会话           → 404
+模型：glm-5.3；耗时 16.3s；tokens 4784
+回答：当前组织一共有 38 个部门（附证据编号与来源批次）
 ```
+
+- 规划器给 `perf_query_org` 多写了 schema 不存在的 `entity` 参数，LangChain 校验时已丢弃；
+  网关比对步骤绑定时同步只看工具 schema 字段，避免误判为参数篡改（已补回归测试）。
+- 角色隔离（stub 链路）：operations / emt / super 看到经营合约 1 份，head 看到 0 份。
+- 身份隔离（真实 API）：切换业务身份后继续原会话返回 409；跨用户读取会话返回 404。
 
 ## 7. 未纳入 P4.1
 
