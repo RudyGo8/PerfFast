@@ -123,7 +123,7 @@
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { useUserStore } from "@stores";
+import { useAgentStore, useUserStore } from "@stores";
 import { mittBus } from "@utils";
 import PerfIdentityAPI, { type PerfIdentityItem } from "@/api/module_perf/identity";
 
@@ -189,6 +189,8 @@ async function handleIdentityChange(value: string): Promise<void> {
     identities.value = response.data.data?.items ?? identities.value;
     identityKey.value = response.data.data?.active ?? value;
     identityStale.value = false;
+    // 身份切换后旧会话不再可用：立即清空助手会话，避免重载前短暂展示旧身份数据。
+    useAgentStore().reset();
     await userStore.getUserInfo();
     ElMessage.success("身份已切换，页面将按新身份重新加载");
     // 菜单/按钮权限已变，整页重载保证路由与按钮状态一致

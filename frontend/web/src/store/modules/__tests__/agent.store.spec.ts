@@ -13,6 +13,7 @@ const {
   streamAgentChat,
   tasksCreate,
   tasksList,
+  identityOptions,
 } = vi.hoisted(() => ({
   createSession: vi.fn(),
   listSessions: vi.fn(),
@@ -22,6 +23,7 @@ const {
   streamAgentChat: vi.fn(),
   tasksCreate: vi.fn(),
   tasksList: vi.fn(),
+  identityOptions: vi.fn(),
 }));
 
 vi.mock("@/api/module_ai/agent", () => ({
@@ -37,7 +39,7 @@ vi.mock("@/api/module_ai/agent", () => ({
 }));
 
 vi.mock("@/api/module_perf/identity", () => ({
-  default: { options: vi.fn().mockResolvedValue({ data: { data: { active: "role:hrbp:2" } } }) },
+  default: { options: identityOptions },
 }));
 
 import { useAgentStore } from "../agent.store";
@@ -60,6 +62,7 @@ describe("agent store", () => {
     vi.clearAllMocks();
     listSessions.mockResolvedValue({ data: { data: { items: [] } } });
     createSession.mockResolvedValue({ data: { data: session } });
+    identityOptions.mockResolvedValue({ data: { data: { active: "role:hrbp:2" } } });
   });
 
   it("streams a turn and keeps trace/evidence on the assistant message", async () => {
@@ -123,6 +126,30 @@ describe("agent store", () => {
     expect(store.busy).toBe(false);
     expect(store.messages[1]!.pending).toBe(false);
     expect(store.messages[1]!.error).toBe("已停止生成");
+  });
+
+  it("clears session and messages when account or business identity changes", async () => {
+    streamAgentChat.mockImplementation(async (_payload, handlers) => {
+      handlers.onContent("回答");
+      handlers.onDone();
+    });
+    const store = useAgentStore();
+    store.bindOwner(1);
+    await store.send("问题");
+    expect(store.messages).toHaveLength(2);
+    expect(store.activeSessionId).toBe("s1");
+
+    store.bindOwner(2);
+    expect(store.messages).toHaveLength(0);
+    expect(store.activeSessionId).toBe("");
+    expect(store.identityKey).toBe("");
+
+    await store.send("新账号问题");
+    identityOptions.mockResolvedValueOnce({ data: { data: { active: "role:other:3" } } });
+    await store.syncIdentity();
+    expect(store.messages).toHaveLength(0);
+    expect(store.activeSessionId).toBe("");
+    expect(store.identityKey).toBe("role:other:3");
   });
 
   it("opens an existing session and maps persisted trace", async () => {

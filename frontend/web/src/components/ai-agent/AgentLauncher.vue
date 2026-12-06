@@ -62,6 +62,14 @@ const pageHidden = ref(false);
 
 useRouteAgentContext();
 
+// 账号切换（含退出后登录另一账号）时清空上一账号的会话与消息。
+store.bindOwner(Number(user.basicInfo.id) || 0);
+watch(
+  () => user.basicInfo.id,
+  (id) => store.bindOwner(Number(id) || 0),
+  { flush: "sync" }
+);
+
 function syncPageVisibility() {
   pageHidden.value = document.hidden;
 }
@@ -131,6 +139,8 @@ onBeforeUnmount(() => {
 
 function open() {
   if (loadError.value) AsyncWindow.value = makeWindow();
+  // 业务身份可能被其他页面/标签页切换；打开前重新核对，避免沿用旧身份的会话。
+  void store.syncIdentity();
   loadError.value = false;
   completed.value = false;
   opened.value = true;

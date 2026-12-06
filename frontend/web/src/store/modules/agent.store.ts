@@ -70,6 +70,8 @@ export const useAgentStore = defineStore("agentStore", () => {
   const tasks = ref<AgentTask[]>([]);
   const tasksLoading = ref(false);
   const identityKey = ref("");
+  // 当前 store 归属的登录账号；账号切换后必须清空，避免上一账号的会话与消息残留。
+  const ownerId = ref(0);
   const trace = computed(
     () => [...messages.value].reverse().find((item) => item.role === "assistant")?.trace ?? null
   );
@@ -91,13 +93,47 @@ export const useAgentStore = defineStore("agentStore", () => {
 
   async function ensureIdentity() {
     if (identityKey.value) return;
+    await syncIdentity();
+  }
+
+  /** 重新读取当前业务身份；身份变化时丢弃旧会话，防止跨身份读取历史消息。 */
+  async function syncIdentity(): Promise<void> {
     try {
       const { default: PerfIdentityAPI } = await import("@/api/module_perf/identity");
       const response = await PerfIdentityAPI.options();
-      identityKey.value = response.data?.data?.active || "";
+      const active = response.data?.data?.active || "";
+      if (identityKey.value && identityKey.value !== active) {
+        stop();
+        activeSessionId.value = "";
+        sessionTitle.value = "";
+        messages.value = [];
+        error.value = "";
+      }
+      identityKey.value = active;
     } catch {
       // 身份查询失败不影响问答；后端仍按登录会话鉴权，身份变更会返回 409。
     }
+  }
+
+  /** 绑定登录账号；账号变化即清空会话、消息、任务与身份缓存。 */
+  function bindOwner(userId: number) {
+    if (ownerId.value && ownerId.value !== userId) reset();
+    ownerId.value = userId;
+  }
+
+  function reset() {
+    stop();
+    controller = null;
+    sessions.value = [];
+    sessionsLoading.value = false;
+    activeSessionId.value = "";
+    sessionTitle.value = "";
+    messages.value = [];
+    busy.value = false;
+    error.value = "";
+    tasks.value = [];
+    tasksLoading.value = false;
+    identityKey.value = "";
   }
 
   async function loadSessions() {
@@ -325,6 +361,10 @@ export const useAgentStore = defineStore("agentStore", () => {
     tasks,
     tasksLoading,
     identityKey,
+    ownerId,
+    bindOwner,
+    reset,
+    syncIdentity,
     loadSessions,
     createSession,
     openSession,
