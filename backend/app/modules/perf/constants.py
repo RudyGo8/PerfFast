@@ -146,6 +146,7 @@ NODE_REVIEW: Final = "review"
 NODE_EMT: Final = "emt"
 NODE_COO: Final = "coo"
 NODE_CEO: Final = "ceo"
+NODE_COO_SUBMIT: Final = "coo_submit"
 NODE_OPS: Final = "ops"
 
 # ==================== 排期状态 ====================

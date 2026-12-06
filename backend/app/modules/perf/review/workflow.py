@@ -261,6 +261,29 @@ class ReviewInitialWorkflowAdapter:
             "index_names": [row.index_name for row in rows],
         }
 
+    # 评价节点没有额外副作用：状态与得分由 ReviewService 在调用引擎的同一事务内写入。
+    async def on_node_enter(self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema) -> None:
+        return
+
+    async def on_node_complete(self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema) -> None:
+        return
+
+    async def on_reject(
+        self,
+        db: AsyncSession,
+        *,
+        context: WorkflowContext,
+        node: WorkflowNodeSchema,
+        reason: str | None = None,
+    ) -> None:
+        return
+
+    async def on_cancel(self, db: AsyncSession, *, context: WorkflowContext, reason: str | None = None) -> None:
+        return
+
+    async def on_terminal(self, db: AsyncSession, context: WorkflowContext, status: str) -> None:
+        return
+
 
 async def _batch_rows(db: AsyncSession, period_id: int, dept_id: int) -> list[SelfEvalModel]:
     return list(

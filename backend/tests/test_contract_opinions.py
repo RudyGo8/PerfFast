@@ -96,7 +96,7 @@ async def _prepare(db: AsyncSession, actors: RealActors) -> Any:
         _save_schema(actors, _payload(detail, weights=weights), contract_id=detail.id)
     )
     submitted = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))
-    assert submitted.approval_status == "pending_review" and submitted.weight_total == "100"
+    assert submitted.approval_status == "pending_emt" and submitted.weight_total == "100"
     return submitted
 
 
@@ -105,39 +105,36 @@ def _opinions(detail: Any, target_id: int) -> dict[str, Any]:
     return {field: getattr(row, field) for field in ("review_opinion", "emt_opinion", "coo_opinion", "ceo_opinion")}
 
 
-async def test_four_nodes_write_their_own_opinion(real_db) -> None:
+async def test_approval_nodes_write_their_own_opinion(real_db) -> None:
     db, actors = real_db
     ops = actors.auth("president_office_ops")
     emt = actors.auth("emt")
     coo = actors.auth("coo")
-    ceo = actors.auth("ceo")
     detail = await _prepare(db, actors)
     manual = [target.id for target in detail.targets if target.source == "manual"]
     first, second = manual
 
-    detail = await ContractService(ops, db).approve(
-        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="初审：营收口径再核对")])
-    )
-    assert detail.approval_status == "pending_emt"
-    assert _opinions(detail, first) == {"review_opinion": "初审：营收口径再核对", "emt_opinion": None, "coo_opinion": None, "ceo_opinion": None}
-
     detail = await ContractService(emt, db).approve(
         ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="EMT：同意，关注毛利率")])
     )
+    assert detail.approval_status == "pending_review"
+    assert _opinions(detail, first) == {"review_opinion": None, "emt_opinion": "EMT：同意，关注毛利率", "coo_opinion": None, "ceo_opinion": None}
+
+    detail = await ContractService(ops, db).approve(
+        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="初审：营收口径再核对")])
+    )
+    assert detail.approval_status == "pending_review"
+    detail = await ContractService(ops, db).approve(ContractApproveSchema(contract_id=detail.id))
     assert detail.approval_status == "pending_coo"
     detail = await ContractService(coo, db).approve(
         ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, coo_opinion="COO：目标值偏低")])
-    )
-    assert detail.approval_status == "pending_ceo"
-    detail = await ContractService(ceo, db).approve(
-        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, ceo_opinion="CEO：按此执行")])
     )
     assert detail.approval_status == "ceo_approved"
     assert _opinions(detail, first) == {
         "review_opinion": "初审：营收口径再核对",
         "emt_opinion": "EMT：同意，关注毛利率",
         "coo_opinion": "COO：目标值偏低",
-        "ceo_opinion": "CEO：按此执行",
+        "ceo_opinion": None,
     }
     assert _opinions(detail, second) == {"review_opinion": None, "emt_opinion": None, "coo_opinion": None, "ceo_opinion": None}
 
@@ -145,26 +142,26 @@ async def test_four_nodes_write_their_own_opinion(real_db) -> None:
 async def test_other_node_opinion_and_bad_payload_are_rejected(real_db) -> None:
     db, actors = real_db
     head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
-    ops = actors.auth("president_office_ops")
+    emt = actors.auth("emt")
     detail = await _prepare(db, actors)
     first = next(target.id for target in detail.targets if target.source == "manual")
 
     with pytest.raises(CustomException) as forbidden:
         async with db.begin_nested():
-            await ContractService(ops, db).approve(
-                ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="初审节点写EMT列")])
+            await ContractService(emt, db).approve(
+                ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="EMT节点写运营列")])
             )
     assert forbidden.value.code == RET.FORBIDDEN.code
     db.expire_all()
 
     with pytest.raises(CustomException) as duplicated:
         async with db.begin_nested():
-            await ContractService(ops, db).approve(
+            await ContractService(emt, db).approve(
                 ContractApproveSchema(
                     contract_id=detail.id,
                     opinions=[
-                        ContractTargetOpinionSchema(target_id=first, review_opinion="第一次"),
-                        ContractTargetOpinionSchema(target_id=first, review_opinion="第二次"),
+                        ContractTargetOpinionSchema(target_id=first, emt_opinion="第一次"),
+                        ContractTargetOpinionSchema(target_id=first, emt_opinion="第二次"),
                     ],
                 )
             )
@@ -175,14 +172,14 @@ async def test_other_node_opinion_and_bad_payload_are_rejected(real_db) -> None:
         ContractTargetOpinionSchema(target_id=first, review_opinion="x" * 1001)
 
     unchanged = await ContractService(head, db).detail(detail.id)
-    assert unchanged.approval_status == "pending_review"
+    assert unchanged.approval_status == "pending_emt"
     assert _opinions(unchanged, first) == {"review_opinion": None, "emt_opinion": None, "coo_opinion": None, "ceo_opinion": None}
 
-    detail = await ContractService(ops, db).approve(
-        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="初审：正常写入")])
+    detail = await ContractService(emt, db).approve(
+        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="EMT：正常写入")])
     )
-    assert detail.approval_status == "pending_emt"
-    assert next(target for target in detail.targets if target.id == first).review_opinion == "初审：正常写入"
+    assert detail.approval_status == "pending_review"
+    assert next(target for target in detail.targets if target.id == first).emt_opinion == "EMT：正常写入"
 
 
 async def test_opinions_survive_reject_and_resubmit(real_db) -> None:
@@ -193,12 +190,12 @@ async def test_opinions_survive_reject_and_resubmit(real_db) -> None:
     detail = await _prepare(db, actors)
     first = next(target.id for target in detail.targets if target.source == "manual")
 
-    detail = await ContractService(ops, db).approve(
-        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="初审第一轮：口径不清")])
+    detail = await ContractService(emt, db).approve(
+        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="EMT第一轮：口径不清")])
     )
-    rejected = await ContractService(emt, db).reject(ContractRejectSchema(contract_id=detail.id, comment="目标值不合理"))
+    rejected = await ContractService(ops, db).reject(ContractRejectSchema(contract_id=detail.id, comment="目标值不合理"))
     assert rejected.approval_status == "rejected" and rejected.reject_reason == "目标值不合理"
-    assert next(target for target in rejected.targets if target.id == first).review_opinion == "初审第一轮：口径不清"
+    assert next(target for target in rejected.targets if target.id == first).emt_opinion == "EMT第一轮：口径不清"
 
     # 驳回后可继续保存（原 409 缺陷）
     saved = await ContractService(head, db).save_targets(
@@ -207,16 +204,16 @@ async def test_opinions_survive_reject_and_resubmit(real_db) -> None:
     assert saved.approval_status == "rejected"
 
     resubmitted = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))
-    assert resubmitted.approval_status == "pending_review" and resubmitted.submit_count == 1
-    assert next(target for target in resubmitted.targets if target.id == first).review_opinion == "初审第一轮：口径不清"
+    assert resubmitted.approval_status == "pending_emt" and resubmitted.submit_count == 1
+    assert next(target for target in resubmitted.targets if target.id == first).emt_opinion == "EMT第一轮：口径不清"
 
-    second_round = await ContractService(ops, db).approve(
-        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, review_opinion="初审第二轮：口径已修正")])
+    second_round = await ContractService(emt, db).approve(
+        ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="EMT第二轮：口径已修正")])
     )
-    assert second_round.approval_status == "pending_emt"
+    assert second_round.approval_status == "pending_review"
     assert _opinions(second_round, first) == {
-        "review_opinion": "初审第二轮：口径已修正",
-        "emt_opinion": None,
+        "review_opinion": None,
+        "emt_opinion": "EMT第二轮：口径已修正",
         "coo_opinion": None,
         "ceo_opinion": None,
     }

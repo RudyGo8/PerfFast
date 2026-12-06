@@ -49,7 +49,7 @@ CONTRACT_BIZ_TYPE: Final = "contract"
 CONTRACT_WORKFLOW_CODE: Final = "contract_approval"
 CONTRACT_WORKFLOW_NAME: Final = "经营合约目标审批"
 # 生产模板的发布依据：定义描述、脚本备注与异常信息统一引用该条款，便于审计追溯。
-CONTRACT_APPROVAL_BASIS: Final = "依据 docs/flows/2.1.2 经营合约目标审批子流程：乙方提交 → 分管EMT → 总裁办运营 → COO；EMT/运营驳回退回乙方，COO 驳回退回运营"
+CONTRACT_APPROVAL_BASIS: Final = "依据 docs/flows/2.1.2 经营合约目标审批子流程：乙方提交 → 分管EMT → 总裁办运营 → 运营提交COO → COO；EMT/运营驳回退回乙方，COO 驳回退回运营提交"
 
 # 合约审批状态：由流程节点进入事件投影到 biz_contract.approval_status，
 # 前端、待办中心、评价模块继续按这一列读取（签名常量保留在 contract_service）。
@@ -64,18 +64,20 @@ STATUS_CEO_APPROVED: Final = "ceo_approved"
 STATUS_REJECTED: Final = "rejected"
 
 NODE_OPS_REVIEW: Final = "ops_review"
+NODE_COO_SUBMIT: Final = "coo_submit"
 NODE_EMT_REVIEW: Final = "emt_review"
 NODE_COO_REVIEW: Final = "coo_review"
 NODE_START_KEY: Final = "start"
 NODE_END_KEY: Final = "end"
 
 # 工作流节点 → 合约审批状态（前端/待办/详情继续读 biz_contract.approval_status）
+# 「运营提交COO审批」仍属于运营阶段，沿用 pending_review，避免新增状态影响下游统计。
 CONTRACT_NODE_STATUS: Final[dict[str, str]] = {
     NODE_OPS_REVIEW: STATUS_PENDING_REVIEW,
+    NODE_COO_SUBMIT: STATUS_PENDING_REVIEW,
     NODE_EMT_REVIEW: STATUS_PENDING_EMT,
     NODE_COO_REVIEW: STATUS_PENDING_COO,
 }
-CONTRACT_STATUS_NODE_KEY: Final[dict[str, str]] = {status: key for key, status in CONTRACT_NODE_STATUS.items()}
 
 # 已确认的审批链：(节点 key, 处理人模式, 角色码, 驳回目标, 节点名称)
 # 依据 docs/flows/2.1.2 经营合约目标审批子流程：乙方提交 → 分管EMT → 总裁办运营 → COO。
@@ -83,7 +85,8 @@ CONTRACT_STATUS_NODE_KEY: Final[dict[str, str]] = {status: key for key, status i
 CONTRACT_APPROVAL_CHAIN: Final = (
     (NODE_EMT_REVIEW, "PERIOD_ROLE", (ROLE_EMT,), NODE_START_KEY, "分管EMT审批"),
     (NODE_OPS_REVIEW, "ROLE", (ROLE_PRESIDENT_OFFICE_OPS,), NODE_START_KEY, "总裁办运营审批"),
-    (NODE_COO_REVIEW, "ROLE", (ROLE_COO,), NODE_OPS_REVIEW, "COO审批"),
+    (NODE_COO_SUBMIT, "ROLE", (ROLE_PRESIDENT_OFFICE_OPS,), NODE_START_KEY, "运营提交COO审批"),
+    (NODE_COO_REVIEW, "ROLE", (ROLE_COO,), NODE_COO_SUBMIT, "COO审批"),
 )
 CONTRACT_APPROVAL_ORDER: Final = (NODE_START_KEY, *(item[0] for item in CONTRACT_APPROVAL_CHAIN), NODE_END_KEY)
 
@@ -147,7 +150,7 @@ def contract_chain_issues(document: WorkflowDefinitionDocument) -> list[str]:
             order.append(current)
             break
     if tuple(order) != CONTRACT_APPROVAL_ORDER:
-        issues.append("审批链顺序必须为：分管EMT审批 → 总裁办运营审批 → COO审批")
+        issues.append("审批链顺序必须为：分管EMT审批 → 总裁办运营审批 → 运营提交COO审批 → COO审批")
 
     approvals = [node for node in document.nodes if node.type == NODE_APPROVAL]
     if len(approvals) != len(CONTRACT_APPROVAL_CHAIN):

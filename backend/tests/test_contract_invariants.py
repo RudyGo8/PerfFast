@@ -89,7 +89,7 @@ def test_signed_snapshot_payload_round_trip() -> None:
 
 
 def test_contract_chain_template_is_the_confirmed_chain() -> None:
-    """审批链按 docs/flows/2.1.2：EMT → 运营 → COO；EMT/运营驳回退回乙方，COO 驳回退回运营。"""
+    """审批链按 docs/flows/2.1.2：EMT → 运营 → 运营提交COO → COO；COO 驳回退回运营提交。"""
     from app.modules.perf.approval.workflow_schema import WorkflowHandlerRuleSchema
     from app.modules.perf.contract.workflow import (
         contract_chain_issues,
@@ -102,6 +102,7 @@ def test_contract_chain_template_is_the_confirmed_chain() -> None:
         "start",
         "emt_review",
         "ops_review",
+        "coo_submit",
         "coo_review",
         "end",
     ]
@@ -109,7 +110,8 @@ def test_contract_chain_template_is_the_confirmed_chain() -> None:
     assert reject_targets == {
         "emt_review": "start",
         "ops_review": "start",
-        "coo_review": "ops_review",
+        "coo_submit": "start",
+        "coo_review": "coo_submit",
     }
 
     tampered = document.model_copy(

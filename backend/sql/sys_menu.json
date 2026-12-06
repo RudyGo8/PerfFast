@@ -273,7 +273,7 @@
       {
         "name": "用户管理",
         "type": 2,
-        "icon": null,
+        "icon": "ri:user-line",
         "order": 1,
         "permission": "module_perf:user:query",
         "route_name": "ModulePerfUser",
@@ -2152,7 +2152,7 @@
       {
         "name": "组织架构",
         "type": 2,
-        "icon": null,
+        "icon": "ri:organization-chart",
         "order": 13,
         "permission": "module_perf:dept:query",
         "route_name": "ModulePerfOrg",
@@ -4126,7 +4126,7 @@
       {
         "name": "战略仪表盘",
         "type": 2,
-        "icon": null,
+        "icon": "ri:dashboard-2-line",
         "order": 1,
         "permission": "module_perf:strategy:query",
         "route_name": "ModulePerfStrategyDashboard",
@@ -4179,7 +4179,7 @@
       {
         "name": "战略地图",
         "type": 2,
-        "icon": null,
+        "icon": "ri:treasure-map-line",
         "order": 2,
         "permission": "module_perf:strategy:query",
         "route_name": "ModulePerfStrategyMap",
@@ -4232,7 +4232,7 @@
       {
         "name": "季度跟踪",
         "type": 2,
-        "icon": null,
+        "icon": "ri:calendar-todo-line",
         "order": 3,
         "permission": "module_perf:strategy:query",
         "route_name": "ModulePerfQuarterlyTracking",
@@ -4311,7 +4311,7 @@
       {
         "name": "策略管理",
         "type": 2,
-        "icon": null,
+        "icon": "ri:lightbulb-line",
         "order": 4,
         "permission": "module_perf:strategy:query",
         "route_name": "ModulePerfStrategyManagement",
@@ -4417,7 +4417,7 @@
       {
         "name": "指标管理",
         "type": 2,
-        "icon": null,
+        "icon": "ri:file-add-line",
         "order": 1,
         "permission": "module_perf:index:manage",
         "route_name": "ModulePerfIndexManagement",
@@ -4544,7 +4544,7 @@
       {
         "name": "指标库",
         "type": 2,
-        "icon": null,
+        "icon": "ri:database-line",
         "order": 2,
         "permission": "module_perf:index:query",
         "route_name": "ModulePerfIndexLibrary",
@@ -4596,7 +4596,7 @@
       {
         "name": "指标变更审批",
         "type": 2,
-        "icon": null,
+        "icon": "ri:file-check-line",
         "order": 3,
         "permission": "module_perf:index:review",
         "route_name": "ModulePerfIndexChangeApproval",
@@ -4648,7 +4648,7 @@
       {
         "name": "待确认指标库",
         "type": 2,
-        "icon": null,
+        "icon": "ri:inbox-line",
         "order": 4,
         "permission": "module_perf:index:pending",
         "route_name": "ModulePerfPendingIndexLibrary",
@@ -4802,7 +4802,7 @@
       {
         "name": "目标制定",
         "type": 2,
-        "icon": null,
+        "icon": "ri:target-line",
         "order": 1,
         "permission": "module_perf:contract:query",
         "route_name": "ModulePerfContractTarget",
@@ -4881,7 +4881,7 @@
       {
         "name": "合约审核",
         "type": 2,
-        "icon": null,
+        "icon": "ri:shield-check-line",
         "order": 2,
         "permission": "module_perf:contract:query",
         "route_name": "ModulePerfContractApproval",
@@ -4960,7 +4960,7 @@
       {
         "name": "合约签署",
         "type": 2,
-        "icon": null,
+        "icon": "ri:quill-pen-line",
         "order": 3,
         "permission": "module_perf:contract:query",
         "route_name": "ModulePerfPendingSign",
@@ -5013,7 +5013,7 @@
       {
         "name": "我的合约",
         "type": 2,
-        "icon": null,
+        "icon": "ri:file-user-line",
         "order": 4,
         "permission": "module_perf:contract:query",
         "route_name": "ModulePerfMyContract",
@@ -5066,7 +5066,7 @@
       {
         "name": "合约总表",
         "type": 2,
-        "icon": null,
+        "icon": "ri:table-line",
         "order": 5,
         "permission": "module_perf:contract:query",
         "route_name": "ModulePerfContractSummary",
@@ -5146,7 +5146,7 @@
       {
         "name": "跨部门互评",
         "type": 2,
-        "icon": null,
+        "icon": "ri:user-shared-line",
         "order": 1,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfCrossReview",
@@ -5199,7 +5199,7 @@
       {
         "name": "完成情况录入",
         "type": 2,
-        "icon": null,
+        "icon": "ri:edit-line",
         "order": 2,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfSelfEvaluation",
@@ -5304,7 +5304,7 @@
       {
         "name": "经营合约初审",
         "type": 2,
-        "icon": null,
+        "icon": "ri:file-search-line",
         "order": 3,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfInitialReview",
@@ -5383,7 +5383,7 @@
       {
         "name": "经营合约校准",
         "type": 2,
-        "icon": null,
+        "icon": "ri:equalizer-line",
         "order": 4,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfScoreReview",
@@ -5488,7 +5488,7 @@
       {
         "name": "述职情况汇总",
         "type": 2,
-        "icon": null,
+        "icon": "ri:slideshow-line",
         "order": 5,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfPresentationScore",
@@ -5541,7 +5541,7 @@
       {
         "name": "组织绩效汇总",
         "type": 2,
-        "icon": null,
+        "icon": "ri:file-chart-line",
         "order": 6,
         "permission": "module_perf:review:query",
         "route_name": "ModulePerfPerfSummary",
@@ -5850,7 +5850,7 @@
       {
         "name": "考核排期",
         "type": 2,
-        "icon": null,
+        "icon": "ri:calendar-schedule-line",
         "order": 2,
         "permission": "module_perf:period:query",
         "route_name": "ModulePerfAssessmentSchedule",
@@ -6007,7 +6007,7 @@
       {
         "name": "编辑者授权",
         "type": 2,
-        "icon": null,
+        "icon": "ri:user-star-line",
         "order": 3,
         "permission": "module_perf:editor_auth:query",
         "route_name": "ModulePerfEditorAuth",
@@ -6086,7 +6086,7 @@
       {
         "name": "数据合集",
         "type": 2,
-        "icon": null,
+        "icon": "ri:stack-line",
         "order": 4,
         "permission": "module_perf:demand:query",
         "route_name": "ModulePerfDataCollection",

@@ -1,13 +1,12 @@
 """按业务定稿的指标审批流程初始化四个场景的流程定义（幂等）。
 
-业务口径（2026-12-06 审批流专项确认）：
-- 新增：指标协同/被考核人发起 → 总裁办运营审批；总裁办运营自己发起 → 高管委（EMT/COO/CEO）或签审批；
-  抄送孔令琨。
-- 变更/废弃：指标创建人审批 → 总裁办运营审批；总裁办运营自己发起 → 高管委或签审批；
-  协同发起抄送孔令琨，运营发起抄送指标创建人。
-- 收录：总裁办运营单级审批（沿用设计文档 3.2.2）。
-- 审批节点开启重复身份跳过：本轮已审批人不会再次成为审批人；若节点只解析到发起人本人，
-  保留本人显式审批并留痕，不静默跳过。
+业务口径（高莉雯 2026-12-04 流程图）：
+- 新增：指标协同/被考核人发起 → 总裁办运营审批；总裁办运营自己发起 → 高莉雯审批；抄送孔令琨。
+- 变更/废弃：指标创建人审批 → 总裁办运营审批；总裁办运营自己发起 → 高莉雯审批；
+  通过后统一抄送孔令琨，运营发起同时抄送指标创建人。
+- 收录：指标协同发起 → 总裁办运营审批；运营发起 → 高莉雯审批；通过后抄送孔令琨。
+- 审批节点开启重复身份跳过：本轮已审批人不会再次成为审批人；只剩发起人本人时保留显式审批，
+  不静默跳过。
 
 只创建不存在的定义，已存在的一律跳过，不覆盖设计器里的人工调整。
 
@@ -42,11 +41,9 @@ from app.modules.system.dept.model import DeptModel  # noqa: F401  UserModel 关
 from app.modules.system.menu.model import MenuModel  # noqa: F401  RoleModel 关系映射依赖
 from app.modules.system.position.model import PositionModel  # noqa: F401  UserModel 关系映射依赖
 from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel 关系映射依赖
-from app.modules.system.user.model import UserModel, UserRolesModel
+from app.modules.system.user.model import UserModel
 
-# 高管委：运营自己发起时的或签审批人。分管 EMT 属于按部门/周期解析的职责，
-# 引擎不允许按角色全员解析，因此这里按当前角色持有人生成用户清单。
-EXECUTIVE_ROLES = ["emt", "coo", "ceo"]
+APPROVER_NAME = "高莉雯"  # 总裁办运营自己发起时的审批人
 CC_NAME = "孔令琨"  # 新增/变更的固定抄送人
 OPS_ROLE = "president_office_ops"
 PUBLISHER_NAME = "系统初始化"
@@ -101,17 +98,15 @@ def _ops_branch(designated: dict, normal: dict) -> list[dict]:
     ]
 
 
-def build_documents(cc_id: int, executive_ids: list[int]) -> dict[str, WorkflowDefinitionDocument]:
-    """四个场景的流程文档；高管委按用户清单或签，抄送人固定孔令琨。
+def build_documents(approver_id: int, cc_id: int) -> dict[str, WorkflowDefinitionDocument]:
+    """四个场景的流程文档；审批人按 userId 写入，抄送人固定孔令琨。
 
     指标申请在进入流程前已经提交，定义里不再放 FILL 节点，开始后直接进入审批。
     """
-    if not executive_ids:
-        raise SystemExit("高管委审批人清单为空：目标库需要 EMT/COO/CEO 角色持有人")
     start = _node("start", "START", "开始")
     branch = _node("branch", "CONDITION", "发起身份判断")
     end = _node("end", "END", "结束")
-    designated = _approval("designated_review", "高管委审批", {"mode": "USER", "user_ids": executive_ids})
+    designated = _approval("designated_review", f"{APPROVER_NAME}审批", {"mode": "USER", "user_ids": [approver_id]})
     ops_review = _approval("ops_review", "总裁办运营审批", {"mode": "ROLE", "role_codes": [OPS_ROLE]})
 
     cc_kong = _cc("cc_kong", f"抄送{CC_NAME}", {"mode": "USER", "user_ids": [cc_id]})
@@ -139,18 +134,21 @@ def build_documents(cc_id: int, executive_ids: list[int]) -> dict[str, WorkflowD
                 _edge("e5", "creator_review", "ops_review"),
                 _edge("e6", "ops_review", "cc_kong"),
                 _edge("e7", "designated_review", "cc_creator"),
-                _edge("e8", "cc_kong", "end"),
-                _edge("e9", "cc_creator", "end"),
+                _edge("e8", "cc_creator", "cc_kong"),
+                _edge("e9", "cc_kong", "end"),
             ],
         }
     )
 
     inclusion_doc = WorkflowDefinitionDocument.model_validate(
         {
-            "nodes": [start, ops_review, end],
+            "nodes": [start, branch, designated, ops_review, cc_kong, end],
             "edges": [
-                _edge("e1", "start", "ops_review"),
-                _edge("e3", "ops_review", "end"),
+                _edge("e1", "start", "branch"),
+                *_ops_branch(designated, ops_review),
+                _edge("e5", "ops_review", "cc_kong"),
+                _edge("e6", "designated_review", "cc_kong"),
+                _edge("e7", "cc_kong", "end"),
             ],
         }
     )
@@ -180,31 +178,6 @@ def _resolve_user(session: Session, name: str) -> int:
     return int(ids[0])
 
 
-def _resolve_executives(session: Session) -> list[int]:
-    """EMT/COO/CEO 角色持有人的去重清单，按用户 id 排序。"""
-    rows = (
-        session.execute(
-            select(UserModel.id)
-            .join(UserRolesModel, UserRolesModel.user_id == UserModel.id)
-            .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
-            .where(
-                RoleModel.code.in_(EXECUTIVE_ROLES),
-                RoleModel.status == 0,
-                RoleModel.is_deleted.is_(False),
-                UserModel.status == 0,
-                UserModel.is_deleted.is_(False),
-            )
-            .distinct()
-            .order_by(UserModel.id)
-        )
-        .scalars()
-        .all()
-    )
-    if not rows:
-        raise SystemExit("目标库需要 EMT/COO/CEO 角色持有人作为高管委审批人")
-    return [int(item) for item in rows]
-
-
 def _validate(document: WorkflowDefinitionDocument) -> None:
     result = validate_definition(document)
     if not result.publishable:
@@ -213,8 +186,9 @@ def _validate(document: WorkflowDefinitionDocument) -> None:
 
 
 def seed_sync(session: Session, apply: bool) -> tuple[int, int]:
+    approver_id = _resolve_user(session, APPROVER_NAME)
     cc_id = _resolve_user(session, CC_NAME)
-    documents = build_documents(cc_id, _resolve_executives(session))
+    documents = build_documents(approver_id, cc_id)
     created = skipped = 0
     for scene, document in documents.items():
         _validate(document)

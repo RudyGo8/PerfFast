@@ -909,6 +909,10 @@
    "permission": "module_perf:index:review"
   },
   {
+   "role_code": "index_collab",
+   "permission": "module_perf:index:submit"
+  },
+  {
    "role_code": "president_office_ops",
    "permission": "module_perf:index:add"
   },

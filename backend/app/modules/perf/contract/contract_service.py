@@ -71,6 +71,7 @@ from app.modules.perf.constants import (
     MODULE_CONTRACT,
     NODE_CEO,
     NODE_COO,
+    NODE_COO_SUBMIT,
     NODE_EMT,
     NODE_REVIEW,
     OBJECT_CONTRACT_TARGET,
@@ -136,7 +137,7 @@ from .model import ContractApprovalModel, ContractModel, ContractTargetModel, Co
 # 审批状态由 P2 流程节点投影；这里 re-export 供待办/评价等模块继续按旧路径导入
 from .workflow import (
     CONTRACT_BIZ_TYPE,
-    CONTRACT_STATUS_NODE_KEY,
+    CONTRACT_NODE_STATUS,
     CONTRACT_WORKFLOW_CODE,
     STATUS_CEO_APPROVED,
     STATUS_DRAFT,
@@ -163,12 +164,23 @@ STATUS_NODE: dict[str, str] = {
 NODE_LABEL: dict[str, str] = {
     NODE_REVIEW: "总裁办运营初审",
     NODE_EMT: "EMT 审批",
+    NODE_COO_SUBMIT: "运营提交COO审批",
     NODE_COO: "COO 审批",
     NODE_CEO: "CEO 审批",
+}
+
+# 引擎节点 key → 业务节点编码；「运营提交COO」与运营初审共用 pending_review 状态，
+# 必须按实际待办节点区分，不能只看合约状态。
+ENGINE_NODE_TO_BUSINESS: dict[str, str] = {
+    "ops_review": NODE_REVIEW,
+    "emt_review": NODE_EMT,
+    "coo_submit": NODE_COO_SUBMIT,
+    "coo_review": NODE_COO,
 }
 # 审批节点 → 该节点唯一可写的逐条意见列（其他列由服务端拒绝，防越权改写他人意见）
 NODE_OPINION_FIELD: dict[str, str] = {
     NODE_REVIEW: "review_opinion",
+    NODE_COO_SUBMIT: "review_opinion",
     NODE_EMT: "emt_opinion",
     NODE_COO: "coo_opinion",
     NODE_CEO: "ceo_opinion",
@@ -989,12 +1001,10 @@ class ContractService:
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
-        node = STATUS_NODE.get(contract.approval_status)
-        if node is None:
-            raise CustomException(msg="当前状态不可审批", code=RET.CONFLICT.code)
         if has_admin_privilege(self.auth):
             raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
         task = await self._pending_task(contract)
+        node = await self._task_node(task)
 
         before = self._contract_snapshot(contract)
         opinions = await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
@@ -1042,12 +1052,10 @@ class ContractService:
         """驳回：由 P2 任务推进，流程回调把合约置为 `rejected` 并写入驳回原因。"""
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
-        node = STATUS_NODE.get(contract.approval_status)
-        if node is None:
-            raise CustomException(msg="当前状态不可驳回", code=RET.CONFLICT.code)
         if has_admin_privilege(self.auth):
             raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
         task = await self._pending_task(contract)
+        node = await self._task_node(task)
 
         before = self._contract_snapshot(contract)
         await WorkflowRuntimeEngine.for_auth(self.auth).act(
@@ -1201,11 +1209,18 @@ class ContractService:
         ).scalars().first()
         if task is None:
             raise CustomException(msg="您没有该合约当前节点的待办", code=RET.FORBIDDEN.code)
-        node_key = CONTRACT_STATUS_NODE_KEY.get(contract.approval_status)
         node = await self.db.get(ApprovalNodeModel, task.node_id)
-        if node_key is None or node is None or node.node_key != node_key:
+        if node is None or CONTRACT_NODE_STATUS.get(node.node_key) != contract.approval_status:
             raise CustomException(msg="合约状态与流程节点不一致，请刷新后重试", code=RET.CONFLICT.code)
         return task
+
+    async def _task_node(self, task: WorkflowTaskModel) -> str:
+        """按当前待办的实际节点返回业务节点编码，兼容共用状态的节点。"""
+        node = await self.db.get(ApprovalNodeModel, task.node_id)
+        business = ENGINE_NODE_TO_BUSINESS.get(node.node_key) if node is not None else None
+        if business is None:
+            raise CustomException(msg="当前节点不在合约审批链内，请刷新后重试", code=RET.CONFLICT.code)
+        return business
 
     async def _append_approval_record(
         self,

@@ -1,7 +1,7 @@
 /**
  * 审批流专项 · 1.1 指标新增审批（index_create）。
  *
- * 覆盖：协同发起 → 运营审批；运营发起 → 高管委或签；驳回 → 重提；撤回；
+ * 覆盖：协同发起 → 运营审批；运营发起 → 高莉雯审批；驳回 → 重提；撤回；
  * 抄送；越权、重复提交、并发审批与落库状态。
  *
  * 只跑 operations 项目一次，跨角色用同一批真实账号的登录态/接口会话，
@@ -179,27 +179,26 @@ test("协同发起 → 运营审批通过 → 抄送 → 落库，轮次按执�
   ).toBe(true);
 });
 
-test("运营发起 → 高管委或签：只生成一个通过结果，其余任务跳过", async ({ request }) => {
+test("运营发起 → 高莉雯审批：显式待办，不静默跳过", async ({ request }) => {
   const ops = await signIn(request, "operations");
-  const emt = await signIn(request, "emt");
   const cc = await signIn(request, "department");
-  const indexName = name("高管委或签");
+  const indexName = name("运营发起");
   const created = await createChange(request, ops, indexName);
   const detail = await changeDetail(request, ops, created.id);
 
   expect(detail.workflow_nodes).toHaveLength(1);
   expect(detail.workflow_nodes[0].node_key).toBe("designated_review");
-  expect(detail.workflow_nodes[0].approvers.length).toBeGreaterThan(1);
+  expect(detail.workflow_nodes[0].approvers).toEqual(["高莉雯"]);
   expect(detail.current_round).toBe(1);
   expect(detail.total_rounds).toBe(1);
 
-  const emtInbox = await inboxDetail(request, emt, created.id, detail.workflow_instance_id);
-  expect(emtInbox.status).toBe(200);
-  expect(emtInbox.body.data.actions.map((item: { action: string }) => item.action)).toEqual(
+  const opsInbox = await inboxDetail(request, ops, created.id, detail.workflow_instance_id);
+  expect(opsInbox.status).toBe(200);
+  expect(opsInbox.body.data.actions.map((item: { action: string }) => item.action)).toEqual(
     expect.arrayContaining(["approve", "reject"])
   );
   const approved = await request.post(`${API}/perf/index/change/approve`, {
-    headers: emt.headers,
+    headers: ops.headers,
     data: { id: created.id, round: detail.current_round },
   });
   expect(approved.status()).toBe(200);
