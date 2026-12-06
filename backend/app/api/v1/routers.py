@@ -2,7 +2,6 @@
 
 from fastapi import APIRouter
 
-from app.modules.ai.chat.controller import ChatRouter
 from app.modules.ai.config.controller import AiModelConfigRouter, AiPromptTemplateRouter
 from app.modules.ai.rag.controller import RagRouter
 from app.modules.common.file.controller import FileRouter
@@ -34,7 +33,6 @@ from app.modules.perf.period.period_controller import PeriodRouter
 from app.modules.perf.period.schedule_controller import ScheduleRouter
 from app.modules.perf.review.controller import ReviewRouter, SummaryRouter
 from app.modules.perf.strategy.strategy_controller import PerfStrategyRouter
-from app.modules.sop.chat.controller import SopChatRouter
 from app.modules.sop.document.controller import SopDocumentRouter
 from app.modules.system.auth.controller import AuthRouter
 from app.modules.system.dept.controller import DeptRouter
@@ -86,7 +84,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         StorageTransferRouter,
         StorageWorkflowRouter,
     ],
-    "/ai": [ChatRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter],
+    "/ai": [RagRouter, AiModelConfigRouter, AiPromptTemplateRouter],
     "/perf": [
         PerfDashboardRouter,
         DataCenterRouter,
@@ -111,7 +109,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         SummaryRouter,
         PerformanceRouter,
     ],
-    "/sop": [SopChatRouter, SopDocumentRouter],
+    "/sop": [SopDocumentRouter],
     "/generator": [GenRouter],
     "/common": [FileRouter],
     "/ops": [SshRouter, DbConsoleRouter],

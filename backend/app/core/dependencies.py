@@ -3,7 +3,7 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, Request, WebSocket
+from fastapi import Depends, Request
 from redis.asyncio.client import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,44 +49,6 @@ async def get_current_user(
 ) -> AuthSchema:
     """获取当前用户"""
     return await _authenticate(token, db, redis)
-
-
-WS_TOKEN_SUBPROTOCOL = "access_token"
-
-
-def get_websocket_token(websocket: WebSocket) -> tuple[str | None, str | None]:
-    """解析 WebSocket 握手携带的令牌。
-
-    优先读取 Sec-WebSocket-Protocol 中的 "access_token.<jwt>"：令牌不出现在 URL 中，
-    不会进入网关/服务的 access log。小程序等无法自定义子协议的客户端仍可用 ?token= 兜底。
-
-    参数:
-    - websocket (WebSocket): WebSocket 连接对象。
-
-    返回:
-    - tuple[str | None, str | None]: (令牌, 握手需回显的子协议)；无令牌时返回 (None, None)。
-    """
-    for proto in websocket.headers.get("sec-websocket-protocol", "").split(","):
-        proto = proto.strip()
-        if proto.startswith(f"{WS_TOKEN_SUBPROTOCOL}."):
-            token = proto[len(f"{WS_TOKEN_SUBPROTOCOL}.") :]
-            if token:
-                return token, WS_TOKEN_SUBPROTOCOL
-    return websocket.query_params.get("token"), None
-
-
-async def websocket_authenticate(websocket: WebSocket) -> tuple[AuthSchema, str | None]:
-    """WebSocket 握手认证：解析令牌并校验，失败抛 CustomException。
-
-    返回:
-    - tuple[AuthSchema, str | None]: (认证信息, 握手需回显的子协议)。
-    """
-    token, subprotocol = get_websocket_token(websocket)
-    if not token:
-        raise CustomException(msg="未提供认证令牌")
-    async with async_db_session() as db:
-        auth = await _authenticate(token, db, websocket.app.state.redis)
-    return auth, subprotocol
 
 
 async def _authenticate(
