@@ -57,9 +57,13 @@ async def run_level(
     token: str,
     users: int,
     seconds: float,
+    keepalive: bool = True,
 ) -> dict:
     headers = {"Authorization": f"Bearer {token}"}
-    limits = httpx.Limits(max_connections=max(1, users), max_keepalive_connections=max(1, users))
+    limits = httpx.Limits(
+        max_connections=max(1, users),
+        max_keepalive_connections=max(1, users) if keepalive else 0,
+    )
     latencies: list[float] = []
     errors: list[int] = []
     async with httpx.AsyncClient(base_url=base, timeout=30.0, limits=limits) as client:
@@ -93,6 +97,7 @@ async def main() -> None:
     parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--path", action="append", required=True)
     parser.add_argument("--json-out", default="")
+    parser.add_argument("--no-keepalive", action="store_true", help="每次请求新建连接，用于排除 keep-alive 客户端假象")
     args = parser.parse_args()
 
     token = Path(args.token_file).read_text(encoding="utf-8").strip()
@@ -100,7 +105,7 @@ async def main() -> None:
     results = []
     for path in args.path:
         for level in users:
-            row = await run_level(args.base, path, token, level, args.seconds)
+            row = await run_level(args.base, path, token, level, args.seconds, keepalive=not args.no_keepalive)
             results.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
     if args.json_out:
