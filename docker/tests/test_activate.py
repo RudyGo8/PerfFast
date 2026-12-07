@@ -75,6 +75,15 @@ elif args[:4] == ["run", "--rm", "-i", "--network"]:
     print(first)
 elif args[0] == "inspect":
     print("restarting starting" if scenario in {"upgrade_failure", "cleanup_failure"} else "running healthy")
+elif args[0] == "logs":
+    record("logs:" + args[1])
+    print("fake logs")
+elif args[0:2] == ["image", "rm"]:
+    tag = args[2].split(":", 1)[-1]
+    if tag == new:
+        assert not (base / "releases" / new).exists(), "failed release dir must be removed before image"
+        assert any((base / "logs").glob(f"failed-{new}-*.log")), "failed container logs must be kept"
+        record("image-rm:" + tag)
 elif args[0] == "exec":
     assert args[1:] == ["perffast-test-nginx", "busybox", "wget", "-q", "-T", "5", "-O", "-", "http://127.0.0.1/"]
     frontend = (base / "frontend").read_text()
@@ -163,10 +172,14 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
 
-    def test_failed_upgrade_stops_candidate_without_restarting_older_backend(self):
+    def test_failed_upgrade_cleans_candidate_and_restores_previous_backend(self):
         result, events, current, recorded = self.activate("upgrade_failure")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(events, [f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"down:{NEW}"])
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", f"image-rm:{NEW}", f"up:{OLD}:backend",
+        ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -174,7 +187,9 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("same_head_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"down:{NEW}", f"head:{OLD}", f"probe:{NEW}",
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", f"image-rm:{NEW}",
             f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
         ])
         self.assertEqual(current, OLD)
@@ -184,17 +199,21 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("cleanup_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"down:{NEW}",
-            "force-remove-candidate", f"head:{OLD}", f"probe:{NEW}", f"up:{OLD}:backend",
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", "force-remove-candidate", f"image-rm:{NEW}", f"up:{OLD}:backend",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
-    def test_unverifiable_database_after_failure_blocks_automatic_recovery(self):
+    def test_unverifiable_database_still_restores_previous(self):
         result, events, current, recorded = self.activate("db_changed")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"down:{NEW}", f"head:{OLD}", f"probe:{NEW}",
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", f"image-rm:{NEW}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -231,8 +250,10 @@ class ActivationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
             f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
-            f"bootstrap:scripts.seed_workflows:{NEW}", f"down:{NEW}",
-            f"head:{OLD}", f"probe:{NEW}", f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"bootstrap:scripts.seed_workflows:{NEW}",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", f"image-rm:{NEW}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -255,8 +276,10 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("bad_http")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}", f"down:{NEW}",
-            f"head:{OLD}", f"probe:{NEW}", f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx",
+            f"down:{NEW}", f"image-rm:{NEW}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)

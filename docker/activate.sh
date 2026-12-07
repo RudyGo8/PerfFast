@@ -158,6 +158,42 @@ stop_candidate() {
     fi
 }
 
+# 失败容器的日志先落到独立目录，便于删除 release 目录/镜像后继续排查。
+collect_failure_logs() {
+    local stamp file
+    stamp="$(date '+%Y%m%d-%H%M%S')"
+    file="$BASE/logs/failed-$REVISION-$stamp.log"
+    mkdir -p "$BASE/logs" || return 0
+    {
+        printf 'revision=%s\nfailed_at=%s\n' "$REVISION" "$stamp"
+        docker inspect --format 'backend={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+            "$PROJECT-backend" 2>&1 || true
+        printf '\n===== backend logs =====\n'
+        docker logs "$PROJECT-backend" 2>&1 || true
+        printf '\n===== nginx logs =====\n'
+        docker logs "$PROJECT-nginx" 2>&1 || true
+    } > "$file"
+    log "失败日志已保存：$file"
+}
+
+# 清理本次失败的 release 目录与镜像；current 仍指向上一版时才会删除。
+discard_candidate() {
+    local current
+    current="$(readlink -f "$BASE/current" 2>/dev/null || true)"
+    if [[ "$RELEASE" == "$current" ]]; then
+        log "current 仍指向 $REVISION，跳过删除"
+        return 0
+    fi
+    if [[ -d "$RELEASE" && ! -L "$RELEASE" ]]; then
+        rm -rf -- "$RELEASE" && log "已删除失败版本目录 $RELEASE" || log "失败版本目录删除失败：$RELEASE"
+    fi
+    if docker image inspect "perffast-backend:$REVISION" >/dev/null 2>&1; then
+        docker image rm "perffast-backend:$REVISION" >/dev/null 2>&1 \
+            && log "已删除失败版本镜像 perffast-backend:$REVISION" \
+            || log "失败版本镜像删除失败，请人工清理"
+    fi
+}
+
 check_database() {
     migration_probe | release_compose "$1" run --rm --no-deps -T -e ENVIRONMENT=prod backend python - --database
 }
@@ -231,6 +267,7 @@ candidate_pending=false
 cleanup() {
     if [[ -n "$temporary" ]]; then rm -rf -- "$temporary"; fi
     if "$candidate_pending"; then
+        collect_failure_logs || true
         stop_candidate || log "候选容器停止失败，请立即检查 $PROJECT"
     fi
 }
@@ -279,17 +316,15 @@ fi
 log "启动 $REVISION ..."
 candidate_pending=true
 if ! start_release "$RELEASE" || ! bootstrap_release "$RELEASE"; then
+    collect_failure_logs || log "失败日志收集失败，请从终端输出排查"
     stop_candidate || fail "候选容器停止失败，请立即检查 $PROJECT"
     candidate_pending=false
-    if [[ "$database" == "$target" && -n "$PREVIOUS" && "$PREVIOUS" != "$RELEASE" ]] &&
-        previous_head="$(migration_probe | timeout 30s docker run --rm -i --network none --pull=never \
-            "perffast-backend:$(basename "$PREVIOUS")" python -)" &&
-        [[ "$previous_head" == "$target" ]] &&
-        after="$(check_database "$RELEASE")" && [[ "$after" == "$before" ]]; then
-        log "Alembic 版本一致，恢复 $PREVIOUS ..."
+    discard_candidate || log "失败版本清理失败，请人工检查 $RELEASE"
+    if [[ -n "$PREVIOUS" && "$PREVIOUS" != "$RELEASE" && -d "$PREVIOUS" ]]; then
+        log "恢复上一版 $PREVIOUS（数据库迁移不会回滚）..."
         start_release "$PREVIOUS" && log "已恢复上一版服务" || log "上一版仍未就绪，请人工介入"
     else
-        log "请核对数据库迁移状态并修复候选版本，再恢复服务"
+        log "没有可恢复的上一版，请人工介入"
     fi
     fail "激活失败: $REVISION"
 fi
