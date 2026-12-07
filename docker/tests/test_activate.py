@@ -84,6 +84,12 @@ elif args[0:2] == ["image", "rm"]:
         assert not (base / "releases" / new).exists(), "failed release dir must be removed before image"
         assert any((base / "logs").glob(f"failed-{new}-*.log")), "failed container logs must be kept"
         record("image-rm:" + tag)
+    elif scenario == "prune":
+        record("image-rm:" + tag)
+elif args[0:2] == ["image", "ls"]:
+    assert args[2:] == ["--format", "{{.Tag}}", "perffast-backend"]
+    if scenario == "prune":
+        print("\\n".join((old, "c" * 40, "d" * 40, "e" * 40, "latest", "<none>")))
 elif args[0] == "exec":
     assert args[1:] == ["perffast-test-nginx", "busybox", "wget", "-q", "-T", "5", "-O", "-", "http://127.0.0.1/"]
     frontend = (base / "frontend").read_text()
@@ -102,7 +108,7 @@ elif args[0:2] != ["image", "inspect"] and args[0] != "load":
 
 
 class ActivationTest(unittest.TestCase):
-    def activate(self, scenario, *, with_previous=True, reuse=False):
+    def activate(self, scenario, *, with_previous=True, reuse=False, with_retired=False):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
             commands = base / "bin"
@@ -118,6 +124,12 @@ class ActivationTest(unittest.TestCase):
                 (previous / "docker-compose.yaml").touch()
                 (base / "current").symlink_to(previous, target_is_directory=True)
             (base / "env.test").write_text("HTTP_PORT=5181\n")
+            if with_retired:
+                retired = "c" * 40
+                (base / "releases" / retired).mkdir()
+                (base / "incoming" / retired).mkdir(parents=True)
+                (base / "incoming" / OLD).mkdir()
+                (base / "releases" / "ACTIVATIONS").write_text(f"t {retired}\nt {OLD}\n")
             incoming = base / "incoming" / NEW
             incoming.mkdir(parents=True)
             (incoming / "MANIFEST").write_text(f"commit={NEW}\n")
@@ -146,6 +158,11 @@ class ActivationTest(unittest.TestCase):
             events = (base / "events").read_text().splitlines() if (base / "events").exists() else []
             current = (base / "current").resolve().name
             history = base / "releases" / "ACTIVATIONS"
+            if with_retired:
+                self.assertFalse((base / "releases" / retired).exists())
+                self.assertFalse((base / "incoming" / retired).exists())
+                self.assertTrue((base / "incoming" / OLD).exists())
+                self.assertTrue(incoming.exists())
             return result, events, current, history.exists()
 
     def test_missing_coo_keeps_previous_stack_running(self):
@@ -251,7 +268,7 @@ class ActivationTest(unittest.TestCase):
         self.assertFalse(recorded)
 
     def test_success_records_activation_after_health_check(self):
-        result, events, current, recorded = self.activate("success")
+        result, events, current, recorded = self.activate("success", with_retired=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
@@ -305,6 +322,55 @@ class ActivationTest(unittest.TestCase):
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
+
+
+class PruneTest(unittest.TestCase):
+    def run_prune(self, scenario):
+        retired, previous, archive_only, image_only = ("c" * 40, "d" * 40, "f" * 40, "e" * 40)
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            docker = base / "docker"
+            docker.write_text(DOCKER)
+            docker.chmod(0o755)
+            for directory, revisions in (
+                ("releases", (OLD, previous, retired, "notes")),
+                ("incoming", (OLD, previous, retired, archive_only, ".upload-in-progress")),
+            ):
+                for revision in revisions:
+                    path = base / directory / revision
+                    path.mkdir(parents=True)
+                    (path / "docker-compose.yaml").touch()
+            (base / "current").symlink_to(base / "releases" / OLD)
+            (base / "releases" / "ACTIVATIONS").write_text(
+                f"t {retired}\nt {previous}\nt {OLD}\nt {OLD}\ninvalid record\n"
+            )
+            env = dict(os.environ, PERFFAST_REMOTE_BASE=root, PATH=f"{root}:{os.environ['PATH']}", SCENARIO=scenario)
+            result = subprocess.run(["bash", ACTIVATE, "prune"], env=env, capture_output=True, text=True, timeout=15)
+            events = (base / "events").read_text().splitlines() if (base / "events").exists() else []
+            for name in ("releases", "incoming"):
+                self.assertTrue((base / name / OLD).exists())
+                self.assertTrue((base / name / previous).exists())
+            self.assertTrue((base / "releases" / "notes").exists())
+            self.assertTrue((base / "incoming" / ".upload-in-progress").exists())
+            self.assertEqual((base / "current").resolve().name, OLD)
+            self.assertTrue((base / "releases" / "ACTIVATIONS").exists())
+            if scenario == "prune":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((base / "releases" / retired).exists())
+                self.assertFalse((base / "incoming" / retired).exists())
+                self.assertFalse((base / "incoming" / archive_only).exists())
+                self.assertCountEqual(events, [f"probe:{OLD}", f"image-rm:{retired}", f"image-rm:{image_only}"])
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue((base / "releases" / retired).exists())
+                self.assertTrue((base / "incoming" / archive_only).exists())
+                self.assertEqual(events, [f"probe:{OLD}"])
+
+    def test_keeps_current_and_previous_distinct_success_across_all_artifacts(self):
+        self.run_prune("prune")
+
+    def test_refuses_to_prune_when_database_version_cannot_be_verified(self):
+        self.run_prune("unknown")
 
 
 class MigrationGraphTest(unittest.TestCase):

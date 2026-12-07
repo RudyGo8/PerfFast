@@ -4,7 +4,7 @@
 #
 # 用法（服务器上执行）:
 #   ./activate.sh <提交号>   预检数据库版本、启动候选版本、初始化标准业务流程后激活
-#   ./activate.sh prune      只保留最近 2 个成功激活的版本
+#   ./activate.sh prune      只保留当前版及上一次不同的成功版本的产物
 #   ./activate.sh list       列出发布包与激活记录
 # ============================================================
 set -euo pipefail
@@ -179,12 +179,21 @@ collect_failure_logs() {
     log "失败日志已保存：$file"
 }
 
-# 清理本次失败的 release 目录与镜像；current 仍指向上一版时才会删除。
+previous_successful() {
+    local history="$BASE/releases/ACTIVATIONS"
+    if [[ -f "$history" ]]; then
+        awk -v active="$1" 'length($2) == 40 && $2 ~ /^[0-9a-f]+$/ && $2 != active { previous = $2 }
+                           END { if (previous != "") print previous }' "$history"
+    fi
+}
+
+# 清理已确认可以丢弃的失败候选，保留用于回退的上一个成功版本。
 discard_candidate() {
-    local current
+    local current previous
     current="$(readlink -f "$BASE/current" 2>/dev/null || true)"
-    if [[ "$RELEASE" == "$current" ]]; then
-        log "current 仍指向 $REVISION，跳过删除"
+    previous="$(previous_successful "${current##*/}")" || return 1
+    if [[ "$RELEASE" == "$current" || "$REVISION" == "$previous" ]]; then
+        log "$REVISION 是保留版本，跳过删除"
         return 0
     fi
     if [[ -d "$RELEASE" && ! -L "$RELEASE" ]]; then
@@ -194,6 +203,10 @@ discard_candidate() {
         docker image rm "perffast-backend:$REVISION" >/dev/null 2>&1 \
             && log "已删除失败版本镜像 perffast-backend:$REVISION" \
             || log "失败版本镜像删除失败，请人工清理"
+    fi
+    if [[ -d "$INCOMING" && ! -L "$INCOMING" ]]; then
+        flock -n "$BASE/.publish-$REVISION.lock" rm -rf -- "$INCOMING" || return 1
+        log "已删除失败版本发布包 $INCOMING"
     fi
 }
 
@@ -233,18 +246,31 @@ restore_previous() {
 }
 
 prune() {
-    local keep
-    keep=$(awk '{print $2}' "$BASE/releases/ACTIVATIONS" 2>/dev/null | tac | awk '!seen[$0]++' | head -2)
-    [ -n "$keep" ] || { log "无激活记录，跳过清理"; return 0; }
-    local d name
-    for d in "$BASE"/releases/*/; do
-        [ -d "$d" ] || continue
-        name=$(basename "$d")
-        echo "$keep" | grep -qx "$name" && continue
-        rm -rf "$d"
-        docker image rm "perffast-backend:$name" >/dev/null 2>&1 || true
-        log "已清理旧版本 $name"
+    local active="${1##*/}" previous tags tag dir failed=0
+    [[ ! -L "$BASE/incoming" && ! -L "$BASE/releases" && -s "$BASE/releases/ACTIVATIONS" ]] || return 1
+    previous="$(previous_successful "$active")" || return 1
+    tags="$(docker image ls --format '{{.Tag}}' perffast-backend)" || return 1
+    for dir in "$BASE"/releases/* "$BASE"/incoming/*; do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        tag="${dir##*/}"
+        [[ "$tag" =~ ^[a-f0-9]{40}$ && "$tag" != "$active" && "$tag" != "$previous" ]] || continue
+        if flock -n "$BASE/.publish-$tag.lock" rm -rf -- "$dir"; then
+            log "已清理发布产物 $dir"
+        else
+            log "发布产物清理失败或正在上传：$dir"
+            failed=1
+        fi
     done
+    while IFS= read -r tag; do
+        [[ "$tag" =~ ^[a-f0-9]{40}$ && "$tag" != "$active" && "$tag" != "$previous" ]] || continue
+        if docker image rm "perffast-backend:$tag" >/dev/null 2>&1; then
+            log "已清理旧镜像 perffast-backend:$tag"
+        else
+            log "旧镜像清理失败或仍被使用：perffast-backend:$tag"
+            failed=1
+        fi
+    done <<< "$tags"
+    return "$failed"
 }
 
 case ${1:-} in
@@ -262,7 +288,14 @@ esac
 exec 9>>"$BASE/.activate.lock"
 flock -n 9 || fail '已有版本激活或清理任务正在运行'
 if [[ "$1" == prune ]]; then
-    prune
+    active="$(readlink -f "$BASE/current")" || fail '无法读取当前版本，跳过清理'
+    tag="${active##*/}"
+    [[ "$tag" =~ ^[a-f0-9]{40}$ && "$active" == "$BASE/releases/$tag" && -f "$active/docker-compose.yaml" ]] \
+        || fail '当前发布目录异常，跳过清理'
+    snapshot="$(check_database "$active")" || fail '无法验证当前版本的数据库状态，保留恢复产物'
+    read -r head database extra <<< "$snapshot"
+    [[ -n "$head" && "$database" == "$head" && -z "$extra" ]] || fail '数据库版本与当前镜像 head 不一致，保留恢复产物'
+    prune "$active" || fail '发布产物清理未完成，请检查日志'
     exit 0
 fi
 
@@ -365,6 +398,6 @@ mkdir -p "$BASE/releases"
 echo "$(date '+%Y-%m-%dT%H:%M:%S%z') $REVISION" >> "$BASE/releases/ACTIVATIONS"
 log "已激活 $REVISION"
 
-prune
+prune "$RELEASE" || log '发布产物清理未完成，可用 prune 重试'
 HTTP_PORT="$(awk -F= '/^HTTP_PORT=/{gsub(/ /,"",$2); print $2}' "$ENV_FILE")"
 log "完成。入口 http://$(hostname -I | awk '{print $1}'):${HTTP_PORT:-5181}"
