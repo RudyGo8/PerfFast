@@ -63,7 +63,7 @@ async def opened_real_db() -> AsyncIterator[tuple[AsyncSession, RealActors]]:
                 await require_contract_workflow(db)
             except CustomException as exc:
                 if exc.code == RET.CONFLICT.code:
-                    raise RealIdentityUnavailable("真实库未发布经营合约审批流程（先执行 scripts.seed_contract_workflow --apply）") from exc
+                    raise RealIdentityUnavailable("真实库未发布经营合约审批流程（先执行 scripts.seed_workflows --apply）") from exc
                 raise
             actors = await discover_real_actors(db)
             for role_code in ("coo", "ceo"):

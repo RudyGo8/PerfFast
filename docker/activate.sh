@@ -3,7 +3,7 @@
 # PerfFast Test 激活：把 incoming 里的发布包装载为运行版本
 #
 # 用法（服务器上执行）:
-#   ./activate.sh <提交号>   预检数据库版本后激活发布包
+#   ./activate.sh <提交号>   预检数据库版本、启动候选版本、初始化标准业务流程后激活
 #   ./activate.sh prune      只保留最近 2 个成功激活的版本
 #   ./activate.sh list       列出发布包与激活记录
 # ============================================================
@@ -162,6 +162,14 @@ check_database() {
     migration_probe | release_compose "$1" run --rm --no-deps -T -e ENVIRONMENT=prod backend python - --database
 }
 
+# 标准业务流程属于数据而非迁移：激活候选版本后幂等补齐，再做只读校验。
+# 任何一步失败都按激活失败处理，避免带缺陷的发布切换 current。
+bootstrap_release() {
+    log '初始化标准业务流程 ...'
+    release_compose "$1" exec -T backend python -m scripts.seed_workflows --apply &&
+        release_compose "$1" exec -T backend python -m scripts.verify_workflows || return 1
+}
+
 prune() {
     local keep
     keep=$(awk '{print $2}' "$BASE/releases/ACTIVATIONS" 2>/dev/null | tac | awk '!seen[$0]++' | head -2)
@@ -270,7 +278,7 @@ fi
 
 log "启动 $REVISION ..."
 candidate_pending=true
-if ! start_release "$RELEASE"; then
+if ! start_release "$RELEASE" || ! bootstrap_release "$RELEASE"; then
     stop_candidate || fail "候选容器停止失败，请立即检查 $PROJECT"
     candidate_pending=false
     if [[ "$database" == "$target" && -n "$PREVIOUS" && "$PREVIOUS" != "$RELEASE" ]] &&

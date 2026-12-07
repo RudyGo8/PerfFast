@@ -125,3 +125,20 @@ uv run python -m scripts.import_index_v5 --apply
 - Excel 无分类列，按类型映射：业务→通用业务、财务→财务经营、团队→团队建设。
 - 缺的 3 个一级部门（交付计划履约中心 / 国内自行车运营中心 / 战略采购中心）自动补 `sys_dept` + `biz_dept_profile`。
 - 历史使用频次不落库，页面按已签约经营合约实时统计；重复执行结果不变。
+
+## 标准业务流程初始化
+
+`seed_workflows` 在发布激活时由 `docker/activate.sh` 自动执行，也可手工运行。
+它只补缺失的定义与已发布版本，不修改已有已发布流程：
+
+```bash
+cd backend
+uv run python -m scripts.seed_workflows --dry-run
+uv run python -m scripts.seed_workflows --apply
+uv run python -m scripts.verify_workflows           # 只读校验，失败返回非 0
+```
+
+- 六个定义：`contract_approval`、`index_create/update/delete/inclusion`、`review_initial`。
+- 指定审批人/抄送人按稳定用户名在目标库解析，缺失时整体阻断且不写库。
+- 已有已发布版本一律跳过；只有草稿/归档时追加下一个版本并发布，草稿保留。
+- 校验覆盖：定义启用、发布版本、文档校验、USER/ROLE/PERIOD_ROLE 处理人可解析。

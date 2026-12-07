@@ -53,6 +53,12 @@ if args[0] == "compose":
         record("down:" + Path.cwd().name)
         if scenario == "stop_failure" or (scenario == "cleanup_failure" and tag == new):
             sys.exit(1)
+    elif operation == "exec":
+        assert args[6:8] == ["-T", "backend"] and args[8:10] == ["python", "-m"]
+        module = args[10]
+        record("bootstrap:" + module + ":" + tag)
+        if scenario == "bootstrap_failure" and module == "scripts.seed_workflows":
+            sys.exit(1)
     elif operation == "up":
         record("up:" + tag + ":" + args[-1])
         (base / "attempted").touch()
@@ -150,7 +156,10 @@ class ActivationTest(unittest.TestCase):
     def test_empty_database_can_bootstrap_on_first_activation(self):
         result, events, current, recorded = self.activate("empty", with_previous=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(events, [f"probe:{NEW}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}"])
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+        ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
 
@@ -200,16 +209,33 @@ class ActivationTest(unittest.TestCase):
     def test_success_records_activation_after_health_check(self):
         result, events, current, recorded = self.activate("success")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(events, [f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}"])
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+        ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
 
     def test_existing_web_files_can_be_reused_when_they_match_the_archive(self):
         result, events, current, recorded = self.activate("success", reuse=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(events, [f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}"])
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+        ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
+
+    def test_bootstrap_failure_stops_candidate_and_restores_previous(self):
+        result, events, current, recorded = self.activate("bootstrap_failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"bootstrap:scripts.seed_workflows:{NEW}", f"down:{NEW}",
+            f"head:{OLD}", f"probe:{NEW}", f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+        ])
+        self.assertEqual(current, OLD)
+        self.assertFalse(recorded)
 
     def test_corrupt_reused_web_asset_fails_before_database_preflight(self):
         result, events, current, recorded = self.activate("corrupt_asset", reuse=True)

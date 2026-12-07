@@ -4,18 +4,18 @@ from __future__ import annotations
 
 from app.modules.perf.approval.workflow_constants import NODE_CC
 from app.modules.perf.approval.workflow_validation import validate_definition
-from scripts.seed_index_workflows import build_documents
+from scripts.workflow_templates import build_index_documents
 
 APPROVER_ID = 201
 CC_ID = 202
 
 
 def _nodes(scene: str) -> dict:
-    return {node.key: node for node in build_documents(APPROVER_ID, CC_ID)[scene].nodes}
+    return {node.key: node for node in build_index_documents(APPROVER_ID, CC_ID)[scene].nodes}
 
 
 def test_all_scene_documents_are_publishable() -> None:
-    documents = build_documents(APPROVER_ID, CC_ID)
+    documents = build_index_documents(APPROVER_ID, CC_ID)
     assert set(documents) == {"create", "update", "delete", "inclusion"}
     for scene, document in documents.items():
         result = validate_definition(document)

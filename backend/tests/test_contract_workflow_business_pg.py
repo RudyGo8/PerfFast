@@ -69,7 +69,7 @@ async def pg():
         try:
             await require_contract_workflow(db)
         except Exception:
-            pytest.skip("测试库未发布经营合约审批流程（先执行 scripts.seed_contract_workflow）")
+            pytest.skip("测试库未发布经营合约审批流程（先执行 scripts.seed_workflows --apply）")
 
         period = await db.scalar(
             select(PeriodModel).where(
