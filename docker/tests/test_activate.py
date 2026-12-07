@@ -10,7 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 ACTIVATE = Path(__file__).resolve().parents[1] / "activate.sh"
 OLD = "a" * 40
 NEW = "b" * 40
@@ -47,17 +46,21 @@ if args[0] == "compose":
             scenario in {"db_changed", "advanced"} and tag == old and (base / "attempted").exists()
         ):
             sys.exit(1)
-        if scenario == "empty":
+        if scenario == "empty" and not (base / "attempted").exists():
             print(next_revision, "-")
-        elif (tag == new and scenario in {"upgrade_failure", "success", "advanced"}) or (
+        elif scenario == "empty":
+            print(next_revision, next_revision)
+        elif (tag == new and scenario in {"upgrade_failure", "success", "advanced"} and not (base / "attempted").exists()) or (
             tag == old and scenario == "old_head_mismatch"
         ):
             print(next_revision, first)
+        elif tag == new and scenario == "success" and (base / "attempted").exists():
+            print(next_revision, next_revision)
         else:
             print(first, first)
     elif operation == "down":
         record("down:" + Path.cwd().name)
-        if scenario == "stop_failure" or (scenario == "cleanup_failure" and tag == new):
+        if (scenario == "stop_failure" and tag == old) or (scenario == "cleanup_failure" and tag == new):
             sys.exit(1)
     elif operation == "exec":
         assert args[6:] == ["-T", "-e", "ENVIRONMENT=prod", "backend", "python", "-m", "scripts.seed_workflows", "--apply", "--target-url", ""]
@@ -80,16 +83,11 @@ elif args[0] == "logs":
     print("fake logs")
 elif args[0:2] == ["image", "rm"]:
     tag = args[2].split(":", 1)[-1]
-    if tag == new:
-        assert not (base / "releases" / new).exists(), "failed release dir must be removed before image"
-        assert any((base / "logs").glob(f"failed-{new}-*.log")), "failed container logs must be kept"
-        record("image-rm:" + tag)
-    elif scenario == "prune":
-        record("image-rm:" + tag)
-elif args[0:2] == ["image", "ls"]:
-    assert args[2:] == ["--format", "{{.Tag}}", "perffast-backend"]
-    if scenario == "prune":
-        print("\\n".join((old, "c" * 40, "d" * 40, "e" * 40, "latest", "<none>")))
+    record("image-rm:" + tag)
+elif args[0:2] == ["image", "inspect"]:
+    tag = args[2].split(":", 1)[-1]
+    if scenario == "prune" and tag == "f" * 40:
+        sys.exit(1)
 elif args[0] == "exec":
     assert args[1:] == ["perffast-test-nginx", "busybox", "wget", "-q", "-T", "5", "-O", "-", "http://127.0.0.1/"]
     frontend = (base / "frontend").read_text()
@@ -132,7 +130,9 @@ class ActivationTest(unittest.TestCase):
                 (base / "releases" / "ACTIVATIONS").write_text(f"t {retired}\nt {OLD}\n")
             incoming = base / "incoming" / NEW
             incoming.mkdir(parents=True)
-            (incoming / "MANIFEST").write_text(f"commit={NEW}\n")
+            (incoming / ".pending").touch()
+            (incoming / "MANIFEST").write_text(f"commit={NEW}\nimage=perffast-backend:{NEW}\n")
+            shutil.copyfile(ACTIVATE, incoming / "activate.sh")
             for filename in ("docker-compose.yaml", "nginx.test.conf", "backend-image.tar.gz"):
                 (incoming / filename).touch()
             web = base / "fixture"
@@ -142,10 +142,10 @@ class ActivationTest(unittest.TestCase):
                 (web / "index.html").write_bytes(INDEX)
             with tarfile.open(incoming / "web.tar.gz", "w:gz") as archive:
                 archive.add(web, arcname=".")
+            files = ("docker-compose.yaml", "nginx.test.conf", "web.tar.gz", "backend-image.tar.gz", "MANIFEST", "activate.sh")
             with (incoming / "SHA256SUMS").open("w") as sums:
-                for artifact in sorted(incoming.iterdir()):
-                    if artifact.name != "SHA256SUMS":
-                        print(hashlib.sha256(artifact.read_bytes()).hexdigest(), artifact.name, file=sums)
+                for name in files:
+                    print(hashlib.sha256((incoming / name).read_bytes()).hexdigest() + "  " + name, file=sums)
             if reuse:
                 release = base / "releases" / NEW
                 shutil.copytree(web, release / "web" / "dist")
@@ -153,16 +153,19 @@ class ActivationTest(unittest.TestCase):
                     shutil.copyfile(incoming / name, release / name)
                 if scenario == "corrupt_asset":
                     (release / "web" / "dist" / "app.js").write_text("corrupt")
+            script = incoming / "activate.sh"
+            script.chmod(0o755)
             env = dict(os.environ, PERFFAST_REMOTE_BASE=root, PATH=f"{commands}:{os.environ['PATH']}", SCENARIO=scenario)
-            result = subprocess.run(["bash", ACTIVATE, NEW], env=env, capture_output=True, text=True, timeout=15)
+            result = subprocess.run(["bash", script, NEW], env=env, capture_output=True, text=True, timeout=15)
             events = (base / "events").read_text().splitlines() if (base / "events").exists() else []
-            current = (base / "current").resolve().name
+            current = (base / "current").resolve().name if (base / "current").exists() else None
             history = base / "releases" / "ACTIVATIONS"
             if with_retired:
                 self.assertFalse((base / "releases" / retired).exists())
                 self.assertFalse((base / "incoming" / retired).exists())
                 self.assertTrue((base / "incoming" / OLD).exists())
                 self.assertTrue(incoming.exists())
+                self.assertFalse((incoming / ".pending").exists())
             return result, events, current, history.exists()
 
     def test_missing_coo_keeps_previous_stack_running(self):
@@ -190,7 +193,7 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("empty", with_previous=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"probe:{NEW}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}", f"probe:{NEW}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
@@ -213,7 +216,7 @@ class ActivationTest(unittest.TestCase):
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
             f"down:{NEW}", f"probe:{OLD}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -236,7 +239,7 @@ class ActivationTest(unittest.TestCase):
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
             "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}", f"probe:{OLD}",
         ])
-        self.assertIn("已保留候选版本", result.stdout)
+        self.assertIn("无法安全恢复上一版；保留制品", result.stdout)
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -245,9 +248,10 @@ class ActivationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}",
-            "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}", f"probe:{OLD}",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}",
         ])
-        self.assertIn("已保留候选版本", result.stdout)
+        self.assertIn("业务流程写入已开始", result.stdout)
+        self.assertIn("无法安全恢复上一版；保留制品", result.stdout)
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -263,7 +267,11 @@ class ActivationTest(unittest.TestCase):
     def test_failure_stopping_previous_stack_prevents_candidate_start(self):
         result, events, current, recorded = self.activate("stop_failure")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(events, [f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}"])
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}",
+            f"probe:{OLD}", f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+        ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -271,7 +279,9 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("success", with_retired=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}", f"probe:{NEW}",
+            f"image-rm:{'c' * 40}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
@@ -280,20 +290,21 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("success", reuse=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}", f"probe:{NEW}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
 
-    def test_bootstrap_failure_stops_candidate_and_restores_previous(self):
+    def test_bootstrap_failure_stops_candidate_and_does_not_restore_previous(self):
         result, events, current, recorded = self.activate("bootstrap_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"probe:{OLD}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
+            f"down:{NEW}",
         ])
+        self.assertIn("业务流程写入已开始", result.stdout)
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -317,32 +328,33 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(events, [
             f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"probe:{OLD}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
+            f"down:{NEW}",
         ])
+        self.assertIn("业务流程写入已开始", result.stdout)
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
 
 class PruneTest(unittest.TestCase):
     def run_prune(self, scenario):
-        retired, previous, archive_only, image_only = ("c" * 40, "d" * 40, "f" * 40, "e" * 40)
+        retired, pending_redeploy, previous, unactivated = ("c" * 40, "e" * 40, "d" * 40, "f" * 40)
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
             docker = base / "docker"
             docker.write_text(DOCKER)
             docker.chmod(0o755)
             for directory, revisions in (
-                ("releases", (OLD, previous, retired, "notes")),
-                ("incoming", (OLD, previous, retired, archive_only, ".upload-in-progress")),
+                ("releases", (OLD, previous, retired, pending_redeploy, "notes")),
+                ("incoming", (OLD, previous, retired, pending_redeploy, unactivated, ".upload-in-progress")),
             ):
                 for revision in revisions:
                     path = base / directory / revision
                     path.mkdir(parents=True)
                     (path / "docker-compose.yaml").touch()
+            (base / "incoming" / pending_redeploy / ".pending").touch()
             (base / "current").symlink_to(base / "releases" / OLD)
             (base / "releases" / "ACTIVATIONS").write_text(
-                f"t {retired}\nt {previous}\nt {OLD}\nt {OLD}\ninvalid record\n"
+                f"t {retired}\nt {pending_redeploy}\nt {previous}\nt {OLD}\nt {OLD}\ninvalid record\n"
             )
             env = dict(os.environ, PERFFAST_REMOTE_BASE=root, PATH=f"{root}:{os.environ['PATH']}", SCENARIO=scenario)
             result = subprocess.run(["bash", ACTIVATE, "prune"], env=env, capture_output=True, text=True, timeout=15)
@@ -350,6 +362,8 @@ class PruneTest(unittest.TestCase):
             for name in ("releases", "incoming"):
                 self.assertTrue((base / name / OLD).exists())
                 self.assertTrue((base / name / previous).exists())
+                self.assertTrue((base / name / pending_redeploy).exists())
+            self.assertTrue((base / "incoming" / unactivated).exists())
             self.assertTrue((base / "releases" / "notes").exists())
             self.assertTrue((base / "incoming" / ".upload-in-progress").exists())
             self.assertEqual((base / "current").resolve().name, OLD)
@@ -358,12 +372,10 @@ class PruneTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((base / "releases" / retired).exists())
                 self.assertFalse((base / "incoming" / retired).exists())
-                self.assertFalse((base / "incoming" / archive_only).exists())
-                self.assertCountEqual(events, [f"probe:{OLD}", f"image-rm:{retired}", f"image-rm:{image_only}"])
+                self.assertCountEqual(events, [f"probe:{OLD}", f"image-rm:{retired}"])
             else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue((base / "releases" / retired).exists())
-                self.assertTrue((base / "incoming" / archive_only).exists())
                 self.assertEqual(events, [f"probe:{OLD}"])
 
     def test_keeps_current_and_previous_distinct_success_across_all_artifacts(self):
