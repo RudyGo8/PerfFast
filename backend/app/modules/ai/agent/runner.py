@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema
+from app.core.database import release_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内置 RAG 工具
@@ -105,6 +106,11 @@ class AgentRunner:
         """执行一轮并返回结构化结果；异常收敛为安全错误信息，不向调用方抛堆栈。"""
         assert_session_identity(session, self.auth)
         await self._resolve()
+        if history is None:
+            history = await self.history(session)
+        # 模型/提示词/历史已加载，后面的规划与生成只走外部服务；归还连接避免长期占用连接池。
+        if self.db is not None:
+            await release_db_session(self.db)
         principal = Principal.from_auth(self.auth)
         allowed = (
             self.allowed_tools
@@ -143,7 +149,7 @@ class AgentRunner:
                 model=self.model,
                 gateway=self.gateway,
                 scope=scope,
-                history=history if history is not None else await self.history(session),
+                history=history,
                 intent_router=self.intent_router,
                 plan_provider=self.plan_provider,
                 system_prompt=self.system_prompt,

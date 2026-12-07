@@ -293,6 +293,7 @@ class Settings(BaseSettings):
     # ================================================= #
     AI_AGENT_MAX_HISTORY_MESSAGES: int = 20  # 单轮注入的历史消息上限（user/assistant）
     AI_AGENT_WORKER_ENABLE: bool = True  # AI_HARNESS_ENABLE 开启时是否启动常驻任务 worker
+    AI_AGENT_WORKER_CONCURRENCY: int = 3  # worker 同时执行的任务上限（有界并发，防止拖垮业务接口）
     AI_AGENT_SYSTEM_PROMPT_CODE: str = "agent.system"  # 系统提示词模板编码（scene=agent）
 
     # ================================================= #

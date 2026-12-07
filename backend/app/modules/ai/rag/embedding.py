@@ -4,12 +4,39 @@
 避免写入不可检索的向量。
 """
 
+import asyncio
+
 import httpx
 
 from app.config.setting import settings
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.rag.model import VECTOR_DIMENSION
+
+# 复用连接池：语义检索每次只嵌入一条查询，重复握手会直接抬高 AI 首字延迟。
+_client: httpx.AsyncClient | None = None
+_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_client() -> httpx.AsyncClient:
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client.is_closed or _client_loop is not loop:
+        _client = httpx.AsyncClient(
+            timeout=60.0,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+        _client_loop = loop
+    return _client
+
+
+async def close_embedding_client() -> None:
+    """应用关闭时释放连接；跨事件循环的旧客户端直接丢弃（无法安全关闭）。"""
+    global _client, _client_loop
+    if _client is not None and not _client.is_closed and _client_loop is asyncio.get_running_loop():
+        await _client.aclose()
+    _client = None
+    _client_loop = None
 
 
 def _base_url() -> str:
@@ -40,19 +67,19 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
 
     vectors: list[list[float]] = []
     batch_size = max(1, settings.RAG_EMBEDDING_BATCH_SIZE)
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        for start in range(0, len(texts), batch_size):
-            batch = texts[start : start + batch_size]
-            response = await client.post(
-                f"{base_url}/embeddings",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"model": settings.RAG_EMBEDDING_MODEL, "input": batch, "dimensions": settings.RAG_EMBEDDING_DIM},
-            )
-            if response.status_code >= 400:
-                logger.warning(f"嵌入请求失败 status={response.status_code}")
-                raise CustomException(msg=f"嵌入服务返回 {response.status_code}: {response.text[:200]}")
-            payload = response.json()
-            vectors.extend(item["embedding"] for item in payload.get("data", []))
+    client = _get_client()
+    for start in range(0, len(texts), batch_size):
+        batch = texts[start : start + batch_size]
+        response = await client.post(
+            f"{base_url}/embeddings",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"model": settings.RAG_EMBEDDING_MODEL, "input": batch, "dimensions": settings.RAG_EMBEDDING_DIM},
+        )
+        if response.status_code >= 400:
+            logger.warning(f"嵌入请求失败 status={response.status_code}")
+            raise CustomException(msg=f"嵌入服务返回 {response.status_code}: {response.text[:200]}")
+        payload = response.json()
+        vectors.extend(item["embedding"] for item in payload.get("data", []))
     if len(vectors) != len(texts):
         raise CustomException(msg=f"嵌入返回数量不一致：期望 {len(texts)}，实际 {len(vectors)}")
     return vectors

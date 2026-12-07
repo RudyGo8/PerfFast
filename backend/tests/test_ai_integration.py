@@ -93,6 +93,7 @@ def test_worker_uses_injected_runner():
         result = await execute_task(task, store=store, runner=runner)
         refreshed = await store.get(task.task_id, principal.user_id)
         await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
         return task, result, refreshed
 
     task, result, refreshed = asyncio.run(run())
@@ -124,6 +125,7 @@ def test_task_resume_after_failure_then_runner_completes():
         result = await execute_task(refreshed, store=store, runner=runner)
         final = await store.get(task.task_id, principal.user_id)
         await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
         return resumed, result, final
 
     resumed, result, final = asyncio.run(run())
@@ -133,13 +135,28 @@ def test_task_resume_after_failure_then_runner_completes():
     assert final.generation >= 2
 
 
+def _principal():
+    from app.modules.ai.harness.contracts import Principal
+
+    return Principal(user_id=1, username="integration", permissions=frozenset(), is_superuser=True)
+
+
+async def _cleanup_tasks(task_ids):
+    from sqlalchemy import delete
+
+    from app.core.database import async_db_session
+    from app.modules.ai.harness.model import AgentTaskModel
+
+    async with async_db_session() as db, db.begin():
+        await db.execute(delete(AgentTaskModel).where(AgentTaskModel.task_id.in_(task_ids)))
+
+
 def test_task_store_lease_and_fencing():
     """同一任务不能被两个 worker 同时持有；旧代次提交必须失败。"""
-    from app.modules.ai.harness.contracts import Principal
     from app.modules.ai.harness.tasks import TaskStore
 
     store = TaskStore()
-    principal = Principal(user_id=1, username="integration", permissions=frozenset(), is_superuser=True)
+    principal = _principal()
     session_id = f"it-{uuid.uuid4()}"
 
     async def run():
@@ -149,6 +166,7 @@ def test_task_store_lease_and_fencing():
         heartbeat = await store.heartbeat(task.task_id, first.generation, "worker-a", lease_seconds=30)
         stale = await store.commit(task.task_id, first.generation, "worker-b", status="completed", result={})
         await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
         return first, second, heartbeat, stale
 
     first, second, heartbeat, stale = asyncio.run(run())
@@ -156,3 +174,76 @@ def test_task_store_lease_and_fencing():
     assert second is None, "第二个 worker 不应重复领取"
     assert heartbeat is True, "持锁 worker 应能续租"
     assert stale is False, "非持锁 worker 的提交必须被拒绝"
+
+
+def test_task_store_concurrent_claim_only_one_wins():
+    """两个 worker 同时 claim 同一任务，只能有一个成功（进程重启后的重复领取防线）。"""
+    from app.modules.ai.harness.tasks import TaskStore
+
+    store = TaskStore()
+    principal = _principal()
+
+    async def run():
+        task = await store.create(principal, f"it-{uuid.uuid4()}", f"req-{uuid.uuid4()}", "并发领取", {})
+        first, second = await asyncio.gather(
+            store.claim(task.task_id, principal.user_id, "worker-a", lease_seconds=30),
+            store.claim(task.task_id, principal.user_id, "worker-b", lease_seconds=30),
+        )
+        await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert (first is None) ^ (second is None), "并发 claim 必须只有一个成功"
+
+
+def test_task_store_lease_expiry_allows_takeover():
+    """租约过期后其他 worker 可接管，旧 worker 的提交被 fencing 拒绝。"""
+    from app.modules.ai.harness.tasks import TaskStore
+
+    store = TaskStore()
+    principal = _principal()
+
+    async def run():
+        task = await store.create(principal, f"it-{uuid.uuid4()}", f"req-{uuid.uuid4()}", "租约接管", {})
+        first = await store.claim(task.task_id, principal.user_id, "worker-a", lease_seconds=1)
+        await asyncio.sleep(1.2)
+        candidates = await store.pending(limit=50)
+        visible = [row.task_id for row in candidates if row.task_id == task.task_id]
+        second = await store.claim(task.task_id, principal.user_id, "worker-b", lease_seconds=30)
+        late = await store.commit(
+            task.task_id, first.generation, "worker-a", status="completed", result={"answer": "late"}
+        )
+        await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
+        return first, visible, second, late
+
+    first, visible, second, late = asyncio.run(run())
+    assert first is not None
+    assert visible == [first.task_id], "过期租约任务应重新出现在 pending"
+    assert second is not None and second.generation == first.generation + 1
+    assert late is False, "旧代次提交必须被拒绝"
+
+
+def test_task_store_cancel_blocks_running_worker_commit():
+    """取消运行中的任务后，worker 迟到的结果不得写入。"""
+    from app.modules.ai.harness.tasks import TaskStore
+
+    store = TaskStore()
+    principal = _principal()
+
+    async def run():
+        task = await store.create(principal, f"it-{uuid.uuid4()}", f"req-{uuid.uuid4()}", "取消任务", {})
+        claimed = await store.claim(task.task_id, principal.user_id, "worker-a", lease_seconds=30)
+        cancelled = await store.cancel(task.task_id, principal.user_id)
+        late = await store.commit(
+            task.task_id, claimed.generation, "worker-a", status="completed", result={"answer": "late"}
+        )
+        final = await store.get(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
+        return cancelled, late, final
+
+    cancelled, late, final = asyncio.run(run())
+    assert cancelled is True
+    assert late is False
+    assert final.status == "cancelled" and final.result is None

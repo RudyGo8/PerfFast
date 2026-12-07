@@ -105,6 +105,46 @@ def create_async_engine_and_session(db_url: str = settings.ASYNC_DB_URI) -> tupl
 engine = create_sync_engine()
 async_engine, async_db_session = create_async_engine_and_session()
 
+
+def _track_flush_writes(session, flush_context, instances) -> None:
+    """ORM flush 前标记请求会话存在写入，供 release_db_session 拒绝回滚。"""
+    if session.new or session.dirty or session.deleted:
+        session.info["has_writes"] = True
+
+
+def _track_statement_writes(state) -> None:
+    """ORM DML（insert/update/delete）不经过 flush，同样标记为写入。"""
+    if state.is_insert or state.is_update or state.is_delete:
+        state.session.info["has_writes"] = True
+
+
+def mark_request_session(session: AsyncSession) -> None:
+    """标记 db_getter 会话并跟踪写入，供 release_db_session 做安全判定。"""
+    session.info["request_managed"] = True
+    event.listen(session.sync_session, "before_flush", _track_flush_writes)
+    event.listen(session.sync_session, "do_orm_execute", _track_statement_writes)
+
+
+async def release_db_session(db: AsyncSession) -> None:
+    """等待外部服务（LLM/Embedding/HTTP）前归还数据库连接。
+
+    仅对 ``db_getter`` 创建的请求会话生效（``info["request_managed"]``）；其它
+    调用方自己持有 ``session.begin()`` 上下文时不做任何事，避免破坏其事务。
+
+    安全性：只允许在只读阶段调用。若会话存在未提交写入（ORM 待 flush、已 flush
+    未提交或 ORM DML），直接跳过释放并保留事务，绝不回滚业务写入；原始 SQL
+    写入无法被事件捕获，调用方必须保证释放前没有 ``text("INSERT/UPDATE/DELETE")``。
+    """
+    if not db.info.get("request_managed"):
+        return
+    if db.info.get("has_writes") or db.new or db.dirty or db.deleted:
+        logger.warning("release_db_session 跳过：请求会话存在未提交写入")
+        return
+    # 只用 close()：它内部回滚事务并归还连接，但不会像显式 rollback() 那样
+    # 过期已加载的 ORM 对象，避免释放后访问已加载字段触发 DetachedInstanceError。
+    await db.close()
+
+
 async def create_tables() -> None:
     """创建数据库表（根据 ORM metadata）。
 

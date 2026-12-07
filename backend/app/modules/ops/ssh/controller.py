@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Security, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -197,7 +198,8 @@ async def poll_terminal_controller(
     session_id: Annotated[str, Path(min_length=8, max_length=64, description="会话ID")],
     timeout: Annotated[float, Query(ge=0, le=5, description="长轮询等待秒数")] = 2.0,
 ) -> JSONResponse:
-    data, closed, exit_status = TerminalManager.poll(session_id, auth.user.id or 0, timeout)
+    # 长轮询内部 time.sleep 等待终端输出，必须放到线程池，否则空闲终端会阻塞事件循环。
+    data, closed, exit_status = await run_in_threadpool(TerminalManager.poll, session_id, auth.user.id or 0, timeout)
     return SuccessResponse(
         data=TerminalPollSchema(
             data=base64.b64encode(data).decode() if data else "",

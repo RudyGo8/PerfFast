@@ -204,8 +204,18 @@ class AgentChatService:
         try:
             history = await self.runner.history(session)
             await self.sessions.add_turn_messages(session, message)
+            # 请求会话：先落用户消息并归还连接，等待模型期间不占用连接池。
+            # 调用方自持事务（如测试）时保持原语义，不提交也不释放。
+            managed = bool(self.db.info.get("request_managed"))
+            if managed:
+                await self.db.commit()
             result = await self.runner.run_turn(session, message, page_context=page_context, history=history)
+            if managed:
+                # run_turn 归还连接时会话已分离，重新加载后写入本轮结果。
+                session = await self.sessions._get(session.session_id)
             await self.sessions.finish_turn(session, message, result)
+            if managed:
+                await self.db.commit()
             return result
         finally:
             self._release(session.session_id)

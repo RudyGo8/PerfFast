@@ -65,6 +65,7 @@ class InboxService:
         self.auth = auth
         self.db = db
         self._role_codes = role_codes
+        self._ctx: InboxContext | None = None
 
     # ------------------------------------------------------------------ #
     # 查询
@@ -195,6 +196,9 @@ class InboxService:
     # 内部
     # ------------------------------------------------------------------ #
     async def _context(self) -> InboxContext:
+        """同一请求内身份/角色/运行时身份不变，复用上下文避免重复鉴权查询。"""
+        if self._ctx is not None:
+            return self._ctx
         user = self.auth.user
         if user is None or not user.id:
             raise CustomException(msg="未登录", code=RET.UNAUTHORIZED.code)
@@ -206,13 +210,14 @@ class InboxService:
             runtime_identity = await WorkflowPermissionChecker(self.auth).active_identity(
                 self.db, operator=PersonRef(user_id=user.id)
             )
-        return InboxContext(
+        self._ctx = InboxContext(
             auth=self.auth,
             db=self.db,
             user_id=user.id,
             role_codes=frozenset(role_codes),
             runtime_identity=runtime_identity,
         )
+        return self._ctx
 
     @staticmethod
     def _ensure_kind(kind: str) -> None:

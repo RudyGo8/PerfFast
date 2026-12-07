@@ -7,17 +7,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from hashlib import sha256
 from time import monotonic
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
+from app.core.database import async_db_session, release_db_session
 from app.core.logger import logger
 from app.modules.ai.rag.chunker import lexical_embedding
 from app.modules.ai.rag.embedding import embed_texts
+from app.modules.ai.rag.model import VectorChunkModel
 from app.modules.ai.rag.store import VectorStore
 from app.modules.perf.index.constants import normalize_index_type
 from app.modules.perf.index.model import IndexLibraryModel
@@ -39,6 +42,7 @@ class IndexSemanticCatalog:
     """指标目录的向量化、检索与查重入口。"""
 
     _cache: tuple[str, float] | None = None
+    _sync_lock = asyncio.Lock()
 
     @classmethod
     def invalidate(cls) -> None:
@@ -66,60 +70,100 @@ class IndexSemanticCatalog:
 
     @classmethod
     async def ensure_synced(cls, db: AsyncSession) -> bool:
-        """每个指标写成一个独立文档，保证稠密相似度按指标而不是按目录块计算。"""
+        """按指标增量同步目录：只重建新增/变更指标，删除已下线指标。
+
+        目录写入使用独立短会话，不占用请求连接；进程内串行、数据库咨询锁防止
+        多实例重复全量重建。调用方传入的 ``db`` 仅用于兼容签名。
+        """
         if not _enabled():
             return False
-        rows = list(
-            (
-                await db.scalars(
-                    select(IndexLibraryModel)
-                    .where(
-                        IndexLibraryModel.is_deleted.is_(False),
-                        IndexLibraryModel.status == 0,
-                    )
-                    .order_by(IndexLibraryModel.id)
-                )
-            ).all()
-        )
-        if not rows:
-            return False
-        documents = {
-            f"{CATALOG_PREFIX}{row.id}": cls.catalog_text([row]) for row in rows
-        }
-        digest = sha256("\n".join(f"{name}\n{text}" for name, text in documents.items()).encode("utf-8")).hexdigest()
-        if cls._cache and cls._cache[0] == digest and monotonic() - cls._cache[1] < _CACHE_TTL_SECONDS:
+        async with cls._sync_lock:
+            return await cls._sync()
+
+    @classmethod
+    async def _sync(cls) -> bool:
+        # 新鲜期内直接命中，避免每次 AI 请求都全量读取指标目录计算摘要。
+        if cls._cache and monotonic() - cls._cache[1] < _CACHE_TTL_SECONDS:
             return True
         try:
-            existing = await VectorStore.document_stats(db, tenant_id=INDEX_TENANT)
-            for item in existing:
-                filename = str(item.get("filename") or "")
-                if filename.startswith(CATALOG_PREFIX) or filename == "perf-index-catalog":
-                    await VectorStore.delete_document(db, tenant_id=INDEX_TENANT, filename=filename)
-            names = list(documents)
-            vectors = await embed_texts([documents[name] for name in names])
-            for name, vector in zip(names, vectors, strict=True):
-                text = documents[name]
-                await VectorStore.replace_document(
-                    db,
-                    tenant_id=INDEX_TENANT,
-                    filename=name,
-                    children=[
-                        {
-                            "chunk_id": name,
-                            "text": text,
-                            "filename": name,
-                            "file_type": "index_catalog",
-                            "page_number": None,
-                            "parent_chunk_id": "",
-                            "chunk_level": 1,
-                            "dense_embedding": vector,
-                            "sparse_embedding": lexical_embedding(text),
-                        }
-                    ],
-                    parents=[],
+            async with async_db_session() as db, db.begin():
+                rows = list(
+                    (
+                        await db.scalars(
+                            select(IndexLibraryModel)
+                            .where(
+                                IndexLibraryModel.is_deleted.is_(False),
+                                IndexLibraryModel.status == 0,
+                            )
+                            .order_by(IndexLibraryModel.id)
+                        )
+                    ).all()
                 )
+                if not rows:
+                    return False
+                documents: dict[str, tuple[str, str]] = {}
+                for row in rows:
+                    name = f"{CATALOG_PREFIX}{row.id}"
+                    content = cls.catalog_text([row])
+                    documents[name] = (content, sha256(content.encode("utf-8")).hexdigest()[:16])
+                digest = sha256(
+                    "\n".join(f"{name}\n{content}" for name, (content, _) in documents.items()).encode("utf-8")
+                ).hexdigest()
+                if cls._cache and cls._cache[0] == digest:
+                    # 目录未变：仅刷新新鲜期，不做任何向量读写。
+                    cls._cache = (digest, monotonic())
+                    return True
+                # 咨询锁随事务释放：另一个实例正在同步时直接复用已有向量。
+                locked = await db.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"{INDEX_TENANT}:catalog-sync"},
+                )
+                if not locked:
+                    return True
+                existing = dict(
+                    (
+                        await db.execute(
+                            select(VectorChunkModel.filename, VectorChunkModel.chunk_id).where(
+                                VectorChunkModel.tenant_id == INDEX_TENANT,
+                                or_(
+                                    VectorChunkModel.filename.like(f"{CATALOG_PREFIX}%"),
+                                    VectorChunkModel.filename == "perf-index-catalog",
+                                ),
+                            )
+                        )
+                    ).all()
+                )
+                stale = [
+                    (name, content, version)
+                    for name, (content, version) in documents.items()
+                    if existing.get(name) != f"{name}@{version}"
+                ]
+                removed = [name for name in existing if name not in documents]
+                vectors = await embed_texts([content for _, content, _ in stale]) if stale else []
+                for (name, content, version), vector in zip(stale, vectors, strict=True):
+                    await VectorStore.replace_document(
+                        db,
+                        tenant_id=INDEX_TENANT,
+                        filename=name,
+                        children=[
+                            {
+                                "chunk_id": f"{name}@{version}",
+                                "text": content,
+                                "filename": name,
+                                "file_type": "index_catalog",
+                                "page_number": None,
+                                "parent_chunk_id": "",
+                                "chunk_level": 1,
+                                "dense_embedding": vector,
+                                "sparse_embedding": lexical_embedding(content),
+                            }
+                        ],
+                        parents=[],
+                    )
+                for name in removed:
+                    await VectorStore.delete_document(db, tenant_id=INDEX_TENANT, filename=name)
         except Exception as exc:
-            logger.warning(f"指标目录向量化失败 错误类型={type(exc).__name__}")
+            logger.warning(f"指标目录向量化失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
             return False
         cls._cache = (digest, monotonic())
         return True
@@ -131,6 +175,7 @@ class IndexSemanticCatalog:
         if not text or not await cls.ensure_synced(db):
             return []
         try:
+            await release_db_session(db)
             vector = (await embed_texts([text]))[0]
             hits = await VectorStore.dense_search(
                 db, tenant_id=INDEX_TENANT, dense=vector, top_k=max(top_k * 3, 10)
