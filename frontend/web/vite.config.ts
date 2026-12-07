@@ -132,12 +132,16 @@ export default ({ mode }: { mode: string }) => {
             if (id.includes("xlsx")) return "xlsx";
             if (id.includes("crypto-js")) return "crypto";
             if (id.includes("dayjs")) return "dayjs";
+            // 用完整包路径判断，避免 `qrcode.vue/dist` 这类包名以 `.vue/` 结尾的模块
+            // 被误并入首屏 vue-vendor（实测把仅登录页使用的 qrcode 65KB 带进首屏）。
+            const vendorPath = id.replace(/\\/g, "/");
             if (
-              id.includes("vue/") ||
-              id.includes("vue-router") ||
-              id.includes("pinia") ||
-              id.includes("vue-i18n") ||
-              id.includes("@vueuse")
+              vendorPath.includes("/node_modules/vue/") ||
+              vendorPath.includes("/node_modules/@vue/") ||
+              vendorPath.includes("/node_modules/vue-router/") ||
+              vendorPath.includes("/node_modules/pinia/") ||
+              vendorPath.includes("/node_modules/vue-i18n/") ||
+              vendorPath.includes("/node_modules/@vueuse/")
             )
               return "vue-vendor";
 
