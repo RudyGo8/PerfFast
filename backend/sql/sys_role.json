@@ -13,7 +13,7 @@
     "status": 0,
     "order": 20,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "协助被考核人录入经营合约目标、维护战略与填报自评草稿，不可提交审批或签约"
   },
   {
     "name": "COO",
@@ -21,7 +21,7 @@
     "status": 0,
     "order": 40,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "负责公司全局指标终审、经营合约审批及组织绩效校准与终批"
   },
   {
     "name": "CEO",
@@ -29,7 +29,7 @@
     "status": 0,
     "order": 50,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "负责公司全局经营合约终审及组织绩效汇总核定与归档签批"
   },
   {
     "name": "总裁办运营",
@@ -37,7 +37,7 @@
     "status": 0,
     "order": 60,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "绩效运营主责角色，统筹周期与组织映射、指标库治理、合约流转、初审汇总及数据中心"
   },
   {
     "name": "数据提供人",
@@ -45,7 +45,7 @@
     "status": 0,
     "order": 80,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "承接考核数据需求，提供指标达成数据与跨部门协同评价数据"
   },
   {
     "name": "人力BP角色",
@@ -53,7 +53,7 @@
     "status": 0,
     "order": 90,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "按考核周期负责对应部门的人力组织类指标目标协同填报与自评核验"
   },
   {
     "name": "被考核人/经营合约乙方",
@@ -61,7 +61,7 @@
     "status": 0,
     "order": 91,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "部门考核第一责任人，负责经营合约目标制定、乙方签约、自评填报提交及辅助编辑者授权"
   },
   {
     "name": "分管EMT",
@@ -69,7 +69,7 @@
     "status": 0,
     "order": 92,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "按考核周期负责分管部门的指标变更审批、经营合约审核及绩效评价校准"
   },
   {
     "name": "经营合约甲方",
@@ -77,7 +77,7 @@
     "status": 0,
     "order": 93,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "按考核周期代表公司与被考核部门完成经营合约甲方签署确认"
   },
   {
     "name": "指标协同管理人员",
@@ -85,7 +85,7 @@
     "status": 0,
     "order": 94,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "参与指标库协同共建，发起指标新增、变更、废弃及候选指标收录申请"
   },
   {
     "name": "财务角色",
@@ -93,7 +93,7 @@
     "status": 0,
     "order": 95,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "负责各考核部门财务类指标的目标值协同录入、实际达成核算与评价填报"
   },
   {
     "name": "战略管理角色",
@@ -101,6 +101,6 @@
     "status": 0,
     "order": 96,
     "data_scope": 1,
-    "description": "绩效责任角色，菜单和业务操作权限须独立授权"
+    "description": "负责公司战略与一二级策略维护、季度战略执行跟踪更新"
   }
 ]
