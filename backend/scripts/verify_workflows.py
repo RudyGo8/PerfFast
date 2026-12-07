@@ -28,13 +28,15 @@ from app.modules.perf.approval.workflow_constants import (
 from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument
 from app.modules.perf.approval.workflow_validation import validate_definition
 from app.modules.perf.constants import PERIOD_MAPPED_ROLES
-from app.modules.perf.contract.workflow import contract_chain_issues
+from app.modules.perf.contract.workflow import CONTRACT_WORKFLOW_CODE, contract_chain_issues
 from app.modules.perf.org_mapping.model import PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.menu.model import MenuModel  # noqa: F401  RoleModel 关系映射依赖
+from app.modules.system.position.model import PositionModel  # noqa: F401  UserModel 关系映射依赖
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
-from scripts.seed_workflows import STANDARD_CODES
+from scripts.workflow_templates import STANDARD_CODES
 
 
 async def _active_role(db: AsyncSession, code: str) -> RoleModel | None:
@@ -182,52 +184,64 @@ async def _check_definition(db: AsyncSession, code: str, *, period_id: int | Non
     except ValidationError as exc:
         failures.append(f"{code} v{version.version_no} 文档无法解析：{exc.errors()[0]['msg']}")
         return failures, warnings
+    document_failures, warnings = await _check_document(db, code, document, period_id=period_id)
+    return [*failures, *document_failures], warnings
+
+
+async def _check_document(db: AsyncSession, code: str, document: WorkflowDefinitionDocument, *, period_id: int | None) -> tuple[list[str], list[str]]:
+    failures: list[str] = []
+    warnings: list[str] = []
     result = validate_definition(document)
     if not result.publishable:
-        failures.extend(f"{code} v{version.version_no} 校验失败：{issue.message}" for issue in result.issues)
-    if code == "contract_approval":
+        failures.extend(f"{code} 文档校验失败：{issue.message}" for issue in result.issues)
+    if code == CONTRACT_WORKFLOW_CODE:
         failures.extend(f"{code} 偏离已确认审批链：{issue}" for issue in contract_chain_issues(document))
     failures.extend(await _check_handlers(db, document, period_id=period_id, warnings=warnings))
     return failures, warnings
+
+
+async def verify_definitions(db: AsyncSession, *, planned: dict[str, WorkflowDefinitionDocument] | None = None) -> int:
+    """在调用方的事务中检查已发布定义，或用 dry-run 计划覆盖尚未发布的文档。"""
+    period_id = await db.scalar(
+        select(PeriodModel.id).where(PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False))
+    )
+    if period_id is None:
+        period_id = await db.scalar(
+            select(PeriodModel.id).where(PeriodModel.status == 0, PeriodModel.is_deleted.is_(False))
+        )
+    failed = 0
+    for code in STANDARD_CODES:
+        if planned is not None and code in planned:
+            failures, warnings = await _check_document(db, code, planned[code], period_id=period_id)
+        else:
+            failures, warnings = await _check_definition(db, code, period_id=period_id)
+        if failures:
+            failed += 1
+            print(f"[fail] {code}")
+            for message in failures:
+                print(f"       {message}")
+        else:
+            print(f"[ok]   {code}")
+        for message in warnings:
+            print(f"[warn] {message}")
+    print(f"\n标准流程 {len(STANDARD_CODES)} 个，失败 {failed} 个")
+    return int(failed > 0)
 
 
 async def run(target_url: str | None = None) -> int:
     from app.config.setting import settings
 
     engine, session_factory = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
-    failed = 0
-    print(f"目标库：{target_url or f'{settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
+    if engine is not None:
+        print(f"目标库：{engine.url.host or '本地'}/{engine.url.database}")
+    else:
+        print(f"目标库：{settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
     try:
         async with session_factory() as db:
-            period = await db.scalar(
-                select(PeriodModel).where(
-                    PeriodModel.is_current.is_(True),
-                    PeriodModel.is_deleted.is_(False),  # noqa: E712
-                )
-            )
-            if period is None:
-                period = await db.scalar(
-                    select(PeriodModel).where(
-                        PeriodModel.status == 0,
-                        PeriodModel.is_deleted.is_(False),  # noqa: E712
-                    )
-                )
-            for code in STANDARD_CODES:
-                failures, warnings = await _check_definition(db, code, period_id=period.id if period else None)
-                if failures:
-                    failed += 1
-                    print(f"[fail] {code}")
-                    for message in failures:
-                        print(f"       {message}")
-                else:
-                    print(f"[ok]   {code}")
-                for message in warnings:
-                    print(f"[warn] {message}")
+            return await verify_definitions(db)
     finally:
         if engine is not None:
             await engine.dispose()
-    print(f"\n标准流程 {len(STANDARD_CODES)} 个，失败 {failed} 个")
-    return 1 if failed else 0
 
 
 def main() -> None:

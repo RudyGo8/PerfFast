@@ -136,10 +136,13 @@ wait_healthy() {
     return 1
 }
 
-start_release() {
+start_backend() {
     release_compose "$1" up -d --force-recreate backend &&
-        wait_healthy backend 120 &&
-        release_compose "$1" up -d --no-deps nginx &&
+        wait_healthy backend 120
+}
+
+start_web() {
+    release_compose "$1" up -d --no-deps nginx &&
         wait_healthy nginx 45 || return 1
     if ! timeout 10s docker exec "$PROJECT-nginx" busybox wget -q -T 5 -O - http://127.0.0.1/ |
         cmp -s "$1/web/dist/index.html" -; then
@@ -198,12 +201,35 @@ check_database() {
     migration_probe | release_compose "$1" run --rm --no-deps -T -e ENVIRONMENT=prod backend python - --database
 }
 
-# 标准业务流程属于数据而非迁移：激活候选版本后幂等补齐，再做只读校验。
-# 任何一步失败都按激活失败处理，避免带缺陷的发布切换 current。
+check_workflows() {
+    release_compose "$1" run --rm --no-deps -T -e ENVIRONMENT=prod backend python -m scripts.seed_workflows --dry-run --target-url ""
+}
+
 bootstrap_release() {
     log '初始化标准业务流程 ...'
-    release_compose "$1" exec -T backend python -m scripts.seed_workflows --apply &&
-        release_compose "$1" exec -T backend python -m scripts.verify_workflows || return 1
+    release_compose "$1" exec -T -e ENVIRONMENT=prod backend python -m scripts.seed_workflows --apply --target-url ""
+}
+
+restore_previous() {
+    local snapshot previous_head current_db extra
+    if [[ -z "$PREVIOUS" || "$PREVIOUS" == "$RELEASE" ]]; then
+        log '没有可自动恢复的上一版'
+        return 1
+    fi
+    if ! snapshot="$(check_database "$PREVIOUS")"; then
+        log '无法确认数据库与上一版兼容，停止自动恢复'
+        return 1
+    fi
+    read -r previous_head current_db extra <<< "$snapshot"
+    if [[ -z "$previous_head" || -n "$extra" || "$current_db" != "$previous_head" || "$current_db" != "$database" ]]; then
+        log "数据库版本不满足自动恢复条件：激活前 $database，当前 ${current_db:-未知}，上一版 head ${previous_head:-未知}"
+        return 1
+    fi
+    log "数据库仍处于上一版 head $previous_head，恢复上一版 $PREVIOUS ..."
+    if ! start_backend "$PREVIOUS" || ! start_web "$PREVIOUS"; then
+        log '上一版仍未就绪，请人工介入'
+        return 1
+    fi
 }
 
 prune() {
@@ -306,6 +332,10 @@ read -r target database extra <<< "$before"
 [[ -n "$target" && -n "$database" && -z "$extra" ]] || fail '数据库预检结果异常，当前服务保留'
 [[ "$database" != - || -z "$PREVIOUS" ]] || fail '已有运行版本但目标库为空，请核对数据库配置，当前服务保留'
 log "目标库版本 $database，候选镜像 head $target"
+if [[ "$database" != - ]]; then
+    log '只读预检标准业务流程 ...'
+    check_workflows "$RELEASE" || fail '标准业务流程预检未通过，当前服务保留'
+fi
 
 # ==================== 4. 停旧起新 ====================
 if [[ -n "$PREVIOUS" ]]; then
@@ -315,16 +345,15 @@ fi
 
 log "启动 $REVISION ..."
 candidate_pending=true
-if ! start_release "$RELEASE" || ! bootstrap_release "$RELEASE"; then
+if ! start_backend "$RELEASE" || ! bootstrap_release "$RELEASE" || ! start_web "$RELEASE"; then
     collect_failure_logs || log "失败日志收集失败，请从终端输出排查"
     stop_candidate || fail "候选容器停止失败，请立即检查 $PROJECT"
     candidate_pending=false
-    discard_candidate || log "失败版本清理失败，请人工检查 $RELEASE"
-    if [[ -n "$PREVIOUS" && "$PREVIOUS" != "$RELEASE" && -d "$PREVIOUS" ]]; then
-        log "恢复上一版 $PREVIOUS（数据库迁移不会回滚）..."
-        start_release "$PREVIOUS" && log "已恢复上一版服务" || log "上一版仍未就绪，请人工介入"
+    if restore_previous; then
+        log "已恢复上一版服务"
+        discard_candidate || log "失败版本清理失败，请人工检查 $RELEASE"
     else
-        log "没有可恢复的上一版，请人工介入"
+        log "已保留候选版本 $RELEASE，请核对数据库迁移状态后恢复服务"
     fi
     fail "激活失败: $REVISION"
 fi

@@ -25,7 +25,8 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_db_session, create_async_engine_and_session
@@ -45,11 +46,8 @@ from app.modules.perf.contract.workflow import (
     contract_workflow_document,
 )
 from app.modules.perf.index.constants import INDEX_BIZ_TYPE
-from app.modules.system.dept.model import DeptModel  # noqa: F401  UserModel 关系映射依赖
-from app.modules.system.menu.model import MenuModel  # noqa: F401  RoleModel 关系映射依赖
-from app.modules.system.position.model import PositionModel  # noqa: F401  UserModel 关系映射依赖
-from app.modules.system.role.model import RoleModel  # noqa: F401  DeptModel 关系映射依赖
 from app.modules.system.user.model import UserModel
+from scripts.verify_workflows import verify_definitions
 from scripts.workflow_templates import (
     INDEX_APPROVER_NAME,
     INDEX_APPROVER_USERNAME,
@@ -68,9 +66,6 @@ from scripts.workflow_templates import (
 PUBLISHER_NAME = "系统初始化"
 VERSION_REMARK = "标准业务流程初始化"
 CONTRACT_DESCRIPTION = f"{CONTRACT_APPROVAL_BASIS}；部署初始化固化，变更需重新发布版本。"
-
-INDEX_CODES = tuple(f"index_{scene}" for scene in SCENE_NAMES)
-STANDARD_CODES = (CONTRACT_WORKFLOW_CODE, *INDEX_CODES, REVIEW_DEFINITION_CODE)
 
 
 @dataclass(frozen=True)
@@ -178,6 +173,8 @@ async def _ensure_definition(db: AsyncSession, spec: StandardDefinition, *, appl
         )
         if published_any is not None:
             return f"[blocked] v{published_any.version_no} 状态为已发布但未占用发布槽位，需人工核对"
+        if definition.status != DEFINITION_ENABLED:
+            return f"[blocked] 定义未启用（status={definition.status}）"
         latest = await db.scalar(
             select(func.max(WorkflowVersionModel.version_no)).where(
                 WorkflowVersionModel.definition_id == definition.id,
@@ -225,11 +222,25 @@ async def run(apply: bool, target_url: str | None = None) -> int:
     from app.config.setting import settings
 
     engine, session_factory = create_async_engine_and_session(target_url) if target_url else (None, async_db_session)
-    print(f"目标库：{target_url or f'{settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}'}")
+    if engine is not None:
+        print(f"目标库：{engine.url.host or '本地'}/{engine.url.database}")
+    else:
+        print(f"目标库：{settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
     print(f"模式：{'--apply（写库）' if apply else '--dry-run（只校验，不写库）'}")
-    blocked = 0
     try:
         async with session_factory() as db:
+            workflow_tables_exist = True
+            if not apply:
+                if db.get_bind().dialect.name == "postgresql":
+                    await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+                connection = await db.connection()
+                tables = await connection.run_sync(lambda conn: inspect(conn).get_table_names())
+                workflow_tables = {WorkflowDefinitionModel.__tablename__, WorkflowVersionModel.__tablename__}
+                if set(tables) & workflow_tables and not workflow_tables.issubset(tables):
+                    print("[blocked] 流程表结构不完整")
+                    return 1
+                workflow_tables_exist = workflow_tables.issubset(tables)
+
             approver_id = await _active_user_id(db, INDEX_APPROVER_USERNAME)
             cc_id = await _active_user_id(db, INDEX_CC_USERNAME)
             missing = []
@@ -238,30 +249,41 @@ async def run(apply: bool, target_url: str | None = None) -> int:
             if cc_id is None:
                 missing.append(f"{INDEX_CC_NAME}（username {INDEX_CC_USERNAME}）")
             if missing:
-                blocked = 1
                 print(f"[blocked] 目标库缺少唯一启用账号：{'、'.join(missing)}；指标四个流程不创建，未写库")
                 for scene in SCENE_NAMES:
                     print(f"  index_{scene}：待人员补齐后重试")
                 return 1
 
-            definitions = _build_definitions(approver_id, cc_id)
-            for spec in definitions:
+            outcomes: dict[str, str] = {}
+            planned: dict[str, WorkflowDefinitionDocument] = {}
+            for spec in _build_definitions(approver_id, cc_id):
                 _validate(spec.document)
-                outcome = await _ensure_definition(db, spec, apply=apply)
+                if workflow_tables_exist:
+                    outcome = await _ensure_definition(db, spec, apply=apply)
+                else:
+                    outcome = "[dry-run] 迁移建表后新建定义并发布 v1"
                 if outcome.startswith("[blocked]"):
-                    blocked = 1
-                print(f"  {spec.code}：{outcome}")
+                    print(f"  {spec.code}：{outcome}")
+                    return 1
+                if outcome.startswith("[dry-run]"):
+                    planned[spec.code] = spec.document
+                outcomes[spec.code] = outcome
 
-            if apply and not blocked:
+            if apply:
+                await db.flush()
+            if await verify_definitions(db, planned=planned):
+                print("校验失败，未保存本次流程变更")
+                return 1
+            if apply:
                 await db.commit()
-            else:
-                await db.rollback()
+            for code, outcome in outcomes.items():
+                print(f"  {code}：{outcome}")
     finally:
         if engine is not None:
             await engine.dispose()
     if not apply:
         print("校验：dry-run 未写库；加 --apply 生效")
-    return blocked
+    return 0
 
 
 def main() -> None:
@@ -275,7 +297,11 @@ def main() -> None:
         help="目标库 SQLAlchemy 异步连接串；缺省用 app.config.settings",
     )
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(run(apply=args.apply, target_url=args.target_url)))
+    try:
+        result = asyncio.run(run(apply=args.apply, target_url=args.target_url))
+    except SQLAlchemyError as exc:
+        raise SystemExit(f"标准业务流程检查失败（{type(exc).__name__}），请核对数据库连接与表结构") from None
+    raise SystemExit(result)
 
 
 if __name__ == "__main__":

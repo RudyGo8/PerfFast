@@ -35,17 +35,23 @@ def record(message):
 if args[0] == "compose":
     operation = args[5]
     if operation == "run":
+        if "--dry-run" in args:
+            assert args[6:] == ["--rm", "--no-deps", "-T", "-e", "ENVIRONMENT=prod", "backend", "python", "-m", "scripts.seed_workflows", "--dry-run", "--target-url", ""]
+            record("preflight:" + tag)
+            sys.exit(scenario == "missing_coo")
         check = sys.stdin.read()
         assert "READ ONLY" in check
         assert args[6:] == ["--rm", "--no-deps", "-T", "-e", "ENVIRONMENT=prod", "backend", "python", "-", "--database"]
         record("probe:" + tag)
         if scenario == "unknown" or (
-            scenario == "db_changed" and (base / "attempted").exists()
+            scenario in {"db_changed", "advanced"} and tag == old and (base / "attempted").exists()
         ):
             sys.exit(1)
         if scenario == "empty":
             print(next_revision, "-")
-        elif scenario in {"upgrade_failure", "success"}:
+        elif (tag == new and scenario in {"upgrade_failure", "success", "advanced"}) or (
+            tag == old and scenario == "old_head_mismatch"
+        ):
             print(next_revision, first)
         else:
             print(first, first)
@@ -54,25 +60,19 @@ if args[0] == "compose":
         if scenario == "stop_failure" or (scenario == "cleanup_failure" and tag == new):
             sys.exit(1)
     elif operation == "exec":
-        assert args[6:8] == ["-T", "backend"] and args[8:10] == ["python", "-m"]
-        module = args[10]
-        record("bootstrap:" + module + ":" + tag)
-        if scenario == "bootstrap_failure" and module == "scripts.seed_workflows":
+        assert args[6:] == ["-T", "-e", "ENVIRONMENT=prod", "backend", "python", "-m", "scripts.seed_workflows", "--apply", "--target-url", ""]
+        record("bootstrap:" + tag)
+        if scenario in {"bootstrap_failure", "advanced"}:
             sys.exit(1)
     elif operation == "up":
         record("up:" + tag + ":" + args[-1])
         (base / "attempted").touch()
         if args[-1] == "nginx":
             (base / "frontend").write_text(tag)
-        if scenario in {"same_head_failure", "db_changed"} and tag == new:
+        if scenario in {"same_head_failure", "db_changed", "old_head_mismatch"} and tag == new:
             sys.exit(1)
     else:
         sys.exit(2)
-elif args[:4] == ["run", "--rm", "-i", "--network"]:
-    assert args[4:] == ["none", "--pull=never", "perffast-backend:" + old, "python", "-"]
-    sys.stdin.read()
-    record("head:" + old)
-    print(first)
 elif args[0] == "inspect":
     print("restarting starting" if scenario in {"upgrade_failure", "cleanup_failure"} else "running healthy")
 elif args[0] == "logs":
@@ -148,6 +148,13 @@ class ActivationTest(unittest.TestCase):
             history = base / "releases" / "ACTIVATIONS"
             return result, events, current, history.exists()
 
+    def test_missing_coo_keeps_previous_stack_running(self):
+        result, events, current, recorded = self.activate("missing_coo")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events, [f"probe:{NEW}", f"preflight:{NEW}"])
+        self.assertEqual(current, OLD)
+        self.assertFalse(recorded)
+
     def test_unknown_revision_leaves_previous_stack_running(self):
         result, events, current, recorded = self.activate("unknown")
         self.assertNotEqual(result.returncode, 0)
@@ -166,8 +173,7 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("empty", with_previous=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
-            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+            f"probe:{NEW}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
@@ -176,9 +182,9 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("upgrade_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"image-rm:{NEW}", f"up:{OLD}:backend",
+            f"down:{NEW}", f"probe:{OLD}", f"up:{OLD}:backend",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -187,10 +193,10 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("same_head_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"image-rm:{NEW}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"down:{NEW}", f"probe:{OLD}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -199,29 +205,48 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("cleanup_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", "force-remove-candidate", f"image-rm:{NEW}", f"up:{OLD}:backend",
+            f"down:{NEW}", "force-remove-candidate", f"probe:{OLD}", f"up:{OLD}:backend",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
-    def test_unverifiable_database_still_restores_previous(self):
+    def test_unverifiable_database_does_not_start_previous_or_discard_candidate(self):
         result, events, current, recorded = self.activate("db_changed")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
-            "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"image-rm:{NEW}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}", f"probe:{OLD}",
         ])
+        self.assertIn("已保留候选版本", result.stdout)
+        self.assertEqual(current, OLD)
+        self.assertFalse(recorded)
+
+    def test_workflow_failure_after_migration_does_not_start_previous(self):
+        result, events, current, recorded = self.activate("advanced")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events, [
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}",
+            "logs:perffast-test-backend", "logs:perffast-test-nginx", f"down:{NEW}", f"probe:{OLD}",
+        ])
+        self.assertIn("已保留候选版本", result.stdout)
+        self.assertEqual(current, OLD)
+        self.assertFalse(recorded)
+
+    def test_database_behind_previous_head_does_not_trigger_an_upgrade_during_recovery(self):
+        result, events, current, recorded = self.activate("old_head_mismatch")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events[-1], f"probe:{OLD}")
+        self.assertNotIn(f"up:{OLD}:backend", events)
+        self.assertIn("数据库版本不满足自动恢复条件", result.stdout)
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
     def test_failure_stopping_previous_stack_prevents_candidate_start(self):
         result, events, current, recorded = self.activate("stop_failure")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(events, [f"probe:{NEW}", f"down:{OLD}"])
+        self.assertEqual(events, [f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}"])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
 
@@ -229,8 +254,7 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("success")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
-            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
@@ -239,8 +263,7 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("success", reuse=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
-            f"bootstrap:scripts.seed_workflows:{NEW}", f"bootstrap:scripts.verify_workflows:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
         ])
         self.assertEqual(current, NEW)
         self.assertTrue(recorded)
@@ -249,11 +272,10 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("bootstrap_failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
-            f"bootstrap:scripts.seed_workflows:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"image-rm:{NEW}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"down:{NEW}", f"probe:{OLD}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)
@@ -276,10 +298,10 @@ class ActivationTest(unittest.TestCase):
         result, events, current, recorded = self.activate("bad_http")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(events, [
-            f"probe:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"up:{NEW}:nginx", f"http:{NEW}",
+            f"probe:{NEW}", f"preflight:{NEW}", f"down:{OLD}", f"up:{NEW}:backend", f"bootstrap:{NEW}", f"up:{NEW}:nginx", f"http:{NEW}",
             "logs:perffast-test-backend", "logs:perffast-test-nginx",
-            f"down:{NEW}", f"image-rm:{NEW}",
-            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}",
+            f"down:{NEW}", f"probe:{OLD}",
+            f"up:{OLD}:backend", f"up:{OLD}:nginx", f"http:{OLD}", f"image-rm:{NEW}",
         ])
         self.assertEqual(current, OLD)
         self.assertFalse(recorded)

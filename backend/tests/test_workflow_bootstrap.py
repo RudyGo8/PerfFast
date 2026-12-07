@@ -16,6 +16,7 @@ from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from scripts import seed_workflows, verify_workflows
+from scripts.workflow_templates import STANDARD_CODES
 
 APPROVER_USERNAME = "1687"
 APPROVER_NAME = "高莉雯"
@@ -56,18 +57,61 @@ def _person(username: str, name: str) -> UserModel:
     return UserModel(username=username, password="x", name=name, status=0)
 
 
-async def test_seed_creates_all_definitions_and_resolves_people_by_username(db_url):
-    await _write(db_url, [_person(APPROVER_USERNAME, APPROVER_NAME), _person(CC_USERNAME, CC_NAME)])
+async def _workflow_people(db_url, *, coo=True):
+    await _write(
+        db_url,
+        [
+            _person(APPROVER_USERNAME, APPROVER_NAME),
+            _person(CC_USERNAME, CC_NAME),
+            RoleModel(name="总裁办运营", code="president_office_ops", duty_code="president_office_ops", status=0),
+            RoleModel(name="COO", code="coo", duty_code="coo", status=0),
+            RoleModel(name="分管EMT", code="emt", duty_code="emt", status=0),
+        ],
+    )
 
+    engine, maker = create_async_engine_and_session(db_url)
+    try:
+        async with maker() as db:
+            roles = {role.code: role for role in (await db.execute(select(RoleModel))).scalars()}
+            users = {user.username: user for user in (await db.execute(select(UserModel))).scalars()}
+            dept = DeptModel(name="测试部门", code="D-TEST", status=0)
+            db.add(dept)
+            await db.flush()
+            period = PeriodModel(period_code="2026H2", name="2026年下半年", status=0, is_current=True)
+            db.add(period)
+            await db.flush()
+            db.add_all(
+                [
+                    UserRolesModel(user_id=users[APPROVER_USERNAME].id, role_id=roles["president_office_ops"].id),
+                    PeriodRoleGrantModel(
+                        period_id=period.id,
+                        dept_id=dept.id,
+                        role_id=roles["emt"].id,
+                        user_id=users[APPROVER_USERNAME].id,
+                    ),
+                ]
+            )
+            if coo:
+                db.add(UserRolesModel(user_id=users[CC_USERNAME].id, role_id=roles["coo"].id))
+            await db.commit()
+    finally:
+        await engine.dispose()
+
+
+async def test_seed_creates_all_definitions_and_resolves_people_by_username(db_url):
+    await _workflow_people(db_url)
+
+    assert await seed_workflows.run(apply=False, target_url=db_url) == 0
+    assert await _read(db_url, select(WorkflowDefinitionModel.id)) == []
     assert await seed_workflows.run(apply=True, target_url=db_url) == 0
 
     definitions = await _read(db_url, select(WorkflowDefinitionModel.code, WorkflowDefinitionModel.status))
-    assert sorted(definitions) == sorted([(code, "enabled") for code in seed_workflows.STANDARD_CODES])
+    assert sorted(definitions) == sorted([(code, "enabled") for code in STANDARD_CODES])
     versions = await _read(
         db_url,
         select(WorkflowVersionModel.definition_id, WorkflowVersionModel.version_no, WorkflowVersionModel.checksum),
     )
-    assert len(versions) == len(seed_workflows.STANDARD_CODES)
+    assert len(versions) == len(STANDARD_CODES)
     assert all(version_no == 1 and checksum for _, version_no, checksum in versions)
 
     people = await _read(db_url, select(UserModel.username, UserModel.id))
@@ -88,7 +132,7 @@ async def test_seed_creates_all_definitions_and_resolves_people_by_username(db_u
 
 
 async def test_seed_skips_existing_published_definition_without_overwriting(db_url):
-    await _write(db_url, [_person(APPROVER_USERNAME, APPROVER_NAME), _person(CC_USERNAME, CC_NAME)])
+    await _workflow_people(db_url)
     assert await seed_workflows.run(apply=True, target_url=db_url) == 0
 
     engine, maker = create_async_engine_and_session(db_url)
@@ -123,11 +167,10 @@ async def test_seed_skips_existing_published_definition_without_overwriting(db_u
 
 
 async def test_seed_appends_published_version_but_keeps_existing_draft(db_url):
+    await _workflow_people(db_url)
     await _write(
         db_url,
         [
-            _person(APPROVER_USERNAME, APPROVER_NAME),
-            _person(CC_USERNAME, CC_NAME),
             WorkflowDefinitionModel(code="index_inclusion", name="人工草稿", biz_type="index_change", status="enabled"),
         ],
     )
@@ -179,45 +222,45 @@ async def test_seed_blocks_without_writing_when_designated_person_missing(db_url
     assert definitions == [] and versions == []
 
 
-async def test_verify_requires_definition_enabled_and_people_resolvable(db_url):
-    await _write(
-        db_url,
-        [
-            _person(APPROVER_USERNAME, APPROVER_NAME),
-            _person(CC_USERNAME, CC_NAME),
-            RoleModel(name="总裁办运营", code="president_office_ops", duty_code="president_office_ops", status=0),
-            RoleModel(name="COO", code="coo", duty_code="coo", status=0),
-            RoleModel(name="分管EMT", code="emt", duty_code="emt", status=0),
-        ],
-    )
+async def test_preflight_and_apply_block_missing_coo_without_publishing(db_url, capsys):
+    await _workflow_people(db_url, coo=False)
+
+    for apply in (False, True):
+        assert await seed_workflows.run(apply=apply, target_url=db_url) == 1
+        assert "角色 coo 没有启用中的处理人" in capsys.readouterr().out
+        assert await _read(db_url, select(WorkflowDefinitionModel.id)) == []
+        assert await _read(db_url, select(WorkflowVersionModel.id)) == []
+
+
+async def test_preflight_before_workflow_tables_exist_still_checks_handlers(db_url, capsys):
+    await _workflow_people(db_url, coo=False)
+    engine = create_async_engine(db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(WorkflowVersionModel.__table__.drop)
+            await conn.run_sync(WorkflowDefinitionModel.__table__.drop)
+    finally:
+        await engine.dispose()
+
+    assert await seed_workflows.run(apply=False, target_url=db_url) == 1
+    assert "角色 coo 没有启用中的处理人" in capsys.readouterr().out
+
+
+async def test_verify_rejects_published_workflow_if_handler_is_later_disabled(db_url):
+    await _workflow_people(db_url)
     assert await seed_workflows.run(apply=True, target_url=db_url) == 0
-    assert await verify_workflows.run(target_url=db_url) == 1
+    assert await verify_workflows.run(target_url=db_url) == 0
 
     engine, maker = create_async_engine_and_session(db_url)
     try:
         async with maker() as db:
-            roles = {role.code: role for role in (await db.execute(select(RoleModel))).scalars()}
-            users = {user.username: user for user in (await db.execute(select(UserModel))).scalars()}
-            dept = DeptModel(name="测试部门", code="D-TEST", status=0)
-            db.add(dept)
-            await db.flush()
-            period = PeriodModel(period_code="2026H2", name="2026年下半年", status=0, is_current=True)
-            db.add(period)
-            await db.flush()
-            db.add_all(
-                [
-                    UserRolesModel(user_id=users[APPROVER_USERNAME].id, role_id=roles["president_office_ops"].id),
-                    UserRolesModel(user_id=users[CC_USERNAME].id, role_id=roles["coo"].id),
-                    PeriodRoleGrantModel(
-                        period_id=period.id,
-                        dept_id=dept.id,
-                        role_id=roles["emt"].id,
-                        user_id=users[APPROVER_USERNAME].id,
-                    ),
-                ]
-            )
+            coo = await db.scalar(select(RoleModel).where(RoleModel.code == "coo"))
+            coo.status = 1
             await db.commit()
     finally:
         await engine.dispose()
 
-    assert await verify_workflows.run(target_url=db_url) == 0
+    assert await verify_workflows.run(target_url=db_url) == 1
+    assert await seed_workflows.run(apply=False, target_url=db_url) == 1
+    assert await seed_workflows.run(apply=True, target_url=db_url) == 1
+    assert len(await _read(db_url, select(WorkflowVersionModel.id))) == len(STANDARD_CODES)

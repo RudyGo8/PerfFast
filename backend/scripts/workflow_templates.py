@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Final
 
 from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument
+from app.modules.perf.contract.workflow import CONTRACT_WORKFLOW_CODE
 from app.modules.perf.index.constants import (
     WORKFLOW_SCENE_CREATE,
     WORKFLOW_SCENE_DELETE,
@@ -42,6 +43,7 @@ REVIEW_DEFINITION_CODE: Final = "review_initial"
 REVIEW_DEFINITION_NAME: Final = "指标自评初审与校准"
 REVIEW_BIZ_TYPE: Final = "initial_review"
 REVIEW_DEFINITION_DESCRIPTION: Final = "图 3.1.2：乙方提交自评 → 总裁办运营初审 → EMT 校准（COO 见 3.1.3 汇总流程）"
+STANDARD_CODES: Final = (CONTRACT_WORKFLOW_CODE, *(f"index_{scene}" for scene in SCENE_NAMES), REVIEW_DEFINITION_CODE)
 
 
 def _node(key: str, node_type: str, name: str, **kwargs: object) -> dict:
