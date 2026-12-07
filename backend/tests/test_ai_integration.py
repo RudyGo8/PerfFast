@@ -93,6 +93,7 @@ def test_worker_uses_injected_runner():
         result = await execute_task(task, store=store, runner=runner)
         refreshed = await store.get(task.task_id, principal.user_id)
         await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
         return task, result, refreshed
 
     task, result, refreshed = asyncio.run(run())
@@ -124,6 +125,7 @@ def test_task_resume_after_failure_then_runner_completes():
         result = await execute_task(refreshed, store=store, runner=runner)
         final = await store.get(task.task_id, principal.user_id)
         await store.cancel(task.task_id, principal.user_id)
+        await _cleanup_tasks([task.task_id])
         return resumed, result, final
 
     resumed, result, final = asyncio.run(run())
