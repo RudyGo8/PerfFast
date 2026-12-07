@@ -34,7 +34,7 @@
 | 指标目录变更时的重建量 | 全量删除 + 全量重嵌入 | **仅变更指标** | 按指标 digest 增量 |
 | AI Worker 执行方式 | 串行，一次 1 个任务 | **有界并发 3 + 背压 + 取消** | 见 §6.1 |
 | 工作台 SQL 数 | 19 | **18** | 待办上下文单请求复用，见 §5.2 |
-| 首屏静态 JS（生产构建） | 2212 KB / gzip 529.5 KB | **2212 KB / 529.5 KB** | 重型依赖均已懒加载；EP 独立分块实验会使首屏翻倍，已回退（§7.1） |
+| 首屏静态 JS（生产构建） | 2212.2 KB / gzip 529.5 KB | **2171.8 KB / 521.2 KB** | P7 修正 qrcode 分包误匹配（-8.3 KB gzip）；EP 独立分块实验会使首屏翻倍，已回退（§7.1/§11.5） |
 | 20 并发工作台 | RPS 58.5 / P95 584 ms | RPS 50.9–57.7 / P95 570–616 ms | 单 worker 事件循环 CPU 饱和，本轮不以普通接口吞吐为目标 |
 | 20 并发 `summary/list` | 未测 | RPS 79.5 / P95 328 ms | 新增基线 |
 
@@ -216,12 +216,13 @@ POST /perf/index/ai/{recommend|check|duplicates|draft}
 
 ### 7.1 生产构建分块（`pnpm build:prod`，约 25–28 s）
 
-首屏（`dist/index.html` 的入口 + modulepreload + CSS）：**2212 KB / gzip 529.5 KB，31 个文件**。
+首屏（`dist/index.html` 的入口 + modulepreload + CSS）：**2171.8 KB / gzip 521.2 KB，33 个文件**（P7 修正 qrcode 分包误匹配后；修正前为 2212.2 KB / 529.5 KB）。
 
 | 文件 | 原始 | gzip |
 | --- | ---: | ---: |
 | `index.*.js`（应用壳 + 按需 Element Plus） | 962.0 KB | 253.1 KB |
-| `vue-vendor.*.js`（Vue/Router/Pinia/i18n/vueuse） | 578.3 KB | 131.5 KB |
+| `vue-vendor.*.js`（Vue/Router/Pinia/i18n/vueuse） | 479.1 KB | 109.3 KB |
+| `@iconify.*.js` | 54.0 KB | 12.3 KB |
 | `index.*.css` | 218.9 KB | 35.5 KB |
 | `axios.*.js` | 93.1 KB | 24.2 KB |
 | `@intlify.*.js` | 85.3 KB | 17.5 KB |
@@ -339,8 +340,148 @@ POST /perf/index/ai/{recommend|check|duplicates|draft}
 1. **认证跨请求缓存**：仍每请求校验用户状态与实时权限；引入权限版本号前不缓存，避免延迟权限回收。
 2. **pg_stat_statements**：dev 容器未预装，本轮未修改共享容器；生产建议开启后按总耗时排序复查。
 3. **索引**：当前数据量无证据支持新增索引；`biz_data_snapshot(domain, captured_at desc, id desc)`、日志表按时间过滤在 10 万行后复查。
-4. **多 worker 扩容**：需同步降低 `POOL_SIZE`（当前 30 连接/worker），并在 1 CPU 限制下先做基准。
+4. **多 worker 扩容**：已实测 2 worker 时 RPS 99.1 / P95 445 ms（单 worker 55 / 557 ms）；生产当前 1 CPU 限额下不调整，扩容时须同时提高 CPU 限额并按 worker 数下调 `POOL_SIZE`（2×15=30 连接）。
 5. **AI 模型耗时**：dev `glm-5.3` 单次 40–70 s，属模型/网络环境，不是代码阻塞；TTFT 与 Token 结论需在稳定模型环境复测。
 6. **Python 聚合未下推**：工作台/评价页的聚合对象是几十到几百行的小结果集（如 34 份合约），下推为 SQL 会增加查询复杂度且无测量收益；数据质量规则本身已是 SQL 判定。
 7. **长耗时操作未迁入持久任务**：目录同步首次 147 ms、质量扫描热 25 ms、导入导出已在线程池；真正长耗时的是 LLM 调用，已由 Harness 持久任务承载，未重复建设任务平台。
 8. **生产预览测量**：本轮已用 `pnpm build:prod` + `vite preview`（5181）完成页面指标；正式发布前仍建议在 nginx 同源环境复测一次。
+
+## 11. P7 回归审计与剩余瓶颈治理（2026-12-07）
+
+### 11.1 release_db_session 事务安全
+
+审查发现并修复两处风险：
+
+1. **未提交写入可能被回滚**：原实现直接 `rollback()+close()`，若调用方在释放前有未提交写入，会静默丢失。现请求会话在 `db_getter` 中注册 `before_flush` / `do_orm_execute` 写入标记，`release_db_session` 检测到待提交、已 flush 未提交或 ORM DML 时**跳过释放**并保留事务；原始 `text("INSERT/UPDATE/DELETE")` 无法被事件捕获，已在函数文档中明确为调用方责任。
+2. **ORM 对象被过期**：显式 `rollback()` 会 expire 会话内所有对象，释放后访问已加载字段触发 `DetachedInstanceError`。改为只调用 `close()`：内部同样回滚并归还连接，但不过期已加载属性。
+
+权限上下文不受影响：认证在 `get_current_user` 内完成后才释放，`AuthSchema`（用户、权限、菜单、身份、数据范围）是纯 Pydantic 值，不依赖会话存活。
+
+新增测试 `tests/test_db_session_release.py`（7 项）：只读释放后复用、已加载 ORM 字段可读、待 flush 写入拒绝释放、已 flush 写入拒绝释放、ORM DML 拒绝释放、调用方自持事务不干预、`db_getter` 正常结束提交 / 异常结束回滚。
+
+### 11.2 Worker 并发正确性
+
+在真实 PostgreSQL 上新增 3 项集成测试（`tests/test_ai_integration.py`）：
+
+| 场景 | 断言 |
+| --- | --- |
+| 租约超时接管 | 1s 租约过期后任务重新出现在 `pending`，新 worker 领取代次 +1，旧 worker 提交被 fencing 拒绝 |
+| 任务取消 | 运行中取消后，worker 迟到结果不写入，最终状态 `cancelled` 且无结果 |
+| 并发领取 | 两个 worker 同时 `claim` 同一任务，只有一个成功 |
+
+配合已有的序列化领取/旧代次提交测试与单元级「7 任务、并发 3、峰值 3」调度测试，覆盖取消、租约超时、进程重启后的重新领取与重复领取。进程重启等价于「租约过期 + 任务重新进入 pending」，已由第一项覆盖。
+
+### 11.3 工作台 20 并发 P95 分解
+
+测量条件：独立 `DEBUG=false` 实例、20 并发、10s、无 keep-alive（避免客户端旧连接假象）。
+
+| 证据 | 结果 | 结论 |
+| --- | --- | --- |
+| 单请求服务时间 | 约 30 ms（20 ms CPU + 10 ms DB/IO） | 20 并发理论队列 ≈ 600 ms，与 P95 557 ms 吻合 |
+| 服务端 CPU | 10 s 内 11.23 s CPU（约 1.12 核） | 单事件循环接近饱和，是主要排队来源 |
+| CPU 采样（py-spy，load 窗口） | SQLAlchemy 约 28%，ASGI/网络 6%，FastAPI 路由 4%，greenlet 3%，JSON 2%，Pydantic <1% | 开销分散在 SQLAlchemy 查询构造/结果映射与框架路由，不是单点 |
+| 连接池 20 → 40 | P95 557 → 583 ms，RPS 55 → 53 | **连接池等待不是瓶颈** |
+| 2 个 uvicorn worker（pool 10+5） | RPS 99.1，P50 184 ms，P95 445 ms | CPU/事件循环排队是瓶颈；多 worker 可近线性扩容 |
+| keep-alive 客户端 | 偶发单请求 30 s 级尾部（1 次） | 客户端复用被服务端关闭的连接所致；`--no-keepalive` 后消失，非服务端阻塞 |
+
+认证固定成本约 5 条 SQL（用户/角色/菜单/当前周期/角色码），在 CPU 采样中未形成独立热点（SQLAlchemy 总计约 28%，认证只占其中一小部分）；跨请求缓存仍不引入，避免延迟权限回收。
+
+结论：P95 600 ms 主要来自「单 worker 事件循环 CPU 饱和 + 20 并发排队」，不是连接池、鉴权或响应序列化。生产当前限制 1 CPU，单 worker 合理；若业务并发增长，需同时提高 CPU 限额与 worker 数，并按 worker 数下调 `POOL_SIZE`（2×15=30 连接）。
+
+### 11.4 战略地图 1188 ms 归因
+
+生产构建 + Playwright CDP CPU Profile：
+
+- FCP 156 ms，可操作约 960 ms；两个长任务：311 ms 起 286 ms、817 ms 起 138 ms。
+- CPU 采样：Vue runtime 约 271 ms，Vue Flow 约 39 ms，Element Plus <5 ms，大量 `(program)`（布局/绘制/引擎）与 idle。
+- 地图本身只有 12 个节点/16 条边，没有 dagre 布局热点。
+- 网络资源均为几十 KB 级，无单文件阻塞。
+
+结论：1188 ms 主要是**冷启动 SPA 壳 + 路由 chunk 解析执行 + 首屏绘制**，不是地图布局算法或 DOM 规模；对地图做局部优化收益不足，本轮不改。真正的优化点是首屏入口 JS（见 §11.5）。
+
+### 11.5 首屏 529.5 KB Gzip 组成
+
+用 Vite 构建期 `generateBundle` 统计每个 chunk 的模块构成（不引入新依赖）：
+
+| 首屏块 | 原始 | 主要组成 |
+| --- | ---: | --- |
+| `index.*.js` | 920.5 KB | `@element-plus/icons-vue` **230.6 KB**、`en.json` 105.9 KB、`zh.json` 72.2 KB、图标子集 99.0 KB、store 约 23 KB |
+| `vue-vendor.*.js`（修正前） | 578.3 KB | `@vue/*` 294 KB、`qrcode.vue` 65 KB、`@iconify/vue` 47 KB、`vue-i18n` 47 KB、`vue-router` 43 KB、`@vueuse` 41 KB |
+| `@intlify.*.js` | 85.3 KB | 消息编译器 41 KB + core-base 40 KB |
+| `axios.*.js` | 93.1 KB | axios 适配器/工具 |
+| `lodash-es.*.js` | 63.6 KB | debounce/throttle/cloneDeep/isEqual/merge 依赖链 |
+| `dompurify.*.js` | 50.8 KB | DOMPurify |
+| `qs + object-inspect + side-channel` | 约 90 KB | qs 序列化及其依赖 |
+
+**P7 已修（有测量收益）**：`manualChunks` 的 `id.includes("vue/")` 误匹配 `qrcode.vue/dist` 与 `@iconify/vue/`，把仅登录页使用的 qrcode 65 KB 带进首屏。改为完整包路径判断后，qrcode 移出首屏（gzip 529.5 → 521.2 KB），@iconify 独立成 54 KB/12.3 KB 的预加载块；总首屏 2212.2 → 2171.8 KB。
+
+**明确收益但本轮不实施**：
+
+- `@element-plus/icons-vue` 是单文件聚合包，无按图标子模块；entry 路径引用了少量图标却把 230 KB 全量带入（已确认 `AddLocation` 等未使用图标存在于入口）。消除它需要改掉共享组件的 EP 图标用法（UI 变化）或打补丁包，风险高于收益。
+- 中英文语言包同时进入入口（178 KB 原始）。改为按当前语言懒加载可减约 100 KB 原始，但需要重做语言切换加载流程，属功能改造。
+- DOMPurify 改为懒加载的实验**未减少首屏总量**（2212.4 vs 2212.2 KB），已回退，说明仍有入口路径静态依赖；不做无收益改动。
+- qs + side-channel + object-inspect 约 90 KB 原始，替换序列化器有参数兼容风险，暂不实施。
+
+结论：首屏 Gzip 529.5 KB 中 Element Plus 壳/图标与语言包占主导，剩余优化都需要 UI 或 i18n 行为改造，不符合「仅优化有明确收益且不改变 UI/行为」的约束，本轮不实施。
+
+### 11.6 30 分钟持续混合负载
+
+条件：独立实例 8016（DEBUG=false，pool 20+10，15 并发，5 类只读接口按 40/20/20/10/10 加权，5s 采样 CPU/RSS/线程/连接状态，1s 采样事件循环延迟）。
+
+| 指标 | 结果 |
+| --- | --- |
+| 时长 / 请求数 | 30.08 min / 84,335 |
+| 平均 RPS | 46.73 |
+| 错误 | 22 次客户端异常（0.026%）；服务端日志 **0 个 4xx/5xx**，与 keep-alive 旧连接尾部一致 |
+| CPU | 平均 1.0 核（单 worker 事件循环饱和） |
+| RSS | 344–392 MB（无单调增长） |
+| 线程数 | 3–12（uvicorn/线程池/调度器，稳定） |
+| 数据库连接（峰值） | active 3、idle 39、idle in transaction 15；无池超时/连接错误 |
+| 事件循环延迟 | P50 10.4 ms / P95 184.9 ms / Max 486 ms |
+
+各接口：
+
+| 接口 | 请求数 | P50 | P95 | P99 |
+| --- | ---: | ---: | ---: | ---: |
+| `/perf/dashboard` | 33,755 | 286.9 ms | 568.4 ms | 652.7 ms |
+| `/perf/inbox/counts` | 16,860 | 308.3 ms | 625.3 ms | 699.0 ms |
+| `/perf/summary/list` | 16,860 | 231.0 ms | 500.9 ms | 610.4 ms |
+| `/perf/strategy/tree?level=full` | 8,430 | 353.5 ms | 653.2 ms | 745.3 ms |
+| `/perf/contract/options` | 8,430 | 250.9 ms | 526.9 ms | 663.1 ms |
+
+5 分钟窗口 P95：630 / 619 / 626 / 694 / 745 / 611 ms。中间两段偏高与同机运行的向量同步测试/构建活动重叠有关；最后 5 分钟回落到 611 ms，30 分钟内无单调退化。结论：CPU、RSS、线程与数据库连接稳定，无泄漏；15 并发下单事件循环事件延迟 P95 约 185 ms，与 §11.3 的 CPU 饱和结论一致。
+
+### 11.7 audit-v2 第 10 节逐项处理
+
+| # | 项 | 处理 |
+| --- | --- | --- |
+| 1 | 认证跨请求缓存 | 不实施：需要权限版本号与失效链路，否则会延迟权限回收；当前认证成本约 5 条 SQL/请求，未成为瓶颈 |
+| 2 | pg_stat_statements | dev 容器未预装且未修改共享容器；本轮用 SQLAlchemy 事件计时 + py-spy + `EXPLAIN` 覆盖；生产建议开启后复查 |
+| 3 | 新增索引 | 复查 `EXPLAIN` 仍为毫秒级，无新索引；10 万行后复查项不变 |
+| 4 | 多 worker 扩容 | 已实测：2 worker RPS 99.1 / P95 445 ms（对照 55 / 557）；生产 1 CPU 下不调整，扩容时按 worker 数下调连接池并先提高 CPU 限额 |
+| 5 | AI 模型耗时 | 环境限制，代码侧已做到等待期间不占连接；TTFT/Token 需在稳定模型环境复测 |
+| 6 | Python 聚合下推 | 维持不实施：小结果集，下推增加复杂度且无测量收益 |
+| 7 | 长耗时操作任务化 | 维持不实施：目录同步/质量扫描均为毫秒级，导入导出已在线程池；LLM 已由 Harness 承载 |
+| 8 | 生产预览 | 已完成构建产物测量；正式发布前建议在 nginx 同源环境复测 |
+
+### 11.8 指标向量增量同步一致性
+
+新增 `tests/test_index_semantic_sync.py`（PostgreSQL + pgvector，3 项）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 首次同步 + 缓存命中 | 首次写入全部启用指标；新鲜期内并发 `ensure_synced` 不重复嵌入 |
+| 单指标变更 | 只重建该指标（Embedding 调用 1 次），其余命中 digest 跳过 |
+| Embedding 异常 | 整体事务回滚，旧向量仍在，缓存保持失效；恢复后重试成功 |
+| 咨询锁 | 两个会话同时申请 `pg_try_advisory_xact_lock`，只有一个成功，释放后另一个可获取 |
+| 两进程并发同步 | 变更后两个进程同时同步，只有一方嵌入该指标（共 1 次），最终向量为新内容 |
+
+一致性模型：
+
+- 同步使用独立短会话；进程内 `asyncio.Lock` + PostgreSQL 事务级咨询锁，保证同一时刻只有一个写入者；
+- 每个指标 `chunk_id = 前缀:id@digest16`，按 digest 判断增量；下线指标按 filename 删除；
+- 任一步失败（Embedding 超时/异常/维度不符）整体回滚，缓存不更新，下一次请求自动重试；
+- 同步期间的外部修改不会被本次写入覆盖成“半新半旧”：每个指标按文件名整篇替换，下一次同步（≤300s 或显式 `invalidate`）收敛；
+- 检索命中后会按当前指标库行（`is_deleted=False`）回查，已删除指标的残留向量不会返回给用户；
+- 已知窗口：缓存新鲜期内（最长 300s）本进程看不到新变更；多进程各自缓存；指标写入路径未显式调用 `invalidate`，依赖 digest+TTL 收敛；
+- 已知风险：Embedding 服务挂起时，同步最多持有咨询锁/连接 60s（httpx 超时），期间同进程语义检索等待锁；未引入额外超时/熔断，保持“不牺牲正确性换速度”。
