@@ -67,6 +67,7 @@ interface TreeNode {
   expanded?: boolean;
   childNodes: TreeNode[];
   parent: TreeNode | null;
+  level: number;
 }
 
 interface Props {
@@ -79,8 +80,6 @@ const props = withDefaults(defineProps<Props>(), {
   checkedIds: () => [],
   loading: false,
 });
-
-const isLeaf = (t?: number) => t === 3 || t === 4;
 
 type TagType = "primary" | "success" | "warning" | "danger" | "info";
 const NODE_META: Record<number, { type: TagType; label: string }> = {
@@ -148,39 +147,36 @@ function expandMatchingNodes(value: string) {
   });
 }
 
-function recomputeNode(p: TreeNode) {
-  let fully = 0;
-  let hasIndeterminate = false;
-  for (const c of p.childNodes) {
-    if (c.checked) fully++;
-    else if (c.indeterminate) hasIndeterminate = true;
-  }
-  const total = p.childNodes.length;
-  p.checked = fully === total;
-  p.indeterminate = (fully > 0 || hasIndeterminate) && !p.checked;
-}
-
 function initFromProps() {
   nextTick(() => {
     const tree = treeRef.value;
     const nodesMap = getNodesMap();
     if (!tree || !nodesMap) return;
 
+    const granted = new Set(props.checkedIds ?? []);
+    // 自底向上回显：已授权的节点自身打勾，子节点全选时父级打勾、部分选中时父级半选。
+    // 「已授权但没有任何已授权子节点」的菜单/目录保持自身打勾，否则保存时会被悄悄收回。
+    const applyState = (node: TreeNode) => {
+      const id = node.data.id;
+      const children = node.childNodes;
+      node.expanded = expandedKeys.value.has(id ?? -1);
+      if (!children.length) {
+        node.checked = id != null && granted.has(id);
+        node.indeterminate = false;
+        return;
+      }
+      children.forEach(applyState);
+      const checkedCount = children.filter((child) => child.checked).length;
+      const hasIndeterminate = children.some((child) => child.indeterminate);
+      const selfOnly = id != null && granted.has(id) && checkedCount === 0 && !hasIndeterminate;
+      node.checked = selfOnly || checkedCount === children.length;
+      node.indeterminate = !node.checked && (checkedCount > 0 || hasIndeterminate);
+    };
+
     for (const node of Object.values(nodesMap)) {
-      node.checked = false;
-      node.indeterminate = false;
-      node.expanded = expandedKeys.value.has(node.data.id ?? -1);
+      // 顶层节点的 parent 是 Tree 内部的根节点（level 0），不是空值
+      if (!node.parent || node.parent.level === 0) applyState(node);
     }
-
-    const affected = new Set<TreeNode>();
-    for (const id of props.checkedIds ?? []) {
-      const node = tree.getNode(id) as TreeNode | null;
-      if (!node || !isLeaf(node.data.type)) continue;
-      node.checked = true;
-      for (let p = node.parent; p; p = p.parent) affected.add(p);
-    }
-
-    for (const p of affected) recomputeNode(p);
   });
 }
 
@@ -189,7 +185,7 @@ function getCheckedIds(): number[] {
   if (!tree) return [];
   const ids = new Set<number>();
   for (const n of (tree.getCheckedNodes() ?? []) as MenuNode[]) {
-    if (n.id != null && n.type !== 1) ids.add(n.id);
+    if (n.id != null) ids.add(n.id);
   }
   for (const n of (tree.getHalfCheckedNodes() ?? []) as MenuNode[]) {
     if (n.id != null) ids.add(n.id);

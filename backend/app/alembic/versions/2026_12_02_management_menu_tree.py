@@ -52,8 +52,7 @@ def downgrade() -> None:
     if not rows:
         return
 
-    specs = menu_specs()
-    reverse = [MenuSpec(spec.key, spec.source_parent, spec.source_parent, spec.values) for spec in specs]
+    reverse = [MenuSpec(spec.key, spec.source_parent, spec.source_parent, spec.values) for spec in menu_specs(include_legacy_root=True)]
     plan = build_plan(rows, roles, grants, reverse)
 
     live = [row for row in rows if not row["is_deleted"]]

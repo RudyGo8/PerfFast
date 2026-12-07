@@ -222,6 +222,36 @@ def test_plain_user_can_login_but_has_no_business_permission(
     assert identity.json()["data"]["items"] == []
 
 
+def test_role_granted_after_login_resolves_default_identity(
+    test_client: TestClient,
+) -> None:
+    """回归：登录时还没有业务角色，会话里落 `{"kind": "none"}`；角色之后才授予时，
+    普通账号下一次请求必须重新解析默认身份并写回会话，不能停在「无」直到重新登录。"""
+    username = "identity_late_grant"
+    asyncio.run(_seed_user(username=username, password=PLAIN_PASSWORD, role_codes=[], with_head_profile=False))
+    headers = _login(test_client, username, PLAIN_PASSWORD)
+
+    before = test_client.get("/perf/user/identity/options", headers=headers)
+    assert before.status_code == 200, before.text
+    assert before.json()["data"]["items"] == []
+    assert before.json()["data"]["active"] is None
+    assert test_client.get("/perf/contract/list", headers=headers).status_code == 403
+
+    asyncio.run(_seed_user(username=username, password=PLAIN_PASSWORD, role_codes=["emt"], with_head_profile=False))
+
+    after = test_client.get("/perf/user/identity/options", headers=headers)
+    assert after.status_code == 200, after.text
+    data = after.json()["data"]
+    assert [item["key"] for item in data["items"]] == ["role:emt:0"]
+    assert data["active"] == data["default_key"] == "role:emt:0"
+    assert test_client.get("/perf/contract/list", headers=headers).status_code == 200
+
+    # 解析结果必须写回会话：清掉内存里的权限后仍能直接恢复，不依赖本次请求的内存态
+    current = test_client.get("/system/user/current/info", headers=headers)
+    assert current.status_code == 200, current.text
+    assert {role["code"] for role in current.json()["data"]["roles"]} == {"emt"}
+
+
 def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> None:
     asyncio.run(
         _seed_user(

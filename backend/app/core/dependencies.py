@@ -183,22 +183,22 @@ async def _authenticate(
     raw_identity = user_info.get("identity")
     service = IdentityService(auth, db)
     missing_identity = "identity" not in user_info
-    # 管理员没有业务身份时旧会话里是 `{"kind": "none"}`；不在这里补算，管理员会一直
-    # 只有非业务入口（业务接口 403），直到重新登录。
-    unidentified_admin = (
-        auth.is_admin and isinstance(raw_identity, dict) and raw_identity.get("kind") == "none"
-    )
-    if missing_identity or unidentified_admin:
+    # 会话里是 `{"kind": "none"}` 说明登录时还没有业务身份；角色可能是登录后才授予的，
+    # 不在这里补算，账号会一直停在「无」（业务菜单只剩工作台），直到重新登录。
+    # 管理员与普通账号同一口径；解析后仍无业务身份时不重写会话，避免无角色账号每请求写一次 Redis。
+    unidentified = isinstance(raw_identity, dict) and raw_identity.get("kind") == "none"
+    if missing_identity or unidentified:
         default_identity = await service.default_identity()
-        try:
-            raw_identity = await service._update_session_identity(
-                redis, default_identity, initialize=missing_identity,
-            )
-        except CustomException as exc:
-            # 并发请求可能已抢先写入同一会话；本次请求按解析出的默认身份继续
-            if exc.code != RET.CONFLICT.code:
-                raise
-            raw_identity = default_identity
+        if missing_identity or default_identity.get("kind") != "none":
+            try:
+                raw_identity = await service._update_session_identity(
+                    redis, default_identity, initialize=missing_identity,
+                )
+            except CustomException as exc:
+                # 并发请求可能已抢先写入同一会话；本次请求按解析出的默认身份继续
+                if exc.code != RET.CONFLICT.code:
+                    raise
+                raw_identity = default_identity
     auth.identity = raw_identity if isinstance(raw_identity, dict) else {}
     identity = EffectiveIdentity.parse(auth.identity)
     # 只校验当前身份是否仍授予，不构建完整身份列表（认证链路的每请求开销）

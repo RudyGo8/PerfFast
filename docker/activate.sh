@@ -4,10 +4,13 @@
 #
 # 用法（服务器上执行）:
 #   ./activate.sh <提交号>   预检数据库版本、启动候选版本、初始化标准业务流程后激活
-#   ./activate.sh prune      只保留当前版及上一次不同的成功版本的产物
+#   ./activate.sh prune      清理旧成功版本，保留当前、上一成功、待激活及失败制品
 #   ./activate.sh list       列出发布包与激活记录
 # ============================================================
+{
 set -euo pipefail
+shopt -s inherit_errexit
+umask 022
 
 # 同一段探针运行在构建环境和任一发布镜像中，旧镜像无需预装该脚本。
 migration_probe() {
@@ -95,7 +98,7 @@ except Exception as exc:
 PY
 }
 
-if [[ ${1:-} == --check-migrations ]]; then
+if [[ $# == 1 && ${1:-} == --check-migrations ]]; then
     migration_probe | python -
     exit
 fi
@@ -104,7 +107,7 @@ BASE="${PERFFAST_REMOTE_BASE:-/opt/perffast}"
 ENV_FILE="$BASE/env.test"
 PROJECT=perffast-test
 resolve() { command -v "$1" >/dev/null || { echo "缺少工具: $1" >&2; exit 1; }; }
-for tool in docker sha256sum tar diff readlink flock timeout; do resolve "$tool"; done
+for tool in docker sha256sum tar diff readlink realpath flock timeout cmp; do resolve "$tool"; done
 
 log()  { printf '\033[0;34m[%s] %s\033[0m\n' "$(date '+%H:%M:%S')" "$1"; }
 fail() { printf '\033[0;31m[ERROR] %s\033[0m\n' "$1" >&2; exit 1; }
@@ -162,7 +165,8 @@ stop_candidate() {
 }
 
 # 失败容器的日志先落到独立目录，便于删除 release 目录/镜像后继续排查。
-collect_failure_logs() {
+collect_failure_logs() (
+    umask 077
     local stamp file
     stamp="$(date '+%Y%m%d-%H%M%S')"
     file="$BASE/logs/failed-$REVISION-$stamp.log"
@@ -175,38 +179,15 @@ collect_failure_logs() {
         docker logs "$PROJECT-backend" 2>&1 || true
         printf '\n===== nginx logs =====\n'
         docker logs "$PROJECT-nginx" 2>&1 || true
-    } > "$file"
+    } > "$file" || return 1
     log "失败日志已保存：$file"
-}
+)
 
 previous_successful() {
     local history="$BASE/releases/ACTIVATIONS"
     if [[ -f "$history" ]]; then
         awk -v active="$1" 'length($2) == 40 && $2 ~ /^[0-9a-f]+$/ && $2 != active { previous = $2 }
                            END { if (previous != "") print previous }' "$history"
-    fi
-}
-
-# 清理已确认可以丢弃的失败候选，保留用于回退的上一个成功版本。
-discard_candidate() {
-    local current previous
-    current="$(readlink -f "$BASE/current" 2>/dev/null || true)"
-    previous="$(previous_successful "${current##*/}")" || return 1
-    if [[ "$RELEASE" == "$current" || "$REVISION" == "$previous" ]]; then
-        log "$REVISION 是保留版本，跳过删除"
-        return 0
-    fi
-    if [[ -d "$RELEASE" && ! -L "$RELEASE" ]]; then
-        rm -rf -- "$RELEASE" && log "已删除失败版本目录 $RELEASE" || log "失败版本目录删除失败：$RELEASE"
-    fi
-    if docker image inspect "perffast-backend:$REVISION" >/dev/null 2>&1; then
-        docker image rm "perffast-backend:$REVISION" >/dev/null 2>&1 \
-            && log "已删除失败版本镜像 perffast-backend:$REVISION" \
-            || log "失败版本镜像删除失败，请人工清理"
-    fi
-    if [[ -d "$INCOMING" && ! -L "$INCOMING" ]]; then
-        flock -n "$BASE/.publish-$REVISION.lock" rm -rf -- "$INCOMING" || return 1
-        log "已删除失败版本发布包 $INCOMING"
     fi
 }
 
@@ -225,6 +206,10 @@ bootstrap_release() {
 
 restore_previous() {
     local snapshot previous_head current_db extra
+    if "$seed_started"; then
+        log '业务流程写入已开始，无法仅凭 Alembic head 确认数据兼容性；停止自动恢复'
+        return 1
+    fi
     if [[ -z "$PREVIOUS" || "$PREVIOUS" == "$RELEASE" ]]; then
         log '没有可自动恢复的上一版'
         return 1
@@ -238,7 +223,7 @@ restore_previous() {
         log "数据库版本不满足自动恢复条件：激活前 $database，当前 ${current_db:-未知}，上一版 head ${previous_head:-未知}"
         return 1
     fi
-    log "数据库仍处于上一版 head $previous_head，恢复上一版 $PREVIOUS ..."
+    log "数据库仍处于上一版 head $previous_head，尝试恢复上一版服务 $PREVIOUS（不恢复业务数据）..."
     if ! start_backend "$PREVIOUS" || ! start_web "$PREVIOUS"; then
         log '上一版仍未就绪，请人工介入'
         return 1
@@ -246,33 +231,35 @@ restore_previous() {
 }
 
 prune() {
-    local active="${1##*/}" previous tags tag dir failed=0
-    [[ ! -L "$BASE/incoming" && ! -L "$BASE/releases" && -s "$BASE/releases/ACTIVATIONS" ]] || return 1
+    local active="${1##*/}" previous tag dir history failed=0
+    history="$BASE/releases/ACTIVATIONS"
+    [[ ! -L "$BASE/incoming" && ! -L "$BASE/releases" && -s "$history" ]] || return 1
     previous="$(previous_successful "$active")" || return 1
-    tags="$(docker image ls --format '{{.Tag}}' perffast-backend)" || return 1
-    for dir in "$BASE"/releases/* "$BASE"/incoming/*; do
-        [[ -d "$dir" && ! -L "$dir" ]] || continue
-        tag="${dir##*/}"
-        [[ "$tag" =~ ^[a-f0-9]{40}$ && "$tag" != "$active" && "$tag" != "$previous" ]] || continue
-        if flock -n "$BASE/.publish-$tag.lock" rm -rf -- "$dir"; then
-            log "已清理发布产物 $dir"
-        else
-            log "发布产物清理失败或正在上传：$dir"
-            failed=1
-        fi
-    done
+    # 只清理明确成功激活过的旧版本；未知、失败、待激活版本保留。
     while IFS= read -r tag; do
         [[ "$tag" =~ ^[a-f0-9]{40}$ && "$tag" != "$active" && "$tag" != "$previous" ]] || continue
-        if docker image rm "perffast-backend:$tag" >/dev/null 2>&1; then
-            log "已清理旧镜像 perffast-backend:$tag"
-        else
-            log "旧镜像清理失败或仍被使用：perffast-backend:$tag"
-            failed=1
+        if ! (
+            [[ ! -L "$BASE/.publish-$tag.lock" ]] || exit 1
+            exec 7>>"$BASE/.publish-$tag.lock"
+            flock -n 7 || exit 1
+            [[ ! -e "$BASE/incoming/$tag/.pending" && ! -L "$BASE/incoming/$tag/.pending" ]] || exit 0
+            for dir in "$BASE/releases/$tag" "$BASE/incoming/$tag"; do
+                [[ ! -L "$dir" ]] || exit 1
+                if [[ -d "$dir" ]]; then rm -rf -- "$dir" || exit 1; log "已清理 $dir"; fi
+            done
+            if docker image inspect "perffast-backend:$tag" >/dev/null 2>&1; then
+                docker image rm "perffast-backend:$tag" >/dev/null || exit 1
+                log "已清理旧镜像 perffast-backend:$tag"
+            fi
+        ); then
+            log "旧版本清理未完成或正在上传：$tag"; failed=1
         fi
-    done <<< "$tags"
+    done < <(awk 'length($2)==40 && $2 ~ /^[0-9a-f]+$/ && !seen[$2]++ {print $2}' "$history")
     return "$failed"
 }
 
+(( $# == 1 )) || fail '用法: activate.sh <commit>|list|prune|--check-migrations'
+[[ "$BASE" == /* && "$BASE" != / && "$(realpath -m -- "$BASE")" == "$BASE" && ! -L "$BASE/incoming" && ! -L "$BASE/releases" && ! -L "$BASE/.activate.lock" ]] || fail '部署路径异常'
 case ${1:-} in
     list)
         echo "== incoming =="; ls -1 "$BASE/incoming" 2>/dev/null || true
@@ -281,7 +268,7 @@ case ${1:-} in
         echo "== 激活记录 =="; cat "$BASE/releases/ACTIVATIONS" 2>/dev/null || true
         exit 0 ;;
     ""|-h|--help)
-        sed -n '2,9p' "$0"; exit 2 ;;
+        printf '用法: activate.sh <commit>|list|prune|--check-migrations\n'; exit 0 ;;
 esac
 
 [[ "${1:-}" == prune || "${1:-}" =~ ^[a-f0-9]{40}$ ]] || fail '请输入完整的 Git 提交号'
@@ -303,18 +290,31 @@ REVISION="$1"
 INCOMING="$BASE/incoming/$REVISION"
 RELEASE="$BASE/releases/$REVISION"
 PREVIOUS=
+[[ ! -L "$BASE/.publish-$REVISION.lock" ]] || fail '提交锁路径异常'
+exec 8>>"$BASE/.publish-$REVISION.lock"
+flock -n 8 || fail '该版本正在上传或校验，请重试'
 if [[ -L "$BASE/current" ]]; then
     PREVIOUS="$(readlink -f "$BASE/current")"
-    [[ "$PREVIOUS" == "$BASE/releases/"* && -f "$PREVIOUS/docker-compose.yaml" ]] || fail '当前发布目录异常'
+    previous_tag=${PREVIOUS##*/}
+    [[ "$previous_tag" =~ ^[a-f0-9]{40}$ && "$PREVIOUS" == "$BASE/releases/$previous_tag" && -d "$PREVIOUS" && ! -L "$BASE/releases/$previous_tag" && -f "$PREVIOUS/docker-compose.yaml" ]] || fail '当前发布目录异常'
+elif [[ -e "$BASE/current" ]]; then
+    fail 'current 不是符号链接'
 fi
 
-[[ -d "$INCOMING" ]] || fail "找不到发布包: $INCOMING"
+[[ -d "$INCOMING" && ! -L "$INCOMING" ]] || fail "找不到发布包: $INCOMING"
 [[ -f "$ENV_FILE" ]] || fail "缺少运行配置: $ENV_FILE"
 
 # ==================== 1. 校验发布包 ====================
 log "校验发布包 ..."
-( cd "$INCOMING" && sha256sum -c SHA256SUMS --quiet ) || fail "发布包校验失败"
-grep -q "^commit=$REVISION$" "$INCOMING/MANIFEST" || fail "MANIFEST 与提交号不一致"
+files=(docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh)
+for file in "${files[@]}" SHA256SUMS; do
+    [[ -f "$INCOMING/$file" && ! -L "$INCOMING/$file" ]] || fail "发布包缺少普通文件：$file"
+done
+( cd "$INCOMING" && sha256sum "${files[@]}" | cmp -s - SHA256SUMS ) || fail '发布包校验失败'
+grep -Fxq "commit=$REVISION" "$INCOMING/MANIFEST" || fail 'MANIFEST 与提交号不一致'
+grep -Fxq "image=perffast-backend:$REVISION" "$INCOMING/MANIFEST" || fail 'MANIFEST 与镜像不一致'
+# 确保实际执行的激活代码就是该制品中的代码。
+cmp -s -- "${BASH_SOURCE[0]}" "$INCOMING/activate.sh" || fail '必须执行版本专属 activate.sh'
 
 # ==================== 2. 装载镜像与产物 ====================
 log "装载镜像 ..."
@@ -322,13 +322,31 @@ docker load -i "$INCOMING/backend-image.tar.gz" >/dev/null
 docker image inspect "perffast-backend:$REVISION" >/dev/null 2>&1 || fail "镜像未装载成功"
 
 temporary=
+link_dir=
 candidate_pending=false
+seed_started=false
+committed=false
 cleanup() {
-    if [[ -n "$temporary" ]]; then rm -rf -- "$temporary"; fi
-    if "$candidate_pending"; then
-        collect_failure_logs || true
-        stop_candidate || log "候选容器停止失败，请立即检查 $PROJECT"
+    local rc=$?
+    trap - EXIT
+    trap '' INT TERM
+    [[ -z "$temporary" ]] || rm -rf -- "$temporary" || true
+    [[ -z "$link_dir" ]] || rm -rf -- "$link_dir" || true
+    if "$candidate_pending" && ! "$committed"; then
+        # current 原子切换已完成时（信号发生在标志更新前），不能再停止新服务。
+        if [[ "$PREVIOUS" != "$RELEASE" && "$(readlink -f "$BASE/current" 2>/dev/null || true)" == "$RELEASE" ]]; then
+            log '版本指针已切换，保留新服务；请检查激活记录'
+        else
+            collect_failure_logs || log '失败日志收集失败'
+            if stop_candidate; then
+                if restore_previous; then log '已恢复上一版服务（未回滚业务数据）';
+                else log '无法安全恢复上一版；保留制品，请核对数据库及业务数据'; fi
+            else
+                log '候选容器停止失败，请立即人工检查'
+            fi
+        fi
     fi
+    exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -341,16 +359,21 @@ mkdir -p "$temporary/web/dist"
 tar -xzf "$INCOMING/web.tar.gz" -C "$temporary/web/dist"
 index="$temporary/web/dist/index.html"
 [[ -f "$index" && ! -L "$index" && -s "$index" ]] || fail 'Web 发布包缺少有效首页'
-release_files=(docker-compose.yaml nginx.test.conf MANIFEST SHA256SUMS)
+release_files=(docker-compose.yaml nginx.test.conf MANIFEST SHA256SUMS activate.sh)
 if [[ -e "$RELEASE" || -L "$RELEASE" ]]; then
     [[ -d "$RELEASE/web/dist" && ! -L "$RELEASE" && ! -L "$RELEASE/web" && ! -L "$RELEASE/web/dist" ]] \
         || fail '已解包版本目录异常'
     for file in "${release_files[@]}"; do
+        if [[ "$file" == activate.sh && ! -e "$RELEASE/$file" && ! -L "$RELEASE/$file" ]]; then continue; fi
         [[ ! -L "$RELEASE/$file" ]] && cmp -s "$INCOMING/$file" "$RELEASE/$file" \
             || fail "已解包的 $file 与发布包不一致"
     done
     diff -qr --no-dereference -- "$temporary/web/dist" "$RELEASE/web/dist" \
         || fail '已解包 Web 文件与发布包不一致'
+    if [[ ! -e "$RELEASE/activate.sh" ]]; then
+        cp "$INCOMING/activate.sh" "$temporary/activate.sh"
+        mv -T -- "$temporary/activate.sh" "$RELEASE/activate.sh"
+    fi
 else
     for file in "${release_files[@]}"; do cp "$INCOMING/$file" "$temporary/"; done
     mv -T -- "$temporary" "$RELEASE"
@@ -371,33 +394,46 @@ if [[ "$database" != - ]]; then
 fi
 
 # ==================== 4. 停旧起新 ====================
-if [[ -n "$PREVIOUS" ]]; then
-    log "停止当前版本 ..."
-    release_compose "$PREVIOUS" down --remove-orphans || fail '停止当前版本失败，候选版本尚未启动'
-fi
-
-log "启动 $REVISION ..."
-candidate_pending=true
-if ! start_backend "$RELEASE" || ! bootstrap_release "$RELEASE" || ! start_web "$RELEASE"; then
-    collect_failure_logs || log "失败日志收集失败，请从终端输出排查"
-    stop_candidate || fail "候选容器停止失败，请立即检查 $PROJECT"
-    candidate_pending=false
-    if restore_previous; then
-        log "已恢复上一版服务"
-        discard_candidate || log "失败版本清理失败，请人工检查 $RELEASE"
-    else
-        log "已保留候选版本 $RELEASE，请核对数据库迁移状态后恢复服务"
+# 对相同版本且健康的服务直接返回；仍已验证制品及数据库。
+if [[ "$PREVIOUS" == "$RELEASE" && "$database" == "$target" ]] &&
+    wait_healthy backend 5 && wait_healthy nginx 5 &&
+    timeout 10s docker exec "$PROJECT-nginx" busybox wget -q -T 5 -O - http://127.0.0.1/ | cmp -s "$RELEASE/web/dist/index.html" -; then
+    # 未完成历史记录的中断发布不能伪装为幂等成功。
+    if [[ -f "$BASE/releases/ACTIVATIONS" ]] && awk -v rev="$REVISION" 'END {exit ($2!=rev)}' "$BASE/releases/ACTIVATIONS"; then
+        rm -f -- "$INCOMING/.pending"
+        log "当前版本已健康运行：$REVISION"
+        exit 0
     fi
-    fail "激活失败: $REVISION"
 fi
+if [[ "$database" != "$target" ]]; then
+    log '检测到数据库迁移；请确保已有可恢复的数据库备份。本脚本不会自动降级数据库。'
+fi
+# 从停旧服务开始，所有失败和 INT/TERM 共用恢复逻辑。
+candidate_pending=true
+if [[ -n "$PREVIOUS" ]]; then
+    log '停止当前版本 ...'
+    release_compose "$PREVIOUS" down --remove-orphans || fail '停止当前版本失败'
+fi
+log "启动 $REVISION ..."
+start_backend "$RELEASE" || fail '后端启动失败'
+seed_started=true
+bootstrap_release "$RELEASE" || fail '标准业务流程初始化失败'
+start_web "$RELEASE" || fail '前端启动或首页校验失败'
+after="$(check_database "$RELEASE")" || fail '激活后数据库检查失败'
+read -r after_head after_db extra <<< "$after"
+[[ "$after_head" == "$target" && "$after_db" == "$target" && -z "$extra" ]] || fail '激活后数据库版本与候选 head 不一致'
 
-# ==================== 5. 切换与记录 ====================
-ln -sfn "$RELEASE" "$BASE/current"
+# ==================== 5. 原子切换与记录 ====================
+link_dir="$(mktemp -d "$BASE/.current.XXXXXX")"
+ln -s -- "$RELEASE" "$link_dir/current"
+mv -Tf -- "$link_dir/current" "$BASE/current"
+committed=true
 candidate_pending=false
-mkdir -p "$BASE/releases"
-echo "$(date '+%Y-%m-%dT%H:%M:%S%z') $REVISION" >> "$BASE/releases/ACTIVATIONS"
+# 指针已切换，记录失败时保留服务和制品，禁止自动清理。
+printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$REVISION" >> "$BASE/releases/ACTIVATIONS" || fail '服务已切换，但激活记录写入失败，请人工核对'
+rm -f -- "$INCOMING/.pending" || fail '服务已切换，但待激活标记清除失败'
 log "已激活 $REVISION"
-
 prune "$RELEASE" || log '发布产物清理未完成，可用 prune 重试'
 HTTP_PORT="$(awk -F= '/^HTTP_PORT=/{gsub(/ /,"",$2); print $2}' "$ENV_FILE")"
 log "完成。入口 http://$(hostname -I | awk '{print $1}'):${HTTP_PORT:-5181}"
+}

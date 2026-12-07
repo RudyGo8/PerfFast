@@ -30,7 +30,8 @@ def load_migration():
 @pytest.fixture
 async def old_tree_db(monkeypatch):
     """按种子构造迁移前状态：父级用 source_parent（旧位置），并预置待收回/待补齐的授权。"""
-    specs = menu_specs()
+    # `/perf-system` 已从种子移除，迁移前的旧树用遗留规格补回
+    specs = menu_specs(include_legacy_root=True)
     ids = {spec.key: index for index, spec in enumerate(specs, 1)}
     engine = create_async_engine("sqlite+aiosqlite://")
     try:

@@ -34,6 +34,21 @@ MOVED = {
     "Dept": ("System",),
 }
 LEGACY_EQUIVALENTS = {"ModulePerfUser": "User"}
+# 种子已清理的遗留空目录 `/perf-system`（见迁移 20261219_menu_legacy_cleanup）。
+# 仍保留它的规格：20261202 迁移的回滚要把被移动的菜单挂回这里，缺了规格会直接报错。
+LEGACY_ROOT = {
+    "route_name": "ModulePerfSystem",
+    "name": "系统管理",
+    "title": "系统管理",
+    "route_path": "/perf-system",
+    "redirect": "/perf-system/user",
+    "permission": None,
+    "type": 1,
+    "status": 0,
+    "order": 8,
+    "hidden": True,
+    "children": [],
+}
 USER_REVOKE = {
     "User": ("create", "update", "delete", "patch", "export", "import", "download", "detail"),
     "Role": ("detail", "query", "permission"),
@@ -50,9 +65,15 @@ class MenuSpec:
     values: dict[str, Any]
 
 
-def menu_specs(hide_legacy: bool = False, enable_sensitive: bool = False) -> list[MenuSpec]:
+def menu_specs(
+    hide_legacy: bool = False, enable_sensitive: bool = False, include_legacy_root: bool = False,
+) -> list[MenuSpec]:
     """Build the reconciliation scope from the tracked canonical seed tree."""
     roots = json.loads(SEED_FILE.read_text(encoding="utf-8"))
+    # 前向对账只认种子里的规范树；20261202 迁移的回滚要把菜单挂回已清理的 `/perf-system`，
+    # 需要补上这条遗留规格，否则回滚在整理过的库上直接报错。
+    if include_legacy_root and not any(menu.get("route_name") == LEGACY_ROOT["route_name"] for menu in roots):
+        roots = [*roots, LEGACY_ROOT]
     specs: list[MenuSpec] = []
 
     def walk(
@@ -87,7 +108,7 @@ def menu_specs(hide_legacy: bool = False, enable_sensitive: bool = False) -> lis
         if route_name in NATIVE_ROOTS:
             walk(menu, enabled=enable_sensitive and route_name in {"Generator", "Task"})
         elif route_name in {"ModulePerfSystem", "ModulePerfDashboard"}:
-            # Their top-level identities are retained but they have no managed children.
+            # 这两个顶级目录没有受管子菜单（ModulePerfSystem 仅在 include_legacy_root 时出现）。
             walk({**menu, "children": []})
         elif route_name in {"ModulePerfOps", "ModulePerfDataCenter"}:
             # 运营管理/数据中心承载迁移后的业务菜单；按钮权限由各自模块负责，不在本脚本对账。

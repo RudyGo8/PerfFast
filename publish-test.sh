@@ -1,248 +1,279 @@
 #!/usr/bin/env bash
-# 整体解析后再执行，运行期间编辑脚本不会改变本轮后续命令。
+# PerfFast test release: verify -> build -> seal -> transfer -> optional activate.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 umask 022
 
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$1"; }
-fail() { printf '[ERROR] %s\n' "$1" >&2; exit 1; }
-
-# 步骤进度（与 SopFast 的 release-steps.sh 同形）：开始、完成/失败各打一行，带耗时。
-release_step() (
-    label="$1"
-    shift
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >&2; }
+fail() { log "ERROR: $*"; exit 1; }
+step() (
+    set -euo pipefail
+    local_label=$1; shift
     started=$SECONDS
-    printf '[发布] 开始：%s\n' "$label" >&2
-    trap 'status=$?; printf "[发布] %s：%s，耗时 %ss\n" "$([[ $status == 0 ]] && echo 完成 || echo 失败)" "$label" "$((SECONDS - started))" >&2' EXIT
+    log "开始：$local_label"
+    trap 'rc=$?; log "结束：$local_label (rc=$rc, $((SECONDS-started))s)"' EXIT
     "$@"
 )
-
-# 并行跑两个互不依赖的步骤；任一失败也要等另一方收尾后再返回失败。
-release_pair() (
-    "$1" &
-    first_pid=$!
-    "$2" &
-    second_pid=$!
-    trap 'wait "$first_pid" "$second_pid" 2>/dev/null || true' EXIT
-    status=0
-    wait "$first_pid" || status=$?
-    wait "$second_pid" || status=$?
-    exit "$status"
+pair() (
+    set -euo pipefail
+    "$1" & a=$!
+    "$2" & b=$!
+    trap 'wait "$a" "$b" 2>/dev/null || true' EXIT
+    rc=0
+    wait "$a" || rc=$?
+    wait "$b" || rc=$?
+    trap - EXIT
+    exit "$rc"
 )
 
-if (( $# > 1 )); then
-    echo '不接受额外参数，见 --help' >&2
-    exit 2
-fi
+(( $# <= 1 )) || fail '参数错误，见 --help'
 case ${1:-} in
     --help|-h)
-        echo '用法：./publish-test.sh [--deploy]（默认仅上传；--deploy 上传后激活）'
-        echo 'PERFFAST_RELEASE_TEST_SCOPE=core|full（默认 core）'
-        echo 'PERFFAST_INDEX_V5_FILE 可覆盖构建时使用的 V5 Excel 路径'
-        echo 'PERFFAST_SSH_HOST、PERFFAST_SSH_KEY、PERFFAST_REMOTE_BASE 可覆盖部署连接配置'
+        cat <<'HELP'
+用法：./publish-test.sh [--deploy]（默认仅上传）
+PERFFAST_RELEASE_TEST_SCOPE=full|core（默认 full）
+PERFFAST_RELEASE_TEST_TIMEOUT=900（秒，后端 pytest）
+PERFFAST_RELEASE_PARALLEL_BUILD=1|0（默认 1）
+PERFFAST_INDEX_V5_FILE：覆盖 V5 Excel 路径
+PERFFAST_SSH_HOST / PERFFAST_SSH_KEY / PERFFAST_REMOTE_BASE：部署连接配置
+HELP
         exit 0 ;;
-    --deploy) mode=deploy ;;
-    "") mode=upload ;;
-    *) echo '不接受该参数，见 --help' >&2; exit 2 ;;
+    --deploy) deploy=1 ;;
+    '') deploy=0 ;;
+    *) fail '参数错误，见 --help' ;;
 esac
-
-cd "$(dirname "${BASH_SOURCE[0]}")"
-test_scope="${PERFFAST_RELEASE_TEST_SCOPE:-core}"
-[[ "$test_scope" == core || "$test_scope" == full ]] || fail 'PERFFAST_RELEASE_TEST_SCOPE 只接受 core 或 full'
-host="${PERFFAST_SSH_HOST:-ecs-user@172.16.36.41}"
-key="${PERFFAST_SSH_KEY:-$HOME/.ssh/sopfast_t41}"
-remote_base="${PERFFAST_REMOTE_BASE:-/opt/perffast}"
-[[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]] || fail 'SSH 主机须为别名或 user@host'
-[[ "$remote_base" =~ ^/[a-zA-Z0-9_/-]+$ && "$remote_base" != / && "$remote_base" != *//* && "$remote_base" != */ ]] \
-    || fail '远端目录须为独立绝对路径，且不含尾部斜杠'
-for tool in git uv pnpm docker ssh rsync flock timeout tar gzip sha256sum; do
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+scope=${PERFFAST_RELEASE_TEST_SCOPE:-full}
+seconds=${PERFFAST_RELEASE_TEST_TIMEOUT:-$([[ $scope == core ]] && echo 180 || echo 900)}
+parallel=${PERFFAST_RELEASE_PARALLEL_BUILD:-1}
+host=${PERFFAST_SSH_HOST:-ecs-user@172.16.36.41}
+key=${PERFFAST_SSH_KEY:-$HOME/.ssh/sopfast_t41}
+base=${PERFFAST_REMOTE_BASE:-/opt/perffast}
+[[ $scope == core || $scope == full ]] || fail '测试范围只接受 core/full'
+[[ $seconds =~ ^[1-9][0-9]*$ ]] || fail '测试超时须为正整数'
+[[ $parallel == 0 || $parallel == 1 ]] || fail '并行构建只接受 0/1'
+[[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]] || fail 'SSH 主机格式错误'
+[[ $base =~ ^/[a-zA-Z0-9_/-]+$ && $base != / && $base != *//* && $base != */ ]] || fail '远端目录格式错误'
+for tool in git uv pnpm node docker ssh rsync flock timeout tar gzip sha256sum realpath cmp; do
     command -v "$tool" >/dev/null || fail "缺少工具：$tool"
 done
-[[ -f "$key" ]] || fail "缺少 SSH 私钥：$key"
-[[ "$(git branch --show-current)" == main ]] || fail '请先切换到 main'
-[[ -z "$(git status --porcelain)" ]] || fail '工作区存在未提交文件或修改'
-git fetch origin main --quiet
-revision="$(git rev-parse HEAD)"
-[[ "$revision" == "$(git rev-parse refs/remotes/origin/main)" ]] || fail '本地 main 与 origin/main 不一致'
-version="$(git show "$revision:VERSION")"
-version="${version#"${version%%[![:space:]]*}"}"
-version="${version%"${version##*[![:space:]]}"}"
-[[ -n "$version" && "$version" != *$'\n'* && "$version" != *$'\r'* ]] || fail 'VERSION 须包含单行版本号'
-
+[[ -f $key ]] || fail "缺少 SSH 私钥：$key"
 mkdir -p .release
-exec 9>.release/.publish.lock
-flock -n 9 || fail '已有本地发布任务正在运行'
-
+[[ ! -L .release && ! -L .release/.publish.lock ]] || fail '本地发布路径异常'
+exec 9>>.release/.publish.lock
+flock -n 9 || fail '已有本地发布任务运行'
+revision=$(git rev-parse HEAD)
 assert_source() {
-    [[ "$(git branch --show-current)" == main && "$(git rev-parse HEAD)" == "$revision" && -z "$(git status --porcelain)" ]] \
-        || fail '发布期间源码或分支已变化，请重新执行'
+    [[ $(git branch --show-current) == main && $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || fail '必须使用干净且未变化的 main'
+}
+assert_source
+step '同步远端 main 引用' git fetch origin main --quiet
+[[ $revision == "$(git rev-parse refs/remotes/origin/main)" ]] || fail '本地 main 与 origin/main 不一致'
+version=$(git show "$revision:VERSION")
+version=${version#"${version%%[![:space:]]*}"}
+version=${version%"${version##*[![:space:]]}"}
+[[ -n $version && $version != *$'\n'* && $version != *$'\r'* ]] || fail 'VERSION 须为单行版本号'
+
+index=${PERFFAST_INDEX_V5_FILE:-docs/business/经营合约指标库 v5.xlsx}
+[[ -f $index && -f frontend/web/.env.production ]] || fail '缺少 V5 Excel 或 frontend/web/.env.production'
+index=$(realpath -- "$index")
+# 仅保存聚合指纹，不把环境变量内容写进 MANIFEST。
+input_fingerprint() (
+    set -euo pipefail
+    {
+        printf 'commit=%s\n' "$revision"
+        printf 'index='; sha256sum < "$index"
+        for f in .env .env.local .env.production .env.production.local; do
+            if [[ -f frontend/web/$f ]]; then
+                printf '%s=' "$f"; sha256sum < "frontend/web/$f"
+            else
+                printf '%s=absent\n' "$f"
+            fi
+        done
+        while IFS= read -r name; do
+            case $name in VITE_*|NODE_ENV|NODE_OPTIONS|BROWSERSLIST_ENV|BROWSERSLIST)
+                printf '%s=%s\0' "$name" "${!name}" ;;
+            esac
+        done < <(compgen -e | LC_ALL=C sort)
+        printf 'uv=%s\npnpm=%s\nnode=%s\n' "$(uv --version)" "$(pnpm --version)" "$(node --version)"
+    } | sha256sum | cut -d ' ' -f 1
+)
+inputs=$(input_fingerprint)
+assert_inputs() {
+    assert_source
+    local current
+    current=$(input_fingerprint) || fail '读取构建输入失败'
+    [[ $current == "$inputs" ]] || fail '构建输入已变化，请重新执行'
 }
 
-# 后端与前端测试互不依赖，并行跑；cd 与 unset 放在子 shell 内，不污染主流程。
 verify_backend() (
-    # conftest 使用临时 SQLite 和模拟 Redis，清除调用环境的连接覆盖。
-    while IFS= read -r variable; do
-        case "$variable" in DATABASE_*|REDIS_*|AI_INTEGRATION_PG) unset "$variable" ;; esac
+    while IFS= read -r var; do
+        case $var in DATABASE_*|REDIS_*|AI_INTEGRATION_PG) unset "$var" ;; esac
     done < <(compgen -e)
     export ENVIRONMENT=dev DEBUG=false LOGGER_LEVEL=WARNING
     cd backend
-    release_step 'Alembic 迁移链检查' env DATABASE_TYPE=sqlite timeout 30s \
-        uv run --group dev --extra sqlite bash ../docker/activate.sh --check-migrations
-    release_step '激活脚本测试' timeout 30s uv run --group dev --extra sqlite \
-        python -m unittest discover -s ../docker/tests -p test_activate.py
+    runner=(uv run --locked --group dev --extra sqlite)
+    step 'Alembic 迁移链' env DATABASE_TYPE=sqlite timeout 30s "${runner[@]}" bash ../docker/activate.sh --check-migrations
+    step '激活脚本测试' timeout 30s "${runner[@]}" python -m unittest discover -s ../docker/tests -p test_activate.py
     tests=()
-    if [[ "$test_scope" == core ]]; then
-        tests=(
-            tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py
-            tests/test_review_calc.py tests/test_index_v5_migration.py
-            tests/test_menu_icon_reconciliation.py tests/test_menu_org_move.py
-        )
+    if [[ $scope == core ]]; then
+        tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py tests/test_index_v5_migration.py tests/test_menu_icon_reconciliation.py tests/test_menu_org_move.py)
     fi
-    release_step 后端测试 timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
-    # 仓库仍有存量格式告警，发布检查阻止语法和未定义名称错误。
-    release_step 后端lint uv run --group dev --extra sqlite python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
+    step '后端测试' timeout "$seconds" "${runner[@]}" python -m pytest -q --tb=short "${tests[@]}"
+    step '后端 lint' "${runner[@]}" python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
 )
-
 verify_frontend() (
-    release_step 前端测试 pnpm --dir frontend/web test
+    step '锁定前端依赖' pnpm --dir frontend/web install --frozen-lockfile --prefer-offline
+    step '前端测试' pnpm --dir frontend/web test
 )
-
-log "检查提交 $revision（v$version），测试范围 $test_scope"
-release_pair verify_backend verify_frontend
-assert_source
+log "发布 v$version ($revision)，测试范围：$scope"
+[[ $scope != core ]] || log '注意：core 沿用原专项清单，不代表完整审批流测试。'
+pair verify_backend verify_frontend
+assert_inputs
 
 files=(docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh)
-release=".release/$revision"
-temporary=
-cleanup() {
-    if [[ -n "$temporary" ]]; then rm -rf -- "$temporary"; fi
-}
+release=.release/$revision
+tmp=''
+cleanup() { [[ -z $tmp ]] || rm -rf -- "$tmp"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [[ ! -e "$release" && ! -L "$release" ]]; then
-    [[ -f frontend/web/.env.production ]] || fail '缺少 frontend/web/.env.production'
-    temporary="$(mktemp -d ".release/.build-$revision.XXXXXX")"
-    index_source="${PERFFAST_INDEX_V5_FILE:-docs/business/经营合约指标库 v5.xlsx}"
-    [[ -f "$index_source" ]] || fail '缺少 V5 指标库 Excel，请设置 PERFFAST_INDEX_V5_FILE'
-    index_source="$(realpath "$index_source")"
-    index_snapshot=backend/sql/index_v5.release.json
-    private_context="$temporary/private"
-    mkdir -p "$private_context/backend/sql"
-    export_index_snapshot() (
-        cd backend
-        DEBUG=false uv run --frozen --extra sqlite python -m scripts.import_index_v5 \
-            --file "$index_source" --export-json "../$private_context/$index_snapshot"
+if [[ ! -e $release && ! -L $release ]]; then
+    tmp=$(mktemp -d ".release/.build-$revision.XXXXXX")
+    snapshot=backend/sql/index_v5.release.json
+    mkdir -p "$tmp/private/backend/sql"
+    # 使用 Excel 的独立副本，避免导入过程中外部文件被替换。
+    cp -- "$index" "$tmp/index.xlsx"
+    [[ $(sha256sum < "$tmp/index.xlsx") == "$(sha256sum < "$index")" ]] || fail 'Excel 快照不一致'
+    assert_inputs
+    build_backend() (
+        step '提取 V5 指标定稿' bash -c 'cd backend && DEBUG=false uv run --locked --extra sqlite python -m scripts.import_index_v5 --file "../$1/index.xlsx" --export-json "../$1/private/$2"' _ "$tmp" "$snapshot"
+        git archive --format=tar -o "$tmp/context.tar" "$revision"
+        tar -rf "$tmp/context.tar" -C "$tmp/private" "$snapshot"
+        step '构建后端镜像' docker build --network=host -f docker/backend/Dockerfile -t "perffast-backend:$revision" - < "$tmp/context.tar"
+        step '导出后端镜像' bash -o pipefail -c 'umask 077; docker save "$1" | gzip -1 > "$2"' _ "perffast-backend:$revision" "$tmp/backend-image.tar.gz"
+        rm -rf -- "$tmp/context.tar" "$tmp/private" "$tmp/index.xlsx"
     )
-    release_step '提取 V5 指标定稿' export_index_snapshot
-    release_step '构建 Web' pnpm --dir frontend/web build
-    assert_source
-
-    # 提交源码与经过校验的 V5 导入数据组成镜像上下文。
-    # --network=host：本机 BuildKit 构建容器直连外网会断流（实测 200kB/s 后超时），走宿主网络才正常。
-    build_backend() {
-        local context="$temporary/backend-context.tar"
-        git archive --format=tar -o "$context" "$revision"
-        tar -rf "$context" -C "$private_context" "$index_snapshot"
-        docker build --network=host -f docker/backend/Dockerfile -t "perffast-backend:$revision" - < "$context"
-        rm -f -- "$context"
-    }
-    release_step '构建后端镜像' build_backend
-    rm -rf -- "$private_context"
-    pack_release() {
-        cp docker/docker-compose.yaml docker/nginx/nginx.test.conf docker/activate.sh "$temporary/"
-        tar -czf "$temporary/web.tar.gz" -C frontend/web/dist .
-        ( umask 077; docker save "perffast-backend:$revision" | gzip -1 > "$temporary/backend-image.tar.gz" )
-    }
-    release_step '打包发布物' pack_release
-    printf 'commit=%s\nversion=%s\nimage=perffast-backend:%s\nbuilt_at=%s\n' \
-        "$revision" "$version" "$revision" "$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$temporary/MANIFEST"
-    ( cd "$temporary" && sha256sum "${files[@]}" > SHA256SUMS )
-    assert_source
-    mv -T -- "$temporary" "$release"
-    temporary=
+    build_web() (
+        step '构建 Web' pnpm --dir frontend/web build
+        step '打包 Web' tar -czf "$tmp/web.tar.gz" -C frontend/web/dist .
+    )
+    if [[ $parallel == 1 ]]; then pair build_backend build_web; else build_backend; build_web; fi
+    assert_inputs
+    # 直接取提交中的部署文件，不混入工作区内容。
+    git show "$revision:docker/docker-compose.yaml" > "$tmp/docker-compose.yaml"
+    git show "$revision:docker/nginx/nginx.test.conf" > "$tmp/nginx.test.conf"
+    git show "$revision:docker/activate.sh" > "$tmp/activate.sh"
+    printf 'commit=%s\nversion=%s\nimage=perffast-backend:%s\nbuilt_at=%s\ninputs=%s\n' "$revision" "$version" "$revision" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$inputs" > "$tmp/MANIFEST"
+    ( cd "$tmp"; sha256sum "${files[@]}" > SHA256SUMS )
+    assert_inputs
+    mv -T -- "$tmp" "$release"
+    tmp=''
 else
-    log "复用本地发布包 $revision"
+    log "复用本地发布包：$revision"
 fi
-[[ -d "$release" && ! -L "$release" ]] || fail '发布目录异常'
-for file in "${files[@]}" SHA256SUMS; do
-    [[ -f "$release/$file" && ! -L "$release/$file" ]] || fail "发布包缺少普通文件 $file"
+[[ -d $release && ! -L $release ]] || fail '发布目录异常'
+for f in "${files[@]}" SHA256SUMS; do
+    [[ -f $release/$f && ! -L $release/$f ]] || fail "发布包缺少普通文件：$f"
 done
-grep -Fxq "commit=$revision" "$release/MANIFEST" || fail 'MANIFEST 与提交不一致'
-( cd "$release" && sha256sum "${files[@]}" | cmp -s - SHA256SUMS ) || fail '本地发布包校验失败'
-digest="$(sha256sum "$release/SHA256SUMS")"
-digest="${digest%% *}"
+grep -Fxq "commit=$revision" "$release/MANIFEST" || fail 'MANIFEST 提交不一致'
+grep -Fxq "inputs=$inputs" "$release/MANIFEST" || fail '缓存输入不一致或旧格式；禁止覆盖同提交制品，请通过新提交发布'
+( cd "$release"; sha256sum "${files[@]}" | cmp -s - SHA256SUMS ) || fail '本地制品校验失败'
+digest=$(sha256sum < "$release/SHA256SUMS"); digest=${digest%% *}
 
-ssh_options=(-i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
-ssh_remote=(ssh "${ssh_options[@]}" "$host")
-# rsync 的 -e 接收命令字符串，按其规则为密钥路径加引号。
-ssh_transport="ssh -i '${key//\'/\'\'}' -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+ssh_opts=(-i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3)
+ssh_remote=(ssh "${ssh_opts[@]}" "$host")
+# rsync 自己解析 -e 字符串，双单引号表示路径中的一个单引号。
+transport="ssh -i '${key//\'/\'\'}' -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3"
 remote_state() {
-    "${ssh_remote[@]}" bash -s -- "$remote_base" "$revision" "$digest" "$1" <<'REMOTE'
+    "${ssh_remote[@]}" bash -s -- "$base" "$revision" "$digest" "$1" "${files[@]}" <<'REMOTE'
 set -euo pipefail
-base=$1
-revision=$2
-digest=$3
-action=$4
-incoming="$base/incoming"
-staged="$incoming/.upload-$revision-$digest"
-accepted="$incoming/$revision"
+umask 022
+base=$1; revision=$2; digest=$3; action=$4; shift 4
+files=("$@")
+incoming=$base/incoming
+staged=$incoming/.upload-$revision-$digest
+accepted=$incoming/$revision
+lock=$base/.publish-$revision.lock
+[[ $(realpath -m -- "$base") == "$base" ]] || exit 1
 mkdir -p -- "$incoming" "$base/releases"
-[[ "$(realpath "$base")" == "$base" && ! -L "$incoming" && ! -L "$base/releases" && ! -L "$base/.publish-$revision.lock" ]] \
-    || { echo '远端发布路径异常' >&2; exit 1; }
-exec 8>>"$base/.publish-$revision.lock"
-flock 8
+[[ ! -L $incoming && ! -L $base/releases && ! -L $lock ]] || exit 1
+exec 8>>"$lock"; flock 8
 verify() (
-    cd "$1"
-    for file in docker-compose.yaml nginx.test.conf web.tar.gz backend-image.tar.gz MANIFEST activate.sh SHA256SUMS; do
-        [[ -f "$file" && ! -L "$file" ]] || exit 1
-    done
-    printf '%s  SHA256SUMS\n' "$digest" | sha256sum --check --status
-    sha256sum --strict --check --quiet SHA256SUMS
+    cd -- "$1" || exit 1
+    for f in "${files[@]}" SHA256SUMS; do [[ -f $f && ! -L $f ]] || exit 1; done
+    printf '%s  SHA256SUMS\n' "$digest" | sha256sum --check --status || exit 1
+    sha256sum --strict --check --status SHA256SUMS
 )
-if [[ -e "$accepted" || -L "$accepted" ]]; then
-    [[ -d "$accepted" && ! -L "$accepted" ]] && verify "$accepted" \
-        || { echo '远端已有同提交的不同产物，停止覆盖' >&2; exit 1; }
-elif [[ "$action" == prepare ]]; then
+if [[ -e $accepted || -L $accepted ]]; then
+    [[ -d $accepted && ! -L $accepted ]] && verify "$accepted" || { echo '同提交远端制品冲突或损坏' >&2; exit 1; }
+elif [[ $action == prepare ]]; then
     mkdir -p -- "$staged"
-    [[ -d "$staged" && ! -L "$staged" ]] || exit 1
-    echo UPLOAD
-    exit 0
+    [[ -d $staged && ! -L $staged ]] || exit 1
+    echo UPLOAD; exit 0
 else
-    [[ -d "$staged" && ! -L "$staged" ]] && verify "$staged" \
-        || { echo '远端上传文件校验失败' >&2; exit 1; }
+    [[ -d $staged && ! -L $staged ]] && verify "$staged" || { echo '远端制品校验失败' >&2; exit 1; }
     mv -T -- "$staged" "$accepted"
 fi
-
-if [[ "$action" == accept ]]; then
-    script="$(mktemp "$base/.activate.XXXXXX")"
-    trap 'rm -f -- "$script"' EXIT
-    install -m 755 "$accepted/activate.sh" "$script"
-    mv -Tf -- "$script" "$base/activate.sh"
+# 待激活标记：自动清理不得删除已验收、尚未激活的包。
+# 只在最终验收或复用已验收包时创建；与 prune 共用提交锁。
+[[ ! -L $accepted/.pending ]] || exit 1
+: > "$accepted/.pending"
+# 固定入口仅分派，不携带版本部署逻辑；原子替换旧公共脚本。
+temp=$(mktemp "$base/.activate.XXXXXX")
+trap 'rm -f -- "$temp"' EXIT
+cat > "$temp" <<'DISPATCH'
+#!/usr/bin/env bash
+set -euo pipefail
+base=${PERFFAST_REMOTE_BASE:-/opt/perffast}
+export PERFFAST_REMOTE_BASE="$base"
+(( $# == 1 )) || { echo '用法: activate.sh <commit>|list|prune' >&2; exit 2; }
+case $1 in
+    list)
+        for dir in incoming releases; do echo "== $dir =="; ls -1 "$base/$dir"; done
+        echo '== current =='; readlink -f "$base/current" || true
+        echo '== ACTIVATIONS =='; if [[ -f $base/releases/ACTIVATIONS ]]; then cat "$base/releases/ACTIVATIONS"; fi
+        ;;
+    prune)
+        current=$(readlink -f "$base/current")
+        tag=${current##*/}
+        [[ $tag =~ ^[0-9a-f]{40}$ && $current == "$base/releases/$tag" && -f $current/activate.sh && ! -L $current/activate.sh ]] || { echo '当前版本尚未安装新激活协议，请先激活新版' >&2; exit 1; }
+        exec bash "$current/activate.sh" prune ;;
+    *)
+        [[ $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
+        script="$base/incoming/$1/activate.sh"
+        [[ -f $script && ! -L $script ]] || { echo '缺少版本激活脚本' >&2; exit 1; }
+        exec bash "$script" "$1" ;;
+esac
+DISPATCH
+chmod 755 "$temp"
+if [[ ! -f $base/activate.sh || -L $base/activate.sh ]] || ! cmp -s "$temp" "$base/activate.sh"; then
+    mv -Tf -- "$temp" "$base/activate.sh"
 fi
+# 同摘要的并发上传可能留下 staging，仅在已验收后清理。
+if [[ -d $staged && ! -L $staged ]]; then rm -rf -- "$staged"; fi
 echo READY
 REMOTE
 }
-
-state="$(release_step '检查服务器发布包' remote_state prepare)"
-if [[ "$state" == UPLOAD ]]; then
-    sources=()
-    for file in "${files[@]}" SHA256SUMS; do sources+=("$release/$file"); done
-    release_step '上传发布包' rsync -az --partial --delay-updates --info=progress2 --stats --human-readable \
-        -e "$ssh_transport" \
-        --rsync-path="flock '$remote_base/.publish-$revision.lock' rsync" \
-        "${sources[@]}" "$host:$remote_base/incoming/.upload-$revision-$digest/"
-elif [[ "$state" != READY ]]; then
-    fail "远端返回未知状态：$state"
-fi
-[[ "$(release_step '服务器校验发布包' remote_state accept)" == READY ]] || fail '服务器未确认发布包'
-log "服务器已校验并接收 $revision"
-
-if [[ "$mode" == deploy ]]; then
-    release_step "激活 $revision" \
-        "${ssh_remote[@]}" "PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
+state=$(step '检查远端制品' remote_state prepare)
+case $state in
+    UPLOAD)
+        sources=(); for f in "${files[@]}" SHA256SUMS; do sources+=("$release/$f"); done
+        step '上传制品' rsync -a --partial --delay-updates --info=progress2 --stats --human-readable \
+            -e "$transport" --rsync-path="flock '$base/.publish-$revision.lock' rsync" \
+            "${sources[@]}" "$host:$base/incoming/.upload-$revision-$digest/"
+        state=$(step '远端校验与接收' remote_state accept)
+        [[ $state == READY ]] || fail '服务器未确认制品' ;;
+    READY) log '远端制品已校验，跳过上传' ;;
+    *) fail "未知远端状态：$state" ;;
+esac
+activation="PERFFAST_REMOTE_BASE='$base' bash '$base/incoming/$revision/activate.sh' '$revision'"
+if [[ $deploy == 1 ]]; then
+    step "激活 $revision" "${ssh_remote[@]}" "$activation"
 else
-    log "仅上传完成。激活命令：PERFFAST_REMOTE_BASE='$remote_base' '$remote_base/activate.sh' '$revision'"
+    log "仅上传完成，服务器手动激活命令："
+    printf '%s\n' "$activation"
 fi
 }

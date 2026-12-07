@@ -36,7 +36,9 @@ async def test_empty_database_loads_full_seed(empty_db):
     assert len(roles) == 13
     assert {"editor", "coo", "ceo", "president_office_ops", "data_provider", "hrbp"} <= roles
     menus = (await empty_db.execute(select(MenuModel.id))).all()
-    assert len(menus) == 257
+    assert len(menus) == 268
+    legacy = await empty_db.scalar(select(MenuModel.id).where(MenuModel.route_name == "ModulePerfSystem"))
+    assert legacy is None, "遗留空目录 /perf-system 已从种子移除，不应再被导入"
 
 
 async def test_existing_database_gets_missing_records_only(empty_db):
