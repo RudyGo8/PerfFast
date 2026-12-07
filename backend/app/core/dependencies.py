@@ -13,7 +13,7 @@ from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
 from app.core.admin import is_admin_identity
 from app.core.base_schema import AuthSchema, CoreUserSchema
-from app.core.database import async_db_session, release_db_session
+from app.core.database import async_db_session, mark_request_session, release_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.core.redis_crud import RedisCURD
@@ -31,7 +31,7 @@ async def db_getter() -> AsyncGenerator[AsyncSession, None]:
     ``session.begin()`` 上下文（它会禁止关闭后复用）。
     """
     async with async_db_session() as session:
-        session.info["request_managed"] = True
+        mark_request_session(session)
         try:
             yield session
         except BaseException:
