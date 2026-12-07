@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import asyncpg
 
 MIGRATION = Path(__file__).resolve().parents[1] / "app" / "alembic" / "versions" / "2026_12_07_menu_org_move.py"
 
@@ -98,3 +99,10 @@ def test_keeps_manual_menu_name(db):
 
     assert rows["Dept"].parent_id == 17
     assert rows["Dept"].name == "自定义组织" and rows["Dept"].title == "自定义组织"
+
+
+def test_parent_grant_binds_integer_ids_for_asyncpg():
+    compiled = _load().GRANT_PARENT.compile(dialect=asyncpg.dialect())
+
+    assert isinstance(compiled.binds["parent_id"].type, sa.Integer)
+    assert isinstance(compiled.binds["child_id"].type, sa.Integer)

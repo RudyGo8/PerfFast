@@ -32,6 +32,7 @@ MENU = sa.table(
     sa.column("is_deleted", sa.Boolean),
 )
 
+# asyncpg 在 SELECT 投影和整数列比较之间复用参数时需要明确类型。
 GRANT_PARENT = sa.text(
     """
     INSERT INTO sys_role_menus (role_id, menu_id)
@@ -43,6 +44,9 @@ GRANT_PARENT = sa.text(
           WHERE owned.role_id = rm.role_id AND owned.menu_id = :parent_id
       )
     """
+).bindparams(
+    sa.bindparam("parent_id", type_=sa.Integer()),
+    sa.bindparam("child_id", type_=sa.Integer()),
 )
 
 # (子菜单 route_name, 目标父级 route_name)

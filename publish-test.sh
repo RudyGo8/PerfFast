@@ -95,7 +95,7 @@ verify_backend() (
         tests=(
             tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py
             tests/test_review_calc.py tests/test_index_v5_migration.py
-            tests/test_menu_icon_reconciliation.py
+            tests/test_menu_icon_reconciliation.py tests/test_menu_org_move.py
         )
     fi
     release_step 后端测试 timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
