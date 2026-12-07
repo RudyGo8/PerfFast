@@ -30,7 +30,11 @@ export type FieldPermissionLevel = "hidden" | "read" | "edit";
 export type FieldPermissionTargetType = "role" | "user";
 
 /** 编制授权模块码 */
-export type EditorAuthModule = "contract" | "self_evaluation" | "data_collection" | "quarterly_tracking";
+export type EditorAuthModule =
+  | "contract"
+  | "self_evaluation"
+  | "data_collection"
+  | "quarterly_tracking";
 
 /** 排期任务状态 */
 export type ScheduleStatus = "not_started" | "in_progress" | "completed" | "overdue";

@@ -14,7 +14,11 @@ async function openPage(page: Page, hash: string) {
   await tour.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
   if (await tour.count()) {
     const skip = tour.getByRole("button", { name: /跳过|Skip/i });
-    if (await skip.count()) await skip.first().click({ timeout: 3000 }).catch(() => {});
+    if (await skip.count())
+      await skip
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => {});
   }
 }
 

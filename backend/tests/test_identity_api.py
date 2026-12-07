@@ -12,10 +12,6 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-
 from app.config.setting import settings
 from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.crud import current_period
@@ -24,6 +20,9 @@ from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleDeptsModel, RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from app.utils.password_util import PwdUtil
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 MULTI_USER = "identity_multi"
 MULTI_PASSWORD = "Identity@123"
@@ -42,8 +41,13 @@ def isolate_login_audit_in_sqlite(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _seed_user(
-    *, username: str, password: str, role_codes: list[str], with_head_profile: bool,
-    is_superuser: bool = False, dept_code: str | None = None,
+    *,
+    username: str,
+    password: str,
+    role_codes: list[str],
+    with_head_profile: bool,
+    is_superuser: bool = False,
+    dept_code: str | None = None,
 ) -> None:
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
@@ -51,18 +55,40 @@ async def _seed_user(
             # 每个用户独立部门：biz_period_role_grant 主键是 (period, dept, role)，不含用户，
             # 复用固定部门会让先播种的用户独占该部门角色，其他用户拿不到部门身份
             code = dept_code or f"{DEPT_CODE}-{username}"
-            dept = (await db.execute(select(DeptModel).where(DeptModel.code == code))).scalars().first()
+            dept = (
+                (await db.execute(select(DeptModel).where(DeptModel.code == code)))
+                .scalars()
+                .first()
+            )
             if dept is None:
-                dept = DeptModel(name=f"身份测试部-{username}", code=code, status=0, order=1)
+                dept = DeptModel(
+                    name=f"身份测试部-{username}", code=code, status=0, order=1
+                )
                 db.add(dept)
                 await db.flush()
 
-            roles = (await db.execute(select(RoleModel).where(RoleModel.code.in_(role_codes)))).scalars().all()
-            assert {role.code for role in roles} == set(role_codes), "种子角色缺失，无法构造测试用户"
+            roles = (
+                (
+                    await db.execute(
+                        select(RoleModel).where(RoleModel.code.in_(role_codes))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {role.code for role in roles} == set(
+                role_codes
+            ), "种子角色缺失，无法构造测试用户"
 
             user = (
-                await db.execute(select(UserModel).where(UserModel.username == username).limit(1))
-            ).scalars().first()
+                (
+                    await db.execute(
+                        select(UserModel).where(UserModel.username == username).limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
             if user is None:
                 user = UserModel(
                     username=username,
@@ -83,23 +109,47 @@ async def _seed_user(
                 await db.flush()
             period = await current_period(db)
             for role in roles:
-                if await db.scalar(
-                    select(UserRolesModel).where(UserRolesModel.user_id == user.id, UserRolesModel.role_id == role.id)
-                ) is None:
-                    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
-                if await db.scalar(
-                    select(UserRoleDeptModel).where(
-                        UserRoleDeptModel.user_id == user.id,
-                        UserRoleDeptModel.role_id == role.id,
-                        UserRoleDeptModel.dept_id == dept.id,
+                if (
+                    await db.scalar(
+                        select(UserRolesModel).where(
+                            UserRolesModel.user_id == user.id,
+                            UserRolesModel.role_id == role.id,
+                        )
                     )
-                ) is None:
-                    db.add(UserRoleDeptModel(user_id=user.id, role_id=role.id, dept_id=dept.id))
-                if period is not None and await db.get(
-                    PeriodRoleGrantModel, (period.id, dept.id, role.id)
-                ) is None:
+                    is None
+                ):
+                    db.add(UserRolesModel(user_id=user.id, role_id=role.id))
+                if (
+                    await db.scalar(
+                        select(UserRoleDeptModel).where(
+                            UserRoleDeptModel.user_id == user.id,
+                            UserRoleDeptModel.role_id == role.id,
+                            UserRoleDeptModel.dept_id == dept.id,
+                        )
+                    )
+                    is None
+                ):
+                    db.add(
+                        UserRoleDeptModel(
+                            user_id=user.id, role_id=role.id, dept_id=dept.id
+                        )
+                    )
+                if (
+                    period is not None
+                    and await db.get(
+                        PeriodRoleGrantModel, (period.id, dept.id, role.id)
+                    )
+                    is None
+                ):
                     # 周期责任角色（部门负责人/编制人）需要当期授权才会生成部门身份
-                    db.add(PeriodRoleGrantModel(period_id=period.id, dept_id=dept.id, role_id=role.id, user_id=user.id))
+                    db.add(
+                        PeriodRoleGrantModel(
+                            period_id=period.id,
+                            dept_id=dept.id,
+                            role_id=role.id,
+                            user_id=user.id,
+                        )
+                    )
             if with_head_profile:
                 profile = await db.scalar(
                     select(DeptProfileModel).where(DeptProfileModel.dept_id == dept.id)
@@ -118,8 +168,20 @@ async def _set_created_by(username: str, admin: str = "super") -> None:
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
-            admin_user = (await db.execute(select(UserModel).where(UserModel.username == admin))).scalars().first()
-            user = (await db.execute(select(UserModel).where(UserModel.username == username))).scalars().first()
+            admin_user = (
+                (await db.execute(select(UserModel).where(UserModel.username == admin)))
+                .scalars()
+                .first()
+            )
+            user = (
+                (
+                    await db.execute(
+                        select(UserModel).where(UserModel.username == username)
+                    )
+                )
+                .scalars()
+                .first()
+            )
             assert admin_user is not None and user is not None
             user.created_id = admin_user.id
     finally:
@@ -127,14 +189,25 @@ async def _set_created_by(username: str, admin: str = "super") -> None:
 
 
 def _login(test_client: TestClient, username: str, password: str) -> dict[str, str]:
-    response = test_client.post("/system/auth/login", data={"username": username, "password": password})
+    response = test_client.post(
+        "/system/auth/login", data={"username": username, "password": password}
+    )
     assert response.status_code == 200, response.text
     token = response.json()["data"]["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_plain_user_can_login_but_has_no_business_permission(test_client: TestClient) -> None:
-    asyncio.run(_seed_user(username=PLAIN_USER, password=PLAIN_PASSWORD, role_codes=[], with_head_profile=False))
+def test_plain_user_can_login_but_has_no_business_permission(
+    test_client: TestClient,
+) -> None:
+    asyncio.run(
+        _seed_user(
+            username=PLAIN_USER,
+            password=PLAIN_PASSWORD,
+            role_codes=[],
+            with_head_profile=False,
+        )
+    )
     headers = _login(test_client, PLAIN_USER, PLAIN_PASSWORD)
 
     current = test_client.get("/system/user/current/info", headers=headers)
@@ -147,6 +220,47 @@ def test_plain_user_can_login_but_has_no_business_permission(test_client: TestCl
     identity = test_client.get("/perf/user/identity/options", headers=headers)
     assert identity.status_code == 200, identity.text
     assert identity.json()["data"]["items"] == []
+
+
+def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> None:
+    asyncio.run(
+        _seed_user(
+            username=MULTI_USER,
+            password=MULTI_PASSWORD,
+            role_codes=["dept_head", "emt"],
+            with_head_profile=True,
+        )
+    )
+    headers = _login(test_client, MULTI_USER, MULTI_PASSWORD)
+
+    options = test_client.get("/perf/user/identity/options", headers=headers)
+    assert options.status_code == 200, options.text
+    data = options.json()["data"]
+    keys = [item["key"] for item in data["items"]]
+    assert len(keys) == 2, data
+    assert data["active"] == keys[0]
+    assert test_client.get("/perf/user/list", headers=headers).status_code == 403
+    assert data["default_key"] == keys[0]
+
+    switched = test_client.post(
+        "/perf/user/identity/switch", json={"key": keys[1]}, headers=headers
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["data"]["active"] == keys[1]
+
+    current = test_client.get("/system/user/current/info", headers=headers)
+    assert current.status_code == 200, current.text
+    role_codes = {role["code"] for role in current.json()["data"]["roles"]}
+    assert role_codes == {"emt"}, "切换身份后只回显该业务角色，避免按钮权限串权"
+
+    rejected = test_client.post(
+        "/perf/user/identity/switch", json={"key": "role:coo:0"}, headers=headers
+    )
+    assert rejected.status_code == 403, rejected.text
+
+    reset = test_client.delete("/perf/user/identity", headers=headers)
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["data"]["active"] == keys[0]
 
 
 def test_password_login_records_success_and_failure(test_client: TestClient) -> None:
@@ -247,42 +361,6 @@ def test_employee_login_loads_current_user_with_role_audit(test_client: TestClie
     assert role["depts"][0]["updated_by"]["id"] == auditor_id
 
 
-def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> None:
-    asyncio.run(
-        _seed_user(
-            username=MULTI_USER,
-            password=MULTI_PASSWORD,
-            role_codes=["dept_head", "emt"],
-            with_head_profile=True,
-        )
-    )
-    headers = _login(test_client, MULTI_USER, MULTI_PASSWORD)
-
-    options = test_client.get("/perf/user/identity/options", headers=headers)
-    assert options.status_code == 200, options.text
-    data = options.json()["data"]
-    keys = [item["key"] for item in data["items"]]
-    assert len(keys) == 2, data
-    assert data["active"] == keys[0]
-    assert test_client.get("/perf/user/list", headers=headers).status_code == 403
-    assert data["default_key"] == keys[0]
-
-    switched = test_client.post("/perf/user/identity/switch", json={"key": keys[1]}, headers=headers)
-    assert switched.status_code == 200, switched.text
-    assert switched.json()["data"]["active"] == keys[1]
-
-    current = test_client.get("/system/user/current/info", headers=headers)
-    assert current.status_code == 200, current.text
-    role_codes = {role["code"] for role in current.json()["data"]["roles"]}
-    assert role_codes == {"emt"}, "切换身份后只回显该业务角色，避免按钮权限串权"
-
-    rejected = test_client.post("/perf/user/identity/switch", json={"key": "role:coo:0"}, headers=headers)
-    assert rejected.status_code == 403, rejected.text
-
-    reset = test_client.delete("/perf/user/identity", headers=headers)
-    assert reset.status_code == 200, reset.text
-    assert reset.json()["data"]["active"] == keys[0]
-
 
 async def _seed_contract_authorization():
     from app.modules.perf.contract.model import ContractModel, ContractTargetModel
@@ -294,20 +372,43 @@ async def _seed_contract_authorization():
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
-            allowed = await db.scalar(select(DeptModel).where(DeptModel.code == DEPT_CODE))
-            head = await db.scalar(select(UserModel).where(UserModel.username == "phase1_contract_actor"))
+            allowed = await db.scalar(
+                select(DeptModel).where(DeptModel.code == DEPT_CODE)
+            )
+            head = await db.scalar(
+                select(UserModel).where(UserModel.username == "phase1_contract_actor")
+            )
             other = (
-                await db.execute(select(DeptModel).where(DeptModel.code == "PHASE1-OTHER").limit(1))
-            ).scalars().first()
+                (
+                    await db.execute(
+                        select(DeptModel)
+                        .where(DeptModel.code == "PHASE1-OTHER")
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
             if other is None:
                 other = DeptModel(name="权限测试-其他部门", code="PHASE1-OTHER")
                 db.add(other)
                 await db.flush()
             periods: dict[str, PeriodModel] = {}
-            for code, name in (("test_phase1_prev", "权限测试-旧周期"), ("test_phase1_next", "权限测试-新周期")):
+            for code, name in (
+                ("test_phase1_prev", "权限测试-旧周期"),
+                ("test_phase1_next", "权限测试-新周期"),
+            ):
                 period = (
-                    await db.execute(select(PeriodModel).where(PeriodModel.period_code == code).limit(1))
-                ).scalars().first()
+                    (
+                        await db.execute(
+                            select(PeriodModel)
+                            .where(PeriodModel.period_code == code)
+                            .limit(1)
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
                 if period is None:
                     period = PeriodModel(period_code=code, name=name)
                     db.add(period)
@@ -315,14 +416,24 @@ async def _seed_contract_authorization():
                 periods[code] = period
             previous = periods["test_phase1_prev"]
             next_period = periods["test_phase1_next"]
-            async def contract_of(dept_id: int, period_id: int, **values) -> ContractModel:
+
+            async def contract_of(
+                dept_id: int, period_id: int, **values
+            ) -> ContractModel:
                 row = (
-                    await db.execute(
-                        select(ContractModel).where(
-                            ContractModel.dept_id == dept_id, ContractModel.period_id == period_id
-                        ).limit(1)
+                    (
+                        await db.execute(
+                            select(ContractModel)
+                            .where(
+                                ContractModel.dept_id == dept_id,
+                                ContractModel.period_id == period_id,
+                            )
+                            .limit(1)
+                        )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if row is None:
                     row = ContractModel(dept_id=dept_id, period_id=period_id, **values)
                     db.add(row)
@@ -334,38 +445,66 @@ async def _seed_contract_authorization():
             # 跨周期样本放在“其他部门”：合约详情按部门范围收敛，同部门跨周期本就可见，
             # 只有跨部门才能稳定验证越权拒绝（周期责任限制未在合约详情实现，属 P5 既有口径）
             other_cycle = await contract_of(other.id, next_period.id)
-            approval = await contract_of(allowed.id, next_period.id, approval_status="pending_review")
-            if await db.scalar(
-                select(EditorAuthModel).where(
-                    EditorAuthModel.user_id == head.id,
-                    EditorAuthModel.dept_id == allowed.id,
-                    EditorAuthModel.module == "contract",
+            approval = await contract_of(
+                allowed.id, next_period.id, approval_status="pending_review"
+            )
+            if (
+                await db.scalar(
+                    select(EditorAuthModel).where(
+                        EditorAuthModel.user_id == head.id,
+                        EditorAuthModel.dept_id == allowed.id,
+                        EditorAuthModel.module == "contract",
+                    )
                 )
-            ) is None:
-                db.add(EditorAuthModel(user_id=head.id, dept_id=allowed.id, module="contract"))
-            if await db.scalar(
-                select(FieldPermissionModel).where(
-                    FieldPermissionModel.object_code == "contract_target",
-                    FieldPermissionModel.field_code == "weight",
-                    FieldPermissionModel.target_type == "user",
-                    FieldPermissionModel.target_value == str(head.id),
+                is None
+            ):
+                db.add(
+                    EditorAuthModel(
+                        user_id=head.id, dept_id=allowed.id, module="contract"
+                    )
                 )
-            ) is None:
-                db.add(FieldPermissionModel(
-                    object_code="contract_target", field_code="weight", target_type="user",
-                    target_value=str(head.id), permission_level="hidden",
-                ))
+            if (
+                await db.scalar(
+                    select(FieldPermissionModel).where(
+                        FieldPermissionModel.object_code == "contract_target",
+                        FieldPermissionModel.field_code == "weight",
+                        FieldPermissionModel.target_type == "user",
+                        FieldPermissionModel.target_value == str(head.id),
+                    )
+                )
+                is None
+            ):
+                db.add(
+                    FieldPermissionModel(
+                        object_code="contract_target",
+                        field_code="weight",
+                        target_type="user",
+                        target_value=str(head.id),
+                        permission_level="hidden",
+                    )
+                )
             await db.flush()
             target = (
-                await db.execute(
-                    select(ContractTargetModel).where(
-                        ContractTargetModel.contract_id == permitted.id, ContractTargetModel.seq == 1
-                    ).limit(1)
+                (
+                    await db.execute(
+                        select(ContractTargetModel)
+                        .where(
+                            ContractTargetModel.contract_id == permitted.id,
+                            ContractTargetModel.seq == 1,
+                        )
+                        .limit(1)
+                    )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             if target is None:
                 target = ContractTargetModel(
-                    contract_id=permitted.id, seq=1, index_name="权限测试指标", index_type="加分项", weight=100,
+                    contract_id=permitted.id,
+                    seq=1,
+                    index_name="权限测试指标",
+                    index_type="加分项",
+                    weight=100,
                 )
                 db.add(target)
                 await db.flush()
@@ -375,23 +514,46 @@ async def _seed_contract_authorization():
                 ("editor", "module_perf:contract:submit"),
                 ("editor", "module_perf:contract:sign"),
             ):
-                role_id = await db.scalar(select(RoleModel.id).where(RoleModel.code == role_code))
-                menu_id = await db.scalar(select(MenuModel.id).where(MenuModel.permission == permission).limit(1))
+                role_id = await db.scalar(
+                    select(RoleModel.id).where(RoleModel.code == role_code)
+                )
+                menu_id = await db.scalar(
+                    select(MenuModel.id)
+                    .where(MenuModel.permission == permission)
+                    .limit(1)
+                )
                 if await db.get(RoleMenusModel, (role_id, menu_id)) is None:
                     db.add(RoleMenusModel(role_id=role_id, menu_id=menu_id))
             await db.flush()
-            return permitted.id, other_dept.id, other_cycle.id, approval.id, target.id, allowed.id, previous.id
+            return (
+                permitted.id,
+                other_dept.id,
+                other_cycle.id,
+                approval.id,
+                target.id,
+                allowed.id,
+                previous.id,
+            )
     finally:
         await engine.dispose()
 
 
-def test_contract_authorization_uses_identity_period_and_field_controls(test_client: TestClient) -> None:
+def test_contract_authorization_uses_identity_period_and_field_controls(
+    test_client: TestClient,
+) -> None:
     username = "phase1_contract_actor"
-    asyncio.run(_seed_user(
-        username=username, password=MULTI_PASSWORD,
-        role_codes=["dept_head", "editor"], with_head_profile=False, dept_code=DEPT_CODE,
-    ))
-    allowed, other_dept, other_cycle, approval, target, dept, period = asyncio.run(_seed_contract_authorization())
+    asyncio.run(
+        _seed_user(
+            username=username,
+            password=MULTI_PASSWORD,
+            role_codes=["dept_head", "editor"],
+            with_head_profile=False,
+            dept_code=DEPT_CODE,
+        )
+    )
+    allowed, other_dept, other_cycle, approval, target, dept, period = asyncio.run(
+        _seed_contract_authorization()
+    )
     headers = _login(test_client, username, MULTI_PASSWORD)
     api = "/perf/contract"
 
@@ -407,34 +569,68 @@ def test_contract_authorization_uses_identity_period_and_field_controls(test_cli
     ids = {item["id"] for item in listing.json()["data"]["items"]}
     assert allowed in ids and not {other_dept, other_cycle} & ids
 
-    sheet = test_client.get(f"{api}/target/sheet", params={"dept_id": dept, "period_id": period}, headers=headers)
+    sheet = test_client.get(
+        f"{api}/target/sheet",
+        params={"dept_id": dept, "period_id": period},
+        headers=headers,
+    )
     assert sheet.status_code == 200, sheet.text
     assert sheet.json()["data"]["field_permissions"]["weight"] == "hidden"
-    save = test_client.post(f"{api}/target/save", headers=headers, json={
-        "dept_id": dept, "period_id": period, "contract_id": allowed,
-        "targets": [{"id": target, "index_name": "权限测试指标", "index_type": "加分项", "weight": "200"}],
-    })
+    save = test_client.post(
+        f"{api}/target/save",
+        headers=headers,
+        json={
+            "dept_id": dept,
+            "period_id": period,
+            "contract_id": allowed,
+            "targets": [
+                {
+                    "id": target,
+                    "index_name": "权限测试指标",
+                    "index_type": "加分项",
+                    "weight": "200",
+                }
+            ],
+        },
+    )
     assert save.status_code == 403, save.text
 
-    switch = test_client.post("/perf/user/identity/switch", headers=headers, json={"key": f"dept:editor:{dept}"})
+    switch = test_client.post(
+        "/perf/user/identity/switch",
+        headers=headers,
+        json={"key": f"dept:editor:{dept}"},
+    )
     assert switch.status_code == 200, switch.text
     for action in ("target/submit", "sign"):
-        denied = test_client.post(f"{api}/{action}", headers=headers, json={"contract_id": allowed, "party": "b"})
+        denied = test_client.post(
+            f"{api}/{action}",
+            headers=headers,
+            json={"contract_id": allowed, "party": "b"},
+        )
         assert denied.status_code == 403, denied.text
 
     # 管理员拥有全量数据范围，但审批资格仍按业务角色校验
-    asyncio.run(_seed_user(
-        username="phase1_super_actor", password=MULTI_PASSWORD,
-        role_codes=[], with_head_profile=False, is_superuser=True,
-    ))
+    asyncio.run(
+        _seed_user(
+            username="phase1_super_actor",
+            password=MULTI_PASSWORD,
+            role_codes=[],
+            with_head_profile=False,
+            is_superuser=True,
+        )
+    )
     super_headers = _login(test_client, "phase1_super_actor", MULTI_PASSWORD)
     super_switch = test_client.post(
-        "/perf/user/identity/switch", headers=super_headers, json={"key": "admin:SUPER_ADMIN:0"}
+        "/perf/user/identity/switch",
+        headers=super_headers,
+        json={"key": "admin:SUPER_ADMIN:0"},
     )
     assert super_switch.status_code == 200, super_switch.text
     response = test_client.get(f"{api}/detail/{approval}", headers=super_headers)
     assert response.status_code == 200, response.text
-    denied = test_client.post(f"{api}/approve", headers=super_headers, json={"contract_id": approval})
+    denied = test_client.post(
+        f"{api}/approve", headers=super_headers, json={"contract_id": approval}
+    )
     assert denied.status_code == 403, denied.text
 
 
@@ -444,64 +640,112 @@ async def _mapping_fixture():
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
-            user = await db.scalar(select(UserModel).where(UserModel.username == "phase1_mapping_actor"))
+            user = await db.scalar(
+                select(UserModel).where(UserModel.username == "phase1_mapping_actor")
+            )
             user.employee_no = "PHASE1-70001"
             dept = await db.scalar(select(DeptModel).where(DeptModel.code == DEPT_CODE))
             # 每次运行用独立周期：复用同一周期时上一次确认的映射会残留，preview 的 added 恒为 0
-            period = PeriodModel(period_code=f"t1imp{uuid4().hex[:10]}", name="测试-映射")
+            period = PeriodModel(
+                period_code=f"t1imp{uuid4().hex[:10]}", name="测试-映射"
+            )
             db.add(period)
-            if await db.scalar(select(DeptProfileModel.id).where(DeptProfileModel.dept_id == dept.id)) is None:
+            if (
+                await db.scalar(
+                    select(DeptProfileModel.id).where(
+                        DeptProfileModel.dept_id == dept.id
+                    )
+                )
+                is None
+            ):
                 db.add(DeptProfileModel(dept_id=dept.id))
             await db.flush()
-            return period.id, [{
-                "department": dept.name, "type": "经营体", "system": "测试", "dept_head": user.name,
-                "dept_head_employee_no": user.employee_no, "bp": "", "emt": "", "contract_party_a": "",
-            }]
+            return period.id, [
+                {
+                    "department": dept.name,
+                    "type": "经营体",
+                    "system": "测试",
+                    "dept_head": user.name,
+                    "dept_head_employee_no": user.employee_no,
+                    "bp": "",
+                    "emt": "",
+                    "contract_party_a": "",
+                }
+            ]
     finally:
         await engine.dispose()
 
 
 def test_mapping_repeat_and_unresolved_requests_are_transactional(
-    test_client: TestClient, request: pytest.FixtureRequest,
+    test_client: TestClient,
+    request: pytest.FixtureRequest,
 ) -> None:
     # 让管理员登录也在本模块的 SQLite 审计隔离下执行。
     auth_headers = request.getfixturevalue("auth_headers")
-    asyncio.run(_seed_user(
-        username="phase1_mapping_actor", password=MULTI_PASSWORD, role_codes=["dept_head"], with_head_profile=False,
-    ))
+    asyncio.run(
+        _seed_user(
+            username="phase1_mapping_actor",
+            password=MULTI_PASSWORD,
+            role_codes=["dept_head"],
+            with_head_profile=False,
+        )
+    )
     period, rows = asyncio.run(_mapping_fixture())
     url = f"/perf/org-mapping/{period}"
     unresolved_rows = [dict(rows[0], bp="未核验责任人")]
-    preview = test_client.post(f"{url}/preview", headers=auth_headers, json={"rows": unresolved_rows})
+    preview = test_client.post(
+        f"{url}/preview", headers=auth_headers, json={"rows": unresolved_rows}
+    )
     assert preview.status_code == 200, preview.text
     data = preview.json()["data"]
     assert not data["can_confirm"]
-    rejected = test_client.post(f"{url}/confirm", headers=auth_headers, json={
-        "rows": unresolved_rows, "preview_token": data["preview_token"],
-    })
+    rejected = test_client.post(
+        f"{url}/confirm",
+        headers=auth_headers,
+        json={
+            "rows": unresolved_rows,
+            "preview_token": data["preview_token"],
+        },
+    )
     assert rejected.status_code == 409, rejected.text
 
     for expected_added in (1, 0):
-        preview = test_client.post(f"{url}/preview", headers=auth_headers, json={"rows": rows})
+        preview = test_client.post(
+            f"{url}/preview", headers=auth_headers, json={"rows": rows}
+        )
         assert preview.status_code == 200, preview.text
         data = preview.json()["data"]
         assert data["can_confirm"] and len(data["added"]) == expected_added
-        confirmed = test_client.post(f"{url}/confirm", headers=auth_headers, json={
-            "rows": rows, "preview_token": data["preview_token"],
-        })
+        confirmed = test_client.post(
+            f"{url}/confirm",
+            headers=auth_headers,
+            json={
+                "rows": rows,
+                "preview_token": data["preview_token"],
+            },
+        )
         assert confirmed.status_code == 200, confirmed.text
         assert len(confirmed.json()["data"]["grants"]) == 1
     detail = test_client.get(url, headers=auth_headers)
     assert detail.status_code == 200, detail.text
-    assert len(detail.json()["data"]["rows"]) == len(detail.json()["data"]["grants"]) == 1
+    assert (
+        len(detail.json()["data"]["rows"]) == len(detail.json()["data"]["grants"]) == 1
+    )
 
 
-def test_superuser_admin_identity_is_default_without_business_roles(test_client: TestClient) -> None:
+def test_superuser_admin_identity_is_default_without_business_roles(
+    test_client: TestClient,
+) -> None:
     """纯管理员没有可切换的业务身份，管理员身份必须直接生效，否则业务接口一直 403。"""
-    asyncio.run(_seed_user(
-        username="phase1_super_only", password=MULTI_PASSWORD,
-        role_codes=[], with_head_profile=False, is_superuser=True,
-    ))
+    asyncio.run(
+        _seed_user(
+            username="phase1_super_only",
+            password=MULTI_PASSWORD,
+            role_codes=[],
+            with_head_profile=False,
+            is_superuser=True,
+        )
+    )
     headers = _login(test_client, "phase1_super_only", MULTI_PASSWORD)
     options = test_client.get("/perf/user/identity/options", headers=headers)
     assert options.status_code == 200, options.text

@@ -10,7 +10,12 @@
       >
         <template #left>
           <div class="flex flex-wrap items-center gap-2">
-            <ElButton v-hasPerm="'module_ai:model:config'" type="primary" :icon="Plus" @click="handleAdd">
+            <ElButton
+              v-hasPerm="'module_ai:model:config'"
+              type="primary"
+              :icon="Plus"
+              @click="handleAdd"
+            >
               新增模型
             </ElButton>
             <ElInput
@@ -212,7 +217,9 @@ const detailItems: import("@/components/display/fa-descriptions/index.vue").Desc
   {
     label: "API Key",
     prop: "api_key_masked",
-    tag: { map: { 已配置: { type: "success", text: "已配置" }, "": { type: "info", text: "未配置" } } },
+    tag: {
+      map: { 已配置: { type: "success", text: "已配置" }, "": { type: "info", text: "未配置" } },
+    },
   },
   {
     label: "默认模型",
@@ -279,7 +286,10 @@ const {
         label: "API Key",
         width: 100,
         align: "center",
-        status: { 已配置: { type: "success", text: "已配置" }, "": { type: "info", text: "未配置" } },
+        status: {
+          已配置: { type: "success", text: "已配置" },
+          "": { type: "info", text: "未配置" },
+        },
       },
       {
         prop: "is_default",
@@ -308,20 +318,22 @@ const {
   },
 });
 
-const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = useCrudForm<AiModelConfigForm>({
-  formData,
-  initialFormData,
-  dialogVisible,
-  dataFormRef,
-  formRenderKey,
-  detailApi: (id: number) => AiConfigAPI.modelDetail(id) as never,
-  createApi: (form: AiModelConfigForm) => AiConfigAPI.createModel(toPayload(form)) as never,
-  updateApi: (id: number, form: AiModelConfigForm) => AiConfigAPI.updateModel(id, toPayload(form)) as never,
-  titles: { create: "新增模型配置", update: "修改模型配置", detail: "模型配置详情" },
-  detailFormData: detailFormData as never,
-  onCreateSuccess: refreshCreate,
-  onUpdateSuccess: refreshUpdate,
-});
+const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
+  useCrudForm<AiModelConfigForm>({
+    formData,
+    initialFormData,
+    dialogVisible,
+    dataFormRef,
+    formRenderKey,
+    detailApi: (id: number) => AiConfigAPI.modelDetail(id) as never,
+    createApi: (form: AiModelConfigForm) => AiConfigAPI.createModel(toPayload(form)) as never,
+    updateApi: (id: number, form: AiModelConfigForm) =>
+      AiConfigAPI.updateModel(id, toPayload(form)) as never,
+    titles: { create: "新增模型配置", update: "修改模型配置", detail: "模型配置详情" },
+    detailFormData: detailFormData as never,
+    onCreateSuccess: refreshCreate,
+    onUpdateSuccess: refreshUpdate,
+  });
 
 async function handleAdd() {
   await handleOpenDialog("create");

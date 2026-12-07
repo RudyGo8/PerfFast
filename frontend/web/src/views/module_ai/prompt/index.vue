@@ -10,7 +10,12 @@
       >
         <template #left>
           <div class="flex flex-wrap items-center gap-2">
-            <ElButton v-hasPerm="'module_ai:prompt:config'" type="primary" :icon="Plus" @click="handleAdd">
+            <ElButton
+              v-hasPerm="'module_ai:prompt:config'"
+              type="primary"
+              :icon="Plus"
+              @click="handleAdd"
+            >
               新增模板
             </ElButton>
             <ElInput
@@ -54,7 +59,9 @@
         max-height="70vh"
       >
         <template #content>
-          <pre class="whitespace-pre-wrap break-words text-xs">{{ detailFormData.content || "—" }}</pre>
+          <pre class="whitespace-pre-wrap break-words text-xs">{{
+            detailFormData.content || "—"
+          }}</pre>
         </template>
       </FaDescriptions>
       <FaForm
@@ -152,7 +159,11 @@ const formItems = computed<FormItem[]>(() => [
     key: "code",
     type: "input",
     span: 12,
-    props: { placeholder: "如 summary.monthly", maxlength: 100, disabled: Boolean(formData.value.id) },
+    props: {
+      placeholder: "如 summary.monthly",
+      maxlength: 100,
+      disabled: Boolean(formData.value.id),
+    },
   },
   {
     label: "模板名称",
@@ -282,20 +293,22 @@ const {
   },
 });
 
-const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = useCrudForm<AiPromptTemplateForm>({
-  formData,
-  initialFormData,
-  dialogVisible,
-  dataFormRef,
-  formRenderKey,
-  detailApi: (id: number) => AiConfigAPI.promptDetail(id) as never,
-  createApi: (form: AiPromptTemplateForm) => AiConfigAPI.createPrompt(toPayload(form)) as never,
-  updateApi: (id: number, form: AiPromptTemplateForm) => AiConfigAPI.updatePrompt(id, toPayload(form)) as never,
-  titles: { create: "新增 Prompt 模板", update: "修改 Prompt 模板", detail: "Prompt 模板详情" },
-  detailFormData: detailFormData as never,
-  onCreateSuccess: refreshCreate,
-  onUpdateSuccess: refreshUpdate,
-});
+const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
+  useCrudForm<AiPromptTemplateForm>({
+    formData,
+    initialFormData,
+    dialogVisible,
+    dataFormRef,
+    formRenderKey,
+    detailApi: (id: number) => AiConfigAPI.promptDetail(id) as never,
+    createApi: (form: AiPromptTemplateForm) => AiConfigAPI.createPrompt(toPayload(form)) as never,
+    updateApi: (id: number, form: AiPromptTemplateForm) =>
+      AiConfigAPI.updatePrompt(id, toPayload(form)) as never,
+    titles: { create: "新增 Prompt 模板", update: "修改 Prompt 模板", detail: "Prompt 模板详情" },
+    detailFormData: detailFormData as never,
+    onCreateSuccess: refreshCreate,
+    onUpdateSuccess: refreshUpdate,
+  });
 
 async function handleAdd() {
   await handleOpenDialog("create");

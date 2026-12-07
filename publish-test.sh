@@ -65,6 +65,9 @@ git fetch origin main --quiet
 revision="$(git rev-parse HEAD)"
 [[ "$revision" == "$(git rev-parse refs/remotes/origin/main)" ]] || fail '本地 main 与 origin/main 不一致'
 version="$(git show "$revision:VERSION")"
+version="${version#"${version%%[![:space:]]*}"}"
+version="${version%"${version##*[![:space:]]}"}"
+[[ -n "$version" && "$version" != *$'\n'* && "$version" != *$'\r'* ]] || fail 'VERSION 须包含单行版本号'
 
 mkdir -p .release
 exec 9>.release/.publish.lock
@@ -83,11 +86,16 @@ verify_backend() (
     done < <(compgen -e)
     export ENVIRONMENT=dev DEBUG=false LOGGER_LEVEL=WARNING
     cd backend
+    release_step 'Alembic 迁移链检查' env DATABASE_TYPE=sqlite timeout 30s \
+        uv run --group dev --extra sqlite bash ../docker/activate.sh --check-migrations
+    release_step '激活脚本测试' timeout 30s uv run --group dev --extra sqlite \
+        python -m unittest discover -s ../docker/tests -p test_activate.py
     tests=()
     if [[ "$test_scope" == core ]]; then
         tests=(
             tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py
             tests/test_review_calc.py tests/test_index_v5_migration.py
+            tests/test_menu_icon_reconciliation.py
         )
     fi
     release_step 后端测试 timeout 180s uv run --group dev --extra sqlite python -m pytest -q --tb=short "${tests[@]}"
