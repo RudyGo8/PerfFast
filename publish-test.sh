@@ -32,8 +32,8 @@ case ${1:-} in
     --help|-h)
         cat <<'HELP'
 用法：./publish-test.sh [--deploy]（默认仅上传）
-PERFFAST_RELEASE_TEST_SCOPE=full|core（默认 full）
-PERFFAST_RELEASE_TEST_TIMEOUT=900（秒，后端 pytest）
+PERFFAST_RELEASE_TEST_SCOPE=core|full（默认 core：轻量发布检查；full：追加后端全量测试）
+PERFFAST_RELEASE_TEST_TIMEOUT=900（秒，仅 full 模式的后端 pytest）
 PERFFAST_RELEASE_PARALLEL_BUILD=1|0（默认 1）
 PERFFAST_INDEX_V5_FILE：覆盖 V5 Excel 路径
 PERFFAST_SSH_HOST / PERFFAST_SSH_KEY / PERFFAST_REMOTE_BASE：部署连接配置
@@ -44,8 +44,8 @@ HELP
     *) fail '参数错误，见 --help' ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-scope=${PERFFAST_RELEASE_TEST_SCOPE:-full}
-seconds=${PERFFAST_RELEASE_TEST_TIMEOUT:-$([[ $scope == core ]] && echo 180 || echo 900)}
+scope=${PERFFAST_RELEASE_TEST_SCOPE:-core}
+seconds=${PERFFAST_RELEASE_TEST_TIMEOUT:-900}
 parallel=${PERFFAST_RELEASE_PARALLEL_BUILD:-1}
 host=${PERFFAST_SSH_HOST:-ecs-user@172.16.36.41}
 key=${PERFFAST_SSH_KEY:-$HOME/.ssh/sopfast_t41}
@@ -116,23 +116,20 @@ verify_backend() (
     runner=(uv run --locked --group dev --extra sqlite)
     step 'Alembic 迁移链' env DATABASE_TYPE=sqlite timeout 30s "${runner[@]}" bash ../docker/activate.sh --check-migrations
     step '激活脚本测试' timeout 30s "${runner[@]}" python -m unittest discover -s ../docker/tests -p test_activate.py
-    tests=()
-    if [[ $scope == core ]]; then
-        tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py tests/test_index_v5_migration.py tests/test_menu_icon_reconciliation.py tests/test_menu_org_move.py)
-    fi
-    step '后端测试' timeout "$seconds" \
-    "${runner[@]}" python -u -m pytest \
-    -v --tb=short --durations=10 \
-    -o faulthandler_timeout=60 \
-    "${tests[@]}"
     step '后端 lint' "${runner[@]}" python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
+    if [[ $scope == full ]]; then
+        step '后端全量测试' timeout "$seconds" \
+            "${runner[@]}" python -u -m pytest \
+            -v --tb=short --durations=10 \
+            -o faulthandler_timeout=60
+    fi
 )
 verify_frontend() (
     step '锁定前端依赖' pnpm --dir frontend/web install --frozen-lockfile --prefer-offline
     step '前端测试' pnpm --dir frontend/web test
 )
 log "发布 v$version ($revision)，测试范围：$scope"
-[[ $scope != core ]] || log '注意：core 沿用原专项清单，不代表完整审批流测试。'
+[[ $scope != core ]] || log '轻量发布：不执行后端业务 pytest；完整回归应在开发或 CI 阶段针对同一提交完成。'
 pair verify_backend verify_frontend
 assert_inputs
 
