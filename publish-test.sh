@@ -120,7 +120,11 @@ verify_backend() (
     if [[ $scope == core ]]; then
         tests=(tests/test_main.py tests/test_ai_harness.py tests/test_ai_rag.py tests/test_review_calc.py tests/test_index_v5_migration.py tests/test_menu_icon_reconciliation.py tests/test_menu_org_move.py)
     fi
-    step '后端测试' timeout "$seconds" "${runner[@]}" python -m pytest -q --tb=short --durations=10"${tests[@]}"
+    step '后端测试' timeout "$seconds" \
+    "${runner[@]}" python -u -m pytest \
+    -v --tb=short --durations=10 \
+    -o faulthandler_timeout=60 \
+    "${tests[@]}"
     step '后端 lint' "${runner[@]}" python -m ruff check --no-fix --select E9,F821,F822,F823 app tests main.py scripts
 )
 verify_frontend() (
