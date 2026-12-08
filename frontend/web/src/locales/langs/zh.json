@@ -340,6 +340,7 @@
   "notice": {
     "title": "通知",
     "approvalTask": "待审批 · {node}",
+    "partyASignTask": "乙方已签署，待甲方签署",
     "switchApprovalIdentity": "请在右上角切换到「{node}」对应的绩效身份后再打开",
     "viewAnnouncements": "公告管理",
     "viewApprovals": "查看审批待办",
@@ -1167,6 +1168,7 @@
       "operator": "处理人",
       "comment": "审批意见",
       "openBusiness": "打开业务页面",
+      "processTask": "处理待办",
       "close": "关闭",
       "modeSingle": "单人处理",
       "modeAny": "或签",

@@ -107,8 +107,19 @@
     </template>
 
     <template #footer>
-      <ElButton v-if="detail?.item.detail_path" type="primary" plain @click="openBusiness">
-        {{ t("module_perf.workflowInbox.openBusiness") }}
+      <ElButton
+        v-if="detail?.item.detail_path || detail?.actionable_contract"
+        type="primary"
+        plain
+        @click="openBusiness"
+      >
+        {{
+          t(
+            detail.actionable_contract
+              ? "module_perf.workflowInbox.processTask"
+              : "module_perf.workflowInbox.openBusiness"
+          )
+        }}
       </ElButton>
       <ElButton @click="visible = false">{{ t("module_perf.workflowInbox.close") }}</ElButton>
     </template>
@@ -124,6 +135,7 @@ import type { PerfInboxDetail, PerfInboxTimelineEntry } from "@/api/module_perf/
 defineOptions({ name: "PerfWorkflowInboxDetailDrawer", inheritAttrs: false });
 
 const props = defineProps<{ detail?: PerfInboxDetail | null; loading?: boolean }>();
+const emit = defineEmits<{ openContractTask: [detail: PerfInboxDetail] }>();
 const visible = defineModel<boolean>({ default: false });
 const { t } = useI18n();
 const router = useRouter();
@@ -165,6 +177,10 @@ function approveModeLabel(mode: string) {
 }
 
 function openBusiness() {
+  if (detail.value?.actionable_contract) {
+    emit("openContractTask", detail.value);
+    return;
+  }
   const path = detail.value?.item.detail_path;
   if (!path) return;
   void router.push({

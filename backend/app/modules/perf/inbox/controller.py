@@ -67,7 +67,7 @@ async def get_inbox_dept_options_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     kind: Annotated[str, Query(description="分类（todo/done/initiated/cc）")],
 ) -> JSONResponse:
-    return SuccessResponse(data=await InboxService(auth, db).dept_options(kind))
+    return SuccessResponse(data=await InboxService(auth, db, across_identities=True).dept_options(kind))
 
 
 @InboxRouter.get(
@@ -82,7 +82,7 @@ async def get_inbox_list_controller(
     kind: Annotated[str, Query(description="分类（todo/done/initiated/cc）")],
     search: Annotated[InboxQueryParam, Depends()],
 ) -> JSONResponse:
-    result = await InboxService(auth, db).page(
+    result = await InboxService(auth, db, across_identities=True).page(
         kind, page_no=page.page_no, page_size=page.page_size, search=search
     )
     return SuccessResponse(data=result, msg="查询待办列表成功")
@@ -99,8 +99,11 @@ async def get_inbox_detail_controller(
     biz_type: Annotated[str, Query(description="业务类型")],
     biz_id: Annotated[int, Query(ge=1, description="业务单据ID")],
     instance_id: Annotated[int | None, Query(ge=1, description="引擎实例ID（指定具体实例）")] = None,
+    task_id: Annotated[int | None, Query(ge=1, description="运行任务ID")] = None,
 ) -> JSONResponse:
-    result = await InboxService(auth, db).detail(biz_type, biz_id, instance_id=instance_id)
+    result = await InboxService(auth, db, across_identities=True).detail(
+        biz_type, biz_id, instance_id=instance_id, task_id=task_id,
+    )
     return SuccessResponse(data=result, msg="查询流程详情成功")
 
 
@@ -113,7 +116,7 @@ async def get_inbox_counts_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
 ) -> JSONResponse:
-    result = await InboxService(auth, db).counts()
+    result = await InboxService(auth, db, across_identities=True).counts()
     return SuccessResponse(data=result, msg="查询待办数量成功")
 
 

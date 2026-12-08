@@ -58,7 +58,33 @@
       />
     </ElCard>
 
-    <InboxDetailDrawer v-model="detailVisible" :detail="detail" :loading="detailLoading" />
+    <InboxDetailDrawer
+      v-model="detailVisible"
+      :detail="detail"
+      :loading="detailLoading"
+      @open-contract-task="openContractTask"
+    />
+    <FaDrawer
+      v-if="contractTask?.contract_task_id"
+      v-model="contractTaskVisible"
+      :title="contractTask.item.title"
+      size="90%"
+    >
+      <ContractApproval
+        v-if="contractTaskVisible"
+        :key="contractTask.contract_task_id"
+        :task-id="contractTask.contract_task_id"
+        :task-contract-id="contractTask.item.biz_id"
+        @task-complete="refreshAfterTask"
+      />
+    </FaDrawer>
+    <ContractDetailDrawer
+      v-else-if="contractTask?.item.biz_type === 'contract_sign'"
+      v-model="contractTaskVisible"
+      :contract-id="contractTask.item.biz_id"
+      from-task
+      @changed="refreshAfterTask"
+    />
   </div>
 </template>
 
@@ -69,7 +95,7 @@ defineOptions({
 });
 
 import { useIntervalFn } from "@vueuse/core";
-import { computed, h, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, h, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { ElTag } from "element-plus";
@@ -86,12 +112,22 @@ import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import { useNoticeStore } from "@/store/modules/notice.store";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import { useTable } from "@/hooks/core/useTable";
 import InboxDetailDrawer from "./modules/InboxDetailDrawer.vue";
 
+const ContractApproval = defineAsyncComponent(
+  () => import("@/views/module_perf/contract/approval/index.vue")
+);
+const ContractDetailDrawer = defineAsyncComponent(
+  () => import("@/views/module_perf/contract/components/contract-detail-drawer.vue")
+);
+
 const { t } = useI18n();
 const route = useRoute();
+const noticeStore = useNoticeStore();
 
 const activeKind = ref<PerfInboxKind>("todo");
 const counts = ref<PerfInboxCounts | null>(null);
@@ -439,22 +475,45 @@ async function onResetSearch() {
 const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detail = ref<PerfInboxDetail | null>(null);
+const contractTask = ref<PerfInboxDetail | null>(null);
+const contractTaskVisible = ref(false);
+let detailRequestId = 0;
 
-async function openDetail(row: Pick<PerfInboxItem, "biz_type" | "biz_id" | "instance_id">) {
+function openContractTask(item: PerfInboxDetail) {
+  contractTask.value = item;
+  detailVisible.value = false;
+  contractTaskVisible.value = true;
+}
+
+async function refreshAfterTask() {
+  contractTaskVisible.value = false;
+  deptOptionsRevision.value++;
+  await Promise.all([loadCounts(), refreshData(), noticeStore.getApprovalNotifications()]);
+}
+
+async function openDetail(
+  row: Pick<PerfInboxItem, "biz_type" | "biz_id" | "instance_id" | "task_id">,
+  direct = false
+) {
+  const requestId = ++detailRequestId;
   detail.value = null;
-  detailVisible.value = true;
+  detailVisible.value = !direct;
   detailLoading.value = true;
   try {
     const response = await PerfInboxAPI.detail({
       biz_type: row.biz_type,
       biz_id: row.biz_id,
       instance_id: row.instance_id ?? undefined,
+      task_id: row.task_id ?? undefined,
     });
+    if (requestId !== detailRequestId) return;
     detail.value = response.data.data;
+    if (direct && detail.value?.actionable_contract) openContractTask(detail.value);
+    else detailVisible.value = true;
   } catch {
-    detailVisible.value = false;
+    if (requestId === detailRequestId) detailVisible.value = false;
   } finally {
-    detailLoading.value = false;
+    if (requestId === detailRequestId) detailLoading.value = false;
   }
 }
 
@@ -464,12 +523,23 @@ watch(
     route.query.approvalType,
     route.query.approvalId,
     route.query.approvalInstance,
+    route.query.approvalTask,
+    route.query.openTask,
   ],
-  ([path, type, id, instance]) => {
+  ([path, type, id, instance, task, openTask]) => {
     if (path !== "/workflow/inbox" || typeof type !== "string") return;
     if (typeof id !== "string" || !/^\d+$/.test(id)) return;
-    if (typeof instance !== "string" || !/^\d+$/.test(instance)) return;
-    void openDetail({ biz_type: type, biz_id: Number(id), instance_id: Number(instance) });
+    if (instance != null && (typeof instance !== "string" || !/^\d+$/.test(instance))) return;
+    if (task != null && (typeof task !== "string" || !/^\d+$/.test(task))) return;
+    void openDetail(
+      {
+        biz_type: type,
+        biz_id: Number(id),
+        instance_id: instance == null ? undefined : Number(instance),
+        task_id: task == null ? undefined : Number(task),
+      },
+      openTask === "1"
+    );
   },
   { immediate: true }
 );

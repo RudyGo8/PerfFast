@@ -12,6 +12,7 @@ export interface PerfInboxItem {
   biz_type_label: string;
   biz_id: number;
   instance_id?: number | null;
+  task_id?: number | null;
   title: string;
   period_id?: number | null;
   period_code?: string | null;
@@ -75,7 +76,8 @@ export interface PerfApprovalNotification {
   role_code: string | null;
   biz_type: string;
   biz_id: number;
-  instance_id: number;
+  instance_id: number | null;
+  task_id?: number | null;
   created_at: string;
 }
 
@@ -118,6 +120,8 @@ export interface PerfInboxAction {
 
 export interface PerfInboxDetail {
   item: PerfInboxItem;
+  actionable_contract?: boolean;
+  contract_task_id?: number | null;
   definition_name?: string | null;
   summary: PerfInboxSummaryField[];
   active_nodes: PerfInboxActiveNode[];
@@ -151,7 +155,12 @@ const PerfInboxAPI = {
   },
 
   detail(
-    params: { biz_type: string; biz_id: number; instance_id?: number | null },
+    params: {
+      biz_type: string;
+      biz_id: number;
+      instance_id?: number | null;
+      task_id?: number | null;
+    },
     showErrorMessage = true
   ) {
     return request<ApiResponse<PerfInboxDetail>>({

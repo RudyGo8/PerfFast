@@ -27,7 +27,12 @@
             <span class="min-w-0 grow">
               <span class="block text-sm text-g-900">{{ item.title }}</span>
               <span class="mt-1.5 block text-xs text-g-500">
-                {{ $t("notice.approvalTask", { node: item.node_name }) }} · {{ item.created_at }}
+                {{
+                  item.biz_type === "contract_sign"
+                    ? $t("notice.partyASignTask")
+                    : $t("notice.approvalTask", { node: item.node_name })
+                }}
+                · {{ item.created_at }}
               </span>
             </span>
             <span class="size-2 shrink-0 rounded-full bg-danger"></span>
@@ -164,7 +169,12 @@ const handleMarkAsRead = (index: number) => {
 
 async function openApproval(item: PerfApprovalNotification) {
   const user = userStore.basicInfo;
-  if (item.role_code && !user.roles?.some((role) => role.duty_code === item.role_code)) {
+  const canOpenContractTask = item.biz_type === "contract" || item.biz_type === "contract_sign";
+  if (
+    !canOpenContractTask &&
+    item.role_code &&
+    !user.roles?.some((role) => role.duty_code === item.role_code)
+  ) {
     ElMessage.warning(t("notice.switchApprovalIdentity", { node: item.node_name }));
     return;
   }
@@ -179,7 +189,9 @@ async function openApproval(item: PerfApprovalNotification) {
     query: {
       approvalType: item.biz_type,
       approvalId: String(item.biz_id),
-      approvalInstance: String(item.instance_id),
+      approvalInstance: item.instance_id == null ? undefined : String(item.instance_id),
+      ...(item.task_id == null ? {} : { approvalTask: String(item.task_id) }),
+      ...(canOpenContractTask ? { openTask: "1" } : {}),
     },
   });
 }

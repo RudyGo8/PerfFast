@@ -7,6 +7,7 @@
 - 详情返回当前节点、审批轨迹与「动作锁定」（P2.2/P2.3 未完成前不开放写操作）。
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.exceptions import CustomException
 from app.modules.perf.approval.interfaces import PersonRef, WorkflowContext
 from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
@@ -26,9 +28,11 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
 )
 from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT
+from app.modules.perf.approval.workflow_notification import _publisher
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.audit.model import AuditLogModel
-from app.modules.perf.contract.contract_schema import ContractQueryParam
+from app.modules.perf.contract.contract_controller import get_contract_task_detail_controller, sign_contract_task_controller
+from app.modules.perf.contract.contract_schema import ContractQueryParam, ContractSignSchema
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
 from app.modules.perf.dashboard.dashboard_service import DashboardService
@@ -37,10 +41,12 @@ from app.modules.perf.inbox.schema import InboxQueryParam
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.index.model import IndexChangeModel
 from app.modules.perf.org.model import EditorAuthModel, UserRoleDeptModel
+from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.review.model import ScoreReviewModel
 from app.modules.system.dept.model import DeptModel
-from app.modules.system.role.model import RoleModel
+from app.modules.system.menu.model import MenuModel
+from app.modules.system.role.model import RoleMenusModel, RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 
 BASE = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -347,12 +353,90 @@ async def test_approval_notifications_are_unread_pending_and_recipient_scoped(db
     assert (await service.approval_notifications()).unread == 0
 
 
+async def test_party_a_task_resolves_without_changing_coo_session(db):
+    await _seed(db)
+    contract = await db.get(ContractModel, 3)
+    contract.sign_status = "party_b_signed"
+    db.add_all([
+        UserModel(id=EMT_ID, username="multi_role_signer", name="甲方丙", password="unused"),
+        DeptModel(id=4, name="财务部", code="multi_role_finance"),
+        RoleModel(id=95, code="coo", name="COO"),
+        RoleModel(id=96, code="contract_party_a", name="经营合约甲方"),
+        MenuModel(id=95, name="审批待办", permission="module_perf:inbox:query", type=3),
+        MenuModel(id=96, name="签署合约", permission="module_perf:contract:sign", type=3),
+        MenuModel(id=97, name="查询合约", permission="module_perf:contract:query", type=3),
+    ])
+    await db.flush()
+    db.add_all([
+        UserRolesModel(user_id=EMT_ID, role_id=95),
+        UserRolesModel(user_id=EMT_ID, role_id=96),
+        RoleMenusModel(role_id=95, menu_id=95),
+        RoleMenusModel(role_id=96, menu_id=95),
+        RoleMenusModel(role_id=96, menu_id=96),
+        RoleMenusModel(role_id=96, menu_id=97),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=4, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=4, role_id=96, user_id=EMT_ID),
+    ])
+    await db.flush()
+    auth = AuthSchema(
+        user=CoreUserSchema(id=EMT_ID),
+        identity={"kind": "role", "role_code": "coo"},
+        permissions=["module_perf:inbox:query"],
+    )
+    inbox = InboxService(auth, db, across_identities=True)
+    items = await inbox.page(KIND_TODO, search=InboxQueryParam(flow_type="contract_sign"))
+    assert [item.biz_id for item in items.items] == [3]
+    assert (await inbox.detail("contract_sign", 3)).actionable_contract
+    task_auth = await inbox.task_auth("contract_sign", 3, permission="module_perf:contract:sign")
+    assert task_auth.identity["role_code"] == "contract_party_a"
+    assert auth.identity["role_code"] == "coo"
+
+    with pytest.raises(CustomException, match="无权"):
+        await inbox.task_auth("contract_sign", 1, permission="module_perf:contract:sign")
+    response = await get_contract_task_detail_controller(auth, db, 3)
+    assert json.loads(response.body)["data"]["can_sign"]
+    signed = await sign_contract_task_controller(auth, db, ContractSignSchema(contract_id=3, party="a"))
+    assert json.loads(signed.body)["data"]["sign_status"] == "both_signed"
+    assert auth.identity["role_code"] == "coo"
+    with pytest.raises(CustomException, match="无权"):
+        await inbox.task_auth("contract_sign", 3, permission="module_perf:contract:sign")
+
+
+async def test_party_b_signing_notifies_party_a_across_identities(db, monkeypatch):
+    await _seed(db)
+    db.add(UserModel(id=EMT_ID, username="pending_party_a", name="甲方丙", password="unused"))
+    await db.flush()
+    owner = AuthSchema(user=CoreUserSchema(id=OWNER_ID, is_superuser=True))
+    party_a = AuthSchema(user=CoreUserSchema(id=EMT_ID), identity={"kind": "role", "role_code": "coo"})
+    inbox = InboxService(party_a, db)
+    assert (await inbox.approval_notifications()).unread == 0
+
+    async def owner_roles(*_args):
+        return {"dept_head"}
+
+    monkeypatch.setattr("app.modules.perf.contract.contract_service.get_user_role_codes", owner_roles)
+    result = await ContractService(owner, db).sign(ContractSignSchema(contract_id=3, party="b"))
+    assert result.sign_status == "party_b_signed"
+    await _publisher.publish_pending(db)
+    notices = await inbox.approval_notifications()
+    assert notices.unread == 1
+    item = notices.items[0]
+    assert (item.biz_type, item.biz_id, item.role_code, item.instance_id) == ("contract_sign", 3, "contract_party_a", None)
+    assert (await InboxService(owner, db).approval_notifications()).unread == 0
+    await InboxService(owner, db).mark_approval_notification_read(item.id)
+    assert (await inbox.approval_notifications()).unread == 1
+    await inbox.mark_approval_notification_read(item.id)
+    assert (await inbox.approval_notifications()).unread == 0
+
+
 async def test_contract_approval_flag_checks_current_identity(db):
     await _seed(db)
     db.add_all([
         UserModel(id=90, name="审批人", username="multi_role_approver", password="unused"),
         RoleModel(id=90, code="coo", name="COO"),
         RoleModel(id=91, code="ceo", name="CEO"),
+        MenuModel(id=90, name="审批待办", permission="module_perf:inbox:query", type=3),
+        MenuModel(id=91, name="审批合约", permission="module_perf:contract:approve", type=3),
         ApprovalInstanceModel(
             id=3, biz_type="contract", biz_id=4, dept_id=5, period_id=1, status="pending",
             definition_snapshot={"nodes": [{
@@ -366,11 +450,14 @@ async def test_contract_approval_flag_checks_current_identity(db):
     db.add_all([
         UserRolesModel(user_id=90, role_id=90),
         UserRolesModel(user_id=90, role_id=91),
+        RoleMenusModel(role_id=90, menu_id=90),
+        RoleMenusModel(role_id=91, menu_id=90),
+        RoleMenusModel(role_id=90, menu_id=91),
         ApprovalNodeModel(
             id=3, instance_id=3, seq=1, node_code="coo", node_key="coo_review", status="pending",
             operation_whitelist={"operations": ["approve", "reject"]},
         ),
-        WorkflowTaskModel(instance_id=3, node_id=3, assignee_id=90, assignee_role="coo", candidate_key="user:90"),
+        WorkflowTaskModel(id=90, instance_id=3, node_id=3, assignee_id=90, assignee_role="coo", candidate_key="user:90"),
     ])
     await db.flush()
 
@@ -381,6 +468,14 @@ async def test_contract_approval_flag_checks_current_identity(db):
     search = ContractQueryParam(todo=True)
     conditions = await service._build_conditions(search)
     assert (await db.scalars(select(ContractModel.id).where(*conditions))).all() == []
+    inbox = InboxService(auth, db, across_identities=True)
+    scoped_detail = await inbox.detail("contract", contract.id, instance_id=3)
+    assert scoped_detail.actionable_contract and scoped_detail.contract_task_id == 90
+    scoped = await inbox.task_auth("contract", contract.id, permission="module_perf:contract:approve", task_id=90)
+    assert scoped.identity["role_code"] == "coo"
+    assert auth.identity["role_code"] == "ceo"
+    with pytest.raises(CustomException, match="无权"):
+        await inbox.task_auth("contract", contract.id, permission="module_perf:contract:approve", task_id=91)
 
     auth.identity = {"kind": "role", "role_code": "coo"}
     assert (await service._access_flags([contract]))[4]["can_approve"]

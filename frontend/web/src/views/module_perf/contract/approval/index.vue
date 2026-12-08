@@ -14,7 +14,7 @@
   <div class="fa-full-height">
     <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="!taskId" class="flex flex-wrap items-center gap-2">
           <ElRadioGroup v-model="listMode" size="small" @change="handleModeChange">
             <ElRadioButton value="todo">
               {{ t("module_perf.contractApproval.modeTodo") }}
@@ -42,7 +42,7 @@
       </div>
     </ElCard>
 
-    <div class="mt-3 shrink-0">
+    <div v-if="!taskId" class="mt-3 shrink-0">
       <FaSearchBar
         v-model="searchForm"
         :items="searchItems"
@@ -54,7 +54,7 @@
     </div>
 
     <ElRow :gutter="12" class="mt-3 min-h-0 flex-1">
-      <ElCol :xs="24" :lg="8" class="h-full min-h-0">
+      <ElCol v-if="!taskId" :xs="24" :lg="8" class="h-full min-h-0">
         <ElCard class="fa-table-card mt-0 h-full">
           <template #header>
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -138,7 +138,7 @@
         </ElCard>
       </ElCol>
 
-      <ElCol :xs="24" :lg="16" class="h-full min-h-0">
+      <ElCol :xs="24" :lg="taskId ? 24 : 16" class="h-full min-h-0">
         <ElCard v-loading="detailLoading" class="fa-table-card mt-0 h-full">
           <template #header>
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -189,7 +189,11 @@
             </div>
 
             <div
-              v-if="isPending && detail.can_approve"
+              v-if="
+                isPending &&
+                detail.can_approve &&
+                (taskId || hasAuth('module_perf:contract:approve'))
+              "
               class="mt-4 rounded-md border border-(--el-border-color-lighter) p-3"
             >
               <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -289,21 +293,10 @@
                 :placeholder="t('module_perf.contractApproval.commentPlaceholder')"
               />
               <div class="mt-3 flex justify-end gap-2">
-                <ElButton
-                  v-hasPerm="'module_perf:contract:approve'"
-                  type="danger"
-                  plain
-                  :loading="acting === 'reject'"
-                  @click="handleReject"
-                >
+                <ElButton type="danger" plain :loading="acting === 'reject'" @click="handleReject">
                   {{ t("module_perf.contractApproval.reject") }}
                 </ElButton>
-                <ElButton
-                  v-hasPerm="'module_perf:contract:approve'"
-                  type="primary"
-                  :loading="acting === 'approve'"
-                  @click="handleApprove"
-                >
+                <ElButton type="primary" :loading="acting === 'approve'" @click="handleApprove">
                   {{ t("module_perf.contractApproval.approve") }}
                 </ElButton>
               </div>
@@ -332,6 +325,7 @@ defineOptions({
 });
 
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useAuth } from "@/hooks/core/useAuth";
 import PerfContractAPI, {
   type ContractApprovalStatus,
   type PerfContractDetail,
@@ -356,6 +350,9 @@ import {
 } from "../components/contract-meta";
 
 const { t } = useI18n();
+const { hasAuth } = useAuth();
+const props = defineProps<{ taskId?: number; taskContractId?: number }>();
+const emit = defineEmits<{ taskComplete: [] }>();
 
 const APPROVAL_CHAIN = [
   "module_perf.contractApproval.chain.review",
@@ -609,7 +606,10 @@ async function selectContract(row: PerfContractItem): Promise<void> {
   detailLoading.value = true;
   comment.value = "";
   try {
-    const res = await PerfContractAPI.detailContract(row.id);
+    const res = await PerfContractAPI.detailContract(
+      row.id,
+      props.taskId ? { id: props.taskId } : undefined
+    );
     detail.value = res.data.data ?? null;
     resetAdjustments();
     resetOpinions();
@@ -675,15 +675,22 @@ async function handleApprove(): Promise<void> {
   }
   acting.value = "approve";
   try {
-    const res = await PerfContractAPI.approveContract({
-      contract_id: detail.value.id,
-      comment: comment.value.trim() || undefined,
-      adjustments:
-        detail.value.approval_status === "pending_review" ? buildAdjustments() : undefined,
-      opinions: buildOpinions(),
-    });
+    const res = await PerfContractAPI.approveContract(
+      {
+        contract_id: detail.value.id,
+        comment: comment.value.trim() || undefined,
+        adjustments:
+          detail.value.approval_status === "pending_review" ? buildAdjustments() : undefined,
+        opinions: buildOpinions(),
+      },
+      props.taskId
+    );
     detail.value = res.data.data;
     ElMessage.success(t("module_perf.contractApproval.approveSuccess"));
+    if (props.taskId) {
+      emit("taskComplete");
+      return;
+    }
     await loadList(true);
     if (detail.value) {
       resetAdjustments();
@@ -704,12 +711,19 @@ async function handleReject(): Promise<void> {
   }
   acting.value = "reject";
   try {
-    const res = await PerfContractAPI.rejectContract({
-      contract_id: detail.value.id,
-      comment: comment.value.trim(),
-    });
+    const res = await PerfContractAPI.rejectContract(
+      {
+        contract_id: detail.value.id,
+        comment: comment.value.trim(),
+      },
+      props.taskId
+    );
     detail.value = res.data.data;
     ElMessage.success(t("module_perf.contractApproval.rejectSuccess"));
+    if (props.taskId) {
+      emit("taskComplete");
+      return;
+    }
     await loadList(true);
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.contractApproval.actionFailed")));
@@ -734,6 +748,10 @@ function handleSearchReset(): void {
 }
 
 onMounted(async () => {
+  if (props.taskContractId && props.taskId) {
+    await selectContract({ id: props.taskContractId });
+    return;
+  }
   await loadOptions();
   await loadList();
 });

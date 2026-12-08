@@ -51,8 +51,8 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.interfaces import PersonRef
-from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowTaskModel
-from app.modules.perf.approval.workflow_constants import INSTANCE_PENDING, TASK_PENDING
+from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowOutboxModel, WorkflowTaskModel
+from app.modules.perf.approval.workflow_constants import EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED, INSTANCE_PENDING, TASK_PENDING
 from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
@@ -993,7 +993,7 @@ class ContractService:
 
     # ==================== 写：审批通过 / 驳回 ====================
 
-    async def approve(self, data: ContractApproveSchema) -> ContractDetailOutSchema:
+    async def approve(self, data: ContractApproveSchema, *, expected_task_id: int | None = None) -> ContractDetailOutSchema:
         """当前节点审批通过：业务校验交给 P2 任务，意见/初审调整在本事务内先落库。
 
         - 任务归属与节点角色由 P2 `WorkflowPermissionChecker` 实时校验，不再另写一套；
@@ -1004,7 +1004,7 @@ class ContractService:
         await self._assert_visible(contract)
         if has_admin_privilege(self.auth):
             raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
-        task = await self._pending_task(contract)
+        task = await self._pending_task(contract, expected_task_id=expected_task_id)
         node = await self._task_node(task)
 
         before = self._contract_snapshot(contract)
@@ -1049,13 +1049,13 @@ class ContractService:
         await self.db.flush()
         return await self._to_detail(contract)
 
-    async def reject(self, data: ContractRejectSchema) -> ContractDetailOutSchema:
+    async def reject(self, data: ContractRejectSchema, *, expected_task_id: int | None = None) -> ContractDetailOutSchema:
         """驳回：由 P2 任务推进，流程回调把合约置为 `rejected` 并写入驳回原因。"""
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
         if has_admin_privilege(self.auth):
             raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
-        task = await self._pending_task(contract)
+        task = await self._pending_task(contract, expected_task_id=expected_task_id)
         node = await self._task_node(task)
 
         before = self._contract_snapshot(contract)
@@ -1186,7 +1186,7 @@ class ContractService:
             )
         ).scalars().first()
 
-    async def _pending_task(self, contract: ContractModel) -> WorkflowTaskModel:
+    async def _pending_task(self, contract: ContractModel, *, expected_task_id: int | None = None) -> WorkflowTaskModel:
         """当前用户在当前节点的待办；节点是否轮到本人最终仍由 P2 权限校验器复核。"""
         instance = await self._pending_instance(contract.id)
         if instance is None:
@@ -1210,6 +1210,8 @@ class ContractService:
         ).scalars().first()
         if task is None:
             raise CustomException(msg="您没有该合约当前节点的待办", code=RET.FORBIDDEN.code)
+        if expected_task_id is not None and task.id != expected_task_id:
+            raise CustomException(msg="审批待办已更新，请返回待办中心重新打开", code=RET.CONFLICT.code)
         node = await self.db.get(ApprovalNodeModel, task.node_id)
         if node is None or CONTRACT_NODE_STATUS.get(node.node_key) != contract.approval_status:
             raise CustomException(msg="合约状态与流程节点不一致，请刷新后重试", code=RET.CONFLICT.code)
@@ -1280,7 +1282,7 @@ class ContractService:
             values = {"sign_status": SIGN_BOTH, "party_a_signed_time": now, "signed_time": now}
             action = ACTION_SIGN_A
 
-        return await self._transition(
+        detail = await self._transition(
             contract=contract,
             from_status=contract.approval_status,
             values=values,
@@ -1292,6 +1294,18 @@ class ContractService:
             audit_summary=("乙方签署：" if data.party == "b" else "甲方签署（合约生效，生成版本快照）：") + contract.dept_name,
             freeze_version=data.party == "a",
         )
+        if data.party == "b" and contract.party_a_id:
+            self.db.add(WorkflowOutboxModel(
+                aggregate_type="contract",
+                aggregate_id=str(contract.id),
+                event_type=EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+                payload={"contract_id": contract.id, "recipient_id": contract.party_a_id},
+                dedup_key=f"contract:{contract.id}:party-a-sign",
+                created_id=user_id,
+                updated_id=user_id,
+            ))
+            await self.db.flush()
+        return detail
 
     # ==================== 目标同步与校验 ====================
 

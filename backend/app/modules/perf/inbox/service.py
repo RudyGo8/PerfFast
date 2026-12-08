@@ -16,9 +16,10 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, literal, select, union_all, update
+from sqlalchemy import Integer, Row, func, literal, select, union, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
+from sqlalchemy.sql.selectable import Subquery
 
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
@@ -32,6 +33,7 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
 )
 from app.modules.perf.approval.workflow_constants import (
+    EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
     EVENT_TASK_CREATED,
     INSTANCE_PENDING,
     NODE_APPROVAL,
@@ -39,12 +41,16 @@ from app.modules.perf.approval.workflow_constants import (
     TASK_PENDING,
 )
 from app.modules.perf.approval.workflow_identity import WorkflowPermissionChecker
+from app.modules.perf.constants import ROLE_CONTRACT_PARTY_A
+from app.modules.perf.contract.contract_service import SIGN_PARTY_B
+from app.modules.perf.contract.model import ContractModel
+from app.modules.perf.org.identity_service import IdentityService
 from app.modules.perf.org.scope import get_user_role_codes
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
 
-from .constants import INBOX_KINDS, KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO
+from .constants import INBOX_KINDS, KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO, PERM_INBOX_QUERY
 from .schema import (
     InboxApprovalNotificationSchema,
     InboxApprovalNotificationsSchema,
@@ -77,11 +83,16 @@ KIND_LABELS = {
 class InboxService:
     """统一任务查询、流程详情与工作台待办数量。"""
 
-    def __init__(self, auth: AuthSchema, db: AsyncSession, *, role_codes: set[str] | None = None) -> None:
+    def __init__(
+        self, auth: AuthSchema, db: AsyncSession, *,
+        role_codes: set[str] | None = None, across_identities: bool = False,
+    ) -> None:
         self.auth = auth
         self.db = db
         self._role_codes = role_codes
         self._ctx: InboxContext | None = None
+        self._across_identities = across_identities
+        self._inbox_contexts: list[InboxContext] | None = None
 
     # ------------------------------------------------------------------ #
     # 查询
@@ -98,7 +109,7 @@ class InboxService:
         self._ensure_kind(kind)
         search = search or InboxQueryParam()
         ctx = await self._context()
-        union_subq = union_all(*(await self._selects(ctx, kind, biz_type=search.flow_type))).subquery()
+        union_subq = await self._visible_rows(kind, biz_type=search.flow_type)
         conditions = self._conditions(union_subq, search)
         total = (
             await self.db.execute(select(func.count()).select_from(union_subq).where(*conditions))
@@ -144,18 +155,16 @@ class InboxService:
 
     async def counts(self) -> InboxCountSchema:
         """四类数量；与各自列表使用同一查询构造。"""
-        ctx = await self._context()
         result = InboxCountSchema()
         for kind in INBOX_KINDS:
-            union_subq = union_all(*(await self._selects(ctx, kind))).subquery()
+            union_subq = await self._visible_rows(kind)
             setattr(result, kind, await self.db.scalar(select(func.count()).select_from(union_subq)) or 0)
         return result
 
     async def dept_options(self, kind: str) -> list[InboxDeptOptionSchema]:
         """只返回当前身份在该分类可见的流程责任部门。"""
         self._ensure_kind(kind)
-        ctx = await self._context()
-        visible = union_all(*(await self._selects(ctx, kind))).subquery()
+        visible = await self._visible_rows(kind)
         rows = await self.db.execute(
             select(DeptModel.id, DeptModel.name)
             .join(visible, visible.c.dept_id == DeptModel.id)
@@ -165,31 +174,33 @@ class InboxService:
         return [InboxDeptOptionSchema(id=row.id, name=row.name) for row in rows]
 
     async def approval_notifications(self) -> InboxApprovalNotificationsSchema:
-        """当前账号收到、尚未读取且仍待处理的审批任务。"""
+        """当前账号收到、尚未读取且仍待处理的审批或签署任务。"""
         notice = WorkflowNotificationModel
         event = WorkflowOutboxModel
         task = WorkflowTaskModel
         node = ApprovalNodeModel
         instance = ApprovalInstanceModel
-        rows = (await self.db.execute(
+        unread = (
+            select(notice.outbox_id.label("id"), notice.created_at, event.event_type, event.payload)
+            .join(event, event.id == notice.outbox_id)
+            .where(notice.recipient_id == self.auth.user.id, notice.read_at.is_(None))
+            .cte("unread_workflow_notification")
+        )
+        approvals = (
             select(
-                notice.outbox_id.label("id"), notice.created_at, instance.biz_type,
-                instance.biz_id, instance.id.label("instance_id"),
+                unread.c.id, unread.c.created_at, instance.biz_type,
+                instance.biz_id, instance.id.label("instance_id"), task.id.label("task_id"),
                 task.assignee_role.label("role_code"),
                 func.coalesce(instance.biz_title, node.node_name, node.node_code).label("title"),
                 func.coalesce(node.node_name, node.node_code).label("node_name"),
-                func.count().over().label("unread"),
             )
-            .select_from(notice)
-            .join(event, event.id == notice.outbox_id)
-            .join(task, task.id == event.payload["task_id"].as_integer())
+            .select_from(unread)
+            .join(task, task.id == unread.c.payload["task_id"].as_integer())
             .join(node, node.id == task.node_id)
             .join(instance, instance.id == task.instance_id)
             .where(
-                notice.recipient_id == self.auth.user.id,
-                notice.read_at.is_(None),
-                event.event_type == EVENT_TASK_CREATED,
-                task.assignee_id == notice.recipient_id,
+                unread.c.event_type == EVENT_TASK_CREATED,
+                task.assignee_id == self.auth.user.id,
                 task.status == TASK_PENDING,
                 task.round == instance.round,
                 task.is_deleted.is_(False),
@@ -199,7 +210,30 @@ class InboxService:
                 instance.status == INSTANCE_PENDING,
                 instance.is_deleted.is_(False),
             )
-            .order_by(notice.created_at.desc(), notice.outbox_id.desc())
+        )
+        contract = ContractModel
+        signatures = (
+            select(
+                unread.c.id, unread.c.created_at, literal("contract_sign").label("biz_type"),
+                contract.id.label("biz_id"), literal(None, Integer()).label("instance_id"),
+                literal(None, Integer()).label("task_id"),
+                literal(ROLE_CONTRACT_PARTY_A).label("role_code"), contract.dept_name.label("title"),
+                literal("甲方签署").label("node_name"),
+            )
+            .select_from(unread)
+            .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
+            .where(
+                unread.c.event_type == EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+                contract.party_a_id == self.auth.user.id,
+                contract.sign_status == SIGN_PARTY_B,
+                contract.is_deleted.is_(False),
+                contract.archived_at.is_(None),
+            )
+        )
+        pending = union_all(approvals, signatures).subquery()
+        rows = (await self.db.execute(
+            select(pending, func.count().over().label("unread"))
+            .order_by(pending.c.created_at.desc(), pending.c.id.desc())
             .limit(30)
         )).mappings().all()
         return InboxApprovalNotificationsSchema(
@@ -217,7 +251,8 @@ class InboxService:
                 notice.recipient_id == self.auth.user.id,
                 notice.read_at.is_(None),
                 select(WorkflowOutboxModel.id).where(
-                    WorkflowOutboxModel.id == id, WorkflowOutboxModel.event_type == EVENT_TASK_CREATED,
+                    WorkflowOutboxModel.id == id,
+                    WorkflowOutboxModel.event_type.in_((EVENT_TASK_CREATED, EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED)),
                 ).exists(),
             )
             .values(read_at=datetime.now(UTC))
@@ -229,23 +264,19 @@ class InboxService:
         biz_id: int,
         *,
         instance_id: int | None = None,
+        task_id: int | None = None,
     ) -> InboxDetailSchema:
         """流程详情；业务来源与引擎来源分别组装，敏感明细仍回原业务页面。"""
         ctx = await self._context()
-        selects = []
-        for priority, kind in enumerate(INBOX_KINDS):
-            selects.extend(
-                stmt.add_columns(literal(priority).label("priority"))
-                for stmt in await self._selects(ctx, kind, biz_type=biz_type, biz_id=biz_id, instance_id=instance_id)
-            )
-        visible = union_all(*selects).subquery()
-        stmt = select(visible).where(visible.c.biz_type == biz_type, visible.c.biz_id == biz_id)
-        if instance_id is not None:
-            stmt = stmt.where(visible.c.instance_id == instance_id)
-        # 旧链接没有实例 ID 时，选择最新的可见实例。带 ID 的链接精确匹配该实例。
-        row = (await self.db.execute(
-            stmt.order_by(visible.c.instance_id.desc(), visible.c.priority).limit(1)
-        )).first()
+        matched = await self._find_pending(
+            biz_type, biz_id, instance_id, task_id=task_id,
+        ) if self._across_identities else None
+        if matched:
+            ctx, row = matched
+        elif task_id is not None:
+            raise CustomException(msg="当前账号无权处理该待办，或待办已更新", code=RET.FORBIDDEN.code)
+        else:
+            row = await self._find_visible(ctx, biz_type, biz_id, instance_id)
         if row is None:
             raise CustomException(msg="无权查看该流程", code=RET.FORBIDDEN.code)
 
@@ -258,7 +289,75 @@ class InboxService:
             item = self._to_item(row)
             payload = await source.detail(ctx, biz_id)
         await self._decorate(ctx, [item])
-        return InboxDetailSchema(item=item, **asdict(payload))
+        actionable_contract = bool(
+            matched and (biz_type == "contract_sign" or (biz_type == "contract" and row.task_id is not None))
+        )
+        return InboxDetailSchema(
+            item=item, actionable_contract=actionable_contract,
+            contract_task_id=row.task_id if actionable_contract else None, **asdict(payload),
+        )
+
+    async def _find_visible(
+        self, ctx: InboxContext, biz_type: str, biz_id: int, instance_id: int | None,
+    ) -> Row[Any] | None:
+        selects = []
+        for priority, kind in enumerate(INBOX_KINDS):
+            selects.extend(
+                stmt.add_columns(literal(priority).label("priority"))
+                for stmt in await self._selects(ctx, kind, biz_type=biz_type, biz_id=biz_id, instance_id=instance_id)
+            )
+        visible = union_all(*selects).subquery()
+        stmt = select(visible).where(visible.c.biz_type == biz_type, visible.c.biz_id == biz_id)
+        if instance_id is not None:
+            stmt = stmt.where(visible.c.instance_id == instance_id)
+        # 旧链接没有实例 ID 时，选择最新的可见实例。带 ID 的链接精确匹配该实例。
+        return (await self.db.execute(
+            stmt.order_by(visible.c.instance_id.desc(), visible.c.priority).limit(1)
+        )).first()
+
+    async def task_auth(
+        self, biz_type: str, biz_id: int, *, permission: str, task_id: int | None = None,
+    ) -> AuthSchema:
+        """只有匹配这项待办的业务身份才可用于执行操作。"""
+        matched = await self._find_pending(biz_type, biz_id, permission=permission, task_id=task_id)
+        if matched is None:
+            raise CustomException(msg="当前账号无权处理该待办，或待办已更新", code=RET.FORBIDDEN.code)
+        return matched[0].auth
+
+    async def _find_pending(
+        self, biz_type: str, biz_id: int, instance_id: int | None = None,
+        *, permission: str = PERM_INBOX_QUERY, task_id: int | None = None,
+    ) -> tuple[InboxContext, Row[Any]] | None:
+        for ctx in await self._task_contexts():
+            if permission not in ctx.auth.permissions:
+                continue
+            selects = await self._selects(ctx, KIND_TODO, biz_type=biz_type, biz_id=biz_id, instance_id=instance_id)
+            visible = union_all(*selects).subquery()
+            stmt = select(visible).where(visible.c.biz_type == biz_type, visible.c.biz_id == biz_id)
+            if instance_id is not None:
+                stmt = stmt.where(visible.c.instance_id == instance_id)
+            if task_id is not None:
+                stmt = stmt.where(visible.c.task_id == task_id)
+            row = (await self.db.execute(stmt.order_by(visible.c.instance_id.desc(), visible.c.task_id).limit(1))).first()
+            if row is not None:
+                return ctx, row
+        return None
+
+    async def _task_contexts(self) -> list[InboxContext]:
+        if self._inbox_contexts is None:
+            authorizations = await IdentityService(self.auth, self.db).task_authorizations(PERM_INBOX_QUERY)
+            self._inbox_contexts = [await InboxService(auth, self.db)._context() for auth in authorizations]
+        return self._inbox_contexts
+
+    async def _visible_rows(self, kind: str, *, biz_type: str | None = None) -> Subquery:
+        current = await self._context()
+        if kind != KIND_TODO or not self._across_identities:
+            return union_all(*(await self._selects(current, kind, biz_type=biz_type))).subquery()
+        contexts = await self._task_contexts()
+        if not contexts:
+            contexts = [current]
+        queries = [stmt for ctx in contexts for stmt in await self._selects(ctx, kind, biz_type=biz_type)]
+        return (union(*queries) if len(contexts) > 1 else union_all(*queries)).subquery()
 
     def meta(self) -> InboxMetaSchema:
         """筛选项元数据；纯静态，不查库。"""
@@ -353,6 +452,7 @@ class InboxService:
             biz_type_label=source.meta.label if source is not None else row.biz_type,
             biz_id=row.biz_id,
             instance_id=row.instance_id,
+            task_id=row.task_id,
             title=row.title or f"{row.biz_type}#{row.biz_id}",
             period_id=row.period_id,
             dept_id=row.dept_id,

@@ -20,6 +20,7 @@ from typing import Any
 from redis.asyncio.client import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
@@ -134,6 +135,38 @@ class IdentityService:
         if target is None:
             return {"kind": "none"}
         return EffectiveIdentity(target.kind, target.role_code, target.dept_id).as_dict()
+
+    async def task_authorizations(self, permission: str) -> list[AuthSchema]:
+        """各业务身份单独授权，不修改会话或合并角色权限。"""
+        from app.modules.system.auth.service import LoginService
+
+        options = await self.list()
+        if not options.items:
+            return []
+        user = await self.db.scalar(
+            select(UserModel)
+            .where(UserModel.id == self.auth.user.id, UserModel.status == 0, UserModel.is_deleted.is_(False))
+            .options(selectinload(UserModel.roles).selectinload(RoleModel.menus))
+        )
+        if user is None:
+            return []
+        contexts = []
+        for item in sorted(options.items, key=lambda candidate: candidate.key != options.active):
+            if item.kind == IDENTITY_KIND_ADMIN:
+                continue
+            permissions, menu_ids = LoginService._collect_permissions(user, identity_role_code=item.role_code)
+            if permission not in permissions:
+                continue
+            data_scopes = {
+                int(role.data_scope) for role in user.roles
+                if role.status == 0 and not role.is_deleted and role.system_scope_enabled
+                and (role.duty_code is None or role.code == item.role_code)
+            }
+            contexts.append(self.auth.model_copy(update={
+                "identity": EffectiveIdentity(item.kind, item.role_code, item.dept_id).as_dict(),
+                "permissions": permissions, "menu_ids": menu_ids, "data_scopes": data_scopes,
+            }))
+        return contexts
 
     async def switch(self, redis: Redis, key: str) -> IdentityListOutSchema:
         """校验并写入会话；身份不在当前列表内直接拒绝，不做任何猜测。"""

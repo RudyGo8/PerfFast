@@ -8,7 +8,7 @@ const { warning, push, markRead, user, hasAuth, notices } = vi.hoisted(() => ({
   markRead: vi.fn(),
   user: { basicInfo: { roles: [{ duty_code: "coo" }] } },
   hasAuth: vi.fn<(permission: string) => boolean>(),
-  notices: { showApproval: true },
+  notices: { showApproval: true, signature: false },
 }));
 vi.mock("element-plus", () => ({ ElMessage: { warning } }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -23,11 +23,11 @@ vi.mock("@/store/modules/notice.store", () => ({
           {
             id: 4,
             title: "经营合约",
-            node_name: "分管EMT审批",
-            role_code: "emt",
-            biz_type: "contract",
+            node_name: notices.signature ? "甲方签署" : "分管EMT审批",
+            role_code: notices.signature ? "contract_party_a" : "emt",
+            biz_type: notices.signature ? "contract_sign" : "index_change",
             biz_id: 23,
-            instance_id: 66,
+            instance_id: notices.signature ? null : 66,
             created_at: "2026-12-08 17:00:00",
           },
         ]
@@ -41,6 +41,7 @@ beforeEach(() => {
   hasAuth.mockImplementation((permission) => permission === "module_perf:inbox:query");
   user.basicInfo.roles = [{ duty_code: "coo" }];
   notices.showApproval = true;
+  notices.signature = false;
 });
 
 function renderNotifications() {
@@ -100,9 +101,34 @@ it("keeps the notification unread until the matching identity opens the exact ap
     expect(markRead).toHaveBeenCalledWith(4);
     expect(push).toHaveBeenCalledWith({
       path: "/workflow/inbox",
-      query: { approvalType: "contract", approvalId: "23", approvalInstance: "66" },
+      query: { approvalType: "index_change", approvalId: "23", approvalInstance: "66" },
     });
     expect(wrapper.emitted("update:value")).toEqual([[false]]);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("opens the signing flow while the user's current role is COO", async () => {
+  notices.signature = true;
+  const wrapper = renderNotifications();
+  try {
+    const notice = wrapper.get("button");
+    expect(notice.text()).toContain("notice.partyASignTask");
+    await notice.trigger("click");
+    await flushPromises();
+    expect(warning).not.toHaveBeenCalled();
+    expect(user.basicInfo.roles).toEqual([{ duty_code: "coo" }]);
+    expect(markRead).toHaveBeenCalledWith(4);
+    expect(push).toHaveBeenCalledWith({
+      path: "/workflow/inbox",
+      query: {
+        approvalType: "contract_sign",
+        approvalId: "23",
+        approvalInstance: undefined,
+        openTask: "1",
+      },
+    });
   } finally {
     wrapper.unmount();
   }

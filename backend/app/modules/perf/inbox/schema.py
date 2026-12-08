@@ -67,7 +67,8 @@ class InboxApprovalNotificationSchema(BaseModel):
     role_code: str | None
     biz_type: str
     biz_id: int
-    instance_id: int
+    instance_id: int | None
+    task_id: int | None = None
     created_at: DateTimeStr
 
 
@@ -84,6 +85,7 @@ class InboxItemSchema(BaseModel):
     biz_type_label: str = Field(..., description="业务类型名称")
     biz_id: int = Field(..., description="业务单据ID")
     instance_id: int | None = Field(default=None, description="引擎实例ID（业务表来源为空）")
+    task_id: int | None = Field(default=None, description="运行任务ID")
     title: str = Field(..., description="业务标题")
     period_id: int | None = Field(default=None, description="考核周期ID")
     period_code: str | None = Field(default=None, description="考核周期编码")
@@ -150,6 +152,8 @@ class InboxDetailSchema(BaseModel):
     """统一流程详情：业务摘要 + 活动节点 + 审批轨迹 + 可执行动作。"""
 
     item: InboxItemSchema
+    actionable_contract: bool = False
+    contract_task_id: int | None = None
     definition_name: str | None = Field(default=None, description="流程定义名称")
     summary: list[InboxSummaryFieldSchema] = Field(default_factory=list)
     active_nodes: list[InboxActiveNodeSchema] = Field(default_factory=list)

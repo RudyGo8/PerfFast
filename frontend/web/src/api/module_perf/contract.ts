@@ -450,10 +450,11 @@ const PerfContractAPI = {
     });
   },
 
-  detailContract(id: number) {
+  detailContract(id: number, task?: { id?: number }) {
     return request<ApiResponse<PerfContractDetail>>({
-      url: `${API_PATH}/detail/${id}`,
+      url: task ? `${API_PATH}/task/detail/${id}` : `${API_PATH}/detail/${id}`,
       method: "get",
+      params: task?.id ? { task_id: task.id } : undefined,
     });
   },
 
@@ -509,25 +510,25 @@ const PerfContractAPI = {
     });
   },
 
-  approveContract(body: PerfContractApprovePayload) {
+  approveContract(body: PerfContractApprovePayload, taskId?: number) {
     return request<ApiResponse<PerfContractDetail>>({
-      url: `${API_PATH}/approve`,
+      url: taskId ? `${API_PATH}/task/${taskId}/approve` : `${API_PATH}/approve`,
       method: "post",
       data: body,
     });
   },
 
-  rejectContract(body: { contract_id: number; comment: string }) {
+  rejectContract(body: { contract_id: number; comment: string }, taskId?: number) {
     return request<ApiResponse<PerfContractDetail>>({
-      url: `${API_PATH}/reject`,
+      url: taskId ? `${API_PATH}/task/${taskId}/reject` : `${API_PATH}/reject`,
       method: "post",
       data: body,
     });
   },
 
-  signContract(body: { contract_id: number; party: "a" | "b" }) {
+  signContract(body: { contract_id: number; party: "a" | "b" }, fromTask = false) {
     return request<ApiResponse<PerfContractDetail>>({
-      url: `${API_PATH}/sign`,
+      url: fromTask ? `${API_PATH}/task/sign` : `${API_PATH}/sign`,
       method: "post",
       data: body,
     });

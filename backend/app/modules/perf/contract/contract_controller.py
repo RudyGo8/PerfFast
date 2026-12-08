@@ -14,6 +14,8 @@ from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
+from app.modules.perf.inbox.constants import PERM_INBOX_QUERY
+from app.modules.perf.inbox.service import InboxService
 
 from .contract_schema import (
     ContractApproveSchema,
@@ -47,6 +49,62 @@ from .contract_service import ContractService
 from .contract_tracking_service import ContractTrackingService
 
 ContractRouter = APIRouter(route_class=OperationLogRoute, prefix="/contract", tags=["经营合约"])
+
+
+@ContractRouter.get("/task/detail/{id}", summary="按待办身份查询合约详情", response_model=ResponseSchema[ContractDetailOutSchema])
+async def get_contract_task_detail_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+    task_id: Annotated[int | None, Query(ge=1)] = None,
+) -> JSONResponse:
+    biz_type = "contract_sign" if task_id is None else "contract"
+    operation = "sign" if task_id is None else "approve"
+    task_auth = await InboxService(auth, db).task_auth(
+        biz_type, id, permission=f"module_perf:contract:{operation}", task_id=task_id,
+    )
+    await AuthPermission(["module_perf:contract:query"])(task_auth)
+    return SuccessResponse(data=await ContractService(task_auth, db).detail(id=id))
+
+
+@ContractRouter.post("/task/{task_id}/approve", summary="按待办身份审批合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def approve_contract_task_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    task_id: Annotated[int, Path(ge=1)],
+    data: ContractApproveSchema,
+) -> JSONResponse:
+    task_auth = await InboxService(auth, db).task_auth(
+        "contract", data.contract_id, permission="module_perf:contract:approve", task_id=task_id,
+    )
+    result = await ContractService(task_auth, db).approve(data, expected_task_id=task_id)
+    return SuccessResponse(data=result, msg="合约审批通过成功")
+
+
+@ContractRouter.post("/task/{task_id}/reject", summary="按待办身份驳回合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def reject_contract_task_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    task_id: Annotated[int, Path(ge=1)],
+    data: ContractRejectSchema,
+) -> JSONResponse:
+    task_auth = await InboxService(auth, db).task_auth(
+        "contract", data.contract_id, permission="module_perf:contract:approve", task_id=task_id,
+    )
+    result = await ContractService(task_auth, db).reject(data, expected_task_id=task_id)
+    return SuccessResponse(data=result, msg="合约审批驳回成功")
+
+
+@ContractRouter.post("/task/sign", summary="按待办身份签署合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def sign_contract_task_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: ContractSignSchema,
+) -> JSONResponse:
+    task_auth = await InboxService(auth, db).task_auth(
+        "contract_sign", data.contract_id, permission="module_perf:contract:sign",
+    )
+    return SuccessResponse(data=await ContractService(task_auth, db).sign(data), msg="合约签署成功")
 
 
 @ContractRouter.get("/list", summary="查询合约列表", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])

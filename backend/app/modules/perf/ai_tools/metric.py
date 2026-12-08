@@ -195,7 +195,8 @@ async def _duplicates(**kwargs) -> dict:
                     target_ref=data.target_ref,
                     category=data.category,
                     dept_id=data.dept_id,
-                )
+                ),
+                use_llm=False,
             )
         items = [
             {

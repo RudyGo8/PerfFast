@@ -579,8 +579,12 @@ class IndexAdvisorService:
             add("duplicate", "指标查重", "pass", "未发现同名或高相似指标。")
         return issues
 
-    async def duplicates(self, data: IndexDuplicateCheckRequest) -> IndexDuplicateCheckOut:
-        """名称 + 定义 + 公式混合查重：精确同名优先，向量相似度真实可核验。"""
+    async def duplicates(self, data: IndexDuplicateCheckRequest, *, use_llm: bool = True) -> IndexDuplicateCheckOut:
+        """名称 + 定义 + 公式混合查重：精确同名优先，向量相似度真实可核验。
+
+        ``use_llm=False`` 时跳过模型口径复核，只保留规则生成的差异说明，
+        供 Agent 工具在统一预算与证据链里复用（不让工具内部再调模型）。
+        """
         started = perf_counter()
         library = IndexLibraryService(self.auth, self.db)
         exact_result = await library.exact_duplicates(data.name)
@@ -648,9 +652,11 @@ class IndexAdvisorService:
                 if source != "vector":
                     source = "keyword"
         similar.extend(semantic_items)
-        model_name = await self._duplicate_differences(data, similar)
-        if not model_name and any(item.level in {"high", "medium"} for item in similar):
-            warnings.append("模型不可用，口径差异已按规则生成")
+        model_name = ""
+        if use_llm:
+            model_name = await self._duplicate_differences(data, similar)
+            if not model_name and any(item.level in {"high", "medium"} for item in similar):
+                warnings.append("模型不可用，口径差异已按规则生成")
         has_risk = bool(exact) or any(item.level == "high" for item in similar)
         facts = [
             _fact("同名指标数量", data.name, len(exact), "条", path="exact"),

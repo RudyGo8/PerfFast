@@ -142,7 +142,11 @@
             </FaTable>
           </ElTabPane>
 
-          <ElTabPane :label="t('module_perf.contractVersion.tabVersions')" name="versions">
+          <ElTabPane
+            v-if="!fromTask"
+            :label="t('module_perf.contractVersion.tabVersions')"
+            name="versions"
+          >
             <PerfContractVersionHistory
               :contract-id="detail.id ?? 0"
               :current-version="detail.version_no"
@@ -167,8 +171,11 @@
         {{ t("module_perf.contractVersion.legacyReset") }}
       </ElButton>
       <ElButton
-        v-if="detail?.can_sign && detail.sign_party"
-        v-hasPerm="'module_perf:contract:sign'"
+        v-if="
+          detail?.can_sign &&
+          detail.sign_party &&
+          (fromTask || hasAuth('module_perf:contract:sign'))
+        "
         type="primary"
         :loading="signing"
         @click="handleSign"
@@ -183,6 +190,7 @@
 defineOptions({ name: "PerfContractDetailDrawer" });
 
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useAuth } from "@/hooks/core/useAuth";
 import PerfContractAPI, { type PerfContractDetail } from "@/api/module_perf/contract";
 import type { ColumnOption } from "@/types/component";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
@@ -200,6 +208,7 @@ import {
 const props = defineProps<{
   modelValue: boolean;
   contractId?: number;
+  fromTask?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -208,6 +217,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { hasAuth } = useAuth();
 const detail = ref<PerfContractDetail | null>(null);
 const loading = ref(false);
 const error = ref(false);
@@ -262,7 +272,10 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = false;
   try {
-    const response = await PerfContractAPI.detailContract(props.contractId);
+    const response = await PerfContractAPI.detailContract(
+      props.contractId,
+      props.fromTask ? {} : undefined
+    );
     detail.value = response.data.data ?? null;
   } catch {
     detail.value = null;
@@ -298,9 +311,13 @@ async function handleSign(): Promise<void> {
   }
   signing.value = true;
   try {
-    await PerfContractAPI.signContract({ contract_id: contract.id, party: contract.sign_party });
+    await PerfContractAPI.signContract(
+      { contract_id: contract.id, party: contract.sign_party },
+      props.fromTask
+    );
     ElMessage.success(t("module_perf.pendingSign.signSuccess"));
-    await load();
+    if (props.fromTask) emit("update:modelValue", false);
+    else await load();
     emit("changed");
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.signFailed")));
