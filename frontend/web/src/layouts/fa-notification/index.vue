@@ -65,20 +65,19 @@
       </div>
     </ElScrollbar>
 
-    <div class="box-border flex w-full shrink-0 gap-2 px-3.5 pt-2 pb-3.5">
-      <ElButton class="flex-1" @click="handleViewAll" v-ripple>
-        {{
-          $t(
-            noticeStore.approvalNotifications.length ? "notice.viewAnnouncements" : "notice.viewAll"
-          )
-        }}
-      </ElButton>
+    <div
+      v-if="canManageAnnouncements || canViewApprovals"
+      class="box-border flex w-full shrink-0 gap-2 px-3.5 pt-2 pb-3.5"
+    >
       <ElButton
-        v-if="noticeStore.approvalNotifications.length"
+        v-if="canManageAnnouncements"
         class="flex-1"
-        @click="handleViewApprovals"
+        @click="handleViewAnnouncements"
         v-ripple
       >
+        {{ $t("notice.viewAnnouncements") }}
+      </ElButton>
+      <ElButton v-if="canViewApprovals" class="flex-1" @click="handleViewApprovals" v-ripple>
         {{ $t("notice.viewApprovals") }}
       </ElButton>
     </div>
@@ -92,6 +91,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import type { PerfApprovalNotification } from "@/api/module_perf/inbox";
+import { useAuth } from "@/hooks/core/useAuth";
 import { useNoticeStore } from "@/store/modules/notice.store";
 import { useUserStore } from "@/store/modules/user.store";
 
@@ -101,6 +101,9 @@ const router = useRouter();
 const { t } = useI18n();
 const noticeStore = useNoticeStore();
 const userStore = useUserStore();
+const { hasAuth } = useAuth();
+const canManageAnnouncements = computed(() => hasAuth("module_system:notice:query"));
+const canViewApprovals = computed(() => hasAuth("module_perf:inbox:query"));
 
 interface NoticeItem {
   id?: number;
@@ -144,7 +147,7 @@ watch(visible, (v) => {
   if (v) void noticeStore.getNotice(true);
 });
 
-const handleViewAll = () => {
+const handleViewAnnouncements = () => {
   router.push("/system/notice");
   emit("update:value", false);
 };

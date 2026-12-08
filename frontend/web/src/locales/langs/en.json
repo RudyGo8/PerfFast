@@ -341,13 +341,12 @@
     "title": "Notice",
     "approvalTask": "Approval pending · {node}",
     "switchApprovalIdentity": "Switch to the performance role for “{node}” in the user menu to open this task",
-    "viewAnnouncements": "View announcements",
+    "viewAnnouncements": "Manage announcements",
     "viewApprovals": "View approval inbox",
     "btnRead": "Mark as read",
     "bar": ["Notice", "Message", "Todo"],
     "empty": "No notifications",
-    "text": ["No"],
-    "viewAll": "View all"
+    "text": ["No"]
   },
   "worktab": {
     "scrollLeft": "Scroll tabs left",
