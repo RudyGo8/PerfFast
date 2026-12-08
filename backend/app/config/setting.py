@@ -298,6 +298,8 @@ class Settings(BaseSettings):
     AI_AGENT_MAX_CONCURRENCY: int = 4  # 同时进行的流式对话上限，排队超时返回繁忙提示
     AI_AGENT_QUEUE_TIMEOUT_SECONDS: float = 20  # 排队等待并发名额的最长时间
     AI_AGENT_HEARTBEAT_SECONDS: float = 15  # 流式空闲心跳间隔，防止代理断开长连接
+    AI_AGENT_SESSION_LOCK_SECONDS: int = 600  # 会话执行锁有效期；需大于单轮总时长上限，进程崩溃后自动过期
+    AI_AGENT_STREAM_QUEUE_SIZE: int = 100  # 流式事件队列容量；满时优先丢弃最旧的过程事件，保留正文
 
     # ================================================= #
     # ******************* RAG 向量检索 ******************* #
@@ -308,6 +310,7 @@ class Settings(BaseSettings):
     RAG_EMBEDDING_BASE_URL: str = ""  # 留空复用 OPENAI_BASE_URL
     RAG_EMBEDDING_API_KEY: str = ""  # 留空复用 OPENAI_API_KEY
     RAG_EMBEDDING_BATCH_SIZE: int = 10  # 单次嵌入请求的文本条数
+    RAG_EMBEDDING_TIMEOUT_SECONDS: float = 20  # 单次检索/入库的嵌入调用超时（受任务预算约束）
     RAG_TOP_K: int = 5  # 默认召回条数
     RAG_CHUNK_SIZE: int = 800  # 子块目标字符数
     RAG_CHUNK_OVERLAP: int = 100  # 子块重叠字符数

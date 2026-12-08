@@ -25,9 +25,21 @@ class SkillCatalog:
     def describe(self) -> list[dict]:
         return [{key: info[key] for key in ("name", "description", "version")} for info, _ in self._skills.values()]
 
-    def for_tools(self, tools: set[str]) -> list[str]:
-        """本轮计划用到该 Skill 声明的任一工具即适用，最多 3 个。"""
-        return [name for name, (info, _) in self._skills.items() if set(info["tools"]) & tools][:3]
+    def for_tools(self, tools: set[str], allowed_tools: set[str] | None = None) -> list[str]:
+        """本轮计划用到该 Skill 声明的任一工具即适用，最多 3 个。
+
+        传入 ``allowed_tools`` 时只选「声明的工具全部获准」的 Skill：
+        Skill 只解释业务口径，部分授权时不应因加载而中断整轮合法查询。
+        """
+        selected = []
+        for name, (info, _) in self._skills.items():
+            declared = set(info["tools"])
+            if not declared & tools:
+                continue
+            if allowed_tools is not None and not declared.issubset(allowed_tools):
+                continue
+            selected.append(name)
+        return selected[:3]
 
     def load(self, names: list[str], allowed_tools: set[str], *, max_chars: int = 8000) -> tuple[list[str], str]:
         """返回 (实际加载的名称, 拼好的正文)；超限或越权直接拒绝，不静默裁剪。"""

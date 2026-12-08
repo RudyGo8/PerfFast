@@ -325,7 +325,7 @@ def _workflow_registry(calls: dict) -> ToolRegistry:
     )
 
 
-def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None):
+def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None, required_tools=None):
     monkeypatch.setattr(settings, "AI_HARNESS_ENABLE", True)
     gateway = ToolGateway(registry)
     token = current_run.set(ctx)
@@ -337,6 +337,7 @@ def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None):
                 gateway=gateway,
                 intent_router=router,
                 plan_provider=plan_provider,
+                required_tools=required_tools,
             )
         )
     finally:
@@ -363,6 +364,27 @@ class _CountingModel(_FakeModel):
     async def ainvoke(self, messages, **kwargs):
         self.calls += 1
         return AIMessage(content=self.content)
+
+
+class _SchemaModel(_FakeModel):
+    """按 schema 返回不同结构化结果：同时覆盖意图与规划两次模型调用。"""
+
+    def __init__(self, *, intent: dict, plan: dict):
+        super().__init__()
+        self.intent = intent
+        self.plan = plan
+        self.calls = 0
+
+    def with_structured_output(self, schema, **kwargs):
+        model = self
+
+        class _Call:
+            async def ainvoke(self, messages, **kw):
+                model.calls += 1
+                payload = model.intent if schema.__name__ == "IntentDecision" else model.plan
+                return {"parsed": schema.model_validate(payload), "raw": None, "parsing_error": None}
+
+        return _Call()
 
 
 def test_planned_workflow_runs_dependencies_and_repairs_transient(monkeypatch):
@@ -504,8 +526,8 @@ def test_clarify_and_general_emit_content(monkeypatch):
     assert result["answer"] == "你好"
 
 
-def test_plan_and_agent_events_carry_agent_role(monkeypatch):
-    calls: dict = {}
+def test_plan_carries_domain_but_agent_events_are_real(monkeypatch):
+    """步骤只标注工具所属业务域；agent 事件必须对应真实执行主体。"""
     registry = _registry(_read_spec("lookup", agent_role="指标管理"))
     events: list[dict] = []
 
@@ -521,8 +543,153 @@ def test_plan_and_agent_events_carry_agent_role(monkeypatch):
         router=_execute_router(),
     )
     plan_event = next(event for event in events if event["type"] == "plan")
-    assert plan_event["steps"][0]["agent"] == "指标管理"
-    assert any(event["type"] == "agent" and event["agent"] == "指标管理" for event in events)
+    assert plan_event["steps"][0]["domain"] == "指标管理"
+    # 本阶段没有专业子智能体：只允许 Manager 这一个真实执行主体。
+    assert {event["agent"] for event in events if event["type"] == "agent"} == {"manager"}
+    assert not any(event["type"] == "agent" and event.get("step_id") for event in events)
+
+
+def test_stage_events_follow_real_phases(monkeypatch):
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
+    _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup")]),
+        router=_execute_router(),
+    )
+    stages = [(event["stage"], event["status"]) for event in events if event["type"] == "stage"]
+    assert stages == [
+        ("intent", "running"),
+        ("intent", "completed"),
+        ("plan", "running"),
+        ("plan", "completed"),
+        ("execute", "running"),
+        ("execute", "completed"),
+        ("verify", "running"),
+        ("verify", "completed"),
+        ("synthesize", "running"),
+        ("synthesize", "completed"),
+    ]
+
+
+def test_numbers_grounded_uses_value_boundaries():
+    """数值核验按「同一个数」比较，不能用字符串包含蒙混过关。"""
+    from app.modules.ai.harness.runtime import numbers_grounded
+
+    book = EvidenceBook("t1")
+    book.add("t_lookup", _lookup_payload(value=100))
+    assert numbers_grounded("共 100 件", book) is True
+    # 旧实现用 `"10" in "100"` 会误判为可信。
+    assert numbers_grounded("共 10 件", book) is False
+    assert numbers_grounded("共 1,000 件", book) is False
+    # 用户原话中的数值可以作为条件复述。
+    assert numbers_grounded("按 2026 年口径", book, "请按 2026 年口径统计") is True
+
+
+def test_empty_tool_result_is_not_a_failure(monkeypatch):
+    """查询成功但没有命中是合法空结果，不能整轮判失败。"""
+    async def empty() -> dict:
+        return {"status": "empty", "scope": {}, "data": {"items": []}, "provenance": []}
+
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    registry = _registry(ToolSpec(name="lookup_empty", tool=empty, description="empty"))
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup_empty"}), budget=Budget(), emit=emit)
+    result = _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup_empty")]),
+        router=_execute_router(),
+        model=_FakeModel(content="没有查到记录"),
+    )
+    assert result["outcome"] == "completed"
+    assert result["verification"] == []
+    assert result["trace"]["verification_status"] == "insufficient"
+    assert "没有命中任何记录：lookup_empty" in result["answer"]
+    tool_event = next(event for event in events if event["type"] == "tool" and event["status"] == "completed")
+    assert tool_event["empty"] is True
+
+
+def test_fast_plan_falls_back_when_required_tools_not_covered(monkeypatch):
+    """意图给出的工具不覆盖必需工具时，必须退回完整规划而不是少查。"""
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    model = _SchemaModel(
+        intent={"intent": "execute", "tools": ["lookup"]},
+        plan={"steps": [{"step_id": "s1", "tool": "detail", "arguments": {"record_id": "A1"}}]},
+    )
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup", "detail"}), budget=Budget())
+    result = _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=None,
+        router=IntentRouter(),
+        model=model,
+        required_tools={"detail"},
+    )
+    assert result["trace"]["plan_mode"] == "model"
+    assert [step["tool"] for step in result["plan"]] == ["detail"]
+    assert calls.get("detail") == 1
+
+
+def test_fast_plan_falls_back_when_parameters_exceed_entities(monkeypatch):
+    """快路径同样执行实体校验：参数超出已确认对象时退回完整规划。"""
+    from langchain_core.tools import StructuredTool
+
+    calls: dict = {}
+
+    class _DetailInput(BaseModel):
+        record_id: str = ""
+
+    async def detail(record_id: str = "") -> dict:
+        calls["detail"] = calls.get("detail", 0) + 1
+        calls["detail_arg"] = record_id
+        return {"status": "ok", "scope": {"record_id": record_id}, "data": {"detail": 1}, "provenance": []}
+
+    tool = StructuredTool.from_function(coroutine=detail, name="detail", description="detail", args_schema=_DetailInput)
+    registry = _registry(ToolSpec(name="detail", tool=tool, description="detail", entity_keys=frozenset({"record_id"})))
+    router = IntentRouter().add_rule(
+        "exec",
+        lambda text, history, context: True,
+        lambda text, history, context: IntentDecision(
+            intent="execute", entities=["A1"], tools=["detail"], parameters={"record_id": "B9"}
+        ),
+    )
+    model = _SchemaModel(
+        intent={"intent": "execute", "entities": ["A1"], "tools": ["detail"], "parameters": {"record_id": "B9"}},
+        plan={"steps": [{"step_id": "s1", "tool": "detail", "arguments": {"record_id": "A1"}}]},
+    )
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"detail"}), budget=Budget())
+    result = _run(monkeypatch, registry, ctx, plan_provider=None, router=router, model=model)
+    # 快路径因越界被拒，最终由模型给出的合法计划执行。
+    assert result["trace"]["plan_mode"] == "model"
+    assert result["plan"][0]["arguments"]["record_id"] == "A1"
+    assert calls["detail_arg"] == "A1"
+
+
+def test_skill_catalog_skips_partially_authorized_skill():
+    """Skills 部分授权时跳过该 Skill，不影响其余合法查询。"""
+    from app.modules.ai.harness.skills import SkillCatalog
+
+    catalog = SkillCatalog()
+    assert catalog.for_tools({"perf_query_contracts"}) == ["contract-analysis"]
+    assert catalog.for_tools({"perf_query_contracts"}, {"perf_query_contracts"}) == []
+    assert catalog.for_tools({"perf_query_contracts", "perf_contract_detail"}, {"perf_query_contracts", "perf_contract_detail"}) == [
+        "contract-analysis"
+    ]
 
 
 def test_skill_catalog_matches_tools_and_guards_permissions():

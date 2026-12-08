@@ -26,7 +26,11 @@ from time import perf_counter
 
 # 必须在导入应用模块前锁定到临时 SQLite：引擎在 app.core.database 导入时创建。
 os.environ["DATABASE_TYPE"] = "sqlite"
-os.environ["DATABASE_NAME"] = os.environ.get("BENCH_DB") or str(Path(tempfile.gettempdir()) / "perffast_ai_bench.db")
+_default_db = Path(tempfile.gettempdir()) / "perffast_ai_bench.db"
+# 默认临时库每次重建：模型字段变更后不能复用旧结构。
+if not os.environ.get("BENCH_DB") and _default_db.exists():
+    _default_db.unlink()
+os.environ["DATABASE_NAME"] = os.environ.get("BENCH_DB") or str(_default_db)
 os.environ["POOL_SIZE"] = "1"
 os.environ["MAX_OVERFLOW"] = "1"
 
@@ -41,6 +45,7 @@ from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.database import async_db_session, async_engine
 from app.core.logger import logger
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
+from app.modules.ai.config.model import AiModelConfigModel, AiPromptTemplateModel
 from app.modules.ai.agent.model_runtime import DEFAULT_SYSTEM_PROMPT
 from app.modules.ai.agent.runner import AgentRunner
 from app.modules.ai.agent.schema import AgentSessionCreateSchema
@@ -252,9 +257,14 @@ def build_runner(auth: AuthSchema, *, model: str) -> AgentRunner:
 
 
 async def init_store() -> None:
-    """临时 SQLite 只建两张 AI 会话表。"""
+    """临时 SQLite 建会话表与配置表：真实模型路径会回落到环境配置。"""
     async with async_engine.begin() as conn:
-        for table in (AiAgentSessionModel.__table__, AiAgentMessageModel.__table__):
+        for table in (
+            AiAgentSessionModel.__table__,
+            AiAgentMessageModel.__table__,
+            AiModelConfigModel.__table__,
+            AiPromptTemplateModel.__table__,
+        ):
             await conn.run_sync(table.create, checkfirst=True)
 
 
@@ -265,6 +275,7 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
     counts: dict[str, int] = {}
     order: list[str] = []
     content_parts: list[str] = []
+    artifacts: list[str] = []
     done: dict = {}
     async for frame in AgentChatService(auth, runner=runner).stream(session_id, question, PAGE_CONTEXT):
         elapsed = (perf_counter() - started) * 1000
@@ -282,6 +293,8 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
             content_parts.append(str(event.get("content") or ""))
         if kind == "content_replace":
             content_parts = [str(event.get("content") or "")]
+        if kind == "artifact":
+            artifacts.append(str((event.get("artifact") or {}).get("type") or ""))
         if kind == "done":
             done = event
     total = (perf_counter() - started) * 1000
@@ -302,6 +315,7 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
         "event_counts": counts,
         "event_order": order,
         "content_events": counts.get("content", 0),
+        "artifacts": artifacts,
         "streamed_chars": len(streamed),
         "persisted_chars": len(persisted or ""),
         "stream_equals_persisted": streamed == (persisted or ""),

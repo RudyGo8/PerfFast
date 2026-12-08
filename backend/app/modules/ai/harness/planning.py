@@ -108,6 +108,16 @@ def validate_plan(
     return plan
 
 
+def _declared_arguments(spec, parameters: dict) -> dict:
+    """只保留工具 schema 声明的参数，未声明的条件不写进计划。"""
+    fields = set(getattr(getattr(spec.tool, "args_schema", None), "model_fields", {}) or {})
+    return {
+        key: value
+        for key, value in (parameters or {}).items()
+        if key in fields and value is not None and value != "" and value != []
+    }
+
+
 def plan_from_tools(
     tools: list[str],
     *,
@@ -115,17 +125,30 @@ def plan_from_tools(
     allowed_tools: set[str],
     scope: dict | None = None,
     allowed_entities: frozenset[str] | None = None,
+    required_tools: set[str] | None = None,
+    parameters: dict | None = None,
 ) -> Plan:
-    """按意图给出的工具序列生成无依赖计划：互不依赖的步骤由执行器同批并行。"""
-    steps = [Step(step_id=f"s{index}", tool=name) for index, name in enumerate(dict.fromkeys(tools), start=1)]
-    if not steps:
+    """按意图给出的工具序列生成无依赖计划：互不依赖的步骤由执行器同批并行。
+
+    快路径同样走完整校验：必需工具覆盖、实体范围、冻结参数与依赖关系任一不满足
+    都会抛 ``ValueError``，由调用方退回完整规划。
+    """
+    names = list(dict.fromkeys(tools))
+    if not names:
         raise ValueError("意图未给出可用工具")
+    steps = []
+    for index, name in enumerate(names, start=1):
+        spec = registry.get(name)
+        if spec is None:
+            raise ValueError(f"计划包含未登记工具：{name}")
+        steps.append(Step(step_id=f"s{index}", tool=name, arguments=_declared_arguments(spec, parameters or {})))
     return validate_plan(
         Plan(steps=steps),
         registry=registry,
         allowed_tools=allowed_tools,
         scope=scope,
         allowed_entities=allowed_entities,
+        required_tools=required_tools,
     )
 
 

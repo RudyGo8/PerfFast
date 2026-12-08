@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import json
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryPa
 from app.core.database import async_db_session
 from app.core.exceptions import CustomException
 from app.modules.ai.agent.crud import AgentMessageCRUD, AgentSessionCRUD, utcnow
+from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
 from app.modules.ai.agent.runner import AgentRunner, assert_session_identity, identity_key
@@ -29,8 +31,6 @@ from app.modules.ai.agent.schema import (
 from app.modules.ai.harness.contracts import Principal
 from app.modules.ai.harness.tasks import TaskStore, serialize_task
 
-# 进程内单会话互斥；多进程部署时由数据库与 SSE 连接本身的唯一性兜底。
-ACTIVE_SESSIONS: set[str] = set()
 # 流式对话并发上限：模型调用长尾不定，超出名额先排队，超时明确返回繁忙。
 _capacity = asyncio.Semaphore(settings.AI_AGENT_MAX_CONCURRENCY)
 
@@ -130,6 +130,7 @@ class AgentSessionService:
         extra = {
             "trace": result.get("trace") or {},
             "plan": result.get("plan") or [],
+            "artifacts": result.get("artifacts") or [],
             "evidence": result.get("evidence") or [],
             "verification": result.get("verification") or [],
             "outcome": result.get("outcome") or "",
@@ -166,16 +167,6 @@ class AgentChatService:
         self.sessions = AgentSessionService(auth, db) if db is not None else None
         self.runner = runner or AgentRunner(auth, db)
 
-    @staticmethod
-    def _acquire(session_id: str) -> None:
-        if session_id in ACTIVE_SESSIONS:
-            raise CustomException(msg="此会话正在回答，请稍后重试", code=RET.CONFLICT.code)
-        ACTIVE_SESSIONS.add(session_id)
-
-    @staticmethod
-    def _release(session_id: str) -> None:
-        ACTIVE_SESSIONS.discard(session_id)
-
     def _check(self, session) -> None:
         assert_session_identity(session, self.auth)
         if session.status == 1:
@@ -203,13 +194,17 @@ class AgentChatService:
             raise RuntimeError("非流式对话需要请求数据库会话")
         session = await self.sessions._get(session_id)
         self._check(session)
-        self._acquire(session.session_id)
+        # 调用方自持事务（如测试）时复用同一连接，避免另开连接写同一行导致锁等待。
+        managed = bool(self.db.info.get("request_managed"))
+        lock_db = None if managed else self.db
+        token = await AgentSessionLock().acquire(session.session_id, int(session.owner_id), db=lock_db)
+        if token is None:
+            raise CustomException(msg="此会话正在回答，请稍后重试", code=RET.CONFLICT.code)
         try:
             history = await self.runner.history(session)
             await self.sessions.add_turn_messages(session, message)
             # 请求会话：先落用户消息并归还连接，等待模型期间不占用连接池。
             # 调用方自持事务（如测试）时保持原语义，不提交也不释放。
-            managed = bool(self.db.info.get("request_managed"))
             if managed:
                 await self.db.commit()
             result = await self.runner.run_turn(session, message, page_context=page_context, history=history)
@@ -221,7 +216,7 @@ class AgentChatService:
                 await self.db.commit()
             return result
         finally:
-            self._release(session.session_id)
+            await release_safely(session.session_id, token, db=lock_db)
 
     async def stream(self, session_id: str, message: str, page_context: dict | None = None):
         """逐帧产出 SSE；每段落库使用独立的短事务，流式期间不持有数据库连接。"""
@@ -244,10 +239,21 @@ class AgentChatService:
                     page_context=dict(session.page_context or {}),
                     context=dict(session.context or {}),
                 )
+                owner_id = int(session.owner_id)
+            lock_token = await AgentSessionLock().acquire(session_id, owner_id)
+            if lock_token is None:
+                yield 'data: {"type": "error", "content": "此会话正在回答，请稍后重试。"}\n\n'
+                yield "data: [DONE]\n\n"
+                return
+            try:
+                # 受理事件必须在任何模型配置读取与模型调用之前下发。
+                yield f'data: {json.dumps({"type": "accepted", "session_id": session_id}, ensure_ascii=False)}\n\n'
                 runner = self.runner
                 if runner.model is None:
-                    model, model_name = await load_chat_model(db)
-                    system_prompt, prompt_code = await load_system_prompt(db)
+                    # 模型与提示词装载放到受理之后，首事件不受配置查询拖累。
+                    async with async_db_session() as db:
+                        model, model_name = await load_chat_model(db)
+                        system_prompt, prompt_code = await load_system_prompt(db)
                     runner = AgentRunner(
                         self.auth,
                         None,
@@ -260,8 +266,6 @@ class AgentChatService:
                         plan_provider=runner.plan_provider,
                         allowed_tools=runner.allowed_tools,
                     )
-            self._acquire(session_id)
-            try:
                 await self._add_user_message(session_id, message)
 
                 async def persist(result: dict) -> None:
@@ -272,7 +276,7 @@ class AgentChatService:
                 ):
                     yield frame
             finally:
-                self._release(session_id)
+                await release_safely(session_id, lock_token)
         finally:
             _capacity.release()
 

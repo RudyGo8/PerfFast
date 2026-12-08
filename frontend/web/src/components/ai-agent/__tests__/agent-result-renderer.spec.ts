@@ -52,6 +52,41 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).toContain("部分核验");
   });
 
+  it("renders backend artifacts instead of deriving from evidence", () => {
+    const wrapper = mountRenderer({
+      evidence,
+      artifacts: [
+        {
+          artifact_id: "a1",
+          type: "metric_cards",
+          title: "数据结果",
+          status: "verified",
+          data: {
+            items: [
+              { label: "合约数量", value: "3", unit: "份", subject: "甲部门", period: "2026H2" },
+            ],
+          },
+        },
+        {
+          artifact_id: "a2",
+          type: "line_chart",
+          title: "得分趋势",
+          status: "verified",
+          data: {
+            categories: ["2026H1", "2026H2"],
+            series: [{ name: "甲部门", values: [80, 86] }],
+          },
+        },
+      ],
+    });
+    expect(wrapper.find(".agent-artifacts").exists()).toBe(true);
+    expect(wrapper.text()).toContain("合约数量");
+    expect(wrapper.text()).toContain("得分趋势");
+    expect(wrapper.find(".chart-stub").exists()).toBe(true);
+    // 有后端产物时不再用 evidence 反推旧卡片，避免重复展示。
+    expect(wrapper.find(".agent-evidence-table").exists()).toBe(false);
+  });
+
   it("renders nothing without evidence or knowledge", () => {
     const wrapper = mountRenderer({});
     expect(wrapper.find(".agent-result").exists()).toBe(false);

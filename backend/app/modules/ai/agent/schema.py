@@ -99,6 +99,7 @@ class AgentChatResponseSchema(BaseModel):
     session_id: str
     answer: str = ""
     plan: list[dict] = Field(default_factory=list)
+    artifacts: list[dict] = Field(default_factory=list)
     evidence: list[dict] = Field(default_factory=list)
     verification: list[dict] = Field(default_factory=list)
     outcome: str = ""

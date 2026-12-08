@@ -32,6 +32,9 @@ class AiAgentSessionModel(ModelMixin):
     context: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict, comment="澄清状态与上下文摘要")
     last_active_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="最近一轮时间（UTC）")
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="状态（0进行中 1已归档）")
+    # 会话执行锁：数据库级互斥，多 Worker 部署时防止同一会话被并发执行。
+    lock_token: Mapped[str | None] = mapped_column(String(64), nullable=True, comment="执行中的会话锁令牌")
+    lock_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, comment="会话锁过期时间（UTC，进程崩溃自动释放）")
 
 
 class AiAgentMessageModel(ModelMixin):

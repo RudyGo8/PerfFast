@@ -10,10 +10,12 @@ import { computed, reactive, ref } from "vue";
 
 import AgentAPI, {
   streamAgentChat,
+  type AgentArtifact,
   type AgentEvidenceItem,
   type AgentPlanStep,
   type AgentSession,
   type AgentSessionMessage,
+  type AgentStageEvent,
   type AgentTask,
   type AgentTrace,
   type AgentTraceStep,
@@ -30,6 +32,9 @@ export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   knowledge?: Record<string, any>[];
   steps?: AgentTraceStep[];
   plan?: AgentPlanStep[];
+  artifacts?: AgentArtifact[];
+  stages?: AgentStageEvent[];
+  accepted?: boolean;
   budget?: Record<string, number>;
   question?: string;
 }
@@ -47,12 +52,22 @@ function mergeStep(target: AgentChatMessage, step: AgentTraceStep) {
   target.steps = [...list];
 }
 
+/** 阶段事件按名称合并，只保留最新状态；用于展示真实执行进度。 */
+function mergeStage(target: AgentChatMessage, stage: AgentStageEvent) {
+  const list = [...(target.stages ?? [])];
+  const index = list.findIndex((item) => item.stage === stage.stage);
+  if (index >= 0) list[index] = { ...list[index], ...stage };
+  else list.push(stage);
+  target.stages = list;
+}
+
 function toMessage(row: AgentSessionMessage): AgentChatMessage {
   return {
     ...row,
     trace: row.extra?.trace ?? null,
     evidence: row.extra?.evidence ?? [],
     verification: row.extra?.verification ?? [],
+    artifacts: row.extra?.artifacts ?? [],
     plan: row.extra?.plan ?? [],
     error: row.extra?.error ?? "",
     steps: row.extra?.trace?.steps ?? [],
@@ -234,6 +249,8 @@ export const useAgentStore = defineStore("agentStore", () => {
       pending: true,
       question: content,
       steps: [],
+      stages: [],
+      artifacts: [],
       evidence: [],
       verification: [],
     });
@@ -286,12 +303,21 @@ export const useAgentStore = defineStore("agentStore", () => {
         payload,
         {
           onEvent(event) {
-            if (event.type === "intent")
+            if (event.type === "accepted") assistant.accepted = true;
+            else if (event.type === "stage")
+              mergeStage(assistant, event as unknown as AgentStageEvent);
+            else if (event.type === "intent")
               assistant.trace = { ...(assistant.trace ?? {}), intent: event.intent };
             else if (event.type === "skills")
               assistant.trace = { ...(assistant.trace ?? {}), skills: event.names ?? [] };
             else if (event.type === "plan") assistant.plan = event.steps ?? [];
-            else if (event.type === "step" || event.type === "tool" || event.type === "agent")
+            else if (event.type === "artifact")
+              assistant.artifacts = [
+                ...(assistant.artifacts ?? []),
+                event.artifact as AgentArtifact,
+              ];
+            // agent 事件只代表真实执行主体，不再并入步骤列表冒充专业智能体。
+            else if (event.type === "step" || event.type === "tool")
               mergeStep(assistant, event as AgentTraceStep);
             else if (event.type === "evidence") {
               assistant.evidence = event.items ?? [];

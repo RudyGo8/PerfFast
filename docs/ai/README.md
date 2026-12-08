@@ -12,7 +12,7 @@
 | P4 绩效业务工具（只读） | 已完成 | `perf-business-tools-p4.md` |
 | P4.2 指标 AI 辅助与查重 | 已完成 | `index-ai-assist-p4-2-1.md`、`index-ai-duplicates-p4-2-2.md` |
 | **P5.1 架构审计与技术选型** | **本次交付，待确认** | `p5-1-audit.md`、`p5-1-tech-selection.md`、`p5-1-gap-matrix.md`、`p5-1-architecture.md`、`p5-1-implementation-plan.md` |
-| P5.2 Agent Runtime 与流式输出 | 未开始 | — |
+| **P5.2 Agent Runtime 与流式输出** | **已完成，待确认** | `p5-2-runtime-streaming.md` |
 | P5.3 多智能体与 Skills | 未开始 | — |
 | P5.4 智汇助手 | 未开始 | — |
 | P6 指标库智能治理 | 未开始（P6.1/P6.2 前置能力已具备） | — |
@@ -50,4 +50,16 @@
 | 6 | **业务侧最大风险是规则缺失**：红黑榜与底线指标无任何计算实现，必须业务先定规则 | `p5-1-implementation-plan.md` §6、§11 |
 
 **本阶段改动范围**：仅新增 `docs/ai/` 下 5 份文档与本索引；未修改任何业务代码、ORM、迁移、配置或前端。
-**下一步**：等待 P5.1 确认后进入 P5.2（受理/阶段事件、Artifact 契约、会话锁、SSE 背压）。
+
+## P5.2 交付摘要
+
+| 项 | 结果 |
+| --- | --- |
+| 缺陷修复 | 8 项（快路径校验、Skills 部分授权、数值核验、空结果语义、Skills、基准脚本、寒暄规则） |
+| 并发治理 | 数据库级会话锁（新迁移 `20261221_ai_session_lock`），交互式与后台任务共用 |
+| SSE 协议 | 新增 `accepted` / `stage` / `artifact`；`agent` 事件只代表真实执行主体 |
+| Artifact | 7 种类型契约 + 确定性构建器 + 前端渲染组件 |
+| 性能 | 首事件 7–8ms、简单问答 1 次模型调用、工具 P95 25ms、流式落库一致 100% |
+
+详细清单、测试数字与风险见 `p5-2-runtime-streaming.md`。
+**下一步**：等待 P5.2 确认后进入 P5.3（Agent Registry、子智能体委派、Skills 归属）。

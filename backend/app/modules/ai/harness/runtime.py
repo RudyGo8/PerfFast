@@ -14,6 +14,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from functools import partial
 from time import perf_counter
 from typing import Annotated, Literal, TypedDict
@@ -23,6 +24,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
+from app.modules.ai.harness.artifact import build_from_evidence
 from app.modules.ai.harness.contracts import BudgetExceeded, RunContext, current_run
 from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook, format_fact
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
@@ -221,6 +223,7 @@ class PlannedState(TypedDict, total=False):
     plan: list[dict]
     results: list[dict]
     answer: str
+    artifacts: list[dict]
     verification: list[dict]
     outcome: str
     repair_count: int
@@ -236,6 +239,47 @@ def _payload(result) -> dict | None:
     except (TypeError, ValueError):
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+EMPTY_STATUSES = frozenset({"empty", "not_found"})
+
+
+def classify_payload(payload: dict | None) -> tuple[bool, str | None]:
+    """判定工具结果的语义：返回 ``(是否合法空结果, 错误类型)``。
+
+    - ``empty`` / ``not_found``：查询成功但没有命中，属于合法空结果，不标失败；
+    - ``unavailable``：依赖暂不可用，按暂时性失败交给有界修复；
+    - ``error``：执行或校验失败，按 ``error_type`` 归类。
+    """
+    if not payload:
+        return False, None
+    status = payload.get("status")
+    if status in EMPTY_STATUSES:
+        return True, None
+    if status == "unavailable":
+        return False, "transient"
+    error_type = payload.get("error_type")
+    if error_type in STEP_ERRORS:
+        return False, error_type
+    if status == "error":
+        return False, "invalid_result"
+    return False, None
+
+
+def empty_step_tools(results: list[dict]) -> list[str]:
+    """本轮执行成功但没有命中的工具名，用于向用户如实说明「未查到」。"""
+    names = []
+    for record in results:
+        payload = _payload(record.get("result"))
+        if payload and payload.get("status") in EMPTY_STATUSES:
+            names.append(str(record.get("tool_name") or ""))
+    return list(dict.fromkeys(name for name in names if name))
+
+
+async def _stage(ctx: RunContext, stage: str, status: str, **extra) -> None:
+    """阶段事件：让前端在模型返回前就知道任务处在哪一步。"""
+    if ctx.emit is not None:
+        await ctx.emit({"type": "stage", "stage": stage, "status": status, **extra})
 
 
 def evidence_expired(collected_at: str | None) -> bool:
@@ -302,18 +346,32 @@ def skill_catalog() -> SkillCatalog:
 
 
 def step_payload(registry: ToolRegistry, step: Step) -> dict:
-    """计划步骤对外载荷：附带承担该步骤的专业智能体。"""
+    """计划步骤对外载荷：附带工具所属业务域（仅用于展示归属，不代表已启动智能体）。"""
     spec = registry.get(step.tool)
-    return {**step.model_dump(), "agent": spec.agent_role if spec is not None else ""}
+    return {**step.model_dump(), "domain": spec.agent_role if spec is not None else ""}
 
 
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# 带边界的数值：支持千分位与小数，避免把「10」误判为出现在「100」里。
+_NUMBER = re.compile(r"(?<![0-9A-Za-z_.])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?![0-9])")
+
+
+def _canonical_numbers(text: str) -> set[str]:
+    """把文本中的数值归一化为可比较的字符串（去千分位、去尾零）。"""
+    values = set()
+    for match in _NUMBER.finditer(text):
+        raw = match.group(1).replace(",", "") + (f".{match.group(2)}" if match.group(2) else "")
+        try:
+            normalized = format(Decimal(raw).normalize(), "f")
+        except (InvalidOperation, ValueError):
+            continue
+        values.add(normalized.rstrip("0").rstrip(".") if "." in normalized else normalized)
+    return values
 
 
 def numbers_grounded(answer: str, book: EvidenceBook, question: str = "") -> bool:
-    """回答中出现的每个数值都必须能在已核验证据或用户原话中找到。"""
-    trusted = book.render() + "\n" + question
-    return all(number in trusted for number in _NUMBER.findall(answer))
+    """回答中出现的每个数值都必须是证据或用户原话中的同一个数，不做字符串包含判断。"""
+    trusted = _canonical_numbers(book.render() + "\n" + question)
+    return _canonical_numbers(answer).issubset(trusted)
 
 
 def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
@@ -355,21 +413,30 @@ def build_planned_workflow(
         question = state["question"]
         history = state.get("history") or []
         allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
+        if ctx.emit is not None:
+            # 真实执行主体是 Manager：本阶段没有专业子智能体，不虚构其状态。
+            await ctx.emit({"type": "agent", "agent": "manager", "status": "running"})
+        await _stage(ctx, "intent", "running")
         if intent_router is not None:
             decision = await intent_router.route(
                 question, history=history, context=state.get("scope") or {}, model=model, allowed_tools=allowed
             )
         else:
             decision = IntentDecision(intent="execute")
+        await _stage(ctx, "intent", "completed", intent=decision.intent)
         trace = {"intent": decision.model_dump(), "plan_mode": "none"}
         if ctx.emit is not None:
             await ctx.emit({"type": "intent", "intent": decision.model_dump()})
-        if decision.intent == "clarify":
-            # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
-            answer = clarification_message(decision)
+
+        async def finish(answer: str, **extra) -> dict:
             if ctx.emit is not None:
                 await ctx.emit({"type": "content", "content": answer})
-            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
+                await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace, **extra}
+
+        if decision.intent == "clarify":
+            # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
+            return await finish(clarification_message(decision))
         if decision.intent == "general":
             if model is None:
                 raise RuntimeError("通用问答未配置模型")
@@ -382,12 +449,12 @@ def build_planned_workflow(
                         parts.append(content)
                         await ctx.emit({"type": "content", "content": content})
                 answer = "".join(parts).strip()
-            else:
-                response = await budgeted_call(model, messages)
-                answer = (response.content if isinstance(response.content, str) else str(response.content)).strip()
                 if ctx.emit is not None:
-                    await ctx.emit({"type": "content", "content": answer})
-            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
+                    await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+                return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
+            response = await budgeted_call(model, messages)
+            answer = (response.content if isinstance(response.content, str) else str(response.content)).strip()
+            return await finish(answer)
         if not allowed:
             raise PermissionError("当前执行身份没有可用工具")
         scope = dict(state.get("scope") or ctx.resolved_scope or {})
@@ -395,8 +462,10 @@ def build_planned_workflow(
             raise PermissionError("恢复任务不能修改已冻结的查询范围")
         ctx.resolved_scope = scope
         allowed_entities = frozenset(decision.entities) if decision.entities else None
+        await _stage(ctx, "plan", "running")
         if plan_provider is None and not decision.complex_task and decision.tools:
-            # 简单任务按意图给出的工具直接生成计划，省去一次规划模型调用。
+            # 简单任务按意图给出的工具直接生成计划，省去一次规划模型调用；
+            # 覆盖必需工具、参数、实体与冻结范围校验，任一不满足就退回完整规划。
             try:
                 plan = plan_from_tools(
                     decision.tools,
@@ -404,6 +473,8 @@ def build_planned_workflow(
                     allowed_tools=allowed,
                     scope=scope,
                     allowed_entities=allowed_entities,
+                    required_tools=required_tools,
+                    parameters=decision.parameters,
                 )
                 trace["plan_mode"] = "fast"
             except ValueError:
@@ -435,12 +506,15 @@ def build_planned_workflow(
             )
             trace["plan_mode"] = "provider"
         catalog = skill_catalog()
-        skills = catalog.for_tools({step.tool for step in plan.steps})
+        # 只加载「声明工具全部获准」的 Skill：部分授权不应中断整轮合法查询。
+        skills = catalog.for_tools({step.tool for step in plan.steps}, allowed)
         loaded, ctx.skill_instructions = catalog.load(skills, allowed) if skills else ([], "")
         trace["skills"] = loaded
-        roles = [registry.get(step.tool).agent_role for step in plan.steps if registry.get(step.tool) is not None]
-        trace["agents"] = list(dict.fromkeys(["manager", *(role for role in roles if role), "verify", "synthesize"]))
+        domains = [registry.get(step.tool).agent_role for step in plan.steps if registry.get(step.tool) is not None]
+        trace["agents"] = ["manager"]
+        trace["domains"] = list(dict.fromkeys(domain for domain in domains if domain))
         trace["plan"] = plan.model_dump()
+        await _stage(ctx, "plan", "completed", steps=len(plan.steps), plan_mode=trace["plan_mode"])
         if ctx.emit is not None:
             # 意图、方法与计划先行下发，前端才能在步骤开始前渲染任务结构。
             if loaded:
@@ -460,11 +534,10 @@ def build_planned_workflow(
         step.error = step.error_type = None
         started = perf_counter()
         spec = registry.get(step.tool)
-        role = spec.agent_role if spec is not None else ""
-        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "agent": role}, status="running")
+        domain = spec.agent_role if spec is not None else ""
+        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "domain": domain}, status="running")
         if ctx.emit is not None:
-            await ctx.emit({"type": "agent", "agent": role, "step_id": step.step_id, "tool": step.tool, "status": "running"})
-            await ctx.emit({"type": "tool", "tool": step.tool, "step_id": step.step_id, "status": "running"})
+            await ctx.emit({"type": "tool", "tool": step.tool, "step_id": step.step_id, "domain": domain, "status": "running"})
         tools = {tool.name: tool for tool in await gateway.get_tools(allowed_local={step.tool}, include_mcp=False)}
         if step.tool not in tools:
             raise PermissionError("计划工具当前不可用")
@@ -482,42 +555,29 @@ def build_planned_workflow(
         payload = _payload(result)
         if payload is None and not isinstance(result, str):
             step.error_type = step.error_type or "invalid_result"
-        failure = (payload or {}).get("error_type")
-        if failure in STEP_ERRORS:
-            step.error_type = failure
-        elif payload and payload.get("status") in {"empty", "not_found", "unavailable"}:
-            step.error_type = "missing_data"
-        elif payload and payload.get("status") == "error":
-            step.error_type = step.error_type or "invalid_result"
+        _, failure = classify_payload(payload)
+        step.error_type = step.error_type or failure
         step.status = "failed" if step.error_type else "completed"
         step.error = "未取得有效结果" if step.error_type else None
         step.duration_ms = int((perf_counter() - started) * 1000)
-        record = {"tool_name": step.tool, "arguments": arguments, "step_id": step.step_id, "result": result}
+        empty = bool(payload and payload.get("status") in EMPTY_STATUSES)
+        record = {"tool_name": step.tool, "arguments": arguments, "step_id": step.step_id, "result": result, "empty": empty}
         ctx.events.append({"type": "step_completed", "step_id": step.step_id, "status": step.status})
         await _emit(
             ctx,
-            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "agent": role, "duration_ms": step.duration_ms},
+            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "domain": domain, "duration_ms": step.duration_ms},
             status=step.status,
             **({"error": step.error, "error_type": step.error_type} if step.error_type else {}),
         )
         if ctx.emit is not None:
             await ctx.emit(
                 {
-                    "type": "agent",
-                    "agent": role,
-                    "step_id": step.step_id,
-                    "tool": step.tool,
-                    "status": step.status,
-                    "duration_ms": step.duration_ms,
-                    **({"error_type": step.error_type} if step.error_type else {}),
-                }
-            )
-            await ctx.emit(
-                {
                     "type": "tool",
+                    "domain": domain,
                     "tool": step.tool,
                     "step_id": step.step_id,
                     "status": step.status,
+                    "empty": empty,
                     "duration_ms": step.duration_ms,
                     **({"error_type": step.error_type} if step.error_type else {}),
                 }
@@ -550,6 +610,8 @@ def build_planned_workflow(
 
     async def execute_node(state: PlannedState) -> dict:
         ctx = _run()
+        if not state.get("results"):
+            await _stage(ctx, "execute", "running")
         plan = Plan(steps=state["plan"])
         lookup = {step.step_id: step for step in plan.steps}
         results = list(state.get("results", []))
@@ -603,6 +665,8 @@ def build_planned_workflow(
         ctx.evidence_book = book
         collected_at = state.get("evidence_collected_at") or datetime.now(UTC).isoformat()
         cursor = sum(step.status in TERMINAL_STEP_STATUSES for step in plan.steps)
+        if cursor >= len(plan.steps):
+            await _stage(ctx, "execute", "completed", progress=cursor, total=len(plan.steps))
         return {
             "plan": [step.model_dump() for step in plan.steps],
             "scope": state["scope"],
@@ -613,6 +677,7 @@ def build_planned_workflow(
 
     async def verify_node(state: PlannedState) -> dict:
         ctx = _run()
+        await _stage(ctx, "verify", "running")
         await _emit(ctx, {"step_id": "verify", "node": "核验证据、来源与适用范围"}, status="running")
         outcome = execution_outcome(state, registry)
         if outcome == "repair":
@@ -634,6 +699,7 @@ def build_planned_workflow(
         }
         if ctx.emit is not None:
             await ctx.emit({"type": "evidence", "items": report, "verification_status": status, "knowledge": book.knowledge_report()})
+        await _stage(ctx, "verify", "completed", verification_status=status)
         await _emit(ctx, {"step_id": "verify", "node": "证据与适用范围核验完成", "verification_status": status}, status="completed")
         return {"outcome": outcome, "verification": report, "trace": trace}
 
@@ -660,16 +726,27 @@ def build_planned_workflow(
         book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
         trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
         missing = [step for step in state["plan"] if step["status"] != "completed"]
-        # 缺失说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
+        empty_tools = empty_step_tools(state.get("results", []))
+        # 缺失与空结果说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
         tail = ""
         if missing:
-            tail = "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
+            tail += "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
                 f"{step['tool']}：{step.get('error') or '未完成'}" for step in missing
             )
+        if empty_tools:
+            tail += "\n本次查询已成功执行，但没有命中任何记录：" + "、".join(empty_tools) + "。"
+        await _stage(ctx, "synthesize", "running")
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
+        version = next((item.version for item in book.items if item.version), {})
+        artifacts = build_from_evidence(book, version=version)
+        trace["artifacts"] = [artifact.artifact_id for artifact in artifacts]
         instructions = system_prompt + (f"\n业务方法：\n{ctx.skill_instructions}" if ctx.skill_instructions else "")
         if tail:
-            instructions += "\n存在未完成步骤：只陈述已核验事实，不推测缺失部分。"
+            instructions += "\n存在未完成步骤或空结果：只陈述已核验事实，不推测缺失部分。"
+        if ctx.emit is not None:
+            # 产物先于正文下发：前端可以边出正文边渲染卡片与表格。
+            for artifact in artifacts:
+                await ctx.emit({"type": "artifact", "artifact": artifact.model_dump()})
         answer = simple_answer(state, book)
         trace["grounding"] = "deterministic"
         emitted = False
@@ -711,8 +788,11 @@ def build_planned_workflow(
                 await ctx.emit({"type": "content", "content": answer})
             elif tail:
                 await ctx.emit({"type": "content", "content": tail})
+        await _stage(ctx, "synthesize", "completed", grounding=trace["grounding"])
         await _emit(ctx, {"step_id": "synthesize", "node": "回答组织完成"}, status="completed")
-        return {"answer": answer, "trace": trace}
+        if ctx.emit is not None:
+            await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+        return {"answer": answer, "trace": trace, "artifacts": [artifact.model_dump() for artifact in artifacts]}
 
     graph = StateGraph(PlannedState)
     graph.add_node("plan", plan_node)
@@ -772,6 +852,7 @@ async def run_planned_agent(
     return {
         "answer": state.get("answer", ""),
         "plan": state.get("plan", []),
+        "artifacts": state.get("artifacts", []),
         "evidence": book.dump() if book is not None else [],
         "verification": state.get("verification", []),
         "outcome": state.get("outcome", ""),

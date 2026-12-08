@@ -22,6 +22,7 @@ from app.core.logger import logger
 from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内置 RAG 工具
 from app.modules.ai.agent.crud import AgentMessageCRUD
 from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.agent.rules import build_intent_router
 from app.modules.ai.harness.contracts import Principal, RunContext, configured_budget, current_run
 from app.modules.ai.harness.intent import IntentRouter
 from app.modules.ai.harness.runtime import run_planned_agent
@@ -74,7 +75,7 @@ class AgentRunner:
         self.model = model
         self.model_name = model_name
         self.gateway = gateway or tool_gateway
-        self.intent_router = intent_router or IntentRouter()
+        self.intent_router = intent_router or build_intent_router()
         self.system_prompt = system_prompt
         self.prompt_code = prompt_code
         self.plan_provider = plan_provider
@@ -168,6 +169,7 @@ class AgentRunner:
             "session_id": session.session_id,
             "answer": answer,
             "plan": result.get("plan", []),
+            "artifacts": result.get("artifacts", []),
             "evidence": result.get("evidence", []),
             "verification": result.get("verification", []),
             "outcome": result.get("outcome", ""),
@@ -204,9 +206,25 @@ class AgentRunner:
         history: list[BaseMessage] | None = None,
     ):
         """产出 SSE 数据帧；生产者在后台执行，消费端断开时取消本轮。"""
-        queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=settings.AI_AGENT_STREAM_QUEUE_SIZE)
+
+        def _drop_progress() -> None:
+            """队列满时先丢最旧的过程事件，保留最新的阶段状态与正文分片。"""
+            kept, latest_progress = [], None
+            while not queue.empty():
+                item = queue.get_nowait()
+                if item.get("type") in {"stage", "agent", "ping"}:
+                    latest_progress = item
+                else:
+                    kept.append(item)
+            for item in kept:
+                queue.put_nowait(item)
+            if latest_progress is not None and len(kept) < queue.maxsize:
+                queue.put_nowait(latest_progress)
 
         async def sink(event: dict) -> None:
+            if queue.full():
+                _drop_progress()
             await queue.put(event)
 
         async def produce() -> None:

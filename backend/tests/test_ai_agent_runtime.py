@@ -270,11 +270,63 @@ def test_sse_protocol_emits_content_steps_tools_and_evidence(test_client, super_
     assert frames[-1].startswith("data: [DONE]")
     events = [json.loads(frame.removeprefix("data: ").strip()) for frame in frames[:-1]]
     types = [event["type"] for event in events]
-    for expected in ("intent", "plan", "tool", "step", "content", "evidence", "done"):
+    # 受理事件必须最先到达，且早于任何模型调用。
+    assert types[0] == "accepted"
+    for expected in ("stage", "intent", "plan", "tool", "step", "artifact", "content", "evidence", "done"):
         assert expected in types, expected
+    assert [event["stage"] for event in events if event["type"] == "stage"][:2] == ["intent", "intent"]
+    assert {event["artifact"]["type"] for event in events if event["type"] == "artifact"} >= {"metric_cards", "table"}
     content = "".join(event["content"] for event in events if event["type"] == "content")
     assert content == "结论"
     assert detail.message_count == 2 and detail.messages[1].content == "结论"
+    assert detail.messages[1].extra["artifacts"]
+
+
+def test_stream_rejects_concurrent_turn_on_same_session(test_client, super_id):
+    """同一会话已有执行持锁时，第二个请求直接返回繁忙，不再覆盖上下文。"""
+    from app.modules.ai.agent.lock import AgentSessionLock
+
+    auth = _auth(super_id)
+
+    async def scenario():
+        session_id = await _create_session(auth)
+        token = await AgentSessionLock().acquire(session_id, super_id)
+        try:
+            service = AgentChatService(auth, None, runner=_runner(auth, None, chunks=["x"]))
+            return [frame async for frame in service.stream(session_id, "查 A1", {})]
+        finally:
+            await AgentSessionLock().release(session_id, token)
+
+    frames = _run(scenario())
+    events = [json.loads(frame.removeprefix("data: ").strip()) for frame in frames[:-1]]
+    assert events[0]["type"] == "error"
+    assert "正在回答" in events[0]["content"]
+
+
+def test_greeting_skips_intent_model_call(test_client, super_id):
+    """寒暄走规则快路径：本轮只发生一次回答模型调用。"""
+    calls = {"answer": 0}
+
+    class _GreetingModel(_FakeModel):
+        def with_structured_output(self, schema, **kwargs):
+            raise AssertionError("寒暄不应触发意图模型调用")
+
+        async def ainvoke(self, messages, **kwargs):
+            calls["answer"] += 1
+            return AIMessage(content="你好，我是智汇")
+
+    auth = _auth(super_id)
+    from app.modules.ai.agent.rules import build_intent_router
+
+    async def scenario():
+        session_id = await _create_session(auth)
+        async with async_db_session() as db, db.begin():
+            service = AgentChatService(auth, db, runner=_runner(auth, db, model=_GreetingModel(), router=build_intent_router()))
+            return await service.chat(session_id, "你好", {})
+
+    result = _run(scenario())
+    assert result["answer"] == "你好，我是智汇"
+    assert calls["answer"] == 1
 
 
 # ─────────────────────────── 任务 API 与 RAG ───────────────────────────

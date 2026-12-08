@@ -111,6 +111,43 @@ describe("agent store", () => {
     expect(store.busy).toBe(false);
   });
 
+  it("tracks accepted, stage and artifact events without faking agents", async () => {
+    streamAgentChat.mockImplementation(async (_payload, handlers) => {
+      handlers.onEvent({ type: "accepted", session_id: "s1" });
+      handlers.onEvent({ type: "stage", stage: "intent", status: "running" });
+      handlers.onEvent({ type: "stage", stage: "intent", status: "completed" });
+      handlers.onEvent({ type: "stage", stage: "execute", status: "running" });
+      handlers.onEvent({
+        type: "artifact",
+        artifact: {
+          artifact_id: "a1",
+          type: "metric_cards",
+          title: "数据结果",
+          status: "verified",
+          data: { items: [] },
+        },
+      });
+      // agent 事件是真实执行主体，不得并入「专业智能体」步骤列表。
+      handlers.onEvent({ type: "agent", agent: "manager", status: "running" });
+      handlers.onEvent({ type: "tool", tool: "search", step_id: "s1", status: "completed" });
+      handlers.onContent("结论");
+      handlers.onEvent({ type: "done", trace: {}, budget: {} });
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    await store.send("查一下");
+    const assistant = store.messages[1]!;
+    expect(assistant.accepted).toBe(true);
+    expect(assistant.stages?.map((item) => `${item.stage}:${item.status}`)).toEqual([
+      "intent:completed",
+      "execute:running",
+    ]);
+    expect(assistant.artifacts?.[0]?.type).toBe("metric_cards");
+    expect(assistant.steps).toHaveLength(1);
+    expect(assistant.steps?.[0]?.tool).toBe("search");
+  });
+
   it("stop aborts the request and marks the pending message", async () => {
     streamAgentChat.mockImplementation(
       (_payload, _handlers, signal: AbortSignal) =>

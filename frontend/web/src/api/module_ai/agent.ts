@@ -17,10 +17,38 @@ export interface AgentSessionMessage {
 export interface AgentMessageExtra {
   trace?: AgentTrace | null;
   plan?: AgentPlanStep[];
+  artifacts?: AgentArtifact[];
   evidence?: AgentEvidenceItem[];
   verification?: AgentEvidenceItem[];
   outcome?: string;
   error?: string;
+}
+
+/** 后端确定性生成的结构化产物；前端只渲染，不参与任何业务计算。 */
+export type AgentArtifactType =
+  | "metric_cards"
+  | "table"
+  | "line_chart"
+  | "bar_chart"
+  | "checklist"
+  | "brief"
+  | "evidence_list";
+
+export interface AgentArtifact {
+  artifact_id: string;
+  type: AgentArtifactType;
+  title: string;
+  status: "verified" | "partial" | "insufficient";
+  data: Record<string, any>;
+  evidence_ids?: string[];
+  version?: Record<string, string>;
+}
+
+/** 执行阶段事件：模型调用前即可展示「已受理 / 正在识别」等真实状态。 */
+export interface AgentStageEvent {
+  stage: "intent" | "plan" | "execute" | "verify" | "synthesize";
+  status: "running" | "completed";
+  [key: string]: any;
 }
 
 export interface AgentTrace {
@@ -36,9 +64,12 @@ export interface AgentTrace {
   verification?: AgentEvidenceItem[];
   /** 规划方式：fast 表示按意图直接生成计划，model 表示由模型规划。 */
   plan_mode?: "fast" | "model" | "provider" | "none";
-  /** 本轮参与的专业智能体。 */
+  /** 本轮真实参与执行的智能体（当前阶段只有 manager）。 */
   agents?: string[];
+  /** 计划步骤所属业务域（仅用于展示归属）。 */
+  domains?: string[];
   skills?: string[];
+  artifacts?: string[];
   /** 回答来源：deterministic/evidence 为服务端确定文本，verified 通过数值核验，fallback 为回退。 */
   grounding?: string;
   error?: string;
@@ -52,7 +83,8 @@ export interface AgentPlanStep {
   error_type?: string;
   duration_ms?: number;
   dependencies?: string[];
-  /** 承担该步骤的专业智能体。 */
+  /** 工具所属业务域（不代表已启动智能体）。 */
+  domain?: string;
   agent?: string;
 }
 
@@ -61,11 +93,13 @@ export interface AgentTraceStep {
   step_id?: string;
   tool?: string;
   node?: string;
+  domain?: string;
   agent?: string;
   status?: string;
   duration_ms?: number;
   error?: string;
   error_type?: string;
+  empty?: boolean;
 }
 
 export interface AgentEvidenceItem {
@@ -101,6 +135,7 @@ export interface AgentChatResult {
   session_id: string;
   answer: string;
   plan: AgentPlanStep[];
+  artifacts: AgentArtifact[];
   evidence: AgentEvidenceItem[];
   verification: AgentEvidenceItem[];
   outcome: string;

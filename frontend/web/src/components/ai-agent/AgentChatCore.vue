@@ -42,13 +42,15 @@
           <AgentResultRenderer
             v-if="
               !message.pending &&
-              (message.evidence?.length ||
+              (message.artifacts?.length ||
+                message.evidence?.length ||
                 message.verification?.length ||
                 message.knowledge?.length)
             "
             :evidence="message.evidence"
             :verification="message.verification"
             :knowledge="message.knowledge"
+            :artifacts="message.artifacts"
           />
         </article>
       </template>

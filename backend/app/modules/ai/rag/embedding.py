@@ -11,6 +11,7 @@ import httpx
 from app.config.setting import settings
 from app.core.exceptions import CustomException
 from app.core.logger import logger
+from app.modules.ai.harness.contracts import current_run, persist_reserved_budget
 from app.modules.ai.rag.model import VECTOR_DIMENSION
 
 # 复用连接池：语义检索每次只嵌入一条查询，重复握手会直接抬高 AI 首字延迟。
@@ -68,18 +69,24 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     vectors: list[list[float]] = []
     batch_size = max(1, settings.RAG_EMBEDDING_BATCH_SIZE)
     client = _get_client()
-    for start in range(0, len(texts), batch_size):
-        batch = texts[start : start + batch_size]
-        response = await client.post(
-            f"{base_url}/embeddings",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"model": settings.RAG_EMBEDDING_MODEL, "input": batch, "dimensions": settings.RAG_EMBEDDING_DIM},
-        )
-        if response.status_code >= 400:
-            logger.warning(f"嵌入请求失败 status={response.status_code}")
-            raise CustomException(msg=f"嵌入服务返回 {response.status_code}: {response.text[:200]}")
-        payload = response.json()
-        vectors.extend(item["embedding"] for item in payload.get("data", []))
+    # 嵌入调用同样属于外部模型调用：受任务预算与超时约束，不能在 Agent 链路里无界等待。
+    async with asyncio.timeout(settings.RAG_EMBEDDING_TIMEOUT_SECONDS):
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
+            run = current_run.get()
+            if run is not None:
+                run.budget.consume("models")
+                await persist_reserved_budget()
+            response = await client.post(
+                f"{base_url}/embeddings",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"model": settings.RAG_EMBEDDING_MODEL, "input": batch, "dimensions": settings.RAG_EMBEDDING_DIM},
+            )
+            if response.status_code >= 400:
+                logger.warning(f"嵌入请求失败 status={response.status_code}")
+                raise CustomException(msg=f"嵌入服务返回 {response.status_code}: {response.text[:200]}")
+            payload = response.json()
+            vectors.extend(item["embedding"] for item in payload.get("data", []))
     if len(vectors) != len(texts):
         raise CustomException(msg=f"嵌入返回数量不一致：期望 {len(texts)}，实际 {len(vectors)}")
     return vectors

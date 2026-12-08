@@ -1,45 +1,48 @@
 <template>
   <section v-if="visible" class="agent-result">
-    <header class="agent-result__head">
-      <div>
-        <h4>数据结果</h4>
-        <p class="agent-result__hint">
-          仅展示证据册核验过的事实；来源批次与版本随行展示，不适用的结论不会出现在这里。
-        </p>
-      </div>
-      <ElTag v-if="status" :type="statusTagType" effect="plain" round>{{ statusLabel }}</ElTag>
-    </header>
+    <AgentArtifacts v-if="artifacts.length" :artifacts="artifacts" />
+    <template v-else>
+      <header class="agent-result__head">
+        <div>
+          <h4>数据结果</h4>
+          <p class="agent-result__hint">
+            仅展示证据册核验过的事实；来源批次与版本随行展示，不适用的结论不会出现在这里。
+          </p>
+        </div>
+        <ElTag v-if="status" :type="statusTagType" effect="plain" round>{{ statusLabel }}</ElTag>
+      </header>
 
-    <div v-if="metrics.length" class="agent-metrics" role="list">
-      <div v-for="item in metrics" :key="item.key" class="agent-metric" role="listitem">
-        <span class="agent-metric__label">{{ item.label }}</span>
-        <strong class="agent-metric__value"
-          >{{ item.value }}<small>{{ item.unit }}</small></strong
-        >
-        <span class="agent-metric__meta">{{ item.meta }}</span>
+      <div v-if="metrics.length" class="agent-metrics" role="list">
+        <div v-for="item in metrics" :key="item.key" class="agent-metric" role="listitem">
+          <span class="agent-metric__label">{{ item.label }}</span>
+          <strong class="agent-metric__value"
+            >{{ item.value }}<small>{{ item.unit }}</small></strong
+          >
+          <span class="agent-metric__meta">{{ item.meta }}</span>
+        </div>
       </div>
-    </div>
 
-    <div v-if="chart" class="agent-chart" role="img" :aria-label="chart.title">
-      <div class="agent-chart__head">
-        <strong>{{ chart.title }}</strong>
-        <span>{{ chart.unit }}</span>
+      <div v-if="chart" class="agent-chart" role="img" :aria-label="chart.title">
+        <div class="agent-chart__head">
+          <strong>{{ chart.title }}</strong>
+          <span>{{ chart.unit }}</span>
+        </div>
+        <FaECharts :options="chart.options" height="220px" inherit-theme not-merge />
       </div>
-      <FaECharts :options="chart.options" height="220px" inherit-theme not-merge />
-    </div>
 
-    <ElTable v-if="rows.length" :data="rows" size="small" class="agent-evidence-table">
-      <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
-      <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
-      <ElTableColumn prop="period" label="期间" width="100" />
-      <ElTableColumn prop="value" label="数值" width="110" align="right" />
-      <ElTableColumn prop="unit" label="单位" width="70" />
-      <ElTableColumn prop="status" label="核验" width="90" align="center">
-        <template #default="{ row }">
-          <ElTag size="small" :type="row.tag" effect="plain">{{ row.status }}</ElTag>
-        </template>
-      </ElTableColumn>
-    </ElTable>
+      <ElTable v-if="rows.length" :data="rows" size="small" class="agent-evidence-table">
+        <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
+        <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
+        <ElTableColumn prop="period" label="期间" width="100" />
+        <ElTableColumn prop="value" label="数值" width="110" align="right" />
+        <ElTableColumn prop="unit" label="单位" width="70" />
+        <ElTableColumn prop="status" label="核验" width="90" align="center">
+          <template #default="{ row }">
+            <ElTag size="small" :type="row.tag" effect="plain">{{ row.status }}</ElTag>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </template>
 
     <div v-if="knowledge.length" class="agent-knowledge">
       <strong>知识引用</strong>
@@ -65,21 +68,26 @@
 import { computed } from "vue";
 import type { EChartsOption } from "@/plugins/echarts";
 import FaECharts from "@/components/charts/fa-echarts/index.vue";
-import type { AgentEvidenceItem } from "@/api/module_ai/agent";
+import type { AgentArtifact, AgentEvidenceItem } from "@/api/module_ai/agent";
+import AgentArtifacts from "./AgentArtifacts.vue";
 
 const props = withDefaults(
   defineProps<{
     evidence?: AgentEvidenceItem[];
     verification?: AgentEvidenceItem[];
     knowledge?: Record<string, any>[];
+    artifacts?: AgentArtifact[];
   }>(),
-  { evidence: () => [], verification: () => [], knowledge: () => [] }
+  { evidence: () => [], verification: () => [], knowledge: () => [], artifacts: () => [] }
 );
 
 const items = computed(() =>
   props.evidence?.length ? props.evidence : (props.verification ?? [])
 );
-const visible = computed(() => items.value.length > 0 || (props.knowledge?.length ?? 0) > 0);
+const artifacts = computed(() => props.artifacts ?? []);
+const visible = computed(
+  () => artifacts.value.length > 0 || items.value.length > 0 || (props.knowledge?.length ?? 0) > 0
+);
 
 const status = computed(() => {
   const list = items.value;

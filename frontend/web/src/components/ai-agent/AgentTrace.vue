@@ -19,7 +19,9 @@
           <ElTag size="small" effect="plain" :type="statusTag(step.status)">{{
             statusLabel(step.status)
           }}</ElTag>
-          <span v-if="step.agent" class="agent-trace__agent">{{ step.agent }}</span>
+          <span v-if="step.domain || step.agent" class="agent-trace__agent">{{
+            step.domain || step.agent
+          }}</span>
           <span class="agent-trace__step-name">{{ step.node || step.tool || step.step_id }}</span>
           <span v-if="step.duration_ms !== undefined" class="agent-trace__duration"
             >{{ step.duration_ms }} ms</span
@@ -63,7 +65,19 @@ const hasContent = computed(
     verification.value.length > 0 ||
     !!trace.value
 );
+const STAGE_LABEL: Record<string, string> = {
+  intent: "正在识别意图",
+  plan: "正在制定计划",
+  execute: "正在查询业务数据",
+  verify: "正在核验证据",
+  synthesize: "正在组织回答",
+};
 const liveLabel = computed(() => {
+  // 阶段事件来自服务端真实执行进度，优先于步骤推断。
+  const stage = [...(props.message.stages ?? [])]
+    .reverse()
+    .find((item) => item.status === "running");
+  if (stage) return STAGE_LABEL[stage.stage] ?? "正在分析";
   const running = [...steps.value].reverse().find((step) => step.status === "running");
   return running?.node || running?.tool || "正在分析";
 });

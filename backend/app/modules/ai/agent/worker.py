@@ -13,9 +13,10 @@ from app.config.setting import settings
 from app.core.database import async_db_session
 from app.core.logger import logger
 from app.modules.ai.agent.crud import utcnow
+from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
-from app.modules.ai.harness.intent import IntentRouter
+from app.modules.ai.agent.rules import build_intent_router
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import tool_gateway
 from app.modules.ai.harness.worker import run_worker_loop
@@ -63,20 +64,27 @@ async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
             history = _history(list(reversed(rows)))
     ctx.allowed_tools = frozenset(tool_gateway.registry.authorized_names(ctx.principal))
     ctx.stream_answer = False
-    result = await run_planned_agent(
-        task.prompt,
-        model=model,
-        gateway=tool_gateway,
-        scope=dict(task.resolved_scope or {}),
-        history=history,
-        intent_router=IntentRouter(),
-        system_prompt=system_prompt,
-        checkpointer=checkpointer,
-        thread_id=f"{task.thread_id}-{generation}",
-    )
-    if session is not None:
-        await _persist_result(task, result)
-    return result
+    # 与交互式对话共用同一把会话锁：同一会话不允许任务与提问同时写入。
+    lock_token = await AgentSessionLock().acquire(task.session_id, task.owner_id)
+    if lock_token is None:
+        raise RuntimeError("会话正在执行其他请求，本次任务稍后重试")
+    try:
+        result = await run_planned_agent(
+            task.prompt,
+            model=model,
+            gateway=tool_gateway,
+            scope=dict(task.resolved_scope or {}),
+            history=history,
+            intent_router=build_intent_router(),
+            system_prompt=system_prompt,
+            checkpointer=checkpointer,
+            thread_id=f"{task.thread_id}-{generation}",
+        )
+        if session is not None:
+            await _persist_result(task, result)
+        return result
+    finally:
+        await release_safely(task.session_id, lock_token)
 
 
 async def _persist_result(task, result: dict) -> None:
@@ -99,6 +107,7 @@ async def _persist_result(task, result: dict) -> None:
                 extra={
                     "trace": result.get("trace") or {},
                     "plan": result.get("plan") or [],
+                    "artifacts": result.get("artifacts") or [],
                     "evidence": result.get("evidence") or [],
                     "verification": result.get("verification") or [],
                     "outcome": result.get("outcome") or "",

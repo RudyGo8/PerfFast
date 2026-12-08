@@ -52,6 +52,7 @@
             :evidence="evidenceMessage.evidence"
             :verification="evidenceMessage.verification"
             :knowledge="evidenceMessage.knowledge"
+            :artifacts="evidenceMessage.artifacts"
           />
           <p v-if="!traceMessage && !evidenceMessage" class="ai-notice">
             {{ busy ? "正在核验分析依据…" : "暂无实际分析依据。证据不足时无法确认业务结论。" }}
@@ -114,13 +115,15 @@
                 <AgentResultRenderer
                   v-if="
                     !message.pending &&
-                    (message.evidence?.length ||
+                    (message.artifacts?.length ||
+                      message.evidence?.length ||
                       message.verification?.length ||
                       message.knowledge?.length)
                   "
                   :evidence="message.evidence"
                   :verification="message.verification"
                   :knowledge="message.knowledge"
+                  :artifacts="message.artifacts"
                 />
               </div>
             </li>
