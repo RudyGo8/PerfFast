@@ -1170,6 +1170,10 @@
       "modeAll": "All approvers"
     },
     "index": {
+      "ai": {
+        "health": "Health check",
+        "impact": "Impact analysis"
+      },
       "labels": {
         "code": "Index Code",
         "attribute": "Attribute",

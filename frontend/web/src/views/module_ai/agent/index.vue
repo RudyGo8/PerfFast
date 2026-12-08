@@ -61,9 +61,12 @@
                 </span>
                 <span class="agent-session__body">
                   <span class="agent-session__title">{{ session.title || "未命名会话" }}</span>
-                  <span class="agent-session__meta">{{
-                    formatSessionTime(session, group.key)
-                  }}</span>
+                  <span class="agent-session__meta">
+                    <span v-if="SCENE_LABELS[store.sceneOf(session)]" class="agent-session__scene">
+                      {{ SCENE_LABELS[store.sceneOf(session)] }}
+                    </span>
+                    {{ formatSessionTime(session, group.key) }}
+                  </span>
                 </span>
               </button>
               <button
@@ -109,16 +112,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onActivated, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ChatRound, Delete, Expand, Fold, Plus, Search } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
 import type { AgentSession } from "@/api/module_ai/agent";
+import { setAgentScene } from "@/components/ai-agent/context";
 import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AiAgent" });
+
+// 完整问答页是独立场景：每次进入（含 KeepAlive 恢复）都按问答页归类。
+onMounted(() => setAgentScene("assistant"));
+onActivated(() => setAgentScene("assistant"));
+
+// 会话场景标签：页面/工作台等入口产生的会话与问答页共用同一列表，只做归类提示。
+const SCENE_LABELS: Record<string, string> = {
+  floating: "悬浮",
+  embedded: "页面",
+  workbench: "工作台",
+};
 
 const store = useAgentStore();
 const route = useRoute();
@@ -385,6 +400,15 @@ onMounted(async () => {
   margin-top: 3px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.agent-session__scene {
+  padding: 0 5px;
+  margin-right: 4px;
+  font-size: 11px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-radius: 4px;
 }
 
 .agent-session__del {

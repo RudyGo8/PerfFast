@@ -372,6 +372,10 @@ class UserService:
         user_dict.menus = menu_tree
         return user_dict
 
+    async def menus(self) -> list[MenuOutSchema]:
+        """当前用户可访问的菜单（扁平列表，含目录与按钮）；导航与引导复用同一权限口径。"""
+        return await self._load_menus()
+
     async def _load_menus(self) -> list[MenuOutSchema]:
         """加载当前用户的菜单列表（不含树形转换）。
 

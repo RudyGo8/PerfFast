@@ -44,11 +44,11 @@ import {
 import { useRoute } from "vue-router";
 import { useAgentStore, useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
-import { agentPageContext, useRouteAgentContext } from "./context";
+import { agentPageContext, setAgentScene, useRouteAgentContext } from "./context";
 import { agentOpenRequest } from "./open";
 import AgentAvatar from "./AgentAvatar.vue";
 
-withDefaults(defineProps<{ target?: string }>(), { target: "body" });
+const props = withDefaults(defineProps<{ target?: string }>(), { target: "body" });
 const emit = defineEmits<{ dockChange: [opened: boolean] }>();
 const route = useRoute();
 const user = useUserStore();
@@ -142,6 +142,9 @@ onBeforeUnmount(() => {
 
 function open() {
   if (loadError.value) AsyncWindow.value = makeWindow();
+  // 挂在 body 上是全局悬浮入口，挂到业务页 dock 容器里是页面内嵌入口；
+  // 打开时按当前入口声明场景：只影响会话归类与引导，授权仍由后端按登录会话判定。
+  setAgentScene(props.target && props.target !== "body" ? "embedded" : "floating");
   // 业务身份可能被其他页面/标签页切换；打开前重新核对，避免沿用旧身份的会话。
   void store.syncIdentity();
   loadError.value = false;

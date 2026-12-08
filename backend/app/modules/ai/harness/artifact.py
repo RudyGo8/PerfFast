@@ -5,10 +5,12 @@
 - 每类载荷都是严格模型（``extra="forbid"``、禁止 NaN/Inf），构建时即校验；
 - 产物携带 ``evidence_ids`` 与版本信息，前端可回溯到证据。
 
-载荷类型：metric_cards / table / line_chart / bar_chart / checklist / brief / evidence_list。
-其中 checklist 与 brief 由业务规则（P7.3 审查、P7.4 简报）产出，本阶段只提供契约与构建器。
+载荷类型：metric_cards / table / line_chart / bar_chart / checklist / brief / evidence_list / navigation。
+其中 checklist 与 brief 由业务规则（P7.3 审查、P7.4 简报）产出，本阶段只提供契约与构建器；
+navigation 承载「可跳转页面」，路径必须由业务侧按真实菜单与权限解析后写入。
 """
 
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Literal
@@ -23,6 +25,7 @@ ArtifactType = Literal[
     "checklist",
     "brief",
     "evidence_list",
+    "navigation",
 ]
 ArtifactStatus = Literal["verified", "partial", "insufficient"]
 Severity = Literal["block", "warn", "info"]
@@ -120,6 +123,26 @@ class EvidenceListData(_Strict):
     items: list[EvidenceRow] = Field(min_length=1, max_length=50)
 
 
+class NavigationItem(_Strict):
+    """一个可跳转页面：路径只能来自真实菜单，权限为访问该页面所需的权限标识。"""
+
+    title: str = Field(min_length=1, max_length=64)
+    path: str = Field(min_length=1, max_length=200)
+    subtitle: str = Field(default="", max_length=120)
+    reason: str = Field(default="", max_length=200)
+    permission: str = Field(default="", max_length=100)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if not self.path.startswith("/") or ".." in self.path:
+            raise ValueError("导航路径必须是站内绝对路径")
+        return self
+
+
+class NavigationData(_Strict):
+    items: list[NavigationItem] = Field(min_length=1, max_length=12)
+
+
 PAYLOADS: dict[str, type[_Strict]] = {
     "metric_cards": MetricCards,
     "table": TableData,
@@ -128,6 +151,7 @@ PAYLOADS: dict[str, type[_Strict]] = {
     "checklist": ChecklistData,
     "brief": BriefData,
     "evidence_list": EvidenceListData,
+    "navigation": NavigationData,
 }
 
 
@@ -362,3 +386,41 @@ def build_brief(sections: list[dict], *, title: str, status: ArtifactStatus = "v
         evidence_ids=[item for row in sections for item in row.get("evidence_ids") or []],
         version=version,
     )
+
+
+def build_navigation(items: list[dict], *, title: str = "可以打开这些页面", version: dict[str, str] | None = None) -> Artifact:
+    """导航产物：条目由业务侧按真实菜单与权限解析，前端只提供跳转动作。"""
+    return Artifact.build(
+        artifact_type="navigation",
+        title=title,
+        status="verified",
+        data={"items": items},
+        version=version,
+    )
+
+
+ArtifactExtractor = Callable[[dict], list[Artifact]]
+ARTIFACT_EXTRACTORS: dict[str, ArtifactExtractor] = {}
+
+
+def register_artifact_extractor(tool_name: str):
+    """登记「工具结果 → 产物」转换规则；与证据提取器同构，同一工具只允许一个。"""
+
+    def decorator(func: ArtifactExtractor) -> ArtifactExtractor:
+        if tool_name in ARTIFACT_EXTRACTORS:
+            raise ValueError(f"工具已登记产物提取器：{tool_name}")
+        ARTIFACT_EXTRACTORS[tool_name] = func
+        return func
+
+    return decorator
+
+
+def extract_artifacts(tool_name: str, payload: dict | None) -> list[Artifact]:
+    """按工具登记规则生成产物；载荷非法或未登记返回空，不影响其余产物。"""
+    extractor = ARTIFACT_EXTRACTORS.get(tool_name)
+    if extractor is None or not isinstance(payload, dict):
+        return []
+    try:
+        return extractor(payload)
+    except ValueError:
+        return []

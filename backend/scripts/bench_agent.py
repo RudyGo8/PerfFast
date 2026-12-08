@@ -70,6 +70,8 @@ DEFAULT_CASES: list[dict] = [
     {"name": "clarify", "turns": ["帮我查一下合约"]},
     {"name": "complex_parallel", "turns": ["帮我看看 26H2 的合约数量、指标数量和绩效汇总得分"]},
     {"name": "knowledge", "turns": ["知识库里有哪些制度文档？"]},
+    {"name": "todo_rule", "turns": ["我的待办有哪些？"]},
+    {"name": "navigate_rule", "turns": ["打开审批待办中心页面"]},
     {"name": "multi_turn", "turns": ["当前组织一共有多少个部门？", "那用户呢？"]},
 ]
 
@@ -91,6 +93,8 @@ _SYNTHETIC: dict[str, tuple[str, dict, list[tuple[str, str, object, str]]]] = {
         [("综合得分", "示例部门甲", 86.5, "分"), ("绩效最终得分", "示例部门甲", 88, "分"), ("综合得分", "示例部门乙", 79, "分"), ("绩效最终得分", "示例部门乙", 80, "分")],
     ),
     "perf_query_inbox": ("biz_approval_task", {"items": [], "total": 0}, [("待办/已办任务数量", "todo", 0, "条")]),
+    "perf_todo_brief": ("perf_inbox", {"summary": {"total": 2, "analyzed": 2, "overdue": 1, "due_soon": 0, "high": 1}, "items": [], "links": []}, []),
+    "perf_navigate": ("sys_menu", {"items": [], "total": 0, "query": ""}, []),
     "search_knowledge": ("ai_vector_chunk", {"hits": [], "sources": []}, []),
 }
 
@@ -108,6 +112,41 @@ def _stub_gateway() -> ToolGateway:
             if _tool == "search_knowledge":
                 return {"status": "empty", "query": kwargs.get("query", ""), "data": data}
             scope = {"dept_id": kwargs.get("dept_id"), "period_id": kwargs.get("period_id") or 3, "period_code": kwargs.get("period_code") or "26H2", "identity": {}}
+            if _tool == "perf_todo_brief":
+                # P5.4：待办摘要带服务端确定性答复与待办入口，走快速路径不调用模型。
+                return {
+                    "status": "ok",
+                    "scope": scope,
+                    "data": {
+                        "summary": data["summary"],
+                        "items": [
+                            {"key": "t1", "title": "示例合约审批", "risk": "overdue", "priority": "high", "score": 106, "waiting_days": 9, "period_end": "2026-06-30"}
+                        ],
+                        "links": [{"title": "审批待办中心", "path": "/workflow/inbox", "reason": "查看并处理全部待办"}],
+                    },
+                    "facts": [
+                        {"metric": "我的待办总数", "subject": "当前身份", "value": "2", "unit": "条", "period": "", "required_domains": ["perf"], "path": ""},
+                    ],
+                    "provenance": [{"domain": "perf", "source_system": "synthetic", "source_table": table, "snapshot_at": "2026-12-01T00:00:00+00:00", "batch_id": "26H2"}],
+                    "warnings": [],
+                    "answer": "你有 2 条待办（已分析 2 条），其中已逾期 1 条。优先处理：示例合约审批。",
+                }
+            if _tool == "perf_navigate":
+                return {
+                    "status": "ok",
+                    "scope": scope,
+                    "data": {
+                        "items": [
+                            {"title": "审批待办中心", "path": "/workflow/inbox", "category": "流程管理", "permission": "module_perf:inbox:query"}
+                        ],
+                        "total": 1,
+                        "query": kwargs.get("query", ""),
+                    },
+                    "facts": [],
+                    "provenance": [{"domain": "perf", "source_system": "synthetic", "source_table": table, "snapshot_at": "2026-12-01T00:00:00+00:00", "batch_id": "live"}],
+                    "warnings": [],
+                    "answer": "为你找到 1 个可访问页面：审批待办中心。可在下方卡片中直接打开。",
+                }
             return {
                 "status": "ok",
                 "scope": scope,

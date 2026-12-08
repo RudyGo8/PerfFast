@@ -22,6 +22,15 @@
         <ElTag v-if="item.attribute" size="small" type="warning" effect="plain">
           {{ item.attribute }}
         </ElTag>
+        <!-- AI 辅助：复用全局悬浮助手，不另建聊天界面；权限以服务端判定为准 -->
+        <span v-if="item.id != null" class="ml-auto flex gap-2">
+          <ElButton size="small" plain :icon="MagicStick" @click="ask('health')">
+            {{ t("module_perf.index.ai.health") }}
+          </ElButton>
+          <ElButton size="small" plain :icon="Connection" @click="ask('impact')">
+            {{ t("module_perf.index.ai.impact") }}
+          </ElButton>
+        </span>
       </div>
 
       <ElDescriptions :column="1" border size="small">
@@ -108,13 +117,15 @@
 <script setup lang="ts">
 defineOptions({ name: "PerfIndexDetailDrawer" });
 
+import { Connection, MagicStick } from "@element-plus/icons-vue";
 import type { PerfIndexItem } from "@/api/module_perf/index";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
-import { ElDescriptions, ElDescriptionsItem, ElEmpty, ElTag } from "element-plus";
+import { ElButton, ElDescriptions, ElDescriptionsItem, ElEmpty, ElTag } from "element-plus";
+import { requestAgentOpen } from "@/components/ai-agent/open";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexVersionHistory from "./index-version-history.vue";
 
-defineProps<{
+const props = defineProps<{
   item?: PerfIndexItem | null;
   title?: string;
 }>();
@@ -122,4 +133,22 @@ defineProps<{
 const visible = defineModel<boolean>({ default: false });
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
+
+/** 打开智标：把指标主键作为业务实体随问题发送，数值与结论仍由后端按真实数据生成。 */
+function ask(kind: "health" | "impact") {
+  const item = props.item;
+  if (!item?.id) return;
+  const label = `${item.name}（${item.code || `ID ${item.id}`}）`;
+  requestAgentOpen({
+    prompt:
+      kind === "health"
+        ? `诊断指标${label}的健康度，说明评分规则、问题清单和优化建议。`
+        : `分析指标${label}变更或废弃会影响哪些战略、经营合约和数据需求，区分已确认影响与潜在风险。`,
+    context: {
+      page: "ModulePerfIndexLibrary",
+      entity: "index",
+      filters: { index_id: String(item.id) },
+    },
+  });
+}
 </script>

@@ -10,7 +10,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
@@ -27,6 +27,8 @@ from app.modules.perf.approval.model import (
 from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.audit.model import AuditLogModel
+from app.modules.perf.contract.contract_schema import ContractQueryParam
+from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
 from app.modules.perf.dashboard.dashboard_service import DashboardService
 from app.modules.perf.inbox.constants import KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO
@@ -292,6 +294,61 @@ async def test_permission_isolation_between_users(db, super_auth):
     assert "runtime_flow" not in {item.biz_type for item in page.items}
     assert (await _service(db, other, {"emt"}).page(KIND_DONE, page_no=1, page_size=20)).total == 0
     assert (await _service(db, other, {"emt"}).page(KIND_INITIATED, page_no=1, page_size=20)).total == 0
+
+
+async def test_department_options_follow_visible_inbox_items(db, super_auth):
+    await _seed(db)
+    db.add_all([
+        DeptModel(id=2, name="研发部", code="dept2"),
+        DeptModel(id=5, name="运营部", code="dept5"),
+    ])
+    await db.flush()
+
+    service = _service(db, super_auth, {"emt"})
+    options = await service.dept_options(KIND_TODO)
+    assert [(option.id, option.name) for option in options] == [(2, "研发部")]
+    assert await service.dept_options(KIND_INITIATED) == []
+
+
+async def test_contract_approval_flag_checks_current_identity(db):
+    await _seed(db)
+    db.add_all([
+        UserModel(id=90, name="审批人", username="multi_role_approver", password="unused"),
+        RoleModel(id=90, code="coo", name="COO"),
+        RoleModel(id=91, code="ceo", name="CEO"),
+        ApprovalInstanceModel(
+            id=3, biz_type="contract", biz_id=4, dept_id=5, period_id=1, status="pending",
+            definition_snapshot={"nodes": [{
+                "key": "coo_review", "type": "APPROVAL", "name": "COO审批",
+                "handler": {"mode": "ROLE", "role_codes": ["coo"]},
+                "operations": ["approve", "reject"],
+            }]},
+        ),
+    ])
+    await db.flush()
+    db.add_all([
+        UserRolesModel(user_id=90, role_id=90),
+        UserRolesModel(user_id=90, role_id=91),
+        ApprovalNodeModel(
+            id=3, instance_id=3, seq=1, node_code="coo", node_key="coo_review", status="pending",
+            operation_whitelist={"operations": ["approve", "reject"]},
+        ),
+        WorkflowTaskModel(instance_id=3, node_id=3, assignee_id=90, assignee_role="coo", candidate_key="user:90"),
+    ])
+    await db.flush()
+
+    contract = await db.get(ContractModel, 4)
+    auth = AuthSchema(user=CoreUserSchema(id=90), identity={"kind": "role", "role_code": "ceo"})
+    service = ContractService(auth, db)
+    assert not (await service._access_flags([contract]))[4]["can_approve"]
+    search = ContractQueryParam(todo=True)
+    conditions = await service._build_conditions(search)
+    assert (await db.scalars(select(ContractModel.id).where(*conditions))).all() == []
+
+    auth.identity = {"kind": "role", "role_code": "coo"}
+    assert (await service._access_flags([contract]))[4]["can_approve"]
+    conditions = await service._build_conditions(search)
+    assert (await db.scalars(select(ContractModel.id).where(*conditions))).all() == [4]
 
 
 async def test_done_and_initiated_share_one_projection(db, super_auth):

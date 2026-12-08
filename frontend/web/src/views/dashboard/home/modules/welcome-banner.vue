@@ -37,7 +37,9 @@ const basicInfo = computed(() => userStore.basicInfo);
 const displayName = computed(() => basicInfo.value?.name || basicInfo.value?.username || "-");
 
 const roles = computed(() => [
-  ...new Set(basicInfo.value?.role_names?.filter((value): value is string => !!value) ?? []),
+  ...new Set(
+    basicInfo.value?.roles?.flatMap((role) => (role.duty_code && role.name ? [role.name] : []))
+  ),
 ]);
 const deptName = computed(() => basicInfo.value?.dept_name);
 

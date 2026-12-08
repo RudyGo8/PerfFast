@@ -48,6 +48,8 @@ def _knowledge_evidence(payload: dict) -> dict:
             "page_number": hit.get("page_number"),
             "text": hit.get("parent_text") or hit.get("text") or "",
             "chunk_id": hit.get("chunk_id") or "",
+            # 来源版本：检索返回的真实入库时间，用于区分同一文件的不同批次。
+            "indexed_at": hit.get("indexed_at") or "",
         }
         for hit in hits
     ]

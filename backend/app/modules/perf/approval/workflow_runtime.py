@@ -227,6 +227,26 @@ class WorkflowRuntimeEngine:
     # ------------------------------------------------------------------ #
     # 公共入口
     # ------------------------------------------------------------------ #
+    async def can_act_on_task(
+        self,
+        db: AsyncSession,
+        *,
+        instance: ApprovalInstanceModel,
+        node: ApprovalNodeModel,
+        task: WorkflowTaskModel,
+        operator: PersonRef,
+        action: str,
+    ) -> bool:
+        """供业务页面按执行时的节点规则判断是否显示操作。"""
+        self._require_dependencies()
+        assert self.checker is not None
+        if action not in ((node.operation_whitelist or {}).get("operations") or []):
+            return False
+        context = await self._build_context(db, self._adapter(instance.biz_type), instance, None)
+        return await self.checker.check_task(
+            db, task=self._task_snapshot(task, node), operator=operator, action=action, context=context
+        )
+
     async def start(
         self,
         db: AsyncSession,

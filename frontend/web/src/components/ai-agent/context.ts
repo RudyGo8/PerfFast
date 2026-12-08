@@ -2,9 +2,15 @@
  * AI 页面上下文：页面只发布结构化范围，不复制业务响应、不触发业务请求。
  * 上下文仅作为理解问题的提示，数据权限与身份最终由后端按登录会话判定。
  */
-import { onActivated, onBeforeUnmount, onDeactivated, reactive, readonly, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, reactive, readonly, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
+
+/**
+ * 入口场景：完整问答页 / 全局悬浮 / 工作台 / 业务页内嵌。
+ * 只用于会话归类与引导，不参与任何授权判定（授权始终按登录会话在后端重新计算）。
+ */
+export type AgentScene = "assistant" | "floating" | "workbench" | "embedded";
 
 export interface AgentPageContext {
   page?: string;
@@ -12,6 +18,16 @@ export interface AgentPageContext {
   path?: string;
   entity?: string;
   filters?: Record<string, string>;
+}
+
+const scene = ref<AgentScene>("assistant");
+
+export function setAgentScene(next: AgentScene): void {
+  scene.value = next;
+}
+
+export function getAgentScene(): AgentScene {
+  return scene.value;
 }
 
 const state = reactive<AgentPageContext>({});

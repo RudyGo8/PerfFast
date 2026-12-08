@@ -33,6 +33,9 @@ from app.modules.perf.strategy.strategy_service import StrategyService
 
 from .agents import register_perf_agents
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
+from .metric import register_metric_tools
+from .navigation import NAVIGATION_TOOL, register_navigation_tool
+from .rules import register_perf_intent_rules
 from .schemas import (
     ContractDetailInput,
     ContractQueryInput,
@@ -47,6 +50,7 @@ from .schemas import (
     SummaryQueryInput,
     UserQueryInput,
 )
+from .todo import TODO_BRIEF_TOOL, register_todo_tool
 
 PERF_DOMAIN = frozenset({"perf"})
 
@@ -299,7 +303,8 @@ async def _query_inbox(**kwargs) -> dict:
         return ok_payload(
             scope,
             {"items": [_dump(item) for item in result.items], "total": result.total},
-            source_table="biz_approval_task",
+            # 待办是「审批引擎 + 业务表投影」的联合视图，没有单一物理表，用逻辑来源标识。
+            source_table="perf_inbox",
             facts=[fact("待办/已办任务数量", data.kind, result.total, "条")],
         )
     except Exception as exc:
@@ -452,7 +457,12 @@ def register_perf_tools() -> None:
                 evidence_domains=PERF_DOMAIN,
             )
         )
-    for name in TOOL_NAMES:
+    # 导航与待办摘要同样走统一事实提取（导航无事实，返回空集合）。
+    for name in (*TOOL_NAMES, NAVIGATION_TOOL, TODO_BRIEF_TOOL):
         if name not in EXTRACTORS:
             register_evidence_extractor(name)(_facts_extractor)
+    register_navigation_tool()
+    register_todo_tool()
+    register_metric_tools()
+    register_perf_intent_rules()
     register_perf_agents()

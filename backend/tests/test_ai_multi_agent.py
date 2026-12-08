@@ -380,7 +380,13 @@ def test_skill_catalog_matches_unowned_tools_without_ownership_filter():
 
 
 def test_skill_metadata_declares_agent_and_scenarios():
+    """Skill 归属必须指向已登记的智能体，避免出现没有执行主体的技能。"""
+    from app.modules.ai.harness.agents import AGENT_REGISTRY
+    from app.modules.perf.ai_tools import register_perf_tools
+
+    register_perf_tools()
+    registered = set(AGENT_REGISTRY.all())
     catalog = SkillCatalog()
     for item in catalog.describe():
         assert item["agents"] and item["scenarios"], item["name"]
-        assert item["agents"][0] in {"index", "contract", "evaluation", "analytics", "data", "knowledge"}
+        assert set(item["agents"]).issubset(registered), item["name"]

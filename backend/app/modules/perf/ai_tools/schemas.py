@@ -47,6 +47,8 @@ class PerfToolResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     error: str | None = None
     error_type: str | None = None
+    # 服务端确定性答复正文：仅用于「结果本身就是可信文本」的只读工具（导航、待办摘要）。
+    answer: str | None = None
 
 
 class _Limit(BaseModel):

@@ -69,7 +69,7 @@ defineOptions({
 });
 
 import { useIntervalFn } from "@vueuse/core";
-import { computed, h, onMounted, ref } from "vue";
+import { computed, h, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElTag } from "element-plus";
 import PerfInboxAPI, {
@@ -80,7 +80,6 @@ import PerfInboxAPI, {
   type PerfInboxMeta,
   type PerfInboxQuery,
 } from "@/api/module_perf/inbox";
-import PerfDeptAPI, { type PerfDeptItem } from "@/api/module_perf/dept";
 import PerfPeriodAPI, { type PerfPeriodItem } from "@/api/module_perf/period";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
@@ -349,6 +348,7 @@ async function loadCounts() {
 }
 
 let notificationRevision: number | undefined;
+const deptOptionsRevision = ref(0);
 let checkingRevision = false;
 const {
   isActive: pollingNotifications,
@@ -363,7 +363,10 @@ async function checkNotifications() {
     const revision = (await PerfInboxAPI.notificationRevision()).data.data;
     const changed = notificationRevision !== undefined && notificationRevision !== revision;
     notificationRevision = revision;
-    if (changed && pollingNotifications.value) await Promise.all([loadCounts(), refreshData()]);
+    if (changed && pollingNotifications.value) {
+      deptOptionsRevision.value++;
+      await Promise.all([loadCounts(), refreshData()]);
+    }
   } catch {
     // 短暂的轮询失败交给下一轮，当前列表仍可手动刷新。
   } finally {
@@ -386,32 +389,36 @@ async function loadMeta() {
   }
 }
 
-async function loadOptions() {
+async function loadPeriodOptions() {
   try {
     const response = await PerfPeriodAPI.listPeriod({ page_no: 1, page_size: 100 });
     periodOptions.value = response.data.data.items ?? [];
   } catch {
     periodOptions.value = [];
   }
-  try {
-    const response = await PerfDeptAPI.treeDept();
-    deptOptions.value = flattenDepts(response.data.data ?? []);
-  } catch {
-    deptOptions.value = [];
-  }
 }
 
-function flattenDepts(items: PerfDeptItem[]): { id: number; name: string }[] {
-  const result: { id: number; name: string }[] = [];
-  for (const item of items) {
-    if (item.id && item.name) result.push({ id: item.id, name: item.name });
-    if (item.children?.length) result.push(...flattenDepts(item.children));
-  }
-  return result;
-}
+watch(
+  [activeKind, deptOptionsRevision],
+  async ([kind], [previousKind], onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    if (kind !== previousKind) deptOptions.value = [];
+    try {
+      const response = await PerfInboxAPI.deptOptions(kind);
+      if (current) deptOptions.value = response.data.data ?? [];
+    } catch {
+      // 筛选项加载失败时仍可查询列表。
+    }
+  },
+  { immediate: true }
+);
 
 async function handleKindChange(name: string | number) {
   activeKind.value = name as PerfInboxKind;
+  delete searchForm.value.dept_id;
   replaceSearchParams(searchParams());
   await getData();
 }
@@ -448,6 +455,6 @@ async function openDetail(row: PerfInboxItem) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadCounts(), loadMeta(), loadOptions()]);
+  await Promise.all([loadCounts(), loadMeta(), loadPeriodOptions()]);
 });
 </script>

@@ -42,6 +42,7 @@ class RagHitOut(BaseModel):
     file_type: str = ""
     page_number: int = 0
     parent_text: str = Field(default="", description="回溯到的父块正文，供引用时补全上下文")
+    indexed_at: str = Field(default="", description="该来源批次的入库时间，作为可引用的版本标识")
 
 
 class RagSearchOut(BaseModel):

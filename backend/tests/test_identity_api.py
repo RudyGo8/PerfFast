@@ -12,6 +12,10 @@ import asyncio
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
 from app.config.setting import settings
 from app.modules.perf.org.model import DeptProfileModel, UserRoleDeptModel
 from app.modules.perf.org_mapping.crud import current_period
@@ -20,9 +24,6 @@ from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleDeptsModel, RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from app.utils.password_util import PwdUtil
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 MULTI_USER = "identity_multi"
 MULTI_PASSWORD = "Identity@123"
@@ -270,6 +271,9 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     assert len(keys) == 2, data
     assert data["active"] == keys[0]
     assert test_client.get("/perf/user/list", headers=headers).status_code == 403
+    assert test_client.get("/perf/dept/tree", headers=headers).status_code == 403
+    dept_options = test_client.get("/perf/inbox/dept-options", params={"kind": "todo"}, headers=headers)
+    assert dept_options.status_code == 200, dept_options.text
     assert data["default_key"] == keys[0]
 
     switched = test_client.post(
@@ -277,6 +281,9 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     )
     assert switched.status_code == 200, switched.text
     assert switched.json()["data"]["active"] == keys[1]
+    reloaded = test_client.get("/perf/user/identity/options", headers=headers)
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["data"]["active"] == keys[1]
 
     current = test_client.get("/system/user/current/info", headers=headers)
     assert current.status_code == 200, current.text

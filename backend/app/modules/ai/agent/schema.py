@@ -6,14 +6,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.base_schema import BaseSchema
 
+SCENES = frozenset({"assistant", "floating", "workbench", "embedded"})
+
 
 def _bounded_context(value: dict) -> dict:
-    """页面上下文只接受小型结构化对象，避免客户端塞入超大载荷。"""
+    """页面上下文只接受小型结构化对象，避免客户端塞入超大载荷。
+
+    场景标识在这里统一收敛：入口只能声明是哪个场景，未知值按完整问答页处理，
+    身份、部门与周期等上下文仍由后端按登录会话重新校验。
+    """
     import json
 
     if len(json.dumps(value, ensure_ascii=False)) > 4000:
         raise ValueError("页面上下文过大")
-    return value
+    scene = value.get("scene")
+    return {**value, "scene": scene if isinstance(scene, str) and scene in SCENES else "assistant"}
 
 
 class AgentSessionCreateSchema(BaseModel):
@@ -108,6 +115,31 @@ class AgentChatResponseSchema(BaseModel):
     error: str | None = None
 
 
+class AgentSuggestionRequestSchema(BaseModel):
+    """快捷提问请求：只需要页面上下文，身份与权限取当前登录会话。"""
+
+    page_context: dict = Field(default_factory=dict, description="页面上下文")
+
+    @field_validator("page_context")
+    @classmethod
+    def bounded_context(cls, value: dict) -> dict:
+        return _bounded_context(value)
+
+
+class AgentSuggestionOutSchema(BaseModel):
+    """一条快捷提问。"""
+
+    id: str
+    label: str
+    prompt: str
+
+
+class AgentSuggestionListOutSchema(BaseModel):
+    """快捷提问列表；items 已按当前身份权限过滤。"""
+
+    items: list[AgentSuggestionOutSchema] = Field(default_factory=list)
+
+
 class AgentTaskCreateSchema(BaseModel):
     """创建持久 Agent 任务。"""
 
@@ -123,6 +155,11 @@ class AgentTaskCreateSchema(BaseModel):
         if not value:
             raise ValueError("任务请求不能为空")
         return value
+
+    @field_validator("page_context")
+    @classmethod
+    def bounded_context(cls, value: dict) -> dict:
+        return _bounded_context(value)
 
 
 class AgentTaskOutSchema(BaseModel):

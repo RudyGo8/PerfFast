@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config.setting import settings
 from app.core.exceptions import CustomException
 from app.modules.ai.rag.chunker import lexical_embedding, split_document
-from app.modules.ai.rag.embedding import embed_texts, check_dimension
+from app.modules.ai.rag.embedding import check_dimension, embed_texts
 from app.modules.ai.rag.store import VectorStore
 
 
@@ -98,7 +98,10 @@ class RagService:
         parent_ids = sorted({hit["parent_chunk_id"] for hit in hits if hit.get("parent_chunk_id")})
         parents = await VectorStore.load_parents(db, tenant_id=tenant, parent_ids=parent_ids)
         for hit in hits:
-            hit["parent_text"] = parents.get(hit.get("parent_chunk_id", ""), "")
+            parent = parents.get(hit.get("parent_chunk_id", "")) or {}
+            hit["parent_text"] = parent.get("text", "")
+            # 入库时间作为可引用的来源版本：同一文件重传后时间会变化，能区分是新版本。
+            hit["indexed_at"] = parent.get("indexed_at", "")
         return {"hits": hits, "sources": sorted({hit["filename"] for hit in hits})}
 
     @staticmethod

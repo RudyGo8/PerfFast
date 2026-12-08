@@ -32,7 +32,17 @@ export type AgentArtifactType =
   | "bar_chart"
   | "checklist"
   | "brief"
-  | "evidence_list";
+  | "evidence_list"
+  | "navigation";
+
+/** 导航条目：path 由后端按真实菜单与权限解析，前端只负责跳转。 */
+export interface AgentNavigationItem {
+  title: string;
+  path: string;
+  subtitle?: string;
+  reason?: string;
+  permission?: string;
+}
 
 export interface AgentArtifact {
   artifact_id: string;
@@ -197,6 +207,13 @@ export interface AgentStreamPayload {
   page_context?: Record<string, any>;
 }
 
+/** 角色化快捷提问：后端按当前身份权限与页面场景生成，已过滤无权能力。 */
+export interface AgentSuggestion {
+  id: string;
+  label: string;
+  prompt: string;
+}
+
 export const AgentAPI = {
   createSession(data: { title?: string; page_context?: Record<string, any> }) {
     return request<ApiResponse<AgentSession>>({
@@ -246,6 +263,13 @@ export const AgentAPI = {
       method: "post",
       data,
       timeout: 0,
+    });
+  },
+  suggestions(pageContext: Record<string, any>) {
+    return request<ApiResponse<{ items: AgentSuggestion[] }>>({
+      url: `${API_PATH}/suggestions`,
+      method: "post",
+      data: { page_context: pageContext },
     });
   },
   tasks: {

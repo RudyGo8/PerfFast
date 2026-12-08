@@ -249,6 +249,7 @@ export interface roleSelectorType {
   id?: number;
   name?: string;
   code?: string;
+  duty_code?: string | null;
   status?: number;
   description?: string;
   menus?: MenuForm[];

@@ -1170,6 +1170,10 @@
       "modeAll": "会签"
     },
     "index": {
+      "ai": {
+        "health": "健康度诊断",
+        "impact": "变更影响"
+      },
       "labels": {
         "code": "指标编号",
         "attribute": "指标属性",

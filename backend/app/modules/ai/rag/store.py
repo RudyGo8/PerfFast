@@ -186,12 +186,20 @@ class VectorStore:
         return VectorStore._merge(dense_hits, sparse_hits, top_k)
 
     @staticmethod
-    async def load_parents(db: AsyncSession, *, tenant_id: str, parent_ids: list[str]) -> dict[str, str]:
-        """按父块 ID 取回完整上下文，供检索结果回溯。"""
+    async def load_parents(db: AsyncSession, *, tenant_id: str, parent_ids: list[str]) -> dict[str, dict]:
+        """按父块 ID 取回完整上下文与入库时间，供检索结果回溯与来源版本标注。"""
         if not parent_ids:
             return {}
-        statement = select(VectorParentChunkModel.chunk_id, VectorParentChunkModel.text).where(
+        statement = select(
+            VectorParentChunkModel.chunk_id, VectorParentChunkModel.text, VectorParentChunkModel.created_time
+        ).where(
             VectorParentChunkModel.tenant_id == _require_tenant(tenant_id),
             VectorParentChunkModel.chunk_id.in_(parent_ids),
         )
-        return {row[0]: row[1] for row in (await db.execute(statement)).all()}
+        return {
+            row.chunk_id: {
+                "text": row.text,
+                "indexed_at": row.created_time.isoformat() if row.created_time else "",
+            }
+            for row in (await db.execute(statement)).all()
+        }

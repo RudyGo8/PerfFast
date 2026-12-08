@@ -9,6 +9,19 @@
       <div v-if="!store.messages.length" class="agent-chat__welcome">
         <AgentAvatar class="agent-chat__welcome-avatar" />
         <h2>我们从哪里开始？</h2>
+        <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
+        <div v-if="store.suggestions.length" class="agent-chat__suggestions">
+          <button
+            v-for="item in store.suggestions"
+            :key="item.id"
+            type="button"
+            class="agent-chat__suggestion"
+            :disabled="store.busy"
+            @click="ask(item.prompt)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </div>
 
       <template v-for="message in store.messages" :key="message.id">
@@ -124,6 +137,12 @@ async function submit() {
   await store.send(text);
 }
 
+/** 快捷提问与手动输入走同一条 SSE 链路，不额外增加模型调用。 */
+async function ask(prompt: string) {
+  if (store.busy || !prompt) return;
+  await store.send(prompt);
+}
+
 function scrollToBottom() {
   void nextTick(() => {
     const element = scroller.value;
@@ -138,6 +157,7 @@ watch(() => {
 
 onMounted(() => {
   if (!store.sessions.length) void store.loadSessions();
+  void store.loadSuggestions();
   scrollToBottom();
 });
 </script>
@@ -197,6 +217,40 @@ onMounted(() => {
   font-weight: 600;
   color: var(--el-text-color-primary);
   letter-spacing: -0.3px;
+}
+
+.agent-chat__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  max-width: 640px;
+  margin: 18px auto 0;
+}
+
+.agent-chat__suggestion {
+  padding: 7px 14px;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.agent-chat__suggestion:hover:not(:disabled) {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.agent-chat__suggestion:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .agent-chat__user {

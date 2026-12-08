@@ -6,7 +6,7 @@
 
 import re
 
-from app.modules.ai.harness.intent import IntentDecision, IntentRouter
+from app.modules.ai.harness.intent import IntentDecision, IntentRouter, RuleDecider, RuleMatcher
 
 GREETING = re.compile(r"^\s*(你好|您好|哈喽|嗨|在吗|hi|hello|hey)[\s!！。,.，?？~～]*$", re.IGNORECASE)
 THANKS = re.compile(r"^\s*(谢谢|多谢|感谢|辛苦了|thanks|thank you|thx)[\s!！。,.，?？~～]*$", re.IGNORECASE)
@@ -30,10 +30,21 @@ def _general(goal: str):
     return decide
 
 
+# 业务模块登记的确定性规则（如待办、导航）：只声明匹配与决策，不改变通用规则。
+_BUSINESS_RULES: dict[str, tuple[RuleMatcher, RuleDecider]] = {}
+
+
+def register_business_rule(name: str, match: RuleMatcher, decide: RuleDecider) -> None:
+    """业务侧登记意图规则；同名重复登记以最后一次为准，避免重复启动叠加规则。"""
+    _BUSINESS_RULES[name] = (match, decide)
+
+
 def build_intent_router() -> IntentRouter:
-    """默认意图路由：规则优先，未命中再交给模型分类。"""
+    """默认意图路由：通用规则 → 业务规则 → 未命中交给模型分类。"""
     router = IntentRouter()
     router.add_rule("greeting", lambda text, history, context: bool(GREETING.match(text)), _general("greeting"))
     router.add_rule("thanks", lambda text, history, context: bool(THANKS.match(text)), _general("thanks"))
     router.add_rule("capability", lambda text, history, context: _is_capability(text), _general("capability"))
+    for name, (match, decide) in _BUSINESS_RULES.items():
+        router.add_rule(name, match, decide)
     return router

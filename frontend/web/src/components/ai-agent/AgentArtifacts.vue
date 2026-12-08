@@ -84,11 +84,22 @@
           <p>{{ section.content }}</p>
         </section>
       </article>
+
+      <ul v-else-if="artifact.type === 'navigation'" class="agent-artifact__nav">
+        <li v-for="item in artifact.data.items" :key="item.path">
+          <span class="agent-artifact__nav-main">
+            <strong>{{ item.title }}</strong>
+            <small>{{ [item.subtitle, item.path].filter(Boolean).join(" · ") }}</small>
+          </span>
+          <ElButton size="small" type="primary" plain @click="openPage(item.path)"> 打开 </ElButton>
+        </li>
+      </ul>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useRouter } from "vue-router";
 import type { EChartsOption } from "@/plugins/echarts";
 import FaECharts from "@/components/charts/fa-echarts/index.vue";
 import type { AgentArtifact } from "@/api/module_ai/agent";
@@ -96,6 +107,14 @@ import type { AgentArtifact } from "@/api/module_ai/agent";
 withDefaults(defineProps<{ artifacts?: AgentArtifact[] }>(), {
   artifacts: () => [],
 });
+
+const router = useRouter();
+
+/** 跳转动作只消费后端下发的站内路径，前端不拼路由、不判断权限。 */
+function openPage(path: string) {
+  if (!path.startsWith("/")) return;
+  void router.push(path);
+}
 
 const STATUS_LABEL: Record<string, string> = {
   verified: "已核验",
@@ -259,5 +278,44 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   line-height: 1.7;
   color: var(--el-text-color-secondary);
   white-space: pre-wrap;
+}
+
+.agent-artifact__nav {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.agent-artifact__nav li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.agent-artifact__nav li + li {
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.agent-artifact__nav-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-artifact__nav-main strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.agent-artifact__nav-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 </style>

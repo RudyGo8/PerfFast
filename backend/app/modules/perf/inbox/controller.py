@@ -19,6 +19,7 @@ from app.modules.perf.approval.workflow_notification import workflow_notificatio
 from .constants import PERM_INBOX_QUERY
 from .schema import (
     InboxCountSchema,
+    InboxDeptOptionSchema,
     InboxDetailSchema,
     InboxItemSchema,
     InboxMetaSchema,
@@ -27,6 +28,19 @@ from .schema import (
 from .service import InboxService
 
 InboxRouter = APIRouter(route_class=OperationLogRoute, prefix="/inbox", tags=["审批待办中心"])
+
+
+@InboxRouter.get(
+    "/dept-options",
+    summary="查询当前分类可见的责任部门",
+    response_model=ResponseSchema[list[InboxDeptOptionSchema]],
+)
+async def get_inbox_dept_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    kind: Annotated[str, Query(description="分类（todo/done/initiated/cc）")],
+) -> JSONResponse:
+    return SuccessResponse(data=await InboxService(auth, db).dept_options(kind))
 
 
 @InboxRouter.get(

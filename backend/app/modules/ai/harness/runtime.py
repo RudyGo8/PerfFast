@@ -25,7 +25,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
 from app.modules.ai.harness.agents import AGENT_REGISTRY, AgentRegistry, SubAgentResult, dispatch_plan
-from app.modules.ai.harness.artifact import build_from_evidence
+from app.modules.ai.harness.artifact import build_from_evidence, extract_artifacts
 from app.modules.ai.harness.contracts import MANAGER, BudgetExceeded, RunContext, current_run
 from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook, format_fact
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
@@ -402,6 +402,27 @@ def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
     if any(book.verify(claim) != "verified" for claim in book.claims()):
         return None
     return "；".join(format_fact(item).removeprefix("- ").split("（依据")[0].strip() for item in book.items) + "。"
+
+
+def direct_answer(state: PlannedState) -> str | None:
+    """工具自带确定性答复：快速路径且全部步骤完成时才采纳，避免跳过证据核验。
+
+    只用于「结果本身就是服务端确定性文本」的只读工具（导航、待办摘要），
+    工具未提供答复时返回 None，仍走证据与模型编排。
+    """
+    if state.get("trace", {}).get("plan_mode") != "fast":
+        return None
+    results = state.get("results") or []
+    if not results or any(step.get("status") != "completed" for step in state.get("plan", [])):
+        return None
+    texts = []
+    for record in results:
+        payload = _payload(record.get("result")) or {}
+        text = payload.get("answer")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        texts.append(text.strip())
+    return "\n".join(dict.fromkeys(texts))
 
 
 def build_planned_workflow(
@@ -885,6 +906,13 @@ def build_planned_workflow(
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
         version = next((item.version for item in book.items if item.version), {})
         artifacts = build_from_evidence(book, version=version)
+        # 工具登记的产物（如导航）与证据产物同批下发：前者由业务侧校验过路径与权限。
+        known = {artifact.artifact_id for artifact in artifacts}
+        for record in state.get("results", []):
+            for artifact in extract_artifacts(record.get("tool_name", ""), _payload(record.get("result"))):
+                if artifact.artifact_id not in known:
+                    known.add(artifact.artifact_id)
+                    artifacts.append(artifact)
         trace["artifacts"] = [artifact.artifact_id for artifact in artifacts]
         instructions = system_prompt + (f"\n业务方法：\n{ctx.skill_instructions}" if ctx.skill_instructions else "")
         if tail:
@@ -893,7 +921,7 @@ def build_planned_workflow(
             # 产物先于正文下发：前端可以边出正文边渲染卡片与表格。
             for artifact in artifacts:
                 await ctx.emit({"type": "artifact", "artifact": artifact.model_dump()})
-        answer = simple_answer(state, book)
+        answer = simple_answer(state, book) or direct_answer(state)
         trace["grounding"] = "deterministic"
         emitted = False
         if answer is None:

@@ -17,10 +17,13 @@ from .schema import (
     AgentSessionCreateSchema,
     AgentSessionOutSchema,
     AgentSessionUpdateSchema,
+    AgentSuggestionListOutSchema,
+    AgentSuggestionRequestSchema,
     AgentTaskCreateSchema,
     AgentTaskOutSchema,
 )
 from .service import AgentChatService, AgentSessionService, AgentTaskService
+from .suggestions import build_suggestions
 
 AgentRouter = APIRouter(route_class=OperationLogRoute, prefix="/agent", tags=["AI Agent"])
 
@@ -80,6 +83,16 @@ async def delete_session_controller(
     for session_id in session_ids:
         await service.delete(session_id)
     return SuccessResponse(data=None, msg="删除会话成功")
+
+
+@AgentRouter.post("/suggestions", summary="获取当前页面快捷提问", response_model=ResponseSchema[AgentSuggestionListOutSchema])
+async def get_suggestions_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([QUERY_PERMISSION]))],
+    data: Annotated[AgentSuggestionRequestSchema, Body(description="页面上下文")],
+) -> JSONResponse:
+    # 纯规则计算：不查库、不调用模型，按当前身份权限过滤。
+    items = build_suggestions(auth, data.page_context)
+    return SuccessResponse(data=AgentSuggestionListOutSchema(items=items), msg="获取快捷提问成功")
 
 
 @AgentRouter.post("/chat", summary="Agent 非流式对话", response_model=ResponseSchema[AgentChatResponseSchema])

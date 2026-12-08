@@ -11,9 +11,19 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
     (
         "index",
         "智标",
-        "指标检索、指标详情与指标口径说明；指标推荐与治理待 P6 工具落地。",
-        frozenset({"perf_query_indexes", "perf_index_detail"}),
-        frozenset({"index-management"}),
+        "指标语义检索、智能查重、指标推荐、健康度诊断与变更影响分析；只读，不引导数据、不改主数据。",
+        frozenset(
+            {
+                "perf_query_indexes",
+                "perf_index_detail",
+                "perf_metric_search",
+                "perf_metric_duplicates",
+                "perf_metric_recommend",
+                "perf_metric_quality",
+                "perf_metric_impact",
+            }
+        ),
+        frozenset({"index-management", "metric-governance"}),
         "module_perf:index:query",
     ),
     (
@@ -43,17 +53,26 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
     (
         "data",
         "智数",
-        "组织、用户、周期与流程待办的数据查询与证据核对；跨多个资源，权限由各工具声明。",
+        "组织、用户、周期与流程待办的数据查询、待办风险与优先级汇总；跨多个资源，权限由各工具声明。",
         frozenset(
             {
                 "perf_query_periods",
                 "perf_query_org",
                 "perf_query_users",
                 "perf_query_inbox",
+                "perf_todo_brief",
             }
         ),
-        frozenset({"data-query"}),
+        frozenset({"data-query", "todo-assistant"}),
         "",
+    ),
+    (
+        "navigator",
+        "智导",
+        "按真实菜单与权限定位业务页面；只返回当前身份可访问的站内路由。",
+        frozenset({"perf_navigate"}),
+        frozenset({"navigation"}),
+        "module_ai:agent:query",
     ),
 )
 

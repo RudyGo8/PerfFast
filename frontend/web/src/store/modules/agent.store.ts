@@ -19,11 +19,12 @@ import AgentAPI, {
   type AgentSkillLoad,
   type AgentStageEvent,
   type AgentSubTask,
+  type AgentSuggestion,
   type AgentTask,
   type AgentTrace,
   type AgentTraceStep,
 } from "@/api/module_ai/agent";
-import { agentPageContext } from "@/components/ai-agent/context";
+import { agentPageContext, getAgentScene } from "@/components/ai-agent/context";
 
 export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   id?: string | number;
@@ -113,6 +114,8 @@ export const useAgentStore = defineStore("agentStore", () => {
   const ownerId = ref(0);
   // 工作台简报缓存：记录生成时的身份/周期键与数据修订号，数据或身份变化后自动失效。
   const brief = ref<{ key: string; revision: number } | null>(null);
+  // 角色化快捷提问：由后端按当前身份权限与页面场景给出，前端只负责展示与发送。
+  const suggestions = ref<AgentSuggestion[]>([]);
   const trace = computed(
     () => [...messages.value].reverse().find((item) => item.role === "assistant")?.trace ?? null
   );
@@ -128,8 +131,15 @@ export const useAgentStore = defineStore("agentStore", () => {
       ...Object.fromEntries(
         Object.entries(page).filter(([, value]) => value !== undefined && value !== "")
       ),
+      // 场景只描述入口来源；会话归属与授权仍由后端按登录会话判定。
+      scene: getAgentScene(),
       identity_key: identityKey.value,
     };
+  }
+
+  /** 会话所属场景：旧会话没有该字段时按完整问答页归类。 */
+  function sceneOf(session: AgentSession): string {
+    return String(session.page_context?.scene || "assistant");
   }
 
   async function ensureIdentity() {
@@ -182,6 +192,17 @@ export const useAgentStore = defineStore("agentStore", () => {
     tasksLoading.value = false;
     identityKey.value = "";
     brief.value = null;
+    suggestions.value = [];
+  }
+
+  /** 重新获取当前页面的快捷提问；失败时保持空列表，不影响正常问答。 */
+  async function loadSuggestions(): Promise<void> {
+    try {
+      const response = await AgentAPI.suggestions(contextPayload());
+      suggestions.value = response.data?.data?.items ?? [];
+    } catch {
+      suggestions.value = [];
+    }
   }
 
   async function loadSessions() {
@@ -470,6 +491,9 @@ export const useAgentStore = defineStore("agentStore", () => {
     identityKey,
     ownerId,
     brief,
+    suggestions,
+    sceneOf,
+    loadSuggestions,
     setBrief,
     bindOwner,
     reset,

@@ -32,6 +32,8 @@ def tool_auth() -> AuthSchema:
         user=user,
         is_admin=ctx.principal.is_superuser,
         permissions=list(ctx.principal.permissions),
+        # 菜单授权范围随执行身份一起传递：导航类工具据此只返回可进入的页面。
+        menu_ids=list(ctx.principal.menu_ids),
         identity=identity,
     )
 
@@ -103,8 +105,9 @@ def ok_payload(
     source_table: str,
     facts: list[dict[str, Any]] | None = None,
     warnings: list[str] | None = None,
+    answer: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    payload = {
         "status": "ok",
         "scope": scope,
         "data": data,
@@ -112,6 +115,9 @@ def ok_payload(
         "provenance": provenance(source_table, batch=str(scope.get("period_code") or scope.get("period_id") or "live")),
         "warnings": warnings or [],
     }
+    if answer:
+        payload["answer"] = answer
+    return payload
 
 
 def error_payload(exc: Exception) -> dict[str, Any]:

@@ -478,7 +478,8 @@ def test_answer_with_ungrounded_numbers_falls_back_to_evidence(monkeypatch):
         model=model,
     )
     assert result["trace"]["grounding"] == "fallback"
-    assert "99" not in result["answer"]
+    # 证据文本里含随机证据 ID，直接匹配数字会偶发误判；按模型原文判断是否被整体替换。
+    assert "按我的判断" not in result["answer"]
     assert "10" in result["answer"]
 
 

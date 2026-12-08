@@ -55,6 +55,11 @@ class InboxMetaSchema(BaseModel):
     kinds: list[InboxKindOptionSchema] = Field(default_factory=list)
 
 
+class InboxDeptOptionSchema(BaseModel):
+    id: int
+    name: str
+
+
 class InboxItemSchema(BaseModel):
     """统一任务条目（服务端分页，不含业务明细）。"""
 

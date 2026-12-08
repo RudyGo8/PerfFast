@@ -408,57 +408,59 @@ class IndexAdvisorService:
     # ------------------------------------------------------------------ #
     # 质量检查
     # ------------------------------------------------------------------ #
-    async def check(self, data: IndexQualityCheckRequest) -> IndexQualityOut:
+    async def check(self, data: IndexQualityCheckRequest, *, use_llm: bool = True) -> IndexQualityOut:
+        """指标体检；``use_llm=False`` 时只跑确定性规则，供 Agent 工具在自身预算内复用。"""
         exact, semantic = await self._duplicate_checks(data.name)
         issues = self._quality_issues(data, exact=exact, semantic=semantic)
         model_name = ""
         summary = ""
-        try:
-            model, model_name = await load_chat_model(self.db)
-            await release_db_session(self.db)
-            messages = [
-                SystemMessage(content=SYSTEM_PROMPT),
-                HumanMessage(
-                    content=(
-                        "复核指标草稿的名称、定义、衡量维度、目标值、属性、数据源与任务/结果一致性；"
-                        "规则已经给出的通过项不要重复报问题。只补充语义一致性问题与修改建议，返回 JSON。\n"
-                        + json.dumps(
-                            {
-                                "draft": data.model_dump(),
-                                "rule_issues": [issue.model_dump() for issue in issues],
-                                "exact_duplicates": [item.name for item in exact],
-                                "semantic_duplicates": [
-                                    {"name": item.name, "similarity": item.similarity} for item in semantic
-                                ],
-                            },
-                            ensure_ascii=False,
-                        )
+        if use_llm:
+            try:
+                model, model_name = await load_chat_model(self.db)
+                await release_db_session(self.db)
+                messages = [
+                    SystemMessage(content=SYSTEM_PROMPT),
+                    HumanMessage(
+                        content=(
+                            "复核指标草稿的名称、定义、衡量维度、目标值、属性、数据源与任务/结果一致性；"
+                            "规则已经给出的通过项不要重复报问题。只补充语义一致性问题与修改建议，返回 JSON。\n"
+                            + json.dumps(
+                                {
+                                    "draft": data.model_dump(),
+                                    "rule_issues": [issue.model_dump() for issue in issues],
+                                    "exact_duplicates": [item.name for item in exact],
+                                    "semantic_duplicates": [
+                                        {"name": item.name, "similarity": item.similarity} for item in semantic
+                                    ],
+                                },
+                                ensure_ascii=False,
+                            )
+                        ),
                     ),
-                ),
-            ]
-            parsed: QualityReview = await budgeted_call(
-                model, messages, schema=QualityReview, output_tokens=3000
-            )
-            summary = parsed.summary.strip()
-            known = {issue.code for issue in issues}
-            for item in parsed.issues[:5]:
-                code = item.code.strip() or "llm_consistency"
-                if code in known:
-                    continue
-                known.add(code)
-                issues.append(
-                    IndexQualityIssue(
-                        code=code,
-                        label=item.label.strip() or "语义一致性",
-                        status=item.status,
-                        detail=item.detail.strip(),
-                        suggestion=item.suggestion.strip(),
-                        source="llm",
-                    )
+                ]
+                parsed: QualityReview = await budgeted_call(
+                    model, messages, schema=QualityReview, output_tokens=3000
                 )
-        except Exception as exc:
-            logger.warning(f"指标质量检查 LLM 复核失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
-            model_name = ""
+                summary = parsed.summary.strip()
+                known = {issue.code for issue in issues}
+                for item in parsed.issues[:5]:
+                    code = item.code.strip() or "llm_consistency"
+                    if code in known:
+                        continue
+                    known.add(code)
+                    issues.append(
+                        IndexQualityIssue(
+                            code=code,
+                            label=item.label.strip() or "语义一致性",
+                            status=item.status,
+                            detail=item.detail.strip(),
+                            suggestion=item.suggestion.strip(),
+                            source="llm",
+                        )
+                    )
+            except Exception as exc:
+                logger.warning(f"指标质量检查 LLM 复核失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
+                model_name = ""
 
         failed = sum(1 for issue in issues if issue.status == "fail")
         warned = sum(1 for issue in issues if issue.status == "warn")
@@ -481,7 +483,7 @@ class IndexAdvisorService:
             facts=facts,
             evidence=report,
             provenance=[{"domain": "perf", "source_system": "perf_fast"}],
-            warnings=[] if model_name else ["模型不可用，已使用规则与查重结果完成体检"],
+            warnings=[] if (model_name or not use_llm) else ["模型不可用，已使用规则与查重结果完成体检"],
             model=model_name,
             generated_at=datetime.now(UTC).isoformat(),
         )

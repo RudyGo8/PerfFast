@@ -35,12 +35,17 @@ class BudgetExceeded(RuntimeError):
 
 @dataclass(frozen=True)
 class Principal:
-    """执行身份：来自登录会话，恢复任务时从数据库重新加载。"""
+    """执行身份：来自登录会话，恢复任务时从数据库重新加载。
+
+    ``menu_ids`` 是角色授权的菜单范围，供导航类工具判断「用户能进入哪些页面」；
+    它与权限一样只来自服务端收集结果，不接受任务快照或前端参数。
+    """
 
     user_id: int
     username: str
     permissions: frozenset[str] = frozenset()
     is_superuser: bool = False
+    menu_ids: frozenset[int] = frozenset()
 
     def __post_init__(self):
         if self.user_id <= 0 or not self.username:
@@ -58,6 +63,7 @@ class Principal:
             username=auth.user.username,
             permissions=frozenset(auth.permissions),
             is_superuser=has_admin_privilege(auth),
+            menu_ids=frozenset(auth.menu_ids or ()),
         )
 
 

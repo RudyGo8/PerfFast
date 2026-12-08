@@ -70,10 +70,12 @@
                 {{ activeIdentityLabel }}
               </span>
             </div>
+            <!-- 下拉选项留在头像菜单内，鼠标移入选项时不会触发菜单关闭。 -->
             <ElSelect
               v-model="identityKey"
               size="small"
               class="identity-panel__select"
+              :teleported="false"
               :loading="identityLoading"
               :disabled="identityLoading"
               placeholder="请选择绩效身份"

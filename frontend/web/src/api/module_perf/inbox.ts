@@ -63,6 +63,11 @@ export interface PerfInboxCounts {
   cc: number;
 }
 
+export interface PerfInboxDeptOption {
+  id: number;
+  name: string;
+}
+
 export interface PerfInboxSummaryField {
   label: string;
   value: string;
@@ -149,6 +154,14 @@ const PerfInboxAPI = {
     return request<ApiResponse<PerfInboxMeta>>({
       url: `${API_PATH}/meta`,
       method: "get",
+    });
+  },
+
+  deptOptions(kind: PerfInboxKind) {
+    return request<ApiResponse<PerfInboxDeptOption[]>>({
+      url: `${API_PATH}/dept-options`,
+      method: "get",
+      params: { kind },
     });
   },
 };

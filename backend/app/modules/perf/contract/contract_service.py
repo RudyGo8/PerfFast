@@ -41,7 +41,8 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select, update
+from pydantic import ValidationError
+from sqlalchemy import Select, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -2110,7 +2111,8 @@ class ContractService:
         if search.keyword:
             conditions.append(self._keyword_condition(search.keyword))
         if search.todo:
-            conditions.append(ContractModel.id.in_(self._my_todo_instance_subquery()))
+            candidate_ids = select(ContractModel.id).where(*conditions)
+            conditions.append(ContractModel.id.in_(await self._approval_todo_ids(candidate_ids)))
         if search.legacy_only:
             conditions.append(ContractModel.approval_status.in_(PENDING_STATUSES))
             conditions.append(ContractModel.id.not_in(self._pending_instance_subquery()))
@@ -2122,22 +2124,6 @@ class ContractService:
             ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
             ApprovalInstanceModel.status == INSTANCE_PENDING,
             ApprovalInstanceModel.is_deleted.is_(False),
-        )
-
-    def _my_todo_instance_subquery(self):
-        """当前用户在当前轮次持有待办任务的合约ID（与 P2 引擎任务表同源，不另建待办表）。"""
-        return (
-            select(ApprovalInstanceModel.biz_id)
-            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
-            .where(
-                ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
-                ApprovalInstanceModel.status == INSTANCE_PENDING,
-                ApprovalInstanceModel.is_deleted.is_(False),
-                WorkflowTaskModel.status == TASK_PENDING,
-                WorkflowTaskModel.round == ApprovalInstanceModel.round,
-                WorkflowTaskModel.assignee_id == self._user_id(),
-                WorkflowTaskModel.is_deleted.is_(False),
-            )
         )
 
     @staticmethod
@@ -2224,8 +2210,7 @@ class ContractService:
     async def _access_flags(self, rows: list[ContractModel]) -> dict[int, dict[str, Any]]:
         """批量计算列表行的服务端按钮闸门与历史在途标记。
 
-        每页固定 2 条查询（待办任务 + 角色），避免逐行判定；审批/签约按钮的
-        前端状态与后端校验同源，权限隔离不依赖浏览器端角色推断。
+        批量初筛待办，只对已指派给本人的节点按生效身份校验审批权限。
         """
         if not rows:
             return {}
@@ -2233,23 +2218,8 @@ class ContractService:
         active_ids = set(
             (await self.db.execute(self._pending_instance_subquery().where(ApprovalInstanceModel.biz_id.in_(ids)))).scalars().all()
         )
-        task_rows = (
-            await self.db.execute(
-                select(ApprovalInstanceModel.biz_id, WorkflowTaskModel.assignee_id)
-                .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
-                .where(
-                    ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
-                    ApprovalInstanceModel.biz_id.in_(ids),
-                    ApprovalInstanceModel.status == INSTANCE_PENDING,
-                    ApprovalInstanceModel.is_deleted.is_(False),
-                    WorkflowTaskModel.status == TASK_PENDING,
-                    WorkflowTaskModel.round == ApprovalInstanceModel.round,
-                    WorkflowTaskModel.is_deleted.is_(False),
-                )
-            )
-        ).all()
-        todo_ids = {biz_id for biz_id, assignee_id in task_rows if assignee_id == self._user_id()}
         admin = has_admin_privilege(self.auth)
+        todo_ids = await self._approval_todo_ids(active_ids) if active_ids else set()
         roles = await get_user_role_codes(self.auth, self.db)
         can_reset_role = admin or ROLE_PRESIDENT_OFFICE_OPS in roles
         result: dict[int, dict[str, Any]] = {}
@@ -2258,12 +2228,45 @@ class ContractService:
             legacy = row.approval_status in IN_APPROVAL_STATUSES and row.id not in active_ids
             result[row.id] = {
                 "legacy_in_flight": legacy,
-                "can_approve": False if admin else row.id in todo_ids,
+                "can_approve": row.id in todo_ids,
                 "can_sign": sign_party is not None,
                 "sign_party": sign_party,
                 "can_reset_legacy": legacy and can_reset_role,
             }
         return result
+
+    async def _approval_todo_ids(self, contract_ids: Select | set[int]) -> set[int]:
+        """合约待办列表与审批按钮使用同一节点权限。"""
+        if has_admin_privilege(self.auth):
+            return set()
+        task_rows = await self.db.execute(
+            select(ApprovalInstanceModel, WorkflowTaskModel, ApprovalNodeModel)
+            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+            .join(ApprovalNodeModel, ApprovalNodeModel.id == WorkflowTaskModel.node_id)
+            .where(
+                ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                ApprovalInstanceModel.biz_id.in_(contract_ids),
+                ApprovalInstanceModel.status == INSTANCE_PENDING,
+                ApprovalInstanceModel.is_deleted.is_(False),
+                WorkflowTaskModel.status == TASK_PENDING,
+                WorkflowTaskModel.round == ApprovalInstanceModel.round,
+                WorkflowTaskModel.is_deleted.is_(False),
+                WorkflowTaskModel.assignee_id == self._user_id(),
+            )
+        )
+        engine = WorkflowRuntimeEngine.for_auth(self.auth)
+        operator = self._operator()
+        todo_ids: set[int] = set()
+        for instance, task, node in task_rows:
+            try:
+                if await engine.can_act_on_task(
+                    self.db, instance=instance, node=node, task=task, operator=operator, action=ACTION_APPROVE
+                ):
+                    todo_ids.add(instance.biz_id)
+            except (CustomException, ValidationError):
+                # 历史实例的定义或业务上下文失效时，按不可审批展示。
+                continue
+        return todo_ids
 
     def _sign_party(self, contract: ContractModel, roles: frozenset[str] | set[str]) -> str | None:
         """当前用户可签署的签约方：角色 + 签约人双重要求，与 `sign()` 校验一致。"""

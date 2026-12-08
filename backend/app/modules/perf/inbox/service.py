@@ -34,6 +34,7 @@ from app.modules.system.user.model import UserModel
 from .constants import INBOX_KINDS, KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO
 from .schema import (
     InboxCountSchema,
+    InboxDeptOptionSchema,
     InboxDetailSchema,
     InboxFlowMetaSchema,
     InboxItemSchema,
@@ -134,6 +135,19 @@ class InboxService:
             union_subq = union_all(*(await self._selects(ctx, kind))).subquery()
             setattr(result, kind, await self.db.scalar(select(func.count()).select_from(union_subq)) or 0)
         return result
+
+    async def dept_options(self, kind: str) -> list[InboxDeptOptionSchema]:
+        """只返回当前身份在该分类可见的流程责任部门。"""
+        self._ensure_kind(kind)
+        ctx = await self._context()
+        visible = union_all(*(await self._selects(ctx, kind))).subquery()
+        rows = await self.db.execute(
+            select(DeptModel.id, DeptModel.name)
+            .join(visible, visible.c.dept_id == DeptModel.id)
+            .distinct()
+            .order_by(DeptModel.name, DeptModel.id)
+        )
+        return [InboxDeptOptionSchema(id=row.id, name=row.name) for row in rows]
 
     async def detail(
         self,

@@ -28,5 +28,7 @@ async def load_principal(user_id: int) -> Principal:
             is_superuser=user.is_superuser,
             roles=[role for role in user.roles if not role.is_deleted],
         )
-        permissions, _ = LoginService._collect_permissions(permission_user)
-        return Principal(user.id, user.username, frozenset(permissions), user.is_superuser)
+        permissions, menu_ids = LoginService._collect_permissions(permission_user)
+        return Principal(
+            user.id, user.username, frozenset(permissions), user.is_superuser, frozenset(menu_ids)
+        )

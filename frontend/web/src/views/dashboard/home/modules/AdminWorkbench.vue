@@ -173,6 +173,8 @@ let pendingBriefKey: string | null = null;
 function briefContext(): Record<string, unknown> {
   return {
     page: "workbench",
+    // 工作台简报属于独立场景：即使从悬浮助手打开，也按工作台会话归类。
+    scene: "workbench",
     period_code: props.data.welcome.period_code,
     period_name: props.data.welcome.period_name,
     audience: props.data.workbench?.audience ?? "admin",
