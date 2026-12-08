@@ -45,11 +45,12 @@ from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.database import async_db_session, async_engine
 from app.core.logger import logger
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
-from app.modules.ai.config.model import AiModelConfigModel, AiPromptTemplateModel
 from app.modules.ai.agent.model_runtime import DEFAULT_SYSTEM_PROMPT
 from app.modules.ai.agent.runner import AgentRunner
 from app.modules.ai.agent.schema import AgentSessionCreateSchema
 from app.modules.ai.agent.service import AgentChatService, AgentSessionService
+from app.modules.ai.config.model import AiModelConfigModel, AiPromptTemplateModel
+from app.modules.ai.harness.agents import AgentRegistry
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry, ToolSpec
 from app.modules.perf.ai_tools import register_perf_tools
@@ -246,10 +247,13 @@ def build_auth(role: str) -> AuthSchema:
     )
 
 
-def build_runner(auth: AuthSchema, *, model: str) -> AgentRunner:
+def build_runner(auth: AuthSchema, *, model: str, agents: str = "team") -> AgentRunner:
     register_perf_tools()
     gateway = _stub_gateway()
     kwargs: dict = {"gateway": gateway, "allowed_tools": set(gateway.registry.names())}
+    if agents == "single":
+        # 对照实验：清空智能体归属，所有工具回落到 Manager 直接执行（等价 P5.2 行为）。
+        kwargs.update(agents=AgentRegistry())
     if model == "fake":
         # 注入模型时同时给出系统提示词：流式服务不再加载数据库配置。
         kwargs.update(model=ScriptedModel(), model_name="scripted", system_prompt=DEFAULT_SYSTEM_PROMPT)
@@ -276,6 +280,7 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
     order: list[str] = []
     content_parts: list[str] = []
     artifacts: list[str] = []
+    agent_runs: list[str] = []
     done: dict = {}
     async for frame in AgentChatService(auth, runner=runner).stream(session_id, question, PAGE_CONTEXT):
         elapsed = (perf_counter() - started) * 1000
@@ -295,6 +300,8 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
             content_parts = [str(event.get("content") or "")]
         if kind == "artifact":
             artifacts.append(str((event.get("artifact") or {}).get("type") or ""))
+        if kind == "agent" and event.get("task_id"):
+            agent_runs.append(f"{event.get('agent')}:{event.get('status')}")
         if kind == "done":
             done = event
     total = (perf_counter() - started) * 1000
@@ -323,6 +330,10 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
         "tool_calls": (done.get("budget") or {}).get("tools"),
         "tokens": (done.get("budget") or {}).get("tokens"),
         "plan_mode": trace.get("plan_mode"),
+        # 多智能体：真实参与的执行主体、子任务状态与并行度。
+        "agents": trace.get("agents") or [],
+        "tasks": [[item.get("title") or item.get("agent"), item.get("status"), len(item.get("step_ids") or [])] for item in trace.get("tasks") or []],
+        "agent_events": len(agent_runs),
         "failed_steps": [[item.get("tool"), item.get("error_type")] for item in trace.get("steps", []) if item.get("status") == "failed"],
         "outcome": trace.get("outcome") or trace.get("intent", {}).get("intent"),
         "verification": trace.get("verification_status"),
@@ -336,6 +347,7 @@ async def main() -> None:
     parser.add_argument("--tag", default="run", help="结果标签")
     parser.add_argument("--model", choices=("real", "fake"), default="real", help="真实外部模型或本地脚本化模型")
     parser.add_argument("--cases", default="", help="只跑指定用例，逗号分隔")
+    parser.add_argument("--agents", choices=("team", "single"), default="team", help="多智能体委派或单 Agent 对照")
     args = parser.parse_args()
 
     logger.remove()
@@ -344,7 +356,7 @@ async def main() -> None:
     selected = {name for name in args.cases.split(",") if name}
     cases = [case for case in DEFAULT_CASES if not selected or case["name"] in selected]
     auth = build_auth(args.role)
-    runner = build_runner(auth, model=args.model)
+    runner = build_runner(auth, model=args.model, agents=args.agents)
     results: list[dict] = []
     async with async_db_session() as db:
         service = AgentSessionService(auth, db)
@@ -356,17 +368,17 @@ async def main() -> None:
     for case, session in zip(cases, created, strict=True):
         for index, question in enumerate(case["turns"], start=1):
             record = await run_turn(auth, runner, session.session_id, question)
-            record = {"tag": args.tag, "case": case["name"], "turn": index, "role": args.role, "model": args.model, **record}
+            record = {"tag": args.tag, "case": case["name"], "turn": index, "role": args.role, "model": args.model, "agents_mode": args.agents, **record}
             results.append(record)
             print(json.dumps(record, ensure_ascii=False), flush=True)
 
-    print(f"\n=== {args.tag} / {args.role} / model={args.model} ===", flush=True)
-    print(f"{'case':<18}{'turn':<5}{'first_evt':<11}{'first_tok':<11}{'total':<9}{'models':<8}{'tools':<7}{'content':<9}{'same':<6}", flush=True)
+    print(f"\n=== {args.tag} / {args.role} / model={args.model} / agents={args.agents} ===", flush=True)
+    print(f"{'case':<18}{'turn':<5}{'first_evt':<11}{'first_tok':<11}{'total':<9}{'models':<8}{'tools':<7}{'content':<9}{'same':<6}{'agents':<7}", flush=True)
     for item in results:
         print(
             f"{item['case']:<18}{item['turn']:<5}{item['first_event_ms']:<11}{str(item['first_content_ms']):<11}"
             f"{item['total_ms']:<9}{str(item['model_calls']):<8}{str(item['tool_calls']):<7}"
-            f"{item['content_events']:<9}{str(item['stream_equals_persisted']):<6}",
+            f"{item['content_events']:<9}{str(item['stream_equals_persisted']):<6}{len(item['agents']):<7}",
             flush=True,
         )
     print(f"llm={settings.OPENAI_MODEL.strip()} harness={settings.AI_HARNESS_ENABLE} vector={settings.VECTOR_STORE_ENABLE}", flush=True)

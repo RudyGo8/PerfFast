@@ -69,6 +69,7 @@ class AgentRunner:
         prompt_code: str = "",
         plan_provider=None,
         allowed_tools: set[str] | None = None,
+        agents=None,
     ) -> None:
         self.auth = auth
         self.db = db
@@ -80,6 +81,7 @@ class AgentRunner:
         self.prompt_code = prompt_code
         self.plan_provider = plan_provider
         self.allowed_tools = allowed_tools
+        self.agents = agents
 
     async def _resolve(self) -> None:
         if self.model is None:
@@ -154,6 +156,7 @@ class AgentRunner:
                 intent_router=self.intent_router,
                 plan_provider=self.plan_provider,
                 system_prompt=self.system_prompt,
+                agents=self.agents,
             )
             answer = result.get("answer", "")
         except CustomException as exc:

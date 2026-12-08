@@ -8,6 +8,7 @@
 - ``checkpoint``：LangGraph PostgreSQL Checkpoint 生命周期
 - ``middleware`` / ``context``：模型调用预算与上下文裁剪
 - ``intent``：规则快路径 + 结构化模型分类 + 服务端实体/缺项校验
+- ``agents``：智能体注册、计划拆解与子智能体结果契约
 - ``planning``：有界计划契约、依赖与授权校验、模型提案计划
 - ``evidence``：事实提取、来源与版本核验、结论核验
 - ``runtime``：简单工作流与 Plan → Execute → Verify → Repair → Synthesize
@@ -15,6 +16,15 @@
 - ``tools``：工具注册表与统一网关（含 MCP 适配）
 """
 
+from app.modules.ai.harness.agents import (
+    AGENT_REGISTRY,
+    AgentRegistry,
+    AgentSpec,
+    SubAgentResult,
+    SubTask,
+    dispatch_plan,
+    register_agent,
+)
 from app.modules.ai.harness.contracts import (
     Budget,
     BudgetExceeded,
@@ -33,7 +43,6 @@ from app.modules.ai.harness.evidence import (
 )
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, IntentRule, clarification_message
 from app.modules.ai.harness.planning import Plan, ResultBinding, Step, plan_from_tools, propose_plan, validate_plan
-from app.modules.ai.harness.skills import SkillCatalog
 from app.modules.ai.harness.runtime import (
     build_model,
     build_planned_workflow,
@@ -41,9 +50,17 @@ from app.modules.ai.harness.runtime import (
     run_agent,
     run_planned_agent,
 )
+from app.modules.ai.harness.skills import SkillCatalog
 from app.modules.ai.harness.tasks import TaskStore
 
 __all__ = [
+    "AGENT_REGISTRY",
+    "AgentRegistry",
+    "AgentSpec",
+    "SubAgentResult",
+    "SubTask",
+    "dispatch_plan",
+    "register_agent",
     "Budget",
     "BudgetExceeded",
     "Principal",

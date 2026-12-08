@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel
 
 from app.config.setting import settings
+from app.modules.ai.harness.agents import AgentRegistry, AgentSpec
 from app.modules.ai.harness.contracts import Budget, Principal, RunContext, current_run
 from app.modules.ai.harness.evidence import (
     Claim,
@@ -325,7 +326,7 @@ def _workflow_registry(calls: dict) -> ToolRegistry:
     )
 
 
-def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None, required_tools=None):
+def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None, required_tools=None, agents=None):
     monkeypatch.setattr(settings, "AI_HARNESS_ENABLE", True)
     gateway = ToolGateway(registry)
     token = current_run.set(ctx)
@@ -338,6 +339,7 @@ def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None, 
                 intent_router=router,
                 plan_provider=plan_provider,
                 required_tools=required_tools,
+                agents=agents,
             )
         )
     finally:
@@ -526,9 +528,11 @@ def test_clarify_and_general_emit_content(monkeypatch):
     assert result["answer"] == "你好"
 
 
-def test_plan_carries_domain_but_agent_events_are_real(monkeypatch):
-    """步骤只标注工具所属业务域；agent 事件必须对应真实执行主体。"""
-    registry = _registry(_read_spec("lookup", agent_role="指标管理"))
+def test_single_step_plan_is_not_delegated(monkeypatch):
+    """单步计划由 Manager 直接调用工具，只有 Manager 一个真实执行主体。"""
+    registry = _registry(_read_spec("lookup"))
+    agents = AgentRegistry()
+    agents.register(AgentSpec(name="index", title="智标", description="指标查询", tools=frozenset({"lookup"})))
     events: list[dict] = []
 
     async def emit(event: dict) -> None:
@@ -541,10 +545,13 @@ def test_plan_carries_domain_but_agent_events_are_real(monkeypatch):
         ctx,
         plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup")]),
         router=_execute_router(),
+        agents=agents,
     )
     plan_event = next(event for event in events if event["type"] == "plan")
-    assert plan_event["steps"][0]["domain"] == "指标管理"
-    # 本阶段没有专业子智能体：只允许 Manager 这一个真实执行主体。
+    assert plan_event["steps"][0]["agent"] == "index"
+    assert plan_event["steps"][0]["domain"] == "智标"
+    # 单步计划不产生子任务：没有专业智能体被启动，也没有虚构的调度事件。
+    assert not any(event["type"] == "subtask" for event in events)
     assert {event["agent"] for event in events if event["type"] == "agent"} == {"manager"}
     assert not any(event["type"] == "agent" and event.get("step_id") for event in events)
 

@@ -146,6 +146,65 @@ describe("agent store", () => {
     expect(assistant.artifacts?.[0]?.type).toBe("metric_cards");
     expect(assistant.steps).toHaveLength(1);
     expect(assistant.steps?.[0]?.tool).toBe("search");
+    expect(assistant.tasks).toEqual([]);
+  });
+
+  it("merges real subagent dispatch and completion by task id", async () => {
+    streamAgentChat.mockImplementation(async (_payload, handlers) => {
+      handlers.onEvent({ type: "accepted", session_id: "s1" });
+      handlers.onEvent({
+        type: "subtask",
+        tasks: [
+          {
+            task_id: "a1",
+            agent: "index",
+            title: "智标",
+            step_ids: ["s1"],
+            dependencies: [],
+            status: "pending",
+            tool_names: [],
+            evidence_count: 0,
+            duration_ms: 0,
+          },
+          {
+            task_id: "a2",
+            agent: "contract",
+            title: "智约",
+            step_ids: ["s2"],
+            dependencies: ["a1"],
+            status: "pending",
+            tool_names: [],
+            evidence_count: 0,
+            duration_ms: 0,
+          },
+        ],
+      });
+      handlers.onEvent({ type: "agent", agent: "index", status: "running", task_id: "a1" });
+      handlers.onEvent({
+        type: "agent",
+        agent: "index",
+        status: "completed",
+        task_id: "a1",
+        duration_ms: 120,
+        evidence_count: 2,
+        tools: ["index_query"],
+      });
+      // Manager 的起止不生成子任务，避免把汇总者伪装成一个执行单元。
+      handlers.onEvent({ type: "agent", agent: "manager", status: "completed" });
+      handlers.onEvent({ type: "done", trace: {}, budget: {} });
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    await store.send("跨域查询");
+    const tasks = store.messages[1]!.tasks ?? [];
+    expect(tasks.map((item) => `${item.title}:${item.status}`)).toEqual([
+      "智标:completed",
+      "智约:pending",
+    ]);
+    expect(tasks[0]?.duration_ms).toBe(120);
+    expect(tasks[0]?.evidence_count).toBe(2);
+    expect(tasks[1]?.dependencies).toEqual(["a1"]);
   });
 
   it("stop aborts the request and marks the pending message", async () => {

@@ -13,7 +13,7 @@
 | P4.2 指标 AI 辅助与查重 | 已完成 | `index-ai-assist-p4-2-1.md`、`index-ai-duplicates-p4-2-2.md` |
 | **P5.1 架构审计与技术选型** | **本次交付，待确认** | `p5-1-audit.md`、`p5-1-tech-selection.md`、`p5-1-gap-matrix.md`、`p5-1-architecture.md`、`p5-1-implementation-plan.md` |
 | **P5.2 Agent Runtime 与流式输出** | **已完成，待确认** | `p5-2-runtime-streaming.md` |
-| P5.3 多智能体与 Skills | 未开始 | — |
+| **P5.3 多智能体与 Skills** | **已完成，待确认** | `p5-3-multi-agent-skills.md` |
 | P5.4 智汇助手 | 未开始 | — |
 | P6 指标库智能治理 | 未开始（P6.1/P6.2 前置能力已具备） | — |
 | P7 合约编制与审核 | 未开始 | — |
@@ -62,4 +62,17 @@
 | 性能 | 首事件 7–8ms、简单问答 1 次模型调用、工具 P95 25ms、流式落库一致 100% |
 
 详细清单、测试数字与风险见 `p5-2-runtime-streaming.md`。
-**下一步**：等待 P5.2 确认后进入 P5.3（Agent Registry、子智能体委派、Skills 归属）。
+
+## P5.3 交付摘要
+
+| 项 | 结果 |
+| --- | --- |
+| Agent 注册 | `AgentRegistry` + `AgentSpec`，工具归属单一来源；7 个智能体（智汇 + 6 专业）均有真实工具 |
+| 真实委派 | 每个专业智能体独立 `RunContext`，工具白名单取交集，预算/身份/冻结范围继承父任务 |
+| 任务拆解 | `dispatch_plan` 产出 `SubTask`，交替步骤拆成串行子任务，`SubAgentResult` 由服务端写入 |
+| Skills | 按归属 + 授权 + 上下文预算加载，Trace 记录名称/版本/归属 |
+| 流式 | 新增 `subtask` 事件，`agent` 事件带 task_id/耗时/证据数；前端展示真实分工 |
+| 性能 | 首事件 8–10ms；简单任务 1 次模型调用、0 子任务；工具最差 P95 135ms；多智能体未增加模型调用与 Token |
+
+详细清单、测试数字与风险见 `p5-3-multi-agent-skills.md`。
+**下一步**：等待 P5.3 确认后进入 P5.4（智汇助手）。

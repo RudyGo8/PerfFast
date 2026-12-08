@@ -64,14 +64,47 @@ export interface AgentTrace {
   verification?: AgentEvidenceItem[];
   /** 规划方式：fast 表示按意图直接生成计划，model 表示由模型规划。 */
   plan_mode?: "fast" | "model" | "provider" | "none";
-  /** 本轮真实参与执行的智能体（当前阶段只有 manager）。 */
+  /** 本轮真实参与执行的智能体（manager 与真正启动的专业智能体）。 */
   agents?: string[];
-  /** 计划步骤所属业务域（仅用于展示归属）。 */
-  domains?: string[];
-  skills?: string[];
+  /** 任务拆解与每个子任务的真实执行结果。 */
+  tasks?: AgentSubTask[];
+  /** 实际加载的 Skill 记录（名称、版本与归属智能体）。 */
+  skills?: AgentSkillLoad[];
   artifacts?: string[];
   /** 回答来源：deterministic/evidence 为服务端确定文本，verified 通过数值核验，fallback 为回退。 */
   grounding?: string;
+  error?: string;
+}
+
+/** Manager 拆出的子任务：由某个专业智能体负责的步骤集合。 */
+export interface AgentSubTask {
+  task_id: string;
+  agent: string;
+  title: string;
+  step_ids: string[];
+  dependencies: string[];
+  status: "pending" | "running" | "completed" | "partial" | "failed" | "skipped";
+  tool_names: string[];
+  evidence_count: number;
+  duration_ms: number;
+  error?: string | null;
+}
+
+export interface AgentSkillLoad {
+  name: string;
+  version: string;
+  agent: string;
+}
+
+/** 智能体事件：只代表真实执行主体；带 task_id 时对应一个真实子任务。 */
+export interface AgentRunEvent {
+  agent: string;
+  title?: string;
+  status: "running" | "completed" | "partial" | "failed";
+  task_id?: string;
+  duration_ms?: number;
+  evidence_count?: number;
+  tools?: string[];
   error?: string;
 }
 
@@ -83,9 +116,9 @@ export interface AgentPlanStep {
   error_type?: string;
   duration_ms?: number;
   dependencies?: string[];
-  /** 工具所属业务域（不代表已启动智能体）。 */
-  domain?: string;
+  /** 负责执行的智能体标识与展示名。 */
   agent?: string;
+  domain?: string;
 }
 
 export interface AgentTraceStep {

@@ -25,6 +25,9 @@ StepError = Literal[
     "version_conflict",
 ]
 
+# 默认执行主体：意图理解、规划、调度与结果汇总由 Manager 承担。
+MANAGER = "manager"
+
 
 class BudgetExceeded(RuntimeError):
     """任务资源已耗尽，不应继续调用模型或工具。"""
@@ -113,7 +116,7 @@ class RunContext:
     session_id: str = "default_session"
     resolved_scope: dict = field(default_factory=dict)
     budget: Budget = field(default_factory=Budget)
-    agent_name: str = "main"
+    agent_name: str = MANAGER
     step_id: str = ""
     step_tool: str = ""
     step_arguments: dict | None = None
@@ -129,6 +132,11 @@ class RunContext:
     stream_answer: bool = False
     persist_budget: Callable[[], Awaitable[bool]] | None = None
     emit: Callable[[dict], Awaitable[None]] | None = None
+    # 专业智能体的执行上下文：同一 Agent 的所有步骤共用一份，工具白名单按声明收窄。
+    children: dict = field(default_factory=dict, repr=False)
+    # 子任务运行记录：开始时间与结构化结果，供 Trace 与前端展示真实委派。
+    agent_starts: dict = field(default_factory=dict, repr=False)
+    agent_results: dict = field(default_factory=dict, repr=False)
 
     def child(self, name: str, tools: set[str]) -> "RunContext":
         if self.depth >= settings.AI_HARNESS_MAX_DEPTH:
@@ -142,6 +150,10 @@ class RunContext:
             evidence=[],
             tool_results=[],
             events=[],
+            evidence_book=None,
+            children={},
+            agent_starts={},
+            agent_results={},
         )
 
 

@@ -24,8 +24,9 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
+from app.modules.ai.harness.agents import AGENT_REGISTRY, AgentRegistry, SubAgentResult, dispatch_plan
 from app.modules.ai.harness.artifact import build_from_evidence
-from app.modules.ai.harness.contracts import BudgetExceeded, RunContext, current_run
+from app.modules.ai.harness.contracts import MANAGER, BudgetExceeded, RunContext, current_run
 from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook, format_fact
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
 from app.modules.ai.harness.middleware import budgeted_call, budgeted_stream
@@ -282,6 +283,22 @@ async def _stage(ctx: RunContext, stage: str, status: str, **extra) -> None:
         await ctx.emit({"type": "stage", "stage": stage, "status": status, **extra})
 
 
+async def _agent_event(ctx: RunContext, agent: str, status: str, agents: AgentRegistry, **extra) -> None:
+    """智能体事件只反映真实执行：Manager 全轮一个，专业 Agent 在其步骤真实执行期间。"""
+    if ctx.emit is None:
+        return
+    spec = agents.get(agent)
+    await ctx.emit(
+        {
+            "type": "agent",
+            "agent": agent,
+            "title": spec.title if spec is not None else "",
+            "status": status,
+            **extra,
+        }
+    )
+
+
 def evidence_expired(collected_at: str | None) -> bool:
     """采集超过 TTL 的证据在恢复或重规划时失效，必须重新查询。"""
     if not collected_at:
@@ -345,10 +362,14 @@ def skill_catalog() -> SkillCatalog:
     return _skill_catalog
 
 
-def step_payload(registry: ToolRegistry, step: Step) -> dict:
-    """计划步骤对外载荷：附带工具所属业务域（仅用于展示归属，不代表已启动智能体）。"""
-    spec = registry.get(step.tool)
-    return {**step.model_dump(), "domain": spec.agent_role if spec is not None else ""}
+def step_payload(step: Step, agents: AgentRegistry) -> dict:
+    """计划步骤对外载荷：标注负责执行的智能体与展示名（不含执行状态）。"""
+    spec = agents.get(agents.owner_of(step.tool))
+    return {
+        **step.model_dump(),
+        "agent": agents.owner_of(step.tool),
+        "domain": spec.title if spec is not None else "",
+    }
 
 
 # 带边界的数值：支持千分位与小数，避免把「10」误判为出现在「100」里。
@@ -393,10 +414,12 @@ def build_planned_workflow(
     evidence_book_factory=None,
     required_tools: set[str] | None = None,
     system_prompt: str = PLANNED_SYSTEM_PROMPT,
+    agents: AgentRegistry | None = None,
 ):
     """编译有界计划工作流；``model`` 只在意图、规划与回答编排时使用。"""
     gateway = gateway or tool_gateway
     registry = gateway.registry
+    agents = agents or AGENT_REGISTRY
     book_factory = evidence_book_factory or (lambda task_id: EvidenceBook(task_id))
 
     async def _emit(ctx, step=None, **event):
@@ -413,9 +436,12 @@ def build_planned_workflow(
         question = state["question"]
         history = state.get("history") or []
         allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
+        # 智能体级权限门：专业 Agent 声明的权限不满足时，其工具不进入本轮可用集合。
+        permitted_agents = agents.for_principal(ctx.principal)
+        allowed = {name for name in allowed if agents.owner_of(name) in permitted_agents}
         if ctx.emit is not None:
-            # 真实执行主体是 Manager：本阶段没有专业子智能体，不虚构其状态。
-            await ctx.emit({"type": "agent", "agent": "manager", "status": "running"})
+            # 真实执行主体是 Manager：专业智能体在其步骤真正执行时才下发事件。
+            await _agent_event(ctx, MANAGER, "running", agents)
         await _stage(ctx, "intent", "running")
         if intent_router is not None:
             decision = await intent_router.route(
@@ -424,14 +450,14 @@ def build_planned_workflow(
         else:
             decision = IntentDecision(intent="execute")
         await _stage(ctx, "intent", "completed", intent=decision.intent)
-        trace = {"intent": decision.model_dump(), "plan_mode": "none"}
+        trace = {"intent": decision.model_dump(), "plan_mode": "none", "agents": [MANAGER]}
         if ctx.emit is not None:
             await ctx.emit({"type": "intent", "intent": decision.model_dump()})
 
         async def finish(answer: str, **extra) -> dict:
             if ctx.emit is not None:
                 await ctx.emit({"type": "content", "content": answer})
-                await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+                await _agent_event(ctx, MANAGER, "completed", agents)
             return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace, **extra}
 
         if decision.intent == "clarify":
@@ -450,7 +476,7 @@ def build_planned_workflow(
                         await ctx.emit({"type": "content", "content": content})
                 answer = "".join(parts).strip()
                 if ctx.emit is not None:
-                    await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+                    await _agent_event(ctx, MANAGER, "completed", agents)
                 return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
             response = await budgeted_call(model, messages)
             answer = (response.content if isinstance(response.content, str) else str(response.content)).strip()
@@ -506,20 +532,34 @@ def build_planned_workflow(
             )
             trace["plan_mode"] = "provider"
         catalog = skill_catalog()
-        # 只加载「声明工具全部获准」的 Skill：部分授权不应中断整轮合法查询。
-        skills = catalog.for_tools({step.tool for step in plan.steps}, allowed)
-        loaded, ctx.skill_instructions = catalog.load(skills, allowed) if skills else ([], "")
+        # 技能按「工具归属的智能体」加载：只取声明工具全部获准、且与本域步骤相交的 Skill，
+        # 部分授权不中断整轮查询，总正文受上下文预算约束；未登记归属的工具按工具匹配。
+        owners = [
+            (
+                None if agent == MANAGER else agent,
+                {step.tool for step in plan.steps if agents.owner_of(step.tool) == agent},
+            )
+            for agent in dict.fromkeys(agents.owner_of(step.tool) for step in plan.steps)
+        ]
+        loaded, ctx.skill_instructions = catalog.select(
+            owners, allowed, max_chars=settings.AI_HARNESS_SKILL_MAX_CHARS
+        )
+        tasks = dispatch_plan(plan, agents=agents)
         trace["skills"] = loaded
-        domains = [registry.get(step.tool).agent_role for step in plan.steps if registry.get(step.tool) is not None]
-        trace["agents"] = ["manager"]
-        trace["domains"] = list(dict.fromkeys(domain for domain in domains if domain))
+        trace["agents"] = [MANAGER, *dict.fromkeys(task.agent for task in tasks)]
+        trace["tasks"] = [task.model_dump() for task in tasks]
         trace["plan"] = plan.model_dump()
         await _stage(ctx, "plan", "completed", steps=len(plan.steps), plan_mode=trace["plan_mode"])
         if ctx.emit is not None:
             # 意图、方法与计划先行下发，前端才能在步骤开始前渲染任务结构。
             if loaded:
-                await ctx.emit({"type": "skills", "names": loaded})
-            await ctx.emit({"type": "plan", "steps": [step_payload(registry, step) for step in plan.steps]})
+                await ctx.emit(
+                    {"type": "skills", "names": [item["name"] for item in loaded], "items": loaded}
+                )
+            await ctx.emit({"type": "plan", "steps": [step_payload(step, agents) for step in plan.steps]})
+            if tasks:
+                # 真实拆解：每个子任务对应一个专业智能体及其负责的步骤，先于执行下发。
+                await ctx.emit({"type": "subtask", "tasks": [task.model_dump() for task in tasks]})
         return {
             "decision": decision.model_dump(),
             "scope": scope,
@@ -533,11 +573,25 @@ def build_planned_workflow(
         step.attempts += 1
         step.error = step.error_type = None
         started = perf_counter()
-        spec = registry.get(step.tool)
-        domain = spec.agent_role if spec is not None else ""
-        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "domain": domain}, status="running")
+        agent = agents.owner_of(step.tool)
+        spec = agents.get(agent)
+        domain = spec.title if spec is not None else ""
+        await _emit(
+            ctx,
+            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "agent": agent, "domain": domain},
+            status="running",
+        )
         if ctx.emit is not None:
-            await ctx.emit({"type": "tool", "tool": step.tool, "step_id": step.step_id, "domain": domain, "status": "running"})
+            await ctx.emit(
+                {
+                    "type": "tool",
+                    "tool": step.tool,
+                    "step_id": step.step_id,
+                    "agent": agent,
+                    "domain": domain,
+                    "status": "running",
+                }
+            )
         tools = {tool.name: tool for tool in await gateway.get_tools(allowed_local={step.tool}, include_mcp=False)}
         if step.tool not in tools:
             raise PermissionError("计划工具当前不可用")
@@ -561,11 +615,25 @@ def build_planned_workflow(
         step.error = "未取得有效结果" if step.error_type else None
         step.duration_ms = int((perf_counter() - started) * 1000)
         empty = bool(payload and payload.get("status") in EMPTY_STATUSES)
-        record = {"tool_name": step.tool, "arguments": arguments, "step_id": step.step_id, "result": result, "empty": empty}
+        record = {
+            "tool_name": step.tool,
+            "arguments": arguments,
+            "step_id": step.step_id,
+            "agent": agent,
+            "result": result,
+            "empty": empty,
+        }
         ctx.events.append({"type": "step_completed", "step_id": step.step_id, "status": step.status})
         await _emit(
             ctx,
-            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "domain": domain, "duration_ms": step.duration_ms},
+            {
+                "step_id": step.step_id,
+                "tool": step.tool,
+                "node": step.tool,
+                "agent": agent,
+                "domain": domain,
+                "duration_ms": step.duration_ms,
+            },
             status=step.status,
             **({"error": step.error, "error_type": step.error_type} if step.error_type else {}),
         )
@@ -573,6 +641,7 @@ def build_planned_workflow(
             await ctx.emit(
                 {
                     "type": "tool",
+                    "agent": agent,
                     "domain": domain,
                     "tool": step.tool,
                     "step_id": step.step_id,
@@ -584,12 +653,18 @@ def build_planned_workflow(
             )
         return record
 
-    async def _run_step(step: Step, arguments: dict):
-        parent = current_run.get()
+    def _agent_context(ctx: RunContext, agent: str) -> RunContext:
+        """专业智能体的执行上下文：工具白名单收窄到其声明的集合，其余继承父任务。"""
+        if agent == MANAGER:
+            return ctx
+        if agent not in ctx.children:
+            ctx.children[agent] = ctx.child(agent, set(agents.tools_of(agent)))
+        return ctx.children[agent]
+
+    async def _run_step(step: Step, arguments: dict, parent: RunContext):
         parent.budget.consume("steps")
         child = replace(
             parent,
-            agent_name=step.tool,
             step_id=step.step_id,
             step_tool=step.tool,
             step_arguments=arguments,
@@ -608,6 +683,33 @@ def build_planned_workflow(
             parent.events.extend(child.events)
             current_run.reset(token)
 
+    async def _settle_tasks(ctx: RunContext, plan: Plan, evidence_counts: dict[str, int]) -> None:
+        """子任务状态由其步骤聚合；首次结算时记录耗时与证据数并下发完成事件。"""
+        lookup = {step.step_id: step for step in plan.steps}
+        for task in ctx.agent_results.values():
+            if task.status != "running":
+                continue
+            steps = [lookup[step_id] for step_id in task.step_ids if step_id in lookup]
+            if not steps or any(step.status not in TERMINAL_STEP_STATUSES for step in steps):
+                continue
+            done = [step for step in steps if step.status == "completed"]
+            task.status = "completed" if len(done) == len(steps) else "partial" if done else "failed"
+            task.tool_names = list(dict.fromkeys(step.tool for step in steps))
+            task.duration_ms = int((perf_counter() - ctx.agent_starts.get(task.task_id, perf_counter())) * 1000)
+            task.error = next((step.error for step in steps if step.error), None)
+            task.evidence_count = evidence_counts.get(task.task_id, 0)
+            await _agent_event(
+                ctx,
+                task.agent,
+                task.status,
+                agents,
+                task_id=task.task_id,
+                duration_ms=task.duration_ms,
+                evidence_count=task.evidence_count,
+                tools=task.tool_names,
+                **({"error": task.error} if task.error else {}),
+            )
+
     async def execute_node(state: PlannedState) -> dict:
         ctx = _run()
         if not state.get("results"):
@@ -615,6 +717,13 @@ def build_planned_workflow(
         plan = Plan(steps=state["plan"])
         lookup = {step.step_id: step for step in plan.steps}
         results = list(state.get("results", []))
+        if not ctx.agent_results:
+            # 拆解结果来自规划节点；同一智能体可能拆出多个串行子任务，按任务标识区分。
+            ctx.agent_results = {
+                item["task_id"]: SubAgentResult.model_validate(item)
+                for item in state.get("trace", {}).get("tasks", [])
+            }
+        task_of = {step_id: task for task in ctx.agent_results.values() for step_id in task.step_ids}
         ready = []
         for step in plan.steps:
             if step.status in TERMINAL_STEP_STATUSES:
@@ -639,7 +748,18 @@ def build_planned_workflow(
                 arguments[argument] = value
             if step.status != "skipped":
                 calls.append((step, arguments))
-        tasks = [asyncio.create_task(_run_step(step, arguments)) for step, arguments in calls]
+
+        async def _execute(step: Step, arguments: dict) -> dict:
+            agent = agents.owner_of(step.tool)
+            exec_ctx = _agent_context(ctx, agent)
+            task = task_of.get(step.step_id)
+            if task is not None and task.status == "pending":
+                task.status = "running"
+                ctx.agent_starts[task.task_id] = perf_counter()
+                await _agent_event(ctx, agent, "running", agents, task_id=task.task_id)
+            return await _run_step(step, arguments, exec_ctx)
+
+        tasks = [asyncio.create_task(_execute(step, arguments)) for step, arguments in calls]
         try:
             if tasks:
                 results.extend(await asyncio.gather(*tasks))
@@ -648,21 +768,38 @@ def build_planned_workflow(
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        # 子智能体的工具记录与事件并入父任务，预算、身份与范围始终是同一份。
+        for child in ctx.children.values():
+            ctx.tool_results.extend(child.tool_results)
+            child.tool_results.clear()
+            ctx.events.extend(child.events)
+            child.events.clear()
         order = {step.step_id: index for index, step in enumerate(plan.steps)}
         results.sort(key=lambda row: order.get(row.get("step_id"), len(order)))
         book = book_factory(ctx.task_id)
+        # 每个智能体先记自己的证据册，再合并进本轮总册：证据归属可回溯到执行主体。
+        agent_books: dict[str, EvidenceBook] = {}
+        evidence_counts: dict[str, int] = {}
         for record in results:
+            target = agent_books.setdefault(record.get("agent") or MANAGER, book_factory(ctx.task_id))
             payload = _payload(record["result"])
-            added = book.add(record["tool_name"], payload) if payload is not None else []
+            added = target.add(record["tool_name"], payload) if payload is not None else []
             knowledge_payload = record.get("knowledge_evidence")
             if knowledge_payload is None and payload is not None:
                 extractor = KNOWLEDGE_EXTRACTORS.get(record["tool_name"])
                 if extractor is not None:
                     knowledge_payload = extractor(payload)
-            knowledge = book.add_knowledge(knowledge_payload, step_id=record.get("step_id", "")) if knowledge_payload else []
+            knowledge = target.add_knowledge(knowledge_payload, step_id=record.get("step_id", "")) if knowledge_payload else []
             if record.get("step_id") in lookup:
-                lookup[record["step_id"]].evidence_refs = [item.evidence_id for item in added] + [item["evidence_id"] for item in knowledge]
+                refs = [item.evidence_id for item in added] + [item["evidence_id"] for item in knowledge]
+                lookup[record["step_id"]].evidence_refs = refs
+                task = task_of.get(record["step_id"])
+                if task is not None:
+                    evidence_counts[task.task_id] = evidence_counts.get(task.task_id, 0) + len(refs)
+        for agent_book in agent_books.values():
+            book.absorb(agent_book)
         ctx.evidence_book = book
+        await _settle_tasks(ctx, plan, evidence_counts)
         collected_at = state.get("evidence_collected_at") or datetime.now(UTC).isoformat()
         cursor = sum(step.status in TERMINAL_STEP_STATUSES for step in plan.steps)
         if cursor >= len(plan.steps):
@@ -672,7 +809,11 @@ def build_planned_workflow(
             "scope": state["scope"],
             "results": results,
             "evidence_collected_at": collected_at,
-            "trace": {**state.get("trace", {}), "cursor": cursor},
+            "trace": {
+                **state.get("trace", {}),
+                "cursor": cursor,
+                "tasks": [task.model_dump() for task in ctx.agent_results.values()],
+            },
         }
 
     async def verify_node(state: PlannedState) -> dict:
@@ -713,6 +854,11 @@ def build_planned_workflow(
                 step.status, step.error, step.error_type, step.evidence_refs = "pending", None, None, []
         ctx = _run()
         validate_plan(plan, registry=registry, allowed_tools=set(ctx.allowed_tools), scope=ctx.resolved_scope, require_pending=False)
+        # 重试的步骤重新进入执行，所属子任务回到 running，结算时才会更新耗时与状态。
+        for task in ctx.agent_results.values():
+            if any(step_id in retry_ids for step_id in task.step_ids):
+                task.status, task.error = "running", None
+                ctx.agent_starts[task.task_id] = perf_counter()
         return {
             "plan": [step.model_dump() for step in plan.steps],
             "results": [record for record in state.get("results", []) if record.get("step_id") not in retry_ids],
@@ -791,7 +937,7 @@ def build_planned_workflow(
         await _stage(ctx, "synthesize", "completed", grounding=trace["grounding"])
         await _emit(ctx, {"step_id": "synthesize", "node": "回答组织完成"}, status="completed")
         if ctx.emit is not None:
-            await ctx.emit({"type": "agent", "agent": "manager", "status": "completed"})
+            await _agent_event(ctx, MANAGER, "completed", agents)
         return {"answer": answer, "trace": trace, "artifacts": [artifact.model_dump() for artifact in artifacts]}
 
     graph = StateGraph(PlannedState)
@@ -823,6 +969,7 @@ async def run_planned_agent(
     evidence_book_factory=None,
     required_tools: set[str] | None = None,
     system_prompt: str = PLANNED_SYSTEM_PROMPT,
+    agents: AgentRegistry | None = None,
 ) -> dict:
     """在工作流中执行一次有界计划请求；调用方负责设置 ``current_run``。"""
     ctx = _run()
@@ -837,6 +984,7 @@ async def run_planned_agent(
         evidence_book_factory=evidence_book_factory,
         required_tools=required_tools,
         system_prompt=system_prompt,
+        agents=agents,
     )
     config = {"configurable": {"thread_id": thread_id or ctx.task_id}, "recursion_limit": settings.AI_HARNESS_MAX_STEPS * 2}
     initial: PlannedState = {
@@ -849,6 +997,8 @@ async def run_planned_agent(
     }
     state = await workflow.ainvoke(initial, config)
     book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else None
+    # 未进入执行阶段（澄清/通用问答）时子任务全部视为未执行，不虚报完成。
+    tasks = [task.model_dump() for task in ctx.agent_results.values()]
     return {
         "answer": state.get("answer", ""),
         "plan": state.get("plan", []),
@@ -857,7 +1007,7 @@ async def run_planned_agent(
         "verification": state.get("verification", []),
         "outcome": state.get("outcome", ""),
         "repair_count": state.get("repair_count", 0),
-        "trace": state.get("trace", {}),
+        "trace": {**state.get("trace", {}), "tasks": tasks or state.get("trace", {}).get("tasks", [])},
         "tool_results": ctx.tool_results,
         "budget": ctx.budget.snapshot(),
     }

@@ -3,7 +3,16 @@
   "name": "strategy-analysis",
   "description": "战略主题、策略树与年度/季度承接关系的查询口径",
   "version": "1.0.0",
-  "tools": ["perf_query_strategy"]
+  "tools": [
+    "perf_query_strategy"
+  ],
+  "agents": [
+    "analytics"
+  ],
+  "scenarios": [
+    "战略主题与策略树",
+    "年度季度承接关系"
+  ]
 }
 ---
 

@@ -225,6 +225,14 @@ class EvidenceBook:
         self._invalidate()
         return added
 
+    def absorb(self, other: "EvidenceBook") -> None:
+        """并入另一个证据册（如某个专业智能体的本地证据）；证据 ID 已含工具与批次，重复即跳过。"""
+        known = set(self._index())
+        self.items.extend(item for item in other.items if item.evidence_id not in known)
+        self.knowledge.extend(item for item in other.knowledge if item not in self.knowledge)
+        self.warnings.extend(item for item in other.warnings if item not in self.warnings)
+        self._invalidate()
+
     def add_knowledge(self, payload: dict, *, step_id: str = "") -> list[dict]:
         """保存检索原文，不提取文档数字，也不接纳检索生成的模型答案。"""
         payload = payload if isinstance(payload, dict) else {}

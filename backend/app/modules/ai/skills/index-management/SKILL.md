@@ -3,7 +3,17 @@
   "name": "index-management",
   "description": "指标库检索、指标详情与版本/使用次数的查询口径",
   "version": "1.0.0",
-  "tools": ["perf_query_indexes", "perf_index_detail"]
+  "tools": [
+    "perf_query_indexes",
+    "perf_index_detail"
+  ],
+  "agents": [
+    "index"
+  ],
+  "scenarios": [
+    "指标检索与详情",
+    "指标版本与使用次数"
+  ]
 }
 ---
 

@@ -3,7 +3,16 @@
   "name": "knowledge-query",
   "description": "制度、口径与文档原文检索的引用口径",
   "version": "1.0.0",
-  "tools": ["search_knowledge"]
+  "tools": [
+    "search_knowledge"
+  ],
+  "agents": [
+    "knowledge"
+  ],
+  "scenarios": [
+    "制度与口径原文检索",
+    "文档页码引用"
+  ]
 }
 ---
 

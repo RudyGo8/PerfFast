@@ -287,6 +287,7 @@ class Settings(BaseSettings):
     AI_HARNESS_TOOL_MAX_CONCURRENCY: int = 4  # 工具调用并发上限
     AI_HARNESS_EVIDENCE_TTL_SECONDS: int = 300  # 证据有效期；过期恢复时重新查询
     AI_HARNESS_REPAIR_MAX_ATTEMPTS: int = 2  # 暂时性失败单步骤最大尝试次数（含首次执行）
+    AI_HARNESS_SKILL_MAX_CHARS: int = 4000  # 单轮加载的 Skill 正文总预算，超出即停止注入
 
     # ================================================= #
     # ******************* AI Agent 运行时 **************** #

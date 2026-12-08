@@ -3,7 +3,19 @@
   "name": "performance-review",
   "description": "自评指标、汇总得分与待办审批的查询口径",
   "version": "1.0.0",
-  "tools": ["perf_query_reviews", "perf_query_summary", "perf_query_inbox"]
+  "tools": [
+    "perf_query_reviews",
+    "perf_query_summary",
+    "perf_query_inbox"
+  ],
+  "agents": [
+    "evaluation"
+  ],
+  "scenarios": [
+    "自评指标查询",
+    "汇总得分解释",
+    "待办与已办查询"
+  ]
 }
 ---
 

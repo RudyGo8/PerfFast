@@ -265,6 +265,7 @@ class AgentChatService:
                         prompt_code=prompt_code,
                         plan_provider=runner.plan_provider,
                         allowed_tools=runner.allowed_tools,
+                        agents=runner.agents,
                     )
                 await self._add_user_message(session_id, message)
 

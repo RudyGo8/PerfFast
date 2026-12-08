@@ -14,6 +14,30 @@
         <span class="agent-trace__key">意图</span>
         <span>{{ intentLabel }}</span>
       </div>
+      <div v-if="tasks.length" class="agent-trace__row">
+        <span class="agent-trace__key">分工</span>
+        <span class="agent-trace__tasks">
+          <span
+            v-for="task in tasks"
+            :key="task.task_id"
+            class="agent-trace__task"
+            :class="`is-${task.status}`"
+          >
+            {{ task.title || task.agent }}
+            <span class="agent-trace__task-meta">
+              {{ statusLabel(task.status) }} · {{ task.step_ids.length }} 步
+              <template v-if="task.duration_ms"> · {{ seconds(task.duration_ms) }}</template>
+              <template v-if="task.dependencies.length">
+                · 等待 {{ task.dependencies.map(dependencyLabel).join("、") }}
+              </template>
+            </span>
+          </span>
+        </span>
+      </div>
+      <div v-if="skills.length" class="agent-trace__row">
+        <span class="agent-trace__key">技能</span>
+        <span>{{ skills.map((item) => `${item.name} v${item.version}`).join("、") }}</span>
+      </div>
       <ol v-if="steps.length" class="agent-trace__steps">
         <li v-for="step in steps" :key="`${step.type}-${step.step_id}-${step.tool}`">
           <ElTag size="small" effect="plain" :type="statusTag(step.status)">{{
@@ -52,6 +76,8 @@ const steps = computed<AgentTraceStep[]>(() => props.message.steps ?? []);
 const trace = computed(() => props.message.trace ?? null);
 const intent = computed(() => trace.value?.intent ?? null);
 const verification = computed(() => props.message.verification ?? []);
+const tasks = computed(() => props.message.tasks ?? []);
+const skills = computed(() => trace.value?.skills ?? []);
 const pending = computed(() => !!props.message.pending);
 const elapsed = computed(() => {
   const duration = trace.value?.duration_ms;
@@ -61,6 +87,7 @@ const hasContent = computed(
   () =>
     pending.value ||
     steps.value.length > 0 ||
+    tasks.value.length > 0 ||
     !!intent.value ||
     verification.value.length > 0 ||
     !!trace.value
@@ -73,7 +100,9 @@ const STAGE_LABEL: Record<string, string> = {
   synthesize: "正在组织回答",
 };
 const liveLabel = computed(() => {
-  // 阶段事件来自服务端真实执行进度，优先于步骤推断。
+  // 优先展示真正在跑的子任务，其次是服务端阶段事件，最后才退回步骤推断。
+  const task = tasks.value.find((item) => item.status === "running");
+  if (task) return `${task.title || task.agent}正在执行`;
   const stage = [...(props.message.stages ?? [])]
     .reverse()
     .find((item) => item.status === "running");
@@ -103,12 +132,20 @@ const verificationSummary = computed(() => {
   const verified = values.filter((value: string) => value === "verified").length;
   return `${verified} / ${values.length} 项已核验`;
 });
+function seconds(duration: number) {
+  return `${(duration / 1000).toFixed(1)}s`;
+}
+/** 依赖展示用子任务标题，不暴露内部任务标识。 */
+function dependencyLabel(taskId: string) {
+  return tasks.value.find((item) => item.task_id === taskId)?.title || taskId;
+}
 function statusLabel(status?: string) {
   return (
     (
       {
         running: "进行中",
         completed: "完成",
+        partial: "部分完成",
         failed: "失败",
         skipped: "跳过",
         pending: "等待",
@@ -207,6 +244,47 @@ function statusTag(status?: string) {
   padding: 4px 0 4px 18px;
   margin: 0;
   list-style: decimal;
+}
+
+.agent-trace__tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-trace__task {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  color: var(--el-text-color-regular);
+}
+
+.agent-trace__task::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  content: "";
+  background: var(--el-text-color-placeholder);
+  border-radius: 50%;
+  transform: translateY(-1px);
+}
+
+.agent-trace__task.is-running::before {
+  background: var(--brand-orange, var(--el-color-primary));
+  animation: agent-pulse 1.2s ease-in-out infinite;
+}
+
+.agent-trace__task.is-completed::before {
+  background: var(--el-color-success);
+}
+
+.agent-trace__task.is-failed::before {
+  background: var(--el-color-danger);
+}
+
+.agent-trace__task-meta {
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
 }
 
 .agent-trace__steps li {

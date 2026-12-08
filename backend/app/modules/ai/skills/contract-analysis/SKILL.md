@@ -3,7 +3,17 @@
   "name": "contract-analysis",
   "description": "经营合约数量、状态与目标条数的查询口径",
   "version": "1.0.0",
-  "tools": ["perf_query_contracts", "perf_contract_detail"]
+  "tools": [
+    "perf_query_contracts",
+    "perf_contract_detail"
+  ],
+  "agents": [
+    "contract"
+  ],
+  "scenarios": [
+    "合约数量与状态查询",
+    "单份合约目标条数"
+  ]
 }
 ---
 

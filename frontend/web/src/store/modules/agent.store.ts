@@ -13,9 +13,12 @@ import AgentAPI, {
   type AgentArtifact,
   type AgentEvidenceItem,
   type AgentPlanStep,
+  type AgentRunEvent,
   type AgentSession,
   type AgentSessionMessage,
+  type AgentSkillLoad,
   type AgentStageEvent,
+  type AgentSubTask,
   type AgentTask,
   type AgentTrace,
   type AgentTraceStep,
@@ -32,6 +35,8 @@ export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   knowledge?: Record<string, any>[];
   steps?: AgentTraceStep[];
   plan?: AgentPlanStep[];
+  /** Manager 拆出的子任务：只有真正启动的专业智能体才会有状态变化。 */
+  tasks?: AgentSubTask[];
   artifacts?: AgentArtifact[];
   stages?: AgentStageEvent[];
   accepted?: boolean;
@@ -61,6 +66,24 @@ function mergeStage(target: AgentChatMessage, stage: AgentStageEvent) {
   target.stages = list;
 }
 
+/** 智能体事件只更新真实子任务的状态；Manager 轮的起止不构成子任务。 */
+function mergeAgentRun(target: AgentChatMessage, event: AgentRunEvent) {
+  if (!event.task_id) return;
+  const list = [...(target.tasks ?? [])];
+  const index = list.findIndex((item) => item.task_id === event.task_id);
+  if (index < 0) return;
+  const current = list[index] as AgentSubTask;
+  list[index] = {
+    ...current,
+    status: event.status ?? current.status,
+    duration_ms: event.duration_ms ?? current.duration_ms,
+    evidence_count: event.evidence_count ?? current.evidence_count,
+    tool_names: event.tools ?? current.tool_names,
+    error: event.error ?? current.error,
+  };
+  target.tasks = list;
+}
+
 function toMessage(row: AgentSessionMessage): AgentChatMessage {
   return {
     ...row,
@@ -69,6 +92,7 @@ function toMessage(row: AgentSessionMessage): AgentChatMessage {
     verification: row.extra?.verification ?? [],
     artifacts: row.extra?.artifacts ?? [],
     plan: row.extra?.plan ?? [],
+    tasks: row.extra?.trace?.tasks ?? [],
     error: row.extra?.error ?? "",
     steps: row.extra?.trace?.steps ?? [],
   };
@@ -250,6 +274,7 @@ export const useAgentStore = defineStore("agentStore", () => {
       question: content,
       steps: [],
       stages: [],
+      tasks: [],
       artifacts: [],
       evidence: [],
       verification: [],
@@ -309,14 +334,21 @@ export const useAgentStore = defineStore("agentStore", () => {
             else if (event.type === "intent")
               assistant.trace = { ...(assistant.trace ?? {}), intent: event.intent };
             else if (event.type === "skills")
-              assistant.trace = { ...(assistant.trace ?? {}), skills: event.names ?? [] };
+              assistant.trace = {
+                ...(assistant.trace ?? {}),
+                skills: (event.items ?? []) as AgentSkillLoad[],
+              };
             else if (event.type === "plan") assistant.plan = event.steps ?? [];
+            else if (event.type === "subtask")
+              assistant.tasks = (event.tasks ?? []) as AgentSubTask[];
             else if (event.type === "artifact")
               assistant.artifacts = [
                 ...(assistant.artifacts ?? []),
                 event.artifact as AgentArtifact,
               ];
-            // agent 事件只代表真实执行主体，不再并入步骤列表冒充专业智能体。
+            // agent 事件只代表真实执行主体：Manager 的起止不生成子任务，专业智能体按 task_id 回填。
+            else if (event.type === "agent")
+              mergeAgentRun(assistant, event as unknown as AgentRunEvent);
             else if (event.type === "step" || event.type === "tool")
               mergeStep(assistant, event as AgentTraceStep);
             else if (event.type === "evidence") {

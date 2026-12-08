@@ -5,11 +5,13 @@
 
 from app.core.database import async_db_session
 from app.core.logger import logger
+from app.modules.ai.harness.agents import AGENT_REGISTRY, register_agent
 from app.modules.ai.harness.evidence import register_knowledge_extractor
 from app.modules.ai.harness.tools.registry import register_tool
 from app.modules.ai.rag.service import RagService
 
 KNOWLEDGE_TOOL = "search_knowledge"
+KNOWLEDGE_AGENT = "knowledge"
 
 
 @register_tool(
@@ -18,7 +20,6 @@ KNOWLEDGE_TOOL = "search_knowledge"
     tags=["知识库", "文档", "RAG", "引用"],
     required_permissions=frozenset({"module_ai:rag:query"}),
     side_effect="read",
-    agent_role="知识库检索",
 )
 async def search_knowledge(query: str, top_k: int = 5) -> dict:
     """按问题检索知识库；未启用向量检索时返回 unavailable，不抛出到工作流。"""
@@ -55,3 +56,20 @@ def _knowledge_evidence(payload: dict) -> dict:
         "query": payload.get("query") if isinstance(payload.get("query"), str) else "",
         "docs": docs,
     }
+
+
+def register_knowledge_agent() -> None:
+    """知识检索归属独立智能体：检索口径与业务数据口径分开，便于单独授权与追踪。"""
+    if AGENT_REGISTRY.get(KNOWLEDGE_AGENT) is not None:
+        return
+    register_agent(
+        KNOWLEDGE_AGENT,
+        title="智识",
+        description="制度、口径与文档原文检索；只回答有原文支持的部分。",
+        tools=frozenset({KNOWLEDGE_TOOL}),
+        skills=frozenset({"knowledge-query"}),
+        required_permissions=frozenset({"module_ai:rag:query"}),
+    )
+
+
+register_knowledge_agent()

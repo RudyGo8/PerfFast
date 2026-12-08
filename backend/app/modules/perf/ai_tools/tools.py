@@ -31,6 +31,7 @@ from app.modules.perf.review.service import ReviewService, SummaryService
 from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
 
+from .agents import register_perf_agents
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
 from .schemas import (
     ContractDetailInput,
@@ -425,21 +426,6 @@ _ENTITY_KEYS: dict[str, frozenset[str]] = {
     "perf_contract_detail": frozenset({"contract_id"}),
 }
 
-# 专业智能体归属：同一业务域的工具由同一智能体执行，用于流式调度展示与 Trace。
-_AGENT_ROLES: dict[str, str] = {
-    "perf_query_strategy": "战略分析",
-    "perf_query_indexes": "指标管理",
-    "perf_index_detail": "指标管理",
-    "perf_query_contracts": "经营合约",
-    "perf_contract_detail": "经营合约",
-    "perf_query_periods": "绩效分析",
-    "perf_query_org": "绩效分析",
-    "perf_query_users": "绩效分析",
-    "perf_query_reviews": "绩效分析",
-    "perf_query_summary": "绩效分析",
-    "perf_query_inbox": "绩效分析",
-}
-
 
 def register_perf_tools() -> None:
     """注册绩效只读工具与统一事实提取器；重复调用保持幂等。"""
@@ -464,9 +450,9 @@ def register_perf_tools() -> None:
                 entity_keys=_ENTITY_KEYS.get(name, frozenset()),
                 output_schema=output_schema,
                 evidence_domains=PERF_DOMAIN,
-                agent_role=_AGENT_ROLES.get(name, ""),
             )
         )
     for name in TOOL_NAMES:
         if name not in EXTRACTORS:
             register_evidence_extractor(name)(_facts_extractor)
+    register_perf_agents()
