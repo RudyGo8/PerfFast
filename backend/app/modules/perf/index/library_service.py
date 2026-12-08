@@ -16,6 +16,8 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.audit.audit_service import record_audit_log
+from app.modules.perf.constants import AUDIT_MODULE_INDEX, AUDIT_TYPE_EXPORT
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
 from app.utils.excel_util import ExcelUtil
@@ -55,6 +57,7 @@ from .constants import (
 from .model import IndexChangeModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
 from .schema import (
     IndexChangeOutSchema,
+    IndexContractRefSchema,
     IndexCreateSchema,
     IndexDeptOption,
     IndexDuplicateApplication,
@@ -121,7 +124,12 @@ class IndexLibraryService:
             if search.index_type:
                 # 简称与旧全称都命中（旧库仍存「团队管理与个人成长指标」）
                 conditions.append(IndexLibraryModel.index_type.in_(index_type_filter_values(search.index_type)))
-            if search.attribute:
+            if search.attribute_unset:
+                # 「未设默认」：属性为空（历史数据可能落空串，一并算未设置）
+                conditions.append(
+                    or_(IndexLibraryModel.attribute.is_(None), IndexLibraryModel.attribute == "")
+                )
+            elif search.attribute:
                 conditions.append(IndexLibraryModel.attribute == search.attribute)
             if search.category:
                 conditions.append(IndexLibraryModel.category == search.category)
@@ -216,12 +224,78 @@ class IndexLibraryService:
             "target_ref": "目标参考",
             "history": "历史沿革",
         }
+        await record_audit_log(
+            self.db,
+            operator_id=self.auth.user.id if self.auth.user else None,
+            operator_name=self.auth.user.name if self.auth.user else "",
+            operation_module=AUDIT_MODULE_INDEX,
+            operation_type=AUDIT_TYPE_EXPORT,
+            target_type="index_library",
+            target_name="指标台账",
+            change_summary=f"导出指标台账 {len(items)} 条",
+        )
         return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
 
     async def detail(self, id: int) -> IndexOutSchema:
         row = await self._get_or_404(id)
         items = await self._to_out_list([row])
         return items[0]
+
+    async def contract_refs(self, id: int) -> list[IndexContractRefSchema]:
+        """近两期经营合约引用明细（指标详情抽屉展示）。
+
+        合约目标行同时存在自增 ID 与稳定 UUID 两种引用写法，两种都计入；
+        按考核周期取引用该指标的最近两期，期内按合约更新时间倒序。
+        """
+        # 跨模块只读统计：与 `_usage_counts` 同样用局部导入，避免模块间循环依赖
+        from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+        from app.modules.perf.period.model import PeriodModel
+
+        index = await self._get_or_404(id)
+        refs = [str(index.id)] + ([index.uuid] if index.uuid else [])
+        rows = (
+            await self.db.execute(
+                select(
+                    ContractModel.id,
+                    ContractModel.dept_name,
+                    ContractModel.sign_status,
+                    ContractModel.updated_time,
+                    PeriodModel.id.label("period_id"),
+                    PeriodModel.period_code,
+                    PeriodModel.name.label("period_name"),
+                    PeriodModel.start_date,
+                )
+                .join(ContractTargetModel, ContractTargetModel.contract_id == ContractModel.id)
+                .join(PeriodModel, PeriodModel.id == ContractModel.period_id)
+                .where(
+                    ContractTargetModel.index_library_id.in_(refs),
+                    ContractTargetModel.is_deleted.is_(False),  # noqa: E712
+                    ContractModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .distinct()
+                .order_by(PeriodModel.start_date.desc().nulls_last(), ContractModel.updated_time.desc())
+            )
+        ).all()
+
+        recent_periods: list[int] = []
+        for row in rows:
+            if row.period_id not in recent_periods:
+                recent_periods.append(row.period_id)
+                if len(recent_periods) == 2:
+                    break
+        return [
+            IndexContractRefSchema(
+                contract_id=row.id,
+                period_id=row.period_id,
+                period_code=row.period_code,
+                period_name=row.period_name,
+                dept_name=row.dept_name,
+                sign_status=row.sign_status,
+                updated_time=row.updated_time,
+            )
+            for row in rows
+            if row.period_id in recent_periods
+        ]
 
     async def versions(self, id: int) -> list[IndexVersionOutSchema]:
         """指标版本历史（新版本在前），供指标详情抽屉与合约引用核对。"""
@@ -331,11 +405,11 @@ class IndexLibraryService:
         )
 
     async def create_application(self, data: IndexCreateSchema) -> IndexChangeOutSchema:
-        """新增指标申请：查重确认 → 分配编号 → 提交审批，审批通过后按预留编号落库。
+        """新增指标申请：查重 → 分配编号 → 提交审批，审批通过后按预留编号落库。
 
         - `request_id`：客户端幂等键，同一申请人重复提交且内容一致时返回原申请；
-        - 同名指标：精确查重命中时必须在请求里明确 `duplicate_confirmed=True`，
-          并把命中的指标快照记录到申请单；命中在途新增申请时直接拒绝；
+        - 同名指标：生效库内不允许重名，命中生效指标直接拒绝（已废弃不阻断），
+          只能对已有指标发起变更；命中在途新增申请同样拒绝；
         - 管理员直接新增：需求明确的管理员业务路径，先留审批痕再按同一套幂等落地逻辑
           写入指标库，不启动流程；管理员切换到业务身份后仍按该身份的流程提交。
         """
@@ -360,7 +434,6 @@ class IndexLibraryService:
                 "target_ref": data.target_ref,
                 "history": data.history,
                 "change_reason": data.change_reason,
-                "duplicate_confirmed": data.duplicate_confirmed,
             },
         )
         if data.request_id:
@@ -379,9 +452,11 @@ class IndexLibraryService:
                 code=RET.CONFLICT.code,
                 data=duplicate.model_dump(),
             )
-        if duplicate.matches and not data.duplicate_confirmed:
+        if duplicate.matches:
+            # 1207 评审口径：生效库内不允许重名（已废弃不阻断），同名只能对已有指标发起变更
+            first = duplicate.matches[0]
             raise CustomException(
-                msg=f"发现 {len(duplicate.matches)} 个同名指标，请确认继续新增或对已有指标发起变更",
+                msg=f"指标名称「{first.name}」（{first.code or '无编号'}）已存在生效指标，不能重复新增，请对已有指标发起变更",
                 code=RET.CONFLICT.code,
                 data=duplicate.model_dump(),
             )
@@ -429,8 +504,6 @@ class IndexLibraryService:
             "applicant_dept_name": applicant_dept_name,
             "applicant_role_names": applicant_role_names,
             "applicant_identity": identity,
-            "duplicate_confirmed": bool(duplicate.matches and data.duplicate_confirmed),
-            "duplicate_matches": [match.model_dump() for match in duplicate.matches] if duplicate.matches else None,
         }
         if workflow is None:
             obj = await create_change_record(
@@ -485,6 +558,19 @@ class IndexLibraryService:
             raise CustomException(msg="指标已停用，无法提交修改申请", code=RET.CONFLICT.code)
         if data.index_type is not None and normalize_index_type(data.index_type) != normalize_index_type(index.index_type):
             raise CustomException(msg="指标类型入库后不可修改", code=RET.PARAMERR.code)
+        new_name = (data.name or "").strip()
+        if new_name and normalize_index_name(new_name) != normalize_index_name(index.name):
+            await acquire_transaction_lock(self.db, f"perf:index:name:{normalize_index_name(new_name)}")
+            duplicate = await self._duplicate_snapshot(new_name)
+            others = [match for match in duplicate.matches if match.id != index.id]
+            if others:
+                # 1207 评审口径：生效库内不允许重名，改名同样受约束
+                first = others[0]
+                raise CustomException(
+                    msg=f"指标名称「{first.name}」（{first.code or '无编号'}）已被其他生效指标占用，请换一个名称",
+                    code=RET.CONFLICT.code,
+                    data=duplicate.model_dump(),
+                )
 
         before = index_snapshot(index, await self._dept_ids(id))
         after = dict(before)
@@ -581,8 +667,11 @@ class IndexLibraryService:
         )
         return await self._change_out(obj)
 
-    async def delete_applications(self, ids: list[int]) -> int:
-        """删除指标申请：每个指标生成一张审批单，通过后置为停用（逻辑删除）。"""
+    async def delete_applications(self, ids: list[int], reason: str | None = None) -> list[str]:
+        """删除指标申请：每个指标生成一张审批单，通过后置为停用（逻辑删除）。
+
+        废弃原因记录到审批单快照与操作历史；返回新生成的申请单号。
+        """
         if not ids:
             raise CustomException(msg="请选择要删除的指标", code=RET.PARAMERR.code)
         workflow = None if has_admin_privilege(self.auth) else await require_index_workflow(
@@ -590,7 +679,8 @@ class IndexLibraryService:
         )
         applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
         period_id = await current_period_id(self.db)
-        count = 0
+        deprecate_reason = (reason or "").strip()
+        change_nos: list[str] = []
         for index_id in sorted(set(ids)):
             index = await self._get_or_404(index_id)
             if index.status == 1:
@@ -618,6 +708,7 @@ class IndexLibraryService:
                 WORKFLOW_SCENE_DELETE,
                 {"index_id": index.id, "base_version": index.version, "name": index.name},
             )
+            after = {**before, "changeReason": deprecate_reason} if deprecate_reason else before
             common = {
                 "applicant_id": self.auth.user.id,
                 "applicant_name": self.auth.user.name,
@@ -625,7 +716,7 @@ class IndexLibraryService:
                 "index_id": index.id,
                 "index_name": index.name,
                 "before_data": before,
-                "after_data": before,
+                "after_data": after,
                 "applied_at": datetime.now(UTC),
                 "base_version": index.version,
                 "name_norm": normalize_index_name(index.name),
@@ -638,7 +729,7 @@ class IndexLibraryService:
                 "applicant_dept_name": applicant_dept_name,
                 "applicant_role_names": applicant_role_names,
                 "applicant_identity": identity,
-                "history_reason": "指标废弃",
+                "history_reason": f"指标废弃：{deprecate_reason}" if deprecate_reason else "指标废弃",
             }
             if workflow is None:
                 obj = await create_change_record(
@@ -665,8 +756,8 @@ class IndexLibraryService:
                     dept_id=responsible_dept_id,
                     period_id=period_id,
                 )
-            count += 1
-        return count
+            change_nos.append(obj.change_no)
+        return change_nos
 
     async def check_duplicate(self, name: str) -> IndexDuplicateOutSchema:
         """指标查重：归一化名称精确匹配指标库，并返回在途新增申请。
@@ -688,13 +779,14 @@ class IndexLibraryService:
         return await IndexSemanticCatalog.semantic_duplicates(self.db, name)
 
     async def _duplicate_snapshot(self, name: str, exclude_change_id: int | None = None) -> IndexDuplicateOutSchema:
-        """名称归一后精确比对；兼容 `name_norm` 尚未回填的存量行。"""
+        """名称归一后精确比对；只比对生效中指标，已废弃指标不阻断收录。"""
         norm = normalize_index_name(name)
         library_rows = (
             await self.db.execute(
                 select(IndexLibraryModel)
                 .where(
                     IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+                    IndexLibraryModel.status == 0,
                     or_(IndexLibraryModel.name_norm == norm, IndexLibraryModel.name_norm.is_(None)),
                 )
                 .order_by(IndexLibraryModel.id)

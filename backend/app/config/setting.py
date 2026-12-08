@@ -303,6 +303,38 @@ class Settings(BaseSettings):
     AI_AGENT_STREAM_QUEUE_SIZE: int = 100  # 流式事件队列容量；满时优先丢弃最旧的过程事件，保留正文
 
     # ================================================= #
+    # ***************** 指标库智能治理 ****************** #
+    # ================================================= #
+    # 语义相似度阈值：P6 只做可配置化，未用人工标注样本校准，仍按「辅助建议」使用。
+    INDEX_SEMANTIC_RECALL_THRESHOLD: float = 0.5  # 语义召回下限，低于该值不进入候选
+    INDEX_SEMANTIC_RELATED_THRESHOLD: float = 0.55  # 可能相关下限
+    INDEX_SEMANTIC_HIGH_THRESHOLD: float = 0.8  # 高度相似下限
+    INDEX_SEMANTIC_DUPLICATE_THRESHOLD: float = 0.72  # 语义查重阈值（进入查重结果的最小相似度）
+    INDEX_SEARCH_CANDIDATE_LIMIT: int = 500  # 单次语义检索的结构化候选上限（超出时按相关度截断并告警）
+    # 健康度：规则版本与扣分权重固定、可追溯；不在工具或模型里临时调参。
+    INDEX_HEALTH_RULE_VERSION: str = "index-health/v1"
+    # 七个治理维度的权重（逗号分隔 key=value）；缺失的维度回落到代码内默认权重。
+    INDEX_HEALTH_WEIGHTS: str = (
+        "completeness=0.20,standardization=0.15,consistency=0.15,duplication=0.15,"
+        "activity=0.15,lifecycle=0.10,relation=0.10"
+    )
+    INDEX_HEALTH_FAIL_PENALTY: int = 20  # 每个未通过规则扣分
+    INDEX_HEALTH_WARN_PENALTY: int = 8  # 每个提示规则扣分
+    INDEX_HEALTH_BATCH_MAX: int = 200  # 单次批量诊断的指标上限
+    INDEX_HEALTH_BATCH_INLINE_MAX: int = 50  # 不超过该数量时同步返回，超过时走持久任务队列
+    INDEX_HEALTH_BATCH_CONCURRENCY: int = 4  # 批量诊断的分段并发上限（每段一条批量 SQL）
+
+    # ================================================= #
+    # ***************** 经营合约 AI（P7） ***************** #
+    # ================================================= #
+    CONTRACT_DOC_MAX_MB: int = 20  # 合约文档上传大小上限（MB）
+    CONTRACT_DOC_INLINE_MAX_MB: int = 5  # 小于等于该体积直接解析，超过走持久任务
+    CONTRACT_DOC_MAX_PAGES: int = 200  # PDF 最大解析页数
+    CONTRACT_DOC_TIMEOUT_SECONDS: float = 120  # 单份文档解析超时（线程池内执行）
+    CONTRACT_DOC_PARSER: str = "light"  # light=pypdf/openpyxl；docling=可选重型解析器
+    CONTRACT_AI_BRIEF_TIMEOUT_SECONDS: float = 60  # 审核简报单次模型调用超时
+
+    # ================================================= #
     # ******************* RAG 向量检索 ******************* #
     # ================================================= #
     # 总开关复用 VECTOR_STORE_ENABLE：关闭时不建向量表、不要求 pgvector

@@ -187,7 +187,7 @@ AUDIT_MODULE_BY_BIZ_TYPE: Final = {
     "review": AUDIT_MODULE_REVIEW,
 }
 
-# 操作类型（旧系统 8 项筛选口径，见前端审计中心筛选项）
+# 操作类型（旧系统 8 项筛选口径，见前端审计中心筛选项；export 为 1207 评审新增）
 AUDIT_TYPE_CREATE: Final = "create"
 AUDIT_TYPE_UPDATE: Final = "update"
 AUDIT_TYPE_DELETE: Final = "delete"
@@ -196,6 +196,7 @@ AUDIT_TYPE_APPROVE: Final = "approve"
 AUDIT_TYPE_REJECT: Final = "reject"
 AUDIT_TYPE_SIGN: Final = "sign"
 AUDIT_TYPE_SWITCH_IDENTITY: Final = "switch_identity"
+AUDIT_TYPE_EXPORT: Final = "export"
 
 ALL_AUDIT_TYPES: Final = (
     AUDIT_TYPE_CREATE,
@@ -206,6 +207,7 @@ ALL_AUDIT_TYPES: Final = (
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SIGN,
     AUDIT_TYPE_SWITCH_IDENTITY,
+    AUDIT_TYPE_EXPORT,
 )
 
 # 旧 operation_module → 新模块码

@@ -12,7 +12,7 @@ import type { Page } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SHOT_DIR = join(ROOT, "docs/ai/screenshots/p4-2-2");
-const SUPER_STATE = fileURLToPath(new URL("./.auth/super.json", import.meta.url));
+const AUTH_STATE = fileURLToPath(new URL("./.auth/operations.json", import.meta.url));
 
 const DRAFT_NAME = "研发项目按时交付率";
 const DRAFT_DEFINITION = "统计研发部门在计划时间内完成交付的项目占比";
@@ -97,13 +97,13 @@ const DRAFT = {
   generated_at: "",
 };
 
-async function injectSuperAuth(page: Page) {
-  const state = JSON.parse(readFileSync(SUPER_STATE, "utf8"));
+async function injectAuth(page: Page) {
+  const state = JSON.parse(readFileSync(AUTH_STATE, "utf8"));
   const token =
     state.origins
       ?.flatMap((origin: any) => origin.localStorage ?? [])
       .find((item: any) => item.name === "access_token")?.value ?? "";
-  expect(token, "super 登录态缺失").toBeTruthy();
+  expect(token, "operations 登录态缺失").toBeTruthy();
   await page.addInitScript((value) => {
     localStorage.setItem("access_token", value);
     localStorage.setItem("remember_me", "true");
@@ -177,7 +177,7 @@ test.describe("P4.2.2 AI 语义查重", () => {
 
   test("主动查重展示真实相似度、口径差异与继续新增确认", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const { panel } = await openCreateDialog(page);
     await runDuplicate(page, panel);
 
@@ -196,7 +196,7 @@ test.describe("P4.2.2 AI 语义查重", () => {
 
   test("查看原指标与发起变更申请沿用现有能力", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const { dialog, panel } = await openCreateDialog(page);
     await runDuplicate(page, panel);
 
@@ -215,7 +215,7 @@ test.describe("P4.2.2 AI 语义查重", () => {
 
   test("修改名称/定义后旧查重失效，深色主题与降级结果可用", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const { dialog, panel } = await openCreateDialog(
       page,
       duplicateResult({
@@ -251,15 +251,18 @@ test.describe("P4.2.2 AI 语义查重", () => {
     await page.screenshot({ path: join(SHOT_DIR, "05-degraded-dark.png") });
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
 
+    // 修改后旧结果立即失效；后续防抖查重本次固定为失败，确保失效状态可断言。
+    await page.route("**/api/v1/perf/index/ai/duplicates", (route) => route.abort());
     await dialog
       .locator('textarea[placeholder="请输入指标定义与计算公式"]')
       .fill("修改后的定义与公式，用于触发查重失效");
+    await expect(panel).not.toContainText("已确认继续新增");
     await expect(panel.locator(".index-ai-tabs")).toHaveCount(0);
   });
 
   test("智能生成回填后自动触发查重", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     await page.route("**/api/v1/perf/index/ai/draft", (route) =>
       route.fulfill({
         status: 200,
@@ -272,8 +275,11 @@ test.describe("P4.2.2 AI 语义查重", () => {
     await dialog.locator('textarea[placeholder="请输入指标定义与计算公式"]').fill("");
     await panel.locator("textarea").fill("我想衡量研发部门的项目交付效率，按季度统计");
 
-    const duplicateRequest = page.waitForRequest("**/api/v1/perf/index/ai/duplicates");
     await panel.getByRole("button", { name: "智能生成" }).click();
+    // 生成后先出字段建议；采纳写入表单后自动触发查重。
+    await expect(panel.locator(".index-ai-adopt__item").first()).toBeVisible({ timeout: 30_000 });
+    const duplicateRequest = page.waitForRequest("**/api/v1/perf/index/ai/duplicates");
+    await panel.getByRole("button", { name: "全部采纳" }).click();
     await duplicateRequest;
     await expect(panel.locator(".index-ai-similar")).toBeVisible({ timeout: 30_000 });
     await expect(dialog.locator('input[placeholder="请输入指标名称"]')).toHaveValue(DRAFT_NAME);
@@ -286,10 +292,10 @@ test.describe("P4.2.2 AI 语义查重", () => {
 
   test("存在风险时提交前弹出确认，返回核对不提交", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const { dialog, panel } = await openCreateDialog(page);
     await runDuplicate(page, panel);
-    await dialog.getByRole("button", { name: "确认新增" }).click();
+    await dialog.getByRole("button", { name: /确认新增|提交审批/ }).click();
     const box = page.locator(".el-message-box");
     await expect(box).toBeVisible();
     await expect(box).toContainText("指标查重提醒");

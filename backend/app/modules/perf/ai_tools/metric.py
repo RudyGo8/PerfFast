@@ -12,8 +12,6 @@
 
 from __future__ import annotations
 
-import re
-
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -28,6 +26,7 @@ from app.modules.perf.demand.model import DataDemandIndexModel, DataDemandModel
 from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.model import IndexChangeModel, IndexLibraryVersionModel
 from app.modules.perf.index.schema import IndexQueryParam
+from app.modules.perf.index_ai.health import IndexHealthService
 from app.modules.perf.index_ai.schema import (
     IndexDuplicateCheckRequest,
     IndexQualityCheckRequest,
@@ -35,6 +34,7 @@ from app.modules.perf.index_ai.schema import (
 )
 from app.modules.perf.index_ai.semantic import IndexSemanticCatalog
 from app.modules.perf.index_ai.service import IndexAdvisorService
+from app.modules.perf.index_ai.terms import expand, overlap
 from app.modules.perf.strategy.model import StrategyL2Model
 
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
@@ -45,24 +45,9 @@ _DUPLICATE_TOOL = "perf_metric_duplicates"
 _RECOMMEND_TOOL = "perf_metric_recommend"
 _QUALITY_TOOL = "perf_metric_quality"
 _IMPACT_TOOL = "perf_metric_impact"
+_HEALTH_TOOL = "perf_metric_health"
 
 _IN_FLIGHT_STATUSES = ("pending", "pending_ops", "pending_emt", "pending_coo")
-
-
-def _terms(text: str) -> set[str]:
-    """中英文混合的粗粒度词项：中文按双字滑窗，英文按词。"""
-    lowered = (text or "").lower()
-    words = set(re.findall(r"[a-z0-9]{2,}", lowered))
-    chinese = re.sub(r"[^一-鿿]", "", lowered)
-    words.update(chinese[i : i + 2] for i in range(max(0, len(chinese) - 1)))
-    return words
-
-
-def _overlap(query: str, text: str) -> float:
-    wanted = _terms(query)
-    if not wanted:
-        return 0.0
-    return len(wanted & _terms(text)) / len(wanted)
 
 
 class MetricSearchInput(BaseModel):
@@ -102,6 +87,10 @@ class MetricImpactInput(BaseModel):
     index_id: int = Field(ge=1, description="待变更或废弃的指标ID")
 
 
+class MetricHealthInput(BaseModel):
+    index_id: int = Field(ge=1, description="已有指标ID；按指标库内容做七维健康度诊断")
+
+
 async def _search(**kwargs) -> dict:
     """混合检索：结构化过滤 → 关键词与语义打分 → 去重排序。"""
     data = MetricSearchInput(**kwargs)
@@ -121,7 +110,7 @@ async def _search(**kwargs) -> dict:
                 warnings.append("向量检索暂不可用，已按关键词与结构化条件检索")
             result = await IndexLibraryService(auth, db).page(
                 1,
-                100,
+                settings.INDEX_SEARCH_CANDIDATE_LIMIT,
                 IndexQueryParam(
                     keyword=None,
                     index_type=data.index_type,
@@ -131,11 +120,13 @@ async def _search(**kwargs) -> dict:
                     usable=True,
                 ),
             )
+        if result.total > settings.INDEX_SEARCH_CANDIDATE_LIMIT:
+            warnings.append(f"候选指标超过 {settings.INDEX_SEARCH_CANDIDATE_LIMIT} 条，已按当前候选集排序")
         ranked = []
         for item in result.items:
             text = " ".join([item.name, item.definition or "", item.category or "", item.index_type or ""])
             semantic = max(0.0, scores.get(item.id, 0.0))
-            keyword = _overlap(data.query, text)
+            keyword = overlap(expand(data.query), text)
             exact = 1.0 if data.query.strip() == item.name.strip() else 0.0
             score = exact * 100 + keyword * 60 + semantic * 40
             if score <= 0:
@@ -479,6 +470,80 @@ async def _impact(**kwargs) -> dict:
         return error_payload(exc)
 
 
+async def _health(**kwargs) -> dict:
+    """七维健康度与治理建议：固定规则计算，不调用模型、不写主数据。"""
+    data = MetricHealthInput(**kwargs)
+    scope = resolve_scope()
+    try:
+        async with async_db_session() as db:
+            auth = tool_auth()
+            items = await IndexHealthService(auth, db).diagnose([data.index_id])
+        if not items:
+            raise ValueError("指标不存在或已删除")
+        health = items[0]
+        dimensions = [
+            {
+                "code": dimension.code,
+                "label": dimension.label,
+                "weight": dimension.weight,
+                "status": dimension.status,
+                "score": dimension.score,
+                "issues": [
+                    {
+                        "code": rule.code,
+                        "label": rule.label,
+                        "status": rule.status,
+                        "detail": rule.detail,
+                        "basis": rule.basis,
+                        "suggestion": rule.suggestion,
+                    }
+                    for rule in dimension.rules
+                    if rule.status != "pass"
+                ],
+            }
+            for dimension in health.dimensions
+        ]
+        suggestions = [item.model_dump() for item in health.suggestions]
+        answer = (
+            f"「{health.name}」健康度 {health.score} 分（规则 {health.rule_version}）"
+            if health.score is not None
+            else f"「{health.name}」暂无法给出总分：全部维度数据不足"
+        )
+        if health.unassessed:
+            answer += f"；未评估维度：{'、'.join(health.unassessed)}"
+        if suggestions:
+            answer += "。治理建议：" + "；".join(
+                f"{item.label}（{item.reason}）" for item in health.suggestions[:3]
+            )
+        return ok_payload(
+            scope,
+            {
+                "index": {
+                    "id": health.index_id,
+                    "code": health.code or "",
+                    "name": health.name,
+                    "status": health.status,
+                    "version": health.version,
+                },
+                "score": health.score,
+                "grade": health.grade,
+                "rule_version": health.rule_version,
+                "dimensions": dimensions,
+                "unassessed": health.unassessed,
+                "relations": health.relations,
+                "suggestions": suggestions,
+                "total": len(dimensions),
+            },
+            source_table="biz_index_library",
+            facts=health.facts,
+            warnings=health.warnings,
+            answer=answer,
+        )
+    except Exception as exc:
+        logger.warning(f"绩效工具失败 tool={_HEALTH_TOOL} 错误类型={type(exc).__name__}")
+        return error_payload(exc)
+
+
 # ─────────────────────────── 产物 ───────────────────────────
 
 
@@ -574,6 +639,52 @@ def _impact_artifact(payload: dict) -> list[Artifact]:
     ]
 
 
+@register_artifact_extractor(_HEALTH_TOOL)
+def _health_artifact(payload: dict) -> list[Artifact]:
+    """七维健康度：问题清单（checklist）+ 治理建议（table），全部来自规则结果。"""
+    if payload.get("status") != "ok":
+        return []
+    data = payload.get("data") or {}
+    severity = {"fail": "block", "warn": "warn", "unassessed": "info"}
+    artifacts: list[Artifact] = []
+    items = [
+        {
+            "code": f"{dimension['code']}:{issue['code']}",
+            "severity": severity.get(issue["status"], "info"),
+            "message": f"{dimension['label']}·{issue['label']}：{issue['detail']}"[:500],
+        }
+        for dimension in data.get("dimensions") or []
+        for issue in dimension.get("issues") or []
+    ]
+    if items:
+        artifacts.append(
+            Artifact.build(
+                artifact_type="checklist",
+                title="指标健康度问题清单",
+                status="verified",
+                data={"items": items[:50]},
+            )
+        )
+    suggestions = data.get("suggestions") or []
+    if suggestions:
+        artifacts.append(
+            _table(
+                [
+                    {
+                        "label": item.get("label", ""),
+                        "reason": item.get("reason", ""),
+                        "blocked_by": "；".join(item.get("blocked_by") or []),
+                    }
+                    for item in suggestions
+                ],
+                [("label", "治理建议"), ("reason", "依据"), ("blocked_by", "阻断项")],
+                "指标治理建议",
+                len(suggestions),
+            )
+        )
+    return artifacts
+
+
 # ─────────────────────────── 注册 ───────────────────────────
 
 _DEFS = (
@@ -615,6 +726,15 @@ _DEFS = (
         _impact,
         "指标变更影响分析：查询战略、经营合约、数据需求、版本与在途审批的真实关联。",
         ["指标", "影响分析", "变更", "只读"],
+        frozenset({"module_perf:index:query"}),
+    ),
+    (
+        _HEALTH_TOOL,
+        MetricHealthInput,
+        _health,
+        "指标健康度诊断：完整性/规范性/一致性/重复性/活跃度/生命周期/关联性七维评分、"
+        "未评估维度与治理建议；固定规则，不调用模型。",
+        ["指标", "健康度", "治理", "只读"],
         frozenset({"module_perf:index:query"}),
     ),
 )

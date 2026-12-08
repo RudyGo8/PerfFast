@@ -113,7 +113,7 @@ async def test_concurrent_updates_one_wins_and_the_other_conflicts(maker) -> Non
     # 两份变更都基于 V1，并推进到 COO 轮，最后一步并发落地
     async with maker() as db, db.begin():
         stale = await IndexLibraryService(AUTH, db).update_application(
-            int(index.id), IndexUpdateSchema(definition="旧申请定义", change_reason="旧申请")
+            int(index.id), IndexUpdateSchema( definition="旧申请定义", change_reason="旧申请")
         )
         winner = await IndexLibraryService(AUTH, db).update_application(
             int(index.id), IndexUpdateSchema(definition="新申请定义", change_reason="新申请")

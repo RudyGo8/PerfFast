@@ -6,7 +6,7 @@ const API_PATH = "/perf/index";
 export type PerfIndexStatus = 0 | 1;
 
 /** 指标属性（导航P1：指标库不锁定，录入时选填） */
-export type PerfIndexAttribute = "底限型" | "权重指标" | "红黑榜";
+export type PerfIndexAttribute = "底限型指标" | "权重指标" | "红黑榜";
 
 /** 指标库条目（指标管理 / 指标库共用） */
 export interface PerfIndexItem extends BaseType {
@@ -42,6 +42,8 @@ export interface PerfIndexQuery extends PageQuery {
   code?: string;
   index_type?: string;
   attribute?: PerfIndexAttribute;
+  /** 仅未设置指标属性（「未设默认」筛选） */
+  attribute_unset?: boolean;
   category?: string;
   status?: PerfIndexStatus;
   /** 仅可选指标（启用且在生效期内），合约选指标使用 */
@@ -64,7 +66,6 @@ export interface PerfIndexForm extends BaseFormType {
   history?: string | null;
   change_reason?: string | null;
   /** 已明确确认同名指标仍继续新增 */
-  duplicate_confirmed: boolean;
   /** 客户端幂等键（同一申请人重复提交返回原申请） */
   request_id?: string;
 }
@@ -79,6 +80,9 @@ export interface PerfIndexDuplicateMatch {
   definition?: string | null;
   status: PerfIndexStatus;
   version: number;
+  /** 语义相似度（仅语义查重结果） */
+  similarity?: number | null;
+  match_type?: "exact" | "semantic";
 }
 
 export interface PerfIndexDuplicateApplication {
@@ -143,6 +147,17 @@ export interface PerfIndexVersion extends BaseType {
   operator_id?: number | null;
   operator_name?: string | null;
   effective_from?: string | null;
+}
+
+/** 指标被经营合约引用的明细（详情抽屉近两期） */
+export interface PerfIndexContractRef {
+  contract_id: number;
+  period_id: number;
+  period_code?: string | null;
+  period_name?: string | null;
+  dept_name: string;
+  sign_status: string;
+  updated_time?: string | null;
 }
 
 /** 指标变更类型 */
@@ -216,6 +231,18 @@ export interface PerfIndexChangeItem extends BaseType {
   workflow_instance_id?: number | null;
   /** 工作流审批节点（详情返回） */
   workflow_nodes?: PerfIndexWorkflowNode[] | null;
+  /** 抄送记录（详情返回） */
+  cc_records?: PerfIndexChangeCcRecord[] | null;
+  /** 当前待办节点名称（列表返回） */
+  current_node_name?: string | null;
+  /** 生效库同名指标数（排除自身，列表返回） */
+  duplicate_count?: number;
+}
+
+export interface PerfIndexChangeCcRecord {
+  node_name?: string | null;
+  recipient_name: string;
+  sent_at?: string | null;
 }
 
 export interface PerfIndexChangeQuery extends PageQuery {
@@ -225,11 +252,32 @@ export interface PerfIndexChangeQuery extends PageQuery {
   status?: PerfIndexChangeStatus;
   is_pending_inclusion?: boolean;
   applicant_name?: string;
+  /** 关键词：单号 / 指标名称 / 发起人 */
+  keyword?: string;
+  /** 我的视角：待我审批 / 我已审批 / 抄送给我 */
+  scope?: "todo" | "done" | "cc";
+  /** 状态分组：审批中 / 已通过 / 已驳回 */
+  status_group?: "in_review" | "approved" | "rejected";
+  applied_from?: string;
+  applied_to?: string;
+}
+
+/** 指标审批中心统计卡 */
+export interface PerfIndexChangeStats {
+  total: number;
+  in_review: number;
+  approved: number;
+  rejected: number;
+  todo: number;
+  done: number;
+  cc: number;
 }
 
 export interface PerfIndexApproveForm {
   id: number;
   round?: number;
+  /** 审批意见（选填） */
+  comment?: string;
 }
 
 export interface PerfIndexRejectForm {
@@ -249,7 +297,11 @@ export interface PerfPendingIndexItem extends BaseType {
   code?: string | null;
   index_type: string;
   attribute?: PerfIndexAttribute | null;
-  /** 收录时补充的取数源部门名称 */
+  /** 指标定义与计算公式 */
+  definition?: string | null;
+  /** 取数源一级部门ID */
+  data_source_id?: number | null;
+  /** 取数源部门名称 */
   data_source_name?: string | null;
   measurement_dimension?: string | null;
   annual_target_value?: string | null;
@@ -260,36 +312,51 @@ export interface PerfPendingIndexItem extends BaseType {
   source_contract_uuid?: string | null;
   source_contract_name?: string | null;
   source_dept_name?: string | null;
+  /** 来源周期编码（如 26H2） */
+  source_period_code?: string | null;
+  source_period_name?: string | null;
   owner_dept_id?: number | null;
   owner_dept_name?: string | null;
   creator_name?: string | null;
   index_id?: number | null;
   index_uuid?: string | null;
   submit_count?: number;
+  /** 最近一次驳回意见 */
+  reject_reason?: string | null;
+  /** 查重预检结论：命中生效指标 / 同名申请在途 */
+  duplicate_status?: "duplicate" | "in_flight" | null;
+  duplicate_code?: string | null;
+  duplicate_name?: string | null;
   status: PerfPendingIndexStatus;
 }
 
 export interface PerfPendingIndexQuery extends PageQuery {
-  index_name?: string;
+  /** 关键词：指标名称 / 原始口径 / 提报人 */
+  keyword?: string;
   index_type?: string;
   status?: PerfPendingIndexStatus;
-  source?: string;
+  period_code?: string;
+  source_dept_id?: number;
 }
 
+/** 待确认指标统计卡 */
+export interface PerfPendingIndexStatistics {
+  pending: number;
+  in_approval: number;
+  approved: number;
+  ai_flagged: number;
+}
+
+/** 候选新建/编辑：标准指标字段（来源信息由合约沉淀或列表展示） */
 export interface PerfPendingIndexForm extends BaseFormType {
   index_name?: string;
   index_type?: string;
-  measurement_dimension?: string;
-  annual_target_value?: string;
-  weight?: string;
-  cap_score?: string;
-  source_type?: string;
-  source_contract_id?: number;
-  source_contract_uuid?: string;
-  source_contract_name?: string;
-  source_dept_name?: string;
+  definition?: string;
+  attribute?: PerfIndexAttribute;
+  /** 推荐应用组织（一级部门，留空=通用） */
   owner_dept_id?: number;
-  owner_dept_name?: string;
+  /** 取数源（一级部门） */
+  source_dept_id?: number;
 }
 
 export interface PerfPendingSubmitForm {
@@ -299,7 +366,6 @@ export interface PerfPendingSubmitForm {
   source_dept_id?: number;
   responsible_dept_id?: number;
   definition?: string;
-  duplicate_confirmed: boolean;
 }
 
 const PerfIndexAPI = {
@@ -343,6 +409,22 @@ const PerfIndexAPI = {
     });
   },
 
+  /** 近两期经营合约引用明细（指标详情抽屉） */
+  getIndexContractRefs(id: number) {
+    return request<ApiResponse<PerfIndexContractRef[]>>({
+      url: `${API_PATH}/contract-refs/${id}`,
+      method: "get",
+    });
+  },
+
+  /** 审批中心统计卡：全库 4 态 + 我的审批 3 态 */
+  getChangeStats() {
+    return request<ApiResponse<PerfIndexChangeStats>>({
+      url: `${API_PATH}/change/stats`,
+      method: "get",
+    });
+  },
+
   /** 指标名称查重（归一化后精确匹配） */
   checkIndexDuplicate(name: string) {
     return request<ApiResponse<PerfIndexDuplicateResult>>({
@@ -368,11 +450,12 @@ const PerfIndexAPI = {
     });
   },
 
-  deleteIndex(ids: number[]) {
-    return request<ApiResponse<{ count: number }>>({
+  /** 提交指标废弃申请（1207 评审：废弃原因必填） */
+  deleteIndex(ids: number[], reason: string) {
+    return request<ApiResponse<{ count: number; change_nos: string[] }>>({
       url: `${API_PATH}/delete`,
       method: "delete",
-      data: ids,
+      data: { ids, reason },
     });
   },
 
@@ -430,6 +513,13 @@ const PerfIndexAPI = {
       url: `${API_PATH}/pending/list`,
       method: "get",
       params: query,
+    });
+  },
+
+  getPendingStatistics() {
+    return request<ApiResponse<PerfPendingIndexStatistics>>({
+      url: `${API_PATH}/pending/statistics`,
+      method: "get",
     });
   },
 

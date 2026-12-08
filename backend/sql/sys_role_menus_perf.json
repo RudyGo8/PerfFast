@@ -849,10 +849,6 @@
    "permission": "module_perf:index:query"
   },
   {
-   "role_code": "editor",
-   "permission": "module_perf:index:review"
-  },
-  {
    "role_code": "emt",
    "permission": "module_perf:index:approve"
   },
@@ -1223,6 +1219,11 @@
    "date": "2026-12-04",
    "change": "为 strategy_admin 追加 module_perf:strategy:edit",
    "reason": "PDF 要求季度跟踪由战略管理角色按季度更新；tracking/save 由 AuthPermission([\"module_perf:strategy:edit\"]) 把门，此前该角色只有 maintain，导致 HTTP 403。"
+  },
+  {
+   "date": "2026-12-08",
+   "change": "收回 editor 的 module_perf:index:review",
+   "reason": "1207 评审角色矩阵：辅助编辑者对指标审批中心不可见；该权限只把门审批中心页面与 change/list|detail|approve|reject 接口。"
   }
  ]
 }

@@ -186,18 +186,22 @@ async def test_update_appends_immutable_v2_with_diff(db, auth) -> None:
 async def test_delete_writes_new_version_and_keeps_history(db, auth) -> None:
     await _seed(db)
     index = await _create_index(db, auth)
-    count = await IndexLibraryService(auth, db).delete_applications([int(index.id)])
-    assert count == 1
-    change_id = await db.scalar(
-        select(IndexChangeModel.id).where(IndexChangeModel.index_id == index.id, IndexChangeModel.change_type == "delete")
+    change_nos = await IndexLibraryService(auth, db).delete_applications([int(index.id)], reason="业务不再适用")
+    assert len(change_nos) == 1
+    change = await db.scalar(
+        select(IndexChangeModel).where(IndexChangeModel.index_id == index.id, IndexChangeModel.change_type == "delete")
     )
-    await _approve_all(IndexChangeService(auth, db), int(change_id))
+    assert change is not None
+    # 废弃原因落到审批单快照与操作历史（1207 评审：原因必填）
+    assert (change.after_data or {}).get("changeReason") == "业务不再适用"
+    assert any(entry.get("reason") == "指标废弃：业务不再适用" for entry in change.approval_history or [])
+    await _approve_all(IndexChangeService(auth, db), int(change.id))
 
     rows = await _versions(db, int(index.id))
     assert [row.version for row in rows] == [1, 2]
     v2 = rows[1]
     assert v2.change_type == "delete"
-    assert v2.change_reason == "指标废弃"
+    assert v2.change_reason == "业务不再适用"
     assert v2.snapshot["status"] == 1 and v2.snapshot["expiredAt"]
     assert v2.before_snapshot == rows[0].snapshot
     updated = {item["name"] for item in v2.diff["fieldsUpdated"]}
@@ -209,7 +213,7 @@ async def test_delete_writes_new_version_and_keeps_history(db, auth) -> None:
 async def test_reject_does_not_touch_index_or_versions(db, auth) -> None:
     await _seed(db)
     index = await _create_index(db, auth)
-    change = await IndexLibraryService(auth, db).update_application(int(index.id), IndexUpdateSchema(definition="不会生效"))
+    change = await IndexLibraryService(auth, db).update_application(int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="不会生效"))
     # 审批期间原指标与版本保持有效
     await db.refresh(index)
     assert index.version == 1 and index.definition == "初始定义"
@@ -242,12 +246,12 @@ async def test_stale_base_version_cannot_overwrite_newer_version(db, auth) -> No
     library = IndexLibraryService(auth, db)
     changes = IndexChangeService(auth, db)
 
-    stale = await library.update_application(int(index.id), IndexUpdateSchema(definition="旧申请定义"))
+    stale = await library.update_application(int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="旧申请定义"))
     # 把旧申请推进到 COO 轮，模拟审批期间另一份变更先落地
     await changes.approve(int(stale.id), None)
     await changes.approve(int(stale.id), None)
 
-    winner = await library.update_application(int(index.id), IndexUpdateSchema(definition="新申请定义"))
+    winner = await library.update_application(int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="新申请定义"))
     await _approve_all(changes, int(winner.id))
     await db.refresh(index)
     assert index.version == 2 and index.definition == "新申请定义"
@@ -267,32 +271,23 @@ async def test_stale_base_version_cannot_overwrite_newer_version(db, auth) -> No
     assert [row.version for row in await _versions(db, int(index.id))] == [1, 2]
 
 
-async def test_same_name_applications_create_distinct_indexes(db, auth) -> None:
+async def test_same_name_create_is_rejected_until_deprecated(db, auth) -> None:
+    """生效库内不允许重名；指标废弃后同名新增不再受阻。"""
     await _seed(db)
     first = await _create_index(db, auth, name="同名指标")
 
-    # 同名新增必须先明确确认，确认后仍是独立指标（不静默合并）
     with pytest.raises(CustomException) as exc:
         await IndexLibraryService(auth, db).create_application(_create_payload(name="同名指标"))
     assert exc.value.code == RET.CONFLICT.code
-    assert exc.value.data and exc.value.data["matches"][0]["id"] == first.id
+    assert exc.value.data and exc.value.data["matches"][0]["id"] == int(first.id)
 
-    second = await _create_index(db, auth, name="同名指标", duplicate_confirmed=True)
-    change = await db.scalar(
-        select(IndexChangeModel)
-        .where(IndexChangeModel.index_id == second.id, IndexChangeModel.change_type == "create")
-        .limit(1)
-    )
-    assert change is not None and change.duplicate_confirmed is True
-    assert change.duplicate_matches and change.duplicate_matches[0]["code"] == first.code
-
-    assert first.id != second.id
-    assert first.uuid != second.uuid
-    assert first.code != second.code
-    same_name = (await db.scalars(select(IndexLibraryModel).where(IndexLibraryModel.name == "同名指标"))).all()
-    assert len(same_name) == 2
-    for row in same_name:
-        assert [version.version for version in await _versions(db, int(row.id))] == [1]
+    # 已废弃指标不阻断同名新增
+    first.status = 1
+    await db.flush()
+    second = await _create_index(db, auth, name="同名指标")
+    assert int(second.id) != int(first.id)
+    assert second.code != first.code
+    assert [version.version for version in await _versions(db, int(second.id))] == [1]
 
 
 async def test_legacy_index_without_versions_falls_back_to_application_snapshot(db, auth) -> None:
@@ -311,7 +306,7 @@ async def test_legacy_index_without_versions_falls_back_to_application_snapshot(
     db.add(legacy)
     await db.flush()
 
-    change = await IndexLibraryService(auth, db).update_application(int(legacy.id), IndexUpdateSchema(definition="存量更新"))
+    change = await IndexLibraryService(auth, db).update_application(int(legacy.id), IndexUpdateSchema(change_reason="测试变更原因", definition="存量更新"))
     assert change.base_version == 1
     await _approve_all(IndexChangeService(auth, db), int(change.id))
 
@@ -350,11 +345,15 @@ async def test_historical_contract_snapshot_survives_deprecation(db, auth) -> No
     )
     await db.flush()
 
-    await IndexLibraryService(auth, db).delete_applications([int(index.id)])
-    change_id = await db.scalar(
-        select(IndexChangeModel.id).where(IndexChangeModel.index_id == index.id, IndexChangeModel.change_type == "delete")
+    await IndexLibraryService(auth, db).delete_applications([int(index.id)], reason="业务不再适用")
+    change = await db.scalar(
+        select(IndexChangeModel).where(IndexChangeModel.index_id == index.id, IndexChangeModel.change_type == "delete")
     )
-    await _approve_all(IndexChangeService(auth, db), int(change_id))
+    assert change is not None
+    # 废弃原因落到审批单快照与操作历史（1207 评审：原因必填）
+    assert (change.after_data or {}).get("changeReason") == "业务不再适用"
+    assert any(entry.get("reason") == "指标废弃：业务不再适用" for entry in change.approval_history or [])
+    await _approve_all(IndexChangeService(auth, db), int(change.id))
 
     target = await db.scalar(select(ContractTargetModel).where(ContractTargetModel.contract_id == 1))
     assert target is not None

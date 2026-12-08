@@ -10,7 +10,7 @@ const API_PATH = "/perf/audit";
  */
 export const PERF_AUDIT_API_READY: boolean = true;
 
-/** 操作类型（旧系统 8 项筛选口径，与 backend/perf/constants.py 一致） */
+/** 操作类型（与 backend/perf/constants.py 一致） */
 export type AuditOperationType =
   | "create"
   | "update"
@@ -19,7 +19,8 @@ export type AuditOperationType =
   | "approve"
   | "reject"
   | "sign"
-  | "switch_identity";
+  | "switch_identity"
+  | "export";
 
 /** 操作结果 */
 export type AuditResult = "success" | "failed";

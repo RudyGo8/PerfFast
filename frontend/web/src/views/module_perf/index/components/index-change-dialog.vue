@@ -13,7 +13,7 @@
     dialog-class="crud-embed-dialog"
     modal-class="crud-embed-dialog"
     :form-mode="dialog.type"
-    :confirm-loading="submitLoading || duplicateChecking"
+    :confirm-loading="submitLoading || duplicateChecking || duplicateLoading"
     :confirm-text="confirmText"
     @cancel="handleDialogClose"
     @close="handleDialogClose"
@@ -27,6 +27,33 @@
         <ElButton link type="primary" @click="reloadMeta">{{ labels.metaRetry }}</ElButton>
       </div>
     </ElAlert>
+
+    <!-- 变更版本预览：版本号递增 + 变更前后 Diff（1207 评审口径） -->
+    <section v-if="versionChange" class="index-version-preview mb-3">
+      <div class="index-version-preview__head">
+        <span>{{ labels.versionChange }}</span>
+        <ElTag size="small" type="warning" effect="plain">
+          {{ versionChange.from }} → {{ versionChange.to }}
+        </ElTag>
+        <span class="text-xs text-(--el-text-color-secondary)">
+          {{ labels.versionChangeHint }}
+        </span>
+      </div>
+      <ElTable v-if="changeDiffRows.length" :data="changeDiffRows" size="small" border class="mt-2">
+        <ElTableColumn prop="field" :label="labels.versionField" width="150" />
+        <ElTableColumn prop="before" :label="labels.versionBefore" min-width="200">
+          <template #default="{ row }">
+            <span class="whitespace-pre-wrap">{{ row.before }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="after" :label="labels.versionAfter" min-width="200">
+          <template #default="{ row }">
+            <span class="whitespace-pre-wrap">{{ row.after }}</span>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <p v-else class="index-version-preview__empty">{{ labels.versionNoDiff }}</p>
+    </section>
 
     <section v-if="dialog.type === 'create'" class="index-ai-assist">
       <button
@@ -120,6 +147,61 @@
             </span>
             <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
           </div>
+          <template v-if="aiResult">
+            <div class="index-ai-adopt__bar">
+              <span class="index-ai-adopt__title">{{ t("module_perf.index.ai.adoptTitle") }}</span>
+              <div class="index-ai-adopt__bulk">
+                <ElButton size="small" :disabled="!aiFieldRows.length" @click="adoptAllFields">
+                  {{ t("module_perf.index.ai.adoptAll") }}
+                </ElButton>
+                <ElButton size="small" :disabled="!adoptedCount" @click="undoAllFields">
+                  {{ t("module_perf.index.ai.adoptUndoAll") }}
+                </ElButton>
+              </div>
+            </div>
+            <ul class="index-ai-adopt">
+              <li v-for="row in aiFieldRows" :key="row.key" class="index-ai-adopt__item">
+                <div class="index-ai-adopt__head">
+                  <strong>{{ row.label }}</strong>
+                  <ElTag v-if="row.adopted" size="small" type="success" effect="plain"
+                    >已采纳</ElTag
+                  >
+                  <ElTag v-else-if="row.edited" size="small" type="info" effect="plain">
+                    {{ t("module_perf.index.ai.adoptKeepEdited") }}
+                  </ElTag>
+                  <span class="index-ai-adopt__action">
+                    <ElButton
+                      v-if="!row.adopted"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="adoptField(row.key)"
+                    >
+                      {{ t("module_perf.index.ai.adoptField") }}
+                    </ElButton>
+                    <ElButton v-else link type="warning" size="small" @click="undoField(row.key)">
+                      {{ t("module_perf.index.ai.adoptUndo") }}
+                    </ElButton>
+                  </span>
+                </div>
+                <div class="index-ai-adopt__values">
+                  <span class="index-ai-adopt__label">{{
+                    t("module_perf.index.ai.adoptOriginal")
+                  }}</span>
+                  <span class="index-ai-adopt__value">
+                    {{ row.current || t("module_perf.index.ai.adoptEmpty") }}
+                  </span>
+                </div>
+                <div class="index-ai-adopt__values">
+                  <span class="index-ai-adopt__label">{{
+                    t("module_perf.index.ai.adoptSuggested")
+                  }}</span>
+                  <span class="index-ai-adopt__value is-suggested">{{ row.suggested }}</span>
+                </div>
+              </li>
+            </ul>
+            <p class="index-ai-adopt__hint">{{ t("module_perf.index.ai.adoptHint") }}</p>
+          </template>
           <p v-else class="index-ai-empty">使用上方输入生成指标草稿。</p>
           <ElAlert
             v-if="aiResult?.warnings?.length"
@@ -291,7 +373,7 @@
                 </ElFormItem>
               </ElCol>
               <ElCol v-if="dialog.type === 'update'" :span="12">
-                <ElFormItem :label="labels.changeReason">
+                <ElFormItem :label="labels.changeReason" prop="change_reason">
                   <ElInput
                     v-model="formData.change_reason"
                     type="textarea"
@@ -312,12 +394,10 @@
 
     <PerfIndexDuplicatePanel
       v-if="dialog.type === 'create' && hasDuplicateInfo"
-      v-model:confirmed="formData.duplicate_confirmed"
       :matches="duplicateMatches"
       :applications="duplicateApplications"
       :has-in-flight="duplicateInFlight"
       :semantic-matches="semanticMatches"
-      :confirm-label="labels.duplicateConfirmed"
       :changeable="canChangeExisting"
       @change-existing="startChangeFromDuplicate"
     />
@@ -344,11 +424,12 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
-import { ElAlert, ElButton, ElMessage, ElMessageBox } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn } from "element-plus";
 import { MagicStick, Search } from "@element-plus/icons-vue";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
 import { useIndexMeta } from "./use-index-meta";
+import { useSubmitFeedback } from "./use-submit-feedback";
 
 const emit = defineEmits<{
   saved: [mode: "create" | "update"];
@@ -357,6 +438,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
+const { notifySubmitted } = useSubmitFeedback();
 const { hasAuth } = useAuth();
 const userStore = useUserStore();
 const direct = computed(() => userStore.basicInfo.admin_privilege === true);
@@ -438,10 +520,90 @@ const initialForm: PerfIndexForm = {
   target_ref: undefined,
   history: undefined,
   change_reason: undefined,
-  duplicate_confirmed: false,
   request_id: undefined,
 };
 const formData = ref<PerfIndexForm>({ ...initialForm });
+/** 变更申请的原指标快照：用于版本预览与「变更前/变更后」Diff */
+const originalItem = ref<PerfIndexItem | null>(null);
+
+/** 变更版本预览：提交后自动递增主版本号（v1.0 → v2.0） */
+const versionChange = computed(() => {
+  const item = originalItem.value;
+  if (dialog.type !== "update" || !item) return null;
+  const current = item.version ?? 1;
+  return { from: `v${current}.0`, to: `v${current + 1}.0` };
+});
+
+function deptNamesText(ids?: number[] | null): string {
+  const names = (ids ?? [])
+    .map(
+      (id) =>
+        deptOptions.value.find((option) => Number(option.value) === Number(id))?.label ?? `#${id}`
+    )
+    .sort();
+  return names.length ? names.join("、") : t("module_perf.index.labels.deptsGeneral");
+}
+
+function sourceDeptText(id?: number | null): string {
+  if (id == null) return "—";
+  return deptOptions.value.find((option) => Number(option.value) === Number(id))?.label ?? `#${id}`;
+}
+
+function textOf(value?: string | null): string {
+  return (value ?? "").trim();
+}
+
+/** 变更前后 Diff：只列真正变化的字段，未修改时提示无需变更 */
+const changeDiffRows = computed(() => {
+  const item = originalItem.value;
+  if (dialog.type !== "update" || !item) return [];
+  const form = formData.value;
+  const rows = [
+    {
+      field: t("module_perf.index.common.name"),
+      before: textOf(item.name),
+      after: textOf(form.name),
+    },
+    {
+      field: t("module_perf.index.common.definition"),
+      before: textOf(item.definition),
+      after: textOf(form.definition),
+    },
+    {
+      field: labels.value.attribute,
+      before: textOf(item.attribute),
+      after: textOf(form.attribute),
+    },
+    {
+      field: t("module_perf.index.common.category"),
+      before: textOf(item.category),
+      after: textOf(form.category),
+    },
+    {
+      field: labels.value.recommendedDepts,
+      before: deptNamesText(item.dept_ids),
+      after: deptNamesText(form.dept_ids),
+    },
+    {
+      field: labels.value.sourceDept,
+      before: sourceDeptText(item.source_dept_id),
+      after: sourceDeptText(form.source_dept_id),
+    },
+    {
+      field: t("module_perf.index.common.targetRef"),
+      before: textOf(item.target_ref),
+      after: textOf(form.target_ref),
+    },
+    {
+      field: t("module_perf.index.common.history"),
+      before: textOf(item.history),
+      after: textOf(form.history),
+    },
+  ];
+  return rows
+    .filter((row) => row.before !== row.after)
+    .map((row) => ({ ...row, before: row.before || "—", after: row.after || "—" }));
+});
 const aiExpanded = ref(false);
 const aiDescription = ref("");
 const aiLoading = ref(false);
@@ -455,10 +617,100 @@ const duplicateSignature = ref("");
 const aiDuplicateAccepted = ref(false);
 let applyingAi = false;
 
+// 逐字段采纳：adopted 记录每个字段「采纳前」的内容，用于单字段撤销。
+const AI_FIELD_KEYS = [
+  "name",
+  "index_type",
+  "category",
+  "attribute",
+  "definition",
+  "target_ref",
+  "source_dept_id",
+] as const;
+type AiFieldKey = (typeof AI_FIELD_KEYS)[number];
+const aiAdopted = ref<Record<string, string>>({});
+
 const aiHasContent = computed(
   () =>
     !!aiResult.value || !!duplicateResult.value || duplicateLoading.value || !!duplicateError.value
 );
+function fieldText(key: AiFieldKey, value: unknown): string {
+  if (value == null || value === "") return "";
+  if (key === "source_dept_id") {
+    return (
+      deptOptions.value.find((option) => option.value === Number(value))?.label ?? String(value)
+    );
+  }
+  return String(value);
+}
+
+/** 待采纳字段：只包含表单里真实存在、且 AI 给出非空建议的字段。 */
+const aiFieldRows = computed(() => {
+  const draft = aiResult.value?.draft;
+  if (!draft) return [];
+  return AI_FIELD_KEYS.flatMap((key) => {
+    const suggested = fieldText(key, (draft as unknown as Record<string, unknown>)[key]);
+    if (!suggested) return [];
+    const current = fieldText(key, formData.value[key as keyof PerfIndexForm]);
+    // 用户已填且与建议不同的字段：标记为保留，「全部采纳」不会覆盖人工内容。
+    const edited = Boolean(current) && current !== suggested;
+    return [
+      {
+        key,
+        label: aiFieldLabels[key] || key,
+        current,
+        suggested,
+        edited,
+        adopted: key in aiAdopted.value,
+      },
+    ];
+  });
+});
+
+const adoptedCount = computed(() => Object.keys(aiAdopted.value).length);
+
+function adoptField(key: AiFieldKey) {
+  const draft = aiResult.value?.draft;
+  if (!draft) return;
+  const suggested = (draft as unknown as Record<string, unknown>)[key];
+  if (suggested == null || String(suggested).trim() === "") return;
+  if (!(key in aiAdopted.value)) {
+    aiAdopted.value[key] = String(formData.value[key as keyof PerfIndexForm] ?? "");
+  }
+  applyingAi = true;
+  (formData.value as unknown as Record<string, unknown>)[key] =
+    key === "source_dept_id" ? Number(suggested) : String(suggested);
+  applyingAi = false;
+  scheduleDuplicateCheck();
+}
+
+function undoField(key: AiFieldKey) {
+  if (!(key in aiAdopted.value)) return;
+  const before = aiAdopted.value[key];
+  applyingAi = true;
+  (formData.value as unknown as Record<string, unknown>)[key] =
+    before === "" ? undefined : key === "source_dept_id" ? Number(before) : before;
+  applyingAi = false;
+  delete aiAdopted.value[key];
+  scheduleDuplicateCheck();
+}
+
+/** 全部采纳：保留用户已编辑的非空字段，避免覆盖人工内容。 */
+function adoptAllFields() {
+  for (const row of aiFieldRows.value) {
+    if (row.adopted || (row.edited && row.current)) continue;
+    adoptField(row.key);
+  }
+}
+
+function undoAllFields() {
+  for (const key of Object.keys(aiAdopted.value) as AiFieldKey[]) undoField(key);
+}
+
+function resetAiAdoption() {
+  aiAdopted.value = {};
+}
+
 const duplicateSourceLabel = computed(() => {
   const source = duplicateResult.value?.source;
   if (source === "vector") return "向量检索";
@@ -481,6 +733,13 @@ const formRules = computed(() => ({
     },
   ],
   source_dept_id: [{ required: true, message: labels.value.sourceDeptRequired, trigger: "change" }],
+  ...(dialog.type === "update"
+    ? {
+        change_reason: [
+          { required: true, message: labels.value.changeReasonRequired, trigger: "blur" },
+        ],
+      }
+    : {}),
   ...(needsResponsibleSelect.value
     ? {
         responsible_dept_id: [
@@ -505,33 +764,29 @@ const {
     const res = await PerfIndexAPI.getIndexDetail(id);
     const item = res.data.data;
     if (item.status === 1) throw new Error(labels.value.wasteSkipped);
+    originalItem.value = item;
     loadedResponsibleDeptName.value = item.owner_dept_name ?? null;
     return {
       data: {
         data: {
           ...item,
           responsible_dept_id: item.owner_dept_id ?? undefined,
-          duplicate_confirmed: false,
         },
       },
     };
   },
   createApi: async (form) => {
     const res = await PerfIndexAPI.createIndex(normalizeForm(form));
-    ElMessage.success(
-      res.data.data.status === "approved"
-        ? labels.value.directCreateSuccess
-        : t("module_perf.index.management.applied")
-    );
+    const data = res.data.data;
+    if (data.status === "approved") ElMessage.success(labels.value.directCreateSuccess);
+    else void notifySubmitted(data.change_no);
     return res;
   },
   updateApi: async (id, form) => {
     const res = await PerfIndexAPI.updateIndex(id, normalizeForm(form));
-    ElMessage.success(
-      res.data.data.status === "approved"
-        ? labels.value.directEditSuccess
-        : t("module_perf.index.management.applied")
-    );
+    const data = res.data.data;
+    if (data.status === "approved") ElMessage.success(labels.value.directEditSuccess);
+    else void notifySubmitted(data.change_no);
     return res;
   },
   titles: {
@@ -552,11 +807,6 @@ const {
 
 const confirmText = computed(() => {
   if (dialog.type !== "create") return undefined;
-  if (
-    (duplicateMatches.value.length > 0 || semanticMatches.value.length > 0) &&
-    !duplicateInFlight.value
-  )
-    return labels.value.continueCreate;
   return direct.value
     ? t("module_perf.index.management.confirmCreate")
     : t("module_perf.index.management.submitApproval");
@@ -591,7 +841,6 @@ function resetDuplicateState() {
   duplicateInFlight.value = false;
   duplicateApplications.value = [];
   duplicateCheckedName.value = "";
-  formData.value.duplicate_confirmed = false;
 }
 
 function newRequestId(): string {
@@ -633,6 +882,7 @@ watch(autoResponsibleDept, (dept) => {
 
 async function openCreate() {
   resetDuplicateState();
+  originalItem.value = null;
   loadedResponsibleDeptName.value = null;
   extensionActive.value = [];
   aiExpanded.value = false;
@@ -646,10 +896,10 @@ async function openCreate() {
   duplicateResult.value = null;
   duplicateSignature.value = "";
   aiDuplicateAccepted.value = false;
+  resetAiAdoption();
   await loadIdentityDept();
   await handleOpenDialog("create");
   formData.value.request_id = newRequestId();
-  formData.value.duplicate_confirmed = false;
   formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
 }
 
@@ -680,22 +930,24 @@ function similarityLabel(item: IndexAiSimilarItem): string {
 }
 
 function similarityLevelLabel(item: IndexAiSimilarItem): string {
-  if (item.match_type === "exact" || item.level === "high") return "建议复用";
+  if (item.match_type === "exact") return "完全重复";
+  if (item.level === "high") return "高度相似";
+  if (item.level === "medium") return "可能相关";
   if (item.level === "keyword") return "关键词命中";
-  return "可参考";
+  return "弱相关";
 }
 
 function similarityTagType(item: IndexAiSimilarItem): "warning" | "info" {
   return item.match_type === "exact" || item.level === "high" ? "warning" : "info";
 }
 
-async function checkDuplicates(auto = false) {
+async function checkDuplicates(auto = false): Promise<boolean> {
   const name = formData.value.name?.trim() || "";
   if (!name) {
     if (!auto) ElMessage.warning("请先填写指标名称");
-    return;
+    return false;
   }
-  if (duplicateLoading.value) return;
+  if (duplicateLoading.value) return false;
   const signature = duplicateInputSignature();
   duplicateLoading.value = true;
   duplicateError.value = "";
@@ -706,20 +958,31 @@ async function checkDuplicates(auto = false) {
       target_ref: formData.value.target_ref?.trim() || "",
       dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
     });
-    // 请求期间表单又被修改时，旧结果作废。
-    if (signature !== duplicateInputSignature()) return;
+    // 请求期间表单又被修改时，旧结果作废，绝不用过期结果覆盖最新内容。
+    if (signature !== duplicateInputSignature()) return false;
     const result = response.data?.data;
     if (!result) throw new Error("AI 查重未返回结果");
     duplicateResult.value = result;
     duplicateSignature.value = signature;
     aiDuplicateAccepted.value = false;
+    // 查到结果就展开面板：提交前必须能看到相似指标。
+    aiExpanded.value = true;
     aiTab.value = result.similar.length ? "similar" : "generation";
+    return true;
   } catch (exc: any) {
     duplicateError.value = exc?.message || "AI 查重失败，请稍后重试";
+    return false;
   } finally {
     duplicateLoading.value = false;
   }
 }
+
+/** 输入变化后防抖查重，避免每次按键都打后端。 */
+const scheduleDuplicateCheck = useDebounceFn(() => {
+  if (dialog.type !== "create" || !dialog.visible) return;
+  if ((formData.value.name?.trim().length ?? 0) < 2) return;
+  void checkDuplicates(true);
+}, 600);
 
 function confirmContinue() {
   aiDuplicateAccepted.value = true;
@@ -753,6 +1016,7 @@ watch(
       aiDuplicateAccepted.value = false;
       if (aiTab.value === "similar") aiTab.value = "generation";
     }
+    scheduleDuplicateCheck();
   },
   { flush: "sync" }
 );
@@ -770,42 +1034,12 @@ async function generateDraft() {
     });
     const result = response.data?.data;
     if (!result) throw new Error("AI 未返回草稿");
+    // 生成只产生建议：不直接改写表单，失败也不影响已填内容。
     aiResult.value = result;
-    const draft = result.draft;
-    const prefill: Partial<PerfIndexForm> = {};
-    if (draft.name?.trim()) prefill.name = draft.name.trim();
-    if (draft.index_type?.trim()) prefill.index_type = draft.index_type.trim();
-    if (draft.category?.trim()) prefill.category = draft.category.trim();
-    if (draft.attribute?.trim()) prefill.attribute = draft.attribute as PerfIndexForm["attribute"];
-    if (draft.definition?.trim()) prefill.definition = draft.definition.trim();
-    if (draft.target_ref?.trim()) prefill.target_ref = draft.target_ref.trim();
-    if (draft.source_dept_id) prefill.source_dept_id = draft.source_dept_id;
-
-    const overwritten = Object.keys(prefill).filter((key) => {
-      const current = formData.value[key as keyof PerfIndexForm];
-      return (
-        String(current ?? "").trim() !== "" &&
-        String(current) !== String(prefill[key as keyof PerfIndexForm])
-      );
-    });
-    if (overwritten.length) {
-      try {
-        await ElMessageBox.confirm(
-          `将覆盖已填写的字段：${overwritten.map((key) => aiFieldLabels[key] || key).join("、")}。是否继续？`,
-          "AI 辅助填写",
-          { confirmButtonText: "覆盖并填入", cancelButtonText: "保留原内容", type: "warning" }
-        );
-      } catch {
-        return;
-      }
-    }
-    applyingAi = true;
-    Object.assign(formData.value, prefill);
-    // 责任部门由系统解析，AI 结果不得改写。
-    formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
-    applyingAi = false;
-    ElMessage.success("已填入指标草稿，正在自动查重");
-    void checkDuplicates(true);
+    aiAdopted.value = {};
+    aiTab.value = "generation";
+    ElMessage.success("已生成字段建议，可逐项采纳或全部采纳");
+    if (formData.value.name?.trim()) void checkDuplicates(true);
   } catch (exc: any) {
     aiError.value = exc?.message || "AI 生成失败，请稍后重试";
   } finally {
@@ -816,6 +1050,7 @@ async function generateDraft() {
 async function openEdit(row: Pick<PerfIndexItem, "id">) {
   if (row.id == null) return;
   resetDuplicateState();
+  originalItem.value = null;
   loadedResponsibleDeptName.value = null;
   extensionActive.value = [];
   try {
@@ -827,7 +1062,6 @@ async function openEdit(row: Pick<PerfIndexItem, "id">) {
     return;
   }
   formData.value.request_id = newRequestId();
-  formData.value.duplicate_confirmed = false;
   // 已有扩展字段时展开，避免变更时看不到历史内容
   extensionActive.value = [
     formData.value.category,
@@ -838,21 +1072,37 @@ async function openEdit(row: Pick<PerfIndexItem, "id">) {
     : [];
 }
 
-/** 新增提交前查重：同名需确认，在途申请直接阻断；确认后再次点击才提交 */
+/** 新增提交前查重：结果必须与当前表单一致，同名需确认，在途申请直接阻断 */
 async function handleFormSubmit() {
   if (submitLoading.value || duplicateChecking.value) return;
   if (dialog.type !== "create") {
     await handleSubmit();
     return;
   }
-  if (
-    duplicateResult.value?.has_risk &&
-    duplicateSignature.value === duplicateInputSignature() &&
-    !aiDuplicateAccepted.value
-  ) {
+  const name = formData.value.name?.trim();
+  if (!name) {
+    // 交给表单校验提示必填
+    await handleSubmit();
+    return;
+  }
+  if (duplicateLoading.value) {
+    ElMessage.warning(t("module_perf.index.ai.duplicateChecking"));
+    return;
+  }
+  // 提交前必须展示与当前名称/定义一致的查重结果；缺失或过期就当场补查。
+  const fresh =
+    duplicateResult.value !== null && duplicateSignature.value === duplicateInputSignature();
+  if (!fresh) {
+    const checked = await checkDuplicates(true);
+    if (!checked) {
+      ElMessage.warning(t("module_perf.index.ai.duplicateRequired"));
+      return;
+    }
+  }
+  if (duplicateResult.value?.has_risk && !aiDuplicateAccepted.value) {
     try {
       await ElMessageBox.confirm(
-        "AI 查重发现同名或高度相似指标。请优先复用或发起变更；如确需新增，请确认后继续。",
+        "AI 查重发现高度相似指标。请优先复用或对已有指标发起变更；如确需新增，请确认后继续。",
         "指标查重提醒",
         { confirmButtonText: "仍然继续", cancelButtonText: "返回核对", type: "warning" }
       );
@@ -861,21 +1111,6 @@ async function handleFormSubmit() {
       return;
     }
   }
-  const name = formData.value.name?.trim();
-  if (!name) {
-    // 交给表单校验提示必填
-    await handleSubmit();
-    return;
-  }
-  const alreadyConfirmed =
-    duplicateCheckedName.value === name &&
-    (duplicateMatches.value.length > 0 || semanticMatches.value.length > 0) &&
-    formData.value.duplicate_confirmed;
-  if (alreadyConfirmed) {
-    await handleSubmit();
-    return;
-  }
-
   const requestId = formData.value.request_id;
   duplicateChecking.value = true;
   try {
@@ -892,16 +1127,18 @@ async function handleFormSubmit() {
     duplicateInFlight.value = data.has_in_flight;
     duplicateApplications.value = data.applications ?? [];
     duplicateCheckedName.value = name;
-    formData.value.duplicate_confirmed = false;
     if (duplicateInFlight.value) {
       ElMessage.error(labels.value.inFlightHint);
       return;
     }
-    if (duplicateMatches.value.length || semanticMatches.value.length) {
-      ElMessage.warning(
-        duplicateMatches.value.length ? labels.value.duplicateHint : labels.value.semanticHint
-      );
+    if (duplicateMatches.value.length) {
+      // 生效库内不允许重名：同名只能对已有指标发起变更，不给「强行新增」的口子
+      ElMessage.error(labels.value.duplicateHint);
       return;
+    }
+    if (semanticMatches.value.length) {
+      // 语义相似只是建议，不阻断提交
+      ElMessage.warning(labels.value.semanticHint);
     }
   } catch {
     ElMessage.error(labels.value.duplicateCheckFailed);
@@ -1253,6 +1490,112 @@ defineExpose({ openCreate, openEdit });
   display: flex;
   justify-content: flex-end;
   margin-top: 2px;
+}
+
+.index-ai-adopt__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.index-ai-adopt__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.index-ai-adopt__bulk {
+  display: flex;
+  gap: 8px;
+}
+
+.index-ai-adopt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.index-ai-adopt__item {
+  padding: 8px 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.index-ai-adopt__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.index-ai-adopt__head strong {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+.index-ai-adopt__action {
+  margin-left: auto;
+}
+
+.index-ai-adopt__values {
+  display: flex;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.index-ai-adopt__label {
+  flex: none;
+  color: var(--el-text-color-placeholder);
+}
+
+.index-ai-adopt__value {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  color: var(--el-text-color-regular);
+  -webkit-box-orient: vertical;
+}
+
+.index-ai-adopt__value.is-suggested {
+  color: var(--el-color-primary);
+}
+
+.index-ai-adopt__hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+
+.index-version-preview {
+  padding: 12px 14px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.index-version-preview__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.index-version-preview__empty {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .index-ai-risk {

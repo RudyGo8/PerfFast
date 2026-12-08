@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>待确认指标库 · 页面交互原型（P3 指标中心 · 1207评审修改版）</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #e4e7ed;
+      --text: #303133;
+      --text-sub: #606266;
+      --text-muted: #909399;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --success: #16a34a;
+      --success-soft: #dcfce7;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+      --purple: #7c3aed;
+      --purple-soft: #f3e8ff;
+      --teal: #0f766e;
+      --teal-soft: #ccfbf1;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .proto-bar {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .proto-bar .title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+    .proto-bar .badge { background: #334155; color: #93c5fd; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+    .role-switcher { display: flex; align-items: center; gap: 6px; font-size: 13px; flex-wrap: wrap; }
+    .role-btn {
+      background: #334155;
+      color: #cbd5e1;
+      border: 1px solid #475569;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .role-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px 24px 48px; }
+    .page-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+    .page-header h1 { font-size: 20px; font-weight: 600; }
+    .page-header p { color: var(--text-muted); font-size: 13px; margin-top: 2px; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+    .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; }
+    .stat-card .label { color: var(--text-sub); font-size: 13px; }
+    .stat-card .value { font-size: 26px; font-weight: 700; margin-top: 4px; }
+    .stat-card .sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin-bottom: 16px; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .filter-bar select, .filter-bar input {
+      height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: #fff; color: var(--text);
+    }
+    .filter-bar input { min-width: 240px; flex: 1; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 11px 12px; background: #f8fafc; color: var(--text-sub); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td { padding: 12px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+    tr:hover td { background: #f8fafc; }
+
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .tag-pending { background: var(--warning-soft); color: var(--warning); }
+    .tag-review { background: var(--primary-soft); color: var(--primary); }
+    .tag-promoted { background: var(--success-soft); color: var(--success); }
+    .tag-rejected { background: var(--danger-soft); color: var(--danger); }
+    .tag-ai-warn { background: var(--purple-soft); color: var(--purple); border: 1px solid #ddd6fe; }
+    .tag-strategy { background: var(--purple-soft); color: var(--purple); }
+    .tag-finance { background: var(--warning-soft); color: var(--warning); }
+    .tag-business { background: var(--primary-soft); color: var(--primary); }
+    .tag-team { background: var(--teal-soft); color: var(--teal); }
+
+    .btn { padding: 7px 14px; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text); }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-purple { background: var(--purple); color: #fff; border-color: var(--purple); }
+    .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+    .btn-link { background: transparent; border: none; color: var(--primary); padding: 2px 6px; font-size: 13px; cursor: pointer; }
+    .btn-link:hover { text-decoration: underline; }
+    .btn-link.danger { color: var(--danger); }
+    .btn-link.success { color: var(--success); font-weight: 600; }
+
+    /* Drawer */
+    .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: none; justify-content: flex-end; z-index: 110; }
+    .overlay.show { display: flex; }
+    .drawer { width: 580px; max-width: 95vw; background: #fff; height: 100%; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(15, 23, 42, 0.16); }
+    .drawer-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .drawer-body { padding: 20px; overflow-y: auto; flex: 1; }
+    .drawer-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; background: #f8fafc; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+    .detail-item { background: #f8fafc; padding: 10px 12px; border-radius: 6px; border: 1px solid #f1f5f9; }
+    .detail-item.full { grid-column: 1 / -1; }
+    .detail-item .k { font-size: 12px; color: var(--text-muted); margin-bottom: 3px; }
+    .detail-item .v { font-size: 13px; color: var(--text); font-weight: 500; }
+
+    /* Modal */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: none; align-items: center; justify-content: center; z-index: 120; }
+    .modal-overlay.show { display: flex; }
+    .modal { width: 640px; max-width: 94vw; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2); }
+    .modal-header { padding: 15px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 15px; }
+    .modal-body { padding: 18px 20px; max-height: 76vh; overflow-y: auto; }
+    .modal-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; background: #f8fafc; }
+
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; color: var(--text-sub); }
+    .form-group input, .form-group textarea, .form-group select { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; font-family: inherit; }
+
+    .ai-box {
+      background: #faf5ff;
+      border: 1px solid #d8b4fe;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 12.5px;
+    }
+    .ai-box .ai-title { color: var(--purple); font-weight: 600; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .dup-card {
+      background: #fff;
+      border: 1px solid #fca5a5;
+      border-left: 4px solid var(--danger);
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .flow-hint { background: var(--primary-soft); border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 12px; border-radius: 6px; font-size: 12px; margin-bottom: 14px; }
+    .toast { position: fixed; bottom: 24px; right: 24px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; z-index: 200; }
+  </style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="title">
+      <span>P3 指标中心 · 2、待确认指标库</span>
+      <span class="badge">1207评审修改版</span>
+    </div>
+    <div class="role-switcher">
+      <span>切换体验角色：</span>
+      <button class="role-btn active" onclick="setRole('admin', this)">系统管理员 (发起收录/详情/编辑/删除)</button>
+      <button class="role-btn" onclick="setRole('ops', this)">总裁办运营 (发起收录/详情/编辑/删除)</button>
+      <button class="role-btn" onclick="setRole('collab', this)">指标协同管理人员 (发起收录/详情)</button>
+      <button class="role-btn" onclick="setRole('readonly', this)">只读角色 (仅详情 △)</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <div class="page-header">
+      <div>
+        <h1>待确认指标库</h1>
+        <p>自动沉淀各部门在「经营合约目标制定」中手工新增的非标准指标；全员统一走收录审批流，审批通过后正式进入指标库。</p>
+      </div>
+    </div>
+
+    <div class="stats-grid" id="statsGrid"></div>
+
+    <div class="card">
+      <div class="filter-bar">
+        <select id="fPeriod" onchange="render()">
+          <option value="">全部来源周期</option>
+          <option value="26H2">26H2</option>
+          <option value="26H1">26H1</option>
+        </select>
+        <select id="fDept" onchange="render()">
+          <option value="">全部来源部门</option>
+          <option value="交付中心">交付中心</option>
+          <option value="研发中心">研发中心</option>
+          <option value="销售中心">销售中心</option>
+          <option value="供应链中心">供应链中心</option>
+          <option value="人力资源部">人力资源部</option>
+        </select>
+        <select id="fType" onchange="render()">
+          <option value="">全部指标类型</option>
+          <option value="战略指标">战略指标</option>
+          <option value="财务指标">财务指标</option>
+          <option value="业务指标">业务指标</option>
+          <option value="团队管理指标">团队管理指标</option>
+        </select>
+        <select id="fStatus" onchange="render()">
+          <option value="">全部状态</option>
+          <option value="待处理">待处理</option>
+          <option value="收录审批中">收录审批中</option>
+          <option value="已收录">已收录</option>
+          <option value="已驳回">已驳回</option>
+        </select>
+        <input type="text" id="fKw" placeholder="搜索候选指标名称 / 原始口径 / 提报人..." oninput="render()" />
+      </div>
+    </div>
+
+    <div class="card" style="padding: 0; overflow-x: auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>候选指标名称与原始口径</th>
+            <th>指标类型</th>
+            <th>来源周期 / 部门</th>
+            <th>提报人</th>
+            <th>AI 查重预检 (P9)</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 详情抽屉 -->
+  <div class="overlay" id="drawerOverlay" onclick="if(event.target===this) closeDrawer()">
+    <div class="drawer">
+      <div class="drawer-header">
+        <strong id="drawerTitle">候选指标详情</strong>
+        <button class="btn" onclick="closeDrawer()">关闭</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+      <div class="drawer-footer" id="drawerFooter"></div>
+    </div>
+  </div>
+
+  <!-- 发起收录 / 完整字段编辑弹窗 -->
+  <div class="modal-overlay" id="modal">
+    <div class="modal">
+      <div class="modal-header">
+        <span id="modalTitle">发起指标收录</span>
+        <button class="btn" onclick="closeModal()">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer" id="modalFooter"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentRole = 'admin';
+    let currentRow = null;
+
+    const list = [
+      {
+        id: 'PND-101',
+        name: '交付项目一次验收通过率',
+        formula: '首次提交客户验收即通过的项目数 ÷ 本期全部验收项目数 × 100%',
+        period: '26H2',
+        dept: '交付中心',
+        submitter: '陈明 (EMP1102)',
+        aiHint: '未发现高相似标准指标（建议收录）',
+        aiDup: null,
+        status: '待处理',
+        type: '业务指标',
+        attr: '权重指标',
+        org: '交付中心',
+        source: '运营数据部'
+      },
+      {
+        id: 'PND-102',
+        name: 'AI场景落地成果数',
+        formula: '本部门上半年实际上线使用的AI提效工具或Agent数量',
+        period: '26H2',
+        dept: '研发中心',
+        submitter: '周涛 (EMP0745)',
+        aiHint: '疑似重复 92% · BIZ-0019',
+        aiDup: { code: 'BIZ-0019', name: 'AI提效成果落地数量', similarity: '92%', formula: '经总裁办与信息化联合评审通过并正式投产满30天的AI应用场景/Agent成果数量' },
+        status: '待处理',
+        type: '业务指标',
+        attr: '红黑榜指标',
+        org: '全公司通用',
+        source: '运营数据部'
+      },
+      {
+        id: 'PND-103',
+        name: '核心供应链交付准时率',
+        formula: '按合同约定交期准时到货订单数 ÷ 总采购订单数 × 100%',
+        period: '26H2',
+        dept: '供应链中心',
+        submitter: '赵敏 (EMP0621)',
+        aiHint: '格式规范，无重名',
+        aiDup: null,
+        status: '收录审批中',
+        type: '业务指标',
+        attr: '权重指标',
+        org: '供应链中心',
+        source: '运营数据部'
+      },
+      {
+        id: 'PND-104',
+        name: '完成Q4组织架构梳理工作',
+        formula: '12月底前输出新组织架构图并宣贯',
+        period: '26H2',
+        dept: '人力资源部',
+        submitter: '孙悦 (EMP0933)',
+        aiHint: 'AI质检警告：疑似过程任务描述，非量化指标',
+        aiDup: null,
+        status: '已驳回',
+        rejectReason: '属于一次性工作任务，不适合沉淀为长期标准指标，建议清理删除。',
+        type: '团队管理指标',
+        attr: '未设默认',
+        org: '人力资源部',
+        source: '人力资源部'
+      },
+      {
+        id: 'PND-105',
+        name: '大客户年度续费率',
+        formula: '到期续费大客户数 ÷ 本期到期大客户总数 × 100%',
+        period: '26H1',
+        dept: '销售中心',
+        submitter: '林峰 (EMP0512)',
+        aiHint: '已入库 → FIN-0018 (v1.0)',
+        aiDup: null,
+        status: '已收录',
+        type: '财务指标',
+        attr: '权重指标',
+        org: '销售中心',
+        source: '财务部'
+      },
+      {
+        id: 'PND-106',
+        name: '战略新兴市场标杆客户突破数',
+        formula: '考核周期内在新拓展重点行业完成签约并验收的标杆客户总数',
+        period: '26H2',
+        dept: '销售中心',
+        submitter: '吴磊 (EMP0886)',
+        aiHint: '格式规范，建议补充取数口径',
+        aiDup: null,
+        status: '待处理',
+        type: '战略指标',
+        attr: '权重指标',
+        org: '销售中心',
+        source: '战略管理部'
+      }
+    ];
+
+    function setRole(role, btn) {
+      currentRole = role;
+      document.querySelectorAll('.role-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      render();
+      showToast('已切换为：' + btn.textContent);
+    }
+
+    function typeTagClass(t) {
+      return { '战略指标': 'tag-strategy', '财务指标': 'tag-finance', '业务指标': 'tag-business', '团队管理指标': 'tag-team' }[t] || 'tag-business';
+    }
+
+    function statusTag(s) {
+      const m = { '待处理': 'tag-pending', '收录审批中': 'tag-review', '已收录': 'tag-promoted', '已驳回': 'tag-rejected' };
+      return `<span class="tag ${m[s] || 'tag-pending'}">${s}</span>`;
+    }
+
+    function render() {
+      const fp = document.getElementById('fPeriod').value;
+      const fd = document.getElementById('fDept').value;
+      const ft = document.getElementById('fType').value;
+      const fs = document.getElementById('fStatus').value;
+      const kw = document.getElementById('fKw').value.trim().toLowerCase();
+
+      const filtered = list.filter(x => {
+        if (fp && x.period !== fp) return false;
+        if (fd && x.dept !== fd) return false;
+        if (ft && x.type !== ft) return false;
+        if (fs && x.status !== fs) return false;
+        if (kw && !(x.name.toLowerCase().includes(kw) || x.formula.toLowerCase().includes(kw) || x.submitter.toLowerCase().includes(kw))) return false;
+        return true;
+      });
+
+      document.getElementById('statsGrid').innerHTML = `
+        <div class="stat-card"><div class="label">待处理候选指标</div><div class="value" style="color:var(--warning)">${list.filter(i=>i.status==='待处理').length}</div><div class="sub">来源于合约手工录入</div></div>
+        <div class="stat-card"><div class="label">收录审批中</div><div class="value" style="color:var(--primary)">${list.filter(i=>i.status==='收录审批中').length}</div><div class="sub">全员统一走收录审批流</div></div>
+        <div class="stat-card"><div class="label">累计已收录入库</div><div class="value" style="color:var(--success)">${list.filter(i=>i.status==='已收录').length}</div><div class="sub">已转正进入指标库 (v1.0)</div></div>
+        <div class="stat-card"><div class="label">AI 疑似重复/质检提示</div><div class="value" style="color:var(--purple)">${list.filter(i=>i.aiDup || i.aiHint.includes('警告')).length}</div><div class="sub">对接 P9 pgvector 预检</div></div>
+      `;
+
+      const canEditDel = currentRole === 'admin' || currentRole === 'ops';
+      const canPromote = currentRole === 'admin' || currentRole === 'ops' || currentRole === 'collab';
+
+      document.getElementById('tbody').innerHTML = filtered.map(it => {
+        const actionable = it.status === '待处理' || it.status === '已驳回';
+        return `
+          <tr>
+            <td>
+              <div style="font-weight:600;">${it.name}</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:3px;max-width:320px;">${it.formula}</div>
+              ${it.rejectReason ? `<div style="font-size:12px;color:var(--danger);margin-top:4px;">驳回意见：${it.rejectReason}</div>` : ''}
+            </td>
+            <td><span class="tag ${typeTagClass(it.type)}">${it.type}</span></td>
+            <td><strong>${it.period}</strong> · ${it.dept}</td>
+            <td>${it.submitter}</td>
+            <td><span class="tag ${it.aiDup || it.aiHint.includes('警告') ? 'tag-ai-warn' : ''}" style="${!it.aiDup && !it.aiHint.includes('警告') ? 'color:var(--text-muted);' : ''}">${it.aiHint}</span></td>
+            <td>${statusTag(it.status)}</td>
+            <td style="white-space:nowrap;">
+              ${canPromote && actionable ? `<button class="btn-link success" onclick="openPromote('${it.id}')">发起收录</button>` : ''}
+              <button class="btn-link" onclick="openDetail('${it.id}')">详情</button>
+              ${canEditDel && actionable ? `<button class="btn-link" onclick="openEdit('${it.id}')">编辑</button>` : ''}
+              ${canEditDel && it.status !== '已收录' && it.status !== '收录审批中' ? `<button class="btn-link danger" onclick="deleteRow('${it.id}')">删除</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">暂无符合条件的候选指标</td></tr>';
+    }
+
+    function openDetail(id) {
+      currentRow = list.find(x => x.id === id);
+      const canEditDel = currentRole === 'admin' || currentRole === 'ops';
+      const canPromote = currentRole === 'admin' || currentRole === 'ops' || currentRole === 'collab';
+      const actionable = currentRow.status === '待处理' || currentRow.status === '已驳回';
+
+      document.getElementById('drawerTitle').textContent = `候选指标详情 · ${currentRow.id}`;
+      document.getElementById('drawerBody').innerHTML = `
+        <div class="detail-grid">
+          <div class="detail-item full"><div class="k">指标名称</div><div class="v">${currentRow.name}</div></div>
+          <div class="detail-item full"><div class="k">定义与计算公式</div><div class="v" style="font-weight:400;line-height:1.6;">${currentRow.formula}</div></div>
+          <div class="detail-item"><div class="k">指标类型</div><div class="v"><span class="tag ${typeTagClass(currentRow.type)}">${currentRow.type}</span></div></div>
+          <div class="detail-item"><div class="k">默认指标属性</div><div class="v">${currentRow.attr || '未设默认'}</div></div>
+          <div class="detail-item"><div class="k">推荐应用组织</div><div class="v">${currentRow.org || '全公司通用'}</div></div>
+          <div class="detail-item"><div class="k">取数源（一级部门）</div><div class="v">${currentRow.source}</div></div>
+          <div class="detail-item"><div class="k">来源周期 / 来源部门</div><div class="v">${currentRow.period} · ${currentRow.dept}</div></div>
+          <div class="detail-item"><div class="k">提报人</div><div class="v">${currentRow.submitter}</div></div>
+          <div class="detail-item"><div class="k">当前状态</div><div class="v">${statusTag(currentRow.status)}</div></div>
+          <div class="detail-item"><div class="k">AI 查重预检 (P9)</div><div class="v" style="font-weight:400;">${currentRow.aiHint}</div></div>
+          ${currentRow.rejectReason ? `<div class="detail-item full" style="border-color:#fecaca;background:#fef2f2;"><div class="k" style="color:var(--danger);">驳回意见</div><div class="v" style="color:var(--danger);font-weight:400;">${currentRow.rejectReason}</div></div>` : ''}
+        </div>
+      `;
+
+      let footerBtns = `<button class="btn" onclick="closeDrawer()">关闭</button>`;
+      if (canEditDel && actionable) {
+        footerBtns += `<button class="btn" onclick="closeDrawer();openEdit('${currentRow.id}')">编辑完整字段</button>`;
+      }
+      if (canPromote && actionable) {
+        footerBtns += `<button class="btn btn-primary" onclick="closeDrawer();openPromote('${currentRow.id}')">发起收录</button>`;
+      }
+      document.getElementById('drawerFooter').innerHTML = footerBtns;
+      document.getElementById('drawerOverlay').classList.add('show');
+    }
+
+    function closeDrawer() { document.getElementById('drawerOverlay').classList.remove('show'); }
+
+    function buildStandardFieldsHtml(prefix, row) {
+      return `
+        <div class="form-group"><label>指标名称 *</label><input id="${prefix}Name" value="${row.name}" /></div>
+        <div class="form-group"><label>定义与计算公式 *</label><textarea id="${prefix}Formula" rows="3">${row.formula}</textarea></div>
+        <div class="form-row">
+          <div class="form-group"><label>指标类型 *</label>
+            <select id="${prefix}Type">
+              <option ${row.type==='战略指标'?'selected':''}>战略指标</option>
+              <option ${row.type==='财务指标'?'selected':''}>财务指标</option>
+              <option ${row.type==='业务指标'?'selected':''}>业务指标</option>
+              <option ${row.type==='团队管理指标'?'selected':''}>团队管理指标</option>
+            </select>
+          </div>
+          <div class="form-group"><label>默认指标属性（选填）</label>
+            <select id="${prefix}Attr">
+              <option value="未设默认" ${!row.attr || row.attr==='未设默认'?'selected':''}>未设默认（合约录入时选）</option>
+              <option value="权重指标" ${row.attr==='权重指标'?'selected':''}>权重指标</option>
+              <option value="底限型指标" ${row.attr==='底限型指标'?'selected':''}>底限型指标</option>
+              <option value="红黑榜指标" ${row.attr==='红黑榜指标'?'selected':''}>红黑榜指标</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>推荐应用组织（选填，留空默认通用）</label><input id="${prefix}Org" value="${row.org || ''}" placeholder="留空则全公司通用" /></div>
+          <div class="form-group"><label>取数源（一级部门）*</label>
+            <select id="${prefix}Source">
+              <option ${row.source==='运营数据部'?'selected':''}>运营数据部</option>
+              <option ${row.source==='财务部'?'selected':''}>财务部</option>
+              <option ${row.source==='战略管理部'?'selected':''}>战略管理部</option>
+              <option ${row.source==='人力资源部'?'selected':''}>人力资源部</option>
+              <option ${row.source==='安环质检部'?'selected':''}>安环质检部</option>
+            </select>
+          </div>
+        </div>
+      `;
+    }
+
+    function openPromote(id) {
+      currentRow = list.find(x => x.id === id);
+      const flowText = currentRole === 'collab'
+        ? '全员统一走收录审批流（协同人员发起）：指标协同管理人员 → 总裁办运营审批；通过后抄送孔令琨并正式入库（v1.0）。'
+        : `全员统一走收录审批流（${currentRole === 'admin' ? '系统管理员' : '总裁办运营'}发起）：发起人 → 高莉雯审批；通过后抄送孔令琨并正式入库（v1.0）。`;
+
+      const dupBlock = currentRow.aiDup ? `
+        <div class="ai-box">
+          <div class="ai-title"><span>✨ AI 语义查重预警（P9 · pgvector）</span><span>相似度 ${currentRow.aiDup.similarity}</span></div>
+          <div>检测到指标库（生效中）已存在高度相似指标，为避免重复建库，请确认是否改为使用/变更已有指标：</div>
+          <div class="dup-card">
+            <div><strong>${currentRow.aiDup.code} · ${currentRow.aiDup.name}</strong></div>
+            <div style="font-size:12px;color:var(--text-sub);margin-top:3px;">${currentRow.aiDup.formula}</div>
+            <div style="margin-top:8px;display:flex;gap:8px;">
+              <button class="btn" onclick="closeModal();showToast('已放弃重复收录，建议直接使用 ${currentRow.aiDup.code}')">放弃收录</button>
+              <button class="btn btn-purple" onclick="closeModal();showToast('已跳转至「3、指标管理」为 ${currentRow.aiDup.code} 发起变更申请')">转为已有指标变更</button>
+            </div>
+          </div>
+        </div>
+      ` : `
+        <div class="ai-box">
+          <div class="ai-title"><span>✨ AI 格式质检与查重（P9）</span><span style="color:var(--success)">✓ 预检通过</span></div>
+          <div>生效指标库内未发现重名或高相似指标；名称与计算公式符合入库规范。</div>
+        </div>
+      `;
+
+      document.getElementById('modalTitle').textContent = `发起收录审批 · ${currentRow.id}`;
+      document.getElementById('modalBody').innerHTML = `
+        <div class="flow-hint">${flowText}</div>
+        ${dupBlock}
+        ${buildStandardFieldsHtml('p', currentRow)}
+      `;
+      document.getElementById('modalFooter').innerHTML = `
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmPromote()">提交收录审批</button>
+      `;
+      document.getElementById('modal').classList.add('show');
+    }
+
+    function openEdit(id) {
+      currentRow = list.find(x => x.id === id);
+      document.getElementById('modalTitle').textContent = `编辑候选指标（完整标准字段） · ${currentRow.id}`;
+      document.getElementById('modalBody').innerHTML = `
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">
+          完善候选指标全部标准字段（名称、定义与计算公式、指标类型、指标属性、推荐应用组织、取数源），保存后可直接发起收录审批。
+        </div>
+        ${buildStandardFieldsHtml('e', currentRow)}
+      `;
+      document.getElementById('modalFooter').innerHTML = `
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmEdit()">保存修改</button>
+      `;
+      document.getElementById('modal').classList.add('show');
+    }
+
+    function confirmEdit() {
+      currentRow.name = document.getElementById('eName').value.trim() || currentRow.name;
+      currentRow.formula = document.getElementById('eFormula').value.trim() || currentRow.formula;
+      currentRow.type = document.getElementById('eType').value;
+      currentRow.attr = document.getElementById('eAttr').value;
+      currentRow.org = document.getElementById('eOrg').value.trim() || '全公司通用';
+      currentRow.source = document.getElementById('eSource').value;
+      closeModal();
+      render();
+      showToast('已保存候选指标完整字段信息');
+    }
+
+    function confirmPromote() {
+      currentRow.name = document.getElementById('pName').value.trim() || currentRow.name;
+      currentRow.formula = document.getElementById('pFormula').value.trim() || currentRow.formula;
+      currentRow.type = document.getElementById('pType').value;
+      currentRow.attr = document.getElementById('pAttr').value;
+      currentRow.org = document.getElementById('pOrg').value.trim() || '全公司通用';
+      currentRow.source = document.getElementById('pSource').value;
+      currentRow.status = '收录审批中';
+      closeModal();
+      render();
+      showToast('已提交收录审批单，可在「4、指标审批中心」跟踪审批进度');
+    }
+
+    function deleteRow(id) {
+      const idx = list.findIndex(x => x.id === id);
+      if (idx > -1) {
+        list.splice(idx, 1);
+        render();
+        showToast('已逻辑删除该候选指标并写入审计日志');
+      }
+    }
+
+    function closeModal() { document.getElementById('modal').classList.remove('show'); }
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => t.style.display = 'none', 3200);
+    }
+
+    render();
+  </script>
+</body>
+</html>

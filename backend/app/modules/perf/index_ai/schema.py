@@ -111,6 +111,13 @@ class IndexDuplicateCheckRequest(BaseModel):
     dept_id: int | None = Field(default=None, ge=1)
 
 
+class IndexSimilarRequest(BaseModel):
+    """指标详情「相似指标」输入：按指标 ID 排除自身。"""
+
+    index_id: int = Field(ge=1, description="指标ID")
+    limit: int = Field(default=5, ge=1, le=10, description="返回条数上限")
+
+
 class IndexSimilarItem(BaseModel):
     """相似指标及真实相似度/口径差异；similarity 为空表示关键词降级结果。"""
 
@@ -233,3 +240,102 @@ class IndexDraftReview(BaseModel):
     definition: str = ""
     target_ref: str = ""
     measure_dimension: str = ""
+
+
+# ─────────────────────────── 指标健康度（P6.3） ───────────────────────────
+
+
+class IndexHealthRuleOut(BaseModel):
+    """单条健康度规则结论；``unassessed`` 表示数据不足，不能按 0 分处理。"""
+
+    code: str
+    label: str
+    status: Literal["pass", "warn", "fail", "unassessed"]
+    detail: str = ""
+    basis: str = Field(default="", description="计算依据（数据来源与取值）")
+    suggestion: str = ""
+
+
+class IndexHealthDimensionOut(BaseModel):
+    """一个治理维度的得分与规则明细；``score`` 为空表示该维度未评估。"""
+
+    code: str
+    label: str
+    weight: float
+    status: Literal["pass", "warn", "fail", "unassessed"]
+    score: int | None = None
+    rules: list[IndexHealthRuleOut] = Field(default_factory=list)
+
+
+class IndexGovernanceSuggestionOut(BaseModel):
+    """治理建议；``safe=False`` 表示存在引用或在途流程，不可直接废弃。"""
+
+    action: Literal[
+        "keep",
+        "complete_definition",
+        "optimize_formula",
+        "check_duplicate",
+        "merge",
+        "change",
+        "deprecate",
+        "review",
+    ]
+    label: str
+    reason: str
+    safe: bool = True
+    blocked_by: list[str] = Field(default_factory=list)
+
+
+class IndexHealthOut(BaseModel):
+    """单个指标的健康度诊断结果；规则版本与依据随结果返回，便于复算与追溯。"""
+
+    index_id: int
+    code: str | None = None
+    name: str
+    index_type: str = ""
+    category: str = ""
+    status: int = 0
+    version: int = 1
+    score: int | None = None
+    grade: str = ""
+    rule_version: str = ""
+    dimensions: list[IndexHealthDimensionOut] = Field(default_factory=list)
+    unassessed: list[str] = Field(default_factory=list, description="未评估的维度名称")
+    relations: dict = Field(default_factory=dict, description="使用频次、引用、版本与在途审批事实")
+    suggestions: list[IndexGovernanceSuggestionOut] = Field(default_factory=list)
+    facts: list[dict] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    elapsed_ms: int = 0
+    generated_at: str = ""
+
+
+class IndexHealthRequest(BaseModel):
+    """单指标/少量指标健康度诊断输入。"""
+
+    index_ids: list[int] = Field(min_length=1, max_length=50, description="指标ID列表")
+
+
+class IndexHealthBatchRequest(BaseModel):
+    """批量诊断范围：显式选择的指标优先，否则按权限内的筛选条件取数。"""
+
+    index_ids: list[int] = Field(default_factory=list, max_length=200, description="选中的指标ID")
+    dept_id: int | None = Field(default=None, ge=1, description="推荐应用组织部门ID")
+    category: str | None = Field(default=None, max_length=100)
+    index_type: str | None = Field(default=None, max_length=50)
+    status: int | None = Field(default=None, ge=0, le=1)
+    keyword: str | None = Field(default=None, max_length=500)
+    limit: int = Field(default=50, ge=1, le=200, description="筛选结果最多诊断数量")
+
+
+class IndexHealthBatchOut(BaseModel):
+    """批量诊断结果：状态、失败明细与截断标记都如实返回。"""
+
+    status: Literal["completed", "queued", "running", "failed", "cancelled"] = "completed"
+    task_id: str | None = None
+    total: int = 0
+    items: list[IndexHealthOut] = Field(default_factory=list)
+    failed: list[dict] = Field(default_factory=list, description="无法诊断的指标与原因")
+    summary: dict = Field(default_factory=dict)
+    truncated: bool = False
+    rule_version: str = ""
+    elapsed_ms: int = 0

@@ -17,6 +17,7 @@ from time import perf_counter
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config.setting import settings
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
@@ -49,48 +50,17 @@ from .schema import (
     IndexRecommendOut,
     IndexRecommendRequest,
     IndexSimilarItem,
+    IndexSimilarRequest,
     QualityReview,
     RecommendationReview,
 )
 from .semantic import IndexSemanticCatalog
+from .terms import expand, matched_terms, terms
 
 SYSTEM_PROMPT = (
     "你是企业指标治理助手。只能使用给定的指标库、历史合约、战略和查重结果，"
     "不要编造指标、数字或来源。规则结论已经确定，你只补充推荐理由、维度建议和语义一致性问题。"
 )
-
-_STOP_TERMS = {
-    "指标",
-    "目标",
-    "管理",
-    "提升",
-    "部门",
-    "公司",
-    "情况",
-    "水平",
-    "能力",
-    "工作",
-    "业务",
-    "进行",
-    "完成",
-    "相关",
-    "数据",
-}
-
-
-def _terms(text: str) -> set[str]:
-    """中文按二元词、英文/数字按整词切分；用于关键词召回与匹配说明。"""
-    value = text or ""
-    result = {word.lower() for word in re.findall(r"[A-Za-z0-9]{2,}", value)}
-    for chunk in re.findall(r"[一-鿿]{2,}", value):
-        for index in range(len(chunk) - 1):
-            result.add(chunk[index : index + 2])
-    return {item for item in result if item not in _STOP_TERMS}
-
-
-def _matched_terms(text: str, terms: set[str]) -> list[str]:
-    haystack = (text or "").lower()
-    return sorted(term for term in terms if term and term in haystack)[:6]
 
 
 def _contains_any(text: str, words: tuple[str, ...]) -> bool:
@@ -172,15 +142,20 @@ class IndexAdvisorService:
 
         library = await IndexLibraryService(self.auth, self.db).page(
             1,
-            100,
+            settings.INDEX_SEARCH_CANDIDATE_LIMIT,
             IndexQueryParam(status=0, usable=True, dept_id=dept_id),
         )
-        terms = _terms(" ".join([data.keyword, dept_name, *strategy_names, *history_strategy, *history_names]))
+        warnings = (
+            [f"候选指标超过 {settings.INDEX_SEARCH_CANDIDATE_LIMIT} 条，已按当前候选集排序，可收窄部门或关键词"]
+            if library.total > settings.INDEX_SEARCH_CANDIDATE_LIMIT
+            else []
+        )
+        wanted = terms(expand(" ".join([data.keyword, dept_name, *strategy_names, *history_strategy, *history_names])))
         scored: list[IndexRecommendation] = []
         for item in library.items:
             candidate = self._score_candidate(
                 item,
-                terms=terms,
+                terms=wanted,
                 keyword=data.keyword,
                 dept_id=dept_id,
                 dept_name=dept_name,
@@ -253,7 +228,7 @@ class IndexAdvisorService:
             facts=facts,
             evidence=report,
             provenance=[{"domain": "perf", "source_system": "perf_fast"}],
-            warnings=[] if (model_name or not use_llm) else ["模型不可用，已使用规则与检索结果生成推荐理由"],
+            warnings=warnings + ([] if (model_name or not use_llm) else ["模型不可用，已使用规则与检索结果生成推荐理由"]),
             model=model_name,
             generated_at=datetime.now(UTC).isoformat(),
         )
@@ -273,8 +248,8 @@ class IndexAdvisorService:
         haystack = " ".join(
             part for part in [item.name, item.definition or "", item.category, item.depts or ""] if part
         )
-        matched = _matched_terms(haystack, terms)
-        name_matches = _matched_terms(item.name, terms)
+        matched = matched_terms(haystack, terms)
+        name_matches = matched_terms(item.name, terms)
         dept_match = (
             not item.depts
             or item.depts in {"通用", "全部"}
@@ -528,7 +503,7 @@ class IndexAdvisorService:
         if not dimension:
             add("dimension", "衡量维度与目标一致", "warn", "未填写衡量维度。", "补充衡量维度，并确认其与指标目标一致。")
         else:
-            overlap = _terms(dimension) & _terms(f"{name} {definition}")
+            overlap = terms(dimension) & terms(f"{name} {definition}")
             if overlap:
                 add("dimension", "衡量维度与目标一致", "pass", f"维度与名称/定义有交集：{'、'.join(sorted(overlap)[:3])}。")
             else:
@@ -546,7 +521,7 @@ class IndexAdvisorService:
         if not attribute:
             add("attribute", "承诺型/挑战型标记", "fail", "未标记指标属性。", "标记承诺型或挑战型，便于后续权重与考核。")
         elif attribute not in INDEX_ATTRIBUTES:
-            add("attribute", "承诺型/挑战型标记", "warn", f"属性“{attribute}”不在标准枚举中。", "使用底限型/权重指标/红黑榜等标准属性。")
+            add("attribute", "承诺型/挑战型标记", "warn", f"属性“{attribute}”不在标准枚举中。", "使用底限型指标/权重指标/红黑榜等标准属性。")
         else:
             add("attribute", "承诺型/挑战型标记", "pass", f"已标记为{attribute}。")
 
@@ -615,7 +590,10 @@ class IndexAdvisorService:
         if query.strip():
             try:
                 semantic = await IndexSemanticCatalog.semantic_duplicates(
-                    self.db, query, top_k=max(6, len(exact) + 3), threshold=0.5
+                    self.db,
+                    query,
+                    top_k=max(6, len(exact) + 3),
+                    threshold=settings.INDEX_SEMANTIC_RECALL_THRESHOLD,
                 )
             except Exception as exc:
                 logger.warning(f"指标语义查重失败 错误类型={type(exc).__name__}")
@@ -625,7 +603,13 @@ class IndexAdvisorService:
                 if item.id in exact_ids:
                     continue
                 score = float(item.similarity or 0)
-                level = "high" if score >= 0.8 else "medium" if score >= 0.55 else "low"
+                level = (
+                    "high"
+                    if score >= settings.INDEX_SEMANTIC_HIGH_THRESHOLD
+                    else "medium"
+                    if score >= settings.INDEX_SEMANTIC_RELATED_THRESHOLD
+                    else "low"
+                )
                 semantic_items.append(
                     IndexSimilarItem(
                         id=item.id,
@@ -684,6 +668,22 @@ class IndexAdvisorService:
             elapsed_ms=int((perf_counter() - started) * 1000),
             generated_at=datetime.now(UTC).isoformat(),
         )
+
+    async def similar(self, data: IndexSimilarRequest) -> IndexDuplicateCheckOut:
+        """指标详情「相似指标」：按需计算并排除自身，不调用模型、不写库。"""
+        row = await IndexLibraryService(self.auth, self.db).detail(data.index_id)
+        result = await self.duplicates(
+            IndexDuplicateCheckRequest(
+                name=row.name,
+                definition=row.definition or "",
+                target_ref=row.target_ref or "",
+            ),
+            use_llm=False,
+        )
+        result.exact = [item for item in result.exact if item.id != row.id]
+        result.similar = [item for item in result.similar if item.id != row.id][: data.limit]
+        result.has_risk = bool(result.exact) or any(item.level == "high" for item in result.similar)
+        return result
 
     async def _keyword_similar(
         self, data: IndexDuplicateCheckRequest, exact_ids: set[int]

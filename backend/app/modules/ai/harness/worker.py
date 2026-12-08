@@ -7,6 +7,7 @@
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -21,6 +22,22 @@ from app.modules.ai.harness.tasks import MAX_GENERATIONS, TaskStore
 LEASE_SECONDS = 60
 # 停止信号后给在跑任务的优雅完成窗口（秒）；超时后立即取消
 DRAIN_SECONDS = 5
+
+# 业务登记的确定性任务执行器：``resolved_scope["kind"]`` → 协程。
+# 框架只做分发，不 import 任何业务模块；业务在启动时自行登记。
+TaskRunner = Callable[[object, RunContext, object, int], Awaitable[dict]]
+TASK_RUNNERS: dict[str, TaskRunner] = {}
+
+
+def register_task_runner(kind: str, runner: TaskRunner) -> None:
+    """登记按 ``resolved_scope['kind']`` 分发的业务任务；重复登记直接拒绝。"""
+    if not kind or kind in TASK_RUNNERS:
+        raise ValueError(f"任务类型为空或重复登记: {kind}")
+    TASK_RUNNERS[kind] = runner
+
+
+def task_kind(task) -> str:
+    return str((task.resolved_scope or {}).get("kind") or "")
 
 
 class LeaseLost(RuntimeError):
@@ -88,7 +105,10 @@ async def execute_task(
         )
         token = current_run.set(ctx)
         try:
-            if runner is not None:
+            registered = TASK_RUNNERS.get(task_kind(task))
+            if registered is not None:
+                result = await registered(task, ctx, checkpointer, generation)
+            elif runner is not None:
                 result = await runner(task, ctx, checkpointer, generation)
             else:
                 result = await run_agent(

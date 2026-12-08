@@ -12,7 +12,7 @@ import type { Page } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SHOT_DIR = join(ROOT, "docs/ai/screenshots/p4-2-1");
-const SUPER_STATE = fileURLToPath(new URL("./.auth/super.json", import.meta.url));
+const AUTH_STATE = fileURLToPath(new URL("./.auth/operations.json", import.meta.url));
 
 const DRAFT = {
   draft: {
@@ -43,13 +43,13 @@ const DRAFT = {
   generated_at: "2026-12-06T12:00:00+00:00",
 };
 
-async function injectSuperAuth(page: Page) {
-  const state = JSON.parse(readFileSync(SUPER_STATE, "utf8"));
+async function injectAuth(page: Page) {
+  const state = JSON.parse(readFileSync(AUTH_STATE, "utf8"));
   const token =
     state.origins
       ?.flatMap((origin: any) => origin.localStorage ?? [])
       .find((item: any) => item.name === "access_token")?.value ?? "";
-  expect(token, "super 登录态缺失").toBeTruthy();
+  expect(token, "operations 登录态缺失").toBeTruthy();
   await page.addInitScript((value) => {
     localStorage.setItem("access_token", value);
     localStorage.setItem("remember_me", "true");
@@ -108,9 +108,9 @@ test.describe("P4.2.1 AI 辅助填写", () => {
   test.setTimeout(120_000);
   test.beforeAll(() => mkdirSync(SHOT_DIR, { recursive: true }));
 
-  test("默认收起，生成后回填现有表单且不改责任部门", async ({ page }) => {
+  test("默认收起，生成只出字段建议，采纳后才写入表单", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const dialog = await openCreateDialog(page);
     const panel = dialog.locator(".index-ai-assist");
     await expect(panel).toBeVisible();
@@ -124,21 +124,27 @@ test.describe("P4.2.1 AI 辅助填写", () => {
     await input.fill("我想衡量研发部门的项目交付效率，要求按季度统计按时交付的项目占比");
     await panel.getByRole("button", { name: "智能生成" }).click();
     await expect(panel.locator(".index-ai-assist__result")).toBeVisible();
-    await expect(dialog.locator('input[placeholder="请输入指标名称"]')).toHaveValue(
-      "研发项目按时交付率"
-    );
+
+    const nameInput = dialog.locator('input[placeholder="请输入指标名称"]');
+    // 生成不直接改写表单，先给字段建议。
+    await expect(nameInput).toHaveValue("");
+    const nameRow = panel.locator(".index-ai-adopt__item").filter({ hasText: "指标名称" });
+    await expect(nameRow).toContainText("研发项目按时交付率");
+
+    await panel.getByRole("button", { name: "全部采纳" }).click();
+    await expect(nameInput).toHaveValue("研发项目按时交付率");
     await expect(dialog.locator('textarea[placeholder="请输入指标定义与计算公式"]')).toHaveValue(
       /按时交付/
     );
     const responsible = dialog.locator(".el-form-item").filter({ hasText: "申请责任部门" });
-    await expect(responsible).toContainText("系统部门");
+    await expect(responsible).toContainText("根据当前身份自动解析");
     await assertResponsibleNotFromAi(responsible);
     await page.screenshot({ path: join(SHOT_DIR, "02-ai-assist-generated.png") });
   });
 
-  test("覆盖已填字段前弹出确认，拒绝后保留原内容", async ({ page }) => {
+  test("生成不覆盖已填内容，全部采纳保留已编辑字段，单字段可采纳与撤销", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
-    await injectSuperAuth(page);
+    await injectAuth(page);
     const dialog = await openCreateDialog(page);
     const panel = dialog.locator(".index-ai-assist");
     await panel.getByRole("button", { name: /AI 辅助填写/ }).click();
@@ -147,15 +153,21 @@ test.describe("P4.2.1 AI 辅助填写", () => {
     await panel.locator("textarea").fill("衡量研发部门项目按时交付的比例");
     await panel.getByRole("button", { name: "智能生成" }).click();
 
-    const box = page.locator(".el-message-box");
-    await expect(box).toBeVisible();
-    await expect(box).toContainText("将覆盖已填写的字段");
-    await expect(box).toContainText("指标名称");
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: join(SHOT_DIR, "03-overwrite-confirm.png") });
-
-    await box.getByRole("button", { name: "保留原内容" }).click();
+    // 生成失败也不影响表单；成功时同样只给建议。
+    await expect(panel.locator(".index-ai-assist__result")).toBeVisible();
     await expect(nameInput).toHaveValue("我手工填写的指标名称");
+    const nameRow = panel.locator(".index-ai-adopt__item").filter({ hasText: "指标名称" });
+    await expect(nameRow).toContainText("已手动编辑，保留");
+    await page.screenshot({ path: join(SHOT_DIR, "03-field-suggestions.png") });
+
+    await panel.getByRole("button", { name: "全部采纳" }).click();
+    await expect(nameInput).toHaveValue("我手工填写的指标名称");
+
+    await nameRow.getByRole("button", { name: "采纳" }).click();
+    await expect(nameInput).toHaveValue("研发项目按时交付率");
+    await nameRow.getByRole("button", { name: "撤销" }).click();
+    await expect(nameInput).toHaveValue("我手工填写的指标名称");
+    await page.screenshot({ path: join(SHOT_DIR, "04-adopt-undo.png") });
   });
 
   async function assertResponsibleNotFromAi(responsible: ReturnType<Page["locator"]>) {

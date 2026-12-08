@@ -2,24 +2,34 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Security
+from fastapi import APIRouter, Body, Depends, Path, Security
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.response import ResponseSchema, SuccessResponse
+from app.config.setting import settings
 from app.core.base_schema import AuthSchema
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
+from app.modules.ai.harness.contracts import Principal
+from app.modules.ai.harness.tasks import TaskStore
 
+from .batch import batch_from_task, enqueue_health_batch, register_health_batch_runner
+from .health import IndexHealthService, batch_result, resolve_scope_ids
 from .schema import (
     IndexDraftOut,
     IndexDraftRequest,
     IndexDuplicateCheckOut,
     IndexDuplicateCheckRequest,
+    IndexHealthBatchOut,
+    IndexHealthBatchRequest,
+    IndexHealthOut,
+    IndexHealthRequest,
     IndexQualityCheckRequest,
     IndexQualityOut,
     IndexRecommendOut,
     IndexRecommendRequest,
+    IndexSimilarRequest,
 )
 from .service import IndexAdvisorService
 
@@ -82,3 +92,138 @@ async def check_index_quality_controller(
 ) -> JSONResponse:
     result = await IndexAdvisorService(auth, db).check(data)
     return SuccessResponse(data=result, msg="指标质量检查完成")
+
+
+@PerfIndexAiRouter.post(
+    "/similar",
+    summary="指标详情：按需计算相似指标（排除自身）",
+    response_model=ResponseSchema[IndexDuplicateCheckOut],
+)
+async def similar_index_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexSimilarRequest, Body(description="指标ID")],
+) -> JSONResponse:
+    result = await IndexAdvisorService(auth, db).similar(data)
+    return SuccessResponse(data=result, msg="相似指标计算完成")
+
+
+@PerfIndexAiRouter.post(
+    "/health",
+    summary="指标健康度诊断（固定规则，无模型调用）",
+    response_model=ResponseSchema[list[IndexHealthOut]],
+)
+async def index_health_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexHealthRequest, Body(description="指标ID列表")],
+) -> JSONResponse:
+    items = await IndexHealthService(auth, db).diagnose(data.index_ids)
+    return SuccessResponse(data=items, msg="健康度诊断完成")
+
+
+@PerfIndexAiRouter.post(
+    "/health/batch",
+    summary="批量健康度诊断：小批量同步返回，大批量进入持久任务队列",
+    response_model=ResponseSchema[IndexHealthBatchOut],
+)
+async def index_health_batch_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexHealthBatchRequest, Body(description="诊断范围")],
+) -> JSONResponse:
+    index_ids, truncated = await resolve_scope_ids(
+        auth,
+        db,
+        index_ids=data.index_ids,
+        dept_id=data.dept_id,
+        category=data.category,
+        index_type=data.index_type,
+        status=data.status,
+        keyword=data.keyword,
+        limit=data.limit,
+    )
+    if not index_ids:
+        return SuccessResponse(data=batch_result([], {"total": 0}), msg="没有符合条件的指标")
+    if (
+        len(index_ids) <= settings.INDEX_HEALTH_BATCH_INLINE_MAX
+        or not settings.AI_HARNESS_ENABLE
+        or not settings.AI_AGENT_WORKER_ENABLE
+        or settings.DATABASE_TYPE != "postgres"
+    ):
+        items, summary = await IndexHealthService(auth, db).diagnose_many(index_ids)
+        found = {item.index_id for item in items}
+        failed = [{"index_id": index_id, "error": "指标不存在或已删除"} for index_id in index_ids if index_id not in found]
+        return SuccessResponse(
+            data=batch_result(items, summary, failed=failed, truncated=truncated),
+            msg="批量诊断完成",
+        )
+
+    register_health_batch_runner()
+    task = await enqueue_health_batch(
+        principal=Principal.from_auth(auth), index_ids=index_ids, truncated=truncated
+    )
+    return SuccessResponse(
+        data=IndexHealthBatchOut(
+            status="queued",
+            task_id=task.task_id,
+            total=len(index_ids),
+            truncated=truncated,
+            summary={"queued": len(index_ids)},
+        ),
+        msg="批量诊断已进入队列",
+    )
+
+
+@PerfIndexAiRouter.get(
+    "/health/batch/{task_id}",
+    summary="查询批量诊断进度与结果",
+    response_model=ResponseSchema[IndexHealthBatchOut],
+)
+async def index_health_batch_detail_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    task_id: Annotated[str, Path(description="批量诊断任务ID")],
+) -> JSONResponse:
+    task = await TaskStore().get(task_id, int(auth.user.id))
+    if task is None:
+        return SuccessResponse(data=IndexHealthBatchOut(status="failed", task_id=task_id, summary={"error": "任务不存在"}), msg="任务不存在")
+    return SuccessResponse(data=batch_from_task(task), msg="查询成功")
+
+
+@PerfIndexAiRouter.post(
+    "/health/batch/{task_id}/cancel",
+    summary="取消批量诊断任务",
+    response_model=ResponseSchema[IndexHealthBatchOut],
+)
+async def index_health_batch_cancel_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    task_id: Annotated[str, Path(description="批量诊断任务ID")],
+) -> JSONResponse:
+    store = TaskStore()
+    cancelled = await store.cancel(task_id, int(auth.user.id))
+    task = await store.get(task_id, int(auth.user.id))
+    if task is None:
+        return SuccessResponse(data=IndexHealthBatchOut(status="failed", task_id=task_id, summary={"error": "任务不存在"}), msg="任务不存在")
+    return SuccessResponse(
+        data=batch_from_task(task),
+        msg="已取消" if cancelled else "任务已结束，无需取消",
+    )
+
+
+@PerfIndexAiRouter.post(
+    "/health/batch/{task_id}/retry",
+    summary="重试失败的批量诊断任务",
+    response_model=ResponseSchema[IndexHealthBatchOut],
+)
+async def index_health_batch_retry_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    task_id: Annotated[str, Path(description="批量诊断任务ID")],
+) -> JSONResponse:
+    store = TaskStore()
+    resumed = await store.resume(task_id, int(auth.user.id))
+    task = await store.get(task_id, int(auth.user.id))
+    if task is None:
+        return SuccessResponse(data=IndexHealthBatchOut(status="failed", task_id=task_id, summary={"error": "任务不存在"}), msg="任务不存在")
+    if not resumed:
+        return SuccessResponse(data=batch_from_task(task), msg="任务当前状态不可重试")
+    return SuccessResponse(data=batch_from_task(task), msg="已重新排队")

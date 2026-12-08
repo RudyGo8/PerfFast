@@ -232,7 +232,7 @@ def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers,
     change = _data(
         test_client.put(
             f"{BASE}/perf/index/update/{index_id}",
-            json={"attribute": "底限型", "definition": "回归用定义"},
+            json={"attribute": "底限型指标", "definition": "回归用定义"},
             headers=auth_headers,
         )
     )
@@ -240,13 +240,13 @@ def test_index_update_bumps_version_and_keeps_history(test_client, auth_headers,
     _approve_pending(int(change["id"]))
 
     detail = _data(test_client.get(f"{BASE}/perf/index/detail/{index_id}", headers=auth_headers))
-    assert detail["attribute"] == "底限型"
+    assert detail["attribute"] == "底限型指标"
     assert detail["version"] == 2
 
     versions = _data(test_client.get(f"{BASE}/perf/index/versions/{index_id}", headers=auth_headers))
     assert [item["version"] for item in versions] == [2, 1]
     assert versions[0]["change_type"] == "update"
-    assert versions[0]["snapshot"]["attribute"] == "底限型"
+    assert versions[0]["snapshot"]["attribute"] == "底限型指标"
 
 
 def test_index_delete_marks_expired_and_keeps_searchable(test_client, auth_headers, applicant):
@@ -365,7 +365,7 @@ async def _assert_candidate_scope(change_a: int, change_b: int) -> None:
 
 def test_index_meta_exposes_attributes_and_canonical_types(test_client, auth_headers):
     meta = _data(test_client.get(f"{BASE}/perf/index/meta", headers=auth_headers))
-    assert meta["attributes"] == ["底限型", "权重指标", "红黑榜"]
+    assert meta["attributes"] == ["底限型指标", "权重指标", "红黑榜"]
     labels = [item["label"] for item in meta["types"]]
     assert labels == ["战略指标", "财务指标", "业务指标", "团队管理指标"]
 

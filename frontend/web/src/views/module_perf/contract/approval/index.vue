@@ -143,9 +143,20 @@
           <template #header>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <b>{{ t("module_perf.contractApproval.detailTitle") }}</b>
-              <ElTag v-if="detail" size="small" :type="statusMeta(detail.approval_status).type">
-                {{ t(statusMeta(detail.approval_status).labelKey) }}
-              </ElTag>
+              <div class="flex items-center gap-2">
+                <ElButton
+                  v-if="detail"
+                  size="small"
+                  plain
+                  :loading="reviewPanel.loading"
+                  @click="openContractReview"
+                >
+                  {{ t("module_perf.contractAi.viewReview") }}
+                </ElButton>
+                <ElTag v-if="detail" size="small" :type="statusMeta(detail.approval_status).type">
+                  {{ t(statusMeta(detail.approval_status).labelKey) }}
+                </ElTag>
+              </div>
             </div>
           </template>
 
@@ -187,6 +198,9 @@
               <b class="text-sm">{{ t("module_perf.contractApproval.timelineTitle") }}</b>
               <PerfContractApprovalRecords class="mt-2" :records="records" />
             </div>
+
+            <!-- P7.4：审核简报按需生成，意见只回填到下方草稿，提交仍走原有审批动作 -->
+            <PerfContractAiBrief :contract-id="detail.id" @use-as-opinion="applyBriefOpinion" />
 
             <div
               v-if="
@@ -315,6 +329,13 @@
         </ElCard>
       </ElCol>
     </ElRow>
+
+    <PerfContractReviewDialog
+      v-model="reviewPanel.visible"
+      :review="reviewPanel.review"
+      :loading="reviewPanel.loading"
+      :allow-proceed="false"
+    />
   </div>
 </template>
 
@@ -339,6 +360,9 @@ import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfContractApprovalRecords from "../components/contract-approval-records.vue";
+import PerfContractAiBrief from "../components/contract-ai-brief.vue";
+import PerfContractReviewDialog from "../components/contract-review-dialog.vue";
+import PerfContractAiAPI, { type ContractAiReview } from "@/api/module_perf/contract-ai";
 import PerfContractTargetTable from "../components/contract-target-table.vue";
 import {
   APPROVAL_NODE_LABEL_KEYS,
@@ -422,6 +446,15 @@ const detail = ref<PerfContractDetail | null>(null);
 const detailLoading = ref(false);
 const comment = ref("");
 const acting = ref<"approve" | "reject" | "">("");
+const reviewPanel = reactive<{
+  visible: boolean;
+  loading: boolean;
+  review: ContractAiReview | null;
+}>({
+  visible: false,
+  loading: false,
+  review: null,
+});
 const adjustments = reactive<Record<number, { weight_delta: string; cap_score_delta: string }>>({});
 const opinions = reactive<Record<number, Record<OpinionField, string>>>({});
 
@@ -557,6 +590,31 @@ function opinionOf(row: { id?: number }): Record<OpinionField, string> {
 
 function resetOpinions(): void {
   for (const key of Object.keys(opinions)) delete opinions[Number(key)];
+}
+
+/** 简报只生成审核意见草稿；审批人可编辑，最终仍由原审批按钮提交。 */
+function applyBriefOpinion(text: string): void {
+  const draft = text.trim();
+  if (!draft) return;
+  comment.value = comment.value.trim() ? `${comment.value.trim()}\n${draft}` : draft;
+  ElMessage.success(t("module_perf.contractAi.opinionFilled"));
+}
+
+/** 审批查看确定性 RulePack 结果；只读，不提供提交动作。 */
+async function openContractReview(): Promise<void> {
+  const contractId = detail.value?.id;
+  if (!contractId) return;
+  reviewPanel.visible = true;
+  reviewPanel.loading = true;
+  reviewPanel.review = null;
+  try {
+    const res = await PerfContractAiAPI.review({ contract_id: contractId });
+    reviewPanel.review = res.data.data;
+  } catch {
+    ElMessage.warning(t("module_perf.contractAi.reviewFailed"));
+  } finally {
+    reviewPanel.loading = false;
+  }
 }
 
 async function loadOptions(): Promise<void> {

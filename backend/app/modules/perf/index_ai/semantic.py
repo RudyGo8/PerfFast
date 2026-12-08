@@ -30,12 +30,25 @@ INDEX_TENANT = "perf_index"
 CATALOG_PREFIX = "perf-index:"
 _INDEX_MARKER = re.compile(r"\[INDEX:(\d+)\]")
 _CACHE_TTL_SECONDS = 300
-# 语义查重阈值：低于该值只作为关键词命中，不报“疑似重复”。
-SEMANTIC_DUPLICATE_THRESHOLD = 0.72
+
+
+def duplicate_threshold() -> float:
+    """语义查重阈值：低于该值只作为相似候选，不报“疑似重复”。
+
+    取自 ``settings.INDEX_SEMANTIC_DUPLICATE_THRESHOLD``；未用人工标注样本校准，
+    因此只作为辅助建议，不替代精确同名等强制校验。
+    """
+    return settings.INDEX_SEMANTIC_DUPLICATE_THRESHOLD
+
 
 
 def _enabled() -> bool:
     return settings.VECTOR_STORE_ENABLE and settings.DATABASE_TYPE == "postgres"
+
+
+def enabled() -> bool:
+    """向量检索是否可用；健康度据此区分「无重复」与「重复性未评估」。"""
+    return _enabled()
 
 
 class IndexSemanticCatalog:
@@ -197,13 +210,14 @@ class IndexSemanticCatalog:
         query: str,
         *,
         top_k: int = 5,
-        threshold: float = SEMANTIC_DUPLICATE_THRESHOLD,
+        threshold: float | None = None,
     ) -> list[IndexDuplicateItem]:
         """语义查重；同名精确匹配由调用方负责，这里只返回相似指标。"""
+        floor = duplicate_threshold() if threshold is None else threshold
         matched = [
             (index_id, score)
             for index_id, score in await cls.search_dense(db, query, top_k=top_k)
-            if score >= threshold
+            if score >= floor
         ]
         if not matched:
             return []
@@ -213,6 +227,7 @@ class IndexSemanticCatalog:
                     select(IndexLibraryModel).where(
                         IndexLibraryModel.id.in_([index_id for index_id, _ in matched]),
                         IndexLibraryModel.is_deleted.is_(False),
+                        IndexLibraryModel.status == 0,
                     )
                 )
             ).all()

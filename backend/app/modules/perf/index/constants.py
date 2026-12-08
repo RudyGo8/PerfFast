@@ -16,7 +16,7 @@ INDEX_TYPE_LEGACY: Final = "团队管理与个人成长指标"
 INDEX_TYPE_ALIAS: Final = {INDEX_TYPE_LEGACY: "团队管理指标"}
 
 # 3 类指标属性（导航P1：指标库不锁定，录入时选填）。
-INDEX_ATTRIBUTES: Final = ("底限型", "权重指标", "红黑榜")
+INDEX_ATTRIBUTES: Final = ("底限型指标", "权重指标", "红黑榜")
 
 # 指标编号：V5 定稿规则 R01（B=业务 / F=财务 / T=团队管理 + 3 位流水，总长 4 位）。
 # R01 未定义战略指标，用 S；未知类型用 X，均保证不超过 4 位。

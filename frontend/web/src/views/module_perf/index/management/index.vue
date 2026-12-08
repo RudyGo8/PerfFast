@@ -1,7 +1,7 @@
 <!--
-  指标管理：指标业务申请入口（新增 / 变更 / 废弃）。
-  默认只展示三个业务入口，不加载指标库表格；搜索后才展示匹配指标，并在行内发起申请。
-  新增查重、在途申请拦截由 PerfIndexChangeDialog 统一处理，废弃走 useIndexWaste 的审批申请。
+  指标管理：指标生命周期管理工作台（新增 / 变更 / 废弃）+ 常驻生效指标列表。
+  变更/废弃卡片先选目标指标，也可直接点行内按钮；新增查重与在途拦截由
+  PerfIndexChangeDialog 统一处理，废弃走带原因的 PerfIndexWasteDialog。
 -->
 <template>
   <div class="fa-full-height">
@@ -20,14 +20,11 @@
     </ElCard>
 
     <template v-else>
-      <!-- 默认视图：发起指标申请（三个入口 + 查找已有指标） -->
-      <section v-if="!searched" class="request-home">
+      <!-- 三大操作卡片：全员统一走审批流 -->
+      <section class="request-home">
         <ElCard class="fa-card-xs mt-0" :body-style="{ padding: '24px 28px' }">
           <header class="request-head">
             <h2 class="request-title">{{ t("module_perf.index.management.requestTitle") }}</h2>
-            <p class="request-subtitle">
-              {{ t("module_perf.index.management.requestSubtitle") }}
-            </p>
           </header>
 
           <div class="entry-grid">
@@ -60,19 +57,7 @@
       </section>
 
       <div class="search-block">
-        <ElAlert
-          v-if="intent"
-          class="mb-2"
-          type="info"
-          :closable="false"
-          show-icon
-          :title="
-            t(
-              `module_perf.index.management.${intent === 'update' ? 'intentUpdate' : 'intentWaste'}`
-            )
-          "
-        />
-        <div v-if="!searched" class="search-title">
+        <div class="search-title">
           {{ t("module_perf.index.management.searchTitle") }}
         </div>
         <FaSearchBar
@@ -88,28 +73,20 @@
           :disabled-search="false"
           @search="handleSearchBarSearch"
         />
-        <p v-if="!searched" class="entry-hint">
-          {{ t("module_perf.index.management.searchHint") }}
-        </p>
       </div>
 
-      <!-- 搜索结果：只有检索后才加载表格 -->
-      <ElCard v-if="searched" class="fa-table-card">
+      <!-- 常驻列表：指标库当前生效指标，选中即可发起变更或废弃 -->
+      <ElCard class="fa-table-card">
         <FaTableHeader
           v-model:columns="columnChecks"
           :loading="loading"
           layout="refresh,size,columns"
-          @refresh="reloadResult"
+          @refresh="refreshData"
         >
           <template #left>
-            <div class="flex flex-wrap items-center gap-3">
-              <span class="text-sm text-(--el-text-color-secondary)">
-                {{ t("module_perf.index.management.resultTotal", { total: pagination.total }) }}
-              </span>
-              <ElButton link type="primary" @click="backToEntries">
-                {{ t("module_perf.index.management.backToEntry") }}
-              </ElButton>
-            </div>
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.index.management.resultTotal", { total: pagination.total }) }}
+            </span>
           </template>
         </FaTableHeader>
 
@@ -129,12 +106,28 @@
           :empty-text="t('module_perf.index.management.empty')"
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
-        />
+        >
+          <!-- 名称与定义合并一列（1207 评审原型口径） -->
+          <template #name="{ row }">
+            <div class="flex min-w-0 flex-col">
+              <span class="truncate font-medium">{{ row.name || "—" }}</span>
+              <span class="truncate text-xs text-(--el-text-color-secondary)">
+                {{ row.definition || "—" }}
+              </span>
+            </div>
+          </template>
+        </FaTable>
       </ElCard>
     </template>
 
     <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
-    <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
+    <PerfIndexDetailDrawer
+      v-model="detailVisible"
+      :item="detailItem"
+      @view-index="openAdvisorDetail"
+    />
+    <PerfIndexPickerDialog v-model="pickerVisible" :mode="pickerMode" @select="handlePicked" />
+    <PerfIndexWasteDialog v-model="wasteVisible" :item="wasteItem" @submitted="refreshData" />
   </div>
 </template>
 
@@ -147,10 +140,11 @@ defineOptions({
 import PerfIndexAPI, { type PerfIndexItem } from "@/api/module_perf/index";
 import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
+import PerfIndexPickerDialog from "../components/index-picker-dialog.vue";
+import PerfIndexWasteDialog from "../components/index-waste-dialog.vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
-import { useIndexWaste } from "../components/use-index-waste";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
@@ -163,35 +157,31 @@ import {
 } from "@utils";
 import { ElAlert, ElButton, ElResult } from "element-plus";
 
-type Intent = "update" | "waste";
-
 const { t } = useI18n();
 const { hasAuth } = useAuth();
 const labels = useIndexFieldLabels();
-const {
-  error: metaError,
-  typeFilterOptions,
-  categoryFilterOptions,
-  reload: reloadMeta,
-} = useIndexMeta();
+const { error: metaError, typeFilterOptions, reload: reloadMeta } = useIndexMeta();
 
 interface IndexSearchForm {
   keyword?: string;
   index_type?: string;
-  category?: string;
 }
 
 function emptySearchForm(): IndexSearchForm {
-  return { keyword: undefined, index_type: undefined, category: undefined };
+  return { keyword: undefined, index_type: undefined };
 }
 
 const searchForm = ref<IndexSearchForm>(emptySearchForm());
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
-/** 是否已经执行过检索：未检索时只展示业务入口，不拉指标列表 */
-const searched = ref(false);
-/** 从「变更 / 废弃」入口进入时的意图提示，不改变原有申请流程 */
-const intent = ref<Intent>();
+/** 卡片进入时先选目标生效指标（1207 评审原型口径） */
+const pickerVisible = ref(false);
+const pickerMode = ref<"update" | "waste">("update");
+
+function openPicker(mode: "update" | "waste") {
+  pickerMode.value = mode;
+  pickerVisible.value = true;
+}
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
@@ -206,18 +196,6 @@ const searchItems = computed<SearchFormItem[]>(() => [
     span: 6,
   },
   {
-    label: t("module_perf.index.common.category"),
-    key: "category",
-    type: "select",
-    props: {
-      placeholder: t("module_perf.index.common.all"),
-      options: categoryFilterOptions.value,
-      clearable: true,
-      filterable: true,
-    },
-    span: 6,
-  },
-  {
     label: labels.value.keyword,
     key: "keyword",
     type: "input",
@@ -227,7 +205,6 @@ const searchItems = computed<SearchFormItem[]>(() => [
   },
 ]);
 
-const { submitWaste } = useIndexWaste();
 const editorRef = ref<InstanceType<typeof PerfIndexChangeDialog> | null>(null);
 const createLoading = ref(false);
 
@@ -254,7 +231,7 @@ const entries = computed(() =>
       desc: t("module_perf.index.management.entryUpdateDesc"),
       descSub: t("module_perf.index.management.entryUpdateSub"),
       cta: t("module_perf.index.management.entrySelectCta"),
-      run: () => startIntent("update"),
+      run: () => openPicker("update"),
     },
     {
       key: "waste",
@@ -266,19 +243,15 @@ const entries = computed(() =>
       desc: t("module_perf.index.management.entryWasteDesc"),
       descSub: t("module_perf.index.management.entryWasteSub"),
       cta: t("module_perf.index.management.entrySelectCta"),
-      run: () => startIntent("waste"),
+      run: () => openPicker("waste"),
     },
   ].filter((entry) => hasAuth(entry.perm))
 );
 
-function startIntent(kind: Intent) {
-  intent.value = kind;
-  searchBarRef.value?.$el?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-}
-
-function backToEntries() {
-  searched.value = false;
-  intent.value = undefined;
+/** 选择弹窗回调：变更直接带入申请弹窗，废弃打开原因弹窗 */
+async function handlePicked(row: PerfIndexItem) {
+  if (pickerMode.value === "update") await openEdit(row);
+  else openWaste(row);
 }
 
 function rowActions(row: PerfIndexItem): TableOperationAction[] {
@@ -305,7 +278,7 @@ function rowActions(row: PerfIndexItem): TableOperationAction[] {
       artType: "delete",
       perm: "module_perf:index:delete",
       disabled: row.status === 1,
-      run: () => void handleWaste(row),
+      run: () => openWaste(row),
     },
   ];
 }
@@ -328,22 +301,22 @@ const {
 } = useTable({
   core: {
     apiFn: PerfIndexAPI.listIndex,
-    apiParams: { page_no: 1, page_size: 20 },
-    // 默认不请求：指标管理只做申请入口，指标查询在「指标库」
-    immediate: false,
+    // 常驻生效指标列表：与「指标库」同一口径，固定过滤 status=0
+    apiParams: { page_no: 1, page_size: 20, status: 0 },
+    immediate: true,
     columnsFactory: resolveStatusColumns<PerfIndexItem>(() => [
-      {
-        prop: "name",
-        label: t("module_perf.index.common.name"),
-        minWidth: 220,
-        showOverflowTooltip: true,
-        formatter: (row: PerfIndexItem) => row.name || "—",
-      },
       {
         prop: "code",
         label: labels.value.code,
         width: 110,
         formatter: (row: PerfIndexItem) => row.code || "—",
+      },
+      {
+        // 名称与定义合并展示（页面 #name 插槽渲染两行）
+        prop: "name",
+        label: t("module_perf.index.labels.nameWithDefinition"),
+        minWidth: 240,
+        useSlot: true,
       },
       {
         prop: "index_type",
@@ -352,25 +325,43 @@ const {
         showOverflowTooltip: true,
       },
       {
-        prop: "category",
-        label: t("module_perf.index.common.category"),
-        minWidth: 160,
+        prop: "attribute",
+        label: labels.value.attribute,
+        width: 110,
+        formatter: (row: PerfIndexItem) => row.attribute || labels.value.attributePlaceholder,
+      },
+      {
+        prop: "depts",
+        label: labels.value.recommendedDepts,
+        minWidth: 140,
         showOverflowTooltip: true,
+        formatter: (row: PerfIndexItem) => row.depts || "—",
+      },
+      {
+        prop: "source_dept_name",
+        label: labels.value.sourceDept,
+        width: 130,
+        showOverflowTooltip: true,
+        formatter: (row: PerfIndexItem) => row.source_dept_name || "—",
       },
       {
         prop: "version",
         label: labels.value.version,
         width: 80,
-        formatter: (row: PerfIndexItem) => `v${row.version ?? 1}`,
+        formatter: (row: PerfIndexItem) => `v${row.version ?? 1}.0`,
       },
       {
-        prop: "status",
-        label: t("module_perf.index.common.status"),
-        width: 100,
-        status: {
-          0: { type: "success", text: t("module_perf.index.common.enabled") },
-          1: { type: "danger", text: t("module_perf.index.common.disabled") },
-        },
+        prop: "usage_count",
+        label: labels.value.usageCount,
+        width: 90,
+        align: "right",
+        formatter: (row: PerfIndexItem) => String(row.usage_count ?? 0),
+      },
+      {
+        prop: "creator_name",
+        label: t("module_perf.index.common.creator"),
+        width: 110,
+        formatter: (row: PerfIndexItem) => row.creator_name || "—",
       },
       {
         prop: "operation",
@@ -391,24 +382,15 @@ const {
   },
 });
 
-useActivationRefresh(() => {
-  if (searched.value) void refreshData();
-});
+useActivationRefresh(refreshData);
 
 async function handleSearchBarSearch(params: IndexSearchForm) {
   await searchBarRef.value?.validate?.();
   replaceSearchParams({
     keyword: params.keyword?.trim() || undefined,
     index_type: params.index_type,
-    category: params.category,
   });
-  searched.value = true;
   await getData();
-}
-
-async function reloadResult() {
-  if (!searched.value) return;
-  await refreshData();
 }
 
 // ── 详情（列表行已包含详情全部字段，直接打开，避免重复请求） ──
@@ -443,10 +425,13 @@ async function openEdit(row: PerfIndexItem) {
   await editorRef.value?.openEdit(row);
 }
 
-async function handleWaste(row: PerfIndexItem) {
+const wasteVisible = ref(false);
+const wasteItem = ref<PerfIndexItem | null>(null);
+
+function openWaste(row: PerfIndexItem) {
   if (row.status === 1) return;
-  const submitted = await submitWaste(row);
-  if (submitted) await refreshUpdate();
+  wasteItem.value = row;
+  wasteVisible.value = true;
 }
 
 async function handleSaved() {
@@ -470,13 +455,6 @@ async function handleSaved() {
   font-weight: 600;
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
-}
-
-.request-subtitle {
-  margin: 6px 0 0;
-  font-size: var(--font-size-data);
-  line-height: var(--line-height-data);
-  color: var(--el-text-color-secondary);
 }
 
 .entry-grid {

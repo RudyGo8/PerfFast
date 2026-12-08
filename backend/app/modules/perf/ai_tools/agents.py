@@ -1,7 +1,7 @@
 """绩效域专业智能体：只声明职责、工具集合与技能归属，执行仍由统一 Harness 完成。
 
-没有可用工具的业务域不登记（如指标推荐、合约编制分析在 P6/P7 落地前没有工具），
-避免用空壳智能体冒充能力。
+没有可用工具的业务域不登记，避免用空壳智能体冒充能力；跨域分析（如合约指标推荐）
+由 Supervisor 委派给对应专业智能体，不复制其逻辑。
 """
 
 from app.modules.ai.harness.agents import register_agent
@@ -21,6 +21,7 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
                 "perf_metric_recommend",
                 "perf_metric_quality",
                 "perf_metric_impact",
+                "perf_metric_health",
             }
         ),
         frozenset({"index-management", "metric-governance"}),
@@ -29,9 +30,18 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
     (
         "contract",
         "智约",
-        "经营合约数量、状态与目标条数查询；合约编制与审核分析待 P7 工具落地。",
-        frozenset({"perf_query_contracts", "perf_contract_detail"}),
-        frozenset({"contract-analysis"}),
+        "经营合约编制上下文、RulePack 提交前审查、审核简报与版本/历史对比；只读，不写草稿、不提交、不审批、不签署。",
+        frozenset(
+            {
+                "perf_query_contracts",
+                "perf_contract_detail",
+                "perf_contract_context",
+                "perf_contract_review",
+                "perf_contract_brief",
+                "perf_contract_compare",
+            }
+        ),
+        frozenset({"contract-analysis", "contract-governance"}),
         "module_perf:contract:query",
     ),
     (

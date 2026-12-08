@@ -1,0 +1,20 @@
+{
+  "_note": "检索评估样本：查询为业务口语/简称，relevant 为开发库真实指标的期望命中。标注由工程侧按指标名称与定义生成，不是业务人工标注，只用于回归对比与召回缺口定位，不能当作人工真值。未覆盖的指标按不相关处理。",
+  "_source": "开发库 biz_index_library（启用指标）",
+  "queries": [
+    { "query": "人效", "relevant": ["人均收入", "人均可控利润"] },
+    { "query": "人均产出", "relevant": ["人均收入", "人均可控利润"] },
+    { "query": "采购降本", "relevant": ["采购降成本达成率"] },
+    { "query": "交付准时率", "relevant": ["准时交付率（OTD）"] },
+    { "query": "OTD", "relevant": ["准时交付率（OTD）"] },
+    { "query": "库存周转", "relevant": ["库存周转率", "库存周转次数"] },
+    { "query": "客户流失", "relevant": ["客户流失率"] },
+    { "query": "NPS 满意度", "relevant": ["NPS（净推荐值）"] },
+    { "query": "研发费用", "relevant": ["研发费用", "研发投入产出比"] },
+    { "query": "毛利率", "relevant": ["产品毛利率"] },
+    { "query": "人才流失", "relevant": ["核心人才流失率"] },
+    { "query": "缺编", "relevant": ["缺编率"] },
+    { "query": "复购", "relevant": ["用户复购率"] },
+    { "query": "MAU", "relevant": ["用户月活数（MAU）"] }
+  ]
+}

@@ -473,7 +473,7 @@ async def test_create_update_delete_full_chain(pg) -> None:
     async with maker() as db, db.begin():
         update = await IndexLibraryService(_applicant_auth(data), db).update_application(
             int(index.id),
-            IndexUpdateSchema(definition="P3.4 变更后的公式"),
+            IndexUpdateSchema(change_reason="测试变更原因", definition="P3.4 变更后的公式"),
         )
         update_id = int(update.id)
     async with maker() as db:
@@ -494,8 +494,10 @@ async def test_create_update_delete_full_chain(pg) -> None:
 
     # 废弃：审批通过后逻辑失效，历史版本保留。
     async with maker() as db, db.begin():
-        count = await IndexLibraryService(_applicant_auth(data), db).delete_applications([int(index.id)])
-    assert count == 1
+        change_nos = await IndexLibraryService(_applicant_auth(data), db).delete_applications(
+            [int(index.id)], reason="流程审计废弃"
+        )
+    assert len(change_nos) == 1
     async with maker() as db:
         delete_id = await db.scalar(
             select(IndexChangeModel.id).where(

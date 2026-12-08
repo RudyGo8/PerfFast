@@ -9,7 +9,6 @@ from app.modules.ai.rag.chunker import lexical_embedding, split_document
 from app.modules.ai.rag.model import VECTOR_DIMENSION
 from app.modules.ai.rag.store import VectorStore, _check_vector, _require_tenant
 
-
 # ─────────────────────────── 分块 ───────────────────────────
 
 

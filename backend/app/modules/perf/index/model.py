@@ -35,7 +35,7 @@ class IndexLibraryModel(ModelMixin, UserMixin):
     name_norm: Mapped[str | None] = mapped_column(String(500), default=None, nullable=True, index=True, comment="名称归一值（查重用）")
     code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, index=True, unique=True, comment="指标编号（按类型自动生成）")
     index_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True, comment="指标类型（4 类标准类型）")
-    attribute: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, index=True, comment="指标属性（底限型/权重指标/红黑榜，选填）")
+    attribute: Mapped[str | None] = mapped_column(String(20), default=None, nullable=True, index=True, comment="指标属性（底限型指标/权重指标/红黑榜，选填）")
     category: Mapped[str] = mapped_column(String(100), nullable=False, index=True, comment="指标分类")
     depts: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="推荐应用组织原文（顿号分隔，可能为截断文本）")
     depts_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="推荐应用组织是否为「等N个部门」截断文本")

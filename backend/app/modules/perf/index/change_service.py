@@ -16,7 +16,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, text
+from sqlalchemy import String, and_, cast, delete, false, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,21 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, CoreUserSchema, PageResultSchema
 from app.core.exceptions import CustomException
-from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalLogModel, ApprovalNodeModel, WorkflowTaskModel
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalLogModel,
+    ApprovalNodeModel,
+    WorkflowNotificationModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
+from app.modules.perf.approval.workflow_constants import (
+    ACTION_APPROVE,
+    ACTION_REJECT,
+    EVENT_CC_SENT,
+    INSTANCE_PENDING,
+    TASK_PENDING,
+)
 from app.modules.perf.constants import (
     ROLE_CEO,
     ROLE_COO,
@@ -65,7 +79,13 @@ from .constants import (
     normalize_index_type,
 )
 from .model import IndexChangeModel, IndexCodeSequenceModel, IndexLibraryDeptModel, IndexLibraryModel, IndexLibraryVersionModel
-from .schema import IndexChangeOutSchema, IndexChangeQueryParam, IndexChangeWorkflowNodeSchema
+from .schema import (
+    IndexChangeCcRecordSchema,
+    IndexChangeOutSchema,
+    IndexChangeQueryParam,
+    IndexChangeStatsSchema,
+    IndexChangeWorkflowNodeSchema,
+)
 
 # 审批轮次写入的字段前缀
 _ROUND_FIELDS = {
@@ -454,8 +474,6 @@ async def create_change_record(
     applicant_dept_name: str | None = None,
     applicant_role_names: list[str] | None = None,
     applicant_identity: dict[str, Any] | None = None,
-    duplicate_confirmed: bool = False,
-    duplicate_matches: list[dict[str, Any]] | None = None,
     history_action: str = "submit",
     history_reason: str | None = None,
     submit_count: int = 1,
@@ -479,8 +497,6 @@ async def create_change_record(
         after_data=after_data,
         status=status,
         base_version=base_version,
-        duplicate_confirmed=duplicate_confirmed,
-        duplicate_matches=duplicate_matches,
         period_id=period_id,
         responsible_dept_id=responsible_dept_id,
         responsible_dept_name=responsible_dept_name,
@@ -579,6 +595,94 @@ def _engine_participated(user_id: int) -> Any:
     )
 
 
+def _engine_todo(user_id: int, role_codes: set[str]) -> Any:
+    """流程实例当前轮次有我的待审任务（指定处理人或角色候选）。"""
+    tasks = WorkflowTaskModel
+    instance = ApprovalInstanceModel
+    candidates = [tasks.assignee_id == user_id]
+    if role_codes:
+        candidates.append(and_(tasks.assignee_id.is_(None), tasks.assignee_role.in_(sorted(role_codes))))
+    return (
+        select(tasks.id)
+        .join(instance, instance.id == tasks.instance_id)
+        .where(
+            instance.biz_type == INDEX_BIZ_TYPE,
+            instance.biz_id == IndexChangeModel.id,
+            instance.status == INSTANCE_PENDING,
+            instance.is_deleted.is_(False),  # noqa: E712
+            tasks.round == instance.round,
+            tasks.status == TASK_PENDING,
+            tasks.is_deleted.is_(False),  # noqa: E712
+            or_(*candidates),
+        )
+        .exists()
+    )
+
+
+def _legacy_todo(role_codes: set[str]) -> Any:
+    """存量三轮单据：当前轮次需要的角色命中本人角色。"""
+    rounds = [round_no for round_no, role in ROUND_ROLE.items() if role in role_codes]
+    if not rounds:
+        return false()
+    return and_(
+        IndexChangeModel.status.in_(LEGACY_CHANGE_STATUSES),
+        IndexChangeModel.current_round.in_(rounds),
+    )
+
+
+def _engine_decided(user_id: int) -> Any:
+    """当前用户是否在流程里做过同意/驳回操作（提交、撤回不算已办）。"""
+    return (
+        select(ApprovalLogModel.id)
+        .join(ApprovalInstanceModel, ApprovalInstanceModel.id == ApprovalLogModel.instance_id)
+        .where(
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == IndexChangeModel.id,
+            ApprovalLogModel.operator_id == user_id,
+            ApprovalLogModel.action.in_((ACTION_APPROVE, ACTION_REJECT)),
+            ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .exists()
+    )
+
+
+def _legacy_approved_by(user_id: int) -> Any:
+    """存量三轮单据：本人留下过运营/EMT/COO 审批记录。"""
+    return or_(
+        IndexChangeModel.ops_approver_id == user_id,
+        IndexChangeModel.emt_approver_id == user_id,
+        IndexChangeModel.coo_approver_id == user_id,
+    )
+
+
+def _applied_at_expr() -> Any:
+    """发起时间：历史单据可能没有 applied_at，退回创建时间。"""
+    return func.coalesce(IndexChangeModel.applied_at, IndexChangeModel.created_time)
+
+
+def _engine_cc(user_id: int) -> Any:
+    """抄送我的：CC 节点事件已投递成本人站内通知。"""
+    notice = WorkflowNotificationModel
+    event = WorkflowOutboxModel
+    instance = ApprovalInstanceModel
+    return (
+        select(notice.outbox_id)
+        .join(event, event.id == notice.outbox_id)
+        .join(
+            instance,
+            and_(event.aggregate_type == "instance", event.aggregate_id == cast(instance.id, String)),
+        )
+        .where(
+            notice.recipient_id == user_id,
+            event.event_type == EVENT_CC_SENT,
+            instance.biz_type == INDEX_BIZ_TYPE,
+            instance.biz_id == IndexChangeModel.id,
+            instance.is_deleted.is_(False),  # noqa: E712
+        )
+        .exists()
+    )
+
+
 async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> list[Any]:
     """指标审批列表的数据范围。
 
@@ -601,6 +705,7 @@ async def index_change_read_conditions(auth: AuthSchema, db: AsyncSession) -> li
         IndexChangeModel.coo_approver_id == user_id,
         _engine_participated(user_id),
         _engine_task_probe(user_id, roles, IndexChangeModel.id).exists(),
+        _engine_cc(user_id),
     )
     dept_scope = await period_dept_scope_filter(
         auth, db, IndexChangeModel.period_id, IndexChangeModel.responsible_dept_id
@@ -634,6 +739,26 @@ async def can_read_index_change(auth: AuthSchema, db: AsyncSession, change: Inde
             ApprovalInstanceModel.biz_id == change.id,
             ApprovalLogModel.operator_id == user_id,
             ApprovalLogModel.is_deleted.is_(False),  # noqa: E712
+        )
+        .limit(1)
+    ):
+        return True
+    # 抄送接收人（如孔令琨）可查阅被抄送的单据
+    if await db.scalar(
+        select(WorkflowNotificationModel.outbox_id)
+        .join(WorkflowOutboxModel, WorkflowOutboxModel.id == WorkflowNotificationModel.outbox_id)
+        .join(
+            ApprovalInstanceModel,
+            and_(
+                WorkflowOutboxModel.aggregate_type == "instance",
+                WorkflowOutboxModel.aggregate_id == cast(ApprovalInstanceModel.id, String),
+            ),
+        )
+        .where(
+            WorkflowNotificationModel.recipient_id == user_id,
+            WorkflowOutboxModel.event_type == EVENT_CC_SENT,
+            ApprovalInstanceModel.biz_type == INDEX_BIZ_TYPE,
+            ApprovalInstanceModel.biz_id == change.id,
         )
         .limit(1)
     ):
@@ -678,11 +803,33 @@ class IndexChangeService:
                 conditions.append(IndexChangeModel.is_pending_inclusion.is_(search.is_pending_inclusion))
             if search.applicant_name:
                 conditions.append(IndexChangeModel.applicant_name.ilike(f"%{search.applicant_name}%"))
+            if search.keyword:
+                like = f"%{search.keyword}%"
+                conditions.append(
+                    or_(
+                        IndexChangeModel.change_no.ilike(like),
+                        IndexChangeModel.index_name.ilike(like),
+                        IndexChangeModel.applicant_name.ilike(like),
+                    )
+                )
+            if search.status_group == "in_review":
+                conditions.append(IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES))
+            elif search.status_group == "approved":
+                conditions.append(IndexChangeModel.status == STATUS_APPROVED)
+            elif search.status_group == "rejected":
+                conditions.append(IndexChangeModel.status == STATUS_REJECTED)
+            if search.applied_from is not None:
+                conditions.append(_applied_at_expr() >= search.applied_from)
+            if search.applied_to is not None:
+                conditions.append(_applied_at_expr() <= search.applied_to)
+            if search.scope:
+                conditions.extend(await self._scope_conditions(search.scope))
 
         total = (await self.db.execute(select(func.count()).select_from(IndexChangeModel).where(*conditions))).scalar() or 0
         stmt = select(IndexChangeModel).where(*conditions).order_by(IndexChangeModel.created_time.desc(), IndexChangeModel.id.desc()).offset((page_no - 1) * page_size).limit(page_size)
         rows = (await self.db.execute(stmt)).scalars().all()
         instance_ids = await self._workflow_instance_ids([row.id for row in rows])
+        extras = await self._list_extras(rows, instance_ids)
         return PageResultSchema[IndexChangeOutSchema](
             page_no=page_no,
             page_size=page_size,
@@ -690,10 +837,105 @@ class IndexChangeService:
             has_next=page_no * page_size < total,
             items=[
                 IndexChangeOutSchema.model_validate(row).model_copy(
-                    update={"workflow_instance_id": instance_ids.get(row.id)}
+                    update={"workflow_instance_id": instance_ids.get(row.id), **extras.get(row.id, {})}
                 )
                 for row in rows
             ],
+        )
+
+    async def _list_extras(
+        self, rows: list[IndexChangeModel], instance_ids: dict[int, int]
+    ) -> dict[int, dict[str, Any]]:
+        """列表补齐：当前待办节点（工作流）与生效库同名数量（排除自身）。"""
+        extras: dict[int, dict[str, Any]] = {}
+        if instance_ids:
+            nodes = (
+                await self.db.execute(
+                    select(ApprovalNodeModel.instance_id, ApprovalNodeModel.status, ApprovalNodeModel.node_name)
+                    .where(
+                        ApprovalNodeModel.instance_id.in_(set(instance_ids.values())),
+                        ApprovalNodeModel.node_type == "APPROVAL",
+                        ApprovalNodeModel.status.in_({"pending", "waiting"}),
+                        ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                    .order_by(ApprovalNodeModel.instance_id, ApprovalNodeModel.seq)
+                )
+            ).all()
+            pending: dict[int, str] = {}
+            waiting: dict[int, str] = {}
+            for instance_id, status, node_name in nodes:
+                bucket = pending if status == "pending" else waiting
+                bucket.setdefault(instance_id, node_name)
+            for change_id, instance_id in instance_ids.items():
+                node_name = pending.get(instance_id) or waiting.get(instance_id)
+                if node_name:
+                    extras.setdefault(change_id, {})["current_node_name"] = node_name
+
+        norms: dict[int, str] = {}
+        for row in rows:
+            name = str((row.after_data or {}).get("name") or row.index_name or "").strip()
+            if name:
+                norms[row.id] = normalize_index_name(name)
+        if norms:
+            library_rows = (
+                await self.db.execute(
+                    select(IndexLibraryModel.id, IndexLibraryModel.name_norm, IndexLibraryModel.name).where(
+                        IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+                        IndexLibraryModel.status == 0,
+                        or_(
+                            IndexLibraryModel.name_norm.in_(set(norms.values())),
+                            IndexLibraryModel.name_norm.is_(None),
+                        ),
+                    )
+                )
+            ).all()
+            ids_by_norm: dict[str, list[int]] = {}
+            for library_id, library_norm, library_name in library_rows:
+                ids_by_norm.setdefault(library_norm or normalize_index_name(library_name), []).append(library_id)
+            for row in rows:
+                norm = norms.get(row.id)
+                if not norm:
+                    continue
+                count = len([library_id for library_id in ids_by_norm.get(norm, []) if library_id != row.index_id])
+                if count:
+                    extras.setdefault(row.id, {})["duplicate_count"] = count
+        return extras
+
+    async def _scope_conditions(self, scope: str) -> list[Any]:
+        """我的视角：待我审批 / 我已审批 / 抄送给我（引擎与存量三轮单据同口径）。"""
+        if not self.auth.user:
+            return [false()]
+        user_id = self.auth.user.id
+        roles = set(await get_user_role_codes(self.auth, self.db))
+        if scope == "todo":
+            return [or_(_engine_todo(user_id, roles), _legacy_todo(roles))]
+        if scope == "done":
+            return [or_(_engine_decided(user_id), _legacy_approved_by(user_id))]
+        return [_engine_cc(user_id)]
+
+    async def stats(self) -> IndexChangeStatsSchema:
+        """审批中心统计卡：全库 4 态 + 我的审批 3 态，与列表同一数据范围。"""
+        base = [IndexChangeModel.is_deleted.is_(False)]  # noqa: E712
+        base.extend(await index_change_read_conditions(self.auth, self.db))
+        user_id = self.auth.user.id if self.auth.user else 0
+        roles = set(await get_user_role_codes(self.auth, self.db))
+
+        async def count(*extra: Any) -> int:
+            return int(
+                await self.db.scalar(
+                    select(func.count()).select_from(IndexChangeModel).where(*base, *extra)
+                )
+                or 0
+            )
+
+        return IndexChangeStatsSchema(
+            total=await count(),
+            in_review=await count(IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES)),
+            approved=await count(IndexChangeModel.status == STATUS_APPROVED),
+            rejected=await count(IndexChangeModel.status == STATUS_REJECTED),
+            todo=await count(or_(_engine_todo(user_id, roles), _legacy_todo(roles))),
+            done=await count(or_(_engine_decided(user_id), _legacy_approved_by(user_id))),
+            cc=await count(_engine_cc(user_id)),
         )
 
     async def _workflow_instance_ids(self, change_ids: list[int]) -> dict[int, int]:
@@ -720,12 +962,62 @@ class IndexChangeService:
 
         instance = await workflow_instance_for_change(self.db, obj.id)
         result = IndexChangeOutSchema.model_validate(obj)
+        if instance is None:
+            return result.model_copy(update={"workflow_instance_id": None})
         return result.model_copy(
             update={
-                "workflow_instance_id": instance.id if instance else None,
-                "workflow_nodes": await self._workflow_nodes(instance) if instance else [],
+                "workflow_instance_id": instance.id,
+                "workflow_nodes": await self._workflow_nodes(instance),
+                "cc_records": await self._cc_records(await self._cc_recipient_map(instance)),
             }
         )
+
+    async def _cc_recipient_map(self, instance: ApprovalInstanceModel) -> dict[int, dict[str, Any]]:
+        """按 CC 事件汇总每个抄送节点的接收人与时间（node_id → {names, sent_at}）。"""
+        events = (
+            await self.db.execute(
+                select(WorkflowOutboxModel)
+                .where(
+                    WorkflowOutboxModel.aggregate_type == "instance",
+                    WorkflowOutboxModel.aggregate_id == str(instance.id),
+                    WorkflowOutboxModel.event_type == EVENT_CC_SENT,
+                    WorkflowOutboxModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(WorkflowOutboxModel.id)
+            )
+        ).scalars().all()
+        result: dict[int, dict[str, Any]] = {}
+        for event in events:
+            payload = event.payload or {}
+            node_id = payload.get("node_id")
+            if node_id is None:
+                continue
+            names = [str(item["name"]) for item in payload.get("recipients") or [] if item.get("name")]
+            result[int(node_id)] = {"names": names, "sent_at": event.published_at or event.created_time}
+        return result
+
+    async def _cc_records(self, cc_map: dict[int, dict[str, Any]]) -> list[IndexChangeCcRecordSchema]:
+        if not cc_map:
+            return []
+        node_names = dict(
+            (
+                await self.db.execute(
+                    select(ApprovalNodeModel.id, ApprovalNodeModel.node_name).where(
+                        ApprovalNodeModel.id.in_(set(cc_map)),
+                        ApprovalNodeModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                )
+            ).all()
+        )
+        return [
+            IndexChangeCcRecordSchema(
+                node_name=node_names.get(node_id),
+                recipient_name=name,
+                sent_at=info["sent_at"],
+            )
+            for node_id, info in cc_map.items()
+            for name in info["names"]
+        ]
 
     async def _workflow_nodes(self, instance: ApprovalInstanceModel) -> list[IndexChangeWorkflowNodeSchema]:
         """按实际执行轨迹返回审批节点；重复身份跳过的节点带说明，便于前端还原流程图。"""
@@ -748,12 +1040,15 @@ class IndexChangeService:
             )
         ).scalars().all()
         names: dict[int, list[str]] = {}
+        task_comments: dict[int, str] = {}
         for task in tasks:
             if not task.assignee_name or task.status not in {"pending", "approved", "rejected"}:
                 continue
             bucket = names.setdefault(task.node_id, [])
             if task.assignee_name not in bucket:
                 bucket.append(task.assignee_name)
+            if task.comment:
+                task_comments[task.node_id] = task.comment
         assignee_ids = {node.assignee_id for node in nodes if node.assignee_id and node.id not in names}
         user_names = (
             dict((await self.db.execute(select(UserModel.id, UserModel.name).where(UserModel.id.in_(assignee_ids)))).all())
@@ -781,13 +1076,20 @@ class IndexChangeService:
                     status=node.status,
                     round=node.round,
                     approvers=approvers,
-                    comment=node.comment,
+                    comment=node.comment or task_comments.get(node.id),
                     acted_at=node.completed_at or node.acted_at,
                 )
             )
         return result
 
-    async def approve(self, id: int, round_no: int | None, *, legacy_only: bool = False) -> IndexChangeOutSchema:
+    async def approve(
+        self,
+        id: int,
+        round_no: int | None,
+        *,
+        legacy_only: bool = False,
+        comment: str | None = None,
+    ) -> IndexChangeOutSchema:
         """审批通过并推进轮次；末轮通过后在当前事务内落地指标库。
 
         终态 `approved` 的重复请求直接返回原审批单：同一申请重复落地幂等，
@@ -808,7 +1110,7 @@ class IndexChangeService:
         if await workflow_instance_for_change(self.db, obj.id) is not None:
             if legacy_only:
                 raise CustomException(msg="无权审批该指标申请", code=RET.FORBIDDEN.code)
-            await act_index_change(self.db, self.auth, obj, "approve")
+            await act_index_change(self.db, self.auth, obj, "approve", comment=comment)
             await self.db.refresh(obj)
             return await self.detail(obj.id)
         # 没有流程实例的申请只允许存量在途单据按旧轮次办结；新申请不得回退旧规则。
@@ -839,6 +1141,7 @@ class IndexChangeService:
             operator_id=self.auth.user.id,
             operator_name=self.auth.user.name,
             from_status=from_status,
+            reason=comment,
             at=now,
         )
         obj.updated_id = self.auth.user.id
@@ -984,8 +1287,29 @@ class IndexChangeService:
         """供公共工作流适配器调用：沿用旧审批的幂等落地实现。"""
         await self._apply_approved(obj, operator=operator, require_rounds=require_rounds)
 
+    async def _assert_name_available(self, name: str, *, exclude_index_id: int | None = None) -> None:
+        """生效库内不允许重名：落地前再校验一次，兜住提交后并发改名/新增的竞态。"""
+        norm = normalize_index_name(name)
+        rows = (
+            await self.db.execute(
+                select(IndexLibraryModel.id, IndexLibraryModel.name, IndexLibraryModel.code).where(
+                    IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+                    IndexLibraryModel.status == 0,
+                    or_(IndexLibraryModel.name_norm == norm, IndexLibraryModel.name_norm.is_(None)),
+                )
+            )
+        ).all()
+        for row in rows:
+            if row.id == exclude_index_id:
+                continue
+            if normalize_index_name(row.name) == norm:
+                raise CustomException(
+                    msg=f"指标名称「{row.name}」（{row.code or '无编号'}）已存在生效指标，审批内容无法入库；请改名或撤回后重新发起",
+                    code=RET.CONFLICT.code,
+                )
+
     async def _apply_create(self, obj: IndexChangeModel, operator: CoreUserSchema) -> None:
-        """新增落地：每张审批单生成独立指标，不按名称合并（同名是不同指标）。
+        """新增落地：生效库内不允许重名（1207 评审口径），按申请ID幂等。
 
         按申请ID幂等：同一审批单重复落地时复用 `source_change_id` 指向的指标，
         不再依赖版本唯一约束事后兜底。
@@ -999,6 +1323,7 @@ class IndexChangeService:
         name = str(after.get("name") or obj.index_name or "").strip()
         if not name:
             raise CustomException(msg="审批单缺少指标名称，无法落地", code=RET.BAD_REQUEST.code)
+        await self._assert_name_available(name)
 
         index_type = normalize_index_type(str(after.get("indexType") or ""))
         source_dept_id, source_dept_name = await self._resolve_source_dept(after)
@@ -1043,6 +1368,10 @@ class IndexChangeService:
         self._assert_base_version(obj, index)
         before_snapshot = await self._previous_version_snapshot(index)
         after = obj.after_data or {}
+        if "name" in after:
+            new_name = str(after.get("name") or "").strip()
+            if new_name and normalize_index_name(new_name) != normalize_index_name(index.name):
+                await self._assert_name_available(new_name, exclude_index_id=index.id)
         for field, column in (
             ("name", "name"),
             ("category", "category"),

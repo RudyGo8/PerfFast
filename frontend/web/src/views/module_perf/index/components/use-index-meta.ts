@@ -8,7 +8,7 @@ import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexMeta } from "@/api
 
 /** 指标类型为库内锁定字段：后端接口失败时仍可按标准 4 类录入 */
 export const INDEX_TYPE_FALLBACK = ["战略指标", "财务指标", "业务指标", "团队管理指标"] as const;
-export const INDEX_ATTRIBUTE_FALLBACK: PerfIndexAttribute[] = ["底限型", "权重指标", "红黑榜"];
+export const INDEX_ATTRIBUTE_FALLBACK: PerfIndexAttribute[] = ["底限型指标", "权重指标", "红黑榜"];
 
 const meta = ref<PerfIndexMeta>({ types: [], attributes: [], categories: [], depts: [] });
 const loading = ref(false);
@@ -37,12 +37,6 @@ export function useIndexMeta() {
   });
   const categoryOptions = computed(() =>
     meta.value.categories.map((item) => ({ label: item.label, value: item.label }))
-  );
-  const categoryFilterOptions = computed(() =>
-    meta.value.categories.map((item) => ({
-      label: `${item.label} (${item.count})`,
-      value: item.label,
-    }))
   );
   const deptOptions = computed(() =>
     meta.value.depts.map((item) => ({ label: item.label, value: item.value }))
@@ -76,7 +70,6 @@ export function useIndexMeta() {
     typeFilterOptions,
     attributeOptions,
     categoryOptions,
-    categoryFilterOptions,
     deptOptions,
     load,
     reload: () => load(true),

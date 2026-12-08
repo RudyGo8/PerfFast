@@ -83,6 +83,97 @@ export interface IndexAiDuplicateResult {
   generated_at: string;
 }
 
+// ── P6.3 健康度与治理建议（规则计算，无模型调用） ──
+
+export type IndexHealthRuleStatus = "pass" | "warn" | "fail" | "unassessed";
+
+export interface IndexHealthRule {
+  code: string;
+  label: string;
+  status: IndexHealthRuleStatus;
+  detail: string;
+  basis: string;
+  suggestion: string;
+}
+
+export interface IndexHealthDimension {
+  code: string;
+  label: string;
+  weight: number;
+  status: IndexHealthRuleStatus;
+  score: number | null;
+  rules: IndexHealthRule[];
+}
+
+export interface IndexHealthSuggestion {
+  action:
+    | "keep"
+    | "complete_definition"
+    | "optimize_formula"
+    | "check_duplicate"
+    | "merge"
+    | "change"
+    | "deprecate"
+    | "review";
+  label: string;
+  reason: string;
+  safe: boolean;
+  blocked_by: string[];
+}
+
+export interface IndexHealthRelations {
+  usage_count: number;
+  contract_refs: number;
+  strategy_refs: number;
+  demand_refs: number;
+  version_count: number;
+  in_flight: number;
+  duplicate_names: number;
+}
+
+export interface IndexHealthResult {
+  index_id: number;
+  code?: string | null;
+  name: string;
+  index_type: string;
+  category: string;
+  status: number;
+  version: number;
+  score: number | null;
+  grade: string;
+  rule_version: string;
+  dimensions: IndexHealthDimension[];
+  unassessed: string[];
+  relations: IndexHealthRelations;
+  suggestions: IndexHealthSuggestion[];
+  facts: Record<string, unknown>[];
+  warnings: string[];
+  elapsed_ms: number;
+  generated_at: string;
+}
+
+export interface IndexHealthBatchResult {
+  status: "completed" | "queued" | "running" | "failed" | "cancelled";
+  task_id: string | null;
+  total: number;
+  items: IndexHealthResult[];
+  failed: { index_id: number; error: string }[];
+  summary: Record<string, unknown>;
+  truncated: boolean;
+  rule_version: string;
+  elapsed_ms: number;
+}
+
+export interface IndexHealthBatchQuery {
+  index_ids?: number[];
+  dept_id?: number;
+  category?: string;
+  index_type?: string;
+  status?: number;
+  keyword?: string;
+  limit?: number;
+}
+
 const IndexAIAPI = {
   /** 自然语言生成新增指标草稿；只返回内存结果，不落库、不提交审批。 */
   generateDraft(data: IndexAiDraftRequest) {
@@ -107,6 +198,57 @@ const IndexAIAPI = {
       method: "post",
       data,
       timeout: 120_000,
+    });
+  },
+
+  /** 指标详情「相似指标」：按指标 ID 计算并排除自身。 */
+  checkSimilar(indexId: number, limit = 5) {
+    return request<ApiResponse<IndexAiDuplicateResult>>({
+      url: `${API_PATH}/similar`,
+      method: "post",
+      data: { index_id: indexId, limit },
+      timeout: 120_000,
+    });
+  },
+
+  /** 健康度诊断：固定规则，无模型调用。 */
+  checkHealth(indexIds: number[]) {
+    return request<ApiResponse<IndexHealthResult[]>>({
+      url: `${API_PATH}/health`,
+      method: "post",
+      data: { index_ids: indexIds },
+      timeout: 60_000,
+    });
+  },
+
+  /** 批量诊断：小批量同步返回，大批量返回 task_id 走持久任务队列。 */
+  batchHealth(data: IndexHealthBatchQuery) {
+    return request<ApiResponse<IndexHealthBatchResult>>({
+      url: `${API_PATH}/health/batch`,
+      method: "post",
+      data,
+      timeout: 120_000,
+    });
+  },
+
+  getHealthBatch(taskId: string) {
+    return request<ApiResponse<IndexHealthBatchResult>>({
+      url: `${API_PATH}/health/batch/${taskId}`,
+      method: "get",
+    });
+  },
+
+  cancelHealthBatch(taskId: string) {
+    return request<ApiResponse<IndexHealthBatchResult>>({
+      url: `${API_PATH}/health/batch/${taskId}/cancel`,
+      method: "post",
+    });
+  },
+
+  retryHealthBatch(taskId: string) {
+    return request<ApiResponse<IndexHealthBatchResult>>({
+      url: `${API_PATH}/health/batch/${taskId}/retry`,
+      method: "post",
     });
   },
 };

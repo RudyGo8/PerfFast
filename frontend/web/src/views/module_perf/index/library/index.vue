@@ -82,6 +82,13 @@
           </template>
           <template #right>
             <ElButton
+              v-hasPerm="'module_perf:index:query'"
+              :icon="FirstAidKit"
+              @click="batchVisible = true"
+            >
+              {{ t("module_perf.index.ai.batchButton") }}
+            </ElButton>
+            <ElButton
               v-hasPerm="'module_perf:index:export'"
               :icon="Download"
               :loading="exporting"
@@ -93,8 +100,7 @@
               v-hasPerm="'module_perf:index:add'"
               type="primary"
               :icon="Plus"
-              :loading="createLoading"
-              @click="openCreate"
+              @click="goCreate"
             >
               {{ t("module_perf.index.library.create") }}
             </ElButton>
@@ -140,7 +146,13 @@
     </template>
 
     <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
-    <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
+    <PerfIndexDetailDrawer
+      v-model="detailVisible"
+      :item="detailItem"
+      @view-index="openAdvisorDetail"
+    />
+    <PerfIndexHealthBatchDialog v-model="batchVisible" />
+    <PerfIndexWasteDialog v-model="wasteVisible" :item="wasteItem" @submitted="refreshData" />
   </div>
 </template>
 
@@ -154,10 +166,11 @@ import { useElementSize } from "@vueuse/core";
 import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexItem } from "@/api/module_perf/index";
 import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
+import PerfIndexHealthBatchDialog from "../components/index-health-batch-dialog.vue";
+import PerfIndexWasteDialog from "../components/index-waste-dialog.vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
-import { useIndexWaste } from "../components/use-index-waste";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
@@ -166,11 +179,12 @@ import FaPagination from "@/components/tables/fa-pagination/index.vue";
 import { checkPerm } from "@/utils/checkPerm";
 import download from "@/utils/download";
 import { type TableError } from "@utils";
-import { Download, Plus } from "@element-plus/icons-vue";
+import { Download, FirstAidKit, Plus } from "@element-plus/icons-vue";
 import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag, ElTooltip } from "element-plus";
 import { h } from "vue";
 
 const { t } = useI18n();
+const router = useRouter();
 const labels = useIndexFieldLabels();
 /** 表格高度跟随卡片内的实际剩余空间，避免用窗口高度估算导致底部留白或压到分页 */
 const tableBoxRef = ref<HTMLElement>();
@@ -189,10 +203,19 @@ const {
 
 onMounted(() => void loadMeta());
 
+/** 「未设默认」不是库内属性值，用哨兵值在筛选项里与「未选择」区分 */
+const ATTRIBUTE_UNSET = "__unset__";
+
+const attributeFilterOptions = computed(() => [
+  ...attributeOptions.value,
+  { label: t("module_perf.index.library.attributeUnset"), value: ATTRIBUTE_UNSET },
+]);
+
 interface LibrarySearchForm {
   keyword?: string;
   index_type?: string;
-  attribute?: PerfIndexAttribute;
+  /** 指标属性；「未设默认」用哨兵值区分「未选择」 */
+  attribute?: PerfIndexAttribute | typeof ATTRIBUTE_UNSET;
   dept_id?: number;
   source_dept_id?: number;
   include_deprecated?: boolean;
@@ -234,7 +257,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     span: 3,
     props: {
       placeholder: t("module_perf.index.library.filterAttribute"),
-      options: attributeOptions.value,
+      options: attributeFilterOptions.value,
       clearable: true,
     },
   },
@@ -364,7 +387,8 @@ async function handleSearchBarSearch(params: LibrarySearchForm) {
   replaceSearchParams({
     keyword: params.keyword?.trim() || undefined,
     index_type: params.index_type,
-    attribute: params.attribute,
+    attribute: params.attribute === ATTRIBUTE_UNSET ? undefined : params.attribute,
+    attribute_unset: params.attribute === ATTRIBUTE_UNSET,
     dept_id: params.dept_id,
     source_dept_id: params.source_dept_id,
     status: params.include_deprecated === true ? undefined : 0,
@@ -389,6 +413,7 @@ function handlePageChange({ page, limit }: { page: number; limit: number }) {
 // ── 详情（列表行已包含详情全部字段，直接打开，避免重复请求） ──
 const detailVisible = ref(false);
 const detailItem = ref<PerfIndexItem | null>(null);
+const batchVisible = ref(false);
 
 function openDetail(row: PerfIndexItem) {
   detailItem.value = row;
@@ -420,18 +445,13 @@ async function handleExport() {
 }
 
 // ── 新增 / 变更 / 废弃：与「指标管理」共用同一套申请与审批流 ──
-const { submitWaste } = useIndexWaste();
 const editorRef = ref<InstanceType<typeof PerfIndexChangeDialog> | null>(null);
-const createLoading = ref(false);
+const wasteVisible = ref(false);
+const wasteItem = ref<PerfIndexItem | null>(null);
 
-async function openCreate() {
-  if (createLoading.value) return;
-  createLoading.value = true;
-  try {
-    await editorRef.value?.openCreate();
-  } finally {
-    createLoading.value = false;
-  }
+/** 新增指标统一从「指标管理」发起（1207 评审口径），本页只做跳转 */
+function goCreate() {
+  void router.push("/index/management");
 }
 
 async function openEdit(row: PerfIndexItem) {
@@ -439,10 +459,10 @@ async function openEdit(row: PerfIndexItem) {
   await editorRef.value?.openEdit(row);
 }
 
-async function handleWaste(row: PerfIndexItem) {
+function handleWaste(row: PerfIndexItem) {
   if (row.status === 1) return;
-  const submitted = await submitWaste(row);
-  if (submitted) await refreshUpdate();
+  wasteItem.value = row;
+  wasteVisible.value = true;
 }
 
 async function handleSaved() {
@@ -454,26 +474,26 @@ interface RowAction {
   label: string;
   type: "primary" | "warning" | "danger";
   perm: string;
-  disabled?: boolean;
   run: () => void;
 }
 
 function rowActions(row: PerfIndexItem): RowAction[] {
+  const detail: RowAction = {
+    key: "detail",
+    label: t("module_perf.index.common.detail"),
+    type: "primary",
+    perm: "module_perf:index:query",
+    run: () => openDetail(row),
+  };
+  // 已废弃指标行只保留详情：不再发起变更/废弃申请（1207 评审口径）
+  if (row.status === 1) return [detail];
   return [
-    {
-      key: "detail",
-      label: t("module_perf.index.common.detail"),
-      type: "primary",
-      perm: "module_perf:index:query",
-      run: () => openDetail(row),
-    },
+    detail,
     {
       key: "edit",
       label: t("module_perf.index.library.applyChange"),
       type: "warning",
       perm: "module_perf:index:edit",
-      // 已停用指标不允许再提交修改申请（后端同口径）
-      disabled: row.status === 1,
       run: () => void openEdit(row),
     },
     {
@@ -481,7 +501,6 @@ function rowActions(row: PerfIndexItem): RowAction[] {
       label: t("module_perf.index.library.applyWaste"),
       type: "danger",
       perm: "module_perf:index:delete",
-      disabled: row.status === 1,
       run: () => void handleWaste(row),
     },
   ];
@@ -500,7 +519,6 @@ function renderActions(row: PerfIndexItem) {
         {
           link: true,
           type: action.type,
-          disabled: action.disabled,
           style: action.key === "detail" ? DETAIL_LINK_STYLE : undefined,
           onClick: action.run,
         },
@@ -553,7 +571,8 @@ function renderVersionTag(version?: number) {
 }
 
 function renderStatusTag(status: PerfIndexItem["status"]) {
-  return h(ElTag, { size: "small", type: status === 0 ? "success" : "danger" }, () =>
+  // 已废弃用灰色标签，避免与「申请废弃」的危险色混淆
+  return h(ElTag, { size: "small", type: status === 0 ? "success" : "info" }, () =>
     status === 0
       ? t("module_perf.index.library.effective")
       : t("module_perf.index.library.deprecated")

@@ -1,6 +1,6 @@
 <!--
   指标查重面板：同名指标 / 在途申请 / 语义相似指标（指标管理与待确认指标库共用）。
-  同名命中时需显式勾选确认才能继续新增；命中在途申请时禁止继续提交。
+  生效库内不允许重名：同名命中时只能对已有指标发起变更；在途申请禁止重复提交。
 -->
 <template>
   <div class="index-duplicate-panel">
@@ -66,14 +66,6 @@
           </template>
         </FaTable>
       </template>
-      <ElCheckbox
-        v-if="matches.length || semanticMatches.length"
-        :model-value="confirmed"
-        class="mt-2"
-        @update:model-value="emit('update:confirmed', Boolean($event))"
-      >
-        {{ confirmLabel }}
-      </ElCheckbox>
     </template>
   </div>
 </template>
@@ -87,7 +79,7 @@ import type {
 } from "@/api/module_perf/index";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import type { ColumnOption } from "@/types/component";
-import { ElAlert, ElButton, ElCheckbox, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElTag } from "element-plus";
 import { useIndexFieldLabels } from "./index-labels";
 
 const props = withDefaults(
@@ -96,8 +88,6 @@ const props = withDefaults(
     hasInFlight: boolean;
     applications: PerfIndexDuplicateApplication[];
     semanticMatches?: PerfIndexDuplicateMatch[];
-    confirmed: boolean;
-    confirmLabel: string;
     /** 是否展示「对已有指标发起变更」入口（需 edit 权限） */
     changeable?: boolean;
   }>(),
@@ -105,7 +95,6 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  "update:confirmed": [value: boolean];
   "change-existing": [row: PerfIndexDuplicateMatch];
 }>();
 

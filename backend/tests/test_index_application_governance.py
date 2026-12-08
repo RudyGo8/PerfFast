@@ -2,7 +2,7 @@
 
 覆盖：
 - 申请编号、发起身份、变更原因、基准版本与完整操作历史；
-- 名称归一化查重、继续新增确认、在途重复提交拦截、request_id 幂等；
+- 名称归一化查重、生效库重名硬拦截（含改名与落地兜底）、在途重复提交拦截、request_id 幂等；
 - 审批期间正式数据与申请数据隔离、驳回后重新提交、终态不可修改；
 - 历史申请缺少基准版本时拒绝落地、停用指标不可变更；
 - 按申请ID幂等落地、终态幂等返回的数据访问校验；
@@ -10,6 +10,8 @@
 """
 
 from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -21,6 +23,7 @@ from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.index.change_service import IndexChangeService
+from app.modules.perf.index.constants import normalize_index_name
 from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.model import IndexChangeModel, IndexLibraryModel, IndexLibraryVersionModel
 from app.modules.perf.index.pending_service import PendingIndexService
@@ -34,10 +37,11 @@ from app.modules.perf.index.schema import (
     PendingIndexUpdateSchema,
 )
 from app.modules.perf.org.model import DeptProfileModel
+from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
-from tests.index_workflow_support import business_auth, install_index_workflows
+from tests.index_workflow_support import approval_document, business_auth, install_index_workflows
 
 
 @pytest.fixture
@@ -202,7 +206,8 @@ async def test_approval_does_not_touch_library_and_rejection_allows_new_applicat
 # --------------------------------------------------------------------------- #
 # 查重与幂等
 # --------------------------------------------------------------------------- #
-async def test_duplicate_check_normalizes_and_requires_explicit_confirmation(db, auth) -> None:
+async def test_duplicate_check_normalizes_and_blocks_same_name(db, auth) -> None:
+    """生效库内不允许重名：归一后同名的申请一律拒绝，不能靠确认参数强行新增。"""
     await _seed(db)
     library = IndexLibraryService(auth, db)
     index = await _create_index(db, auth, name="营收 增长率")
@@ -214,23 +219,98 @@ async def test_duplicate_check_normalizes_and_requires_explicit_confirmation(db,
     assert (match.code, match.index_type, match.definition, match.status) == (index.code, "业务指标", "定义与计算公式", 0)
 
     before = await _count_changes(db)
-    with pytest.raises(CustomException) as exc:
-        await library.create_application(_create_payload(name="营收增长率"))
-    assert exc.value.code == RET.CONFLICT.code
-    assert exc.value.data and exc.value.data["matches"][0]["id"] == int(index.id)
+    for attempt in ("营收增长率", "  营收（增长率） "):
+        with pytest.raises(CustomException) as exc:
+            await library.create_application(_create_payload(name=attempt))
+        assert exc.value.code == RET.CONFLICT.code
+        assert exc.value.data and exc.value.data["matches"][0]["id"] == int(index.id)
     assert await _count_changes(db) == before
 
-    confirmed = await library.create_application(_create_payload(name="营收增长率", duplicate_confirmed=True))
-    assert confirmed.duplicate_confirmed is True
-    assert confirmed.duplicate_matches and confirmed.duplicate_matches[0]["code"] == index.code
-
-    # 同名在途新增申请：即使确认继续也必须拒绝，禁止重复提交
+    # 同名在途新增申请：同样拒绝，禁止重复提交
     pending = await library.create_application(_create_payload(name="在途指标"))
     assert pending.status == "pending_workflow"
     with pytest.raises(CustomException) as exc:
-        await library.create_application(_create_payload(name="在途指标", duplicate_confirmed=True))
+        await library.create_application(_create_payload(name="在途指标"))
     assert exc.value.code == RET.CONFLICT.code
     assert exc.value.data and exc.value.data["applications"][0]["id"] == pending.id
+
+
+async def test_landing_rejects_name_taken_after_submission(db, auth) -> None:
+    """提交后、落地前被同名生效指标占位时，落地明确报冲突而不是产生重名。"""
+    await _seed(db)
+    change = await IndexLibraryService(auth, db).create_application(_create_payload(name="并发重名指标"))
+    db.add(
+        IndexLibraryModel(
+            name="并发重名指标",
+            name_norm=normalize_index_name("并发重名指标"),
+            code="B999",
+            index_type="业务指标",
+            category="通用业务",
+            definition="并发占位",
+            source_dept_id=3,
+            status=0,
+        )
+    )
+    await db.flush()
+
+    with pytest.raises(CustomException) as exc:
+        async with db.begin_nested():
+            await _approve_all(IndexChangeService(auth, db), int(change.id))
+    assert exc.value.code == RET.CONFLICT.code
+    assert "并发重名指标" in exc.value.msg
+
+
+async def test_change_stats_and_my_scopes_follow_engine_state(db, auth) -> None:
+    """统计卡与「待我审批/我已审批」视角：引擎待办与审批记录同口径。"""
+    await _seed(db)
+    library = IndexLibraryService(auth, db)
+    service = IndexChangeService(auth, db)
+
+    created = await library.create_application(_create_payload(name="统计指标"))
+    stats = await service.stats()
+    assert (stats.total, stats.in_review, stats.approved, stats.rejected) == (1, 1, 0, 0)
+    assert (stats.todo, stats.done) == (1, 0)
+    todo = await service.page(search=IndexChangeQueryParam(scope="todo"))
+    assert [item.id for item in todo.items] == [created.id]
+    assert (await service.page(search=IndexChangeQueryParam(scope="done"))).total == 0
+
+    await _approve_all(service, int(created.id))
+    stats = await service.stats()
+    assert (stats.total, stats.in_review, stats.approved, stats.rejected) == (1, 0, 1, 0)
+    assert (stats.todo, stats.done) == (0, 1)
+    assert (await service.page(search=IndexChangeQueryParam(scope="done"))).total == 1
+    assert (await service.page(search=IndexChangeQueryParam(scope="todo"))).total == 0
+    assert (await service.page(search=IndexChangeQueryParam(status_group="approved"))).total == 1
+    assert (await service.page(search=IndexChangeQueryParam(keyword=str(created.change_no)))).total == 1
+
+    now = datetime.now(UTC)
+    assert (
+        await service.page(search=IndexChangeQueryParam(applied_from=now + timedelta(days=1)))
+    ).total == 0
+    assert (
+        await service.page(
+            search=IndexChangeQueryParam(
+                applied_from=now - timedelta(days=1), applied_to=now + timedelta(days=1)
+            )
+        )
+    ).total == 1
+
+
+async def test_update_cannot_rename_to_another_active_name(db, auth) -> None:
+    """改名同样受重名约束：不能改成其他生效指标的名称，改成自己的名称不影响。"""
+    await _seed(db)
+    library = IndexLibraryService(auth, db)
+    first = await _create_index(db, auth, name="原名指标")
+    second = await _create_index(db, auth, name="另一指标")
+
+    with pytest.raises(CustomException) as exc:
+        await library.update_application(int(second.id), IndexUpdateSchema(change_reason="测试变更原因", name=" 原名指标 "))
+    assert exc.value.code == RET.CONFLICT.code
+    assert exc.value.data and exc.value.data["matches"][0]["id"] == int(first.id)
+
+    # 改回自身名称不算重名（归一后相同直接跳过校验）
+    same = await library.update_application(int(second.id), IndexUpdateSchema(change_reason="测试变更原因", name="另一 指标"))
+    assert same.after_data["name"] == "另一 指标"
 
 
 async def test_request_id_makes_create_and_update_idempotent(db, auth) -> None:
@@ -246,10 +326,10 @@ async def test_request_id_makes_create_and_update_idempotent(db, auth) -> None:
 
     index = await _create_index(db, auth, name="幂等修改")
     update = await library.update_application(
-        int(index.id), IndexUpdateSchema(definition="第一次定义", request_id="update-1")
+        int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="第一次定义", request_id="update-1")
     )
     repeat = await library.update_application(
-        int(index.id), IndexUpdateSchema(definition="第一次定义", request_id="update-1")
+        int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="第一次定义", request_id="update-1")
     )
     assert repeat.id == update.id
     assert repeat.after_data["definition"] == "第一次定义"
@@ -257,7 +337,7 @@ async def test_request_id_makes_create_and_update_idempotent(db, auth) -> None:
     # 同一幂等键不能复用于不同内容，避免网络重试掩盖误操作。
     with pytest.raises(CustomException) as exc:
         await library.update_application(
-            int(index.id), IndexUpdateSchema(definition="第二次定义", request_id="update-1")
+            int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="第二次定义", request_id="update-1")
         )
     assert exc.value.code == RET.CONFLICT.code
 
@@ -324,8 +404,8 @@ async def test_disabled_index_rejects_update_and_delete_landing(db, auth) -> Non
     await db.flush()
 
     with pytest.raises(CustomException, match="已停用"):
-        await IndexLibraryService(auth, db).update_application(int(index.id), IndexUpdateSchema(definition="不能改"))
-    assert await IndexLibraryService(auth, db).delete_applications([int(index.id)]) == 0
+        await IndexLibraryService(auth, db).update_application(int(index.id), IndexUpdateSchema(change_reason="测试变更原因", definition="不能改"))
+    assert await IndexLibraryService(auth, db).delete_applications([int(index.id)]) == []
 
     legacy_delete = IndexChangeModel(
         change_no="IC900003",
@@ -380,7 +460,7 @@ async def test_update_and_delete_landing_are_idempotent_by_application_id(db, au
     changes = IndexChangeService(auth, db)
 
     update = await IndexLibraryService(auth, db).update_application(
-        int(index.id), IndexUpdateSchema(definition="幂等修改后的定义", change_reason="幂等修改")
+        int(index.id), IndexUpdateSchema( definition="幂等修改后的定义", change_reason="幂等修改")
     )
     await _approve_all(changes, int(update.id))
     update_row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == update.id))
@@ -431,7 +511,7 @@ async def test_pending_library_permissions_and_state_guards(db, auth, editor_aut
     candidate = await pending.create(_candidate())
 
     for call in (
-        lambda: PendingIndexService(editor_auth, db).update(int(candidate.id), PendingIndexUpdateSchema(weight="10")),
+        lambda: PendingIndexService(editor_auth, db).update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", weight="10")),
         lambda: PendingIndexService(editor_auth, db).delete([int(candidate.id)]),
         lambda: PendingIndexService(editor_auth, db).submit(
             PendingIndexSubmitSchema(id=int(candidate.id), definition="定义", source_dept_id=3)
@@ -441,7 +521,7 @@ async def test_pending_library_permissions_and_state_guards(db, auth, editor_aut
             await call()
         assert exc.value.code == RET.FORBIDDEN.code
 
-    updated = await PendingIndexService(ops_auth, db).update(int(candidate.id), PendingIndexUpdateSchema(weight="10"))
+    updated = await PendingIndexService(ops_auth, db).update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", weight="10"))
     assert updated.id == candidate.id and updated.weight == "10"
 
     submitted = await PendingIndexService(ops_auth, db).submit(
@@ -449,7 +529,7 @@ async def test_pending_library_permissions_and_state_guards(db, auth, editor_aut
     )
     assert submitted.status == "in_approval"
     with pytest.raises(CustomException, match="不可编辑"):
-        await pending.update(int(candidate.id), PendingIndexUpdateSchema(weight="20"))
+        await pending.update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", weight="20"))
     with pytest.raises(CustomException, match="不可删除"):
         await pending.delete([int(candidate.id)])
     with pytest.raises(CustomException, match="当前状态不可"):
@@ -458,7 +538,7 @@ async def test_pending_library_permissions_and_state_guards(db, auth, editor_aut
     await IndexChangeService(auth, db).approve(int(candidate.id), None)
     assert (await pending.page(search=PendingIndexQueryParam(status="approved"))).total == 1
     with pytest.raises(CustomException, match="不可编辑"):
-        await pending.update(int(candidate.id), PendingIndexUpdateSchema(weight="30"))
+        await pending.update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", weight="30"))
     with pytest.raises(CustomException, match="不可删除"):
         await pending.delete([int(candidate.id)])
 
@@ -483,7 +563,7 @@ async def test_pending_candidate_keeps_provenance_and_full_history(db, auth, ops
     await changes.reject(int(candidate.id), None, "补充来源说明")
 
     await PendingIndexService(ops_auth, db).update(
-        int(candidate.id), PendingIndexUpdateSchema(owner_dept_name="一级部门", weight="15")
+        int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", owner_dept_name="一级部门", weight="15")
     )
     second_submit = await PendingIndexService(ops_auth, db).submit(
         PendingIndexSubmitSchema(id=int(candidate.id), definition="第二次定义", source_dept_id=3)
@@ -516,7 +596,7 @@ async def test_pending_candidate_keeps_provenance_and_full_history(db, auth, ops
     assert version.change_reason == "待确认指标收录"
 
     for call in (
-        lambda: pending.update(int(candidate.id), PendingIndexUpdateSchema(weight="20")),
+        lambda: pending.update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", weight="20")),
         lambda: pending.delete([int(candidate.id)]),
         lambda: pending.submit(PendingIndexSubmitSchema(id=int(candidate.id), definition="再次收录", source_dept_id=3)),
     ):
@@ -535,22 +615,190 @@ async def test_pending_submission_reuses_validation_dedup_and_in_flight_guard(db
     assert exc.value.code == RET.CONFLICT.code
     assert exc.value.data and exc.value.data["matches"]
 
-    confirmed = await pending.submit(
-        PendingIndexSubmitSchema(id=int(candidate.id), definition="定义", source_dept_id=3, duplicate_confirmed=True)
-    )
-    assert confirmed.status == "in_approval"
-    row = await db.scalar(select(IndexChangeModel).where(IndexChangeModel.id == candidate.id))
-    assert row is not None and row.duplicate_confirmed is True
-
-    # 名称归一后相同，视为同名
+    # 名称归一后相同，同样视为同名并拒绝
     another = await pending.create(_candidate(index_name="重复 候选指标"))
     with pytest.raises(CustomException) as exc:
-        await pending.submit(
-            PendingIndexSubmitSchema(id=int(another.id), definition="定义", source_dept_id=3, duplicate_confirmed=True)
-        )
+        await pending.submit(PendingIndexSubmitSchema(id=int(another.id), definition="定义", source_dept_id=3))
     assert exc.value.code == RET.CONFLICT.code
-    assert exc.value.data["applications"]
+    assert exc.value.data and exc.value.data["matches"]
+
+    # 改成一个没被占用的名称才能发起收录
+    renamed = await pending.create(_candidate(index_name="全新候选指标"))
+    submitted = await pending.submit(
+        PendingIndexSubmitSchema(id=int(renamed.id), definition="定义", source_dept_id=3)
+    )
+    assert submitted.status == "in_approval"
+    # 同名收录已在途：同名新候选被在途守卫拦截
+    in_flight = await pending.create(_candidate(index_name="全新候选指标"))
+    with pytest.raises(CustomException) as exc:
+        await pending.submit(PendingIndexSubmitSchema(id=int(in_flight.id), definition="定义", source_dept_id=3))
+    assert exc.value.code == RET.CONFLICT.code
+    assert exc.value.data and exc.value.data["applications"]
 
     nested = await pending.create(_candidate(index_name="二级取数源候选"))
     with pytest.raises(CustomException, match="一级部门"):
         await pending.submit(PendingIndexSubmitSchema(id=int(nested.id), definition="定义", source_dept_id=2))
+
+
+async def test_duplicate_check_skips_deprecated_indexes(db, auth) -> None:
+    await _seed(db)
+    library = IndexLibraryService(auth, db)
+    index = await _create_index(db, auth, name="停用查重指标")
+    index.status = 1
+    await db.flush()
+
+    assert (await library.check_duplicate("停用查重指标")).matches == []
+    created = await library.create_application(_create_payload(name="停用查重指标"))
+    assert created.status == "pending_workflow"
+
+
+async def _install_cc_tail(db, *, cc_user_id: int = 2) -> None:
+    """在新增/变更流程末尾追加抄送节点，用于验证抄送轨迹（不影响其它用例）。"""
+    from app.modules.perf.approval.model import WorkflowDefinitionModel, WorkflowVersionModel
+    from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument
+    from app.modules.perf.approval.workflow_service import WorkflowDefinitionService
+
+    for code in ("index_create", "index_update"):
+        definition = await db.scalar(select(WorkflowDefinitionModel).where(WorkflowDefinitionModel.code == code))
+        version = await db.scalar(
+            select(WorkflowVersionModel).where(
+                WorkflowVersionModel.definition_id == definition.id,
+                WorkflowVersionModel.status == "published",
+            )
+        )
+        document = approval_document(3)
+        document["nodes"].insert(
+            len(document["nodes"]) - 1,
+            {
+                "key": "cc_creator_test",
+                "type": "CC",
+                "name": "抄送指标创建人",
+                "handler": {"mode": "USER", "user_ids": [cc_user_id]},
+                "operations": ["cc"],
+            },
+        )
+        document["edges"] = [edge for edge in document["edges"] if edge["key"] != "e_approve_3_end"]
+        document["edges"].append({"key": "e_approve_3_cc", "source": "approve_3", "target": "cc_creator_test"})
+        document["edges"].append({"key": "e_cc_end", "source": "cc_creator_test", "target": "end"})
+        validated = WorkflowDefinitionDocument.model_validate(document).model_dump(mode="json")
+        version.definition_json = validated
+        version.checksum = WorkflowDefinitionService._checksum(validated)
+    await db.flush()
+
+
+async def test_change_detail_records_approve_comment_and_cc_trail(db, auth) -> None:
+    await _seed(db)
+    await _install_cc_tail(db)
+    created = await IndexLibraryService(auth, db).create_application(_create_payload(name="抄送与意见指标"))
+
+    changes = IndexChangeService(auth, db)
+    first = await changes.approve(int(created.id), None, comment="口径清晰，同意")
+    assert first.workflow_nodes[0].comment == "口径清晰，同意"
+    await changes.approve(int(created.id), None)
+    await changes.approve(int(created.id), None)
+
+    detail = await changes.detail(int(created.id))
+    assert [(record.node_name, record.recipient_name) for record in detail.cc_records] == [
+        ("抄送指标创建人", "编制人")
+    ]
+
+
+async def test_change_list_shows_current_node_and_duplicate_count(db, auth) -> None:
+    await _seed(db)
+    library = IndexLibraryService(auth, db)
+    duplicate = await library.create_application(_create_payload(name="同名清单指标"))
+    plain = await library.create_application(_create_payload(name="普通清单指标"))
+    # 提交后生效库出现同名指标（模拟并发占位）：列表应提示重名
+    db.add(
+        IndexLibraryModel(
+            name="同名清单指标",
+            name_norm=normalize_index_name("同名清单指标"),
+            code="B998",
+            index_type="业务指标",
+            category="通用业务",
+            definition="并发占位",
+            source_dept_id=3,
+            status=0,
+        )
+    )
+    await db.flush()
+
+    # 变更单的重名数排除指标自身
+    index = await _create_index(db, auth, name="自身指标")
+    own = await library.update_application(int(index.id), IndexUpdateSchema(definition="改定义", change_reason="口径补充"))
+
+    service = IndexChangeService(auth, db)
+    page = await service.page(search=IndexChangeQueryParam(keyword="清单指标"))
+    items = {item.change_no: item for item in page.items}
+    assert items[duplicate.change_no].duplicate_count == 1
+    assert items[plain.change_no].duplicate_count == 0
+    assert items[duplicate.change_no].current_node_name == "审批节点1"
+    assert items[plain.change_no].current_node_name == "审批节点1"
+
+    page = await service.page(search=IndexChangeQueryParam(keyword="自身指标"))
+    own_item = next(item for item in page.items if item.change_no == own.change_no)
+    assert own_item.duplicate_count == 0
+
+
+async def test_pending_edit_persists_standard_fields(db, auth, ops_auth) -> None:
+    await _seed(db)
+    pending = PendingIndexService(ops_auth, db)
+    candidate = await pending.create(_candidate(index_name="标准字段候选"))
+
+    updated = await pending.update(
+        int(candidate.id),
+        PendingIndexUpdateSchema(change_reason="测试变更原因",
+            definition="按合同交期准时到货订单数 ÷ 总订单数 × 100%",
+            attribute="权重指标",
+            owner_dept_id=3,
+            source_dept_id=3,
+        ),
+    )
+    assert updated.definition == "按合同交期准时到货订单数 ÷ 总订单数 × 100%"
+    assert updated.attribute == "权重指标"
+    assert (updated.owner_dept_id, updated.owner_dept_name) == (3, "取数源部门")
+    assert (updated.data_source_id, updated.data_source_name) == (3, "取数源部门")
+
+    # 二级部门不能作为推荐应用组织或取数源
+    with pytest.raises(CustomException, match="一级部门"):
+        await pending.update(int(candidate.id), PendingIndexUpdateSchema(change_reason="测试变更原因", source_dept_id=2))
+
+
+async def test_pending_page_filters_hints_and_statistics(db, auth, ops_auth) -> None:
+    await _seed(db)
+    current = PeriodModel(period_code="26H2", name="2026年下半年", is_current=True, status=0)
+    previous = PeriodModel(period_code="26H1", name="2026年上半年", status=0)
+    db.add_all([current, previous])
+    await db.flush()
+
+    pending = PendingIndexService(ops_auth, db)
+    duplicate_index = await _create_index(db, auth, name="交付一次验收通过率")
+    duplicate = await pending.create(_candidate(index_name="交付一次验收通过率"))
+    other = await pending.create(_candidate(index_name="研发布局指标", owner_dept_name="取数源部门"))
+    row = await db.get(IndexChangeModel, other.id)
+    assert row is not None and row.period_id == current.id
+    row.period_id = previous.id
+    await db.flush()
+
+    page = await pending.page(search=PendingIndexQueryParam(keyword="验收"))
+    assert page.total == 1
+    item = page.items[0]
+    assert item.id == duplicate.id
+    assert item.source_period_code == "26H2"
+    assert (item.duplicate_status, item.duplicate_code) == ("duplicate", duplicate_index.code)
+
+    page = await pending.page(search=PendingIndexQueryParam(period_code="26H1"))
+    assert [entry.id for entry in page.items] == [other.id]
+
+    page = await pending.page(search=PendingIndexQueryParam(source_dept_id=3))
+    assert [entry.id for entry in page.items] == [other.id]
+
+    stats = await pending.statistics()
+    assert (stats.pending, stats.in_approval, stats.approved, stats.ai_flagged) == (2, 0, 0, 1)
+
+    submitted = await pending.submit(
+        PendingIndexSubmitSchema(id=int(other.id), definition="研发定义", source_dept_id=3)
+    )
+    assert submitted.status == "in_approval"
+    stats = await pending.statistics()
+    assert (stats.pending, stats.in_approval) == (1, 1)

@@ -20,6 +20,53 @@
     </ElCard>
 
     <template v-else>
+      <div class="pending-stats shrink-0">
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsPending") }}
+          </div>
+          <div class="pending-stat-value" style="color: var(--el-color-warning)">
+            {{ pendingStats.pending }}
+          </div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsPendingCaption") }}
+          </div>
+        </ElCard>
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsInApproval") }}
+          </div>
+          <div class="pending-stat-value" style="color: var(--el-color-primary)">
+            {{ pendingStats.in_approval }}
+          </div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsInApprovalCaption") }}
+          </div>
+        </ElCard>
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsApproved") }}
+          </div>
+          <div class="pending-stat-value" style="color: var(--el-color-success)">
+            {{ pendingStats.approved }}
+          </div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsApprovedCaption") }}
+          </div>
+        </ElCard>
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsAiFlagged") }}
+          </div>
+          <div class="pending-stat-value" style="color: var(--el-color-danger)">
+            {{ pendingStats.ai_flagged }}
+          </div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.pending.statsAiFlaggedCaption") }}
+          </div>
+        </ElCard>
+      </div>
+
       <FaSearchBar
         v-show="showSearchBar"
         ref="searchBarRef"
@@ -108,7 +155,7 @@
         :items="formItems"
         :rules="formRules"
         label-suffix=":"
-        :label-width="120"
+        :label-width="160"
         label-position="right"
         :span="12"
         :gutter="16"
@@ -125,7 +172,6 @@
       width="720px"
       form-mode="create"
       :confirm-loading="submitActionLoading || submitDuplicateChecking"
-      :confirm-text="submitConfirmText"
       @cancel="closeSubmit"
       @close="closeSubmit"
       @confirm="handleSubmitInclusion"
@@ -175,12 +221,10 @@
         <ElSkeleton v-if="submitDuplicateChecking" :rows="2" animated class="mt-2" />
         <PerfIndexDuplicatePanel
           v-else-if="submitChecked && hasSubmitDuplicates"
-          v-model:confirmed="submitForm.duplicate_confirmed"
           :matches="submitDuplicateMatches"
           :applications="submitDuplicateApplications"
           :has-in-flight="submitInFlight"
           :semantic-matches="submitSemanticMatches"
-          :confirm-label="labels.duplicateConfirmedSubmit"
           :changeable="canChangeExisting"
           @change-existing="startChangeFromDuplicate"
         />
@@ -189,6 +233,15 @@
 
     <PerfIndexChangeDialog ref="editorRef" @saved="handleChangeSaved" />
     <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
+    <PerfIndexPendingDetailDrawer
+      v-model="pendingDetailVisible"
+      :item="pendingDetailItem"
+      :can-edit="canEditPending"
+      :can-submit="canSubmitPending"
+      @edit="editFromPendingDetail"
+      @submit="submitFromPendingDetail"
+      @view-formal="viewFormalFromPendingDetail"
+    />
   </div>
 </template>
 
@@ -205,14 +258,18 @@ import PerfIndexAPI, {
   type PerfIndexItem,
   type PerfPendingIndexForm,
   type PerfPendingIndexItem,
+  type PerfPendingIndexStatistics,
   type PerfPendingIndexStatus,
   type PerfPendingSubmitForm,
 } from "@/api/module_perf/index";
+import PerfPeriodAPI from "@/api/module_perf/period";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
+import { h } from "vue";
 import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
 import PerfIndexDuplicatePanel from "../components/index-duplicate-panel.vue";
+import PerfIndexPendingDetailDrawer from "../components/index-pending-detail-drawer.vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { canManagePendingCandidates } from "../components/index-permission";
 import { useActivationRefresh } from "../components/use-activation-refresh";
@@ -240,6 +297,7 @@ import {
   ElMessage,
   ElResult,
   ElSkeleton,
+  ElTag,
 } from "element-plus";
 
 const { t } = useI18n();
@@ -261,17 +319,56 @@ const {
   reload: reloadMeta,
 } = useIndexMeta();
 
-onMounted(() => void loadMeta());
+onMounted(() => {
+  void loadMeta();
+  void loadStats();
+  void loadPeriodOptions();
+});
 
 interface PendingSearchForm {
-  index_name?: string;
+  keyword?: string;
   index_type?: string;
   status?: PerfPendingIndexStatus;
-  source?: string;
+  period_code?: string;
+  source_dept_id?: number;
 }
 
 function emptySearchForm(): PendingSearchForm {
-  return { index_name: undefined, index_type: undefined, status: undefined, source: undefined };
+  return {
+    keyword: undefined,
+    index_type: undefined,
+    status: undefined,
+    period_code: undefined,
+    source_dept_id: undefined,
+  };
+}
+
+const pendingStats = ref<PerfPendingIndexStatistics>({
+  pending: 0,
+  in_approval: 0,
+  approved: 0,
+  ai_flagged: 0,
+});
+
+async function loadStats() {
+  try {
+    pendingStats.value = (await PerfIndexAPI.getPendingStatistics()).data.data;
+  } catch {
+    // 统计失败不阻塞列表
+  }
+}
+
+const periodOptions = ref<{ label: string; value: string }[]>([]);
+
+async function loadPeriodOptions() {
+  try {
+    const res = await PerfPeriodAPI.listPeriod({ page_no: 1, page_size: 100 });
+    periodOptions.value = (res.data.data.items ?? [])
+      .filter((item) => item.period_code)
+      .map((item) => ({ label: item.period_code || "", value: item.period_code || "" }));
+  } catch {
+    periodOptions.value = [];
+  }
 }
 
 const searchForm = ref<PendingSearchForm>(emptySearchForm());
@@ -288,12 +385,12 @@ const statusOptions = computed(() => [
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: t("module_perf.index.common.name"),
-    key: "index_name",
+    label: t("module_perf.index.pending.keyword"),
+    key: "keyword",
     type: "input",
-    placeholder: t("module_perf.index.pending.namePlaceholder"),
+    placeholder: t("module_perf.index.pending.keywordPlaceholder"),
     clearable: true,
-    span: 6,
+    span: 8,
   },
   {
     label: t("module_perf.index.common.indexType"),
@@ -304,7 +401,30 @@ const searchItems = computed<SearchFormItem[]>(() => [
       options: typeOptions.value,
       clearable: true,
     },
-    span: 6,
+    span: 4,
+  },
+  {
+    label: t("module_perf.index.pending.sourcePeriod"),
+    key: "period_code",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.index.common.all"),
+      options: periodOptions.value,
+      clearable: true,
+    },
+    span: 4,
+  },
+  {
+    label: t("module_perf.index.pending.sourceDept"),
+    key: "source_dept_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.index.common.all"),
+      options: deptOptions.value,
+      clearable: true,
+      filterable: true,
+    },
+    span: 4,
   },
   {
     label: t("module_perf.index.common.status"),
@@ -315,15 +435,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
       options: statusOptions.value,
       clearable: true,
     },
-    span: 6,
-  },
-  {
-    label: t("module_perf.index.pending.source"),
-    key: "source",
-    type: "input",
-    placeholder: t("module_perf.index.pending.sourcePlaceholder"),
-    clearable: true,
-    span: 6,
+    span: 4,
   },
 ]);
 
@@ -335,19 +447,48 @@ function isEditable(row: PerfPendingIndexItem): boolean {
   return row.status === "pending" || row.status === "rejected";
 }
 
+function renderDuplicateHint(row: PerfPendingIndexItem) {
+  if (row.index_id) {
+    return h(ElTag, { size: "small", type: "success", effect: "plain" }, () =>
+      t("module_perf.index.pending.statusApproved")
+    );
+  }
+  if (row.duplicate_status === "duplicate") {
+    return h(ElTag, { size: "small", type: "warning" }, () =>
+      t("module_perf.index.pending.duplicateTag", { code: row.duplicate_code || "—" })
+    );
+  }
+  if (row.duplicate_status === "in_flight") {
+    return h(ElTag, { size: "small", type: "danger" }, () =>
+      t("module_perf.index.pending.inFlightTag")
+    );
+  }
+  return h(ElTag, { size: "small", type: "info", effect: "plain" }, () =>
+    t("module_perf.index.pending.aiNoDuplicate")
+  );
+}
+
 function rowActions(row: PerfPendingIndexItem): TableOperationAction[] {
   const editable = isEditable(row);
   const actions: TableOperationAction[] = [
     {
       key: "detail",
+      label: t("module_perf.index.common.detail"),
+      artType: "view",
+      perm: "module_perf:index:pending",
+      run: () => void openPendingDetail(row),
+    },
+  ];
+  if (row.index_id) {
+    actions.push({
+      key: "formal",
       label: labels.value.viewFormalIndex,
       artType: "view",
       perm: "module_perf:index:pending",
-      disabled: !row.index_id,
       run: () => void openFormalIndex(row),
-    },
-  ];
-  if (!canManagePending.value) return actions;
+    });
+  }
+  // 操作按钮由 renderTableOperationCell 按权限过滤：协同人员只有 submit，只读角色只有 detail
   actions.push(
     {
       key: "edit",
@@ -469,9 +610,11 @@ const {
       },
       {
         prop: "source_dept_name",
-        label: t("module_perf.index.pending.sourceDept"),
-        width: 130,
-        formatter: (row: PerfPendingIndexItem) => row.source_dept_name || "—",
+        label: t("module_perf.index.pending.sourcePeriodDept"),
+        minWidth: 150,
+        showOverflowTooltip: true,
+        formatter: (row: PerfPendingIndexItem) =>
+          [row.source_period_code, row.source_dept_name].filter(Boolean).join(" · ") || "—",
       },
       {
         prop: "owner_dept_name",
@@ -480,10 +623,10 @@ const {
         formatter: (row: PerfPendingIndexItem) => row.owner_dept_name || "—",
       },
       {
-        prop: "submit_count",
-        label: labels.value.submitCount,
-        width: 90,
-        formatter: (row: PerfPendingIndexItem) => String(row.submit_count ?? 0),
+        prop: "duplicate_status",
+        label: t("module_perf.index.pending.aiPrecheck"),
+        minWidth: 170,
+        formatter: (row: PerfPendingIndexItem) => renderDuplicateHint(row),
       },
       {
         prop: "status",
@@ -527,15 +670,18 @@ const {
   },
 });
 
-useActivationRefresh(refreshData);
+useActivationRefresh(async () => {
+  await Promise.all([refreshData(), loadStats()]);
+});
 
 async function handleSearchBarSearch(params: PendingSearchForm) {
   await searchBarRef.value?.validate?.();
   replaceSearchParams({
-    index_name: params.index_name?.trim() || undefined,
+    keyword: params.keyword?.trim() || undefined,
     index_type: params.index_type,
     status: params.status,
-    source: params.source?.trim() || undefined,
+    period_code: params.period_code,
+    source_dept_id: params.source_dept_id,
   });
   await getData();
 }
@@ -550,16 +696,10 @@ const initialForm: PerfPendingIndexForm = {
   id: undefined,
   index_name: undefined,
   index_type: undefined,
-  measurement_dimension: undefined,
-  annual_target_value: undefined,
-  weight: undefined,
-  cap_score: undefined,
-  source_type: undefined,
-  source_contract_id: undefined,
-  source_contract_uuid: undefined,
-  source_contract_name: undefined,
-  source_dept_name: undefined,
-  owner_dept_name: undefined,
+  definition: undefined,
+  attribute: undefined,
+  owner_dept_id: undefined,
+  source_dept_id: undefined,
 };
 const formData = ref<PerfPendingIndexForm>({ ...initialForm });
 
@@ -586,7 +726,19 @@ const {
   detailApi: async (id) => {
     const row = data.value.find((item) => Number(item.id) === id);
     if (!row) throw new Error("candidate not found");
-    return { data: { data: row as unknown as PerfPendingIndexForm } };
+    return {
+      data: {
+        data: {
+          id: row.id,
+          index_name: row.index_name,
+          index_type: row.index_type,
+          definition: row.definition ?? undefined,
+          attribute: row.attribute ?? undefined,
+          owner_dept_id: row.owner_dept_id ?? undefined,
+          source_dept_id: row.data_source_id ?? undefined,
+        } satisfies PerfPendingIndexForm,
+      },
+    };
   },
   createApi: (form) => PerfIndexAPI.createPending(normalizePendingForm(form)),
   updateApi: (id, form) => PerfIndexAPI.updatePending(id, normalizePendingForm(form)),
@@ -597,34 +749,24 @@ const {
   onCreateSuccess: async () => {
     ElMessage.success(t("module_perf.index.pending.created"));
     await refreshData();
+    await loadStats();
   },
   onUpdateSuccess: async () => {
     ElMessage.success(t("module_perf.index.pending.updated"));
     await refreshUpdate();
+    await loadStats();
   },
 });
 
-const OPTIONAL_PENDING_KEYS = [
-  "measurement_dimension",
-  "annual_target_value",
-  "weight",
-  "cap_score",
-  "source_type",
-  "source_contract_uuid",
-  "source_contract_name",
-  "source_dept_name",
-  "owner_dept_name",
-] as const;
-
 function normalizePendingForm(form: PerfPendingIndexForm): PerfPendingIndexForm {
-  const payload: PerfPendingIndexForm = {
-    ...form,
+  return {
     index_name: form.index_name?.trim() || undefined,
+    index_type: form.index_type,
+    definition: form.definition?.trim() || undefined,
+    attribute: form.attribute,
+    owner_dept_id: form.owner_dept_id || undefined,
+    source_dept_id: form.source_dept_id || undefined,
   };
-  for (const key of OPTIONAL_PENDING_KEYS) {
-    payload[key] = form[key]?.trim() || undefined;
-  }
-  return payload;
 }
 
 const formItems = computed<FormItem[]>(() => [
@@ -647,56 +789,51 @@ const formItems = computed<FormItem[]>(() => [
     },
   },
   {
-    key: "measurement_dimension",
-    label: t("module_perf.index.pending.measurementDimension"),
-    type: "input",
-    span: 12,
-    props: { placeholder: t("module_perf.index.pending.measurementPlaceholder"), maxlength: 200 },
-  },
-  {
-    key: "annual_target_value",
-    label: t("module_perf.index.pending.annualTarget"),
-    type: "input",
-    span: 12,
-    props: { placeholder: t("module_perf.index.pending.targetPlaceholder"), maxlength: 200 },
-  },
-  {
-    key: "weight",
-    label: t("module_perf.index.pending.weight"),
-    type: "input",
-    span: 12,
-    props: { placeholder: t("module_perf.index.pending.weightPlaceholder"), maxlength: 50 },
-  },
-  {
-    key: "cap_score",
-    label: t("module_perf.index.pending.capScore"),
-    type: "input",
-    span: 12,
-    props: { placeholder: t("module_perf.index.pending.capPlaceholder"), maxlength: 50 },
-  },
-  {
-    key: "source_contract_name",
-    label: t("module_perf.index.pending.sourceContract"),
+    key: "definition",
+    label: t("module_perf.index.common.definition"),
     type: "input",
     span: 24,
     props: {
-      placeholder: t("module_perf.index.pending.sourceContractPlaceholder"),
-      maxlength: 500,
+      type: "textarea",
+      placeholder: t("module_perf.index.pending.definitionEditPlaceholder"),
+      rows: 3,
+      maxlength: 5000,
     },
   },
   {
-    key: "owner_dept_name",
-    label: labels.value.ownerDept,
-    type: "input",
+    key: "attribute",
+    label: t("module_perf.index.pending.defaultAttribute"),
+    type: "select",
     span: 12,
-    props: { placeholder: t("module_perf.index.pending.sourceDeptPlaceholder"), maxlength: 200 },
+    props: {
+      placeholder: labels.value.attributePlaceholder,
+      options: attributeOptions.value,
+      clearable: true,
+    },
   },
   {
-    key: "source_dept_name",
-    label: t("module_perf.index.pending.sourceDept"),
-    type: "input",
+    key: "owner_dept_id",
+    label: t("module_perf.index.pending.recommendedOrg"),
+    type: "select",
     span: 12,
-    props: { placeholder: t("module_perf.index.pending.sourceDeptPlaceholder"), maxlength: 200 },
+    props: {
+      placeholder: t("module_perf.index.pending.orgGeneral"),
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
+    },
+  },
+  {
+    key: "source_dept_id",
+    label: t("module_perf.index.pending.dataSource"),
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: t("module_perf.index.pending.dataSourcePlaceholder"),
+      options: deptOptions.value,
+      filterable: true,
+      clearable: true,
+    },
   },
 ]);
 
@@ -741,6 +878,7 @@ async function handleDelete(row: PerfPendingIndexItem) {
     ElMessage.success(t("module_perf.index.pending.deleted"));
     faTableRef.value?.elTableRef?.clearSelection();
     await refreshRemove();
+    await loadStats();
   } catch {
     // 失败提示由请求拦截器统一给出
   }
@@ -764,11 +902,48 @@ async function handleBatchDelete() {
     ElMessage.success(t("module_perf.index.labels.batchDeleted", { count }));
     faTableRef.value?.elTableRef?.clearSelection();
     await refreshRemove();
+    await loadStats();
   } catch {
     // 失败提示由请求拦截器统一给出
   } finally {
     batchDeleting.value = false;
   }
+}
+
+// ── 候选详情抽屉 ──
+const pendingDetailVisible = ref(false);
+const pendingDetailItem = ref<PerfPendingIndexItem | null>(null);
+
+const canEditPending = computed(() => {
+  const item = pendingDetailItem.value;
+  return Boolean(item && isEditable(item) && hasAuth("module_perf:index:pending_edit"));
+});
+const canSubmitPending = computed(() => {
+  const item = pendingDetailItem.value;
+  return Boolean(item && isEditable(item) && hasAuth("module_perf:index:submit"));
+});
+
+function openPendingDetail(row: PerfPendingIndexItem) {
+  if (row.id == null) return;
+  pendingDetailItem.value = row;
+  pendingDetailVisible.value = true;
+}
+
+function editFromPendingDetail() {
+  const row = pendingDetailItem.value;
+  pendingDetailVisible.value = false;
+  if (row) void openEdit(row);
+}
+
+function submitFromPendingDetail() {
+  const row = pendingDetailItem.value;
+  pendingDetailVisible.value = false;
+  if (row) void openSubmit(row);
+}
+
+function viewFormalFromPendingDetail() {
+  const row = pendingDetailItem.value;
+  if (row) void openFormalIndex(row);
 }
 
 // ── 查看收录后的正式指标 ──
@@ -806,7 +981,6 @@ const submitForm = ref<PerfPendingSubmitForm>({
   source_dept_id: undefined,
   responsible_dept_id: undefined,
   definition: "",
-  duplicate_confirmed: false,
 });
 
 const hasSubmitDuplicates = computed(
@@ -814,12 +988,6 @@ const hasSubmitDuplicates = computed(
     submitDuplicateMatches.value.length > 0 ||
     submitInFlight.value ||
     submitSemanticMatches.value.length > 0
-);
-
-const submitConfirmText = computed(() =>
-  submitDuplicateMatches.value.length > 0 && !submitInFlight.value
-    ? labels.value.continueSubmit
-    : undefined
 );
 
 const submitRules = reactive({
@@ -886,9 +1054,10 @@ const submitFormItems = computed<FormItem[]>(() => [
   {
     key: "definition",
     label: t("module_perf.index.common.definition"),
-    type: "textarea",
+    type: "input",
     span: 24,
     props: {
+      type: "textarea",
       placeholder: t("module_perf.index.pending.definitionPlaceholder"),
       rows: 3,
       maxlength: 5000,
@@ -902,7 +1071,6 @@ function resetSubmitDuplicateState() {
   submitSemanticMatches.value = [];
   submitInFlight.value = false;
   submitDuplicateApplications.value = [];
-  submitForm.value.duplicate_confirmed = false;
 }
 
 /** 历史候选可能存旧文案，非标准属性不提交，避免后端校验失败 */
@@ -938,10 +1106,9 @@ async function openSubmit(row: PerfPendingIndexItem) {
     id: Number(row.id),
     category: "",
     attribute: normalizeAttribute(row.attribute),
-    source_dept_id: undefined,
+    source_dept_id: row.data_source_id ?? undefined,
     responsible_dept_id: row.owner_dept_id ?? undefined,
-    definition: "",
-    duplicate_confirmed: false,
+    definition: row.definition ?? "",
   };
   resetSubmitDuplicateState();
   submitVisible.value = true;
@@ -974,12 +1141,14 @@ async function handleSubmitInclusion() {
     ElMessage.error(labels.value.inFlightHint);
     return;
   }
-  if (
-    (submitDuplicateMatches.value.length || submitSemanticMatches.value.length) &&
-    !submitForm.value.duplicate_confirmed
-  ) {
-    ElMessage.warning(labels.value.duplicateHint);
+  if (submitDuplicateMatches.value.length) {
+    // 生效库内不允许重名：同名只能对已有指标发起变更
+    ElMessage.error(labels.value.duplicateHint);
     return;
+  }
+  if (submitSemanticMatches.value.length) {
+    // 语义相似只是建议，不阻断收录
+    ElMessage.warning(labels.value.semanticHint);
   }
 
   submitActionLoading.value = true;
@@ -991,7 +1160,6 @@ async function handleSubmitInclusion() {
       source_dept_id: submitForm.value.source_dept_id,
       responsible_dept_id: submitForm.value.responsible_dept_id,
       definition: submitForm.value.definition?.trim(),
-      duplicate_confirmed: submitForm.value.duplicate_confirmed,
     });
     submitVisible.value = false;
     submitItem.value = null;
@@ -1002,6 +1170,7 @@ async function handleSubmitInclusion() {
         : t("module_perf.index.pending.submitted")
     );
     await refreshUpdate();
+    await loadStats();
   } catch {
     // 失败提示由请求拦截器统一给出
   } finally {
@@ -1016,5 +1185,28 @@ async function startChangeFromDuplicate(row: PerfIndexDuplicateMatch) {
 
 async function handleChangeSaved() {
   await refreshData();
+  await loadStats();
 }
 </script>
+
+<style scoped>
+.pending-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.pending-stat-value {
+  margin-top: 4px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+}
+
+@media (width <= 768px) {
+  .pending-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

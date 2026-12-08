@@ -18,6 +18,7 @@ from app.modules.perf.approval.approval_controller import ApprovalRouter
 from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.audit.audit_controller import PerfAuditRouter
 from app.modules.perf.contract.contract_controller import ContractRouter
+from app.modules.perf.contract_ai.controller import ContractAiRouter
 from app.modules.perf.dashboard.dashboard_controller import PerfDashboardRouter
 from app.modules.perf.data_center.controller import DataCenterRouter
 from app.modules.perf.demand.demand_controller import DemandRouter
@@ -108,6 +109,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         DemandRouter,
         PerfStrategyRouter,
         ContractRouter,
+        ContractAiRouter,
         ReviewRouter,
         SummaryRouter,
         PerformanceRouter,

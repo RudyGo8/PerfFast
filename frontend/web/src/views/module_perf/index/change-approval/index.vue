@@ -19,9 +19,52 @@
     </ElCard>
 
     <template v-else>
+      <!-- 第一排：指标审批汇总（仅系统管理员 / 总裁办运营） -->
+      <div v-if="canViewSummary" class="change-stat-grid">
+        <button
+          v-for="card in summaryCards"
+          :key="card.key"
+          type="button"
+          class="change-stat-card"
+          :class="{ 'is-active': card.active }"
+          @click="drillSummary(card.key)"
+        >
+          <span class="change-stat-label">{{ card.label }}</span>
+          <span class="change-stat-value">{{ card.value }}</span>
+        </button>
+      </div>
+
+      <!-- 第二排：我的审批 -->
+      <div class="change-stat-grid change-stat-grid--mine">
+        <button
+          v-for="card in myCards"
+          :key="card.key"
+          type="button"
+          class="change-stat-card"
+          :class="{ 'is-active': card.active }"
+          @click="drillMine(card.key)"
+        >
+          <span class="change-stat-label">{{ card.label }}</span>
+          <span class="change-stat-value">{{ card.value }}</span>
+        </button>
+      </div>
+
       <ElCard class="fa-card-xs mt-0" shadow="hover">
         <ElTabs :model-value="activeTab" @tab-change="handleTabChange">
-          <ElTabPane v-for="tab in tabs" :key="tab.name" :label="tab.label" :name="tab.name" />
+          <ElTabPane v-for="tab in tabs" :key="tab.name" :name="tab.name">
+            <template #label>
+              <span class="change-tab-label">
+                {{ tab.label }}
+                <span
+                  v-if="tab.count"
+                  class="change-tab-count"
+                  :class="{ 'is-hot': tab.name === 'todo' }"
+                >
+                  {{ tab.count }}
+                </span>
+              </span>
+            </template>
+          </ElTabPane>
         </ElTabs>
       </ElCard>
 
@@ -34,7 +77,7 @@
         :rules="searchBarRules"
         :is-expand="false"
         :show-expand="false"
-        :show-reset="false"
+        :show-reset="true"
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
@@ -82,6 +125,7 @@
           <ElTag size="small" :type="statusTag(detailItem.status)">{{
             statusLabel(detailItem.status)
           }}</ElTag>
+          <span v-if="versionPill" class="ver-change-pill">{{ versionPill }}</span>
         </div>
 
         <ElDescriptions :column="2" border size="small">
@@ -126,24 +170,97 @@
           </ElDescriptionsItem>
         </ElDescriptions>
 
-        <div class="mt-4 mb-2 font-medium">{{ t("module_perf.index.change.diffTitle") }}</div>
-        <ElTable :data="diffRows" size="small" border :row-class-name="diffRowClass">
-          <ElTableColumn prop="field" :label="t('module_perf.index.change.field')" width="120" />
-          <ElTableColumn
-            prop="before"
-            :label="t('module_perf.index.change.before')"
-            min-width="220"
-          >
-            <template #default="{ row }">
-              <span class="whitespace-pre-wrap">{{ row.before }}</span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn prop="after" :label="t('module_perf.index.change.after')" min-width="220">
-            <template #default="{ row }">
-              <span class="whitespace-pre-wrap">{{ row.after }}</span>
-            </template>
-          </ElTableColumn>
-        </ElTable>
+        <div class="ai-precheck">
+          <div class="ai-precheck__title">
+            ✨ {{ t("module_perf.index.change.aiPrecheckTitle") }}
+          </div>
+          <div v-if="aiPrecheck.loading" class="text-xs">
+            {{ t("module_perf.index.change.aiPrecheckLoading") }}
+          </div>
+          <div v-else-if="aiPrecheck.error" class="text-xs">
+            {{ t("module_perf.index.change.aiPrecheckFailed") }}
+          </div>
+          <template v-else>
+            <div v-if="!aiPrecheck.exact.length && !aiPrecheck.semantic.length" class="text-xs">
+              {{ t("module_perf.index.change.aiPrecheckNone") }}
+            </div>
+            <div v-if="aiPrecheck.exact.length" class="text-xs">
+              {{
+                t("module_perf.index.change.aiPrecheckExact", { count: aiPrecheck.exact.length })
+              }}：
+              {{ aiPrecheck.exact.map((row) => `${row.name}（${row.code || "—"}）`).join("、") }}
+            </div>
+            <div v-if="aiPrecheck.semantic.length" class="text-xs">
+              {{
+                t("module_perf.index.change.aiPrecheckSimilar", {
+                  count: aiPrecheck.semantic.length,
+                })
+              }}：
+              {{
+                aiPrecheck.semantic
+                  .map(
+                    (row) =>
+                      `${row.name}（${row.code || "—"}${
+                        row.similarity != null ? ` · ${Math.round(row.similarity * 100)}%` : ""
+                      }）`
+                  )
+                  .join("、")
+              }}
+            </div>
+          </template>
+        </div>
+
+        <template v-if="isChangeSheet">
+          <div class="diff-header">
+            <span class="font-medium">{{ t("module_perf.index.change.diffTitle") }}</span>
+            <span v-if="versionPill" class="ver-change-pill">
+              {{ t("module_perf.index.change.versionChange", { value: versionPill }) }}
+            </span>
+          </div>
+          <div class="diff-split">
+            <div class="diff-col diff-col-old">
+              <div class="diff-col-title">
+                <span>{{ t("module_perf.index.change.beforeTitle") }}</span>
+                <span>{{ versionFrom }}</span>
+              </div>
+              <div v-for="row in changedRows" :key="row.field" class="diff-field-row">
+                <div class="diff-field-k">{{ row.field }}</div>
+                <div class="diff-field-v">{{ row.before }}</div>
+              </div>
+              <div v-if="!changedRows.length" class="text-xs">
+                {{ t("module_perf.index.change.noFieldChanged") }}
+              </div>
+            </div>
+            <div class="diff-col diff-col-new">
+              <div class="diff-col-title">
+                <span>{{ t("module_perf.index.change.afterTitle") }}</span>
+                <span>{{ versionTo }}</span>
+              </div>
+              <div v-for="row in changedRows" :key="row.field" class="diff-field-row">
+                <div class="diff-field-k">{{ row.field }}</div>
+                <div class="diff-field-v">{{ row.after }}</div>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div v-else class="change-info-box">
+          <div>
+            <b>{{ t("module_perf.index.common.name") }}：</b>{{ detailItem.index_name || "—" }}
+          </div>
+          <div>
+            <b>{{ t("module_perf.index.common.indexType") }}：</b>
+            {{ detailItem.after_data?.indexType || "—" }}
+            <span class="mx-2">｜</span>
+            <b>{{ labels.attribute }}：</b>{{ detailItem.after_data?.attribute || "—" }}
+          </div>
+          <div>
+            <b>{{ t("module_perf.index.common.definition") }}：</b>
+            {{ detailItem.after_data?.definition || "—" }}
+          </div>
+          <div>
+            <b>{{ labels.sourceDept }}：</b>{{ detailItem.after_data?.dataSourceName || "—" }}
+          </div>
+        </div>
 
         <div class="mt-5 mb-2 font-medium">{{ t("module_perf.index.change.timeline") }}</div>
         <ElTimeline v-if="workflowNodes.length">
@@ -239,52 +356,94 @@
                 · {{ entry.operatorName || "—" }}
               </span>
             </div>
-            <div v-if="entry.reason" class="text-xs text-(--el-color-danger)">
-              {{ t("module_perf.index.change.rejectReason") }}：{{ entry.reason }}
+            <div
+              v-if="entry.reason"
+              class="text-xs"
+              :class="
+                entry.action === 'reject'
+                  ? 'text-(--el-color-danger)'
+                  : 'text-(--el-text-color-secondary)'
+              "
+            >
+              {{
+                entry.action === "reject"
+                  ? t("module_perf.index.change.rejectReason")
+                  : t("module_perf.index.change.approveCommentLabel")
+              }}：{{ entry.reason }}
             </div>
           </ElTimelineItem>
         </ElTimeline>
         <ElEmpty v-else :image-size="40" :description="labels.noApprovalHistory" />
+
+        <template v-if="ccRecords.length">
+          <div class="mt-5 mb-2 font-medium">{{ t("module_perf.index.change.ccTrail") }}</div>
+          <ElTimeline>
+            <ElTimelineItem
+              v-for="(record, index) in ccRecords"
+              :key="index"
+              type="primary"
+              :timestamp="formatHistoryTime(record.sent_at)"
+              placement="top"
+            >
+              <div class="text-sm">
+                {{ record.node_name || t("module_perf.index.change.ccNode") }} ·
+                {{ record.recipient_name }}
+              </div>
+            </ElTimelineItem>
+          </ElTimeline>
+        </template>
       </template>
       <template #footer>
-        <div class="flex items-center justify-end gap-2">
-          <ElButton @click="detailVisible = false">{{
-            t("module_perf.index.common.cancel")
-          }}</ElButton>
-          <ElButton
-            v-if="canWithdraw"
-            type="info"
-            plain
-            :loading="actionLoading"
-            @click="handleWithdraw"
-          >
-            {{ t("module_perf.index.change.withdraw") }}
-          </ElButton>
-          <ElButton
-            v-if="canResubmit"
-            type="warning"
-            :loading="actionLoading"
-            @click="handleResubmit"
-          >
-            {{ t("module_perf.index.change.resubmit") }}
-          </ElButton>
-          <ElButton
-            v-if="canReject"
-            type="danger"
-            plain
-            :loading="actionLoading"
-            @click="openReject"
-          >
-            {{ t("module_perf.index.change.reject") }}
-          </ElButton>
-          <ElButton
+        <div>
+          <ElInput
             v-if="canApprove"
-            type="primary"
-            :loading="actionLoading"
-            @click="handleApprove"
-          >
-            {{ t("module_perf.index.change.approve") }}
-          </ElButton>
+            v-model="approveComment"
+            type="textarea"
+            :rows="2"
+            maxlength="1000"
+            show-word-limit
+            :placeholder="t('module_perf.index.change.approveCommentPlaceholder')"
+            class="mb-2"
+          />
+          <div class="flex items-center justify-end gap-2">
+            <ElButton @click="detailVisible = false">{{
+              t("module_perf.index.common.cancel")
+            }}</ElButton>
+            <ElButton
+              v-if="canWithdraw"
+              type="info"
+              plain
+              :loading="actionLoading"
+              @click="handleWithdraw"
+            >
+              {{ t("module_perf.index.change.withdraw") }}
+            </ElButton>
+            <ElButton
+              v-if="canResubmit"
+              type="warning"
+              :loading="actionLoading"
+              @click="handleResubmit"
+            >
+              {{ t("module_perf.index.change.resubmit") }}
+            </ElButton>
+            <ElButton
+              v-if="canReject"
+              type="danger"
+              plain
+              :loading="actionLoading"
+              @click="openReject"
+            >
+              {{ t("module_perf.index.change.reject") }}
+            </ElButton>
+            <ElButton
+              v-if="canApprove"
+              type="primary"
+              :loading="actionLoading"
+              @click="handleApprove"
+            >
+              {{ t("module_perf.index.change.approve") }}
+            </ElButton>
+          </div>
         </div>
       </template>
     </FaDrawer>
@@ -321,12 +480,16 @@ defineOptions({
 import PerfInboxAPI from "@/api/module_perf/inbox";
 import PerfIndexAPI, {
   type PerfIndexApprovalHistoryItem,
+  type PerfIndexChangeCcRecord,
   type PerfIndexChangeItem,
   type PerfIndexChangeQuery,
+  type PerfIndexChangeStats,
   type PerfIndexChangeStatus,
   type PerfIndexChangeType,
+  type PerfIndexDuplicateMatch,
   type PerfIndexWorkflowNode,
 } from "@/api/module_perf/index";
+import { canManagePendingCandidates } from "../components/index-permission";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
@@ -334,6 +497,7 @@ import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useUserStore } from "@stores";
+import { h } from "vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { renderTableOperationCell, resolveStatusColumns, type TableOperationAction } from "@utils";
 import {
@@ -346,8 +510,6 @@ import {
   ElMessage,
   ElResult,
   ElTabPane,
-  ElTable,
-  ElTableColumn,
   ElTabs,
   ElTag,
   ElTimeline,
@@ -359,30 +521,117 @@ const labels = useIndexFieldLabels();
 const { hasAuth } = useAuth();
 const userStore = useUserStore();
 
-type TabName = "all" | "create" | "update" | "delete" | "inclusion";
+type TabName = "todo" | "done" | "cc" | "all";
+type TypeFilter = "create" | "update" | "delete" | "inclusion";
+type StatusGroup = "in_review" | "approved" | "rejected";
 
-const tabs = computed<{ name: TabName; label: string }[]>(() => [
-  { name: "all", label: t("module_perf.index.change.tabAll") },
-  { name: "create", label: t("module_perf.index.change.tabCreate") },
-  { name: "update", label: t("module_perf.index.change.tabUpdate") },
-  { name: "delete", label: t("module_perf.index.change.tabDelete") },
-  { name: "inclusion", label: t("module_perf.index.change.tabInclusion") },
+const stats = ref<PerfIndexChangeStats>({
+  total: 0,
+  in_review: 0,
+  approved: 0,
+  rejected: 0,
+  todo: 0,
+  done: 0,
+  cc: 0,
+});
+
+/** 顶部统计卡只有系统管理员 / 总裁办运营可见（与后端审批汇总口径一致） */
+const canViewSummary = computed(() => canManagePendingCandidates(userStore.basicInfo));
+
+/** 「全部记录」仅管理员/运营与只读审批角色可见，协同人员只看本人相关视图 */
+const ALL_TAB_ROLES = new Set(["president_office_ops", "ceo", "coo", "emt"]);
+const canViewAllTab = computed(
+  () =>
+    canViewSummary.value ||
+    (userStore.basicInfo.roles ?? []).some((role) => ALL_TAB_ROLES.has(role?.code ?? ""))
+);
+
+const tabs = computed<{ name: TabName; label: string; count: number }[]>(() => {
+  const entries = [
+    {
+      name: "todo" as TabName,
+      label: t("module_perf.index.change.tabTodo"),
+      count: stats.value.todo,
+    },
+    {
+      name: "done" as TabName,
+      label: t("module_perf.index.change.tabDone"),
+      count: stats.value.done,
+    },
+    { name: "cc" as TabName, label: t("module_perf.index.change.tabCc"), count: stats.value.cc },
+  ];
+  if (canViewAllTab.value) {
+    entries.push({
+      name: "all" as TabName,
+      label: t("module_perf.index.change.tabAllRecords"),
+      count: stats.value.total,
+    });
+  }
+  return entries;
+});
+const activeTab = ref<TabName>("todo");
+
+const summaryCards = computed(() => [
+  {
+    key: "total",
+    label: t("module_perf.index.change.statTotal"),
+    value: stats.value.total,
+    active: activeTab.value === "all" && !searchForm.value.status_group,
+  },
+  {
+    key: "in_review",
+    label: t("module_perf.index.change.statInReview"),
+    value: stats.value.in_review,
+    active: activeTab.value === "all" && searchForm.value.status_group === "in_review",
+  },
+  {
+    key: "approved",
+    label: t("module_perf.index.change.statApproved"),
+    value: stats.value.approved,
+    active: activeTab.value === "all" && searchForm.value.status_group === "approved",
+  },
+  {
+    key: "rejected",
+    label: t("module_perf.index.change.statRejected"),
+    value: stats.value.rejected,
+    active: activeTab.value === "all" && searchForm.value.status_group === "rejected",
+  },
 ]);
-const activeTab = ref<TabName>("all");
+
+const myCards = computed(() => [
+  {
+    key: "todo" as TabName,
+    label: t("module_perf.index.change.tabTodo"),
+    value: stats.value.todo,
+    active: activeTab.value === "todo",
+  },
+  {
+    key: "done" as TabName,
+    label: t("module_perf.index.change.tabDone"),
+    value: stats.value.done,
+    active: activeTab.value === "done",
+  },
+  {
+    key: "cc" as TabName,
+    label: t("module_perf.index.change.tabCc"),
+    value: stats.value.cc,
+    active: activeTab.value === "cc",
+  },
+]);
 
 interface ChangeSearchForm {
-  change_no?: string;
-  index_name?: string;
-  status?: PerfIndexChangeStatus;
-  applicant_name?: string;
+  change_type?: TypeFilter;
+  status_group?: StatusGroup;
+  applied_range?: string[];
+  keyword?: string;
 }
 
 function emptySearchForm(): ChangeSearchForm {
   return {
-    change_no: undefined,
-    index_name: undefined,
-    status: undefined,
-    applicant_name: undefined,
+    change_type: undefined,
+    status_group: undefined,
+    applied_range: undefined,
+    keyword: undefined,
   };
 }
 
@@ -391,70 +640,87 @@ const showSearchBar = ref(true);
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
-const statusOptions = computed(() => [
-  { label: t("module_perf.index.change.statusPending"), value: "pending" },
-  { label: t("module_perf.index.change.statusPendingOps"), value: "pending_ops" },
-  { label: t("module_perf.index.change.statusPendingEmt"), value: "pending_emt" },
-  { label: t("module_perf.index.change.statusPendingCoo"), value: "pending_coo" },
-  { label: t("module_perf.index.change.statusPendingWorkflow"), value: "pending_workflow" },
-  { label: t("module_perf.index.change.statusApproved"), value: "approved" },
-  { label: t("module_perf.index.change.statusRejected"), value: "rejected" },
-  { label: t("module_perf.index.change.statusWithdrawn"), value: "withdrawn" },
+const typeOptions = computed(() => [
+  { label: t("module_perf.index.change.tabCreate"), value: "create" },
+  { label: t("module_perf.index.change.tabUpdate"), value: "update" },
+  { label: t("module_perf.index.change.tabDelete"), value: "delete" },
+  { label: t("module_perf.index.change.typeInclusion"), value: "inclusion" },
+]);
+
+const statusGroupOptions = computed(() => [
+  { label: t("module_perf.index.change.statInReview"), value: "in_review" },
+  { label: t("module_perf.index.change.statApproved"), value: "approved" },
+  { label: t("module_perf.index.change.statRejected"), value: "rejected" },
 ]);
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: labels.value.changeNo,
-    key: "change_no",
-    type: "input",
-    placeholder: labels.value.changeNo,
-    clearable: true,
-    span: 5,
-  },
-  {
-    label: t("module_perf.index.change.indexName"),
-    key: "index_name",
-    type: "input",
-    placeholder: t("module_perf.index.change.namePlaceholder"),
-    clearable: true,
-    span: 5,
-  },
-  {
-    label: t("module_perf.index.change.status"),
-    key: "status",
+    label: t("module_perf.index.change.typeLabel"),
+    key: "change_type",
     type: "select",
     props: {
       placeholder: t("module_perf.index.common.all"),
-      options: statusOptions.value,
+      options: typeOptions.value,
       clearable: true,
     },
-    span: 5,
+    span: 4,
   },
   {
-    label: t("module_perf.index.change.applicant"),
-    key: "applicant_name",
+    label: t("module_perf.index.change.statusLabel"),
+    key: "status_group",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.index.common.all"),
+      options: statusGroupOptions.value,
+      clearable: true,
+    },
+    span: 4,
+  },
+  {
+    label: t("module_perf.index.change.appliedRange"),
+    key: "applied_range",
+    type: "daterange",
+    span: 8,
+    placeholder: t("module_perf.index.change.appliedRangePlaceholder"),
+    props: { type: "daterange", unlinkPanels: true },
+  },
+  {
+    label: t("module_perf.index.change.keyword"),
+    key: "keyword",
     type: "input",
-    placeholder: t("module_perf.index.change.applicantPlaceholder"),
+    placeholder: t("module_perf.index.change.keywordPlaceholder"),
     clearable: true,
-    span: 5,
+    span: 8,
   },
 ]);
 
-function tabFilter(): Partial<PerfIndexChangeQuery> {
-  if (activeTab.value === "inclusion") return { is_pending_inclusion: true };
-  if (activeTab.value === "all") return {};
-  return { change_type: activeTab.value as PerfIndexChangeType, is_pending_inclusion: false };
+/** 审批类型 → 查询条件：「收录」看 is_pending_inclusion，其余看 change_type */
+function typeFilter(): Partial<PerfIndexChangeQuery> {
+  const type = searchForm.value.change_type;
+  if (type === "inclusion") return { is_pending_inclusion: true };
+  if (type) return { change_type: type as PerfIndexChangeType, is_pending_inclusion: false };
+  return {};
+}
+
+/** 日期区间 → 带时区的 ISO 起止（与待办中心/审计中心同口径） */
+function appliedRange(): Pick<PerfIndexChangeQuery, "applied_from" | "applied_to"> {
+  const range = searchForm.value.applied_range;
+  if (!range?.length || range.length < 2) return {};
+  return {
+    applied_from: new Date(`${range[0]}T00:00:00`).toISOString(),
+    applied_to: new Date(`${range[1]}T23:59:59.999`).toISOString(),
+  };
 }
 
 function searchParams(): PerfIndexChangeQuery {
   return {
     page_no: 1,
     page_size: pagination.size || 20,
-    change_no: searchForm.value.change_no,
-    index_name: searchForm.value.index_name,
-    status: searchForm.value.status,
-    applicant_name: searchForm.value.applicant_name,
-    ...tabFilter(),
+    keyword: searchForm.value.keyword?.trim() || undefined,
+    status_group: searchForm.value.status_group,
+    ...appliedRange(),
+    ...typeFilter(),
+    ...(activeTab.value === "all" ? {} : { scope: activeTab.value }),
   };
 }
 
@@ -485,7 +751,8 @@ const {
 } = useTable({
   core: {
     apiFn: PerfIndexAPI.listChange,
-    apiParams: { page_no: 1, page_size: 20 },
+    // 默认「待我审批」，与顶部 Tab 选中态一致
+    apiParams: { page_no: 1, page_size: 20, scope: "todo" },
     immediate: true,
     columnsFactory: resolveStatusColumns<PerfIndexChangeItem>(() => [
       {
@@ -503,22 +770,9 @@ const {
       },
       {
         prop: "change_type",
-        label: t("module_perf.index.change.changeType"),
-        width: 130,
-        status: {
-          create: { type: "success", text: changeTypeLabel("create") },
-          update: { type: "primary", text: changeTypeLabel("update") },
-          delete: { type: "danger", text: changeTypeLabel("delete") },
-        },
-      },
-      {
-        prop: "is_pending_inclusion",
-        label: t("module_perf.index.change.source"),
+        label: t("module_perf.index.change.typeLabel"),
         width: 120,
-        formatter: (row: PerfIndexChangeItem) =>
-          row.is_pending_inclusion
-            ? t("module_perf.index.change.inclusionTag")
-            : t("module_perf.index.change.libraryChange"),
+        formatter: (row: PerfIndexChangeItem) => renderChangeType(row),
       },
       {
         prop: "applicant_name",
@@ -533,13 +787,17 @@ const {
         showOverflowTooltip: true,
       },
       {
-        prop: "current_round",
-        label: t("module_perf.index.change.roundProgress"),
-        width: 110,
-        formatter: (row: PerfIndexChangeItem) =>
-          row.workflow_instance_id
-            ? statusLabel(row.status)
-            : `${row.current_round}/${row.total_rounds}`,
+        prop: "duplicate_count",
+        label: t("module_perf.index.change.aiSummary"),
+        minWidth: 150,
+        formatter: (row: PerfIndexChangeItem) => renderDuplicateSummary(row),
+      },
+      {
+        prop: "current_node_name",
+        label: t("module_perf.index.change.currentNode"),
+        minWidth: 160,
+        showOverflowTooltip: true,
+        formatter: (row: PerfIndexChangeItem) => row.current_node_name || statusLabel(row.status),
       },
       {
         prop: "status",
@@ -570,6 +828,28 @@ const {
   },
 });
 
+async function loadStats() {
+  try {
+    const res = await PerfIndexAPI.getChangeStats();
+    if (res.data?.data) stats.value = res.data.data;
+  } catch {
+    // 统计失败不影响列表与审批操作
+  }
+}
+
+/** 点第一排：切到「全部记录」并联动审批状态筛选 */
+function drillSummary(key: string) {
+  searchForm.value.status_group = key === "total" ? undefined : (key as StatusGroup);
+  activeTab.value = "all";
+  void handleTabChange("all");
+}
+
+/** 点第二排：切到对应的我的视角 */
+function drillMine(key: TabName) {
+  activeTab.value = key;
+  void handleTabChange(key);
+}
+
 async function handleTabChange(name: string | number) {
   activeTab.value = name as TabName;
   replaceSearchParams(searchParams());
@@ -586,9 +866,58 @@ async function handleSearchBarSearch() {
 const detailVisible = ref(false);
 const detailItem = shallowRef<PerfIndexChangeItem | null>(null);
 const actionLoading = ref(false);
+const approveComment = ref("");
 const rejectVisible = ref(false);
 const rejectLoading = ref(false);
 const rejectReason = ref("");
+
+const aiPrecheck = ref<{
+  loading: boolean;
+  error: boolean;
+  exact: PerfIndexDuplicateMatch[];
+  semantic: PerfIndexDuplicateMatch[];
+}>({ loading: false, error: false, exact: [], semantic: [] });
+
+/** AI 查重预检：变更单排除指标自身，结果只做提示不阻塞审批 */
+async function loadAiPrecheck(item: PerfIndexChangeItem) {
+  const name = String(item.after_data?.name || item.index_name || "").trim();
+  if (!name) {
+    aiPrecheck.value = { loading: false, error: false, exact: [], semantic: [] };
+    return;
+  }
+  aiPrecheck.value = { loading: true, error: false, exact: [], semantic: [] };
+  try {
+    const result = (await PerfIndexAPI.checkIndexDuplicate(name)).data.data;
+    aiPrecheck.value = {
+      loading: false,
+      error: false,
+      exact: (result.matches ?? []).filter((row) => row.id !== item.index_id),
+      semantic: (result.semantic_matches ?? []).filter((row) => row.id !== item.index_id),
+    };
+  } catch {
+    aiPrecheck.value = { loading: false, error: true, exact: [], semantic: [] };
+  }
+}
+
+const ccRecords = computed<PerfIndexChangeCcRecord[]>(() => detailItem.value?.cc_records ?? []);
+
+const isChangeSheet = computed(
+  () => detailItem.value?.change_type === "update" && !detailItem.value?.is_pending_inclusion
+);
+
+const versionFrom = computed(() => {
+  if (!isChangeSheet.value) return "";
+  return `v${detailItem.value?.base_version ?? 1}.0`;
+});
+
+const versionTo = computed(() => {
+  if (!isChangeSheet.value) return "";
+  return `v${(detailItem.value?.base_version ?? 1) + 1}.0`;
+});
+
+const versionPill = computed(() =>
+  versionFrom.value ? `${versionFrom.value} → ${versionTo.value}` : ""
+);
 
 const engineActions = ref<string[]>([]);
 const route = useRoute();
@@ -611,8 +940,14 @@ async function openFromQuery() {
   }
 }
 
-onMounted(openFromQuery);
-onActivated(openFromQuery);
+onMounted(() => {
+  void loadStats();
+  void openFromQuery();
+});
+onActivated(() => {
+  void loadStats();
+  void openFromQuery();
+});
 
 const canActOnLegacy = computed(() => {
   const item = detailItem.value;
@@ -633,6 +968,8 @@ const canReject = computed(() => canActOnLegacy.value || engineActions.value.inc
 async function showDetail(item: PerfIndexChangeItem) {
   detailItem.value = item;
   engineActions.value = [];
+  approveComment.value = "";
+  void loadAiPrecheck(item);
   if (
     !item.id ||
     !item.workflow_instance_id ||
@@ -687,6 +1024,7 @@ async function handleWithdraw() {
     await showDetail(res.data.data);
     ElMessage.success(t("module_perf.index.change.withdrawSuccess"));
     await refreshUpdate();
+    await loadStats();
   } catch {
     // 用户取消或请求失败（拦截器已提示）
   } finally {
@@ -706,6 +1044,7 @@ async function handleResubmit() {
     await showDetail(res.data.data);
     ElMessage.success(t("module_perf.index.change.resubmitSuccess"));
     await refreshUpdate();
+    await loadStats();
   } catch {
     // 用户取消或请求失败（拦截器已提示）
   } finally {
@@ -731,10 +1070,12 @@ async function handleApprove() {
     const res = await PerfIndexAPI.approveChange({
       id: Number(item.id),
       round: item.current_round,
+      comment: approveComment.value.trim() || undefined,
     });
     await showDetail(res.data.data);
     ElMessage.success(t("module_perf.index.change.approveSuccess"));
     await refreshUpdate();
+    await loadStats();
   } catch {
     // 用户取消或请求失败（拦截器已提示）
   } finally {
@@ -765,6 +1106,7 @@ async function handleReject() {
     rejectVisible.value = false;
     ElMessage.success(t("module_perf.index.change.rejectSuccess"));
     await refreshUpdate();
+    await loadStats();
   } finally {
     rejectLoading.value = false;
   }
@@ -799,6 +1141,8 @@ const diffRows = computed(() => {
   });
 });
 
+const changedRows = computed(() => diffRows.value.filter((row) => row.changed));
+
 function formatFieldValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (key === "status")
@@ -808,8 +1152,27 @@ function formatFieldValue(key: string, value: unknown): string {
   return String(value);
 }
 
-function diffRowClass({ row }: { row: { changed: boolean } }) {
-  return row.changed ? "is-changed" : "";
+function renderChangeType(row: PerfIndexChangeItem) {
+  if (row.is_pending_inclusion) {
+    return h(ElTag, { size: "small", type: "warning" }, () =>
+      t("module_perf.index.change.typeInclusion")
+    );
+  }
+  return h(ElTag, { size: "small", type: changeTypeTag(row.change_type) }, () =>
+    changeTypeLabel(row.change_type)
+  );
+}
+
+function renderDuplicateSummary(row: PerfIndexChangeItem) {
+  const count = row.duplicate_count ?? 0;
+  if (count > 0) {
+    return h(ElTag, { size: "small", type: "warning" }, () =>
+      t("module_perf.index.change.duplicateHint", { count })
+    );
+  }
+  return h(ElTag, { size: "small", type: "info", effect: "plain" }, () =>
+    t("module_perf.index.change.noDuplicate")
+  );
 }
 
 const approvalHistory = computed<PerfIndexApprovalHistoryItem[]>(() => {
@@ -971,7 +1334,196 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 </script>
 
 <style scoped>
-:deep(.is-changed) {
+.change-tab-label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.change-tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--el-text-color-regular);
+  text-align: center;
+  background: var(--el-fill-color);
+  border-radius: 9px;
+}
+
+.change-tab-count.is-hot {
+  color: #fff;
+  background: var(--el-color-danger);
+}
+
+.ai-precheck {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  margin-top: 14px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 25%, transparent);
+  border-radius: 6px;
+}
+
+.ai-precheck__title {
+  font-weight: 600;
+  color: var(--el-color-primary);
+}
+
+.ver-change-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 30%, transparent);
+  border-radius: 10px;
+}
+
+.diff-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 8px;
+}
+
+.diff-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.diff-col {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.diff-col-old {
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-7);
+}
+
+.diff-col-new {
+  background: var(--el-color-success-light-9);
+  border: 1px solid var(--el-color-success-light-7);
+}
+
+.diff-col-title {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.diff-col-old .diff-col-title {
+  color: var(--el-color-danger);
+}
+
+.diff-col-new .diff-col-title {
+  color: var(--el-color-success);
+}
+
+.diff-field-row {
+  margin-bottom: 8px;
+}
+
+.diff-field-row:last-child {
+  margin-bottom: 0;
+}
+
+.diff-field-k {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  color: var(--el-text-color-secondary);
+}
+
+.diff-col-old .diff-field-v {
+  color: var(--el-color-danger);
+  text-decoration: line-through;
+}
+
+.diff-col-new .diff-field-v {
+  font-weight: 600;
+  color: var(--el-color-success);
+}
+
+.change-info-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  margin-top: 16px;
+  font-size: 13px;
   background: var(--el-fill-color-light);
+  border-radius: 6px;
+}
+
+@media (width <= 768px) {
+  .diff-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 统计卡：两排分组，卡片可点击下钻，选中态高亮 */
+.change-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.change-stat-grid--mine {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.change-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 14px 18px;
+  text-align: left;
+  cursor: pointer;
+  background: var(--default-box-color);
+  border: 1px solid var(--fa-card-border);
+  border-radius: calc(var(--custom-radius) + 2px);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.change-stat-card:hover,
+.change-stat-card:focus-visible {
+  outline: none;
+  border-color: var(--el-color-primary);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 6%);
+}
+
+.change-stat-card.is-active {
+  border-color: var(--el-color-primary);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary);
+}
+
+.change-stat-label {
+  font-size: var(--font-size-data);
+  line-height: var(--line-height-data);
+  color: var(--el-text-color-secondary);
+}
+
+.change-stat-value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--el-text-color-primary);
 }
 </style>

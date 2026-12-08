@@ -22,6 +22,7 @@ from app.core.exceptions import CustomException
 from app.modules.perf.approval.workflow_constants import INSTANCE_REJECTED
 from app.modules.perf.constants import ROLE_INDEX_COLLAB, ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.perf.org.scope import get_user_role_codes
+from app.modules.perf.period.model import PeriodModel
 
 from .change_service import (
     acquire_transaction_lock,
@@ -54,11 +55,12 @@ from .constants import (
     normalize_index_type,
 )
 from .library_service import IndexLibraryService
-from .model import IndexChangeModel
+from .model import IndexChangeModel, IndexLibraryModel
 from .schema import (
     PendingIndexCreateSchema,
     PendingIndexOutSchema,
     PendingIndexQueryParam,
+    PendingIndexStatisticsSchema,
     PendingIndexSubmitSchema,
     PendingIndexUpdateSchema,
 )
@@ -77,6 +79,8 @@ _CANDIDATE_EDITABLE = (STATUS_PENDING, STATUS_REJECTED)
 _FIELD_MAP = {
     "index_name": "name",
     "index_type": "indexType",
+    "attribute": "attribute",
+    "definition": "definition",
     "measurement_dimension": "measurementDimension",
     "annual_target_value": "annualTargetValue",
     "weight": "weight",
@@ -110,8 +114,17 @@ class PendingIndexService:
             *await index_change_read_conditions(self.auth, self.db),
         ]
         if search:
-            if search.index_name:
-                conditions.append(IndexChangeModel.index_name.ilike(f"%{search.index_name}%"))
+            if search.keyword:
+                keyword = f"%{search.keyword.strip()}%"
+                conditions.append(
+                    or_(
+                        IndexChangeModel.index_name.ilike(keyword),
+                        IndexChangeModel.after_data["definition"].as_string().ilike(keyword),
+                        IndexChangeModel.after_data["measurementDimension"].as_string().ilike(keyword),
+                        IndexChangeModel.after_data["creatorName"].as_string().ilike(keyword),
+                        IndexChangeModel.applicant_name.ilike(keyword),
+                    )
+                )
             if search.index_type:
                 # 候选池可能残留旧类型全称，筛选同时命中简称与旧名
                 conditions.append(IndexChangeModel.after_data["indexType"].as_string().in_(index_type_filter_values(search.index_type)))
@@ -123,33 +136,71 @@ class PendingIndexService:
                     conditions.append(IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES))
                 else:
                     conditions.append(IndexChangeModel.status == mapped)
-            if search.source:
-                keyword = f"%{search.source}%"
-                conditions.append(
-                    or_(
-                        IndexChangeModel.after_data["sourceContractName"].as_string().ilike(keyword),
-                        IndexChangeModel.after_data["sourceDeptName"].as_string().ilike(keyword),
-                        IndexChangeModel.after_data["ownerDeptName"].as_string().ilike(keyword),
-                    )
-                )
+            if search.period_code:
+                period_id = await self.db.scalar(select(PeriodModel.id).where(PeriodModel.period_code == search.period_code))
+                if period_id is None:
+                    raise CustomException(msg=f"未知周期：{search.period_code}", code=RET.PARAMERR.code)
+                conditions.append(IndexChangeModel.period_id == period_id)
+            if search.source_dept_id:
+                conditions.append(IndexChangeModel.responsible_dept_id == search.source_dept_id)
 
         total = (await self.db.execute(select(func.count()).select_from(IndexChangeModel).where(*conditions))).scalar() or 0
         stmt = select(IndexChangeModel).where(*conditions).order_by(IndexChangeModel.created_time.desc(), IndexChangeModel.id.desc()).offset((page_no - 1) * page_size).limit(page_size)
-        rows = (await self.db.execute(stmt)).scalars().all()
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        items = [PendingIndexOutSchema.from_model(row) for row in rows]
+        await self._fill_list_extras(rows, items)
         return PageResultSchema[PendingIndexOutSchema](
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[PendingIndexOutSchema.from_model(row) for row in rows],
+            items=items,
+        )
+
+    async def statistics(self) -> PendingIndexStatisticsSchema:
+        """统计卡：状态计数与查重命中数（与列表同口径的数据范围）。"""
+        conditions = [
+            IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+            IndexChangeModel.is_pending_inclusion.is_(True),
+            *await index_change_read_conditions(self.auth, self.db),
+        ]
+        rows = (
+            await self.db.execute(
+                select(IndexChangeModel.status, func.count()).where(*conditions).group_by(IndexChangeModel.status)
+            )
+        ).all()
+        counts = dict(rows)
+        active_names = select(IndexLibraryModel.name_norm).where(
+            IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+            IndexLibraryModel.status == 0,
+            IndexLibraryModel.name_norm.isnot(None),
+        )
+        ai_flagged = (
+            await self.db.scalar(
+                select(func.count())
+                .select_from(IndexChangeModel)
+                .where(
+                    *conditions,
+                    IndexChangeModel.index_id.is_(None),
+                    IndexChangeModel.name_norm.in_(active_names),
+                )
+            )
+        ) or 0
+        return PendingIndexStatisticsSchema(
+            pending=counts.get(STATUS_PENDING, 0),
+            in_approval=sum(counts.get(status, 0) for status in CHANGE_ACTIVE_STATUSES),
+            approved=counts.get(STATUS_APPROVED, 0),
+            ai_flagged=ai_flagged,
         )
 
     async def create(self, data: PendingIndexCreateSchema) -> PendingIndexOutSchema:
         """手工新建候选（待收录，不发起审批）。"""
-        after = self._build_after(data.model_dump(exclude_unset=True))
+        patch = data.model_dump(exclude_unset=True)
+        after = self._build_after(patch)
         after.setdefault("sourceType", "manual")
         after["creatorId"] = self.auth.user.id
         after["creatorName"] = self.auth.user.name
+        await self._apply_reference_depts(after, patch)
         if not after.get("ownerDeptId"):
             after["ownerDeptId"] = await first_level_dept_id_by_name(self.db, after.get("ownerDeptName"))
         applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
@@ -185,6 +236,7 @@ class PendingIndexService:
         patch = data.model_dump(exclude_unset=True)
         after = dict(obj.after_data or {})
         after.update(self._build_after(patch))
+        await self._apply_reference_depts(after, patch)
         if ("owner_dept_id" in patch or "owner_dept_name" in patch) and not after.get("ownerDeptId"):
             after["ownerDeptId"] = await first_level_dept_id_by_name(self.db, after.get("ownerDeptName"))
         if "index_name" in patch and patch["index_name"]:
@@ -236,8 +288,8 @@ class PendingIndexService:
     async def submit(self, data: PendingIndexSubmitSchema) -> PendingIndexOutSchema:
         """发起收录审批，通过后按预留编号落指标库。
 
-        复用新增指标的字段校验、编号与查重规则：同名指标须显式确认，
-        命中在途新增申请直接拒绝；同名校验与状态变更由行锁 + advisory lock
+        复用新增指标的字段校验、编号与查重规则：生效库内不允许重名，
+        命中生效指标或在途新增申请都直接拒绝；同名校验与状态变更由行锁 + advisory lock
         串行化，避免并发重复收录。收录走独立场景 `index_inclusion`；未配置该流程
         时拒绝，不回退旧单级审批。
         """
@@ -292,9 +344,11 @@ class PendingIndexService:
                 code=RET.CONFLICT.code,
                 data=duplicate.model_dump(),
             )
-        if duplicate.matches and not data.duplicate_confirmed:
+        if duplicate.matches:
+            # 1207 评审口径：生效库内不允许重名（已废弃不阻断），同名只能对已有指标发起变更
+            first = duplicate.matches[0]
             raise CustomException(
-                msg=f"发现 {len(duplicate.matches)} 个同名指标，请确认继续收录",
+                msg=f"指标名称「{first.name}」（{first.code or '无编号'}）已存在生效指标，不能重复收录，请对已有指标发起变更",
                 code=RET.CONFLICT.code,
                 data=duplicate.model_dump(),
             )
@@ -314,15 +368,12 @@ class PendingIndexService:
                 "source_dept_id": data.source_dept_id,
                 "responsible_dept_id": responsible_dept_id,
                 "definition": data.definition,
-                "duplicate_confirmed": data.duplicate_confirmed,
             },
         )
         applicant_dept_name, applicant_role_names, identity = await applicant_identity(self.db, self.auth)
         previous_status = obj.status
         obj.after_data = after
         obj.name_norm = name_norm
-        obj.duplicate_confirmed = bool(duplicate.matches and data.duplicate_confirmed)
-        obj.duplicate_matches = [match.model_dump() for match in duplicate.matches] if duplicate.matches else None
         if not rejected_resubmit:
             # 同实例重提由 resubmit_index_change 统一递增，避免重复计数。
             obj.submit_count = (obj.submit_count if obj.submit_count is not None else 0) + 1
@@ -415,6 +466,72 @@ class PendingIndexService:
     # ------------------------------------------------------------------ #
     # 内部辅助
     # ------------------------------------------------------------------ #
+    async def _apply_reference_depts(self, after: dict[str, Any], patch: dict[str, Any]) -> None:
+        """推荐应用组织与取数源：校验一级部门，同时落 ID 与名称快照。"""
+        if patch.get("owner_dept_id"):
+            after["ownerDeptId"] = int(patch["owner_dept_id"])
+            after["ownerDeptName"] = await validate_source_dept(self.db, patch["owner_dept_id"], label="推荐应用组织")
+        if patch.get("source_dept_id"):
+            after["dataSourceId"] = int(patch["source_dept_id"])
+            after["dataSourceName"] = await validate_source_dept(self.db, patch["source_dept_id"])
+
+    async def _fill_list_extras(self, rows: list[IndexChangeModel], items: list[PendingIndexOutSchema]) -> None:
+        """补齐列表展示字段：来源周期与查重预检结论（批量查询，避免逐行 N+1）。"""
+        period_ids = {row.period_id for row in rows if row.period_id}
+        period_map: dict[int, PeriodModel] = {}
+        if period_ids:
+            periods = (await self.db.execute(select(PeriodModel).where(PeriodModel.id.in_(period_ids)))).scalars().all()
+            period_map = {period.id: period for period in periods}
+
+        norms = {row.name_norm for row in rows if row.name_norm}
+        library_by_norm: dict[str, IndexLibraryModel] = {}
+        inflight_by_norm: dict[str, list[IndexChangeModel]] = {}
+        if norms:
+            library_rows = (
+                await self.db.execute(
+                    select(IndexLibraryModel).where(
+                        IndexLibraryModel.is_deleted.is_(False),  # noqa: E712
+                        IndexLibraryModel.status == 0,
+                        or_(IndexLibraryModel.name_norm.in_(norms), IndexLibraryModel.name_norm.is_(None)),
+                    )
+                )
+            ).scalars().all()
+            for library in library_rows:
+                library_by_norm.setdefault(library.name_norm or normalize_index_name(library.name), library)
+            inflight_rows = (
+                await self.db.execute(
+                    select(IndexChangeModel).where(
+                        IndexChangeModel.is_deleted.is_(False),  # noqa: E712
+                        IndexChangeModel.change_type == CHANGE_CREATE,
+                        IndexChangeModel.status.in_(CHANGE_ACTIVE_STATUSES),
+                        IndexChangeModel.name_norm.in_(norms),
+                    )
+                )
+            ).scalars().all()
+            for application in inflight_rows:
+                inflight_by_norm.setdefault(application.name_norm, []).append(application)
+
+        for row, item in zip(rows, items, strict=True):
+            period = period_map.get(row.period_id)
+            if period is not None:
+                item.source_period_code = period.period_code
+                item.source_period_name = period.name
+            if row.index_id:
+                # 已收录的候选就是指标库里的那条，不再提示重复
+                continue
+            library = library_by_norm.get(row.name_norm)
+            if library is not None:
+                item.duplicate_status = "duplicate"
+                item.duplicate_code = library.code
+                item.duplicate_name = library.name
+                continue
+            for application in inflight_by_norm.get(row.name_norm, []):
+                if application.id != row.id:
+                    item.duplicate_status = "in_flight"
+                    item.duplicate_code = application.change_no
+                    item.duplicate_name = application.index_name
+                    break
+
     async def _get_candidate_or_404(self, id: int, for_update: bool = False) -> IndexChangeModel:
         stmt = select(IndexChangeModel).where(
             IndexChangeModel.id == id,

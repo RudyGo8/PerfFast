@@ -107,6 +107,7 @@ const TYPE_LABEL_KEYS: Record<string, string> = {
   reject: "module_perf.audit.type.reject",
   sign: "module_perf.audit.type.sign",
   switch_identity: "module_perf.audit.type.switch_identity",
+  export: "module_perf.audit.type.export",
 };
 
 const RESULT_META: Record<AuditResult, { type: "success" | "danger"; labelKey: string }> = {

@@ -141,13 +141,25 @@
         >
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
-        <ElTooltip :content="t('module_perf.contractTarget.aiPending')" placement="top">
+        <ElTooltip
+          v-if="!editable"
+          :content="t('module_perf.contractAi.readOnlyHint')"
+          placement="top"
+        >
           <span>
             <ElButton disabled :icon="MagicStick">
               {{ t("module_perf.contractTarget.aiAssistant") }}
             </ElButton>
           </span>
         </ElTooltip>
+        <ElButton
+          v-else
+          :icon="MagicStick"
+          :disabled="!deptId || !periodId"
+          @click="aiPanel.visible = true"
+        >
+          {{ t("module_perf.contractTarget.aiAssistant") }}
+        </ElButton>
       </div>
 
       <!-- 字段规则：默认折叠，展开后是与行内单元格同源的完整锁定矩阵 -->
@@ -574,6 +586,25 @@
         </div>
       </template>
     </ElDialog>
+
+    <!-- P7.1/P7.2 编制顾问：推荐、检查与文档导入；采纳只写入本地草稿 -->
+    <PerfContractAiPanel
+      v-model="aiPanel.visible"
+      :dept-id="deptId"
+      :period-id="periodId"
+      :contract-id="contract?.id"
+      :targets="rows"
+      :allowed-types="indexWriteTypes"
+      :can-apply="canEditSheet"
+      @adopt="handleAiAdopt"
+    />
+    <!-- P7.3 提交前 RulePack 审查；阻断项与后端提交校验同源 -->
+    <PerfContractReviewDialog
+      v-model="reviewDialog.visible"
+      :review="reviewDialog.review"
+      :loading="reviewDialog.loading"
+      @proceed="proceedAfterReview"
+    />
   </div>
 </template>
 
@@ -601,6 +632,9 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { useTableStore } from "@stores";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
+import PerfContractAiPanel from "@/views/module_perf/contract/components/contract-ai-panel.vue";
+import PerfContractReviewDialog from "@/views/module_perf/contract/components/contract-review-dialog.vue";
+import PerfContractAiAPI, { type ContractAiReview } from "@/api/module_perf/contract-ai";
 import PerfContractAPI, {
   PERF_CONTRACT_API_READY,
   type ContractApprovalStatus,
@@ -787,6 +821,13 @@ const loading = ref(false);
 const loadError = ref(false);
 const saving = ref(false);
 const submitting = ref(false);
+const aiPanel = reactive({ visible: false });
+const reviewDialog = reactive<{
+  visible: boolean;
+  loading: boolean;
+  review: ContractAiReview | null;
+  contractId: number | null;
+}>({ visible: false, loading: false, review: null, contractId: null });
 /** 字段规则默认折叠，按需展开 */
 const matrixVisible = ref(false);
 const optionsLoading = ref(true);
@@ -1336,19 +1377,52 @@ async function handleSubmit(): Promise<void> {
     ElMessage.warning(t("module_perf.contractTarget.saveFirst"));
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      t("module_perf.contractTarget.submitConfirm", { dept: deptInfo.value?.dept_name ?? "" }),
-      t("module_perf.contractTarget.submit"),
-      {
-        type: "warning",
-        confirmButtonText: t("module_perf.contractTarget.confirm"),
-        cancelButtonText: t("module_perf.contractTarget.cancel"),
-      }
-    );
-  } catch {
-    return;
+
+  // P7.3：先跑确定性 RulePack 审查（无模型调用）；审查失败只提示，不阻断现有提交规则。
+  reviewDialog.contractId = contractId;
+  reviewDialog.review = null;
+  reviewDialog.visible = true;
+  const review = await loadContractReview(contractId);
+  if (review === null) {
+    reviewDialog.visible = false;
+    try {
+      await ElMessageBox.confirm(
+        t("module_perf.contractTarget.submitConfirm", { dept: deptInfo.value?.dept_name ?? "" }),
+        t("module_perf.contractTarget.submit"),
+        {
+          type: "warning",
+          confirmButtonText: t("module_perf.contractTarget.confirm"),
+          cancelButtonText: t("module_perf.contractTarget.cancel"),
+        }
+      );
+    } catch {
+      return;
+    }
+    await doSubmit(contractId);
   }
+}
+
+async function loadContractReview(contractId: number): Promise<ContractAiReview | null> {
+  reviewDialog.loading = true;
+  try {
+    const res = await PerfContractAiAPI.review({ contract_id: contractId });
+    reviewDialog.review = res.data.data;
+    return res.data.data;
+  } catch {
+    ElMessage.warning(t("module_perf.contractAi.reviewFailed"));
+    return null;
+  } finally {
+    reviewDialog.loading = false;
+  }
+}
+
+async function proceedAfterReview(): Promise<void> {
+  const contractId = reviewDialog.contractId;
+  reviewDialog.visible = false;
+  if (contractId) await doSubmit(contractId);
+}
+
+async function doSubmit(contractId: number): Promise<void> {
   if (!canSubmit.value || contract.value?.id !== contractId) return;
   submitting.value = true;
   try {
@@ -1360,6 +1434,26 @@ async function handleSubmit(): Promise<void> {
   } finally {
     submitting.value = false;
   }
+}
+
+/** AI 采纳只写本地草稿：类型越权或来源不可写时跳过，最终以服务端保存校验为准。 */
+function handleAiAdopt(items: Partial<PerfContractTargetItem>[]): void {
+  if (!canEditSheet.value) return;
+  const added: TargetRow[] = [];
+  for (const item of items) {
+    const type = item.index_type ?? "";
+    if (indexWriteTypes.value && type && !indexWriteTypes.value.includes(type)) continue;
+    const source = (item.source ?? "manual") as ContractTargetSource;
+    if (source === "library" && !canAddLibrary.value) continue;
+    if (source !== "library" && !canAddManual.value) continue;
+    added.push(newRow(source, item as Partial<TargetRow>));
+  }
+  if (!added.length) {
+    ElMessage.warning(t("module_perf.contractAi.adoptSkipped"));
+    return;
+  }
+  rows.value = [...rows.value, ...added];
+  ElMessage.success(t("module_perf.contractAi.adoptedCount", { count: added.length }));
 }
 
 function resolveError(error: unknown, fallback: string): string {

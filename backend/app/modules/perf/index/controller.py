@@ -23,7 +23,10 @@ from .schema import (
     IndexApproveSchema,
     IndexChangeOutSchema,
     IndexChangeQueryParam,
+    IndexChangeStatsSchema,
+    IndexContractRefSchema,
     IndexCreateSchema,
+    IndexDeleteSchema,
     IndexDuplicateOutSchema,
     IndexMetaOutSchema,
     IndexOutSchema,
@@ -36,6 +39,7 @@ from .schema import (
     PendingIndexCreateSchema,
     PendingIndexOutSchema,
     PendingIndexQueryParam,
+    PendingIndexStatisticsSchema,
     PendingIndexSubmitSchema,
     PendingIndexUpdateSchema,
 )
@@ -87,7 +91,7 @@ async def get_index_meta_controller(
 
 @PerfIndexRouter.get("/duplicate", summary="指标名称查重", response_model=ResponseSchema[IndexDuplicateOutSchema])
 async def check_index_duplicate_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add", "module_perf:index:submit"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query", "module_perf:index:add", "module_perf:index:submit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     name: Annotated[str, Query(min_length=1, max_length=500, description="指标名称")],
 ) -> JSONResponse:
@@ -115,6 +119,16 @@ async def get_index_versions_controller(
     return SuccessResponse(data=result, msg="查询指标版本成功")
 
 
+@PerfIndexRouter.get("/contract-refs/{id}", summary="查询指标近两期经营合约引用", response_model=ResponseSchema[list[IndexContractRefSchema]])
+async def get_index_contract_refs_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="指标ID", ge=1)],
+) -> JSONResponse:
+    result: list[IndexContractRefSchema] = await IndexLibraryService(auth, db).contract_refs(id=id)
+    return SuccessResponse(data=result, msg="查询指标合约引用成功")
+
+
 @PerfIndexRouter.post("/create", status_code=status.HTTP_201_CREATED, summary="提交指标新增申请", response_model=ResponseSchema[IndexChangeOutSchema])
 async def create_index_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:add"]))],
@@ -136,14 +150,17 @@ async def update_index_controller(
     return SuccessResponse(data=result, msg="指标修改申请已提交审批")
 
 
-@PerfIndexRouter.delete("/delete", summary="提交指标删除申请", response_model=ResponseSchema[dict])
+@PerfIndexRouter.delete("/delete", summary="提交指标废弃申请", response_model=ResponseSchema[dict])
 async def delete_index_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:delete"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    ids: Annotated[list[int], Body(description="指标ID列表")],
+    data: Annotated[IndexDeleteSchema, Body(description="指标废弃申请参数")],
 ) -> JSONResponse:
-    count: int = await IndexLibraryService(auth, db).delete_applications(ids=ids)
-    return SuccessResponse(data={"count": count}, msg=f"已提交 {count} 条指标删除申请")
+    change_nos: list[str] = await IndexLibraryService(auth, db).delete_applications(ids=data.ids, reason=data.reason)
+    return SuccessResponse(
+        data={"count": len(change_nos), "change_nos": change_nos},
+        msg=f"已提交 {len(change_nos)} 条指标废弃申请",
+    )
 
 
 # ============================ 指标变更审批 ============================
@@ -160,6 +177,15 @@ async def get_index_change_list_controller(
         search=search,
     )
     return SuccessResponse(data=result, msg="查询指标变更审批列表成功")
+
+
+@PerfIndexRouter.get("/change/stats", summary="查询指标审批中心统计", response_model=ResponseSchema[IndexChangeStatsSchema])
+async def get_index_change_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:review"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result: IndexChangeStatsSchema = await IndexChangeService(auth, db).stats()
+    return SuccessResponse(data=result, msg="查询指标审批统计成功")
 
 
 @PerfIndexRouter.get("/change/detail/{id}", summary="查询指标变更审批详情", response_model=ResponseSchema[IndexChangeOutSchema])
@@ -179,7 +205,10 @@ async def approve_index_change_controller(
     data: Annotated[IndexApproveSchema, Body(description="审批通过参数")],
 ) -> JSONResponse:
     result: IndexChangeOutSchema = await IndexChangeService(auth, db).approve(
-        id=data.id, round_no=data.round, legacy_only="module_perf:index:approve" not in auth.permissions
+        id=data.id,
+        round_no=data.round,
+        legacy_only="module_perf:index:approve" not in auth.permissions,
+        comment=data.comment,
     )
     return SuccessResponse(data=result, msg="审批通过成功")
 
@@ -241,6 +270,15 @@ async def get_pending_index_list_controller(
         search=search,
     )
     return SuccessResponse(data=result, msg="查询待确认指标列表成功")
+
+
+@PerfIndexRouter.get("/pending/statistics", summary="待确认指标统计卡", response_model=ResponseSchema[PendingIndexStatisticsSchema])
+async def get_pending_index_statistics_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:index:pending"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result: PendingIndexStatisticsSchema = await PendingIndexService(auth, db).statistics()
+    return SuccessResponse(data=result, msg="查询待确认指标统计成功")
 
 
 @PerfIndexRouter.post("/pending/create", status_code=status.HTTP_201_CREATED, summary="新建待确认指标", response_model=ResponseSchema[PendingIndexOutSchema])

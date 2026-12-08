@@ -40,6 +40,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
     from app.modules.ai.agent.worker import start_agent_worker
     from app.modules.perf.ai_tools import register_perf_tools
     register_perf_tools()
+    # 批量诊断走持久任务队列：启动时登记业务任务执行器，worker 按 kind 分发。
+    from app.modules.perf.index_ai.batch import register_health_batch_runner
+    register_health_batch_runner()
+    # P7：合约文档解析与审核简报同样走持久任务队列，按 kind 分发。
+    from app.modules.perf.contract_ai.task import register_contract_ai_runners
+    register_contract_ai_runners()
     await start_agent_worker()
     start_loop_lag_sampler()
 

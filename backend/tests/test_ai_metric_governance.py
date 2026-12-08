@@ -4,18 +4,19 @@
 """
 
 from app.modules.perf.ai_tools import metric
+from app.modules.perf.index_ai.terms import overlap, terms
 
 
 def test_terms_split_chinese_bigrams_and_english_words():
-    terms = metric._terms("采购效率 P2P cycle")
-    assert "采购" in terms and "效率" in terms
-    assert "p2p" in terms and "cycle" in terms
+    result = terms("采购效率 P2P cycle")
+    assert "采购" in result and "效率" in result
+    assert "p2p" in result and "cycle" in result
 
 
 def test_overlap_is_bounded_and_zero_for_unrelated_text():
-    assert metric._overlap("采购效率", "采购效率") == 1.0
-    assert metric._overlap("采购效率", "库存周转") == 0.0
-    partial = metric._overlap("采购效率", "采购成本")
+    assert overlap("采购效率", "采购效率") == 1.0
+    assert overlap("采购效率", "库存周转") == 0.0
+    partial = overlap("采购效率", "采购成本")
     assert 0 < partial < 1
 
 
