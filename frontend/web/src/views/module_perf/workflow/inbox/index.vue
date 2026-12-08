@@ -71,6 +71,7 @@ defineOptions({
 import { useIntervalFn } from "@vueuse/core";
 import { computed, h, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import { ElTag } from "element-plus";
 import PerfInboxAPI, {
   type PerfInboxCounts,
@@ -90,6 +91,7 @@ import { useTable } from "@/hooks/core/useTable";
 import InboxDetailDrawer from "./modules/InboxDetailDrawer.vue";
 
 const { t } = useI18n();
+const route = useRoute();
 
 const activeKind = ref<PerfInboxKind>("todo");
 const counts = ref<PerfInboxCounts | null>(null);
@@ -438,7 +440,7 @@ const detailVisible = ref(false);
 const detailLoading = ref(false);
 const detail = ref<PerfInboxDetail | null>(null);
 
-async function openDetail(row: PerfInboxItem) {
+async function openDetail(row: Pick<PerfInboxItem, "biz_type" | "biz_id" | "instance_id">) {
   detail.value = null;
   detailVisible.value = true;
   detailLoading.value = true;
@@ -449,10 +451,28 @@ async function openDetail(row: PerfInboxItem) {
       instance_id: row.instance_id ?? undefined,
     });
     detail.value = response.data.data;
+  } catch {
+    detailVisible.value = false;
   } finally {
     detailLoading.value = false;
   }
 }
+
+watch(
+  () => [
+    route.path,
+    route.query.approvalType,
+    route.query.approvalId,
+    route.query.approvalInstance,
+  ],
+  ([path, type, id, instance]) => {
+    if (path !== "/workflow/inbox" || typeof type !== "string") return;
+    if (typeof id !== "string" || !/^\d+$/.test(id)) return;
+    if (typeof instance !== "string" || !/^\d+$/.test(instance)) return;
+    void openDetail({ biz_type: type, biz_id: Number(id), instance_id: Number(instance) });
+  },
+  { immediate: true }
+);
 
 onMounted(async () => {
   await Promise.all([loadCounts(), loadMeta(), loadPeriodOptions()]);

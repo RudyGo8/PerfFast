@@ -12,9 +12,8 @@ import asyncio
 import os
 
 import pytest
-from sqlalchemy import func, select, text
-
 from ai_integration_support import auth_for, call_tool, pick_active_user, register_all_tools
+from sqlalchemy import text
 
 pytestmark = pytest.mark.skipif(
     os.getenv("AI_INTEGRATION_PG") != "1",

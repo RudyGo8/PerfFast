@@ -393,3 +393,4 @@ class WorkflowNotificationModel(MappedBase):
         ForeignKey("sys_user.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

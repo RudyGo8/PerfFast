@@ -68,6 +68,17 @@ export interface PerfInboxDeptOption {
   name: string;
 }
 
+export interface PerfApprovalNotification {
+  id: number;
+  title: string;
+  node_name: string;
+  role_code: string | null;
+  biz_type: string;
+  biz_id: number;
+  instance_id: number;
+  created_at: string;
+}
+
 export interface PerfInboxSummaryField {
   label: string;
   value: string;
@@ -115,6 +126,22 @@ export interface PerfInboxDetail {
 }
 
 const PerfInboxAPI = {
+  approvalNotifications() {
+    return request<ApiResponse<{ unread: number; items: PerfApprovalNotification[] }>>({
+      url: `${API_PATH}/approval-notifications`,
+      method: "get",
+      showErrorMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  markApprovalNotificationRead(id: number) {
+    return request<ApiResponse<null>>({
+      url: `${API_PATH}/approval-notifications/${id}/read`,
+      method: "post",
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
   list(kind: PerfInboxKind, query: PerfInboxQuery) {
     return request<ApiResponse<PageResult<PerfInboxItem>>>({
       url: `${API_PATH}/list`,

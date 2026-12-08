@@ -60,6 +60,22 @@ class InboxDeptOptionSchema(BaseModel):
     name: str
 
 
+class InboxApprovalNotificationSchema(BaseModel):
+    id: int
+    title: str
+    node_name: str
+    role_code: str | None
+    biz_type: str
+    biz_id: int
+    instance_id: int
+    created_at: DateTimeStr
+
+
+class InboxApprovalNotificationsSchema(BaseModel):
+    unread: int = 0
+    items: list[InboxApprovalNotificationSchema] = Field(default_factory=list)
+
+
 class InboxItemSchema(BaseModel):
     """统一任务条目（服务端分页，不含业务明细）。"""
 

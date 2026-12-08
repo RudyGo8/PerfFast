@@ -339,6 +339,10 @@
   },
   "notice": {
     "title": "通知",
+    "approvalTask": "待审批 · {node}",
+    "switchApprovalIdentity": "请在右上角切换到「{node}」对应的绩效身份后再打开",
+    "viewAnnouncements": "查看公告",
+    "viewApprovals": "查看审批待办",
     "btnRead": "标为已读",
     "bar": ["通知", "消息", "待办"],
     "empty": "暂无通知",

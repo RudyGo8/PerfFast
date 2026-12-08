@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, literal, select, union_all
+from sqlalchemy import func, literal, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
@@ -24,7 +24,20 @@ from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.interfaces import PersonRef
-from app.modules.perf.approval.model import ApprovalInstanceModel
+from app.modules.perf.approval.model import (
+    ApprovalInstanceModel,
+    ApprovalNodeModel,
+    WorkflowNotificationModel,
+    WorkflowOutboxModel,
+    WorkflowTaskModel,
+)
+from app.modules.perf.approval.workflow_constants import (
+    EVENT_TASK_CREATED,
+    INSTANCE_PENDING,
+    NODE_APPROVAL,
+    NODE_STATUS_PENDING,
+    TASK_PENDING,
+)
 from app.modules.perf.approval.workflow_identity import WorkflowPermissionChecker
 from app.modules.perf.org.scope import get_user_role_codes
 from app.modules.perf.period.model import PeriodModel
@@ -33,6 +46,8 @@ from app.modules.system.user.model import UserModel
 
 from .constants import INBOX_KINDS, KIND_CC, KIND_DONE, KIND_INITIATED, KIND_TODO
 from .schema import (
+    InboxApprovalNotificationSchema,
+    InboxApprovalNotificationsSchema,
     InboxCountSchema,
     InboxDeptOptionSchema,
     InboxDetailSchema,
@@ -148,6 +163,65 @@ class InboxService:
             .order_by(DeptModel.name, DeptModel.id)
         )
         return [InboxDeptOptionSchema(id=row.id, name=row.name) for row in rows]
+
+    async def approval_notifications(self) -> InboxApprovalNotificationsSchema:
+        """当前账号收到、尚未读取且仍待处理的审批任务。"""
+        notice = WorkflowNotificationModel
+        event = WorkflowOutboxModel
+        task = WorkflowTaskModel
+        node = ApprovalNodeModel
+        instance = ApprovalInstanceModel
+        rows = (await self.db.execute(
+            select(
+                notice.outbox_id.label("id"), notice.created_at, instance.biz_type,
+                instance.biz_id, instance.id.label("instance_id"),
+                task.assignee_role.label("role_code"),
+                func.coalesce(instance.biz_title, node.node_name, node.node_code).label("title"),
+                func.coalesce(node.node_name, node.node_code).label("node_name"),
+                func.count().over().label("unread"),
+            )
+            .select_from(notice)
+            .join(event, event.id == notice.outbox_id)
+            .join(task, task.id == event.payload["task_id"].as_integer())
+            .join(node, node.id == task.node_id)
+            .join(instance, instance.id == task.instance_id)
+            .where(
+                notice.recipient_id == self.auth.user.id,
+                notice.read_at.is_(None),
+                event.event_type == EVENT_TASK_CREATED,
+                task.assignee_id == notice.recipient_id,
+                task.status == TASK_PENDING,
+                task.round == instance.round,
+                task.is_deleted.is_(False),
+                node.node_type == NODE_APPROVAL,
+                node.status == NODE_STATUS_PENDING,
+                node.is_deleted.is_(False),
+                instance.status == INSTANCE_PENDING,
+                instance.is_deleted.is_(False),
+            )
+            .order_by(notice.created_at.desc(), notice.outbox_id.desc())
+            .limit(30)
+        )).mappings().all()
+        return InboxApprovalNotificationsSchema(
+            unread=rows[0]["unread"] if rows else 0,
+            items=[InboxApprovalNotificationSchema.model_validate(row) for row in rows],
+        )
+
+    async def mark_approval_notification_read(self, id: int) -> None:
+        """幂等确认本人通知，同时保留投递记录供待办页检测更新。"""
+        notice = WorkflowNotificationModel
+        await self.db.execute(
+            update(notice)
+            .where(
+                notice.outbox_id == id,
+                notice.recipient_id == self.auth.user.id,
+                notice.read_at.is_(None),
+                select(WorkflowOutboxModel.id).where(
+                    WorkflowOutboxModel.id == id, WorkflowOutboxModel.event_type == EVENT_TASK_CREATED,
+                ).exists(),
+            )
+            .values(read_at=datetime.now(UTC))
+        )
 
     async def detail(
         self,

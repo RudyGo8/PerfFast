@@ -6,7 +6,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Security
+from fastapi import APIRouter, Depends, Path, Query, Security
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from app.modules.perf.approval.workflow_notification import workflow_notificatio
 
 from .constants import PERM_INBOX_QUERY
 from .schema import (
+    InboxApprovalNotificationsSchema,
     InboxCountSchema,
     InboxDeptOptionSchema,
     InboxDetailSchema,
@@ -28,6 +29,32 @@ from .schema import (
 from .service import InboxService
 
 InboxRouter = APIRouter(route_class=OperationLogRoute, prefix="/inbox", tags=["审批待办中心"])
+
+
+@InboxRouter.get(
+    "/approval-notifications",
+    summary="查询我的未读审批通知",
+    response_model=ResponseSchema[InboxApprovalNotificationsSchema],
+)
+async def list_approval_notifications_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    return SuccessResponse(data=await InboxService(auth, db).approval_notifications())
+
+
+@InboxRouter.post(
+    "/approval-notifications/{id}/read",
+    summary="将我的审批通知标为已读",
+    response_model=ResponseSchema[None],
+)
+async def mark_approval_notification_read_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+) -> JSONResponse:
+    await InboxService(auth, db).mark_approval_notification_read(id)
+    return SuccessResponse()
 
 
 @InboxRouter.get(

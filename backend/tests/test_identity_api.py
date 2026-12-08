@@ -274,6 +274,11 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     assert test_client.get("/perf/dept/tree", headers=headers).status_code == 403
     dept_options = test_client.get("/perf/inbox/dept-options", params={"kind": "todo"}, headers=headers)
     assert dept_options.status_code == 200, dept_options.text
+    notifications = test_client.get("/perf/inbox/approval-notifications", headers=headers)
+    assert notifications.status_code == 200, notifications.text
+    assert notifications.json()["data"] == {"unread": 0, "items": []}
+    acknowledged = test_client.post("/perf/inbox/approval-notifications/101/read", headers=headers)
+    assert acknowledged.status_code == 200, acknowledged.text
     assert data["default_key"] == keys[0]
 
     switched = test_client.post(

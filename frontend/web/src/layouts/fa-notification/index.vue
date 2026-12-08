@@ -14,6 +14,26 @@
     </div>
 
     <ElScrollbar class="flex-1 min-h-0 overflow-y-scroll scrollbar-thin">
+      <ul v-if="noticeStore.approvalNotifications.length">
+        <li v-for="item in noticeStore.approvalNotifications" :key="item.id">
+          <button
+            type="button"
+            class="flex w-full items-center gap-3 px-3.5 py-3.5 text-left hover:bg-g-200/60"
+            @click="openApproval(item)"
+          >
+            <span class="flex-cc size-9 shrink-0 rounded-lg bg-danger/12 text-danger">
+              <FaSvgIcon class="text-lg" icon="ri:inbox-archive-line" />
+            </span>
+            <span class="min-w-0 grow">
+              <span class="block text-sm text-g-900">{{ item.title }}</span>
+              <span class="mt-1.5 block text-xs text-g-500">
+                {{ $t("notice.approvalTask", { node: item.node_name }) }} · {{ item.created_at }}
+              </span>
+            </span>
+            <span class="size-2 shrink-0 rounded-full bg-danger"></span>
+          </button>
+        </li>
+      </ul>
       <ul>
         <li
           v-for="(item, index) in noticeList"
@@ -37,7 +57,7 @@
 
       <!-- 空状态 -->
       <div
-        v-show="noticeList.length === 0"
+        v-show="noticeList.length === 0 && noticeStore.approvalNotifications.length === 0"
         class="h-full text-g-500 text-center bg-transparent! flex flex-col items-center justify-center mt-12"
       >
         <FaSvgIcon icon="system-uicons:inbox" class="text-5xl" />
@@ -45,9 +65,21 @@
       </div>
     </ElScrollbar>
 
-    <div class="box-border w-full px-3.5 pt-2 pb-3.5 shrink-0">
-      <ElButton class="w-full" @click="handleViewAll" v-ripple>
-        {{ $t("notice.viewAll") }}
+    <div class="box-border flex w-full shrink-0 gap-2 px-3.5 pt-2 pb-3.5">
+      <ElButton class="flex-1" @click="handleViewAll" v-ripple>
+        {{
+          $t(
+            noticeStore.approvalNotifications.length ? "notice.viewAnnouncements" : "notice.viewAll"
+          )
+        }}
+      </ElButton>
+      <ElButton
+        v-if="noticeStore.approvalNotifications.length"
+        class="flex-1"
+        @click="handleViewApprovals"
+        v-ripple
+      >
+        {{ $t("notice.viewApprovals") }}
       </ElButton>
     </div>
   </div>
@@ -55,14 +87,20 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
+import type { PerfApprovalNotification } from "@/api/module_perf/inbox";
 import { useNoticeStore } from "@/store/modules/notice.store";
+import { useUserStore } from "@/store/modules/user.store";
 
 defineOptions({ name: "FaNotification" });
 
 const router = useRouter();
+const { t } = useI18n();
 const noticeStore = useNoticeStore();
+const userStore = useUserStore();
 
 interface NoticeItem {
   id?: number;
@@ -111,10 +149,37 @@ const handleViewAll = () => {
   emit("update:value", false);
 };
 
+const handleViewApprovals = () => {
+  router.push("/workflow/inbox");
+  emit("update:value", false);
+};
+
 const handleMarkAsRead = (index: number) => {
   const item = noticeList.value[index];
   if (item) noticeStore.markAsRead(item.id);
 };
+
+async function openApproval(item: PerfApprovalNotification) {
+  const user = userStore.basicInfo;
+  if (item.role_code && !user.roles?.some((role) => role.duty_code === item.role_code)) {
+    ElMessage.warning(t("notice.switchApprovalIdentity", { node: item.node_name }));
+    return;
+  }
+  try {
+    await noticeStore.markApprovalNotificationRead(item.id);
+  } catch {
+    // 已读保存失败时仍打开单据，方便继续处理。
+  }
+  emit("update:value", false);
+  await router.push({
+    path: "/workflow/inbox",
+    query: {
+      approvalType: item.biz_type,
+      approvalId: String(item.biz_id),
+      approvalInstance: String(item.instance_id),
+    },
+  });
+}
 
 const showNotice = (open: boolean) => {
   if (open) {

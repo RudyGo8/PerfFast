@@ -14,7 +14,6 @@ import asyncio
 import os
 
 import pytest
-
 from ai_integration_support import auth_for, call_tool, pick_active_user, register_all_tools
 
 pytestmark = pytest.mark.skipif(

@@ -133,9 +133,10 @@
           @click="visibleNotice"
         >
           <ElBadge
-            v-if="noticeStore.total > 0"
-            :value="noticeStore.total > 99 ? '99+' : noticeStore.total"
+            v-if="noticeStore.bellUnread > 0"
+            :value="noticeStore.bellUnread"
             :max="99"
+            type="danger"
             class="absolute top-0 right-0"
           >
             <div class="size-1.5"></div>
@@ -186,7 +187,7 @@
 import { LanguageEnum, MenuTypeEnum } from "@/enums/appEnum";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { useFullscreen, useWindowSize } from "@vueuse/core";
+import { useFullscreen, useIntervalFn, useWindowSize } from "@vueuse/core";
 
 import {
   useSettingsStore,
@@ -200,6 +201,7 @@ import { languageOptions } from "@/locales";
 import { mittBus, themeAnimation } from "@utils";
 import { useCommon } from "@/hooks/core/useCommon";
 import { useHeaderBar } from "@/hooks/core/useHeaderBar";
+import { useAuth } from "@/hooks/core/useAuth";
 import { ElMessage } from "element-plus";
 import FaUserMenu from "./widgets/FaUserMenu.vue";
 
@@ -241,6 +243,18 @@ const { language } = storeToRefs(userStore);
 const { visibleMenus: menuList } = storeToRefs(menuStore);
 
 const showNotice = ref(false);
+const { hasAuth } = useAuth();
+const canLoadApprovals = computed(
+  () => shouldShowNotification.value && hasAuth("module_perf:inbox:query")
+);
+const refreshApprovalNotifications = () => {
+  if (canLoadApprovals.value && !document.hidden) void noticeStore.getApprovalNotifications();
+};
+useIntervalFn(refreshApprovalNotifications, 30_000);
+watch(canLoadApprovals, (allowed) => {
+  if (allowed) refreshApprovalNotifications();
+  else noticeStore.clearApprovalNotifications();
+});
 
 // 菜单类型判断
 const isLeftMenu = computed(() => menuType.value === MenuTypeEnum.LEFT);
@@ -253,11 +267,15 @@ const { isFullscreen, toggle: toggleFullscreen } = useFullscreen();
 onMounted(() => {
   initLanguage();
   document.addEventListener("click", bodyCloseNotice);
+  document.addEventListener("visibilitychange", refreshApprovalNotifications);
   noticeStore.getNotice();
+  refreshApprovalNotifications();
 });
 
 onUnmounted(() => {
   document.removeEventListener("click", bodyCloseNotice);
+  document.removeEventListener("visibilitychange", refreshApprovalNotifications);
+  noticeStore.clearApprovalNotifications();
 });
 
 /**
@@ -361,6 +379,7 @@ const bodyCloseNotice = (e: any): void => {
  */
 const visibleNotice = (): void => {
   showNotice.value = !showNotice.value;
+  if (showNotice.value) refreshApprovalNotifications();
 };
 </script>
 

@@ -21,6 +21,7 @@ from app.modules.perf.approval.model import (
     ApprovalInstanceModel,
     ApprovalLogModel,
     ApprovalNodeModel,
+    WorkflowNotificationModel,
     WorkflowOutboxModel,
     WorkflowTaskModel,
 )
@@ -308,6 +309,42 @@ async def test_department_options_follow_visible_inbox_items(db, super_auth):
     options = await service.dept_options(KIND_TODO)
     assert [(option.id, option.name) for option in options] == [(2, "研发部")]
     assert await service.dept_options(KIND_INITIATED) == []
+
+
+async def test_approval_notifications_are_unread_pending_and_recipient_scoped(db):
+    await _seed(db)
+    node = await db.get(ApprovalNodeModel, 2)
+    node.node_type = "APPROVAL"
+    for event_id, task_id, recipient, status in [
+        (100, 100, EMT_ID, "pending"),
+        (101, 101, EMT_ID, "approved"),
+        (102, 102, OWNER_ID, "pending"),
+    ]:
+        db.add_all([
+            WorkflowTaskModel(
+                id=task_id, instance_id=node.instance_id, node_id=node.id,
+                candidate_key=f"user:{recipient}:{task_id}", assignee_id=recipient, status=status,
+            ),
+            WorkflowOutboxModel(
+                id=event_id, aggregate_type="instance", aggregate_id=str(node.instance_id),
+                event_type="workflow.task.created", payload={"task_id": task_id}, dedup_key=f"task:{task_id}:created",
+            ),
+        ])
+        await db.flush()
+        db.add(WorkflowNotificationModel(outbox_id=event_id, recipient_id=recipient, created_at=BASE))
+    await db.flush()
+
+    service = InboxService(AuthSchema(user=CoreUserSchema(id=EMT_ID)), db)
+    result = await service.approval_notifications()
+    assert result.unread == 1
+    assert [(item.id, item.biz_id, item.instance_id) for item in result.items] == [(100, 200, 2)]
+    await service.mark_approval_notification_read(102)
+    other = InboxService(AuthSchema(user=CoreUserSchema(id=OWNER_ID)), db)
+    assert (await other.approval_notifications()).unread == 1
+
+    await service.mark_approval_notification_read(100)
+    await service.mark_approval_notification_read(100)
+    assert (await service.approval_notifications()).unread == 0
 
 
 async def test_contract_approval_flag_checks_current_identity(db):

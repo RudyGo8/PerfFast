@@ -28,9 +28,10 @@
  * @author FastapiAdmin Team
  */
 import { store } from "@stores";
+import PerfInboxAPI, { type PerfApprovalNotification } from "@/api/module_perf/inbox";
 import NoticeAPI, { NoticeTable } from "@/api/module_system/notice";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 export const useNoticeStore = defineStore(
   "noticeStore",
@@ -39,6 +40,12 @@ export const useNoticeStore = defineStore(
     const noticeList = ref<NoticeTable[]>([]);
     // 通知总数
     const total = ref(0);
+    const approvalNotifications = ref<PerfApprovalNotification[]>([]);
+    const approvalUnread = ref(0);
+    const bellUnread = computed(() => total.value + approvalUnread.value);
+    let approvalRequest: Promise<void> | undefined;
+    let approvalVersion = 0;
+    let approvalSession = 0;
     // 是否已加载通知
     const isNoticeLoaded = ref(false);
     // 已读通知ID集合（前端持久化，避免刷新后重复展示）
@@ -71,6 +78,45 @@ export const useNoticeStore = defineStore(
       noticeList.value = filtered;
       total.value = filtered.length;
       isNoticeLoaded.value = true;
+    }
+
+    function getApprovalNotifications() {
+      if (approvalRequest) return approvalRequest;
+      const version = approvalVersion;
+      const request = PerfInboxAPI.approvalNotifications()
+        .then(({ data }) => {
+          if (approvalVersion !== version) return;
+          approvalNotifications.value = data.data.items;
+          approvalUnread.value = data.data.unread;
+        })
+        .catch(() => {
+          // 后台轮询异常时保留最后一次成功结果。
+        })
+        .finally(() => {
+          if (approvalRequest === request) approvalRequest = undefined;
+        });
+      approvalRequest = request;
+      return request;
+    }
+
+    async function markApprovalNotificationRead(id: number) {
+      const session = approvalSession;
+      await PerfInboxAPI.markApprovalNotificationRead(id);
+      if (approvalSession !== session) return;
+      approvalVersion++;
+      approvalRequest = undefined;
+      if (approvalNotifications.value.some((item) => item.id === id)) {
+        approvalNotifications.value = approvalNotifications.value.filter((item) => item.id !== id);
+        approvalUnread.value = Math.max(0, approvalUnread.value - 1);
+      }
+    }
+
+    function clearApprovalNotifications() {
+      approvalSession++;
+      approvalVersion++;
+      approvalRequest = undefined;
+      approvalNotifications.value = [];
+      approvalUnread.value = 0;
     }
 
     /**
@@ -110,6 +156,7 @@ export const useNoticeStore = defineStore(
      * 清空用户通知信息（用于登出）
      */
     const clearUserInfo = () => {
+      clearApprovalNotifications();
       noticeList.value = [];
       total.value = 0;
       isNoticeLoaded.value = false;
@@ -119,9 +166,14 @@ export const useNoticeStore = defineStore(
     return {
       noticeList,
       total,
+      approvalNotifications,
+      bellUnread,
       isNoticeLoaded,
       readIds,
       getNotice,
+      getApprovalNotifications,
+      markApprovalNotificationRead,
+      clearApprovalNotifications,
       markAsRead,
       markAllAsRead,
       clearUserInfo,
