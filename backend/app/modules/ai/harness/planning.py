@@ -108,6 +108,27 @@ def validate_plan(
     return plan
 
 
+def plan_from_tools(
+    tools: list[str],
+    *,
+    registry: ToolRegistry,
+    allowed_tools: set[str],
+    scope: dict | None = None,
+    allowed_entities: frozenset[str] | None = None,
+) -> Plan:
+    """按意图给出的工具序列生成无依赖计划：互不依赖的步骤由执行器同批并行。"""
+    steps = [Step(step_id=f"s{index}", tool=name) for index, name in enumerate(dict.fromkeys(tools), start=1)]
+    if not steps:
+        raise ValueError("意图未给出可用工具")
+    return validate_plan(
+        Plan(steps=steps),
+        registry=registry,
+        allowed_tools=allowed_tools,
+        scope=scope,
+        allowed_entities=allowed_entities,
+    )
+
+
 async def propose_plan(
     model,
     *,

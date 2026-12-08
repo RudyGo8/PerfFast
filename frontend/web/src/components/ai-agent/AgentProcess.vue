@@ -80,9 +80,9 @@ function stepKey(step: AgentTraceStep) {
 function label(step: AgentTraceStep) {
   return step.node || step.tool || step.step_id || "步骤";
 }
-/** 状态与原因同时展示：只给原因会让用户分不清这一步是失败还是被跳过。 */
+/** 智能体、状态与原因同时展示：用户能区分哪一步由哪个专业智能体执行、失败还是被跳过。 */
 function meta(step: AgentTraceStep) {
-  const parts = [STATUS_LABELS[step.status || ""], step.error_type].filter(Boolean);
+  const parts = [step.agent, STATUS_LABELS[step.status || ""], step.error_type].filter(Boolean);
   if (parts.length) return parts.join(" · ");
   return step.duration_ms == null ? "" : `${(step.duration_ms / 1000).toFixed(1)}s`;
 }

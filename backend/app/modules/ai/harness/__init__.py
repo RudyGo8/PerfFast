@@ -32,7 +32,8 @@ from app.modules.ai.harness.evidence import (
     register_knowledge_extractor,
 )
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, IntentRule, clarification_message
-from app.modules.ai.harness.planning import Plan, ResultBinding, Step, propose_plan, validate_plan
+from app.modules.ai.harness.planning import Plan, ResultBinding, Step, plan_from_tools, propose_plan, validate_plan
+from app.modules.ai.harness.skills import SkillCatalog
 from app.modules.ai.harness.runtime import (
     build_model,
     build_planned_workflow,
@@ -61,7 +62,9 @@ __all__ = [
     "clarification_message",
     "Plan",
     "ResultBinding",
+    "SkillCatalog",
     "Step",
+    "plan_from_tools",
     "propose_plan",
     "validate_plan",
     "build_model",

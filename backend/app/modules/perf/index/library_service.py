@@ -18,6 +18,7 @@ from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
+from app.utils.excel_util import ExcelUtil
 
 from .change_service import (
     acquire_transaction_lock,
@@ -72,6 +73,15 @@ from .workflow_adapter import (
     start_index_change_workflow,
 )
 
+EXPORT_ROW_LIMIT = 20000
+
+# 列表与导出共用的排序，页面顺序与台账顺序保持一致
+_LIBRARY_ORDER = (
+    IndexLibraryModel.sort_order.asc(),
+    IndexLibraryModel.name.asc(),
+    IndexLibraryModel.id.asc(),
+)
+
 
 def usable_index_conditions(now: datetime):
     """指标可被新业务引用的统一 SQL 条件。"""
@@ -90,12 +100,8 @@ class IndexLibraryService:
         self.auth = auth
         self.db = db
 
-    async def page(
-        self,
-        page_no: int = 1,
-        page_size: int = 10,
-        search: IndexQueryParam | None = None,
-    ) -> PageResultSchema[IndexOutSchema]:
+    def _conditions(self, search: IndexQueryParam | None) -> list[Any]:
+        """列表与导出共用的筛选条件，保证台账与页面口径一致。"""
         conditions = [IndexLibraryModel.is_deleted.is_(False)]  # noqa: E712
         if search:
             if search.keyword:
@@ -133,12 +139,22 @@ class IndexLibraryService:
                         IndexLibraryModel.depts == INDEX_DEPTS_GENERAL,
                     )
                 )
+            if search.source_dept_id is not None:
+                conditions.append(IndexLibraryModel.source_dept_id == search.source_dept_id)
+        return conditions
 
+    async def page(
+        self,
+        page_no: int = 1,
+        page_size: int = 10,
+        search: IndexQueryParam | None = None,
+    ) -> PageResultSchema[IndexOutSchema]:
+        conditions = self._conditions(search)
         total = (await self.db.execute(select(func.count()).select_from(IndexLibraryModel).where(*conditions))).scalar() or 0
         stmt = (
             select(IndexLibraryModel)
             .where(*conditions)
-            .order_by(IndexLibraryModel.sort_order.asc(), IndexLibraryModel.name.asc(), IndexLibraryModel.id.asc())
+            .order_by(*_LIBRARY_ORDER)
             .offset((page_no - 1) * page_size)
             .limit(page_size)
         )
@@ -150,6 +166,57 @@ class IndexLibraryService:
             has_next=page_no * page_size < total,
             items=await self._to_out_list(rows),
         )
+
+    async def export_list(self, search: IndexQueryParam | None = None) -> bytes:
+        """按当前筛选条件导出指标台账（xlsx，最多 `EXPORT_ROW_LIMIT` 行）。"""
+        rows = (
+            await self.db.execute(
+                select(IndexLibraryModel)
+                .where(*self._conditions(search))
+                .order_by(*_LIBRARY_ORDER)
+                .limit(EXPORT_ROW_LIMIT)
+            )
+        ).scalars().all()
+        if not rows:
+            raise CustomException(msg="当前条件下没有可导出的指标", code=RET.NOT_FOUND.code)
+
+        items = await self._to_out_list(rows)
+        data: list[dict[str, Any]] = [
+            {
+                "code": item.code or "",
+                "name": item.name,
+                "index_type": item.index_type,
+                "attribute": item.attribute or "",
+                "depts": item.depts or "",
+                "source_dept_name": item.source_dept_name or "",
+                "usage_count": item.usage_count,
+                "status": "启用" if item.status == 0 else "停用",
+                "effective_at": item.effective_at or "",
+                "creator_name": item.creator_name or "",
+                "version": f"v{item.version}",
+                "definition": item.definition or "",
+                "target_ref": item.target_ref or "",
+                "history": item.history or "",
+            }
+            for item in items
+        ]
+        mapping = {
+            "code": "指标编号",
+            "name": "指标名称",
+            "index_type": "指标类型",
+            "attribute": "指标属性",
+            "depts": "推荐应用组织",
+            "source_dept_name": "取数源",
+            "usage_count": "历史使用频次",
+            "status": "状态",
+            "effective_at": "生效时间",
+            "creator_name": "创建人",
+            "version": "版本",
+            "definition": "指标定义与计算公式",
+            "target_ref": "目标参考",
+            "history": "历史沿革",
+        }
+        return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
 
     async def detail(self, id: int) -> IndexOutSchema:
         row = await self._get_or_404(id)

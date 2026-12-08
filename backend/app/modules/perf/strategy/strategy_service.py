@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, cast
 
-from sqlalchemy import Select, and_, func, or_, select, tuple_
+from sqlalchemy import Select, and_, func, or_, select, true, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -263,15 +263,32 @@ class StrategyService:
         for row in l1_rows:
             l1_by_strategy[row.strategy_id].append(row)
 
-        if query.level != "full":
+        if query.level == "strategy_only":
             nodes = [
                 self._build_strategy_node(row, l1_by_strategy.get(row.id, []), latest_tracking)
                 for row in strategies
             ]
-            if query.level == "strategy_only":
-                for node in nodes:
-                    node.children = []
+            for node in nodes:
+                node.children = []
             return nodes
+
+        if query.level != "full":
+            # 两层懒加载首屏：只带一级策略与下属数量，二级策略由 l2_children 按需加载
+            child_counts = await self._l2_child_counts([row.id for row in l1_rows], query)
+            if query.dept_name:
+                # 部门筛选后只保留有承接二级策略的一级策略与战略（与 full 层级同口径）
+                l1_rows = [row for row in l1_rows if child_counts.get(row.id, 0)]
+                visible_strategy_ids = {row.strategy_id for row in l1_rows}
+                strategies = [row for row in strategies if row.id in visible_strategy_ids]
+                l1_by_strategy = defaultdict(list)
+                for row in l1_rows:
+                    l1_by_strategy[row.strategy_id].append(row)
+            return [
+                self._build_strategy_node(
+                    row, l1_by_strategy.get(row.id, []), latest_tracking, child_counts=child_counts
+                )
+                for row in strategies
+            ]
 
         l2_rows: list[StrategyL2Model] = []
         if l1_rows:
@@ -614,6 +631,7 @@ class StrategyService:
         l2_by_l1: dict[int, list[StrategyL2Model]] | None = None,
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
         index_map: dict[int, StrategyIndexRefSchema] | None = None,
+        child_counts: dict[int, int] | None = None,
     ) -> StrategyOutSchema:
         """组装战略节点：进度取下属一级策略平均，风险取最高严重度（妙搭同口径）。"""
         percents = [latest_tracking[item.id].progress_percent if item.id in latest_tracking else 0 for item in own_l1]
@@ -632,7 +650,8 @@ class StrategyService:
         node.risk_status = risk
         node.children = [
             self._build_l1_node(
-                item, (l2_by_l1 or {}).get(item.id, []), latest_tracking.get(item.id), dept_map, index_map
+                item, (l2_by_l1 or {}).get(item.id, []), latest_tracking.get(item.id), dept_map, index_map,
+                child_count=(child_counts or {}).get(item.id, 0),
             )
             for item in own_l1
         ]
@@ -645,6 +664,7 @@ class StrategyService:
         latest: StrategyL1TrackingModel | None,
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
         index_map: dict[int, StrategyIndexRefSchema] | None = None,
+        child_count: int = 0,
     ) -> StrategyL1OutSchema:
         node = self._l1_out(row)
         node.reported = latest is not None
@@ -661,14 +681,70 @@ class StrategyService:
                 quarterly_target=latest.quarterly_target,
                 quarterly_actual=latest.quarterly_actual,
             )
-        children: list[StrategyL2OutSchema] = []
-        for item in l2_rows:
-            child = StrategyL2OutSchema.model_validate(item)
-            child.depts = (dept_map or {}).get(item.id, [])
-            child.index = (index_map or {}).get(item.id)
-            children.append(child)
-        node.children = children
+        node.child_count = child_count or len(l2_rows)
+        node.children = self._l2_nodes(l2_rows, dept_map or {}, index_map or {})
         return node
+
+    @staticmethod
+    def _l2_nodes(
+        rows: list[StrategyL2Model],
+        dept_map: dict[int, list[StrategyDeptRefSchema]],
+        index_map: dict[int, StrategyIndexRefSchema],
+    ) -> list[StrategyL2OutSchema]:
+        """二级策略行 → 响应节点（补承接部门与已绑定指标）；树接口与按需加载接口共用。"""
+        nodes: list[StrategyL2OutSchema] = []
+        for item in rows:
+            child = StrategyL2OutSchema.model_validate(item)
+            child.depts = dept_map.get(item.id, [])
+            child.index = index_map.get(item.id)
+            nodes.append(child)
+        return nodes
+
+    async def _l2_child_counts(self, l1_ids: list[int], query: StrategyTreeQueryParam) -> dict[int, int]:
+        """一级策略 → 下属二级策略数；筛选口径与 full 层级完全一致。"""
+        if not l1_ids:
+            return {}
+        rows = (
+            await self.db.execute(
+                select(StrategyL2Model.level1_id, func.count())
+                .where(StrategyL2Model.level1_id.in_(l1_ids), *self._active_l2_filters(query))
+                .group_by(StrategyL2Model.level1_id)
+            )
+        ).all()
+        return {level1_id: int(count) for level1_id, count in rows}
+
+    async def l2_children(
+        self, l1_ids: list[int], *, include_inactive: bool = False, dept_name: str | None = None
+    ) -> dict[int, list[StrategyL2OutSchema]]:
+        """按需查询若干一级策略下的二级策略（含承接部门与指标），按一级策略 ID 分组。
+
+        树表格展开与指标关联弹窗调用，避免为看一个节点加载整棵树；同时展开多个节点时
+        合并成一次查询。筛选口径与 `tree(level="full")` 中对应节点一致（`include_inactive` / `dept_name`）。
+        """
+        rows = (
+            await self.db.scalars(
+                select(StrategyL2Model)
+                .where(
+                    StrategyL2Model.level1_id.in_(l1_ids),
+                    *self._active_l2_filters(
+                        StrategyTreeQueryParam(include_inactive=include_inactive, dept_name=dept_name)
+                    ),
+                )
+                .order_by(
+                    StrategyL2Model.level1_id, StrategyL2Model.sort_order.asc(), StrategyL2Model.id.asc()
+                )
+            )
+        ).all()
+        ids = [row.id for row in rows]
+        nodes = self._l2_nodes(rows, await self._l2_dept_map(ids), await self._l2_index_map(ids))
+        result: dict[int, list[StrategyL2OutSchema]] = {l1_id: [] for l1_id in l1_ids}
+        for node in nodes:
+            result[node.level1_id].append(node)
+        return result
+
+    async def filter_options(self) -> StrategyDashboardOptions:
+        """策略管理页筛选项：只查周期与人员/部门选项，不跑仪表盘的统计与明细。"""
+        return await self._dashboard_options(await self.tracking_periods())
 
     async def _l2_dept_map(self, l2_ids: list[int]) -> dict[int, list[StrategyDeptRefSchema]]:
         """批量取二级策略 → 承接部门，避免树接口按节点逐条查询。"""
@@ -699,7 +775,9 @@ class StrategyService:
         rows = (
             await self.db.execute(
                 select(
-                    StrategyL2Model.id, IndexLibraryModel,
+                    StrategyL2Model.id,
+                    IndexLibraryModel.id, IndexLibraryModel.uuid, IndexLibraryModel.version,
+                    IndexLibraryModel.code, IndexLibraryModel.name,
                     and_(*usable_index_conditions(datetime.now(UTC))).label("usable"),
                 )
                 .outerjoin(IndexLibraryModel, IndexLibraryModel.id == StrategyL2Model.index_id)
@@ -708,11 +786,10 @@ class StrategyService:
         ).all()
         return {
             l2_id: StrategyIndexRefSchema(
-                id=index.id, uuid=index.uuid, version=index.version,
-                code=index.code, name=index.name, usable=bool(usable),
+                id=index_id, uuid=uuid, version=version, code=code, name=name, usable=bool(usable),
             )
-            for l2_id, index, usable in rows
-            if index is not None
+            for l2_id, index_id, uuid, version, code, name, usable in rows
+            if index_id is not None
         }
 
     # ==================== 季度跟踪 ====================
@@ -811,51 +888,57 @@ class StrategyService:
             .outerjoin(StrategyL1TrackingModel, and_(*join_conditions))
             .where(*conditions)
         )
-        total = int(await self.db.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0)
         offset = (page_no - 1) * page_size
-        if total == 0:
-            return PageResultSchema[StrategyTrackingOutSchema](
-                page_no=page_no, page_size=page_size, total=0, has_next=False, items=[]
+        # 下属二级策略数 / 已绑指标数：按行关联子查询，随列表一次取回
+        index_stats = (
+            select(
+                func.count().label("level2_count"),
+                func.count().filter(StrategyL2Model.index_id.is_not(None)).label("index_bound_count"),
             )
-
+            .where(
+                StrategyL2Model.level1_id == StrategyL1Model.id,
+                StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active",
+            )
+            .lateral()
+        )
+        # 列表 + 总数 + 更新人姓名 + 指标关联统计一次往返取回：窗口函数算总数；
+        # 只有翻到空页（页码越界）才补一次计数，total 语义与单独计数一致。
         rows = (
             await self.db.execute(
-                select(StrategyL1Model, StrategyModel.name, StrategyL1TrackingModel)
+                select(
+                    StrategyL1Model, StrategyModel.name, StrategyL1TrackingModel, UserModel.name,
+                    index_stats.c.level2_count, index_stats.c.index_bound_count,
+                    func.count().over().label("total"),
+                )
                 .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
                 .outerjoin(StrategyL1TrackingModel, and_(*join_conditions))
+                .outerjoin(
+                    UserModel,
+                    UserModel.id == func.coalesce(
+                        StrategyL1TrackingModel.updated_id, StrategyL1TrackingModel.created_id
+                    ),
+                )
+                .outerjoin(index_stats, true())
                 .where(*conditions)
                 .order_by(StrategyL1Model.sort_order.asc(), StrategyL1Model.id.asc())
                 .offset(offset)
                 .limit(page_size)
             )
         ).all()
+        total = int(rows[0].total) if rows else 0
+        if not rows and page_no > 1:
+            total = int(await self.db.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0)
+        if total == 0:
+            return PageResultSchema[StrategyTrackingOutSchema](
+                page_no=page_no, page_size=page_size, total=0, has_next=False, items=[]
+            )
 
         items: list[StrategyTrackingOutSchema] = []
-        l1_ids = [l1.id for l1, _, _ in rows]
-        index_stats = {
-            row[0]: (row[1], row[2])
-            for row in (await self.db.execute(
-                select(
-                    StrategyL2Model.level1_id,
-                    func.count(),
-                    func.count().filter(StrategyL2Model.index_id.is_not(None)),
-                )
-                .where(
-                    StrategyL2Model.level1_id.in_(l1_ids),
-                    StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active",
-                )
-                .group_by(StrategyL2Model.level1_id)
-            )).all()
-        } if l1_ids else {}
-        user_names = await self._user_name_map({
-            tracking.updated_id or tracking.created_id
-            for _, _, tracking in rows if tracking is not None
-        })
-        for l1, strategy_name, tracking in rows:
+        for l1, strategy_name, tracking, updated_by_name, level2_count, index_bound_count, _total in rows:
             default_target = (
                 getattr(l1, f"{quarter}_target") if quarter in ("q1", "q2", "q3", "q4") else l1.annual_target
             )
-            level2_count, index_bound_count = index_stats.get(l1.id, (0, 0))
+            level2_count, index_bound_count = int(level2_count or 0), int(index_bound_count or 0)
             # 编辑者按部门授权，只能编辑本部门已建立的跟踪行；一级策略级（dept_id 为空）行
             # 影响多个承接部门，编辑者不能改（避免 A 部门改到 B 部门的结果）。
             row_editable = maintainer or bool(
@@ -867,7 +950,7 @@ class StrategyService:
                     uuid=tracking.uuid if tracking else None,
                     created_time=tracking.created_time if tracking else None,
                     updated_time=tracking.updated_time if tracking else None,
-                    updated_by_name=user_names.get(tracking.updated_id or tracking.created_id) if tracking else None,
+                    updated_by_name=updated_by_name,
                     strategy_l1_id=l1.id,
                     strategy_l1_name=l1.name,
                     strategy_name=strategy_name,

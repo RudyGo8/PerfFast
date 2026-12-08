@@ -21,6 +21,7 @@ from .strategy_schema import (
     StrategyContractOptionSchema,
     StrategyCreateSchema,
     StrategyDashboardDetail,
+    StrategyDashboardOptions,
     StrategyDashboardOut,
     StrategyDashboardQuery,
     StrategyDashboardRow,
@@ -102,6 +103,15 @@ async def get_strategy_tree_controller(
     return SuccessResponse(data=result, msg="查询战略树成功")
 
 
+@PerfStrategyRouter.get("/filter-options", summary="查询策略筛选选项", response_model=ResponseSchema[StrategyDashboardOptions])
+async def get_strategy_filter_options_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result: StrategyDashboardOptions = await StrategyService(auth, db).filter_options()
+    return SuccessResponse(data=result, msg="查询策略筛选选项成功")
+
+
 @PerfStrategyRouter.get("/stats", summary="查询战略地图统计", response_model=ResponseSchema[StrategyStatsOutSchema])
 async def get_strategy_stats_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
@@ -161,6 +171,20 @@ async def update_strategy_l1_controller(
 ) -> JSONResponse:
     result: StrategyL1OutSchema = await StrategyService(auth, db).update_l1(id=id, data=data)
     return SuccessResponse(data=result, msg="修改一级策略成功")
+
+
+@PerfStrategyRouter.get("/l2/children", summary="按需查询二级策略", response_model=ResponseSchema[dict[int, list[StrategyL2OutSchema]]])
+async def get_strategy_l2_children_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    level1_ids: Annotated[list[int], Query(min_length=1, max_length=200, description="一级策略ID列表")],
+    include_inactive: Annotated[bool, Query(description="包含已停用的二级策略")] = False,
+    dept_name: Annotated[str | None, Query(max_length=200, description="承接部门名称（模糊匹配，与树接口同口径）")] = None,
+) -> JSONResponse:
+    result: dict[int, list[StrategyL2OutSchema]] = await StrategyService(auth, db).l2_children(
+        level1_ids, include_inactive=include_inactive, dept_name=dept_name
+    )
+    return SuccessResponse(data=result, msg="查询二级策略成功")
 
 
 @PerfStrategyRouter.delete("/l1/{id}", summary="删除一级策略", response_model=ResponseSchema[dict])

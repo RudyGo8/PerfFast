@@ -34,6 +34,13 @@ export interface AgentTrace {
   steps?: AgentTraceStep[];
   verification_status?: string;
   verification?: AgentEvidenceItem[];
+  /** 规划方式：fast 表示按意图直接生成计划，model 表示由模型规划。 */
+  plan_mode?: "fast" | "model" | "provider" | "none";
+  /** 本轮参与的专业智能体。 */
+  agents?: string[];
+  skills?: string[];
+  /** 回答来源：deterministic/evidence 为服务端确定文本，verified 通过数值核验，fallback 为回退。 */
+  grounding?: string;
   error?: string;
 }
 
@@ -45,13 +52,16 @@ export interface AgentPlanStep {
   error_type?: string;
   duration_ms?: number;
   dependencies?: string[];
+  /** 承担该步骤的专业智能体。 */
+  agent?: string;
 }
 
 export interface AgentTraceStep {
-  type: "step" | "tool";
+  type: "step" | "tool" | "agent";
   step_id?: string;
   tool?: string;
   node?: string;
+  agent?: string;
   status?: string;
   duration_ms?: number;
   error?: string;

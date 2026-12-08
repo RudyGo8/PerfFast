@@ -38,11 +38,11 @@ const newId = () => `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}
 
 function mergeStep(target: AgentChatMessage, step: AgentTraceStep) {
   const list = target.steps ?? [];
-  const key = `${step.type}:${step.step_id ?? ""}:${step.tool ?? ""}`;
-  const index = list.findIndex(
-    (item) => `${item.type}:${item.step_id ?? ""}:${item.tool ?? ""}` === key
-  );
-  if (index >= 0) list[index] = { ...list[index], ...step };
+  // 同一步骤的 step/tool/agent 事件合并成一行；智能体调度事件只补充归属，不新增行。
+  const key = (item: AgentTraceStep) => `${item.step_id ?? ""}:${item.tool ?? ""}`;
+  const index = list.findIndex((item) => key(item) === key(step));
+  const existing = index >= 0 ? list[index] : undefined;
+  if (existing) list[index] = { ...existing, ...step, type: existing.type };
   else list.push(step);
   target.steps = [...list];
 }
@@ -248,7 +248,33 @@ export const useAgentStore = defineStore("agentStore", () => {
       page_context: { ...contextPayload(), ...extraContext },
     };
 
+    // 流式正文按动画帧合并刷新：分片只进缓冲，每帧最多触发一次 Markdown 重渲染。
+    let buffered = "";
+    let frame: number | null = null;
+    const flush = () => {
+      frame = null;
+      if (!buffered) return;
+      assistant.content += buffered;
+      buffered = "";
+    };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(flush)
+          : (setTimeout(flush, 16) as unknown as number);
+    };
+    const cancelFrame = () => {
+      if (frame === null) return;
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+      else clearTimeout(frame);
+      frame = null;
+    };
+
     const finish = () => {
+      // 收尾前必须落盘最后一帧缓冲，否则流式正文与最终答案不一致。
+      cancelFrame();
+      flush();
       assistant.pending = false;
       busy.value = false;
       controller = null;
@@ -262,8 +288,10 @@ export const useAgentStore = defineStore("agentStore", () => {
           onEvent(event) {
             if (event.type === "intent")
               assistant.trace = { ...(assistant.trace ?? {}), intent: event.intent };
+            else if (event.type === "skills")
+              assistant.trace = { ...(assistant.trace ?? {}), skills: event.names ?? [] };
             else if (event.type === "plan") assistant.plan = event.steps ?? [];
-            else if (event.type === "step" || event.type === "tool")
+            else if (event.type === "step" || event.type === "tool" || event.type === "agent")
               mergeStep(assistant, event as AgentTraceStep);
             else if (event.type === "evidence") {
               assistant.evidence = event.items ?? [];
@@ -278,7 +306,14 @@ export const useAgentStore = defineStore("agentStore", () => {
             }
           },
           onContent(delta) {
-            assistant.content += delta;
+            buffered += delta;
+            schedule();
+          },
+          onReplace(text) {
+            // 服务端判定正文含证据外数值：丢弃未刷新缓冲，整体替换为新正文。
+            cancelFrame();
+            buffered = "";
+            assistant.content = text;
           },
           onError(message) {
             assistant.error = message;

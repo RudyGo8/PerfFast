@@ -33,7 +33,6 @@ MOVED = {
     "ModulePerfAudit": ("ModulePerfSystem",),
     "Dept": ("System",),
 }
-LEGACY_EQUIVALENTS = {"ModulePerfUser": "User"}
 # 种子已清理的遗留空目录 `/perf-system`（见迁移 20261219_menu_legacy_cleanup）。
 # 仍保留它的规格：20261202 迁移的回滚要把被移动的菜单挂回这里，缺了规格会直接报错。
 LEGACY_ROOT = {
@@ -66,7 +65,7 @@ class MenuSpec:
 
 
 def menu_specs(
-    hide_legacy: bool = False, enable_sensitive: bool = False, include_legacy_root: bool = False,
+    enable_sensitive: bool = False, include_legacy_root: bool = False,
 ) -> list[MenuSpec]:
     """Build the reconciliation scope from the tracked canonical seed tree."""
     roots = json.loads(SEED_FILE.read_text(encoding="utf-8"))
@@ -86,8 +85,6 @@ def menu_specs(
         if route_name:
             key = (route_name,)
             values = {field: menu.get(field) for field in ROUTED_FIELDS}
-            if hide_legacy and route_name in LEGACY_EQUIVALENTS:
-                values["hidden"] = True
         else:
             if parent is None or not menu["permission"]:
                 raise ValueError(f"Unmatchable canonical menu row: {menu['name']}")
@@ -169,12 +166,6 @@ def build_plan(
         for role_id, menu_id in grants
         if menu_id in moved_parents
     } - grants
-    hidden_routes = {spec.key[0] for spec in specs if spec.values.get("hidden")}
-    for fallback in LEGACY_EQUIVALENTS:
-        if fallback in hidden_routes:
-            assigned_roles = {role_id for role_id, menu_id in grants if menu_id == matches[(fallback,)]["id"]}
-            if assigned_roles:
-                raise ValueError(f"Cannot globally hide {fallback}: existing business menu grants {sorted(assigned_roles)}")
 
     if any(spec.key[0] in {"Task", "Generator"} and spec.values["status"] == 0 for spec in specs):
         # The superuser boolean supplies native management access without seed role links.
@@ -262,7 +253,7 @@ async def run(args: argparse.Namespace) -> None:
                 raise ValueError("Managed role IDs have changed since reconciliation")
             plan = inverse_plan(journal["plan"], rows, grants)
         else:
-            plan = build_plan(rows, roles, grants, menu_specs(args.hide_legacy, args.enable_sensitive))
+            plan = build_plan(rows, roles, grants, menu_specs(args.enable_sensitive))
         print(json.dumps({"target": target, "apply": args.apply, **plan}, ensure_ascii=False, indent=2))
         if args.apply:
             if args.journal:
@@ -283,10 +274,9 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="write the transaction; default is dry-run")
     parser.add_argument("--journal", type=Path, help="new rollback journal path, required when applying")
     parser.add_argument("--rollback", type=Path, help="read the rollback journal instead of reconciling")
-    parser.add_argument("--hide-legacy", action="store_true", help="hide fallback menus only if no role still needs them")
     parser.add_argument("--enable-sensitive", action="store_true", help="explicitly enable Task and Generator without additional grants")
     args = parser.parse_args()
-    if args.rollback and (args.journal or args.hide_legacy or args.enable_sensitive):
+    if args.rollback and (args.journal or args.enable_sensitive):
         parser.error("--rollback cannot be combined with reconciliation options")
     if args.apply and not (args.rollback or args.journal):
         parser.error("--apply requires --journal or --rollback")

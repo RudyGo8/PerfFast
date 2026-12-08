@@ -150,6 +150,7 @@ class StrategyL1OutSchema(BaseSchema):
     status: str = Field(default="active", description="状态")
     reported: bool | None = Field(default=None, description="本期是否有季度跟踪记录（仅树接口返回）")
     latest_tracking: TrackingBriefOutSchema | None = Field(default=None, description="最近一条季度跟踪")
+    child_count: int = Field(default=0, ge=0, description="下属二级策略数（按当前筛选口径；分层懒加载时无需展开即可统计）")
     children: list[StrategyL2OutSchema] = Field(default_factory=list, description="二级策略")
 
 

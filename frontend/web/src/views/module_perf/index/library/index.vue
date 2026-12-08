@@ -1,9 +1,10 @@
 <!--
-  指标库：宽表浏览（字段多，使用 FaTableV2），支持关键词/类型/属性/分类/状态/适用部门筛选。
-  有权限的用户可直接发起新增、变更、废弃申请（进入同一审批流），只读用户不受影响。
+  指标库：全公司生效指标总台账（FaTableV2 紧凑表格；操作列固定在右侧）。
+  默认只展示生效指标，勾选「包含已废弃指标」后一并展示；筛选口径与后端列表/导出共用。
+  有权限的用户可直接发起新增、变更、废弃申请（进入同一审批流），只读用户只保留详情。
 -->
 <template>
-  <div class="fa-full-height">
+  <div class="fa-full-height library-page">
     <ElCard v-if="pageError" class="fa-card-xs mt-0" shadow="hover">
       <ElResult
         icon="error"
@@ -19,10 +20,43 @@
     </ElCard>
 
     <template v-else>
+      <div class="library-stats shrink-0">
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.library.effectiveTotal") }}
+          </div>
+          <div class="library-stat-value">{{ effectiveTotal }}</div>
+          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.library.effectiveCaption") }}
+          </div>
+        </ElCard>
+        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
+          <div class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.index.library.typeDistribution") }}
+          </div>
+          <div class="library-type-stats">
+            <div v-for="item in typeStats" :key="item.key" class="library-type-stat">
+              <div class="library-stat-value" :style="{ color: `var(${item.color})` }">
+                {{ item.count }}
+              </div>
+              <div class="library-type-name">{{ item.name }}</div>
+            </div>
+          </div>
+          <div class="library-type-bar">
+            <span
+              v-for="item in typeStats.filter((stat) => stat.percent > 0)"
+              :key="item.key"
+              :style="{ width: `${item.percent}%`, backgroundColor: `var(${item.color})` }"
+            />
+          </div>
+        </ElCard>
+      </div>
+
       <FaSearchBar
         v-show="showSearchBar"
         ref="searchBarRef"
         v-model="searchForm"
+        class="shrink-0"
         :items="searchItems"
         :span="4"
         :rules="searchBarRules"
@@ -42,19 +76,28 @@
           @refresh="refreshData"
         >
           <template #left>
-            <div class="flex flex-wrap items-center gap-2">
-              <b class="text-sm">{{ t("module_perf.index.library.title") }}</b>
-              <ElTag size="small" type="info" effect="plain">
-                {{ t("module_perf.index.library.total", { total: pagination.total }) }}
-              </ElTag>
-              <ElTag size="small" type="success" effect="plain">
-                {{
-                  t("module_perf.index.library.categoryCount", {
-                    count: meta.categories.length,
-                  })
-                }}
-              </ElTag>
-            </div>
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.index.library.total", { total: pagination.total }) }}
+            </span>
+          </template>
+          <template #right>
+            <ElButton
+              v-hasPerm="'module_perf:index:export'"
+              :icon="Download"
+              :loading="exporting"
+              @click="handleExport"
+            >
+              {{ t("module_perf.index.library.export") }}
+            </ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:index:add'"
+              type="primary"
+              :icon="Plus"
+              :loading="createLoading"
+              @click="openCreate"
+            >
+              {{ t("module_perf.index.library.create") }}
+            </ElButton>
           </template>
         </FaTableHeader>
 
@@ -71,6 +114,9 @@
             :data="data"
             :width="tableWidth"
             :height="tableHeight"
+            :row-height="44"
+            :header-height="40"
+            :fixed="true"
             row-key="id"
           />
           <div
@@ -93,6 +139,7 @@
       </ElCard>
     </template>
 
+    <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
     <PerfIndexDetailDrawer v-model="detailVisible" :item="detailItem" />
   </div>
 </template>
@@ -104,37 +151,37 @@ defineOptions({
 });
 
 import { useElementSize } from "@vueuse/core";
-import PerfIndexAPI, {
-  type PerfIndexAttribute,
-  type PerfIndexItem,
-  type PerfIndexStatus,
-} from "@/api/module_perf/index";
+import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexItem } from "@/api/module_perf/index";
+import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
 import { useIndexFieldLabels } from "../components/index-labels";
 import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
+import { useIndexWaste } from "../components/use-index-waste";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaTableV2 from "@/components/tables/fa-table-v2/index.vue";
 import FaPagination from "@/components/tables/fa-pagination/index.vue";
-import { renderTableOperationCell, type TableError, type TableOperationAction } from "@utils";
-import { ElAlert, ElButton, ElEmpty, ElResult, ElTag } from "element-plus";
+import { checkPerm } from "@/utils/checkPerm";
+import download from "@/utils/download";
+import { type TableError } from "@utils";
+import { Download, Plus } from "@element-plus/icons-vue";
+import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag, ElTooltip } from "element-plus";
 import { h } from "vue";
 
 const { t } = useI18n();
 const labels = useIndexFieldLabels();
 /** 表格高度跟随卡片内的实际剩余空间，避免用窗口高度估算导致底部留白或压到分页 */
 const tableBoxRef = ref<HTMLElement>();
-const { height: tableBoxHeight } = useElementSize(tableBoxRef);
+const { height: tableBoxHeight, width: tableBoxWidth } = useElementSize(tableBoxRef);
 const tableHeight = computed(() => `${Math.max(320, Math.round(tableBoxHeight.value))}px`);
 
 const {
   meta,
   error: metaError,
-  typeFilterOptions,
+  typeOptions,
   attributeOptions,
-  categoryFilterOptions,
   deptOptions,
   load: loadMeta,
   reload: reloadMeta,
@@ -146,9 +193,9 @@ interface LibrarySearchForm {
   keyword?: string;
   index_type?: string;
   attribute?: PerfIndexAttribute;
-  category?: string;
-  status?: PerfIndexStatus;
   dept_id?: number;
+  source_dept_id?: number;
+  include_deprecated?: boolean;
 }
 
 function emptySearchForm(): LibrarySearchForm {
@@ -156,9 +203,9 @@ function emptySearchForm(): LibrarySearchForm {
     keyword: undefined,
     index_type: undefined,
     attribute: undefined,
-    category: undefined,
-    status: undefined,
     dept_id: undefined,
+    source_dept_id: undefined,
+    include_deprecated: false,
   };
 }
 
@@ -167,104 +214,150 @@ const showSearchBar = ref(true);
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
-const statusOptions = computed(() => [
-  { label: t("module_perf.index.common.enabled"), value: 0 },
-  { label: t("module_perf.index.common.disabled"), value: 1 },
-]);
-
+/** 筛选项：四个下拉 + 关键词 + 「包含已废弃指标」 */
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: labels.value.keyword,
-    key: "keyword",
-    type: "input",
-    placeholder: labels.value.keywordPlaceholder,
-    clearable: true,
-    span: 4,
-  },
-  {
-    label: t("module_perf.index.common.indexType"),
+    label: "",
     key: "index_type",
     type: "select",
+    span: 3,
     props: {
-      placeholder: t("module_perf.index.common.all"),
-      options: typeFilterOptions.value,
+      placeholder: t("module_perf.index.library.filterType"),
+      options: typeOptions.value,
       clearable: true,
     },
-    span: 4,
   },
   {
-    label: labels.value.attribute,
+    label: "",
     key: "attribute",
     type: "select",
+    span: 3,
     props: {
-      placeholder: t("module_perf.index.common.all"),
+      placeholder: t("module_perf.index.library.filterAttribute"),
       options: attributeOptions.value,
       clearable: true,
     },
-    span: 4,
   },
   {
-    label: t("module_perf.index.common.category"),
-    key: "category",
-    type: "select",
-    props: {
-      placeholder: t("module_perf.index.common.all"),
-      options: categoryFilterOptions.value,
-      clearable: true,
-      filterable: true,
-    },
-    span: 4,
-  },
-  {
-    label: t("module_perf.index.common.status"),
-    key: "status",
-    type: "select",
-    props: {
-      placeholder: t("module_perf.index.common.all"),
-      options: statusOptions.value,
-      clearable: true,
-    },
-    span: 4,
-  },
-  {
-    label: t("module_perf.index.library.deptFilter"),
+    label: "",
     key: "dept_id",
     type: "select",
+    span: 3,
     props: {
-      placeholder: t("module_perf.index.common.all"),
+      placeholder: t("module_perf.index.library.filterDept"),
       options: deptOptions.value,
       clearable: true,
       filterable: true,
     },
+  },
+  {
+    label: "",
+    key: "source_dept_id",
+    type: "select",
+    span: 3,
+    props: {
+      placeholder: t("module_perf.index.library.filterSource"),
+      options: deptOptions.value,
+      clearable: true,
+      filterable: true,
+    },
+  },
+  {
+    label: "",
+    key: "keyword",
+    type: "input",
+    span: 8,
+    props: {
+      placeholder: t("module_perf.index.library.searchPlaceholder"),
+      clearable: true,
+    },
+  },
+  {
+    label: "",
+    key: "include_deprecated",
+    type: "checkbox",
     span: 4,
+    // ElCheckbox 的 label 是勾选值，文字要走默认插槽
+    slots: { default: () => t("module_perf.index.library.includeDeprecated") },
   },
 ]);
 
 /** useTable 的 error 只做内部状态，页面错误提示通过 onError 钩子收集 */
 const pageError = ref<TableError | null>(null);
+/** 当前筛选条件下的生效指标数：未勾选「包含已废弃」时就是列表总数 */
+const effectiveTotal = ref(0);
 
 const {
   data,
   loading,
   pagination,
+  searchParams,
   replaceSearchParams,
   getData,
   handleSizeChange,
   handleCurrentChange,
   refreshData,
+  refreshUpdate,
 } = useTable({
   core: {
     apiFn: PerfIndexAPI.listIndex,
-    apiParams: { page_no: 1, page_size: 20 },
+    // 台账默认只看生效指标
+    apiParams: { page_no: 1, page_size: 20, status: 0 },
     immediate: true,
   },
   hooks: {
-    onSuccess: () => (pageError.value = null),
+    onSuccess: () => {
+      pageError.value = null;
+      void syncEffectiveTotal();
+    },
     onError: (err) => (pageError.value = err),
   },
 });
 
 useActivationRefresh(refreshData);
+
+async function syncEffectiveTotal() {
+  if (searchParams.status === 0) {
+    effectiveTotal.value = pagination.total;
+    return;
+  }
+  const res = await PerfIndexAPI.listIndex({
+    ...searchParams,
+    status: 0,
+    page_no: 1,
+    page_size: 1,
+  });
+  effectiveTotal.value = res.data.data?.total ?? 0;
+}
+
+/**
+ * 指标类型：label 是后端固定枚举，统计卡与表格标签共用同一组语义色。
+ * 顺序与后端一致（战略 / 财务 / 业务 / 团队管理）。
+ */
+const INDEX_TYPES = [
+  {
+    label: "战略指标",
+    name: "module_perf.index.library.typeStrategy",
+    color: "--library-strategy",
+  },
+  { label: "财务指标", name: "module_perf.index.library.typeFinance", color: "--library-finance" },
+  { label: "业务指标", name: "module_perf.index.library.typeBusiness", color: "--library-blue" },
+  { label: "团队管理指标", name: "module_perf.index.library.typeTeam", color: "--library-team" },
+] as const;
+
+/** 类型分布：四项独立统计 + 比例条，数值取全库生效指标 */
+const typeStats = computed(() => {
+  const counts = new Map(meta.value.types.map((item) => [item.label, item.count]));
+  const items = INDEX_TYPES.map((item) => ({ ...item, count: counts.get(item.label) ?? 0 }));
+  const total = items.reduce((sum, item) => sum + item.count, 0);
+  return items.map((item) => ({
+    key: item.label,
+    name: t(item.name),
+    color: item.color,
+    count: item.count,
+    percent: total ? (item.count / total) * 100 : 0,
+  }));
+});
 
 async function handleSearchBarSearch(params: LibrarySearchForm) {
   await searchBarRef.value?.validate?.();
@@ -272,12 +365,18 @@ async function handleSearchBarSearch(params: LibrarySearchForm) {
     keyword: params.keyword?.trim() || undefined,
     index_type: params.index_type,
     attribute: params.attribute,
-    category: params.category,
-    status: params.status,
     dept_id: params.dept_id,
+    source_dept_id: params.source_dept_id,
+    status: params.include_deprecated === true ? undefined : 0,
   });
   await getData();
 }
+
+// 勾选「包含已废弃指标」立即生效，不必再点查询
+watch(
+  () => searchForm.value.include_deprecated,
+  () => void handleSearchBarSearch(searchForm.value)
+);
 
 function handlePageChange({ page, limit }: { page: number; limit: number }) {
   if (limit !== pagination.size) {
@@ -296,127 +395,416 @@ function openDetail(row: PerfIndexItem) {
   detailVisible.value = true;
 }
 
-function rowActions(row: PerfIndexItem): TableOperationAction[] {
-  // 指标库只做查询：新增 / 变更 / 废弃统一到「指标管理」发起，这里只保留详情
+/** AI 查重结果里的“查看原指标”：按 ID 取详情后复用现有抽屉。 */
+async function openAdvisorDetail(id: number) {
+  const response = await PerfIndexAPI.getIndexDetail(id);
+  const item = response.data?.data;
+  if (item) openDetail(item);
+}
+
+// ── 导出台账（按当前筛选条件） ──
+const exporting = ref(false);
+
+async function handleExport() {
+  exporting.value = true;
+  try {
+    const res = await PerfIndexAPI.exportIndex({ ...searchParams });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+    download.saveAs(new Blob([res.data]), `指标台账_${stamp}.xlsx`);
+    ElMessage.success(t("module_perf.index.library.exportSuccess"));
+  } catch {
+    ElMessage.error(t("module_perf.index.library.exportFailed"));
+  } finally {
+    exporting.value = false;
+  }
+}
+
+// ── 新增 / 变更 / 废弃：与「指标管理」共用同一套申请与审批流 ──
+const { submitWaste } = useIndexWaste();
+const editorRef = ref<InstanceType<typeof PerfIndexChangeDialog> | null>(null);
+const createLoading = ref(false);
+
+async function openCreate() {
+  if (createLoading.value) return;
+  createLoading.value = true;
+  try {
+    await editorRef.value?.openCreate();
+  } finally {
+    createLoading.value = false;
+  }
+}
+
+async function openEdit(row: PerfIndexItem) {
+  if (row.status === 1) return;
+  await editorRef.value?.openEdit(row);
+}
+
+async function handleWaste(row: PerfIndexItem) {
+  if (row.status === 1) return;
+  const submitted = await submitWaste(row);
+  if (submitted) await refreshUpdate();
+}
+
+async function handleSaved() {
+  await refreshUpdate();
+}
+
+interface RowAction {
+  key: string;
+  label: string;
+  type: "primary" | "warning" | "danger";
+  perm: string;
+  disabled?: boolean;
+  run: () => void;
+}
+
+function rowActions(row: PerfIndexItem): RowAction[] {
   return [
     {
       key: "detail",
       label: t("module_perf.index.common.detail"),
-      artType: "view",
+      type: "primary",
       perm: "module_perf:index:query",
       run: () => openDetail(row),
+    },
+    {
+      key: "edit",
+      label: t("module_perf.index.library.applyChange"),
+      type: "warning",
+      perm: "module_perf:index:edit",
+      // 已停用指标不允许再提交修改申请（后端同口径）
+      disabled: row.status === 1,
+      run: () => void openEdit(row),
+    },
+    {
+      key: "waste",
+      label: t("module_perf.index.library.applyWaste"),
+      type: "danger",
+      perm: "module_perf:index:delete",
+      disabled: row.status === 1,
+      run: () => void handleWaste(row),
     },
   ];
 }
 
+/** 操作列：按权限裁剪，只读身份只剩「详情」 */
+function renderActions(row: PerfIndexItem) {
+  const actions = rowActions(row).filter((action) => checkPerm(action.perm));
+  if (!actions.length) return h("span", { class: "text-g-400" }, "—");
+  return h(
+    "div",
+    { class: "inline-flex items-center gap-3" },
+    actions.map((action) =>
+      h(
+        ElButton,
+        {
+          link: true,
+          type: action.type,
+          disabled: action.disabled,
+          style: action.key === "detail" ? DETAIL_LINK_STYLE : undefined,
+          onClick: action.run,
+        },
+        () => action.label
+      )
+    )
+  );
+}
+
+// ── 语义化标签：类型 / 属性 / 版本 / 状态统一用 ElTag ──
+const TYPE_TAG_COLOR: Record<string, string> = Object.fromEntries(
+  INDEX_TYPES.map((item) => [item.label, item.color])
+);
+
+/** 「详情」用蓝色链接，与橙色的申请变更、红色的申请废弃区分开（主题主色本身是红色） */
+const DETAIL_LINK_STYLE = {
+  "--el-button-text-color": "var(--library-blue)",
+  "--el-button-hover-text-color": "var(--library-blue)",
+  "--el-button-active-text-color": "var(--library-blue)",
+};
+
+/** 同一套底色与描边公式，只换语义色；色值定义在样式块的 CSS 变量里，深浅主题自适应 */
+function tagStyle(colorVar: string) {
+  return {
+    color: `var(${colorVar})`,
+    backgroundColor: `color-mix(in srgb, var(${colorVar}) 12%, transparent)`,
+    borderColor: `color-mix(in srgb, var(${colorVar}) 28%, transparent)`,
+  };
+}
+
+function renderTypeTag(indexType?: string | null) {
+  const colorVar = indexType ? TYPE_TAG_COLOR[indexType] : undefined;
+  return h(
+    ElTag,
+    colorVar ? { size: "small", style: tagStyle(colorVar) } : { size: "small", type: "info" },
+    () => indexType || "—"
+  );
+}
+
+function renderAttributeTag(attribute?: string | null) {
+  return h(
+    ElTag,
+    { size: "small", type: "info" },
+    () => attribute || t("module_perf.index.library.attributeUnset")
+  );
+}
+
+function renderVersionTag(version?: number) {
+  return h(ElTag, { size: "small", style: tagStyle("--library-blue") }, () => `v${version ?? 1}.0`);
+}
+
+function renderStatusTag(status: PerfIndexItem["status"]) {
+  return h(ElTag, { size: "small", type: status === 0 ? "success" : "danger" }, () =>
+    status === 0
+      ? t("module_perf.index.library.effective")
+      : t("module_perf.index.library.deprecated")
+  );
+}
+
+/** 定义与计算公式：单行省略，悬浮看全文 */
+function renderDefinition(definition?: string | null) {
+  if (!definition) return h("span", { class: "text-g-400" }, "—");
+  return h(
+    ElTooltip,
+    { content: definition, placement: "top", showAfter: 300, popperStyle: { maxWidth: "480px" } },
+    () => h("span", { class: "block truncate" }, definition)
+  );
+}
+
+/** 更新时间：单行展示到分钟，不换行 */
+function renderUpdatedTime(updatedTime?: string | null) {
+  const text = (updatedTime ?? "").trim();
+  return h("span", { class: "whitespace-nowrap" }, text ? text.slice(0, 16) : "—");
+}
+
 // ElTableV2 列：:width 由列宽合计推出，保证横向滚动与列头对齐
-const v2Columns = computed<any[]>(() => [
+const baseColumns = computed<any[]>(() => [
+  {
+    key: "code",
+    dataKey: "code",
+    title: labels.value.code,
+    width: 80,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
+      h(
+        "span",
+        {
+          class:
+            "inline-block rounded px-1.5 py-0.5 font-mono text-xs leading-5 whitespace-nowrap text-(--el-text-color-regular) bg-(--el-fill-color-light)",
+        },
+        rowData.code || "—"
+      ),
+  },
   {
     key: "name",
     dataKey: "name",
     title: t("module_perf.index.common.name"),
-    width: 240,
+    width: 160,
     cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
       h(
         ElButton,
-        { link: true, type: "primary", onClick: () => openDetail(rowData) },
-        () => rowData.name || "—"
+        {
+          link: true,
+          type: "primary",
+          class: "h-auto! max-w-full p-0! text-left",
+          title: rowData.name ?? "",
+          onClick: () => openDetail(rowData),
+        },
+        () => h("span", { class: "block truncate" }, rowData.name || "—")
       ),
   },
-  { key: "code", dataKey: "code", title: labels.value.code, width: 110 },
+  {
+    key: "definition",
+    dataKey: "definition",
+    title: t("module_perf.index.library.colDefinition"),
+    width: 140,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => renderDefinition(rowData.definition),
+  },
   {
     key: "index_type",
     dataKey: "index_type",
     title: t("module_perf.index.common.indexType"),
-    width: 150,
+    width: 92,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => renderTypeTag(rowData.index_type),
   },
-  { key: "attribute", dataKey: "attribute", title: labels.value.attribute, width: 100 },
   {
-    key: "version",
-    dataKey: "version",
-    title: labels.value.version,
-    width: 70,
+    key: "attribute",
+    dataKey: "attribute",
+    title: labels.value.attribute,
+    width: 88,
     cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
-      h("span", `v${rowData.version ?? 1}`),
-  },
-  { key: "usage_count", dataKey: "usage_count", title: labels.value.usageCount, width: 110 },
-  {
-    key: "category",
-    dataKey: "category",
-    title: t("module_perf.index.common.category"),
-    width: 150,
+      renderAttributeTag(rowData.attribute),
   },
   {
     key: "depts",
     dataKey: "depts",
-    title: t("module_perf.index.common.depts"),
-    width: 260,
+    title: labels.value.recommendedDepts,
+    width: 108,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
+      h("div", { class: "flex items-center gap-1 overflow-hidden", title: rowData.depts ?? "" }, [
+        h("span", { class: "truncate" }, rowData.depts || "—"),
+        rowData.depts_truncated
+          ? h(ElTag, { size: "small", type: "warning", effect: "plain" }, () =>
+              t("module_perf.index.common.deptsTruncated")
+            )
+          : null,
+      ]),
+  },
+  {
+    key: "source_dept_name",
+    dataKey: "source_dept_name",
+    title: labels.value.sourceDept,
+    width: 92,
     cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
       h(
-        "div",
-        { class: "flex flex-wrap items-center gap-1 overflow-hidden", title: rowData.depts ?? "" },
-        [
-          h("span", { class: "truncate" }, rowData.depts || "—"),
-          rowData.depts_truncated
-            ? h(ElTag, { size: "small", type: "warning", effect: "plain" }, () =>
-                t("module_perf.index.common.deptsTruncated")
-              )
-            : null,
-        ]
+        "span",
+        { class: "truncate", title: rowData.source_dept_name ?? "" },
+        rowData.source_dept_name || "—"
       ),
+  },
+  {
+    key: "usage_count",
+    dataKey: "usage_count",
+    title: t("module_perf.index.library.colUsage"),
+    width: 60,
+    align: "right",
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => rowData.usage_count ?? 0,
   },
   {
     key: "status",
     dataKey: "status",
     title: t("module_perf.index.common.status"),
-    width: 90,
-    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
-      h(ElTag, { size: "small", type: rowData.status === 0 ? "success" : "danger" }, () =>
-        rowData.status === 0
-          ? t("module_perf.index.common.enabled")
-          : t("module_perf.index.common.disabled")
-      ),
-  },
-  {
-    key: "creator_name",
-    dataKey: "creator_name",
-    title: t("module_perf.index.common.creator"),
-    width: 110,
-    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => rowData.creator_name || "—",
+    width: 68,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => renderStatusTag(rowData.status),
   },
   {
     key: "updated_time",
     dataKey: "updated_time",
     title: t("module_perf.index.common.updatedTime"),
-    width: 165,
+    width: 120,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
+      renderUpdatedTime(rowData.updated_time),
   },
   {
-    key: "definition",
-    dataKey: "definition",
-    title: t("module_perf.index.common.definition"),
-    width: 320,
+    key: "creator_name",
+    dataKey: "creator_name",
+    title: t("module_perf.index.common.creator"),
+    width: 72,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => rowData.creator_name || "—",
   },
   {
-    key: "target_ref",
-    dataKey: "target_ref",
-    title: t("module_perf.index.common.targetRef"),
-    width: 220,
+    key: "version",
+    dataKey: "version",
+    title: labels.value.version,
+    width: 60,
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => renderVersionTag(rowData.version),
   },
-  { key: "history", dataKey: "history", title: t("module_perf.index.common.history"), width: 240 },
   {
     key: "operation",
     title: t("module_perf.index.common.operation"),
-    width: 90,
+    width: 208,
     align: "center",
-    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) =>
-      renderTableOperationCell(rowActions(rowData), {
-        wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
-      }),
+    // 固定在右侧：宽表横向滚动时仍可直接操作
+    fixed: "right",
+    cellRenderer: ({ rowData }: { rowData: PerfIndexItem }) => renderActions(rowData),
   },
 ]);
 
-/** ElTableV2 的总宽度必须等于各列宽度之和，否则横向滚动条与列位置对不上 */
-const tableWidth = computed(() =>
-  v2Columns.value.reduce((sum: number, column: any) => sum + (Number(column.width) || 0), 0)
+/**
+ * ElTableV2 的 width 是可视宽度：固定列按它贴在右侧，列内容超出部分在主表内横向滚动。
+ * 容器比列宽合计宽时，富余宽度按 1:2 分给「指标名称」和「定义与计算公式」，避免右侧留白。
+ */
+const baseColumnsWidth = computed(() =>
+  baseColumns.value.reduce((sum: number, column: any) => sum + (Number(column.width) || 0), 0)
 );
+const extraWidth = computed(() =>
+  Math.max(0, Math.floor(tableBoxWidth.value) - baseColumnsWidth.value)
+);
+const v2Columns = computed(() => {
+  if (!extraWidth.value) return baseColumns.value;
+  const nameExtra = Math.round(extraWidth.value / 3);
+  return baseColumns.value.map((column) => {
+    if (column.key === "name") return { ...column, width: column.width + nameExtra };
+    if (column.key === "definition")
+      return { ...column, width: column.width + extraWidth.value - nameExtra };
+    return column;
+  });
+});
+const tableWidth = computed(() => Math.floor(tableBoxWidth.value) || baseColumnsWidth.value);
 </script>
+
+<style scoped>
+.library-page {
+  /* 正文 14px；表格字号在下方单独收窄 */
+  font-size: var(--font-size-body);
+
+  /* 语义色：统计卡与类型标签共用（战略紫 / 财务绿 / 业务蓝 / 团队橙），深浅主题各取一档 */
+  --library-blue: #2563eb;
+  --library-strategy: #7c3aed;
+  --library-finance: #059669;
+  --library-team: #d97706;
+}
+
+html.dark .library-page {
+  --library-blue: #60a5fa;
+  --library-strategy: #a78bfa;
+  --library-finance: #34d399;
+  --library-team: #fbbf24;
+}
+
+/* 表格字号：表头 13px/600，内容 13px/400 */
+.library-page :deep(.el-table-v2__header-cell) {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.library-page :deep(.el-table-v2__row-cell) {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.library-page :deep(.el-table-v2__row-cell .el-button) {
+  font-size: inherit;
+}
+
+.library-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.library-stat-value {
+  margin-top: 4px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--library-blue);
+}
+
+.library-type-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.library-type-name {
+  margin-top: 2px;
+  font-size: var(--font-size-data);
+  line-height: 20px;
+  color: var(--el-text-color-regular);
+}
+
+.library-type-bar {
+  display: flex;
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  background-color: var(--el-fill-color-light);
+  border-radius: 2px;
+}
+
+@media (width <= 760px) {
+  .library-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

@@ -295,6 +295,9 @@ class Settings(BaseSettings):
     AI_AGENT_WORKER_ENABLE: bool = True  # AI_HARNESS_ENABLE 开启时是否启动常驻任务 worker
     AI_AGENT_WORKER_CONCURRENCY: int = 3  # worker 同时执行的任务上限（有界并发，防止拖垮业务接口）
     AI_AGENT_SYSTEM_PROMPT_CODE: str = "agent.system"  # 系统提示词模板编码（scene=agent）
+    AI_AGENT_MAX_CONCURRENCY: int = 4  # 同时进行的流式对话上限，排队超时返回繁忙提示
+    AI_AGENT_QUEUE_TIMEOUT_SECONDS: float = 20  # 排队等待并发名额的最长时间
+    AI_AGENT_HEARTBEAT_SECONDS: float = 15  # 流式空闲心跳间隔，防止代理断开长连接
 
     # ================================================= #
     # ******************* RAG 向量检索 ******************* #

@@ -76,6 +76,7 @@ class IndexQueryParam(BaseModel):
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启用 1:停用)")
     usable: bool = Field(default=False, description="仅可选指标（启用且在生效期内）")
     dept_id: int | None = Field(default=None, ge=1, description="推荐应用组织部门ID")
+    source_dept_id: int | None = Field(default=None, ge=1, description="取数源部门ID")
 
 
 class IndexDuplicateItem(BaseModel):

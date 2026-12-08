@@ -18,6 +18,7 @@ KNOWLEDGE_TOOL = "search_knowledge"
     tags=["知识库", "文档", "RAG", "引用"],
     required_permissions=frozenset({"module_ai:rag:query"}),
     side_effect="read",
+    agent_role="知识库检索",
 )
 async def search_knowledge(query: str, top_k: int = 5) -> dict:
     """按问题检索知识库；未启用向量检索时返回 unavailable，不抛出到工作流。"""

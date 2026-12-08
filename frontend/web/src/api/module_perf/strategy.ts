@@ -105,6 +105,8 @@ export interface PerfStrategyL1 extends BaseType {
   leader_name?: string | null;
   reported?: boolean | null;
   latest_tracking?: PerfTrackingBrief | null;
+  /** 下属二级策略数（按当前筛选口径）；分层懒加载时无需展开即可统计 */
+  child_count?: number;
   children: PerfStrategyL2[];
   sort_order?: number;
   status?: string;
@@ -441,12 +443,33 @@ const PerfStrategyAPI = {
     });
   },
 
-  /** 战略三级树（仪表盘与地图共用） */
-  getTree(query: PerfStrategyTreeQuery = {}) {
+  /** 战略三级树（仪表盘与地图共用）；传入 signal 时由调用方取消在途请求 */
+  getTree(query: PerfStrategyTreeQuery = {}, signal?: AbortSignal) {
     return request<ApiResponse<PerfStrategyNode[]>>({
       url: `${API_PATH}/tree`,
       method: "get",
       params: query,
+      signal,
+    });
+  },
+
+  /** 策略管理页筛选项（周期 / 一级策略责任人 / 承接部门），不触发仪表盘统计 */
+  getFilterOptions() {
+    return request<ApiResponse<StrategyDashboardOptions>>({
+      url: `${API_PATH}/filter-options`,
+      method: "get",
+    });
+  },
+
+  /** 若干一级策略下的二级策略（含承接部门与指标），按一级策略 ID 分组；树表格展开与指标关联弹窗按需加载 */
+  getL2Children(
+    level1Ids: number[],
+    query: { include_inactive?: boolean; dept_name?: string } = {}
+  ) {
+    return request<ApiResponse<Record<string, PerfStrategyL2[]>>>({
+      url: `${API_PATH}/l2/children`,
+      method: "get",
+      params: { level1_ids: level1Ids, ...query },
     });
   },
 

@@ -1,7 +1,7 @@
 <!--
   策略管理：年度战略 → 一级策略 → 二级策略的层级展示与维护。
-  读取复用 P4.1 的三级树接口（进度与风险由后端按季度跟踪计算），写操作走 maintain 权限，
-  只读角色仅能看到详情入口。
+  首屏只加载「战略 + 一级策略」两层，二级策略在展开时按需加载；关键词搜索时才取完整树。
+  进度与风险由后端按季度跟踪计算，写操作走 maintain 权限，只读角色仅能看到详情入口。
 -->
 <template>
   <div class="fa-full-height">
@@ -110,13 +110,28 @@
         </template>
       </FaTableHeader>
 
+      <ElAlert
+        v-if="branchError"
+        class="mb-3"
+        type="error"
+        :title="t('module_perf.common.errorDesc')"
+        :closable="false"
+      >
+        <ElButton link @click="resetTree">{{ t("common.retry") }}</ElButton>
+      </ElAlert>
+
       <FaTable
+        ref="faTableRef"
+        :key="treeVersion"
         :loading="loading"
         row-key="key"
         :data="rows"
         :columns="columns"
         :empty-text="keyword || risk || owner || dept ? label('emptyFiltered') : label('empty')"
+        :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
+        :load="loadL2Children"
         disable-row-drag
+        lazy
       >
         <template #name="{ row }">
           <span class="strategy-node" :class="{ 'font-semibold': row.level === 'theme' }">
@@ -312,14 +327,11 @@ defineOptions({
 
 import PerfStrategyAPI, {
   type PerfStrategyDeptOption,
-  type PerfStrategyDeptRef,
-  type PerfStrategyIndexRef,
   type PerfStrategyL1,
   type PerfStrategyL2,
   type PerfStrategyNode,
   type PerfStrategyRiskStatus,
   type PerfStrategyTreeLevel,
-  type PerfTrackingBrief,
   type PerfTrackingQuarter,
   type StrategyDashboardOptions,
 } from "@/api/module_perf/strategy";
@@ -327,6 +339,7 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import { Plus, RefreshLeft, Search } from "@element-plus/icons-vue";
+import { watchDebounced } from "@vueuse/core";
 import { ElMessage } from "element-plus";
 import { confirmAction } from "@/hooks/core/useConfirm";
 import { useTableColumns } from "@/hooks/core/useTableColumns";
@@ -335,36 +348,21 @@ import type { TableOperationAction } from "@utils";
 import { renderTableOperationCell } from "@utils";
 import PerfStrategyNodeEditor from "../components/strategy-node-editor.vue";
 import { strategyDeptFilterOptions, useStrategyFieldLabels } from "../components/strategy-labels";
+import {
+  countRows,
+  filterRows,
+  isReported,
+  toL2Row,
+  toRow,
+  type ManageLevel,
+  type ManageRow,
+  type RiskFilter,
+} from "./rows";
 
-type ManageLevel = "theme" | "l1" | "l2";
 type EditorLevel = "strategy" | "level1" | "level2";
 type QuarterKey = "q1" | "q2" | "q3" | "q4";
-
-interface ManageRow {
-  key: string;
-  id: number;
-  level: ManageLevel;
-  name: string;
-  owner_name: string | null;
-  dept_name: string | null;
-  annual_target: string | null;
-  measurement_dimension: string | null;
-  index_id: number | null;
-  index: PerfStrategyIndexRef | null;
-  version: number | null;
-  year: number | null;
-  theme: string | null;
-  overview: string | null;
-  progress_percent: number | null;
-  risk_status: PerfStrategyRiskStatus | null;
-  status: string;
-  reported: boolean | null;
-  latest: PerfTrackingBrief | null;
-  depts: PerfStrategyDeptRef[];
-  children?: ManageRow[];
-  hasChildren?: boolean;
-  record: PerfStrategyNode | PerfStrategyL1 | PerfStrategyL2;
-}
+/** lazy=首屏两层 + 二级策略按需加载；full=关键词搜索时取完整树在本地过滤 */
+type TreeMode = "lazy" | "full";
 
 const { t } = useI18n();
 const labels = useStrategyFieldLabels();
@@ -372,7 +370,6 @@ const label = (key: string, params?: Record<string, unknown>) =>
   t(`module_perf.strategy.manage.${key}`, params ?? {});
 
 const quarters: QuarterKey[] = ["q1", "q2", "q3", "q4"];
-type RiskFilter = PerfStrategyRiskStatus | "not_reported";
 const riskOptions: RiskFilter[] = [
   "not_reported",
   "normal",
@@ -397,7 +394,8 @@ const LEVEL_TO_EDITOR: Record<ManageLevel, EditorLevel> = {
   l2: "level2",
 };
 
-const tree = ref<PerfStrategyNode[]>([]);
+/** 树转换后的行：只在树数据更新时重建一次，过滤与统计都基于它 */
+const baseRows = shallowRef<ManageRow[]>([]);
 const options = ref<StrategyDashboardOptions>();
 const deptOptions = ref<PerfStrategyDeptOption[]>([]);
 const period = ref<string>();
@@ -405,142 +403,36 @@ const quarter = ref<PerfTrackingQuarter>();
 const owner = ref<string>();
 const dept = ref<string>();
 const keyword = ref("");
+/** 防抖后的关键词：参与过滤，并决定取两层树还是完整树 */
+const appliedKeyword = ref("");
 const risk = ref<RiskFilter>();
 const includeInactive = ref(false);
-const loading = ref(false);
+/** 初始即为加载中：首帧直接进入表格骨架，不先渲染空态 */
+const loading = ref(true);
 const error = ref("");
+const branchError = ref(false);
 const drawerOpen = ref(false);
 const detailRow = ref<ManageRow>();
 const editorRef = ref<InstanceType<typeof PerfStrategyNodeEditor> | null>(null);
-let requestId = 0;
+const faTableRef = ref<InstanceType<typeof FaTable> | null>(null);
+/** 模式切换时重建表格（重置展开态）；普通刷新不重建，展开状态与滚动位置保持 */
+const treeVersion = ref(0);
+const treeMode = ref<TreeMode>("lazy");
+/** 已加载过二级策略的一级策略 ID */
+const loadedL1 = new Set<number>();
+/** 等待加载二级策略的分支：同一事件循环内的展开合并成一次请求 */
+const pendingBranches: { id: number; resolve: (rows: ManageRow[]) => void }[] = [];
+let flushScheduled = false;
+/** CRUD 影响的二级策略分支（父一级策略 ID）：保存后只刷新这一支 */
+let branchToRefresh: number | undefined;
+let treeAbort: AbortController | null = null;
 
-const ownerName = (value?: string | null) => value || null;
 const deptFilterOptions = computed(() => strategyDeptFilterOptions(options.value?.depts));
 
-function toRow(node: PerfStrategyNode): ManageRow {
-  const children = (node.children ?? []).map(toL1Row);
-  return {
-    key: `theme:${node.id}`,
-    id: node.id ?? 0,
-    level: "theme",
-    name: node.name,
-    owner_name: ownerName(node.leader_name),
-    dept_name: null,
-    annual_target: null,
-    measurement_dimension: null,
-    index_id: null,
-    index: null,
-    version: null,
-    year: node.year ?? null,
-    theme: node.theme ?? null,
-    overview: node.overview ?? null,
-    progress_percent: node.progress_percent ?? null,
-    risk_status: node.risk_status ?? null,
-    status: node.status ?? "active",
-    reported: (node.children ?? []).some((item) => item.latest_tracking),
-    latest: null,
-    depts: [],
-    children,
-    hasChildren: children.length > 0,
-    record: node,
-  };
-}
-
-function toL1Row(node: PerfStrategyL1): ManageRow {
-  const children = (node.children ?? []).map(toL2Row);
-  return {
-    key: `l1:${node.id}`,
-    id: node.id ?? 0,
-    level: "l1",
-    name: node.name,
-    owner_name: ownerName(node.owner_name),
-    dept_name: null,
-    annual_target: node.annual_target ?? null,
-    measurement_dimension: node.measurement_dimension ?? null,
-    index_id: null,
-    index: null,
-    version: null,
-    year: null,
-    theme: null,
-    overview: null,
-    progress_percent: node.progress_percent ?? null,
-    risk_status: node.risk_status ?? null,
-    status: node.status ?? "active",
-    reported: node.reported ?? null,
-    latest: node.latest_tracking ?? null,
-    depts: [],
-    children,
-    hasChildren: children.length > 0,
-    record: node,
-  };
-}
-
-function toL2Row(node: PerfStrategyL2): ManageRow {
-  const depts = node.depts ?? [];
-  const hostNames = depts.filter((item) => item.relation === "host").map((item) => item.dept_name);
-  return {
-    key: `l2:${node.id}`,
-    id: node.id ?? 0,
-    level: "l2",
-    name: node.name,
-    owner_name: null,
-    dept_name: hostNames.join("、") || node.dept_name || null,
-    annual_target: node.annual_target ?? null,
-    measurement_dimension: node.measurement_dimension ?? null,
-    index_id: node.index_id ?? null,
-    index: node.index ?? null,
-    version: node.version ?? null,
-    year: null,
-    theme: null,
-    overview: null,
-    progress_percent: null,
-    risk_status: null,
-    status: node.status ?? "active",
-    reported: null,
-    latest: null,
-    depts,
-    record: node,
-  };
-}
-
-/** 关键词与风险只在已加载的树上做展示过滤；业务口径（进度/风险/统计）全部来自后端。 */
-function filterRows(list: ManageRow[], kw: string, riskStatus?: RiskFilter): ManageRow[] {
-  const keep = (row: ManageRow, forced: boolean): ManageRow | null => {
-    if (row.level === "l2") {
-      return forced || !kw || row.name.toLowerCase().includes(kw) ? row : null;
-    }
-    const selfMatch = !kw || row.name.toLowerCase().includes(kw);
-    const childForced = forced || selfMatch;
-    let children = (row.children ?? [])
-      .map((child) => keep(child, childForced))
-      .filter((child): child is ManageRow => child !== null);
-    if (riskStatus) {
-      const actual = isReported(row) ? row.risk_status : "not_reported";
-      if (row.level === "l1" && actual !== riskStatus) return null;
-      if (row.level === "theme" && actual !== riskStatus && children.length === 0) {
-        return null;
-      }
-    }
-    if (!selfMatch && children.length === 0) return null;
-    return { ...row, children, hasChildren: children.length > 0 };
-  };
-  return list.map((row) => keep(row, false)).filter((row): row is ManageRow => row !== null);
-}
-
 const rows = computed(() =>
-  filterRows(tree.value.map(toRow), keyword.value.trim().toLowerCase(), risk.value)
+  filterRows(baseRows.value, appliedKeyword.value.trim().toLowerCase(), risk.value)
 );
-
-const counts = computed(() => {
-  const list = rows.value;
-  const l1 = list.reduce((total, row) => total + (row.children?.length ?? 0), 0);
-  const l2 = list.reduce(
-    (total, row) =>
-      total + (row.children ?? []).reduce((sum, child) => sum + (child.children?.length ?? 0), 0),
-    0
-  );
-  return { themes: list.length, l1, l2 };
-});
+const counts = computed(() => countRows(rows.value));
 
 const targets = computed<Record<string, string | null>>(() => {
   const record = detailRow.value?.record as PerfStrategyL1 | PerfStrategyL2 | undefined;
@@ -665,11 +557,8 @@ const { columns, columnChecks } = useTableColumns<ManageRow>(
 
 async function loadOptions() {
   try {
-    const res = await PerfStrategyAPI.getDashboard({
-      include_options: true,
-      level: "strategy_only",
-    });
-    options.value = res.data.data.options ?? undefined;
+    const res = await PerfStrategyAPI.getFilterOptions();
+    options.value = res.data.data ?? undefined;
     if (!period.value) period.value = options.value?.periods?.[0];
   } catch {
     // 筛选项加载失败不阻断列表，用户仍可按关键词过滤
@@ -686,35 +575,127 @@ async function loadDeptOptions() {
   }
 }
 
+/** 树数据 → 行；模式切换时重建表格，其余情况原位替换（展开态与滚动位置保持） */
+function applyTree(nodes: PerfStrategyNode[], mode: TreeMode) {
+  if (mode !== treeMode.value) {
+    treeMode.value = mode;
+    treeVersion.value += 1;
+    loadedL1.clear();
+    branchError.value = false;
+  }
+  baseRows.value = nodes.map((node) => toRow(node, mode === "lazy"));
+}
+
+/** 二级策略按需加载的筛选口径，与树接口保持一致 */
+function l2Query() {
+  return { include_inactive: includeInactive.value, dept_name: dept.value || undefined };
+}
+
 async function reload() {
-  const id = ++requestId;
+  // 新一次筛选取消上一次在途请求，避免旧响应覆盖新结果
+  treeAbort?.abort();
+  const controller = new AbortController();
+  treeAbort = controller;
   loading.value = true;
   error.value = "";
-  const level: PerfStrategyTreeLevel = "full";
+  const mode: TreeMode = appliedKeyword.value.trim() ? "full" : "lazy";
+  const level: PerfStrategyTreeLevel = mode === "full" ? "full" : "strategy_level1";
   try {
-    const res = await PerfStrategyAPI.getTree({
-      period: period.value,
-      quarter: quarter.value,
-      level,
-      level1_owner: owner.value,
-      dept_name: dept.value,
-      include_inactive: includeInactive.value,
-    });
-    if (id !== requestId) return;
-    tree.value = res.data.data;
+    const res = await PerfStrategyAPI.getTree(
+      {
+        period: period.value,
+        quarter: quarter.value,
+        level,
+        level1_owner: owner.value,
+        dept_name: dept.value,
+        include_inactive: includeInactive.value,
+      },
+      controller.signal
+    );
+    if (controller.signal.aborted) return;
+    applyTree(res.data.data ?? [], mode);
   } catch {
-    if (id === requestId) {
-      error.value = t("module_perf.common.errorDesc");
-      tree.value = [];
-    }
+    if (controller.signal.aborted) return;
+    error.value = t("module_perf.common.errorDesc");
+    applyTree([], mode);
   } finally {
-    if (id === requestId) loading.value = false;
+    if (!controller.signal.aborted) loading.value = false;
   }
 }
 
-function isReported(row: ManageRow) {
-  return row.reported ?? Boolean(row.latest);
+/** 展开一级策略时按需加载其二级策略；同时展开多个时合并成一次请求与一次渲染 */
+function loadL2Children(
+  row: Record<string, any>,
+  _node: unknown,
+  resolve: (rows: ManageRow[]) => void
+) {
+  if (row.level !== "l1") {
+    resolve([]);
+    return;
+  }
+  pendingBranches.push({ id: Number(row.id), resolve });
+  if (flushScheduled) return;
+  flushScheduled = true;
+  // 同一事件循环内触发的展开合并成一次请求；逐个 resolve 在同一 tick 内完成，Vue 只渲染一次
+  setTimeout(() => {
+    flushScheduled = false;
+    void flushBranches();
+  }, 0);
 }
+
+async function flushBranches() {
+  const batch = pendingBranches.splice(0);
+  if (!batch.length) return;
+  try {
+    const res = await PerfStrategyAPI.getL2Children(
+      batch.map((item) => item.id),
+      l2Query()
+    );
+    const data = res.data.data ?? {};
+    for (const item of batch) {
+      loadedL1.add(item.id);
+      item.resolve((data[item.id] ?? []).map((node) => toL2Row(node)));
+    }
+  } catch {
+    branchError.value = true;
+    for (const item of batch) item.resolve([]);
+  }
+}
+
+/** 分支加载失败后重建表格，让用户可以重新展开重试 */
+function resetTree() {
+  branchError.value = false;
+  treeVersion.value += 1;
+  loadedL1.clear();
+}
+
+/** CRUD 后局部刷新：重取骨架（保留展开态与滚动位置），并只刷新受影响且已加载的二级策略分支 */
+async function refreshAfterChange() {
+  const branch = branchToRefresh;
+  branchToRefresh = undefined;
+  await reload();
+  if (!branch || treeMode.value !== "lazy" || !loadedL1.has(branch)) return;
+  try {
+    const res = await PerfStrategyAPI.getL2Children([branch], l2Query());
+    faTableRef.value?.elTableRef?.updateKeyChildren(
+      `l1:${branch}`,
+      (res.data.data?.[branch] ?? []).map((node) => toL2Row(node))
+    );
+  } catch {
+    branchError.value = true;
+  }
+}
+
+watchDebounced(
+  keyword,
+  (value) => {
+    appliedKeyword.value = value;
+  },
+  { debounce: 300 }
+);
+watch(appliedKeyword, () => {
+  void reload();
+});
 
 function onPeriodChange() {
   // 与仪表盘/地图同口径：切换年度后由后端回落到该年度最近填报季度
@@ -724,6 +705,7 @@ function onPeriodChange() {
 
 function resetFilters() {
   keyword.value = "";
+  appliedKeyword.value = "";
   risk.value = undefined;
   includeInactive.value = false;
   owner.value = undefined;
@@ -739,11 +721,13 @@ function openDetail(row: ManageRow) {
 }
 
 function openCreateStrategy() {
+  branchToRefresh = undefined;
   editorRef.value?.open({ level: "strategy", mode: "create" });
 }
 
 async function openCreateChild(row: ManageRow) {
   if (row.level === "l2") return;
+  branchToRefresh = row.level === "l1" ? row.id : undefined;
   await loadDeptOptions();
   editorRef.value?.open({
     level: row.level === "theme" ? "level1" : "level2",
@@ -753,6 +737,8 @@ async function openCreateChild(row: ManageRow) {
 }
 
 async function openEdit(row: ManageRow) {
+  branchToRefresh =
+    row.level === "l2" ? Number((row.record as PerfStrategyL2).level1_id) : undefined;
   if (row.level === "l2") await loadDeptOptions();
   editorRef.value?.open({ level: LEVEL_TO_EDITOR[row.level], mode: "edit", record: row.record });
 }
@@ -763,19 +749,21 @@ async function handleDelete(row: ManageRow) {
   } catch {
     return;
   }
+  branchToRefresh =
+    row.level === "l2" ? Number((row.record as PerfStrategyL2).level1_id) : undefined;
   try {
     if (row.level === "theme") await PerfStrategyAPI.deleteStrategy(row.id);
     else if (row.level === "l1") await PerfStrategyAPI.deleteL1(row.id);
     else await PerfStrategyAPI.deleteL2(row.id);
     ElMessage.success(labels.value.deleteSuccess);
-    await reload();
+    await refreshAfterChange();
   } catch {
     // 接口错误已由请求拦截器提示（如下级未删除时的 409）
   }
 }
 
 async function handleSaved() {
-  await reload();
+  await refreshAfterChange();
 }
 
 onMounted(() => {

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401
@@ -102,6 +102,27 @@ async def test_identity_limits_action_roles_not_only_data_scope(perm_db):
     assert await get_user_role_codes(auth_for(1), perm_db) == {"dept_head", "emt"}
     assert await get_user_role_codes(auth_for(1, {"kind": IDENTITY_KIND_DEPT, "role_code": "dept_head", "dept_id": 1}), perm_db) == {"dept_head"}
     assert await get_user_role_codes(auth_for(1, {"kind": IDENTITY_KIND_ROLE, "role_code": "emt"}), perm_db) == {"emt"}
+
+
+async def test_role_codes_skip_period_queries_without_period_roles(perm_db):
+    """没有周期责任角色的身份不查周期与授权表（每次请求少 3 次往返），结果不变。"""
+    db = perm_db
+    statements: list[str] = []
+
+    def track(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", track)
+    try:
+        codes = await get_user_role_codes(
+            auth_for(2, {"kind": IDENTITY_KIND_ROLE, "role_code": "president_office_ops"}), db
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", track)
+    assert codes == {"president_office_ops"}
+    assert len(statements) == 1 and "sys_role" in statements[0]
+    assert not any("biz_period" in statement for statement in statements)
 
 
 async def test_period_role_action_codes_follow_current_mapping(perm_db):

@@ -47,6 +47,8 @@ class ToolSpec:
     result_scope_keys: frozenset[str] = frozenset()
     output_schema: type | None = None
     evidence_domains: frozenset[str] = frozenset()
+    # 业务域名称：同一域的工具由同一个专业智能体执行，仅用于调度展示与追踪。
+    agent_role: str = ""
 
     def allows(self, principal) -> bool:
         if not principal.allows(self.required_permissions):
@@ -117,6 +119,7 @@ def register_tool(
     result_scope_keys: frozenset[str] = frozenset(),
     output_schema: type | None = None,
     evidence_domains: frozenset[str] = frozenset(),
+    agent_role: str = "",
     registry: ToolRegistry | None = None,
 ):
     """业务侧注册工具的统一入口（可作装饰器使用）。"""
@@ -141,6 +144,7 @@ def register_tool(
                 result_scope_keys=result_scope_keys,
                 output_schema=output_schema,
                 evidence_domains=evidence_domains,
+                agent_role=agent_role,
             )
         )
         return func

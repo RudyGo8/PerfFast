@@ -83,31 +83,9 @@ function mapMenuNode(item: MenuTable, depth = 0, parentAbsolutePath = ""): AppRo
   };
 }
 
-const LEGACY_MANAGEMENT_ENTRIES = new Map([
-  ["ModulePerfUser", "User"],
-  ["ModulePerfOrg", "Dept"],
-]);
-
-function backendMenusToAppRoutes(menus: MenuTable[], isSuperuser: boolean): AppRouteRecord[] {
+function backendMenusToAppRoutes(menus: MenuTable[]): AppRouteRecord[] {
   const roots = menus.filter((m) => m.type !== MenuTypeEnum.BUTTON);
-  return roots.map((menu) => {
-    const route = mapMenuNode(menu, 0, "");
-    if (isSuperuser && route.name === "System" && route.children) {
-      // Only superusers have equivalent native and business capabilities without role-dependent scopes.
-      const visibleNames = new Set(
-        route.children
-          .filter((child) => !child.meta?.isHide && child.component)
-          .map((child) => child.name)
-      );
-      route.children = route.children.map((child) => {
-        const canonical = LEGACY_MANAGEMENT_ENTRIES.get(String(child.name));
-        return canonical && visibleNames.has(canonical)
-          ? { ...child, meta: { ...child.meta, hidden: true, isHide: true } }
-          : child;
-      });
-    }
-    return route;
-  });
+  return roots.map((menu) => mapMenuNode(menu, 0, ""));
 }
 
 export class MenuProcessor {
@@ -176,7 +154,7 @@ export class MenuProcessor {
     const userStore = useUserStore();
     const fromUser = userStore.routeList;
     if (Array.isArray(fromUser) && fromUser.length > 0) {
-      return backendMenusToAppRoutes(fromUser, userStore.basicInfo.is_superuser === true);
+      return backendMenusToAppRoutes(fromUser);
     }
     return [];
   }

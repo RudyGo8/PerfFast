@@ -218,6 +218,10 @@ async def _unmapped_period_role_codes(
     """当前周期已确认映射时，返回本人已无责任授权的周期角色编码。"""
     if not auth.user or not auth.user.id:
         return set()
+    if not any(role.duty in PERIOD_MAPPED_ROLES for role in roles.values()):
+        # 本人没有任何周期责任角色：无论映射是否确认都不会有编码被剔除，
+        # 直接跳过周期与授权查询（运营/战略管理等职能角色每次请求少 3 次往返）。
+        return set()
     period_id = await _current_period_id(db)
     if period_id is None:
         return set()

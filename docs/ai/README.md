@@ -1,0 +1,53 @@
+# docs/ai 索引与阶段进度
+
+本目录只放 AI 相关的设计、审计与阶段记录。一次性报告归档到 `docs/history/`。
+
+## 阶段进度
+
+| 阶段 | 状态 | 文档 |
+| --- | --- | --- |
+| P1 通用 Agent Harness 迁移 | 已完成 | `harness-migration-p1.md` |
+| P2 Runner / 会话 / SSE / Trace / 持久任务 | 已完成 | `agent-runtime-p2.md` |
+| P3 智能问答、会话、悬浮助手 | 已完成 | `agent-console-p3.md`、`floating-assistant-parity.md` |
+| P4 绩效业务工具（只读） | 已完成 | `perf-business-tools-p4.md` |
+| P4.2 指标 AI 辅助与查重 | 已完成 | `index-ai-assist-p4-2-1.md`、`index-ai-duplicates-p4-2-2.md` |
+| **P5.1 架构审计与技术选型** | **本次交付，待确认** | `p5-1-audit.md`、`p5-1-tech-selection.md`、`p5-1-gap-matrix.md`、`p5-1-architecture.md`、`p5-1-implementation-plan.md` |
+| P5.2 Agent Runtime 与流式输出 | 未开始 | — |
+| P5.3 多智能体与 Skills | 未开始 | — |
+| P5.4 智汇助手 | 未开始 | — |
+| P6 指标库智能治理 | 未开始（P6.1/P6.2 前置能力已具备） | — |
+| P7 合约编制与审核 | 未开始 | — |
+| P8 智评 | 未开始 | — |
+| P9 分析与数据智能 | 未开始 | — |
+| P10 组织记忆与综合验收 | 未开始 | — |
+
+## P5.1 文档导航
+
+| 文档 | 内容 | 读者 |
+| --- | --- | --- |
+| `p5-1-audit.md` | PerfFast 现状：分层、已具备能力、缺口、真实模型实测基线、依赖与隐患 | 架构/开发 |
+| `p5-1-tech-selection.md` | 8 个开源项目的 Adopt / Adapt / Reference / Reject 结论与许可证核对 | 架构/技术决策 |
+| `p5-1-gap-matrix.md` | PerfFast × SopFast × 目标架构 的能力差异矩阵 | 开发 |
+| `p5-1-architecture.md` | 目标架构与接口契约（Agent/Skill/SSE v2/Artifact/DataEvidence/RulePack/Memory） | 开发 |
+| `p5-1-implementation-plan.md` | P5.2–P10 的分阶段计划、判据、风险、待确认事项 | 项目管理 |
+
+## 阅读顺序
+
+1. 只想看结论：本页「阶段进度」+ `p5-1-implementation-plan.md` §0。
+2. 要评审架构：`p5-1-audit.md` §3–§5 → `p5-1-architecture.md`。
+3. 要评审选型：`p5-1-tech-selection.md`。
+4. 要接手开发：`p5-1-gap-matrix.md` → 对应阶段的实施计划小节。
+
+## P5.1 验收结论
+
+| # | 结论 | 依据 |
+| --- | --- | --- |
+| 1 | **执行框架不换**：LangGraph + 现有 Harness 是唯一 Runtime，P5.2–P10 全部在其上增量扩展 | `p5-1-tech-selection.md` §2；`p5-1-gap-matrix.md` §1 |
+| 2 | **Deep Agents 只借鉴不引入**：能力重叠、强制升级 langchain-core/langgraph、硬依赖 anthropic 与 google-genai 两个未使用供应商 | 同上 §2.2（依赖已实测核对） |
+| 3 | **文档解析引 Docling**，隔离为可选 extra + 独立 worker；MarkItDown 仅作 Office 兜底 | 同上 §4 |
+| 4 | **记忆自建**，借鉴 LangMem 抽取与 Mem0 分层；Mem0 与 Phoenix 均不直接引入（后者受 ELv2 约束） | 同上 §3、§5 |
+| 5 | **P5.2 的首要问题是时延不是功能**：真实模型下首事件最差 15 020ms，须把受理事件前移到任何模型调用之前 | `p5-1-audit.md` §4 |
+| 6 | **业务侧最大风险是规则缺失**：红黑榜与底线指标无任何计算实现，必须业务先定规则 | `p5-1-implementation-plan.md` §6、§11 |
+
+**本阶段改动范围**：仅新增 `docs/ai/` 下 5 份文档与本索引；未修改任何业务代码、ORM、迁移、配置或前端。
+**下一步**：等待 P5.1 确认后进入 P5.2（受理/阶段事件、Artifact 契约、会话锁、SSE 背压）。

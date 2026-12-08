@@ -9,9 +9,11 @@ export interface AgentStreamEvent {
 }
 
 export interface AgentStreamHandlers {
-  /** 除 content/error 外的结构化事件：intent、plan、step、tool、evidence、done。 */
+  /** 除 content/error/replace 外的结构化事件：intent、skills、plan、agent、step、tool、evidence、done。 */
   onEvent?: (event: AgentStreamEvent) => void;
   onContent?: (delta: string) => void;
+  /** 服务端数值校验失败时整体替换已下发正文。 */
+  onReplace?: (content: string) => void;
   onError?: (message: string) => void;
   /** 仅在真正收到 [DONE] 时触发：代表本轮服务端正常结束。 */
   onDone?: () => void;
@@ -35,6 +37,10 @@ function dispatchFrame(
     if (!data || typeof data.type !== "string") return;
     if (data.type === "content") {
       handlers.onContent?.(String(data.content ?? ""));
+      return;
+    }
+    if (data.type === "content_replace") {
+      handlers.onReplace?.(String(data.content ?? ""));
       return;
     }
     if (data.type === "error") {

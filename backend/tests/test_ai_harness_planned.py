@@ -343,6 +343,28 @@ def _run(monkeypatch, registry, ctx, *, plan_provider, router=None, model=None):
         current_run.reset(token)
 
 
+class _CountingModel(_FakeModel):
+    """统计真实发生的模型调用次数，用于验证快路径省掉的调用。"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.calls = 0
+
+    def with_structured_output(self, schema, **kwargs):
+        model = self
+
+        class _StructuredCall:
+            async def ainvoke(self, messages, **kw):
+                model.calls += 1
+                return {"parsed": model.structured, "raw": None, "parsing_error": None}
+
+        return _StructuredCall()
+
+    async def ainvoke(self, messages, **kwargs):
+        self.calls += 1
+        return AIMessage(content=self.content)
+
+
 def test_planned_workflow_runs_dependencies_and_repairs_transient(monkeypatch):
     calls: dict = {}
     registry = _workflow_registry(calls)
@@ -394,6 +416,128 @@ def test_planned_workflow_general_answers_without_tools(monkeypatch):
     result = _run(monkeypatch, registry, ctx, plan_provider=lambda decision, allowed: None, router=router, model=_FakeModel(content="你好"))
     assert result["answer"] == "你好"
     assert calls == {}
+
+
+# ─────────────────── 快路径、回答一致性与数值核验 ───────────────────
+
+
+def _execute_router() -> IntentRouter:
+    return IntentRouter().add_rule("exec", lambda text, history, context: True, lambda text, history, context: IntentDecision(intent="execute"))
+
+
+def test_fast_plan_answers_simple_lookup_without_plan_model(monkeypatch):
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    model = _CountingModel(structured={"intent": "execute", "tools": ["lookup"]})
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget())
+
+    result = _run(monkeypatch, registry, ctx, plan_provider=None, router=IntentRouter(), model=model)
+    # 意图一次；计划由工具序列直接生成，回答由已核验事实直接生成。
+    assert model.calls == 1
+    assert result["trace"]["plan_mode"] == "fast"
+    assert result["trace"]["grounding"] == "deterministic"
+    assert "10" in result["answer"]
+
+
+def test_answer_with_ungrounded_numbers_falls_back_to_evidence(monkeypatch):
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    model = _CountingModel(content="按我的判断是 99 件")
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget())
+
+    result = _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup")]),
+        router=_execute_router(),
+        model=model,
+    )
+    assert result["trace"]["grounding"] == "fallback"
+    assert "99" not in result["answer"]
+    assert "10" in result["answer"]
+
+
+def test_content_events_match_final_answer(monkeypatch):
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
+    result = _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup")]),
+        router=_execute_router(),
+        model=_FakeModel(content="基于证据的结论"),
+    )
+    content = "".join(event["content"] for event in events if event["type"] == "content")
+    assert content == result["answer"]
+
+
+def test_clarify_and_general_emit_content(monkeypatch):
+    calls: dict = {}
+    registry = _workflow_registry(calls)
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    clarify = IntentRouter().add_rule(
+        "clarify",
+        lambda text, history, context: True,
+        lambda text, history, context: IntentDecision(intent="clarify", missing_fields=["entity"]),
+    )
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
+    result = _run(monkeypatch, registry, ctx, plan_provider=None, router=clarify)
+    assert [event["content"] for event in events if event["type"] == "content"] == [result["answer"]]
+
+    events.clear()
+    general = IntentRouter().add_rule("general", lambda text, history, context: True, lambda text, history, context: IntentDecision(intent="general"))
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
+    result = _run(monkeypatch, registry, ctx, plan_provider=None, router=general, model=_FakeModel(content="你好"))
+    assert [event["content"] for event in events if event["type"] == "content"] == ["你好"]
+    assert result["answer"] == "你好"
+
+
+def test_plan_and_agent_events_carry_agent_role(monkeypatch):
+    calls: dict = {}
+    registry = _registry(_read_spec("lookup", agent_role="指标管理"))
+    events: list[dict] = []
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+
+    ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
+    _run(
+        monkeypatch,
+        registry,
+        ctx,
+        plan_provider=lambda decision, allowed: Plan(steps=[Step(step_id="s1", tool="lookup")]),
+        router=_execute_router(),
+    )
+    plan_event = next(event for event in events if event["type"] == "plan")
+    assert plan_event["steps"][0]["agent"] == "指标管理"
+    assert any(event["type"] == "agent" and event["agent"] == "指标管理" for event in events)
+
+
+def test_skill_catalog_matches_tools_and_guards_permissions():
+    from app.modules.ai.harness.skills import SkillCatalog
+
+    catalog = SkillCatalog()
+    assert catalog.for_tools({"perf_query_contracts"}) == ["contract-analysis"]
+    authorized = {"perf_query_contracts", "perf_contract_detail"}
+    loaded, text = catalog.load(["contract-analysis"], authorized)
+    assert loaded == ["contract-analysis"] and "经营合约" in text
+    # Skill 声明的工具必须全部在获准集合内，不能只凭部分权限加载。
+    with pytest.raises(PermissionError):
+        catalog.load(["contract-analysis"], {"perf_query_contracts"})
+    with pytest.raises(ValueError):
+        catalog.load(["missing-skill"], authorized)
 
 
 # ─────────────────────────── 模块解耦 ───────────────────────────

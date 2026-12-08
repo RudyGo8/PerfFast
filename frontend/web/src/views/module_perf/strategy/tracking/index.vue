@@ -2,6 +2,7 @@
   季度跟踪：年度 / 季度 / 承接部门筛选 + 行内批量编辑。
   保存按「一级策略 + 周期 + 季度」批量 UPSERT，只提交实际修改的行；
   每行可查看历史版本字段差异，并维护下属二级策略与 P3 正式战略指标的关联。
+  文本单元格默认只展示纯文本，点击后才渲染输入框；历史与指标关联弹窗按需异步加载。
 -->
 <template>
   <div class="fa-full-height">
@@ -74,7 +75,8 @@
       <ElEmpty :image-size="120" :description="t('module_perf.strategy.tracking.emptyPeriod')" />
     </ElCard>
 
-    <ElCard v-else v-loading="periodsLoading" class="fa-table-card mt-3">
+    <!-- 首屏直接渲染表格骨架：避免「空周期」卡片与表格卡片之间的布局跳动 -->
+    <ElCard v-else class="fa-table-card mt-3">
       <FaTableHeader
         v-model:columns="columnChecks"
         layout="refresh,columns,settings"
@@ -156,7 +158,7 @@
       </FaTableHeader>
 
       <FaTable
-        :loading="loading"
+        :loading="loading || periodsLoading"
         row-key="strategy_l1_id"
         :data="rows"
         :columns="columns"
@@ -166,72 +168,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       >
-        <template #quarterly_target="{ row }">
-          <ElInput
-            v-model="row.quarterly_target"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 6 }"
-            :disabled="!row.editable"
-            :placeholder="t('module_perf.strategy.tracking.targetPlaceholder')"
-          />
-        </template>
-        <template #quarterly_actual="{ row }">
-          <ElInput
-            v-model="row.quarterly_actual"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 6 }"
-            :disabled="!row.editable"
-            :placeholder="t('module_perf.strategy.tracking.actualPlaceholder')"
-          />
-        </template>
-        <template #progress_grade="{ row }">
-          <ElSelect
-            v-model="row.progress_grade"
-            :disabled="!row.editable"
-            class="w-full"
-            @change="onGradeChange(row)"
-          >
-            <ElOption
-              v-for="grade in PROGRESS_GRADES"
-              :key="grade"
-              :value="grade"
-              :label="t(`module_perf.strategy.status.${grade}`)"
-            />
-          </ElSelect>
-        </template>
-        <template #risk_status="{ row }">
-          <div class="flex items-center gap-1">
-            <ElTag v-if="!row.recorded" size="small" type="info" effect="plain" class="shrink-0">
-              {{ t("module_perf.strategy.tracking.recordedNo") }}
-            </ElTag>
-            <ElSelect v-model="row.risk_status" :disabled="!row.editable" class="w-full">
-              <ElOption
-                v-for="risk in RISK_STATUSES"
-                :key="risk"
-                :value="risk"
-                :label="t(`module_perf.strategy.risk.${risk}`)"
-              />
-            </ElSelect>
-          </div>
-        </template>
-        <template #risk_description="{ row }">
-          <ElInput
-            v-model="row.risk_description"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 6 }"
-            :disabled="!row.editable"
-            :placeholder="t('module_perf.strategy.tracking.riskPlaceholder')"
-          />
-        </template>
-        <template #milestone_note="{ row }">
-          <ElInput
-            v-model="row.milestone_note"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 6 }"
-            :disabled="!row.editable"
-            :placeholder="t('module_perf.strategy.tracking.milestonePlaceholder')"
-          />
-        </template>
+        <!-- 可编辑单元格走列 formatter（稳定的渲染出口）：表格重渲染时只更新 props，不会重建正在编辑的输入框 -->
         <template #index_association="{ row }">
           <ElButton link type="primary" :disabled="!row.level2_count" @click="openAssociation(row)">
             {{
@@ -264,8 +201,13 @@
       </FaTable>
     </ElCard>
 
-    <PerfStrategyTrackingHistory ref="historyRef" />
-    <PerfStrategyIndexAssociation ref="associationRef" @saved="onAssociationSaved" />
+    <!-- 历史与指标关联弹窗按需异步加载：首次打开时才下载并挂载 -->
+    <PerfStrategyTrackingHistory v-if="historyMounted" ref="historyRef" />
+    <PerfStrategyIndexAssociation
+      v-if="associationMounted"
+      ref="associationRef"
+      @saved="onAssociationSaved"
+    />
   </div>
 </template>
 
@@ -289,9 +231,22 @@ import { useAuth } from "@/hooks/core/useAuth";
 import { ArrowDown, Check, RefreshLeft } from "@element-plus/icons-vue";
 import { HttpError } from "@utils";
 import { ElMessage, ElMessageBox, ElResult, ElTag } from "element-plus";
+import { h } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
-import PerfStrategyIndexAssociation from "../components/strategy-index-association.vue";
-import PerfStrategyTrackingHistory from "../components/strategy-tracking-history.vue";
+import PerfStrategyTrackingCell from "../components/strategy-tracking-cell.vue";
+
+/** 弹窗组件按需加载：先 await 加载器再挂载，保证 open 调用时 ref 已就绪 */
+const loadHistory = () => import("../components/strategy-tracking-history.vue");
+const loadAssociation = () => import("../components/strategy-index-association.vue");
+const PerfStrategyTrackingHistory = defineAsyncComponent(loadHistory);
+const PerfStrategyIndexAssociation = defineAsyncComponent(loadAssociation);
+
+/** 行内文本字段：编辑即写回行对象，并增量刷新该行的脏标记 */
+type TrackingTextField =
+  | "quarterly_target"
+  | "quarterly_actual"
+  | "risk_description"
+  | "milestone_note";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
@@ -325,9 +280,19 @@ const PROGRESS_PERCENT: Record<PerfStrategyProgressGrade, number> = {
   completed: 100,
   exceeded: 110,
 };
+const gradeOptions = computed(() =>
+  PROGRESS_GRADES.map((grade) => ({
+    value: grade,
+    label: t(`module_perf.strategy.status.${grade}`),
+  }))
+);
+const riskOptions = computed(() =>
+  RISK_STATUSES.map((risk) => ({ value: risk, label: t(`module_perf.strategy.risk.${risk}`) }))
+);
 
 const periods = ref<string[]>([]);
-const periodsLoading = ref(false);
+/** 初始即为加载中：首帧直接进入表格骨架，不先渲染空周期卡片 */
+const periodsLoading = ref(true);
 const deptOptions = ref<PerfStrategyDeptOption[]>([]);
 const deptOptionsLoading = ref(false);
 const period = ref("");
@@ -337,15 +302,46 @@ const pageError = ref<string>();
 const saving = ref(false);
 const rows = ref<PerfStrategyTrackingItem[]>([]);
 const snapshot = ref<Record<number, string>>({});
+/** 增量脏标记：只有被编辑的行才重算签名，避免每次按键对全表做 JSON.stringify */
+const dirtyIds = ref(new Set<number>());
 const selectedRows = ref<PerfStrategyTrackingItem[]>([]);
-const historyRef = ref<InstanceType<typeof PerfStrategyTrackingHistory> | null>(null);
-const associationRef = ref<InstanceType<typeof PerfStrategyIndexAssociation> | null>(null);
+const historyMounted = ref(false);
+const associationMounted = ref(false);
+const historyRef = ref<{ open: (row: PerfStrategyTrackingItem) => void } | null>(null);
+const associationRef = ref<{ open: (row: PerfStrategyTrackingItem) => void } | null>(null);
 
 /** 首次请求未带季度，后端回落后同步 Tab，避免触发二次请求 */
 let syncingQuarter = false;
 /** 初始化 & 取消筛选回滚期间不触发查询 */
 let ready = false;
 let reverting = false;
+
+/** 可编辑单元格的 VNode 渲染器：走列 formatter，表格重渲染时只更新 props、不重建组件 */
+function textCell(field: TrackingTextField, placeholderKey: string) {
+  return (row: PerfStrategyTrackingItem) =>
+    h(PerfStrategyTrackingCell, {
+      modelValue: row[field],
+      disabled: !row.editable,
+      placeholder: t(`module_perf.strategy.tracking.${placeholderKey}`),
+      "onUpdate:modelValue": (value: string | number) => onCellInput(row, field, value),
+      onDraft: () => markDraft(row),
+    });
+}
+
+function selectCell(
+  row: PerfStrategyTrackingItem,
+  field: "progress_grade" | "risk_status",
+  options: { value: string; label: string }[],
+  className?: string
+) {
+  return h(PerfStrategyTrackingCell, {
+    class: className,
+    modelValue: row[field],
+    options,
+    disabled: !row.editable,
+    "onUpdate:modelValue": (value: string | number) => onSelectChange(row, field, value),
+  });
+}
 
 function fetchTracking(params: { page_no?: number; page_size?: number }) {
   return PerfStrategyAPI.listTracking({
@@ -411,19 +407,20 @@ const {
         prop: "quarterly_target",
         label: t("module_perf.strategy.tracking.quarterlyTarget"),
         minWidth: 210,
-        useSlot: true,
+        formatter: textCell("quarterly_target", "targetPlaceholder"),
       },
       {
         prop: "quarterly_actual",
         label: t("module_perf.strategy.tracking.quarterlyActual"),
         minWidth: 210,
-        useSlot: true,
+        formatter: textCell("quarterly_actual", "actualPlaceholder"),
       },
       {
         prop: "progress_grade",
         label: t("module_perf.strategy.tracking.progressGrade"),
         width: 150,
-        useSlot: true,
+        formatter: (row: PerfStrategyTrackingItem) =>
+          selectCell(row, "progress_grade", gradeOptions.value),
       },
       {
         prop: "progress_percent",
@@ -435,19 +432,27 @@ const {
         prop: "risk_status",
         label: t("module_perf.strategy.tracking.riskStatus"),
         width: 130,
-        useSlot: true,
+        formatter: (row: PerfStrategyTrackingItem) =>
+          h("div", { class: "flex items-center gap-1" }, [
+            row.recorded
+              ? null
+              : h(ElTag, { size: "small", type: "info", effect: "plain", class: "shrink-0" }, () =>
+                  t("module_perf.strategy.tracking.recordedNo")
+                ),
+            selectCell(row, "risk_status", riskOptions.value, "min-w-0 flex-1"),
+          ]),
       },
       {
         prop: "risk_description",
         label: t("module_perf.strategy.tracking.riskDescription"),
         minWidth: 200,
-        useSlot: true,
+        formatter: textCell("risk_description", "riskPlaceholder"),
       },
       {
         prop: "milestone_note",
         label: t("module_perf.strategy.tracking.milestone"),
         minWidth: 200,
-        useSlot: true,
+        formatter: textCell("milestone_note", "milestonePlaceholder"),
       },
       {
         prop: "index_association",
@@ -482,6 +487,7 @@ const {
       snapshot.value = Object.fromEntries(
         rows.value.map((row) => [row.strategy_l1_id, rowSignature(row)])
       );
+      dirtyIds.value.clear();
       selectedRows.value = [];
       if (!activeQuarter.value && items.length) {
         // 后端默认季度与仪表盘一致；同步只更新选中态，不重复请求
@@ -510,12 +516,43 @@ function rowSignature(row: PerfStrategyTrackingItem) {
   });
 }
 
+/** 重新判定单行是否相对快照有改动（只影响该行的脏标记） */
+function refreshDirty(row: PerfStrategyTrackingItem) {
+  const id = row.strategy_l1_id;
+  if (snapshot.value[id] === rowSignature(row)) dirtyIds.value.delete(id);
+  else dirtyIds.value.add(id);
+}
+
 const dirtyRows = computed(() =>
-  rows.value.filter((row) => snapshot.value[row.strategy_l1_id] !== rowSignature(row))
+  rows.value.filter((row) => dirtyIds.value.has(row.strategy_l1_id))
 );
 
-function onGradeChange(row: PerfStrategyTrackingItem) {
-  row.progress_percent = PROGRESS_PERCENT[row.progress_grade] ?? 0;
+/** 文本草稿变化：行字段尚未写回，先把该行标记为未保存（保存 / 离开前失焦会提交草稿） */
+function markDraft(row: PerfStrategyTrackingItem) {
+  dirtyIds.value.add(row.strategy_l1_id);
+}
+
+function onCellInput(
+  row: PerfStrategyTrackingItem,
+  field: TrackingTextField,
+  value: string | number
+) {
+  row[field] = String(value);
+  refreshDirty(row);
+}
+
+function onSelectChange(
+  row: PerfStrategyTrackingItem,
+  field: "progress_grade" | "risk_status",
+  value: string | number
+) {
+  if (field === "progress_grade") {
+    row.progress_grade = value as PerfStrategyProgressGrade;
+    row.progress_percent = PROGRESS_PERCENT[row.progress_grade] ?? 0;
+  } else {
+    row.risk_status = value as PerfStrategyRiskStatus;
+  }
+  refreshDirty(row);
 }
 
 function onSelectionChange(selection: PerfStrategyTrackingItem[]) {
@@ -526,6 +563,7 @@ function applyBatchGrade(grade: PerfStrategyProgressGrade) {
   for (const row of editableSelected.value) {
     row.progress_grade = grade;
     row.progress_percent = PROGRESS_PERCENT[grade] ?? 0;
+    refreshDirty(row);
   }
   ElMessage.success(
     t("module_perf.strategy.tracking.batchApplied", { count: editableSelected.value.length })
@@ -535,6 +573,7 @@ function applyBatchGrade(grade: PerfStrategyProgressGrade) {
 function applyBatchRisk(risk: PerfStrategyRiskStatus) {
   for (const row of editableSelected.value) {
     row.risk_status = risk;
+    refreshDirty(row);
   }
   ElMessage.success(
     t("module_perf.strategy.tracking.batchApplied", { count: editableSelected.value.length })
@@ -543,6 +582,7 @@ function applyBatchRisk(risk: PerfStrategyRiskStatus) {
 
 function resetRows() {
   rows.value = data.value.map((item) => ({ ...item }));
+  dirtyIds.value.clear();
   selectedRows.value = [];
 }
 
@@ -630,17 +670,27 @@ async function handleConflict() {
   }
 }
 
-function openHistory(row: PerfStrategyTrackingItem) {
+async function openHistory(row: PerfStrategyTrackingItem) {
+  if (!historyMounted.value) {
+    historyMounted.value = true;
+    await loadHistory();
+  }
+  await nextTick();
   historyRef.value?.open(row);
 }
 
-function openAssociation(row: PerfStrategyTrackingItem) {
+async function openAssociation(row: PerfStrategyTrackingItem) {
   if (dirtyRows.value.length) {
     ElMessage.warning(
       t("module_perf.strategy.tracking.associationDirtyBlock", { count: dirtyRows.value.length })
     );
     return;
   }
+  if (!associationMounted.value) {
+    associationMounted.value = true;
+    await loadAssociation();
+  }
+  await nextTick();
   associationRef.value?.open(row);
 }
 
@@ -706,7 +756,9 @@ onBeforeRouteLeave(async () => {
 
 onMounted(async () => {
   window.addEventListener("beforeunload", beforeUnload);
-  await Promise.all([loadPeriods(), loadDeptOptions()]);
+  // 部门选项与列表互不依赖：并行加载，列表只等周期，不再被选项阻塞
+  void loadDeptOptions();
+  await loadPeriods();
   ready = true;
   if (period.value) await getData();
 });

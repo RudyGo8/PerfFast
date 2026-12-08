@@ -47,6 +47,8 @@ export interface PerfIndexQuery extends PageQuery {
   /** 仅可选指标（启用且在生效期内），合约选指标使用 */
   usable?: boolean;
   dept_id?: number;
+  /** 取数源部门ID */
+  source_dept_id?: number;
 }
 
 export interface PerfIndexForm extends BaseFormType {
@@ -307,6 +309,16 @@ const PerfIndexAPI = {
       url: `${API_PATH}/list`,
       method: "get",
       params: query,
+    });
+  },
+
+  /** 按当前筛选条件导出指标台账 xlsx（后端 query 参数，不是 body） */
+  exportIndex(query: Partial<PerfIndexQuery>) {
+    return request<Blob>({
+      url: `${API_PATH}/export`,
+      method: "post",
+      params: query,
+      responseType: "blob",
     });
   },
 

@@ -6,7 +6,7 @@ from scripts.sync_management_menus import build_plan, menu_specs
 def snapshot():
     rows = []
     ids = {}
-    for index, spec in enumerate(menu_specs(hide_legacy=False, enable_sensitive=False), 1):
+    for index, spec in enumerate(menu_specs(), 1):
         ids[spec.key] = index
         rows.append(
             {
@@ -28,7 +28,7 @@ def test_plan_moves_existing_perf_leaf_and_removes_only_known_user_grants():
         (7, ids[("ModulePerfDashboard",)]),
         (11, ids[("ModulePerfFeishu",)]),
     )
-    plan = build_plan(rows, roles, set(former), menu_specs(hide_legacy=True, enable_sensitive=False))
+    plan = build_plan(rows, roles, set(former), menu_specs())
     moved = next(item for item in plan["menus"] if item["id"] == ids[("ModulePerfFeishu",)])
     assert moved["after"]["parent_id"] == ids[("ModulePerfDataCenter",)]
     assert moved["after"]["route_path"] == "/perf-system/feishu-dept"
@@ -44,7 +44,7 @@ def test_plan_moves_existing_perf_leaf_and_removes_only_known_user_grants():
 def test_plan_has_no_changes_after_reconciliation():
     rows, _ = snapshot()
     roles = {"USER": 7, "system_admin": 9}
-    specs = menu_specs(hide_legacy=False, enable_sensitive=False)
+    specs = menu_specs()
     first = build_plan(rows, roles, set(), specs)
     by_id = {row["id"]: row for row in rows}
     for change in first["menus"]:
@@ -52,16 +52,16 @@ def test_plan_has_no_changes_after_reconciliation():
     assert build_plan(rows, roles, set(first["add"]), specs) == {"menus": [], "add": [], "remove": []}
 
 
-def test_default_reconciliation_preserves_business_only_fallback_after_reparenting():
+def test_default_reconciliation_hides_retired_perf_user_menu():
     rows, ids = snapshot()
     roles = {"USER": 7, "system_admin": 9}
-    next(row for row in rows if row["id"] == ids[("ModulePerfUser",)])["hidden"] = True
+    next(row for row in rows if row["id"] == ids[("ModulePerfUser",)])["hidden"] = False
     grants = {(9, ids[("ModulePerfUser",)])}
 
     plan = build_plan(rows, roles, grants, menu_specs())
 
     change = next(item for item in plan["menus"] if item["id"] == ids[("ModulePerfUser",)])
-    assert change["after"]["hidden"] is False
+    assert change["after"]["hidden"] is True
     assert change["after"]["parent_id"] == ids[("System",)]
     assert change["after"]["route_path"] == change["before"]["route_path"]
     assert set(plan["add"]) == {(9, ids[("System",)])}

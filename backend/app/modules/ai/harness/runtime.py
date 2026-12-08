@@ -11,6 +11,7 @@
 import asyncio
 import inspect
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -23,10 +24,11 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
 from app.modules.ai.harness.contracts import BudgetExceeded, RunContext, current_run
-from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook
+from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, EvidenceBook, format_fact
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
 from app.modules.ai.harness.middleware import budgeted_call, budgeted_stream
-from app.modules.ai.harness.planning import Plan, Step, propose_plan, validate_plan
+from app.modules.ai.harness.planning import Plan, Step, plan_from_tools, propose_plan, validate_plan
+from app.modules.ai.harness.skills import SkillCatalog
 from app.modules.ai.harness.tools.gateway import tool_gateway
 from app.modules.ai.harness.tools.registry import ToolRegistry
 
@@ -288,6 +290,41 @@ async def _resolve_plan(provider, decision, allowed):
     return await plan if inspect.isawaitable(plan) else plan
 
 
+_skill_catalog: SkillCatalog | None = None
+
+
+def skill_catalog() -> SkillCatalog:
+    """Skill 文件只随代码发布，进程内加载一次。"""
+    global _skill_catalog
+    if _skill_catalog is None:
+        _skill_catalog = SkillCatalog()
+    return _skill_catalog
+
+
+def step_payload(registry: ToolRegistry, step: Step) -> dict:
+    """计划步骤对外载荷：附带承担该步骤的专业智能体。"""
+    spec = registry.get(step.tool)
+    return {**step.model_dump(), "agent": spec.agent_role if spec is not None else ""}
+
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def numbers_grounded(answer: str, book: EvidenceBook, question: str = "") -> bool:
+    """回答中出现的每个数值都必须能在已核验证据或用户原话中找到。"""
+    trusted = book.render() + "\n" + question
+    return all(number in trusted for number in _NUMBER.findall(answer))
+
+
+def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
+    """简单查数直接引用已核验事实，不再调用模型组织语言。"""
+    if state.get("trace", {}).get("plan_mode") != "fast" or not 1 <= len(book.items) <= 2:
+        return None
+    if any(book.verify(claim) != "verified" for claim in book.claims()):
+        return None
+    return "；".join(format_fact(item).removeprefix("- ").split("（依据")[0].strip() for item in book.items) + "。"
+
+
 def build_planned_workflow(
     model,
     gateway=None,
@@ -317,22 +354,40 @@ def build_planned_workflow(
             ctx.evidence_book = book_factory(ctx.task_id)
         question = state["question"]
         history = state.get("history") or []
+        allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
         if intent_router is not None:
-            decision = await intent_router.route(question, history=history, context=state.get("scope") or {}, model=model)
+            decision = await intent_router.route(
+                question, history=history, context=state.get("scope") or {}, model=model, allowed_tools=allowed
+            )
         else:
             decision = IntentDecision(intent="execute")
-        trace = {"intent": decision.model_dump()}
+        trace = {"intent": decision.model_dump(), "plan_mode": "none"}
+        if ctx.emit is not None:
+            await ctx.emit({"type": "intent", "intent": decision.model_dump()})
         if decision.intent == "clarify":
-            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": clarification_message(decision), "trace": trace}
+            # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
+            answer = clarification_message(decision)
+            if ctx.emit is not None:
+                await ctx.emit({"type": "content", "content": answer})
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
         if decision.intent == "general":
             if model is None:
                 raise RuntimeError("通用问答未配置模型")
-            response = await budgeted_call(
-                model, [SystemMessage(content=system_prompt), HumanMessage(content=question)]
-            )
-            content = response.content if isinstance(response.content, str) else str(response.content)
-            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": content.strip(), "trace": trace}
-        allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
+            messages = [SystemMessage(content=system_prompt), HumanMessage(content=question)]
+            if ctx.stream_answer and ctx.emit is not None:
+                parts = []
+                async for chunk in budgeted_stream(model, messages):
+                    content = chunk.content if isinstance(chunk.content, str) else ""
+                    if content:
+                        parts.append(content)
+                        await ctx.emit({"type": "content", "content": content})
+                answer = "".join(parts).strip()
+            else:
+                response = await budgeted_call(model, messages)
+                answer = (response.content if isinstance(response.content, str) else str(response.content)).strip()
+                if ctx.emit is not None:
+                    await ctx.emit({"type": "content", "content": answer})
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
         if not allowed:
             raise PermissionError("当前执行身份没有可用工具")
         scope = dict(state.get("scope") or ctx.resolved_scope or {})
@@ -340,7 +395,22 @@ def build_planned_workflow(
             raise PermissionError("恢复任务不能修改已冻结的查询范围")
         ctx.resolved_scope = scope
         allowed_entities = frozenset(decision.entities) if decision.entities else None
-        if plan_provider is None:
+        if plan_provider is None and not decision.complex_task and decision.tools:
+            # 简单任务按意图给出的工具直接生成计划，省去一次规划模型调用。
+            try:
+                plan = plan_from_tools(
+                    decision.tools,
+                    registry=registry,
+                    allowed_tools=allowed,
+                    scope=scope,
+                    allowed_entities=allowed_entities,
+                )
+                trace["plan_mode"] = "fast"
+            except ValueError:
+                plan = None
+        else:
+            plan = None
+        if plan is None and plan_provider is None:
             if model is None:
                 raise RuntimeError("计划生成未配置模型或计划提供器")
             plan = await propose_plan(
@@ -352,7 +422,8 @@ def build_planned_workflow(
                 allowed_entities=allowed_entities,
                 required_tools=required_tools,
             )
-        else:
+            trace["plan_mode"] = "model"
+        elif plan is None:
             plan = await _resolve_plan(plan_provider, decision, allowed)
             plan = validate_plan(
                 Plan.model_validate(plan),
@@ -362,11 +433,19 @@ def build_planned_workflow(
                 allowed_entities=allowed_entities,
                 required_tools=required_tools,
             )
+            trace["plan_mode"] = "provider"
+        catalog = skill_catalog()
+        skills = catalog.for_tools({step.tool for step in plan.steps})
+        loaded, ctx.skill_instructions = catalog.load(skills, allowed) if skills else ([], "")
+        trace["skills"] = loaded
+        roles = [registry.get(step.tool).agent_role for step in plan.steps if registry.get(step.tool) is not None]
+        trace["agents"] = list(dict.fromkeys(["manager", *(role for role in roles if role), "verify", "synthesize"]))
         trace["plan"] = plan.model_dump()
         if ctx.emit is not None:
-            # 意图与计划先行下发，前端才能在步骤开始前渲染任务结构。
-            await ctx.emit({"type": "intent", "intent": decision.model_dump()})
-            await ctx.emit({"type": "plan", "steps": [step.model_dump() for step in plan.steps]})
+            # 意图、方法与计划先行下发，前端才能在步骤开始前渲染任务结构。
+            if loaded:
+                await ctx.emit({"type": "skills", "names": loaded})
+            await ctx.emit({"type": "plan", "steps": [step_payload(registry, step) for step in plan.steps]})
         return {
             "decision": decision.model_dump(),
             "scope": scope,
@@ -380,8 +459,11 @@ def build_planned_workflow(
         step.attempts += 1
         step.error = step.error_type = None
         started = perf_counter()
-        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool}, status="running")
+        spec = registry.get(step.tool)
+        role = spec.agent_role if spec is not None else ""
+        await _emit(ctx, {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "agent": role}, status="running")
         if ctx.emit is not None:
+            await ctx.emit({"type": "agent", "agent": role, "step_id": step.step_id, "tool": step.tool, "status": "running"})
             await ctx.emit({"type": "tool", "tool": step.tool, "step_id": step.step_id, "status": "running"})
         tools = {tool.name: tool for tool in await gateway.get_tools(allowed_local={step.tool}, include_mcp=False)}
         if step.tool not in tools:
@@ -414,11 +496,22 @@ def build_planned_workflow(
         ctx.events.append({"type": "step_completed", "step_id": step.step_id, "status": step.status})
         await _emit(
             ctx,
-            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "duration_ms": step.duration_ms},
+            {"step_id": step.step_id, "tool": step.tool, "node": step.tool, "agent": role, "duration_ms": step.duration_ms},
             status=step.status,
             **({"error": step.error, "error_type": step.error_type} if step.error_type else {}),
         )
         if ctx.emit is not None:
+            await ctx.emit(
+                {
+                    "type": "agent",
+                    "agent": role,
+                    "step_id": step.step_id,
+                    "tool": step.tool,
+                    "status": step.status,
+                    "duration_ms": step.duration_ms,
+                    **({"error_type": step.error_type} if step.error_type else {}),
+                }
+            )
             await ctx.emit(
                 {
                     "type": "tool",
@@ -565,36 +658,60 @@ def build_planned_workflow(
         if state.get("answer"):
             return {"answer": state["answer"]}
         book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
-        evidence_text = book.render()
+        trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
         missing = [step for step in state["plan"] if step["status"] != "completed"]
-        await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
-        messages = [
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=f"问题：{state['question']}\n\n{evidence_text}"),
-        ]
-        streamed = bool(ctx.stream_answer and ctx.emit is not None and model is not None)
-        if model is None:
-            answer = evidence_text
-        elif streamed:
-            parts = []
-            async for chunk in budgeted_stream(model, messages):
-                content = chunk.content if isinstance(chunk.content, str) else ""
-                if content:
-                    parts.append(content)
-                    await ctx.emit({"type": "content", "content": content})
-            answer = "".join(parts).strip()
-        else:
-            response = await budgeted_call(model, messages)
-            content = response.content if isinstance(response.content, str) else str(response.content)
-            answer = content.strip()
-        if ctx.emit is not None and not streamed:
-            await ctx.emit({"type": "content", "content": answer})
+        # 缺失说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
+        tail = ""
         if missing:
-            answer += "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
+            tail = "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
                 f"{step['tool']}：{step.get('error') or '未完成'}" for step in missing
             )
+        await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
+        instructions = system_prompt + (f"\n业务方法：\n{ctx.skill_instructions}" if ctx.skill_instructions else "")
+        if tail:
+            instructions += "\n存在未完成步骤：只陈述已核验事实，不推测缺失部分。"
+        answer = simple_answer(state, book)
+        trace["grounding"] = "deterministic"
+        emitted = False
+        if answer is None:
+            evidence_text = book.render()
+            messages = [
+                SystemMessage(content=instructions),
+                HumanMessage(content=f"问题：{state['question']}\n\n{evidence_text}"),
+            ]
+            streamed = bool(ctx.stream_answer and ctx.emit is not None and model is not None)
+            if model is None:
+                answer, trace["grounding"] = evidence_text, "evidence"
+            elif streamed:
+                parts = []
+                async for chunk in budgeted_stream(model, messages):
+                    content = chunk.content if isinstance(chunk.content, str) else ""
+                    if content:
+                        parts.append(content)
+                        await ctx.emit({"type": "content", "content": content})
+                body = "".join(parts).strip()
+                # 正文已逐片下发；出现证据外数值时用服务端确定性文本整体替换。
+                grounded = numbers_grounded(body, book, state["question"])
+                trace["grounding"] = "verified" if grounded else "fallback"
+                answer = body if grounded else evidence_text
+                emitted = True
+                if not grounded:
+                    await ctx.emit({"type": "content_replace", "content": answer})
+            else:
+                response = await budgeted_call(model, messages)
+                body = (response.content if isinstance(response.content, str) else str(response.content)).strip()
+                grounded = numbers_grounded(body, book, state["question"])
+                trace["grounding"] = "verified" if grounded else "fallback"
+                answer = body if grounded else evidence_text
+        if tail:
+            answer += tail
+        if ctx.emit is not None:
+            # 未流式输出时一次下发完整正文；流式时只补下发结尾的缺失说明。
+            if not emitted:
+                await ctx.emit({"type": "content", "content": answer})
+            elif tail:
+                await ctx.emit({"type": "content", "content": tail})
         await _emit(ctx, {"step_id": "synthesize", "node": "回答组织完成"}, status="completed")
-        trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
         return {"answer": answer, "trace": trace}
 
     graph = StateGraph(PlannedState)

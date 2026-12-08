@@ -4,6 +4,7 @@
 同一会话同一时刻只允许一轮执行，避免历史与澄清状态被并发覆盖。
 """
 
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -30,6 +31,8 @@ from app.modules.ai.harness.tasks import TaskStore, serialize_task
 
 # 进程内单会话互斥；多进程部署时由数据库与 SSE 连接本身的唯一性兜底。
 ACTIVE_SESSIONS: set[str] = set()
+# 流式对话并发上限：模型调用长尾不定，超出名额先排队，超时明确返回繁忙。
+_capacity = asyncio.Semaphore(settings.AI_AGENT_MAX_CONCURRENCY)
 
 
 class AgentSessionService:
@@ -222,47 +225,56 @@ class AgentChatService:
 
     async def stream(self, session_id: str, message: str, page_context: dict | None = None):
         """逐帧产出 SSE；每段落库使用独立的短事务，流式期间不持有数据库连接。"""
-        async with async_db_session() as db:
-            session = await AgentSessionService(self.auth, db)._get(session_id)
-            self._check(session)
-            history = await AgentMessageCRUD(self.auth, db).history(
-                session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES
-            )
-            snapshot = SimpleNamespace(
-                session_id=session.session_id,
-                identity=dict(session.identity or {}),
-                page_context=dict(session.page_context or {}),
-                context=dict(session.context or {}),
-            )
-            runner = self.runner
-            if runner.model is None:
-                model, model_name = await load_chat_model(db)
-                system_prompt, prompt_code = await load_system_prompt(db)
-                runner = AgentRunner(
-                    self.auth,
-                    None,
-                    model=model,
-                    model_name=model_name,
-                    gateway=runner.gateway,
-                    intent_router=runner.intent_router,
-                    system_prompt=system_prompt,
-                    prompt_code=prompt_code,
-                    plan_provider=runner.plan_provider,
-                    allowed_tools=runner.allowed_tools,
-                )
-        self._acquire(session_id)
         try:
-            await self._add_user_message(session_id, message)
+            await asyncio.wait_for(_capacity.acquire(), settings.AI_AGENT_QUEUE_TIMEOUT_SECONDS)
+        except TimeoutError:
+            yield 'data: {"type": "error", "content": "服务繁忙，请稍后重试。"}\n\n'
+            yield "data: [DONE]\n\n"
+            return
+        try:
+            async with async_db_session() as db:
+                session = await AgentSessionService(self.auth, db)._get(session_id)
+                self._check(session)
+                history = await AgentMessageCRUD(self.auth, db).history(
+                    session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES
+                )
+                snapshot = SimpleNamespace(
+                    session_id=session.session_id,
+                    identity=dict(session.identity or {}),
+                    page_context=dict(session.page_context or {}),
+                    context=dict(session.context or {}),
+                )
+                runner = self.runner
+                if runner.model is None:
+                    model, model_name = await load_chat_model(db)
+                    system_prompt, prompt_code = await load_system_prompt(db)
+                    runner = AgentRunner(
+                        self.auth,
+                        None,
+                        model=model,
+                        model_name=model_name,
+                        gateway=runner.gateway,
+                        intent_router=runner.intent_router,
+                        system_prompt=system_prompt,
+                        prompt_code=prompt_code,
+                        plan_provider=runner.plan_provider,
+                        allowed_tools=runner.allowed_tools,
+                    )
+            self._acquire(session_id)
+            try:
+                await self._add_user_message(session_id, message)
 
-            async def persist(result: dict) -> None:
-                await self._finish_stream(session_id, message, result)
+                async def persist(result: dict) -> None:
+                    await self._finish_stream(session_id, message, result)
 
-            async for frame in runner.stream_turn(
-                snapshot, message, page_context=page_context, history=history, on_result=persist
-            ):
-                yield frame
+                async for frame in runner.stream_turn(
+                    snapshot, message, page_context=page_context, history=history, on_result=persist
+                ):
+                    yield frame
+            finally:
+                self._release(session_id)
         finally:
-            self._release(session_id)
+            _capacity.release()
 
 
 class AgentTaskService:

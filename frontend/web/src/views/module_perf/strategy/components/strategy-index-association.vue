@@ -154,7 +154,6 @@ defineOptions({ name: "PerfStrategyIndexAssociation" });
 import PerfStrategyAPI, {
   type PerfStrategyIndexRef,
   type PerfStrategyL2,
-  type PerfStrategyNode,
   type PerfStrategyTrackingItem,
 } from "@/api/module_perf/strategy";
 import PerfIndexAPI, { type PerfIndexItem } from "@/api/module_perf/index";
@@ -192,13 +191,11 @@ const saving = ref(false);
 const loadError = ref("");
 const keyword = ref("");
 const title = ref("");
-const year = ref("");
 const level1Id = ref<number | null>(null);
 const rows = ref<AssociationRow[]>([]);
 const candidates = ref<PerfIndexItem[]>([]);
 
-/** 按年度缓存战略树，按组件生命周期缓存一次指标候选，避免重复请求 */
-const treeCache = new Map<string, Promise<PerfStrategyNode[]>>();
+/** 指标候选按组件生命周期缓存一次，避免重复请求；二级策略每次打开都按需拉取最新绑定 */
 let candidateRequest: Promise<PerfIndexItem[]> | null = null;
 let loadToken = 0;
 
@@ -229,27 +226,9 @@ function open(row: PerfStrategyTrackingItem) {
     ? `${row.strategy_l1_name} · ${t("module_perf.strategy.tracking.associationTitle")}`
     : t("module_perf.strategy.tracking.associationTitle");
   level1Id.value = row.strategy_l1_id;
-  year.value = /^(\d{4})/.exec(row.period)?.[1] ?? "";
   keyword.value = "";
   visible.value = true;
   void load();
-}
-
-function fetchTree(): Promise<PerfStrategyNode[]> {
-  const key = year.value;
-  const cached = treeCache.get(key);
-  if (cached) return cached;
-  const request = PerfStrategyAPI.getTree({
-    year: key ? Number(key) : undefined,
-    level: "full",
-  })
-    .then((res) => res.data.data ?? [])
-    .catch((err) => {
-      treeCache.delete(key);
-      throw err;
-    });
-  treeCache.set(key, request);
-  return request;
 }
 
 function fetchCandidates(): Promise<PerfIndexItem[]> {
@@ -274,16 +253,14 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [roots, indexItems] = await Promise.all([
-      fetchTree(),
+    const id = Number(level1Id.value);
+    const [children, indexItems] = await Promise.all([
+      PerfStrategyAPI.getL2Children([id]).then((res) => res.data.data?.[id] ?? []),
       canSelect ? fetchCandidates() : Promise.resolve<PerfIndexItem[]>([]),
     ]);
     if (token !== loadToken) return;
     candidates.value = indexItems;
-    const level1 = roots
-      .flatMap((node) => node.children ?? [])
-      .find((node) => node.id === level1Id.value);
-    rows.value = (level1?.children ?? []).map(toRow);
+    rows.value = children.map(toRow);
   } catch (err) {
     if (token !== loadToken) return;
     rows.value = [];
@@ -370,7 +347,6 @@ async function save() {
     visible.value = false;
     return;
   }
-  const savedYear = year.value;
   saving.value = true;
   try {
     for (const row of dirtyRows.value) {
@@ -382,8 +358,6 @@ async function save() {
   } catch {
     // 错误提示由 http 拦截器统一处理，保留弹窗与本地修改，便于重试
   } finally {
-    // 可能已部分保存，下一次打开同年弹窗时重新拉取最新绑定
-    treeCache.delete(savedYear);
     saving.value = false;
   }
 }

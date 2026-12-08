@@ -19,6 +19,7 @@
           <ElTag size="small" effect="plain" :type="statusTag(step.status)">{{
             statusLabel(step.status)
           }}</ElTag>
+          <span v-if="step.agent" class="agent-trace__agent">{{ step.agent }}</span>
           <span class="agent-trace__step-name">{{ step.node || step.tool || step.step_id }}</span>
           <span v-if="step.duration_ms !== undefined" class="agent-trace__duration"
             >{{ step.duration_ms }} ms</span
@@ -206,6 +207,14 @@ function statusTag(status?: string) {
   text-overflow: ellipsis;
   color: var(--el-text-color-regular);
   white-space: nowrap;
+}
+
+.agent-trace__agent {
+  flex: none;
+  padding: 0 5px;
+  color: var(--brand-orange, var(--el-color-primary));
+  background: color-mix(in srgb, var(--brand-orange, var(--el-color-primary)) 10%, transparent);
+  border-radius: 4px;
 }
 
 .agent-trace__duration {

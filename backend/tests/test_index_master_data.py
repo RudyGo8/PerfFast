@@ -24,12 +24,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema
+from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.dependencies import AuthPermission
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.index.change_service import IndexChangeService, allocate_index_code
 from app.modules.perf.index.constants import INDEX_TYPES
+from app.modules.perf.index.controller import PerfIndexRouter
 from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.model import IndexLibraryDeptModel, IndexLibraryModel
 from app.modules.perf.index.pending_service import PendingIndexService
@@ -46,6 +48,7 @@ from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from app.utils.excel_util import ExcelUtil
 from tests.index_workflow_support import business_auth, install_index_workflows
 
 
@@ -394,6 +397,93 @@ async def test_usage_count_dedupes_finalized_contracts_by_reference_and_sign(db,
 
     page = await IndexLibraryService(auth, db).page(search=IndexQueryParam(keyword="B100"))
     assert page.items[0].usage_count == 2
+
+
+async def test_export_follows_list_filters_and_lists_ledger_columns(db, auth) -> None:
+    """导出台账与列表同一筛选口径：命中项按页面字段输出，无命中不产出空文件。"""
+    await _seed(db)
+    db.add_all(
+        [
+            IndexLibraryModel(
+                name="营收增长率",
+                code="B001",
+                index_type="业务指标",
+                category="通用业务",
+                definition="营业收入同比增长率",
+                source_dept_id=3,
+                status=0,
+            ),
+            IndexLibraryModel(
+                name="已停用指标",
+                code="B002",
+                index_type="业务指标",
+                category="通用业务",
+                definition="营收历史指标",
+                source_dept_id=3,
+                status=1,
+            ),
+        ]
+    )
+    await db.flush()
+
+    library = IndexLibraryService(auth, db)
+    rows = ExcelUtil.read_excel_to_dicts(await library.export_list(IndexQueryParam(keyword="B001")))
+    assert [row["指标编号"] for row in rows] == ["B001"]
+    assert rows[0]["指标名称"] == "营收增长率"
+    assert rows[0]["取数源"] == "取数源部门"
+    assert rows[0]["状态"] == "启用"
+    assert rows[0]["版本"] == "v1"
+
+    rows = ExcelUtil.read_excel_to_dicts(await library.export_list())
+    assert {row["指标编号"]: row["状态"] for row in rows} == {"B001": "启用", "B002": "停用"}
+
+    rows = ExcelUtil.read_excel_to_dicts(await library.export_list(IndexQueryParam(source_dept_id=3)))
+    assert {row["指标编号"] for row in rows} == {"B001", "B002"}
+
+    for search in (IndexQueryParam(keyword="不存在的指标"), IndexQueryParam(source_dept_id=1)):
+        with pytest.raises(CustomException, match="没有可导出的指标"):
+            await library.export_list(search)
+
+
+def test_index_routes_declare_expected_permissions() -> None:
+    """路由声明的权限与权限矩阵一致：查询不放开任何写操作，导出只认独立权限。"""
+    required: dict[str, set[str]] = {}
+    for route in PerfIndexRouter.routes:
+        for dependency in route.dependant.dependencies:
+            if isinstance(dependency.call, AuthPermission):
+                required[f"{next(iter(route.methods))} {route.path}"] = set(dependency.call.permissions)
+
+    assert required["GET /index/list"] == {"module_perf:index:query"}
+    assert required["GET /index/detail/{id}"] == {"module_perf:index:query"}
+    assert required["GET /index/versions/{id}"] == {"module_perf:index:query"}
+    assert required["POST /index/export"] == {"module_perf:index:export"}
+    assert required["POST /index/create"] == {"module_perf:index:add"}
+    assert required["PUT /index/update/{id}"] == {"module_perf:index:edit"}
+    assert required["DELETE /index/delete"] == {"module_perf:index:delete"}
+
+
+async def test_export_permission_only_passes_for_admin_identity() -> None:
+    """导出只对管理员身份放行；管理员切到业务身份后按该身份收敛，直接调接口同样被拒。"""
+    checker = AuthPermission(["module_perf:index:export"])
+    admin = AuthSchema(
+        user=CoreUserSchema(id=1, is_superuser=True),
+        is_admin=True,
+        identity={"kind": "admin", "role_code": "SUPER_ADMIN", "dept_id": None},
+    )
+    assert await checker(admin) is admin
+
+    switched = AuthSchema(
+        user=CoreUserSchema(id=1, is_superuser=True),
+        is_admin=True,
+        identity={"kind": "role", "role_code": "president_office_ops", "dept_id": None},
+        permissions=["module_perf:index:add", "module_perf:index:query"],
+    )
+    with pytest.raises(CustomException):
+        await checker(switched)
+
+    # 权限是普通 RBAC 项：被显式授予的业务身份同样放行
+    granted = AuthSchema(user=CoreUserSchema(id=2), permissions=["module_perf:index:export"])
+    assert await checker(granted) is granted
 
 
 # --------------------------------------------------------------------------- #

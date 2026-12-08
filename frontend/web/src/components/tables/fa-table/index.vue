@@ -129,6 +129,7 @@ import {
   useSlots,
   isVNode,
   h,
+  toRaw,
   defineComponent,
   type PropType,
 } from "vue";
@@ -428,7 +429,8 @@ function isNumericColumn(column: ColumnOption, rows: Record<string, any>[]) {
 
 /** 渲染用列：未显式声明 align 的数值列自动右对齐；操作列等显式 align 与特殊列保持原样 */
 const displayColumns = computed(() => {
-  const rows = props.data ?? [];
+  // 用原始行取样：对齐只跟数据批次有关，不订阅行内字段，行内编辑时表格不会整表重渲染
+  const rows = toRaw(props.data ?? []);
   return props.columns.map((column) => {
     if (column.align || column.type) return column;
     return isNumericColumn(column, rows) ? { ...column, align: "right" } : column;

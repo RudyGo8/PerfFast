@@ -235,7 +235,12 @@ class AgentRunner:
         task = asyncio.create_task(produce())
         try:
             while True:
-                event = await queue.get()
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=settings.AI_AGENT_HEARTBEAT_SECONDS)
+                except TimeoutError:
+                    # 空闲心跳：模型首 Token 等待期间保持连接活跃，前端按未知事件忽略。
+                    yield 'data: {"type": "ping"}\n\n'
+                    continue
                 if event is None:
                     break
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
