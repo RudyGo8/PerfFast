@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -36,18 +37,18 @@ from app.modules.perf.index.constants import INDEX_CODE_PREFIX, INDEX_DEPTS_GENE
 from app.modules.perf.index.model import IndexLibraryDeptModel, IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.system.dept.model import DeptModel
-from app.modules.system.menu.model import (
+from app.modules.system.menu.model import (  # noqa: F401  RoleModel 关系映射依赖
     MenuModel,
-)  # noqa: F401  RoleModel 关系映射依赖
+)
 from app.modules.system.position.model import (  # noqa: F401  UserModel 关系映射依赖
     PositionModel,
 )
-from app.modules.system.role.model import (
+from app.modules.system.role.model import (  # noqa: F401  DeptModel 关系映射依赖
     RoleModel,
-)  # noqa: F401  DeptModel 关系映射依赖
-from app.modules.system.user.model import (
+)
+from app.modules.system.user.model import (  # noqa: F401  UserMixin 关系映射依赖
     UserModel,
-)  # noqa: F401  UserMixin 关系映射依赖
+)
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
