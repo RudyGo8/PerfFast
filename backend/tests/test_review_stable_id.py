@@ -33,6 +33,7 @@ from app.modules.perf.review.service import (
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.review_workflow_support import install_review_workflow
 
 
 @pytest.fixture
@@ -50,7 +51,10 @@ async def db():
 @pytest.fixture
 def ops_auth():
     """初审资格按业务角色校验，管理员不能绕过：用总裁办运营身份执行。"""
-    return AuthSchema(user=CoreUserSchema(id=1))
+    return AuthSchema(
+        user=CoreUserSchema(id=1),
+        identity={"kind": "role", "role_code": "president_office_ops", "dept_id": None},
+    )
 
 
 async def _seed(db) -> dict[str, int]:
@@ -78,6 +82,7 @@ async def _seed(db) -> dict[str, int]:
     ]
     db.add_all(targets)
     await db.flush()
+    await install_review_workflow(db)
     return {"dept_id": 11, "target_a": 101, "target_b": 102, "target_c": 103}
 
 

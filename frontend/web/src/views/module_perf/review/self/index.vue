@@ -50,6 +50,15 @@
         <ElButton :icon="Refresh" :loading="loading" @click="loadData">{{
           t("module_perf.pageState.refresh")
         }}</ElButton>
+        <ElButton
+          v-if="data?.dept_id"
+          v-hasPerm="'module_perf:review:query'"
+          :icon="MagicStick"
+          plain
+          @click="aiVisible = true"
+        >
+          {{ t("module_perf.evaluationAi.open") }}
+        </ElButton>
         <ElButton :icon="Clock" plain :disabled="!data?.dept_id" @click="openHistory">
           {{ t("module_perf.selfEvaluation.historyTitle") }}
         </ElButton>
@@ -449,6 +458,15 @@
       </div>
     </FaDrawer>
 
+    <PerfEvaluationAiPanel
+      v-model="aiVisible"
+      :period-code="periodCode"
+      :dept-id="data?.dept_id ?? undefined"
+      :can-apply="aiCanApply"
+      @adopt="handleAiAdopt"
+      @undo="handleAiUndo"
+    />
+
     <FaDrawer
       v-model="historyVisible"
       :title="t('module_perf.selfEvaluation.historyTitle')"
@@ -496,7 +514,7 @@ defineOptions({
 });
 
 import type { AxiosResponse } from "axios";
-import { Clock, Document, QuestionFilled, Refresh } from "@element-plus/icons-vue";
+import { Clock, Document, MagicStick, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import type { UploadRequestOptions } from "element-plus";
 import { ElMessage } from "element-plus";
 import { request } from "@utils";
@@ -511,6 +529,14 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import PerfEvaluationAiPanel from "../components/evaluation-ai-panel.vue";
+import {
+  applySuggestion,
+  restoreSnapshot,
+  snapshotDraft,
+  type SelfEvalDraftSnapshot,
+} from "../evaluation-ai";
+import type { EvaluationSelfDraftItem } from "@/api/module_perf/evaluation-ai";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
@@ -602,6 +628,9 @@ const canLaunch = computed(
 );
 
 const evidenceVisible = ref(false);
+const aiVisible = ref(false);
+const aiSnapshots = new Map<number, SelfEvalDraftSnapshot>();
+const aiCanApply = computed(() => editable.value && writableItems.value.length > 0);
 const selectedRow = ref<PerfSelfEvalItem>();
 const uploadingRow = ref<number | null>(null);
 
@@ -697,6 +726,31 @@ async function openHistory() {
   }
 }
 
+function flatItems(): PerfSelfEvalItem[] {
+  return groups.value.flatMap((group) => group.items);
+}
+
+function handleAiAdopt(payload: {
+  targetId: number;
+  suggestion: EvaluationSelfDraftItem;
+  fields: ("description" | "plan")[];
+}) {
+  const row = flatItems().find((item) => item.contract_target_id === payload.targetId);
+  if (!row || !editable.value || !rowWritable(row)) return;
+  if (!fieldEditable("selfEvalDesc")) return;
+  if (!aiSnapshots.has(payload.targetId)) aiSnapshots.set(payload.targetId, snapshotDraft(row));
+  applySuggestion(row, payload.suggestion, payload.fields);
+  ElMessage.success(t("module_perf.evaluationAi.adoptedHint"));
+}
+
+function handleAiUndo(payload: { targetId: number }) {
+  const row = flatItems().find((item) => item.contract_target_id === payload.targetId);
+  const snapshot = aiSnapshots.get(payload.targetId);
+  if (!row || !snapshot) return;
+  restoreSnapshot(row, snapshot);
+  aiSnapshots.delete(payload.targetId);
+}
+
 function buildPayload(): PerfSelfEvalPayload {
   return {
     period_code: periodCode.value,
@@ -732,6 +786,7 @@ async function loadData() {
     });
     if (seq !== loadSeq) return;
     data.value = res.data.data;
+    aiSnapshots.clear();
     if (!data.value?.dept_id) error.value = true;
   } catch {
     if (seq === loadSeq) error.value = true;

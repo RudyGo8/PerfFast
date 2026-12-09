@@ -23,6 +23,7 @@ from app.modules.perf.approval.workflow_constants import (
     ACTION_APPROVE,
     ACTION_REJECT,
     INSTANCE_PENDING,
+    INSTANCE_REJECTED,
     NODE_APPROVAL,
     TASK_PENDING,
 )
@@ -60,6 +61,23 @@ async def pending_review_instance(
                 ApprovalInstanceModel.biz_type == REVIEW_INITIAL_BIZ_TYPE,
                 ApprovalInstanceModel.biz_id == batch_biz_id(period_id, dept_id),
                 ApprovalInstanceModel.status == INSTANCE_PENDING,
+                ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
+            )
+            .order_by(ApprovalInstanceModel.id.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+
+
+async def _latest_review_instance(
+    db: AsyncSession, period_id: int, dept_id: int
+) -> ApprovalInstanceModel | None:
+    return (
+        await db.execute(
+            select(ApprovalInstanceModel)
+            .where(
+                ApprovalInstanceModel.biz_type == REVIEW_INITIAL_BIZ_TYPE,
+                ApprovalInstanceModel.biz_id == batch_biz_id(period_id, dept_id),
                 ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
             )
             .order_by(ApprovalInstanceModel.id.desc())
@@ -113,13 +131,30 @@ async def ensure_review_instance(
     submitted = [row for row in rows if row.status == "submitted"]
     if not rows or len(submitted) != len(rows):
         raise CustomException(msg="该批次没有进行中的初审流程", code=RET.CONFLICT.code)
+    submit_count = max(row.submit_count for row in rows)
+    latest = await _latest_review_instance(db, period_id, dept_id)
+    if latest is not None and latest.status == INSTANCE_REJECTED:
+        # 驳回后重新提交：沿用同一实例开启下一轮，保留上一轮节点/任务历史。
+        engine = WorkflowRuntimeEngine.for_auth(auth)
+        await engine.resubmit(
+            db,
+            instance_id=latest.id,
+            operator=PersonRef(
+                user_id=auth.user.id if auth.user else None,
+                name=auth.user.name if auth.user else None,
+                role_code=ROLE_DEPT_HEAD,
+                dept_id=dept_id,
+            ),
+            idempotency_key=f"review-initial:{period_id}:{dept_id}:resubmit:{submit_count}",
+        )
+        return
     await start_review_initial(
         db,
         auth,
         period_id=period_id,
         dept_id=dept_id,
         dept_name=dept_name,
-        submit_count=max(row.submit_count for row in rows),
+        submit_count=submit_count,
     )
 
 

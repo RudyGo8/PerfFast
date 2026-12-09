@@ -46,6 +46,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[Any, Any]:
     # P7：合约文档解析与审核简报同样走持久任务队列，按 kind 分发。
     from app.modules.perf.contract_ai.task import register_contract_ai_runners
     register_contract_ai_runners()
+    # P8：评价批量自评与审核简报复用同一队列。
+    from app.modules.perf.evaluation_ai.task import register_evaluation_ai_runners
+    register_evaluation_ai_runners()
     await start_agent_worker()
     start_loop_lag_sampler()
 

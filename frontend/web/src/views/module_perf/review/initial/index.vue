@@ -113,6 +113,16 @@
                   : t("module_perf.initialReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton
+                  v-if="activeGroup"
+                  v-hasPerm="'module_perf:review:query'"
+                  :icon="DocumentChecked"
+                  plain
+                  :loading="reviewLoading"
+                  @click="openReview"
+                >
+                  {{ t("module_perf.evaluationAi.reviewTitle") }}
+                </ElButton>
                 <ElButton v-if="activeGroup" :icon="Clock" plain @click="openHistory">
                   {{ t("module_perf.initialReview.historyTitle") }}
                 </ElButton>
@@ -276,6 +286,8 @@
       </ElSplitterPanel>
     </ElSplitter>
 
+    <PerfEvaluationReviewDialog v-model="reviewVisible" :review="review" :loading="reviewLoading" />
+
     <ElDialog v-model="rejectVisible" :title="t('module_perf.initialReview.reject')" width="480px">
       <ElInput
         v-model="rejectReason"
@@ -342,7 +354,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
+import { Clock, DocumentChecked, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
@@ -353,6 +365,8 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import PerfEvaluationReviewDialog from "../components/evaluation-review-dialog.vue";
+import PerfEvaluationAiAPI, { type EvaluationReview } from "@/api/module_perf/evaluation-ai";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
@@ -375,6 +389,9 @@ const rejectReason = ref("");
 const historyVisible = ref(false);
 const historyLoading = ref(false);
 const historyRows = ref<PerfSelfEvalHistory[]>([]);
+const reviewVisible = ref(false);
+const reviewLoading = ref(false);
+const review = ref<EvaluationReview | null>(null);
 
 const activeGroup = computed(() =>
   groups.value.find((group) => group.dept_id === activeDeptId.value)
@@ -430,6 +447,26 @@ const weightedPreview = computed(() => {
 function selectDept(group: PerfInitialReviewGroup) {
   activeDeptId.value = group.dept_id;
   rejectReason.value = "";
+  review.value = null;
+}
+
+async function openReview() {
+  const group = activeGroup.value;
+  if (!group || reviewLoading.value) return;
+  reviewVisible.value = true;
+  reviewLoading.value = true;
+  try {
+    const res = await PerfEvaluationAiAPI.review({
+      period_code: group.period_code,
+      dept_id: group.dept_id,
+      semantic: false,
+    });
+    review.value = res.data.data;
+  } catch {
+    review.value = null;
+  } finally {
+    reviewLoading.value = false;
+  }
 }
 
 function historyTagType(action: string) {

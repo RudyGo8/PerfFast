@@ -111,7 +111,6 @@ from .workflow import (
     act_review_initial,
     ensure_review_instance,
     pending_review_instance,
-    start_review_initial,
 )
 
 # ==================== 口径常量 ====================
@@ -321,6 +320,14 @@ def score_to_grade(score: Any) -> str:
 def progress_grade_score(grade: str) -> Decimal:
     """进度档位 → 换算分；未知档位按 0。"""
     return PROGRESS_GRADE_SCORE.get(grade, ZERO)
+
+
+def _latest_time(values: Iterable[datetime | None]) -> datetime | None:
+    """取最近时间；兼容 SQLite/MySQL 返回 naive、业务写入 aware 的混合情况。"""
+    items = [value for value in values if value is not None]
+    if not items:
+        return None
+    return max(items, key=lambda value: value if value.tzinfo else value.replace(tzinfo=UTC))
 
 
 def _jsonable(value: Any) -> Any:
@@ -1030,13 +1037,13 @@ class ReviewService:
                 )
             ).first()
             if remaining is None:
-                await start_review_initial(
+                # 驳回后的重提沿用同一实例开新一轮；首次提交才创建实例。
+                await ensure_review_instance(
                     self.db,
                     self.auth,
                     period_id=period.id,
                     dept_id=dept.id,
                     dept_name=dept.name,
-                    submit_count=max(row.submit_count for row in rows),
                 )
         await self._audit(
             AUDIT_TYPE_SUBMIT,
@@ -1346,8 +1353,8 @@ class ReviewService:
                         (row.status for row in rows),
                         key=lambda status: SELF_EVAL_STATUS_WEIGHT.get(status, 0),
                     ),
-                    self_eval_submitted_at=max(submitted) if submitted else None,
-                    updated_at=max(updated) if updated else None,
+                    self_eval_submitted_at=_latest_time(submitted),
+                    updated_at=_latest_time(updated),
                     items=items,
                     total_weight=quantize(total_weight),
                     self_weighted_score=quantize(calculate_normalized_total(pairs)),
@@ -1486,18 +1493,6 @@ class ReviewService:
         ).scalars().all()
         if not rows:
             raise CustomException(msg="未找到待初审的自评记录", code=RET.NOT_FOUND.code)
-        # 公共流程授权与推进：初审通过后实例进入 EMT 校准节点（图 3.1.2）
-        await ensure_review_instance(
-            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
-        )
-        await act_review_initial(
-            self.db,
-            self.auth,
-            period_id=period.id,
-            dept_id=dept.id,
-            action=ACTION_APPROVE,
-            comment="初审通过",
-        )
 
         score_by_target = {item.contract_target_id: item for item in data.scores if item.contract_target_id}
         score_by_name = {item.index_name: item for item in data.scores if not item.contract_target_id and item.index_name}
@@ -1542,6 +1537,20 @@ class ReviewService:
                     initial_comment=score_item.review_note if score_item else "",
                 )
             )
+        # 先完成评分校验再推进流程：校验失败不能留下无打分的在途初审实例。
+        # 公共流程授权与推进：初审通过后实例进入 EMT 校准节点（图 3.1.2）
+        await ensure_review_instance(
+            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
+        )
+        await act_review_initial(
+            self.db,
+            self.auth,
+            period_id=period.id,
+            dept_id=dept.id,
+            action=ACTION_APPROVE,
+            comment="初审通过",
+        )
+        for row in rows:
             row.status = "approved"
             row.updated_id = self._user_id
         # 总分按权重归一（去掉无实际考核内容指标的权重后自动同比还原回 100%）

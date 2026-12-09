@@ -125,6 +125,15 @@
                   : t("module_perf.scoreReview.detailTitle")
               }}</b>
               <div class="flex items-center gap-2">
+                <ElButton
+                  v-if="detail"
+                  v-hasPerm="'module_perf:review:query'"
+                  :icon="DataAnalysis"
+                  plain
+                  @click="briefVisible = true"
+                >
+                  {{ t("module_perf.evaluationAi.briefOpen") }}
+                </ElButton>
                 <ElButton v-if="detail" :icon="Clock" plain @click="openHistory">
                   {{ t("module_perf.scoreReview.historyTitle") }}
                 </ElButton>
@@ -367,6 +376,12 @@
       </ElSplitterPanel>
     </ElSplitter>
 
+    <PerfEvaluationBrief
+      v-model="briefVisible"
+      :period-code="periodCode"
+      :dept-id="detail?.dept_id"
+    />
+
     <ElDialog v-model="rejectVisible" :title="t('module_perf.scoreReview.reject')" width="480px">
       <ElInput
         v-model="rejectReason"
@@ -432,7 +447,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Clock, QuestionFilled, Refresh } from "@element-plus/icons-vue";
+import { Clock, DataAnalysis, QuestionFilled, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
@@ -444,6 +459,7 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import PerfEvaluationBrief from "../components/evaluation-brief.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
@@ -504,6 +520,7 @@ const rejectReason = ref("");
 const historyVisible = ref(false);
 const historyLoading = ref(false);
 const historyRows = ref<PerfSelfEvalHistory[]>([]);
+const briefVisible = ref(false);
 
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))

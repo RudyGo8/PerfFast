@@ -389,8 +389,9 @@ class ContractTrackingModel(ModelMixin, UserMixin):
     )
     index_name: Mapped[str] = mapped_column(String(500), nullable=False, default="", comment="指标名称快照")
     quarter: Mapped[str] = mapped_column(String(10), nullable=False, index=True, comment="季度编码（如 2026Q3）")
-    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="", comment="季度计划")
-    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="", comment="实际进展")
+    # SQLite 反射把空串默认值渲染为 `''`；用 text("''") 保持 metadata 与自举库一致。
+    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"), comment="季度计划")
+    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"), comment="实际进展")
     completion_rate: Mapped[Decimal | None] = mapped_column(
         Numeric(5, 2), default=None, nullable=True, comment="完成率（0-100）"
     )

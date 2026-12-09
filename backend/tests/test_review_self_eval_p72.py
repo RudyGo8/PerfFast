@@ -32,6 +32,7 @@ from app.modules.perf.review.service import ReviewService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
+from tests.review_workflow_support import install_review_workflow
 
 
 @pytest.fixture
@@ -144,6 +145,7 @@ async def _seed(db) -> dict[str, int]:
         )
     )
     await db.flush()
+    await install_review_workflow(db)
     return {"dept_id": 11, "period_id": 1}
 
 

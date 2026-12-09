@@ -18,7 +18,7 @@
 | **P5.5 智标指标治理** | **已完成，待确认** | `p5-5-metric-governance.md` |
 | **P6 指标库智能治理** | **已完成，待确认** | `p6-metric-library-governance.md` |
 | **P7 合约编制与审核** | **已完成，待确认** | `p7-contract-intelligence.md` |
-| P8 智评 | 未开始 | — |
+| **P8 智评** | **已完成，待确认** | `p8-contract-evaluation-intelligence.md` |
 | P9 分析与数据智能 | 未开始 | — |
 | P10 组织记忆与综合验收 | 未开始 | — |
 
@@ -132,4 +132,19 @@
 | 测试 | P7 单测 51、真实库 4、P6 批量 10、E2E 2、Vitest 108、AI/合约回归见文档 |
 
 详细清单、测试数字与风险见 `p7-contract-intelligence.md`。
-**下一步**：等待 P7 确认后进入 P8（智评）。
+
+## P8 交付摘要
+
+| 项 | 结果 |
+| --- | --- |
+| 数据证据 | 复用 `data-collection-evidence/v1`，稳定 ID/名称/正文三级匹配 + 12 条质量规则；候选不自动成为正式证据 |
+| 智能自评 | 确定性事实草稿；逐项采纳/撤销只改前端本地表单；批量复用 TaskStore，默认零模型调用 |
+| 智能初审 | `contract-evaluation-review/v1` 19 条规则；评分复算只用现有 Decimal 计算链；差异与版本绑定简报 |
+| 红黑榜 | 只有属性标签与人工字段，无正式算法；一律 `unassessed`，不自动排名/扣分/否决 |
+| 智评 Agent | 6 个只读工具 + `evaluation-governance` Skill；Agent 共 8 工具，跨域委派智标/智约/智数 |
+| 前端 | 自评 AI 面板、初审规则审查、校准审核简报；采纳可撤销，深浅主题截图与 E2E |
+| 性能 | SQLite 50 项：上下文/证据/审查/差异/简报 P95 36–47ms；简报 SQL 固定 20 条 |
+| 测试 | P8 专项 59、P8+评价/迁移 102、扩展 AI 回归 224、真实 PG 只读 15、前端 110、E2E 2 |
+
+详细清单、测试数字与风险见 `p8-contract-evaluation-intelligence.md`。
+**下一步**：等待 P8 确认后进入 P9（分析与数据智能）。

@@ -34,6 +34,7 @@ from app.modules.perf.strategy.strategy_service import StrategyService
 from .agents import register_perf_agents
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
 from .contract import register_contract_tools
+from .evaluation import register_evaluation_tools
 from .metric import register_metric_tools
 from .navigation import NAVIGATION_TOOL, register_navigation_tool
 from .rules import register_perf_intent_rules
@@ -466,5 +467,6 @@ def register_perf_tools() -> None:
     register_todo_tool()
     register_metric_tools()
     register_contract_tools()
+    register_evaluation_tools()
     register_perf_intent_rules()
     register_perf_agents()

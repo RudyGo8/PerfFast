@@ -47,9 +47,20 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
     (
         "evaluation",
         "智评",
-        "自评指标、汇总得分的查询与结果解释；不评判绩效结果合理性。",
-        frozenset({"perf_query_reviews", "perf_query_summary"}),
-        frozenset({"performance-review"}),
+        "评价上下文、数据证据与质量、自评草稿、RulePack 审查、评分差异与审核简报；只读，不改评分、不审批。",
+        frozenset(
+            {
+                "perf_query_reviews",
+                "perf_query_summary",
+                "perf_evaluation_context",
+                "perf_evaluation_evidence",
+                "perf_evaluation_self_draft",
+                "perf_evaluation_review",
+                "perf_evaluation_diff",
+                "perf_evaluation_brief",
+            }
+        ),
+        frozenset({"performance-review", "evaluation-governance"}),
         "module_perf:review:query",
     ),
     (

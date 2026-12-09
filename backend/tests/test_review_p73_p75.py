@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.inbox.constants import KIND_TODO
@@ -90,6 +90,8 @@ async def _seed_reviewers(db) -> dict[str, int]:
         ]
     )
     await db.flush()
+    from tests.review_workflow_support import install_review_workflow
+    await install_review_workflow(db, include_emt=True)
     return {"emt": 6, "coo": 7, "emt2": 8}
 
 
@@ -295,16 +297,19 @@ async def test_presentation_judges_are_unique_and_dept_scoped(db, auths) -> None
 async def test_inbox_projects_initial_review_todo_for_ops(db, auths) -> None:
     """P7.3：自评提交后运营的待办由自评状态投影，不再依赖流程实例。"""
     ids = await _submitted(db, auths)
-    ops = AuthSchema(user=CoreUserSchema(id=1, name="运营"))
+    ops = _auth(1, "运营", "president_office_ops")
     service = InboxService(ops, db, role_codes={"president_office_ops"})
 
     page = await service.page(KIND_TODO, page_no=1, page_size=20)
     assert {item.biz_type for item in page.items} == {"initial_review"}
     item = page.items[0]
     assert (item.dept_id, item.period_id) == (ids["dept_id"], ids["period_id"])
-    assert item.title == "室内BU 指标初审"
+    assert item.title == "室内BU 指标自评初审"
     assert (await service.counts()).todo == page.total == 1
 
-    detail = await service.detail("initial_review", ids["dept_id"])
+    detail = await service.detail("initial_review", 100011)
     assert detail.item.biz_type == "initial_review"
-    assert {field.label: field.value for field in detail.summary}["待初审指标数"] == "3"
+    summary = {field.label: field.value for field in detail.summary}
+    assert summary["业务类型"] == "initial_review"
+    assert summary["当前节点"] == "总裁办运营初审"
+    assert summary["当前轮次"] == "第 1 轮"
