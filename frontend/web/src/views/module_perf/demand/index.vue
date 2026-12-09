@@ -28,6 +28,14 @@
             :create-loading="createLoading"
             @add="handleAdd"
           />
+          <ElButton
+            v-if="hasAuth('module_perf:demand:query')"
+            plain
+            :icon="DataAnalysis"
+            @click="insightVisible = true"
+          >
+            {{ t("module_perf.insightAi.openData") }}
+          </ElButton>
           <span class="ml-2 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.demand.desc") }}
           </span>
@@ -406,6 +414,8 @@
         </div>
       </template>
     </FaDrawer>
+
+    <PerfInsightAiDrawer v-model="insightVisible" mode="data" :period-code="currentPeriodCode" />
   </div>
 </template>
 
@@ -420,7 +430,7 @@ defineOptions({
 });
 
 import type { AxiosResponse } from "axios";
-import { Document } from "@element-plus/icons-vue";
+import { DataAnalysis, Document } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
 import PerfDemandAPI, {
   type DataDemandStatus,
@@ -444,6 +454,7 @@ import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaTableHeaderLeft from "@/components/tables/fa-table-header-left/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import { useUserStore } from "@stores";
 import { renderTableOperationCell, request, type TableOperationAction } from "@utils";
 
@@ -517,6 +528,7 @@ const periods = ref<PerfPeriodItem[]>([]);
 const deptOptions = ref<OptionType[]>([]);
 const userOptions = ref<Array<{ label: string; value: number }>>([]);
 const progress = ref<PerfDemandProgress>();
+const insightVisible = ref(false);
 const currentPeriodCode = ref<string>();
 
 const progressCards = computed(() => [

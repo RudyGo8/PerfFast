@@ -871,6 +871,26 @@ class IndexChangeService:
                 if node_name:
                     extras.setdefault(change_id, {})["current_node_name"] = node_name
 
+        # 指标编号：新增申请取申请时已分配的编号，变更/废弃取生效库编号
+        for row in rows:
+            code = (row.after_data or {}).get("code") or (row.before_data or {}).get("code")
+            if code:
+                extras.setdefault(row.id, {})["index_code"] = code
+        index_ids = {row.index_id for row in rows if row.index_id}
+        if index_ids:
+            codes = dict(
+                (
+                    await self.db.execute(
+                        select(IndexLibraryModel.id, IndexLibraryModel.code).where(
+                            IndexLibraryModel.id.in_(index_ids)
+                        )
+                    )
+                ).all()
+            )
+            for row in rows:
+                if row.index_id and codes.get(row.index_id):
+                    extras.setdefault(row.id, {})["index_code"] = codes[row.index_id]
+
         norms: dict[int, str] = {}
         for row in rows:
             name = str((row.after_data or {}).get("name") or row.index_name or "").strip()

@@ -32,6 +32,7 @@ from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
 
 from .agents import register_perf_agents
+from .analytics import register_analytics_tools
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
 from .contract import register_contract_tools
 from .evaluation import register_evaluation_tools
@@ -468,5 +469,6 @@ def register_perf_tools() -> None:
     register_metric_tools()
     register_contract_tools()
     register_evaluation_tools()
+    register_analytics_tools()
     register_perf_intent_rules()
     register_perf_agents()

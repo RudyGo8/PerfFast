@@ -51,6 +51,14 @@
             />
           </ElSelect>
         </div>
+        <ElButton
+          v-if="checkPerm('module_perf:review:query')"
+          plain
+          :icon="DataAnalysis"
+          @click="insightVisible = true"
+        >
+          {{ t("module_perf.insightAi.open") }}
+        </ElButton>
         <span v-if="dirtyRows.length" class="ml-auto text-sm text-(--el-color-warning)">
           {{ t("module_perf.strategy.tracking.dirty", { count: dirtyRows.length }) }}
         </span>
@@ -208,6 +216,8 @@
       ref="associationRef"
       @saved="onAssociationSaved"
     />
+
+    <PerfInsightAiDrawer v-model="insightVisible" />
   </div>
 </template>
 
@@ -228,12 +238,14 @@ import PerfStrategyAPI, {
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import { useAuth } from "@/hooks/core/useAuth";
-import { ArrowDown, Check, RefreshLeft } from "@element-plus/icons-vue";
+import { ArrowDown, Check, DataAnalysis, RefreshLeft } from "@element-plus/icons-vue";
 import { HttpError } from "@utils";
 import { ElMessage, ElMessageBox, ElResult, ElTag } from "element-plus";
 import { h } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import PerfStrategyTrackingCell from "../components/strategy-tracking-cell.vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
+import { checkPerm } from "@/utils/checkPerm";
 
 /** 弹窗组件按需加载：先 await 加载器再挂载，保证 open 调用时 ref 已就绪 */
 const loadHistory = () => import("../components/strategy-tracking-history.vue");
@@ -296,6 +308,7 @@ const periodsLoading = ref(true);
 const deptOptions = ref<PerfStrategyDeptOption[]>([]);
 const deptOptionsLoading = ref(false);
 const period = ref("");
+const insightVisible = ref(false);
 const activeQuarter = ref<PerfTrackingQuarter | "">("");
 const deptId = ref<number | "">("");
 const pageError = ref<string>();

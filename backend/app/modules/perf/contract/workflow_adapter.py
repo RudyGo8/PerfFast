@@ -174,7 +174,7 @@ class ContractWorkflowAdapter:
         contract = await _context_contract(db, context)
         if status == INSTANCE_APPROVED:
             contract.approval_status = STATUS_CEO_APPROVED
-            contract.sign_status = "sign_initiated"
+            # 审批通过后由总裁办运营在「合约签署」页发起签约，这里不自动进入待签
             await _sink_manual_targets(db, contract)
         elif status == INSTANCE_WITHDRAWN and contract.approval_status != STATUS_CEO_APPROVED:
             contract.approval_status = STATUS_DRAFT

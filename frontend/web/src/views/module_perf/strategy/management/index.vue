@@ -79,6 +79,13 @@
           {{ label("includeInactive") }}
         </ElCheckbox>
         <ElButton :icon="RefreshLeft" @click="resetFilters">{{ label("reset") }}</ElButton>
+        <ElButton
+          v-if="checkPerm('module_perf:review:query')"
+          :icon="DataAnalysis"
+          @click="insightVisible = true"
+        >
+          {{ t("module_perf.insightAi.open") }}
+        </ElButton>
       </div>
     </ElCard>
 
@@ -316,6 +323,8 @@
     </FaDrawer>
 
     <PerfStrategyNodeEditor ref="editorRef" :dept-options="deptOptions" @saved="handleSaved" />
+
+    <PerfInsightAiDrawer v-model="insightVisible" />
   </div>
 </template>
 
@@ -338,7 +347,7 @@ import PerfStrategyAPI, {
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
-import { Plus, RefreshLeft, Search } from "@element-plus/icons-vue";
+import { DataAnalysis, Plus, RefreshLeft, Search } from "@element-plus/icons-vue";
 import { watchDebounced } from "@vueuse/core";
 import { ElMessage } from "element-plus";
 import { confirmAction } from "@/hooks/core/useConfirm";
@@ -347,6 +356,8 @@ import type { ColumnOption } from "@/types/component";
 import type { TableOperationAction } from "@utils";
 import { renderTableOperationCell } from "@utils";
 import PerfStrategyNodeEditor from "../components/strategy-node-editor.vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
+import { checkPerm } from "@/utils/checkPerm";
 import { strategyDeptFilterOptions, useStrategyFieldLabels } from "../components/strategy-labels";
 import {
   countRows,
@@ -399,6 +410,7 @@ const baseRows = shallowRef<ManageRow[]>([]);
 const options = ref<StrategyDashboardOptions>();
 const deptOptions = ref<PerfStrategyDeptOption[]>([]);
 const period = ref<string>();
+const insightVisible = ref(false);
 const quarter = ref<PerfTrackingQuarter>();
 const owner = ref<string>();
 const dept = ref<string>();

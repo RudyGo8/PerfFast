@@ -87,6 +87,14 @@
         <ElTooltip :content="t('module_perf.perfSummary.desc')" placement="top">
           <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.perfSummary.title')" />
         </ElTooltip>
+        <ElButton
+          v-if="checkPerm('module_perf:review:query')"
+          plain
+          :icon="DataAnalysis"
+          @click="insightVisible = true"
+        >
+          {{ t("module_perf.insightAi.open") }}
+        </ElButton>
         <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
           t("module_perf.pageState.refresh")
         }}</ElButton>
@@ -1269,11 +1277,14 @@
         </ElButton>
       </template>
     </ElDialog>
+
+    <PerfInsightAiDrawer v-model="insightVisible" :period-code="periodCode" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
+import { checkPerm } from "@/utils/checkPerm";
 const { loadFieldPermissions, fieldVisible, fieldEditable } =
   usePerfFieldPermissions("perf_summary");
 
@@ -1282,7 +1293,14 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { CircleCheck, Clock, QuestionFilled, Refresh, Search } from "@element-plus/icons-vue";
+import {
+  CircleCheck,
+  Clock,
+  DataAnalysis,
+  QuestionFilled,
+  Refresh,
+  Search,
+} from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import PerfPerformanceAPI, {
   type PerfPerformanceDetail,
@@ -1298,6 +1316,7 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
@@ -1378,6 +1397,7 @@ const CALIBRATE_FIELDS = [
 ];
 
 const periodCode = ref("");
+const insightVisible = ref(false);
 const orgType = ref("all");
 const statusFilter = ref("all");
 const pbcFilter = ref("all");

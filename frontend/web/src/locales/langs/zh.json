@@ -912,6 +912,11 @@
     "operationTrend": "近 7 天操作趋势"
   },
   "menuNames": {
+    "metricCenter": "指标中心",
+    "metricManagement": "指标管理",
+    "metricLibrary": "指标库",
+    "metricApprovalCenter": "指标审批中心",
+    "pendingMetricLibrary": "待确认指标库",
     "system": "系统管理",
     "monitor": "监控管理",
     "api": "接口管理",
@@ -942,6 +947,151 @@
     "profile": "我的"
   },
   "module_perf": {
+    "insightAi": {
+      "title": "智析 · 绩效分析",
+      "dataTitle": "智数 · 数据智能",
+      "open": "AI 分析",
+      "openData": "AI 数据诊断",
+      "refresh": "刷新",
+      "empty": "暂无分析结果",
+      "failed": "分析请求失败，请稍后重试",
+      "restricted": "得分字段受限",
+      "allScope": "全部授权部门",
+      "dataVersion": "数据快照 {value}",
+      "tabs": {
+        "overview": "概览",
+        "trend": "趋势对比",
+        "contribution": "贡献分解",
+        "risk": "风险诊断",
+        "report": "分析报告",
+        "quality": "质量诊断",
+        "coverage": "证据覆盖",
+        "demand": "需求建议"
+      },
+      "overview": {
+        "effective": "已生效部门",
+        "pending": "待评价",
+        "missing": "缺失/未发起",
+        "avgComprehensive": "综合得分均值",
+        "scoreDistribution": "综合得分分布",
+        "gradeDistribution": "PBC 等级分布",
+        "achievementRate": "指标达成率",
+        "achievementHint": "按数值比较，未含指标方向",
+        "gaps": "数据缺口",
+        "strategy": "战略目标完成情况",
+        "strategyReported": "已填报 {value} 项",
+        "strategyCompleted": "已完成 {value} 项",
+        "strategyRisk": "风险 {value} 项",
+        "strategyRate": "完成率 {value}%",
+        "dept": "部门",
+        "index": "指标",
+        "target": "目标",
+        "actual": "实际",
+        "rate": "达成率",
+        "statusLabel": "状态",
+        "reason": "说明"
+      },
+      "achievement": {
+        "achieved": "达成",
+        "below": "未达标",
+        "uncomparable": "不可比",
+        "missing": "缺实际值"
+      },
+      "trend": {
+        "qoq": "环比",
+        "yoy": "同比",
+        "period": "周期",
+        "score": "综合得分",
+        "change": "变化",
+        "growthRate": "增长率%",
+        "comparable": "可比",
+        "yes": "是",
+        "no": "否",
+        "comparability": "可比性校验",
+        "rank": "排名",
+        "selfWeighted": "自评加权",
+        "initialWeighted": "初审加权",
+        "finalScore": "最终分",
+        "selfVsFinal": "自评→最终"
+      },
+      "contribution": {
+        "method": "计算方法",
+        "denominator": "分母",
+        "benchmark": "对比基准",
+        "totalDelta": "差异合计",
+        "weight": "权重",
+        "delta": "差值",
+        "weightedDelta": "加权贡献",
+        "share": "占比%",
+        "classification": "类型",
+        "decomposition": "数学分解",
+        "correlation": "相关性",
+        "uncomparable": "不可比",
+        "boundary": "相关性提示与待核查假设不构成因果结论。"
+      },
+      "risk": {
+        "fail": "失败",
+        "warn": "提示",
+        "unassessed": "未评估",
+        "pass": "通过",
+        "auxiliary": "辅助参数"
+      },
+      "report": {
+        "types": {
+          "dept": "部门绩效报告",
+          "org": "组织绩效报告",
+          "quarter": "季度经营报告",
+          "risk": "重点指标风险简报",
+          "management": "管理层决策简报"
+        },
+        "generate": "生成报告",
+        "export": "导出 Markdown",
+        "exported": "报告已导出",
+        "cacheHit": "命中缓存",
+        "hint": "选择报告类型后生成；数字全部来自确定性统计。",
+        "source": "来源"
+      },
+      "quality": {
+        "code": "规则",
+        "severity": "级别",
+        "object": "对象",
+        "detail": "问题",
+        "suggestion": "建议"
+      },
+      "coverage": {
+        "indicators": "指标",
+        "confirmed": "已确认",
+        "pending": "待确认",
+        "none": "无证据",
+        "overdue": "逾期需求",
+        "status": "证据状态",
+        "matchMethod": "匹配方式",
+        "demandIds": "关联需求",
+        "deptGaps": "部门覆盖",
+        "duplicates": "重复关联",
+        "noDuplicate": "未发现重复关联"
+      },
+      "demand": {
+        "drafts": "草稿建议",
+        "reminders": "逾期/待处理",
+        "checks": "需求检查",
+        "boundary": "以下是本地草稿建议，不会自动创建需求；保存与提交仍走原流程。",
+        "manualSelection": "需人工选择承接部门",
+        "provider": "承接部门",
+        "similar": "相似需求",
+        "remindersTitle": "逾期与待处理提醒",
+        "id": "需求",
+        "content": "需求内容",
+        "deadline": "截止时间",
+        "kind": "类型",
+        "kinds": {
+          "overdue": "逾期",
+          "due_soon": "即将到期",
+          "pending_takeover": "待承接"
+        },
+        "checksTitle": "需求完整性检查"
+      }
+    },
     "workflow": {
       "variables": "流程变量",
       "noVariables": "当前流程没有声明变量",
@@ -1176,6 +1326,12 @@
     },
     "index": {
       "ai": {
+        "createAssistTitle": "AI 一句话填充字段（对接 P9）",
+        "createAssistHint": "支持自然语言草拟与语义查重",
+        "createAssistPlaceholder": "描述你想考核的指标，例如：衡量各部门 AI 工具落地提效的成果数量",
+        "createAssistGenerate": "AI 推荐填充",
+        "createDuplicateAction": "AI 语义查重",
+        "createDuplicateHint": "可通过底部的「AI 语义查重」检查当前名称和公式。",
         "health": "健康度诊断",
         "impact": "变更影响",
         "similar": "相似指标",
@@ -1328,7 +1484,7 @@
         "directEditSuccess": "指标已变更",
         "directWasteSuccess": "指标已废弃",
         "directInclusionSuccess": "指标已收录",
-        "createHint": "新增申请提交后进入审批流，审批通过后才写入指标库。",
+        "createHint": "新增申请提交后进入审批流，审批通过后以 v1.0 写入指标库。",
         "editHint": "修改内容在审批通过后生效，指标库当前数据保持不变。",
         "duplicateCheckFailed": "查重请求失败，请稍后重试",
         "semanticTitle": "相似指标（智能查重）",
@@ -1403,10 +1559,15 @@
         "namePlaceholder": "请输入指标名称",
         "nameRequired": "请输入指标名称",
         "typeRequired": "请选择指标类型",
-        "createTitle": "新增指标（提交审批）",
+        "createTitle": "指标新增申请",
         "createTitleDirect": "新增指标",
         "confirmCreate": "确认新增",
-        "submitApproval": "提交审批",
+        "submitApproval": "提交新增审批",
+        "createNameLabel": "指标名称（提交时自动语义查重）",
+        "createNamePlaceholder": "请输入规范的指标名称",
+        "createDefinitionPlaceholder": "明确数据统计口径、分子分母与边界说明",
+        "createAttributeLabel": "指标属性（选填，合约录入时选）",
+        "createSourceLabel": "取数源（必选一级部门）",
         "editTitle": "修改指标（提交审批）",
         "applied": "已提交审批，通过后生效",
         "deptsPlaceholder": "选择推荐应用组织（一级部门，可多选；留空为通用）",
@@ -1461,7 +1622,7 @@
       },
       "change": {
         "status": "状态",
-        "title": "指标审批",
+        "title": "指标审批中心",
         "empty": "暂无指标审批单",
         "tabCreate": "新增",
         "tabUpdate": "变更",
@@ -1550,12 +1711,15 @@
         "keyword": "关键词",
         "keywordPlaceholder": "单号/名称/发起人",
         "statusLabel": "审批状态",
-        "typeInclusion": "收录"
+        "typeInclusion": "收录",
+        "approvalChain": "审批链路",
+        "summaryTitle": "指标审批汇总",
+        "myApprovalTitle": "我的审批"
       },
       "pending": {
         "empty": "暂无待确认指标",
         "keyword": "关键词",
-        "keywordPlaceholder": "搜索候选指标名称 / 原始口径 / 提报人",
+        "keywordPlaceholder": "搜索候选指标名称 / 指标定义与计算公式 / 提报人",
         "namePlaceholder": "请输入指标名称",
         "statusPending": "待收录",
         "statusInApproval": "审批中",
@@ -1610,7 +1774,9 @@
         "dataSourcePlaceholder": "选择取数源一级部门",
         "categoryPlaceholder": "选择或输入指标分类（选填）",
         "definitionPlaceholder": "请输入指标定义与计算公式（必填）",
-        "submitted": "已发起收录审批"
+        "submitted": "已发起收录审批",
+        "candidateName": "候选指标名称",
+        "rawFormula": "指标定义与计算公式"
       }
     },
     "dept": {
@@ -1793,7 +1959,8 @@
         "unsigned": "未发起签约",
         "sign_initiated": "待签约",
         "party_b_signed": "乙方已签",
-        "both_signed": "双方已签"
+        "both_signed": "双方已签",
+        "sign_rejected": "已拒签待处理"
       }
     },
     "contractAi": {
@@ -2037,8 +2204,11 @@
         "resubmit": "重新提交",
         "approve": "通过",
         "reject": "驳回",
+        "sign_initiate": "发起签约",
         "sign_b": "乙方签署",
         "sign_a": "甲方签署",
+        "sign_reject_b": "乙方拒签",
+        "sign_reject_a": "甲方拒签",
         "legacy_reset": "兼容重置"
       },
       "modeTodo": "我的待办",
@@ -2071,12 +2241,26 @@
       "cancel": "取消",
       "signSuccess": "签署成功",
       "signFailed": "签署失败，请稍后重试",
+      "initiate": "发起签约",
+      "initiateConfirm": "确定发起「{dept}」本期经营合约签约吗？发起后由乙方先签。",
+      "initiateSuccess": "已发起签约，等待乙方签署",
+      "initiateFailed": "发起签约失败，请稍后重试",
+      "gotoModify": "去修改",
+      "reject": "拒签",
+      "rejectTitle": "{party}拒签",
+      "rejectHint": "拒签「{dept}」本期经营合约后，合约将退回总裁办运营修改并重新审批。",
+      "rejectReasonPlaceholder": "请填写拒签原因",
+      "rejectReasonRequired": "拒签原因不能为空",
+      "rejectSuccess": "已拒签，合约已退回总裁办运营处理",
+      "rejectFailed": "拒签失败，请稍后重试",
       "tab": {
         "all": "全部待签",
+        "pendingInit": "待发起签约",
         "pendingB": "待乙方签署",
-        "pendingA": "待甲方签署"
+        "pendingA": "待甲方签署",
+        "pendingRejected": "已拒签"
       },
-      "mineOnly": "只看我的待签"
+      "mineOnly": "只看我待处理的"
     },
     "myContract": {
       "periodAll": "考核周期",

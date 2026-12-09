@@ -260,8 +260,13 @@ class WorkflowRuntimeEngine:
         dept_id: int | None = None,
         variables: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        round_no: int = 1,
     ) -> WorkflowRuntimeInstanceOutSchema:
-        """按启用定义的最新发布版本启动实例，并自动推进到首个等待节点。"""
+        """按启用定义的最新发布版本启动实例，并自动推进到首个等待节点。
+
+        `round_no` 供同一业务单据在上一实例已通过后重新发起审批时指定，
+        与 `(biz_type, biz_id, round)` 唯一键配合保留上一轮实例历史。
+        """
         self._require_dependencies()
         adapter = self._adapter(biz_type)
         request_hash = self._request_hash(
@@ -275,6 +280,7 @@ class WorkflowRuntimeEngine:
                 "period_id": period_id,
                 "dept_id": dept_id,
                 "variables": variables,
+                "round_no": round_no,
             },
         )
         if idempotency_key:
@@ -309,7 +315,7 @@ class WorkflowRuntimeEngine:
             status=INSTANCE_PENDING,
             current_seq=0,
             total_nodes=len(document.nodes),
-            round=1,
+            round=round_no,
             submitter_id=submitter.user_id,
             submitted_at=now,
             resubmit_policy=document.settings.resubmit_policy,

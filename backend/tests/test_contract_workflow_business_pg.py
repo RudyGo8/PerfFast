@@ -23,6 +23,7 @@ from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.contract.contract_schema import (
     ContractApproveSchema,
     ContractRejectSchema,
+    ContractSignInitiateSchema,
     ContractSignSchema,
     ContractSubmitSchema,
     ContractTargetInSchema,
@@ -257,7 +258,12 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
         assert (await ContractService(coo, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_ceo"
     async with maker() as db, db.begin():
         signed_ready = await ContractService(ceo, db).approve(ContractApproveSchema(contract_id=contract_id))
-    assert signed_ready.approval_status == "ceo_approved" and signed_ready.sign_status == "sign_initiated"
+    assert signed_ready.approval_status == "ceo_approved" and signed_ready.sign_status == "unsigned"
+
+    # 审批通过后由总裁办运营显式发起签约
+    async with maker() as db, db.begin():
+        initiated = await ContractService(ops, db).initiate_sign(ContractSignInitiateSchema(contract_id=contract_id))
+    assert initiated.sign_status == "sign_initiated" and initiated.sign_party is None
 
     async with maker() as db, db.begin():
         signed_b = await ContractService(head, db).sign(ContractSignSchema(contract_id=contract_id, party="b"))
@@ -266,6 +272,7 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
     async with maker() as db, db.begin():
         signed = await ContractService(party_a, db).sign(ContractSignSchema(contract_id=contract_id, party="a"))
     assert signed.sign_status == "both_signed" and signed.signed_time
+    assert [(record.party, record.action) for record in signed.sign_records] == [("b", "sign_b"), ("a", "sign_a")]
 
     async with maker() as db:
         snapshot = await ContractService(party_a, db).signed_snapshot(

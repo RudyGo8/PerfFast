@@ -7,7 +7,8 @@
 1. **审批由 P2 流程实例驱动**：`draft` ⇄ `rejected` →（提交/重提）`pending_review` → `pending_emt`
    → `pending_coo` → `pending_ceo` → `ceo_approved`，这些状态只是 P2 节点进入事件的投影
    （见 `workflow_adapter.py`），服务层不再自行推进审批；签约状态独立：
-   `unsigned` → `sign_initiated` → `party_b_signed` → `both_signed`。驳回后原单据可重新保存
+   `unsigned` →（运营发起）`sign_initiated` → `party_b_signed` → `both_signed`；
+   任一签约方拒签则置 `sign_rejected` 并退回 `rejected` 重新审批。驳回后原单据可重新保存
    并重提（`submit_count + 1`），流程从初审重新开始。
 2. **权重不变式（G6 修复点）**：
    - 目标页保存草稿时，若所有目标都已填权重，则合计必须 = 100（存在未填权重时允许存草稿）；
@@ -52,7 +53,13 @@ from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.interfaces import PersonRef
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowOutboxModel, WorkflowTaskModel
-from app.modules.perf.approval.workflow_constants import EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED, INSTANCE_PENDING, TASK_PENDING
+from app.modules.perf.approval.workflow_constants import (
+    EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+    EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+    INSTANCE_APPROVED,
+    INSTANCE_PENDING,
+    TASK_PENDING,
+)
 from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
@@ -117,7 +124,9 @@ from .contract_schema import (
     ContractRejectSchema,
     ContractSignedOutSchema,
     ContractSignedTargetOutSchema,
+    ContractSignInitiateSchema,
     ContractSignRecordOutSchema,
+    ContractSignRejectSchema,
     ContractSignSchema,
     ContractStatsOutSchema,
     ContractStrategyOptionSchema,
@@ -192,7 +201,8 @@ SIGN_UNSIGNED = "unsigned"
 SIGN_INITIATED = "sign_initiated"
 SIGN_PARTY_B = "party_b_signed"
 SIGN_BOTH = "both_signed"
-SIGN_STATUSES = frozenset({SIGN_UNSIGNED, SIGN_INITIATED, SIGN_PARTY_B, SIGN_BOTH})
+SIGN_REJECTED = "sign_rejected"
+SIGN_STATUSES = frozenset({SIGN_UNSIGNED, SIGN_INITIATED, SIGN_PARTY_B, SIGN_BOTH, SIGN_REJECTED})
 
 # ==================== 目标来源 ====================
 SOURCE_STRATEGY = "strategy"
@@ -205,8 +215,11 @@ TARGET_SOURCES = frozenset({SOURCE_STRATEGY, SOURCE_LIBRARY, SOURCE_AI, SOURCE_M
 NODE_SUBMIT = "submit"
 NODE_SIGN = "sign"
 NODE_SYSTEM = "system"
+ACTION_SIGN_INITIATE = "sign_initiate"
 ACTION_SIGN_B = "sign_b"
 ACTION_SIGN_A = "sign_a"
+ACTION_SIGN_REJECT_B = "sign_reject_b"
+ACTION_SIGN_REJECT_A = "sign_reject_a"
 ACTION_LEGACY_RESET = "legacy_reset"
 
 # 权重不变式：四类指标合计必须 100，容差 0.01（与源系统 `Math.abs(total - 100) > 0.01` 一致）
@@ -339,18 +352,37 @@ class ContractService:
         return await self._page(page_no=page_no, page_size=page_size, conditions=conditions)
 
     async def pending_sign(self, page_no: int, page_size: int, search: ContractPendingSignQueryParam) -> PageResultSchema[ContractOutSchema]:
-        """待签约列表：按页签区分「待乙方签」与「待甲方签」。
+        """待签约列表：按页签区分「待发起」「待乙方签」「待甲方签」「已拒签」。
 
-        `mine=True` 时只保留当前用户作为待签方的合约（与 P2.5 待办中心的
+        `mine=True` 时只保留当前用户需要处理的合约（与 P2.5 待办中心的
         `contract_sign` 来源同口径），避免非签约人看到并点击无效的签署按钮。
         """
         conditions: list[Any] = [ContractModel.is_deleted.is_(False)]
-        if search.tab == "pending_b":
+        if search.tab == "pending_init":
+            conditions.append(
+                and_(
+                    ContractModel.approval_status == STATUS_CEO_APPROVED,
+                    ContractModel.sign_status == SIGN_UNSIGNED,
+                    ContractModel.archived_at.is_(None),
+                )
+            )
+        elif search.tab == "pending_rejected":
+            conditions.append(ContractModel.sign_status == SIGN_REJECTED)
+        elif search.tab == "pending_b":
             conditions.append(ContractModel.sign_status == SIGN_INITIATED)
         elif search.tab == "pending_a":
             conditions.append(ContractModel.sign_status == SIGN_PARTY_B)
         else:
-            conditions.append(ContractModel.sign_status.in_((SIGN_INITIATED, SIGN_PARTY_B)))
+            conditions.append(
+                or_(
+                    and_(
+                        ContractModel.approval_status == STATUS_CEO_APPROVED,
+                        ContractModel.sign_status == SIGN_UNSIGNED,
+                        ContractModel.archived_at.is_(None),
+                    ),
+                    ContractModel.sign_status.in_((SIGN_INITIATED, SIGN_PARTY_B, SIGN_REJECTED)),
+                )
+            )
         if search.mine:
             roles = await get_user_role_codes(self.auth, self.db)
             matches = []
@@ -358,6 +390,15 @@ class ContractService:
                 matches.append(and_(ContractModel.sign_status == SIGN_INITIATED, ContractModel.party_b_id == self._user_id()))
             if ROLE_CONTRACT_PARTY_A in roles:
                 matches.append(and_(ContractModel.sign_status == SIGN_PARTY_B, ContractModel.party_a_id == self._user_id()))
+            if ROLE_PRESIDENT_OFFICE_OPS in roles or has_admin_privilege(self.auth):
+                matches.append(
+                    and_(
+                        ContractModel.approval_status == STATUS_CEO_APPROVED,
+                        ContractModel.sign_status == SIGN_UNSIGNED,
+                        ContractModel.archived_at.is_(None),
+                    )
+                )
+                matches.append(ContractModel.sign_status == SIGN_REJECTED)
             conditions.append(or_(*matches) if matches else ContractModel.id < 0)
         period_id = await self._search_period_id(search)
         if search.period_id is not None or search.period_code:
@@ -940,22 +981,39 @@ class ContractService:
         before = self._contract_snapshot(contract, targets)
         if resubmit:
             contract.submit_count += 1
+        if contract.sign_status == SIGN_REJECTED:
+            # 拒签退回后重新审批，签约流程从「待运营发起」重新开始
+            contract.sign_status = SIGN_UNSIGNED
         contract.submitted_time = datetime.now(UTC)
         contract.reject_reason = None
         contract.updated_id = self._user_id()
         await self.db.flush()
 
         engine = WorkflowRuntimeEngine.for_auth(self.auth)
-        if resubmit:
-            instance = await self._last_instance(contract.id)
-            if instance is None:
-                raise CustomException(msg="该合约未接入公共审批流程，无法重新提交", code=RET.CONFLICT.code)
+        last_instance = await self._last_instance(contract.id) if resubmit else None
+        if last_instance is not None and last_instance.status == INSTANCE_APPROVED:
+            # 签约拒签退回时上一轮实例已通过，重新审批开启下一轮新实例
+            await engine.start(
+                self.db,
+                definition_code=CONTRACT_WORKFLOW_CODE,
+                biz_type=CONTRACT_BIZ_TYPE,
+                biz_id=contract.id,
+                submitter=self._submitter(contract),
+                biz_title=f"{contract.dept_name} 经营合约目标审批",
+                period_id=contract.period_id,
+                dept_id=contract.dept_id,
+                idempotency_key=f"contract:{contract.id}:submit:{contract.submit_count}",
+                round_no=last_instance.round + 1,
+            )
+        elif last_instance is not None:
             await engine.resubmit(
                 self.db,
-                instance_id=instance.id,
+                instance_id=last_instance.id,
                 operator=self._operator(),
                 idempotency_key=f"contract:{contract.id}:resubmit:{contract.submit_count}",
             )
+        elif resubmit:
+            raise CustomException(msg="该合约未接入公共审批流程，无法重新提交", code=RET.CONFLICT.code)
         else:
             await engine.start(
                 self.db,
@@ -1255,6 +1313,93 @@ class ContractService:
 
     # ==================== 写：双签 ====================
 
+    async def initiate_sign(self, data: ContractSignInitiateSchema) -> ContractDetailOutSchema:
+        """发起签约：审批通过后由总裁办运营发起，乙方才会收到待签任务。
+
+        审批终态不再自动进入待签，运营可在此前完成最后一轮核对。
+        """
+        contract = await self._get_contract(data.contract_id, for_update=True)
+        await self._assert_visible(contract)
+        self._assert_not_archived(contract)
+        codes = await get_user_role_codes(self.auth, self.db)
+        if not (has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes):
+            raise CustomException(msg="仅总裁办运营可发起签约", code=RET.FORBIDDEN.code)
+        if contract.approval_status != STATUS_CEO_APPROVED or contract.sign_status != SIGN_UNSIGNED:
+            raise CustomException(msg="仅审批通过且未发起签约的合约可发起签约", code=RET.CONFLICT.code)
+        if not (contract.party_a_id and contract.party_b_id):
+            raise CustomException(msg="合约缺少甲方或乙方，无法发起签约", code=RET.PARAMERR.code)
+        targets = await self._targets(contract.id)
+        if not targets:
+            raise CustomException(msg="经营合约至少需要 1 个指标才能发起签约", code=RET.PARAMERR.code)
+        self._check_weight_total([target.weight for target in targets], require_complete=True)
+        self._check_team_weight(targets)
+        detail = await self._transition(
+            contract=contract,
+            from_status=contract.approval_status,
+            values={"sign_status": SIGN_INITIATED},
+            node=NODE_SIGN,
+            action=ACTION_SIGN_INITIATE,
+            comment="总裁办运营发起签约",
+            sign_from=contract.sign_status,
+            audit_type=AUDIT_TYPE_SIGN,
+            audit_summary=f"发起合约签约：{contract.dept_name}",
+        )
+        if contract.party_b_id:
+            self.db.add(
+                WorkflowOutboxModel(
+                    aggregate_type="contract",
+                    aggregate_id=str(contract.id),
+                    event_type=EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+                    payload={"contract_id": contract.id, "recipient_id": contract.party_b_id},
+                    dedup_key=f"contract:{contract.id}:party-b-sign:{contract.submit_count}",
+                    created_id=self._user_id(),
+                    updated_id=self._user_id(),
+                )
+            )
+            await self.db.flush()
+        return detail
+
+    async def reject_sign(self, data: ContractSignRejectSchema) -> ContractDetailOutSchema:
+        """签约方拒签：记录拒签方与原因，合约退回已驳回，由运营修改后重新提交审批。
+
+        任一签约方拒签都会作废本轮已完成的签署，重走审批后从乙方重新签起。
+        """
+        contract = await self._get_contract(data.contract_id, for_update=True)
+        await self._assert_visible(contract)
+        self._assert_not_archived(contract)
+        user_id = self._user_id()
+        codes = await get_user_role_codes(self.auth, self.db)
+        if data.party == "b":
+            if ROLE_DEPT_HEAD not in codes or contract.party_b_id != user_id:
+                raise CustomException(msg="仅被考核人本人可拒签乙方", code=RET.FORBIDDEN.code)
+            if contract.sign_status != SIGN_INITIATED:
+                raise CustomException(msg="当前签约状态不可由乙方拒签", code=RET.CONFLICT.code)
+            action, party_label = ACTION_SIGN_REJECT_B, "乙方"
+        else:
+            if ROLE_CONTRACT_PARTY_A not in codes or contract.party_a_id != user_id:
+                raise CustomException(msg="仅甲方本人可拒签甲方", code=RET.FORBIDDEN.code)
+            if contract.sign_status != SIGN_PARTY_B:
+                raise CustomException(msg="当前签约状态不可由甲方拒签", code=RET.CONFLICT.code)
+            action, party_label = ACTION_SIGN_REJECT_A, "甲方"
+        return await self._transition(
+            contract=contract,
+            from_status=contract.approval_status,
+            values={
+                "approval_status": STATUS_REJECTED,
+                "sign_status": SIGN_REJECTED,
+                "reject_reason": f"{party_label}拒签：{data.reason}",
+                "party_b_signed_time": None,
+                "party_a_signed_time": None,
+                "signed_time": None,
+            },
+            node=NODE_SIGN,
+            action=action,
+            comment=data.reason,
+            sign_from=contract.sign_status,
+            audit_type=AUDIT_TYPE_REJECT,
+            audit_summary=f"{party_label}拒签：{contract.dept_name}（原因：{data.reason}）",
+        )
+
     async def sign(self, data: ContractSignSchema) -> ContractDetailOutSchema:
         """签署：乙方先签（`party_b_signed`），甲方后签（`both_signed` 并落 `signed_time`）。
 
@@ -1300,7 +1445,7 @@ class ContractService:
                 aggregate_id=str(contract.id),
                 event_type=EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
                 payload={"contract_id": contract.id, "recipient_id": contract.party_a_id},
-                dedup_key=f"contract:{contract.id}:party-a-sign",
+                dedup_key=f"contract:{contract.id}:party-a-sign:{contract.submit_count}",
                 created_id=user_id,
                 updated_id=user_id,
             ))
@@ -2218,6 +2363,7 @@ class ContractService:
             out.can_approve = bool(flags.get("can_approve"))
             out.can_sign = bool(flags.get("can_sign"))
             out.sign_party = flags.get("sign_party")
+            out.can_initiate = bool(flags.get("can_initiate"))
             out.can_reset_legacy = bool(flags.get("can_reset_legacy"))
         return out
 
@@ -2235,7 +2381,7 @@ class ContractService:
         admin = has_admin_privilege(self.auth)
         todo_ids = await self._approval_todo_ids(active_ids) if active_ids else set()
         roles = await get_user_role_codes(self.auth, self.db)
-        can_reset_role = admin or ROLE_PRESIDENT_OFFICE_OPS in roles
+        can_ops_manage = admin or ROLE_PRESIDENT_OFFICE_OPS in roles
         result: dict[int, dict[str, Any]] = {}
         for row in rows:
             sign_party = None if admin else self._sign_party(row, roles)
@@ -2245,7 +2391,13 @@ class ContractService:
                 "can_approve": row.id in todo_ids,
                 "can_sign": sign_party is not None,
                 "sign_party": sign_party,
-                "can_reset_legacy": legacy and can_reset_role,
+                "can_initiate": (
+                    can_ops_manage
+                    and row.approval_status == STATUS_CEO_APPROVED
+                    and row.sign_status == SIGN_UNSIGNED
+                    and row.archived_at is None
+                ),
+                "can_reset_legacy": legacy and can_ops_manage,
             }
         return result
 
@@ -2336,7 +2488,10 @@ class ContractService:
         contract: ContractModel,
         records: list[ContractApprovalOutSchema],
     ) -> list[ContractSignRecordOutSchema]:
-        """签署记录：优先取审批流水的 sign_b/sign_a，历史合约无流水时按签署时间合成。"""
+        """签署记录：只取当前审批轮次的 sign_b/sign_a；历史合约无流水时按签署时间合成。"""
+        if contract.sign_status == SIGN_REJECTED:
+            # 拒签会作废本轮签署，历史签署在审批时间轴里保留
+            return []
         party_by_action = {ACTION_SIGN_B: "b", ACTION_SIGN_A: "a"}
         result = [
             ContractSignRecordOutSchema(
@@ -2349,7 +2504,9 @@ class ContractService:
                 version_no=contract.version_no if record.action == ACTION_SIGN_A else 0,
             )
             for record in records
-            if record.node == NODE_SIGN and record.action in party_by_action
+            if record.node == NODE_SIGN
+            and record.action in party_by_action
+            and record.round == contract.submit_count + 1
         ]
         if result:
             return result

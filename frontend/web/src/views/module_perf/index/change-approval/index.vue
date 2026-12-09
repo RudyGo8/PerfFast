@@ -20,34 +20,40 @@
 
     <template v-else>
       <!-- 第一排：指标审批汇总（仅系统管理员 / 总裁办运营） -->
-      <div v-if="canViewSummary" class="change-stat-grid">
-        <button
-          v-for="card in summaryCards"
-          :key="card.key"
-          type="button"
-          class="change-stat-card"
-          :class="{ 'is-active': card.active }"
-          @click="drillSummary(card.key)"
-        >
-          <span class="change-stat-label">{{ card.label }}</span>
-          <span class="change-stat-value">{{ card.value }}</span>
-        </button>
-      </div>
+      <section v-if="canViewSummary">
+        <div class="change-stat-title">{{ t("module_perf.index.change.summaryTitle") }}</div>
+        <div class="change-stat-grid">
+          <button
+            v-for="card in summaryCards"
+            :key="card.key"
+            type="button"
+            class="change-stat-card"
+            :class="{ 'is-active': card.active }"
+            @click="drillSummary(card.key)"
+          >
+            <span class="change-stat-label">{{ card.label }}</span>
+            <span class="change-stat-value">{{ card.value }}</span>
+          </button>
+        </div>
+      </section>
 
       <!-- 第二排：我的审批 -->
-      <div class="change-stat-grid change-stat-grid--mine">
-        <button
-          v-for="card in myCards"
-          :key="card.key"
-          type="button"
-          class="change-stat-card"
-          :class="{ 'is-active': card.active }"
-          @click="drillMine(card.key)"
-        >
-          <span class="change-stat-label">{{ card.label }}</span>
-          <span class="change-stat-value">{{ card.value }}</span>
-        </button>
-      </div>
+      <section>
+        <div class="change-stat-title">{{ t("module_perf.index.change.myApprovalTitle") }}</div>
+        <div class="change-stat-grid change-stat-grid--mine">
+          <button
+            v-for="card in myCards"
+            :key="card.key"
+            type="button"
+            class="change-stat-card"
+            :class="{ 'is-active': card.active }"
+            @click="drillMine(card.key)"
+          >
+            <span class="change-stat-label">{{ card.label }}</span>
+            <span class="change-stat-value">{{ card.value }}</span>
+          </button>
+        </div>
+      </section>
 
       <ElCard class="fa-card-xs mt-0" shadow="hover">
         <ElTabs :model-value="activeTab" @tab-change="handleTabChange">
@@ -762,6 +768,12 @@ const {
         formatter: (row: PerfIndexChangeItem) => row.change_no || "—",
       },
       {
+        prop: "change_type",
+        label: t("module_perf.index.change.typeLabel"),
+        width: 120,
+        formatter: (row: PerfIndexChangeItem) => renderChangeType(row),
+      },
+      {
         prop: "index_name",
         label: t("module_perf.index.change.indexName"),
         minWidth: 200,
@@ -769,10 +781,10 @@ const {
         formatter: (row: PerfIndexChangeItem) => row.index_name || "—",
       },
       {
-        prop: "change_type",
-        label: t("module_perf.index.change.typeLabel"),
-        width: 120,
-        formatter: (row: PerfIndexChangeItem) => renderChangeType(row),
+        prop: "index_code",
+        label: labels.value.code,
+        width: 110,
+        formatter: (row: PerfIndexChangeItem) => row.index_code || "—",
       },
       {
         prop: "applicant_name",
@@ -798,6 +810,13 @@ const {
         minWidth: 160,
         showOverflowTooltip: true,
         formatter: (row: PerfIndexChangeItem) => row.current_node_name || statusLabel(row.status),
+      },
+      {
+        prop: "approval_chain",
+        label: t("module_perf.index.change.approvalChain"),
+        minWidth: 200,
+        showOverflowTooltip: true,
+        formatter: (row: PerfIndexChangeItem) => renderApprovalChain(row),
       },
       {
         prop: "status",
@@ -1175,6 +1194,17 @@ function renderDuplicateSummary(row: PerfIndexChangeItem) {
   );
 }
 
+/** 审批链路：发起人 → 已审批人 → 当前待办节点 */
+function renderApprovalChain(row: PerfIndexChangeItem): string {
+  const decided = (row.approval_history ?? [])
+    .filter((item) => item.action === "approve" || item.action === "reject")
+    .map((item) => item.operatorName);
+  const parts = [row.applicant_name, ...decided, row.current_node_name].filter(
+    (name): name is string => Boolean(name)
+  );
+  return parts.length ? parts.join(" → ") : "—";
+}
+
 const approvalHistory = computed<PerfIndexApprovalHistoryItem[]>(() => {
   return detailItem.value?.approval_history ?? [];
 });
@@ -1475,6 +1505,14 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 }
 
 /* 统计卡：两排分组，卡片可点击下钻，选中态高亮 */
+/* 分组小标题：全库汇总 / 我的审批 */
+.change-stat-title {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
 .change-stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

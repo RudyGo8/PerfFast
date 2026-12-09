@@ -66,15 +66,24 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
     (
         "analytics",
         "智析",
-        "战略主题、策略树与年度/季度承接关系的只读分析。",
-        frozenset({"perf_query_strategy"}),
-        frozenset({"strategy-analysis"}),
-        "module_perf:strategy:query",
+        "绩效概览、趋势与部门对比、指标贡献分解、RulePack 风险诊断与确定性分析报告；只读，不修改评分。",
+        frozenset(
+            {
+                "perf_query_strategy",
+                "perf_analytics_overview",
+                "perf_analytics_trend",
+                "perf_analytics_contribution",
+                "perf_analytics_risks",
+                "perf_analytics_report",
+            }
+        ),
+        frozenset({"strategy-analysis", "performance-analysis"}),
+        "module_perf:review:query",
     ),
     (
         "data",
         "智数",
-        "组织、用户、周期与流程待办的数据查询、待办风险与优先级汇总；跨多个资源，权限由各工具声明。",
+        "数据需求草稿建议、数据质量诊断、证据覆盖、缺失数据分析、自然语言受控查询与统计口径问答；只读，不创建需求、不清洗数据。",
         frozenset(
             {
                 "perf_query_periods",
@@ -82,9 +91,14 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
                 "perf_query_users",
                 "perf_query_inbox",
                 "perf_todo_brief",
+                "perf_data_quality",
+                "perf_data_coverage",
+                "perf_data_demand_suggest",
+                "perf_data_query",
+                "perf_data_definition",
             }
         ),
-        frozenset({"data-query", "todo-assistant"}),
+        frozenset({"data-query", "todo-assistant", "data-governance"}),
         "",
     ),
     (

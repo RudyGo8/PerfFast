@@ -1,7 +1,6 @@
 <!--
   指标新增 / 变更申请弹窗（指标管理、指标库共用）。
-  新增只展示需求文档「4、指标库-指标字段」的六个核心字段：名称、类型、属性、推荐应用组织、取数源、定义与计算公式；
-  分类 / 目标参考 / 历史沿革等非必填字段收进「扩展信息」，变更原因仅变更时出现。
+  新增展示名称、定义与计算公式、类型、属性、推荐应用组织、取数源；变更原因仅变更时出现。
   责任部门按当前身份自动解析，解析不到时才要求手工选择。
   新增提交前强制查重：同名指标需显式确认，同名在途申请直接阻断；变更直接生成审批单。
 -->
@@ -10,16 +9,22 @@
     v-model="dialog.visible"
     :title="dialog.title"
     width="760px"
-    dialog-class="crud-embed-dialog"
+    :dialog-class="isCreate ? 'crud-embed-dialog index-create-dialog' : 'crud-embed-dialog'"
     modal-class="crud-embed-dialog"
     :form-mode="dialog.type"
     :confirm-loading="submitLoading || duplicateChecking || duplicateLoading"
-    :confirm-text="confirmText"
     @cancel="handleDialogClose"
     @close="handleDialogClose"
     @confirm="handleFormSubmit()"
   >
-    <ElAlert :title="operationHint" type="info" :closable="false" show-icon class="mb-3" />
+    <ElAlert
+      :title="operationHint"
+      type="info"
+      :closable="false"
+      :show-icon="!isCreate"
+      class="mb-3"
+      :class="{ 'index-create-flow': isCreate }"
+    />
 
     <ElAlert v-if="metaError" type="warning" :closable="false" show-icon class="mb-3">
       <div class="flex items-center justify-between gap-2">
@@ -56,57 +61,31 @@
     </section>
 
     <section v-if="dialog.type === 'create'" class="index-ai-assist">
-      <button
-        type="button"
-        class="index-ai-assist__head"
-        :aria-expanded="aiExpanded"
-        aria-controls="index-ai-assist-body"
-        @click="aiExpanded = !aiExpanded"
-      >
-        <span class="index-ai-assist__spark" aria-hidden="true">
-          <FaSvgIcon icon="ri:sparkling-line" />
-        </span>
-        <strong>AI 辅助填写</strong>
-        <span class="index-ai-assist__hint">可选</span>
-        <FaSvgIcon
-          class="index-ai-assist__chevron"
-          :icon="aiExpanded ? 'ri:arrow-up-s-line' : 'ri:arrow-down-s-line'"
-        />
-      </button>
-      <div v-show="aiExpanded" id="index-ai-assist-body" class="index-ai-assist__body">
-        <ElInput
-          v-model="aiDescription"
-          type="textarea"
-          :rows="2"
-          resize="none"
-          maxlength="500"
-          show-word-limit
-          placeholder="例如：我想衡量研发部门的项目交付效率"
-          :disabled="aiLoading || duplicateLoading"
-          class="index-ai-assist__input"
-          @keydown.ctrl.enter.prevent="generateDraft"
-        />
-        <div class="index-ai-assist__foot">
-          <span>基于自然语言描述生成建议，查重使用真实指标库与向量检索</span>
-          <div class="index-ai-assist__actions">
-            <ElButton
-              type="primary"
-              :icon="MagicStick"
-              :loading="aiLoading"
-              :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
-              @click="generateDraft"
-            >
-              智能生成
-            </ElButton>
-            <ElButton
-              :icon="Search"
-              :loading="duplicateLoading"
-              :disabled="!formData.name?.trim() || aiLoading || duplicateLoading"
-              @click="checkDuplicates(false)"
-            >
-              AI 查重
-            </ElButton>
-          </div>
+      <div class="index-ai-assist__head">
+        <strong class="inline-flex items-center gap-1">
+          <FaSvgIcon icon="ri:sparkling-line" aria-hidden="true" />
+          {{ t("module_perf.index.ai.createAssistTitle") }}
+        </strong>
+        <span class="index-ai-assist__hint">{{ t("module_perf.index.ai.createAssistHint") }}</span>
+      </div>
+      <div class="index-ai-assist__body">
+        <div class="index-ai-assist__input">
+          <ElInput
+            v-model="aiDescription"
+            :aria-label="t('module_perf.index.ai.createAssistTitle')"
+            :placeholder="t('module_perf.index.ai.createAssistPlaceholder')"
+            :disabled="aiLoading || duplicateLoading"
+            maxlength="500"
+            @keydown.enter.stop.prevent="generateDraft"
+          />
+          <ElButton
+            color="#7c3aed"
+            :loading="aiLoading"
+            :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
+            @click="generateDraft"
+          >
+            {{ t("module_perf.index.ai.createAssistGenerate") }}
+          </ElButton>
         </div>
         <ElAlert v-if="aiError" type="error" :closable="false" show-icon class="mt-2">
           {{ aiError }}
@@ -218,7 +197,9 @@
           <div v-if="duplicateLoading" class="index-ai-empty">正在检索指标库并计算语义相似度…</div>
           <template v-else-if="duplicateResult">
             <p class="index-ai-similar__summary">
-              为你找到 {{ duplicateResult.similar.length }} 个相似指标，建议优先参考或复用：
+              <template v-if="duplicateResult.similar.length">
+                为你找到 {{ duplicateResult.similar.length }} 个相似指标，建议优先参考或复用：
+              </template>
               <span class="index-ai-similar__meta">
                 {{ duplicateSourceLabel }} · {{ (duplicateResult.elapsed_ms / 1000).toFixed(1) }}s
               </span>
@@ -290,7 +271,7 @@
             <p v-else class="index-ai-empty">未发现同名或语义相似指标。</p>
           </template>
           <p v-else class="index-ai-empty">
-            点击「AI 查重」检查当前名称、定义与计算公式；也可先智能生成再自动查重。
+            {{ t("module_perf.index.ai.createDuplicateHint") }}
           </p>
         </div>
       </div>
@@ -300,7 +281,7 @@
       :key="formRenderKey"
       ref="formRef"
       v-model="formData"
-      scrollbar
+      :scrollbar="!isCreate"
       max-height="66vh"
       :items="formItems"
       :rules="formRules"
@@ -310,6 +291,7 @@
       :show-reset="false"
       :show-submit="false"
       class="crud-dialog-art-form"
+      :class="{ 'index-create-form': isCreate }"
     >
       <!-- 责任部门优先按当前身份自动解析；无法解析时才退回手工选择 -->
       <template #responsible_dept_display>
@@ -317,78 +299,6 @@
           <span class="text-base">{{ responsibleDeptName || "—" }}</span>
           <span class="text-xs text-(--el-text-color-secondary)">{{ responsibleDeptHint }}</span>
         </div>
-      </template>
-
-      <!-- 扩展信息：需求文档外的非必填字段，默认折叠 -->
-      <template #advanced_config>
-        <ElCollapse v-model="extensionActive" class="w-full border-none">
-          <ElCollapseItem name="extension">
-            <template #title>
-              <div class="flex items-center gap-2">
-                <span class="text-h3 font-semibold">{{ labels.extensionInfo }}</span>
-                <ElTag size="small" type="info" effect="plain">{{ labels.extensionHint }}</ElTag>
-              </div>
-            </template>
-            <ElRow :gutter="16">
-              <ElCol :span="12">
-                <ElFormItem :label="t('module_perf.index.common.category')">
-                  <ElSelect
-                    v-model="formData.category"
-                    :placeholder="t('module_perf.index.common.all')"
-                    filterable
-                    allow-create
-                    default-first-option
-                    clearable
-                    class="w-full"
-                  >
-                    <ElOption
-                      v-for="option in categoryOptions"
-                      :key="option.value"
-                      :label="option.label"
-                      :value="option.value"
-                    />
-                  </ElSelect>
-                </ElFormItem>
-              </ElCol>
-              <ElCol :span="12">
-                <ElFormItem :label="t('module_perf.index.common.targetRef')">
-                  <ElInput
-                    v-model="formData.target_ref"
-                    type="textarea"
-                    :rows="3"
-                    :maxlength="5000"
-                    :placeholder="t('module_perf.index.management.targetPlaceholder')"
-                  />
-                </ElFormItem>
-              </ElCol>
-              <ElCol :span="12">
-                <ElFormItem :label="t('module_perf.index.common.history')">
-                  <ElInput
-                    v-model="formData.history"
-                    type="textarea"
-                    :rows="3"
-                    :maxlength="5000"
-                    :placeholder="t('module_perf.index.management.historyPlaceholder')"
-                  />
-                </ElFormItem>
-              </ElCol>
-              <ElCol v-if="dialog.type === 'update'" :span="12">
-                <ElFormItem :label="labels.changeReason" prop="change_reason">
-                  <ElInput
-                    v-model="formData.change_reason"
-                    type="textarea"
-                    :rows="3"
-                    :maxlength="1000"
-                    :placeholder="labels.changeReasonPlaceholder"
-                  />
-                </ElFormItem>
-              </ElCol>
-            </ElRow>
-            <p class="mt-1 text-xs text-(--el-text-color-secondary)">
-              {{ labels.systemFieldsHint }}
-            </p>
-          </ElCollapseItem>
-        </ElCollapse>
       </template>
     </FaForm>
 
@@ -401,6 +311,27 @@
       :changeable="canChangeExisting"
       @change-existing="startChangeFromDuplicate"
     />
+    <template v-if="isCreate" #footer>
+      <div class="index-create-footer">
+        <ElButton
+          :icon="MagicStick"
+          :loading="duplicateLoading"
+          :disabled="!formData.name?.trim() || aiLoading || duplicateLoading || submitting"
+          @click="checkDuplicates()"
+        >
+          {{ t("module_perf.index.ai.createDuplicateAction") }}
+        </ElButton>
+        <ElButton @click="handleDialogClose">{{ t("common.cancel") }}</ElButton>
+        <ElButton
+          color="#2563eb"
+          :loading="submitting"
+          :disabled="aiLoading || duplicateLoading"
+          @click="handleFormSubmit()"
+        >
+          {{ confirmText }}
+        </ElButton>
+      </div>
+    </template>
   </FaDialog>
 </template>
 
@@ -425,7 +356,7 @@ import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
 import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn } from "element-plus";
-import { MagicStick, Search } from "@element-plus/icons-vue";
+import { MagicStick } from "@element-plus/icons-vue";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
 import { useIndexMeta } from "./use-index-meta";
@@ -453,7 +384,6 @@ const {
   error: metaError,
   typeOptions,
   attributeOptions,
-  categoryOptions,
   deptOptions,
   load: loadMeta,
   reload: reloadMeta,
@@ -464,6 +394,7 @@ onMounted(() => void loadMeta());
 const formRef = ref<InstanceType<typeof FaForm> | null>(null);
 const formRenderKey = ref(0);
 const { dialogVisible: dialog } = useCrudDialog();
+const isCreate = computed(() => dialog.type === "create");
 
 const duplicateMatches = ref<PerfIndexDuplicateMatch[]>([]);
 const semanticMatches = ref<PerfIndexDuplicateMatch[]>([]);
@@ -503,9 +434,6 @@ const responsibleDeptHint = computed(() =>
     ? labels.value.keepOwnerDept
     : labels.value.autoResolvedDept
 );
-
-/** 扩展信息默认折叠：新增始终收起，变更时已有内容才展开 */
-const extensionActive = ref<string[]>([]);
 
 const initialForm: PerfIndexForm = {
   id: undefined,
@@ -604,7 +532,6 @@ const changeDiffRows = computed(() => {
     .filter((row) => row.before !== row.after)
     .map((row) => ({ ...row, before: row.before || "—", after: row.after || "—" }));
 });
-const aiExpanded = ref(false);
 const aiDescription = ref("");
 const aiLoading = ref(false);
 const aiError = ref("");
@@ -618,15 +545,7 @@ const aiDuplicateAccepted = ref(false);
 let applyingAi = false;
 
 // 逐字段采纳：adopted 记录每个字段「采纳前」的内容，用于单字段撤销。
-const AI_FIELD_KEYS = [
-  "name",
-  "index_type",
-  "category",
-  "attribute",
-  "definition",
-  "target_ref",
-  "source_dept_id",
-] as const;
+const AI_FIELD_KEYS = ["name", "index_type", "attribute", "definition", "source_dept_id"] as const;
 type AiFieldKey = (typeof AI_FIELD_KEYS)[number];
 const aiAdopted = ref<Record<string, string>>({});
 
@@ -805,12 +724,12 @@ const {
   },
 });
 
-const confirmText = computed(() => {
-  if (dialog.type !== "create") return undefined;
-  return direct.value
+const submitting = computed(() => submitLoading.value || duplicateChecking.value);
+const confirmText = computed(() =>
+  direct.value
     ? t("module_perf.index.management.confirmCreate")
-    : t("module_perf.index.management.submitApproval");
-});
+    : t("module_perf.index.management.submitApproval")
+);
 
 const hasDuplicateInfo = computed(
   () =>
@@ -884,8 +803,6 @@ async function openCreate() {
   resetDuplicateState();
   originalItem.value = null;
   loadedResponsibleDeptName.value = null;
-  extensionActive.value = [];
-  aiExpanded.value = false;
   aiDescription.value = "";
   aiLoading.value = false;
   aiError.value = "";
@@ -897,7 +814,7 @@ async function openCreate() {
   duplicateSignature.value = "";
   aiDuplicateAccepted.value = false;
   resetAiAdoption();
-  await loadIdentityDept();
+  await Promise.all([loadIdentityDept(), loadMeta()]);
   await handleOpenDialog("create");
   formData.value.request_id = newRequestId();
   formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
@@ -907,9 +824,7 @@ const aiFieldLabels: Record<string, string> = {
   name: t("module_perf.index.common.name"),
   index_type: t("module_perf.index.common.indexType"),
   attribute: labels.value.attribute,
-  category: t("module_perf.index.common.category"),
   definition: t("module_perf.index.common.definition"),
-  target_ref: t("module_perf.index.common.targetRef"),
   source_dept_id: labels.value.sourceDept,
 };
 
@@ -965,9 +880,7 @@ async function checkDuplicates(auto = false): Promise<boolean> {
     duplicateResult.value = result;
     duplicateSignature.value = signature;
     aiDuplicateAccepted.value = false;
-    // 查到结果就展开面板：提交前必须能看到相似指标。
-    aiExpanded.value = true;
-    aiTab.value = result.similar.length ? "similar" : "generation";
+    if (!auto || result.similar.length) aiTab.value = "similar";
     return true;
   } catch (exc: any) {
     duplicateError.value = exc?.message || "AI 查重失败，请稍后重试";
@@ -1023,7 +936,7 @@ watch(
 
 async function generateDraft() {
   const description = aiDescription.value.trim();
-  if (!description || aiLoading.value) return;
+  if (!description || aiLoading.value || duplicateLoading.value) return;
   aiLoading.value = true;
   aiError.value = "";
   try {
@@ -1052,7 +965,6 @@ async function openEdit(row: Pick<PerfIndexItem, "id">) {
   resetDuplicateState();
   originalItem.value = null;
   loadedResponsibleDeptName.value = null;
-  extensionActive.value = [];
   try {
     await handleOpenDialog("update", Number(row.id));
   } catch {
@@ -1062,14 +974,6 @@ async function openEdit(row: Pick<PerfIndexItem, "id">) {
     return;
   }
   formData.value.request_id = newRequestId();
-  // 已有扩展字段时展开，避免变更时看不到历史内容
-  extensionActive.value = [
-    formData.value.category,
-    formData.value.target_ref,
-    formData.value.history,
-  ].some((value) => Boolean(value?.trim()))
-    ? ["extension"]
-    : [];
 }
 
 /** 新增提交前查重：结果必须与当前表单一致，同名需确认，在途申请直接阻断 */
@@ -1160,21 +1064,53 @@ async function startChangeFromDuplicate(row: PerfIndexDuplicateMatch) {
 }
 
 const formItems = computed<FormItem[]>(() => {
+  const definition: FormItem = {
+    key: "definition",
+    label: t("module_perf.index.common.definition"),
+    type: "input",
+    span: 24,
+    props: {
+      type: "textarea",
+      placeholder: t(
+        isCreate.value
+          ? "module_perf.index.management.createDefinitionPlaceholder"
+          : "module_perf.index.management.definitionPlaceholder"
+      ),
+      rows: isCreate.value ? 3 : 5,
+      maxlength: 5000,
+    },
+  };
   const items: FormItem[] = [
     {
       key: "name",
-      label: t("module_perf.index.common.name"),
+      label: t(
+        isCreate.value
+          ? "module_perf.index.management.createNameLabel"
+          : "module_perf.index.common.name"
+      ),
       type: "input",
-      span: 12,
-      props: { placeholder: t("module_perf.index.management.namePlaceholder"), maxlength: 500 },
+      span: isCreate.value ? 24 : 12,
+      props: {
+        placeholder: t(
+          isCreate.value
+            ? "module_perf.index.management.createNamePlaceholder"
+            : "module_perf.index.management.namePlaceholder"
+        ),
+        maxlength: 500,
+      },
     },
+    ...(isCreate.value ? [definition] : []),
     {
       key: "index_type",
       label: t("module_perf.index.common.indexType"),
       type: "select",
       span: 12,
       props: {
-        placeholder: t("module_perf.index.common.all"),
+        placeholder: t(
+          isCreate.value
+            ? "module_perf.index.management.typeRequired"
+            : "module_perf.index.common.all"
+        ),
         options: typeOptions.value,
         filterable: true,
         // 指标类型正式入库后锁定
@@ -1183,11 +1119,15 @@ const formItems = computed<FormItem[]>(() => {
     },
     {
       key: "attribute",
-      label: labels.value.attribute,
+      label: isCreate.value
+        ? t("module_perf.index.management.createAttributeLabel")
+        : labels.value.attribute,
       type: "select",
       span: 12,
       props: {
-        placeholder: labels.value.attributePlaceholder,
+        placeholder: isCreate.value
+          ? t("module_perf.index.library.attributeUnset")
+          : labels.value.attributePlaceholder,
         options: attributeOptions.value,
         clearable: true,
       },
@@ -1208,7 +1148,9 @@ const formItems = computed<FormItem[]>(() => {
     },
     {
       key: "source_dept_id",
-      label: labels.value.sourceDept,
+      label: isCreate.value
+        ? t("module_perf.index.management.createSourceLabel")
+        : labels.value.sourceDept,
       type: "select",
       span: 12,
       props: {
@@ -1233,29 +1175,27 @@ const formItems = computed<FormItem[]>(() => {
         clearable: true,
       },
     });
-  } else {
+  } else if (!isCreate.value) {
     items.push({
       key: "responsible_dept_display",
       label: labels.value.responsibleDept,
       span: 12,
     });
   }
-  items.push(
-    {
-      key: "definition",
-      label: t("module_perf.index.common.definition"),
+  if (!isCreate.value) {
+    items.push(definition, {
+      key: "change_reason",
+      label: labels.value.changeReason,
       type: "input",
       span: 24,
       props: {
         type: "textarea",
-        placeholder: t("module_perf.index.management.definitionPlaceholder"),
-        rows: 5,
-        maxlength: 5000,
+        rows: 2,
+        maxlength: 1000,
+        placeholder: labels.value.changeReasonPlaceholder,
       },
-    },
-    // 扩展信息容器：内容由插槽渲染，保持与核心字段同宽同列
-    { key: "advanced_config", label: "", span: 24 }
-  );
+    });
+  }
   return items;
 });
 
@@ -1263,68 +1203,96 @@ defineExpose({ openCreate, openEdit });
 </script>
 
 <style scoped>
-.index-ai-assist {
-  margin-bottom: 14px;
-  overflow: hidden;
+:global(.index-create-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+}
+
+:global(.index-create-dialog.el-dialog:not(.is-fullscreen)) {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+:global(.index-create-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+:global(.index-create-dialog .el-dialog__footer) {
+  flex-shrink: 0;
   background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
+}
+
+.index-create-flow {
+  margin-bottom: 12px;
+  color: color-mix(in srgb, #2563eb 75%, var(--el-text-color-primary));
+  background: color-mix(in srgb, #2563eb 7%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, #2563eb 30%, var(--el-bg-color));
+}
+
+.index-create-form {
+  padding: 0;
+}
+
+.index-create-form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+
+.index-create-form :deep(.el-form-item__label) {
+  height: auto !important;
+  margin-bottom: 6px;
+  line-height: 1.45 !important;
+}
+
+.index-create-form :deep(.el-input__wrapper),
+.index-create-form :deep(.el-select__wrapper),
+.index-ai-assist__input :deep(.el-input__wrapper) {
+  min-height: 40px;
+}
+
+.index-create-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.index-create-footer :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.index-ai-assist {
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  color: color-mix(in srgb, #7c3aed 75%, var(--el-text-color-primary));
+  background: color-mix(in srgb, #7c3aed 6%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, #7c3aed 32%, var(--el-bg-color));
+  border-radius: 8px;
 }
 
 .index-ai-assist__head {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  padding: 11px 14px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-}
-
-.index-ai-assist__head:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: -2px;
-}
-
-.index-ai-assist__spark {
-  display: inline-flex;
-  color: var(--el-color-primary);
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: var(--font-size-body);
 }
 
 .index-ai-assist__hint {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--el-text-color-placeholder);
+  font-size: var(--font-size-caption);
 }
 
-.index-ai-assist__chevron {
-  margin-left: auto;
-  color: var(--el-text-color-secondary);
-}
-
-.index-ai-assist__body {
-  padding: 0 14px 12px;
-}
-
-.index-ai-assist__input :deep(.el-textarea__inner) {
-  background: var(--el-bg-color);
-  border-radius: 8px;
-}
-
-.index-ai-assist__foot {
+.index-ai-assist__input {
   display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.index-ai-assist__input :deep(.el-button) {
+  flex-shrink: 0;
+  height: auto;
 }
 
 .index-ai-assist__result {
@@ -1342,18 +1310,14 @@ defineExpose({ openCreate, openEdit });
   border-radius: 8px;
 }
 
-@media (width < 600px) {
-  .index-ai-assist__foot {
+@media (width < 480px) {
+  .index-ai-assist__input {
     flex-direction: column;
-    align-items: flex-start;
   }
-}
-</style>
-<style scoped>
-.index-ai-assist__actions {
-  display: flex;
-  flex: none;
-  gap: 8px;
+
+  .index-ai-assist__input :deep(.el-button) {
+    min-height: 34px;
+  }
 }
 
 .index-ai-tabs {
@@ -1611,17 +1575,5 @@ defineExpose({ openCreate, openEdit });
   background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--el-color-warning) 30%, var(--el-border-color-lighter));
   border-radius: 8px;
-}
-
-@media (width < 600px) {
-  .index-ai-assist__foot {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .index-ai-assist__actions {
-    justify-content: flex-end;
-    width: 100%;
-  }
 }
 </style>

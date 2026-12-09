@@ -32,6 +32,8 @@ from .contract_schema import (
     ContractRejectSchema,
     ContractSignedOutSchema,
     ContractSignedQueryParam,
+    ContractSignInitiateSchema,
+    ContractSignRejectSchema,
     ContractSignSchema,
     ContractStatsOutSchema,
     ContractStrategyOptionSchema,
@@ -291,6 +293,28 @@ async def reject_contract_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).reject(data=data)
     return SuccessResponse(data=result, msg="合约驳回成功")
+
+
+@ContractRouter.post("/sign/initiate", summary="发起合约签约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def initiate_contract_sign_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: ContractSignInitiateSchema,
+) -> JSONResponse:
+    """审批通过后由总裁办运营发起签约。"""
+    result = await ContractService(auth, db).initiate_sign(data)
+    return SuccessResponse(data=result, msg="发起合约签约成功")
+
+
+@ContractRouter.post("/sign/reject", summary="拒签合约", response_model=ResponseSchema[ContractDetailOutSchema])
+async def reject_contract_sign_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:sign"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: ContractSignRejectSchema,
+) -> JSONResponse:
+    """当前待签方拒签，合约退回运营修改并重新审批。"""
+    result = await ContractService(auth, db).reject_sign(data)
+    return SuccessResponse(data=result, msg="拒签成功，已退回总裁办运营处理")
 
 
 @ContractRouter.post("/sign", summary="签署合约", response_model=ResponseSchema[ContractDetailOutSchema])

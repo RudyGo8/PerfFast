@@ -17,6 +17,18 @@
         {{ t("workbench.noAccess") }}
       </p>
     </BusinessPortal>
+
+    <ElButton
+      v-if="canAnalyze"
+      class="insight-fab"
+      type="primary"
+      round
+      :icon="DataAnalysis"
+      @click="insightVisible = true"
+    >
+      {{ t("module_perf.insightAi.open") }}
+    </ElButton>
+    <PerfInsightAiDrawer v-model="insightVisible" :period-code="data?.welcome.period_code ?? ''" />
   </div>
 </template>
 
@@ -25,6 +37,8 @@ import { computed, defineAsyncComponent, onActivated, onDeactivated, ref, watch 
 import { useI18n } from "vue-i18n";
 import { useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
+import { DataAnalysis } from "@element-plus/icons-vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import PerfDashboardAPI, { type PerfDashboard } from "@/api/module_perf/dashboard";
 import { getDataRevision } from "@/utils/data-revision";
 import "@/views/dashboard/home/workbench.scss";
@@ -43,6 +57,8 @@ const user = useUserStore();
 const ownerId = computed(() => user.basicInfo.id ?? user.basicInfo.user_id);
 const canView = computed(() => ownerId.value != null && checkPerm("module_perf:dashboard:query"));
 const data = ref<PerfDashboard>();
+const insightVisible = ref(false);
+const canAnalyze = computed(() => checkPerm("module_perf:review:query"));
 const loading = ref(false);
 const failed = ref(false);
 const isAdmin = computed(() =>
@@ -92,3 +108,13 @@ onActivated(() => {
   returnFromAnotherPage = false;
 });
 </script>
+
+<style scoped>
+.insight-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1500;
+  box-shadow: 0 6px 18px var(--el-color-primary-light-5);
+}
+</style>

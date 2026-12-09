@@ -106,17 +106,7 @@
           :empty-text="t('module_perf.index.management.empty')"
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
-        >
-          <!-- 名称与定义合并一列（1207 评审原型口径） -->
-          <template #name="{ row }">
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate font-medium">{{ row.name || "—" }}</span>
-              <span class="truncate text-xs text-(--el-text-color-secondary)">
-                {{ row.definition || "—" }}
-              </span>
-            </div>
-          </template>
-        </FaTable>
+        />
       </ElCard>
     </template>
 
@@ -312,11 +302,18 @@ const {
         formatter: (row: PerfIndexItem) => row.code || "—",
       },
       {
-        // 名称与定义合并展示（页面 #name 插槽渲染两行）
         prop: "name",
-        label: t("module_perf.index.labels.nameWithDefinition"),
-        minWidth: 240,
-        useSlot: true,
+        label: t("module_perf.index.common.name"),
+        minWidth: 180,
+        showOverflowTooltip: true,
+        formatter: (row: PerfIndexItem) => row.name || "—",
+      },
+      {
+        prop: "definition",
+        label: t("module_perf.index.common.definition"),
+        minWidth: 220,
+        showOverflowTooltip: true,
+        formatter: (row: PerfIndexItem) => row.definition || "—",
       },
       {
         prop: "index_type",

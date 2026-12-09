@@ -21,7 +21,12 @@ export type ContractApprovalStatus =
   | "rejected";
 
 /** 签约状态，与审批状态相互独立 */
-export type ContractSignStatus = "unsigned" | "sign_initiated" | "party_b_signed" | "both_signed";
+export type ContractSignStatus =
+  | "unsigned"
+  | "sign_initiated"
+  | "party_b_signed"
+  | "both_signed"
+  | "sign_rejected";
 
 /** 合约目标来源，决定目标矩阵的锁定字段（4 来源 × 7 字段） */
 export type ContractTargetSource = "strategy" | "library" | "ai" | "manual";
@@ -33,8 +38,11 @@ export type ContractApprovalAction =
   | "resubmit"
   | "approve"
   | "reject"
+  | "sign_initiate"
   | "sign_b"
   | "sign_a"
+  | "sign_reject_b"
+  | "sign_reject_a"
   | "legacy_reset";
 
 /** 合约目标行（`uuid` 为稳定明细ID，继承自 BaseType，保存/重提后保持不变） */
@@ -152,6 +160,8 @@ export interface PerfContractItem extends BaseType {
   can_sign?: boolean;
   /** 当前用户可签署的签约方 */
   sign_party?: "a" | "b" | null;
+  /** 当前用户可发起该合约签约（审批通过且未发起） */
+  can_initiate?: boolean;
   /** 当前用户可执行历史在途兼容重置 */
   can_reset_legacy?: boolean;
   /** 归档时间（归档后只读） */
@@ -339,10 +349,10 @@ export interface PerfContractFilter {
 export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
 
 export interface PerfContractPendingSignQuery extends PageQuery {
-  tab?: "all" | "pending_b" | "pending_a";
+  tab?: "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected";
   period_id?: number;
   keyword?: string;
-  /** 只看当前用户作为签约方的待签合约 */
+  /** 只看当前用户需要处理的合约 */
   mine?: boolean;
 }
 
@@ -521,6 +531,22 @@ const PerfContractAPI = {
   rejectContract(body: { contract_id: number; comment: string }, taskId?: number) {
     return request<ApiResponse<PerfContractDetail>>({
       url: taskId ? `${API_PATH}/task/${taskId}/reject` : `${API_PATH}/reject`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  initiateSignContract(body: { contract_id: number }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/sign/initiate`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  rejectSignContract(body: { contract_id: number; party: "a" | "b"; reason: string }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/sign/reject`,
       method: "post",
       data: body,
     });

@@ -272,6 +272,7 @@ class IndexChangeOutSchema(BaseSchema):
     change_type: str = Field(description="变更类型（create/update/delete）")
     index_id: int | None = Field(default=None, description="指标ID")
     index_name: str | None = Field(default=None, description="指标名称快照")
+    index_code: str | None = Field(default=None, description="指标编号（列表补齐）")
     before_data: dict[str, Any] | None = Field(default=None, description="变更前数据")
     after_data: dict[str, Any] | None = Field(default=None, description="变更后数据")
     status: str = Field(description="审批状态")

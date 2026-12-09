@@ -24,6 +24,8 @@ from app.modules.perf.contract.contract_schema import (
     ContractLegacyResetSchema,
     ContractPendingSignQueryParam,
     ContractQueryParam,
+    ContractSignInitiateSchema,
+    ContractSignRejectSchema,
     ContractSignSchema,
     ContractSubmitSchema,
     ContractTargetAdjustmentSchema,
@@ -197,10 +199,12 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
     review_record = next(record for record in reviewed.approval_records if record.node == "review" and record.action == "approve")
     assert review_record.opinions and review_record.opinions[0]["value"] == "初审：口径已确认"
 
-    # 7) 四轮审批 → 双签 → 冻结
+    # 7) 四轮审批 → 运营发起签约 → 双签 → 冻结
     for approver, expected in ((emt, "pending_coo"), (coo, "pending_ceo"), (ceo, "ceo_approved")):
         reviewed = await ContractService(approver, db).approve(ContractApproveSchema(contract_id=detail.id))
         assert reviewed.approval_status == expected
+    assert reviewed.sign_status == "unsigned" and reviewed.version_no == 0
+    reviewed = await ContractService(ops, db).initiate_sign(ContractSignInitiateSchema(contract_id=detail.id))
     assert reviewed.sign_status == "sign_initiated" and reviewed.version_no == 0
 
     # 审批通过后手工指标沉淀为待确认指标库候选；战略指标不沉淀，按目标 uuid 幂等
@@ -330,6 +334,70 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
         with pytest.raises(CustomException) as forbidden:
             await ContractService(actors.auth(key), db).submit(ContractSubmitSchema(contract_id=detail.id))
         assert forbidden.value.code == RET.FORBIDDEN.code
+
+
+async def test_sign_rejection_returns_to_approval(real_db) -> None:
+    """运营发起签约 → 甲方拒签 → 运营修改 → 重走审批 → 重新发起 → 双签（事务回滚，不留痕）。"""
+    db, actors = real_db
+    head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
+    emt = actors.auth("emt")
+    party_a = actors.auth("contract_party_a")
+    ops = actors.auth("president_office_ops")
+    coo = actors.auth("coo")
+    # 已确认的审批链：分管EMT → 总裁办运营 → 运营提交COO → COO
+    chain = (emt, ops, ops, coo)
+
+    detail = await ContractService(head, db).save_targets(
+        _save(
+            actors,
+            [
+                {
+                    "source": "manual",
+                    "index_name": "拒签回归指标",
+                    "index_type": "业务指标",
+                    "measure_dimension": "维度",
+                    "annual_target": "100%",
+                    "weight": "100",
+                }
+            ],
+        )
+    )
+    weights = {target.id: ("100" if target.source == "manual" else "0") for target in detail.targets}
+    detail = await ContractService(head, db).save_targets(_save(actors, _payload(detail, weights=weights), contract_id=detail.id))
+    detail = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))
+    for approver in chain:
+        detail = await ContractService(approver, db).approve(ContractApproveSchema(contract_id=detail.id))
+    assert detail.approval_status == "ceo_approved" and detail.sign_status == "unsigned"
+
+    # 审批通过后不会自动进入待签，由运营显式发起
+    detail = await ContractService(ops, db).initiate_sign(ContractSignInitiateSchema(contract_id=detail.id))
+    assert detail.sign_status == "sign_initiated"
+    detail = await ContractService(head, db).sign(ContractSignSchema(contract_id=detail.id, party="b"))
+    assert detail.sign_status == "party_b_signed"
+
+    rejected = await ContractService(party_a, db).reject_sign(
+        ContractSignRejectSchema(contract_id=detail.id, party="a", reason="目标口径需调整")
+    )
+    assert rejected.approval_status == "rejected" and rejected.sign_status == "sign_rejected"
+    assert rejected.party_b_signed_time is None and rejected.reject_reason == "甲方拒签：目标口径需调整"
+    assert rejected.sign_records == []
+
+    # 运营修改目标后由乙方重新提交，开启新一轮审批
+    manual_id = next(target.id for target in rejected.targets if target.source == "manual")
+    await ContractService(ops, db).save_targets(
+        _save(actors, _payload(rejected, weights=weights, annual_targets={manual_id: "120%"}), contract_id=detail.id)
+    )
+    detail = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))
+    assert detail.approval_status == "pending_emt" and detail.sign_status == "unsigned"
+    for approver in chain:
+        detail = await ContractService(approver, db).approve(ContractApproveSchema(contract_id=detail.id))
+    assert detail.approval_status == "ceo_approved" and detail.sign_status == "unsigned"
+
+    await ContractService(ops, db).initiate_sign(ContractSignInitiateSchema(contract_id=detail.id))
+    await ContractService(head, db).sign(ContractSignSchema(contract_id=detail.id, party="b"))
+    signed = await ContractService(party_a, db).sign(ContractSignSchema(contract_id=detail.id, party="a"))
+    assert signed.sign_status == "both_signed" and signed.version_no == 1
+    assert [(record.party, record.action) for record in signed.sign_records] == [("b", "sign_b"), ("a", "sign_a")]
 
 
 async def test_publish_rejects_unconfirmed_contract_chain(real_db) -> None:

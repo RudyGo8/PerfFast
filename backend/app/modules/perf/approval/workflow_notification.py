@@ -12,6 +12,7 @@ from .model import WorkflowNotificationModel
 from .workflow_constants import (
     EVENT_CC_SENT,
     EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+    EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
     EVENT_INSTANCE_FINISHED,
     EVENT_INSTANCE_STARTED,
     EVENT_INSTANCE_TERMINATED,
@@ -27,7 +28,11 @@ from .workflow_outbox import OutboxEvent, WorkflowOutboxPublisher
 async def _deliver_notification(db: AsyncSession, event: OutboxEvent) -> None:
     if event.event_type == EVENT_CC_SENT:
         recipients = [item.get("user_id") for item in event.payload.get("recipients", []) if isinstance(item, dict)]
-    elif event.event_type in (EVENT_TASK_CREATED, EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED):
+    elif event.event_type in (
+        EVENT_TASK_CREATED,
+        EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+        EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+    ):
         recipients = [event.payload.get("recipient_id")]
     else:
         recipients = [event.submitter_id]
@@ -56,6 +61,7 @@ _publisher = WorkflowOutboxPublisher(
         EVENT_CC_SENT: _deliver_notification,
         EVENT_TASK_CREATED: _deliver_notification,
         EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED: _deliver_notification,
+        EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED: _deliver_notification,
         EVENT_INSTANCE_FINISHED: _deliver_notification,
         EVENT_INSTANCE_TERMINATED: _deliver_notification,
         EVENT_INSTANCE_STARTED: _consume_audit_event,

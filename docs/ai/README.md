@@ -19,7 +19,7 @@
 | **P6 指标库智能治理** | **已完成，待确认** | `p6-metric-library-governance.md` |
 | **P7 合约编制与审核** | **已完成，待确认** | `p7-contract-intelligence.md` |
 | **P8 智评** | **已完成，待确认** | `p8-contract-evaluation-intelligence.md` |
-| P9 分析与数据智能 | 未开始 | — |
+| **P9 分析与数据智能** | **已完成，待确认** | `p9-performance-data-intelligence.md` |
 | P10 组织记忆与综合验收 | 未开始 | — |
 
 ## P5.1 文档导航
@@ -147,4 +147,18 @@
 | 测试 | P8 专项 59、P8+评价/迁移 102、扩展 AI 回归 224、真实 PG 只读 15、前端 110、E2E 2 |
 
 详细清单、测试数字与风险见 `p8-contract-evaluation-intelligence.md`。
-**下一步**：等待 P8 确认后进入 P9（分析与数据智能）。
+
+## P9 交付摘要
+
+| 项 | 结果 |
+| --- | --- |
+| 智析 | 统一分析上下文 + 概览/趋势/贡献/RulePack `performance-analysis/v1` + 8 段式报告 |
+| 智数 | 需求草稿建议、六维质量诊断、证据覆盖、自然语言受控查询、统计口径问答 |
+| 口径 | 仅已生效状态参与统计；待评价/草稿/缺失只计缺口，不补 0；两套得分尺度分开 |
+| 多智能体 | 智析 6 工具 / 智数 10 工具 + `performance-analysis`、`data-governance` Skill |
+| 前端 | 6 个业务页面接入统一 AI 抽屉，报告可导出 Markdown，默认收起 |
+| 性能 | SQLite 40 部门/80 指标：概览 P95 43.8ms、风险 99.6ms、报告 104.4ms；零模型调用 |
+| 测试 | P9 专项 33、相关后端 89、AI 全量 203、前端 113 |
+
+详细清单、未验证项与业务验收条件见 `p9-performance-data-intelligence.md`。
+**下一步**：等待 P9 确认后进入 P10（组织记忆与综合验收）。

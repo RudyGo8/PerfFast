@@ -13,6 +13,14 @@
           <span class="text-caption text-(--el-text-color-secondary)">
             {{ t("module_perf.dataCenter.quality.lastScan") }}：{{ lastScanText }}
           </span>
+          <ElButton
+            v-if="hasAuth('module_perf:data_quality:query')"
+            plain
+            :icon="DataAnalysis"
+            @click="insightVisible = true"
+          >
+            {{ t("module_perf.insightAi.openData") }}
+          </ElButton>
           <ElDropdown v-if="canHandle" trigger="click" :disabled="scanning" @command="handleScan">
             <ElButton type="primary" :loading="scanning" :icon="Search">
               {{ t("module_perf.dataCenter.quality.scan") }}
@@ -150,6 +158,8 @@
         </div>
       </template>
     </FaDrawer>
+
+    <PerfInsightAiDrawer v-model="insightVisible" mode="data" />
   </div>
 </template>
 
@@ -184,7 +194,7 @@ import {
   ElMessageBox,
   ElTag,
 } from "element-plus";
-import { ArrowDown, Search } from "@element-plus/icons-vue";
+import { ArrowDown, DataAnalysis, Search } from "@element-plus/icons-vue";
 import { h } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -194,6 +204,7 @@ import {
   useDataCenterLabels,
 } from "../components/data-center-labels";
 import type { ColumnOption } from "@/types/component";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -210,6 +221,7 @@ const {
 } = useDataCenterLabels();
 const canHandle = computed(() => hasAuth("module_perf:data_quality:handle"));
 
+const insightVisible = ref(false);
 const showSearchBar = ref(true);
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchForm = ref<{

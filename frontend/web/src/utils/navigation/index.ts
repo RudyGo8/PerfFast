@@ -33,6 +33,11 @@ export const setPageTitle = (to: RouteLocationNormalized): void => {
 
 /** 后端菜单中文名 → i18n key 映射（可见菜单项，不含按钮权限） */
 const MENU_CN_MAP: Record<string, string> = {
+  指标中心: "menuNames.metricCenter",
+  指标管理: "menuNames.metricManagement",
+  指标库: "menuNames.metricLibrary",
+  指标审批中心: "menuNames.metricApprovalCenter",
+  待确认指标库: "menuNames.pendingMetricLibrary",
   系统管理: "menuNames.system",
   监控管理: "menuNames.monitor",
   接口管理: "menuNames.api",

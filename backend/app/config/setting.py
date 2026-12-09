@@ -342,6 +342,17 @@ class Settings(BaseSettings):
     EVALUATION_AI_BRIEF_TIMEOUT_SECONDS: float = 60  # 评价语义审查/润色单次模型调用超时
 
     # ================================================= #
+    # *************** 智析与智数 AI（P9） ***************** #
+    # ================================================= #
+    ANALYTICS_AI_TREND_PERIODS: int = 4  # 趋势/对比最多回溯的考核周期数（含当前周期）
+    ANALYTICS_AI_MAX_ROWS: int = 200  # 单次分析返回的明细行上限
+    ANALYTICS_AI_REPORT_CACHE_TTL_SECONDS: int = 300  # 报告结果缓存有效期（按身份/范围/数据版本隔离）
+    ANALYTICS_AI_REPORT_CACHE_SIZE: int = 64  # 报告缓存条数上限（进程内，超出按时间淘汰）
+    ANALYTICS_AI_REPORT_TIMEOUT_SECONDS: float = 60  # 报告语义润色单次模型调用超时
+    ANALYTICS_AI_SELF_REVIEW_DIFF_THRESHOLD: float = 5  # 自评与最终分差异提示阈值（辅助分析参数）
+    ANALYTICS_AI_DECLINE_THRESHOLD: float = 2  # 得分下降提示阈值（辅助分析参数）
+
+    # ================================================= #
     # ******************* RAG 向量检索 ******************* #
     # ================================================= #
     # 总开关复用 VECTOR_STORE_ENABLE：关闭时不建向量表、不要求 pgvector

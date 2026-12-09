@@ -32,13 +32,15 @@ async function openPage(page: Page, hash: string) {
 
 /** 左侧菜单项（排除面包屑/标题，只看菜单容器）。 */
 function menuItem(page: Page, name: string) {
-  return page.locator(".el-menu-item, .el-sub-menu__title").filter({ hasText: name });
+  return page
+    .locator(".el-menu-item, .el-sub-menu__title")
+    .filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) });
 }
 
 const WRITE_ROLES = ["operations", "ops"];
 
 test.describe("P4 指标管理：菜单权限", () => {
-  test("指标库：全部角色可见", async ({ page }) => {
+  test("指标库：全部角色可见", async ({ page, account }) => {
     // 指标库用 FaTableV2（虚拟滚动），不是 el-table；监听列表接口作为判据
     const listed = page.waitForResponse(
       (r) => new URL(r.url()).pathname === "/api/v1/perf/index/list" && r.status() === 200,
@@ -46,10 +48,20 @@ test.describe("P4 指标管理：菜单权限", () => {
     );
     await openPage(page, "/#/index/library");
     await listed;
-    await expect(page.getByText("指标库").first()).toBeVisible();
+    await expect(menuItem(page, "指标中心").first()).toBeVisible();
+    await expect(menuItem(page, "指标库").first()).toBeAttached();
+    if (account.identityKey.startsWith("role:president_office_ops")) {
+      const metricCenter = page.locator(".el-sub-menu").filter({ has: menuItem(page, "指标中心") });
+      await expect(metricCenter.locator(".el-menu-item")).toHaveText([
+        "指标库",
+        "待确认指标库",
+        "指标管理",
+        "指标审批中心",
+      ]);
+    }
   });
 
-  test("指标申请：按 index:manage 授权显示", async ({ page, account }) => {
+  test("指标管理：按 index:manage 授权显示", async ({ page, account }) => {
     const name = account.identityKey;
     const isOps = name.startsWith("role:president_office_ops");
     const isEmt = name.startsWith("role:emt");
@@ -68,11 +80,11 @@ test.describe("P4 指标管理：菜单权限", () => {
     expect(expectManage !== expectHidden, `身份 ${name} 未归类`).toBe(true);
 
     await openPage(page, "/#/index/management");
-    const visible = await menuItem(page, "指标申请").count();
+    const visible = await menuItem(page, "指标管理").count();
     if (expectManage) {
-      expect(visible, `${name} 应看到「指标申请」菜单`).toBeGreaterThan(0);
+      expect(visible, `${name} 应看到「指标管理」菜单`).toBeGreaterThan(0);
     } else {
-      expect(visible, `${name} 不应看到「指标申请」菜单`).toBe(0);
+      expect(visible, `${name} 不应看到「指标管理」菜单`).toBe(0);
     }
   });
 
@@ -86,7 +98,7 @@ test.describe("P4 指标管理：菜单权限", () => {
       name.startsWith("dept:editor");
 
     await openPage(page, "/#/index/change-approval");
-    const visible = await menuItem(page, "指标审批").count();
+    const visible = await menuItem(page, "指标审批中心").count();
     if (expectReview) {
       expect(visible, `${name} 应看到「指标审批」`).toBeGreaterThan(0);
     } else {

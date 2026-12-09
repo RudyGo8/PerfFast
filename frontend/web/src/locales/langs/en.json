@@ -912,6 +912,11 @@
     "operationTrend": "7-Day Operation Trend"
   },
   "menuNames": {
+    "metricCenter": "Indicator Center",
+    "metricManagement": "Indicator Management",
+    "metricLibrary": "Indicator Library",
+    "metricApprovalCenter": "Indicator Approval Center",
+    "pendingMetricLibrary": "Pending Indicator Library",
     "system": "System",
     "monitor": "Monitor",
     "api": "API",
@@ -942,6 +947,151 @@
     "profile": "Profile"
   },
   "module_perf": {
+    "insightAi": {
+      "title": "Insight · Performance analysis",
+      "dataTitle": "Data · Data intelligence",
+      "open": "AI analysis",
+      "openData": "AI data check",
+      "refresh": "Refresh",
+      "empty": "No analysis yet",
+      "failed": "Analysis request failed, please retry",
+      "restricted": "Score fields restricted",
+      "allScope": "All authorized departments",
+      "dataVersion": "Data snapshot {value}",
+      "tabs": {
+        "overview": "Overview",
+        "trend": "Trend & compare",
+        "contribution": "Contribution",
+        "risk": "Risks",
+        "report": "Report",
+        "quality": "Quality",
+        "coverage": "Evidence coverage",
+        "demand": "Demand drafts"
+      },
+      "overview": {
+        "effective": "Effective departments",
+        "pending": "Pending review",
+        "missing": "Missing",
+        "avgComprehensive": "Avg comprehensive score",
+        "scoreDistribution": "Score distribution",
+        "gradeDistribution": "PBC distribution",
+        "achievementRate": "Target achievement",
+        "achievementHint": "Numeric comparison only; indicator direction not modeled",
+        "gaps": "Data gaps",
+        "strategy": "Strategy completion",
+        "strategyReported": "{value} reported",
+        "strategyCompleted": "{value} completed",
+        "strategyRisk": "{value} at risk",
+        "strategyRate": "Completion {value}%",
+        "dept": "Department",
+        "index": "Indicator",
+        "target": "Target",
+        "actual": "Actual",
+        "rate": "Rate",
+        "statusLabel": "Status",
+        "reason": "Note"
+      },
+      "achievement": {
+        "achieved": "Achieved",
+        "below": "Below target",
+        "uncomparable": "Not comparable",
+        "missing": "Missing actual"
+      },
+      "trend": {
+        "qoq": "QoQ",
+        "yoy": "YoY",
+        "period": "Period",
+        "score": "Comprehensive score",
+        "change": "Change",
+        "growthRate": "Growth %",
+        "comparable": "Comparable",
+        "yes": "Yes",
+        "no": "No",
+        "comparability": "Comparability checks",
+        "rank": "Rank",
+        "selfWeighted": "Self weighted",
+        "initialWeighted": "Initial weighted",
+        "finalScore": "Final",
+        "selfVsFinal": "Self → final"
+      },
+      "contribution": {
+        "method": "Method",
+        "denominator": "Denominator",
+        "benchmark": "Benchmark",
+        "totalDelta": "Total delta",
+        "weight": "Weight",
+        "delta": "Delta",
+        "weightedDelta": "Weighted",
+        "share": "Share %",
+        "classification": "Type",
+        "decomposition": "Decomposition",
+        "correlation": "Correlation",
+        "uncomparable": "Not comparable",
+        "boundary": "Correlation hints and hypotheses are not causal conclusions."
+      },
+      "risk": {
+        "fail": "Fail",
+        "warn": "Warn",
+        "unassessed": "Unassessed",
+        "pass": "Pass",
+        "auxiliary": "Auxiliary parameter"
+      },
+      "report": {
+        "types": {
+          "dept": "Department report",
+          "org": "Organization report",
+          "quarter": "Quarterly report",
+          "risk": "Risk brief",
+          "management": "Management brief"
+        },
+        "generate": "Generate",
+        "export": "Export Markdown",
+        "exported": "Report exported",
+        "cacheHit": "Cache hit",
+        "hint": "Choose a report type; every number comes from deterministic statistics.",
+        "source": "Source"
+      },
+      "quality": {
+        "code": "Rule",
+        "severity": "Severity",
+        "object": "Object",
+        "detail": "Issue",
+        "suggestion": "Suggestion"
+      },
+      "coverage": {
+        "indicators": "Indicators",
+        "confirmed": "Confirmed",
+        "pending": "Pending",
+        "none": "No evidence",
+        "overdue": "Overdue demands",
+        "status": "Evidence",
+        "matchMethod": "Match",
+        "demandIds": "Demands",
+        "deptGaps": "Department coverage",
+        "duplicates": "Duplicate links",
+        "noDuplicate": "No duplicate links"
+      },
+      "demand": {
+        "drafts": "Draft suggestions",
+        "reminders": "Overdue / pending",
+        "checks": "Demand checks",
+        "boundary": "These are local drafts; no demand is created automatically. Saving and submitting still use the existing flow.",
+        "manualSelection": "Select provider manually",
+        "provider": "Provider",
+        "similar": "Similar demands",
+        "remindersTitle": "Overdue and pending reminders",
+        "id": "Demand",
+        "content": "Content",
+        "deadline": "Deadline",
+        "kind": "Type",
+        "kinds": {
+          "overdue": "Overdue",
+          "due_soon": "Due soon",
+          "pending_takeover": "Pending takeover"
+        },
+        "checksTitle": "Demand completeness checks"
+      }
+    },
     "workflow": {
       "variables": "Variables",
       "noVariables": "This workflow has no declared variables",
@@ -1176,6 +1326,12 @@
     },
     "index": {
       "ai": {
+        "createAssistTitle": "Draft fields with AI (P9)",
+        "createAssistHint": "Natural-language drafting and semantic duplicate check",
+        "createAssistPlaceholder": "Describe what to measure, for example, the number of AI tools adopted that improved productivity",
+        "createAssistGenerate": "Suggest Fields",
+        "createDuplicateAction": "AI Duplicate Check",
+        "createDuplicateHint": "Use AI Duplicate Check below to check the current name and formula.",
         "health": "Health check",
         "impact": "Impact analysis",
         "similar": "Similar indexes",
@@ -1328,7 +1484,7 @@
         "directEditSuccess": "Index updated",
         "directWasteSuccess": "Index deprecated",
         "directInclusionSuccess": "Index included",
-        "createHint": "The new index enters approval and only lands in the library after approval.",
+        "createHint": "The request enters the approval workflow. Once approved, the indicator enters the library as v1.0.",
         "editHint": "Changes take effect after approval; the library keeps its current data until then.",
         "duplicateCheckFailed": "Duplicate check failed, please retry",
         "semanticTitle": "Similar Indexes (AI Check)",
@@ -1403,10 +1559,15 @@
         "namePlaceholder": "Enter index name",
         "nameRequired": "Index name is required",
         "typeRequired": "Index type is required",
-        "createTitle": "Create Index (submit for approval)",
+        "createTitle": "New Indicator Request",
         "createTitleDirect": "Create Index",
         "confirmCreate": "Confirm Create",
-        "submitApproval": "Submit for Approval",
+        "submitApproval": "Submit New Indicator for Approval",
+        "createNameLabel": "Indicator name (automatically checked for duplicates on submission)",
+        "createNamePlaceholder": "Enter a standard indicator name",
+        "createDefinitionPlaceholder": "Define the data scope, numerator, denominator and boundaries",
+        "createAttributeLabel": "Indicator attribute (optional, can be set in the contract)",
+        "createSourceLabel": "Data source (first-level department required)",
         "editTitle": "Edit Index (submit for approval)",
         "applied": "Submitted for approval; effective after approval",
         "deptsPlaceholder": "Select recommended first-level departments (empty = general)",
@@ -1461,7 +1622,7 @@
       },
       "change": {
         "status": "Status",
-        "title": "Index Approval",
+        "title": "Indicator Approval Center",
         "empty": "No index approval requests",
         "tabCreate": "Create",
         "tabUpdate": "Update",
@@ -1550,7 +1711,10 @@
         "keyword": "Keyword",
         "keywordPlaceholder": "No. / name / applicant",
         "statusLabel": "Status",
-        "typeInclusion": "Inclusion"
+        "typeInclusion": "Inclusion",
+        "approvalChain": "Approval Chain",
+        "summaryTitle": "Approval Summary",
+        "myApprovalTitle": "My Approvals"
       },
       "pending": {
         "empty": "No pending indexes",
@@ -1610,7 +1774,9 @@
         "dataSourcePlaceholder": "Select a top-level data source department",
         "categoryPlaceholder": "Select or enter a category (optional)",
         "definitionPlaceholder": "Enter definition & calculation formula (required)",
-        "submitted": "Submitted for inclusion approval"
+        "submitted": "Submitted for inclusion approval",
+        "candidateName": "Candidate Name",
+        "rawFormula": "Raw Definition"
       }
     },
     "dept": {
@@ -1793,7 +1959,8 @@
         "unsigned": "Not initiated",
         "sign_initiated": "Pending signature",
         "party_b_signed": "Signed by party B",
-        "both_signed": "Signed by both parties"
+        "both_signed": "Signed by both parties",
+        "sign_rejected": "Signature rejected"
       }
     },
     "contractAi": {
@@ -2037,8 +2204,11 @@
         "resubmit": "Resubmitted",
         "approve": "Approved",
         "reject": "Rejected",
+        "sign_initiate": "Signature initiated",
         "sign_b": "Signed by Party B",
         "sign_a": "Signed by Party A",
+        "sign_reject_b": "Rejected by Party B",
+        "sign_reject_a": "Rejected by Party A",
         "legacy_reset": "Legacy reset"
       },
       "modeTodo": "My to-dos",
@@ -2071,12 +2241,26 @@
       "cancel": "Cancel",
       "signSuccess": "Signed successfully",
       "signFailed": "Sign failed, please retry",
+      "initiate": "Initiate signature",
+      "initiateConfirm": "Initiate signature for the contract of {dept}? Party B signs first.",
+      "initiateSuccess": "Signature initiated, waiting for Party B",
+      "initiateFailed": "Failed to initiate signature, please retry",
+      "gotoModify": "Modify",
+      "reject": "Reject",
+      "rejectTitle": "{party} rejects",
+      "rejectHint": "Rejecting the contract of {dept} returns it to the President's Office operations for modification and re-approval.",
+      "rejectReasonPlaceholder": "Enter the rejection reason",
+      "rejectReasonRequired": "Rejection reason is required",
+      "rejectSuccess": "Rejected; the contract is returned to the President's Office operations",
+      "rejectFailed": "Rejection failed, please retry",
       "tab": {
         "all": "All pending",
+        "pendingInit": "Pending initiation",
         "pendingB": "Pending Party B",
-        "pendingA": "Pending Party A"
+        "pendingA": "Pending Party A",
+        "pendingRejected": "Rejected"
       },
-      "mineOnly": "Only my signatures"
+      "mineOnly": "Only my items"
     },
     "myContract": {
       "periodAll": "Period",

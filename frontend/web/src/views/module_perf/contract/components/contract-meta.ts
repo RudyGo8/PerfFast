@@ -25,12 +25,13 @@ export const CONTRACT_STATUS_META: Record<
 /** 合约签约状态展示元数据（与审批状态相互独立） */
 export const CONTRACT_SIGN_META: Record<
   ContractSignStatus,
-  { type: "info" | "warning" | "primary" | "success"; labelKey: string }
+  { type: "info" | "warning" | "primary" | "success" | "danger"; labelKey: string }
 > = {
   unsigned: { type: "info", labelKey: "module_perf.contract.signStatus.unsigned" },
   sign_initiated: { type: "warning", labelKey: "module_perf.contract.signStatus.sign_initiated" },
   party_b_signed: { type: "primary", labelKey: "module_perf.contract.signStatus.party_b_signed" },
   both_signed: { type: "success", labelKey: "module_perf.contract.signStatus.both_signed" },
+  sign_rejected: { type: "danger", labelKey: "module_perf.contract.signStatus.sign_rejected" },
 };
 
 /** 审批 / 签约状态下拉项：搜索栏与筛选共用一份，页面不再各自推导 */
@@ -64,8 +65,11 @@ export const APPROVAL_ACTION_LABEL_KEYS: Record<string, string> = {
   resubmit: "module_perf.contractApproval.action.resubmit",
   approve: "module_perf.contractApproval.action.approve",
   reject: "module_perf.contractApproval.action.reject",
+  sign_initiate: "module_perf.contractApproval.action.sign_initiate",
   sign_b: "module_perf.contractApproval.action.sign_b",
   sign_a: "module_perf.contractApproval.action.sign_a",
+  sign_reject_b: "module_perf.contractApproval.action.sign_reject_b",
+  sign_reject_a: "module_perf.contractApproval.action.sign_reject_a",
   legacy_reset: "module_perf.contractApproval.action.legacy_reset",
 };
 
@@ -95,9 +99,10 @@ export const OPINION_COLUMNS: Array<{
 export function approvalActionTagType(
   action?: ContractApprovalAction
 ): "primary" | "success" | "warning" | "danger" | "info" {
-  if (action === "reject") return "danger";
+  if (action === "reject" || action === "sign_reject_a" || action === "sign_reject_b")
+    return "danger";
   if (action === "approve" || action === "sign_a" || action === "sign_b") return "success";
-  if (action === "submit" || action === "resubmit") return "primary";
+  if (action === "submit" || action === "resubmit" || action === "sign_initiate") return "primary";
   return "info";
 }
 

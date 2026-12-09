@@ -80,10 +80,13 @@ from app.modules.perf.constants import (
 from app.modules.perf.contract.contract_service import (
     ACTION_SIGN_A,
     ACTION_SIGN_B,
+    ACTION_SIGN_REJECT_A,
+    ACTION_SIGN_REJECT_B,
     NODE_SIGN,
     SIGN_BOTH,
     SIGN_INITIATED,
     SIGN_PARTY_B,
+    SIGN_REJECTED,
     SIGN_UNSIGNED,
     STATUS_CEO_APPROVED,
     STATUS_DRAFT,
@@ -260,8 +263,12 @@ ACTION_LABELS: Final[dict[str, str]] = {
     "approve": "审批通过",
     "reject": "审批驳回",
     "sign": "签署",
+    "initiate": "发起签约",
+    "sign_initiate": "发起签约",
     "sign_b": "乙方签署",
     "sign_a": "甲方签署",
+    "sign_reject_b": "乙方拒签",
+    "sign_reject_a": "甲方拒签",
     "confirm": "确认",
     "edit": "编辑",
     "withdraw": "撤回",
@@ -461,6 +468,7 @@ SIGN_STATUS_META: Final[dict[str, StatusMeta]] = {
     SIGN_INITIATED: StatusMeta("待乙方签约", "乙方签署"),
     SIGN_PARTY_B: StatusMeta("待甲方签约", "甲方签署"),
     SIGN_BOTH: StatusMeta("已签约", "签约完成"),
+    SIGN_REJECTED: StatusMeta("已拒签待处理", "运营修改"),
 }
 
 
@@ -485,6 +493,15 @@ class ContractSignSource:
                 matches.append(
                     and_(ContractModel.sign_status == SIGN_PARTY_B, ContractModel.party_a_id == ctx.user_id)
                 )
+            if ROLE_PRESIDENT_OFFICE_OPS in ctx.role_codes:
+                matches.append(
+                    and_(
+                        ContractModel.approval_status == STATUS_CEO_APPROVED,
+                        ContractModel.sign_status == SIGN_UNSIGNED,
+                        ContractModel.archived_at.is_(None),
+                    )
+                )
+                matches.append(ContractModel.sign_status == SIGN_REJECTED)
             if not matches:
                 return []
             conditions: list[Any] = [
@@ -522,7 +539,9 @@ class ContractSignSource:
                 )
                 .where(
                     ContractApprovalModel.operator_id == ctx.user_id,
-                    ContractApprovalModel.action.in_((ACTION_SIGN_B, ACTION_SIGN_A)),
+                    ContractApprovalModel.action.in_(
+                        (ACTION_SIGN_B, ACTION_SIGN_A, ACTION_SIGN_REJECT_B, ACTION_SIGN_REJECT_A)
+                    ),
                     ContractApprovalModel.is_deleted.is_(False),
                 )
                 .group_by(ContractApprovalModel.contract_id)
@@ -564,13 +583,21 @@ class ContractSignSource:
 
     @staticmethod
     def _actions(ctx: InboxContext, contract: ContractModel) -> list[InboxActionSchema]:
+        if contract.approval_status == STATUS_CEO_APPROVED and contract.sign_status == SIGN_UNSIGNED:
+            if ROLE_PRESIDENT_OFFICE_OPS in ctx.role_codes:
+                return [_action("initiate", "发起签约")]
+            return []
+        if contract.sign_status == SIGN_REJECTED:
+            if ROLE_PRESIDENT_OFFICE_OPS in ctx.role_codes:
+                return [_action("edit", "待运营修改")]
+            return []
         if contract.sign_status == SIGN_INITIATED:
             if ROLE_DEPT_HEAD in ctx.role_codes and contract.party_b_id == ctx.user_id:
-                return [_action("sign", "确认签署（乙方）")]
+                return [_action("sign", "确认签署（乙方）"), _action("reject", "拒签")]
             return []
         if contract.sign_status == SIGN_PARTY_B:
             if ROLE_CONTRACT_PARTY_A in ctx.role_codes and contract.party_a_id == ctx.user_id:
-                return [_action("sign", "确认签署（甲方）")]
+                return [_action("sign", "确认签署（甲方）"), _action("reject", "拒签")]
         return []
 
 
@@ -1785,6 +1812,26 @@ def _contract_active_nodes(contract: ContractModel) -> list[InboxActiveNodeSchem
                 handlers=handlers,
             )
         ]
+    if contract.sign_status == SIGN_REJECTED:
+        return [
+            InboxActiveNodeSchema(
+                node_key=NODE_SIGN,
+                node_name="待运营修改",
+                node_type="SIGN",
+                status=NODE_STATUS_PENDING,
+                handlers=[_role_label(ROLE_PRESIDENT_OFFICE_OPS)],
+            )
+        ]
+    if contract.approval_status == STATUS_CEO_APPROVED and contract.sign_status == SIGN_UNSIGNED:
+        return [
+            InboxActiveNodeSchema(
+                node_key=NODE_SIGN,
+                node_name="待发起签约",
+                node_type="SIGN",
+                status=NODE_STATUS_PENDING,
+                handlers=[_role_label(ROLE_PRESIDENT_OFFICE_OPS)],
+            )
+        ]
     if contract.sign_status == SIGN_INITIATED:
         return [
             InboxActiveNodeSchema(
@@ -1838,7 +1885,9 @@ async def _contract_timeline(ctx: InboxContext, contract: ContractModel) -> list
             operator_name=row.operator_name,
             comment=row.comment,
             acted_at=row.operated_time,
-            state="rejected" if row.action == ACTION_REJECT else "done",
+            state="rejected"
+            if row.action in (ACTION_REJECT, ACTION_SIGN_REJECT_A, ACTION_SIGN_REJECT_B)
+            else "done",
         )
         for row in rows
     ]

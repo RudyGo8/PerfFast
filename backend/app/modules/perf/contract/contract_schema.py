@@ -20,7 +20,7 @@ from app.core.validator import DateTimeStr
 
 ContractTargetSource = Literal["strategy", "library", "ai", "manual"]
 ContractApprovalStatus = Literal["draft", "pending_review", "pending_emt", "pending_coo", "pending_ceo", "ceo_approved", "rejected"]
-ContractSignStatus = Literal["unsigned", "sign_initiated", "party_b_signed", "both_signed"]
+ContractSignStatus = Literal["unsigned", "sign_initiated", "party_b_signed", "both_signed", "sign_rejected"]
 
 # 逐条审批意见的最大长度，与整体审批意见（`comment`）保持一致
 OPINION_MAX_LENGTH = 1000
@@ -205,6 +205,22 @@ class ContractSignSchema(BaseModel):
     party: Literal["a", "b"] = Field(..., description="签署方（a=甲方/EMT，b=乙方/部门负责人）")
 
 
+class ContractSignInitiateSchema(BaseModel):
+    """发起签约：审批通过后由总裁办运营发起，乙方才会收到待签任务。"""
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+
+
+class ContractSignRejectSchema(BaseModel):
+    """签约方拒签：记录拒签方与原因，合约退回已驳回重新审批。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+    party: Literal["a", "b"] = Field(..., description="拒签方（a=甲方，b=乙方）")
+    reason: str = Field(..., min_length=1, max_length=1000, description="拒签原因（必填）")
+
+
 class ContractTargetOutSchema(_DecimalStrMixin, BaseSchema):
     """目标行出参。"""
 
@@ -278,6 +294,7 @@ class ContractOutSchema(BaseSchema):
     can_approve: bool = Field(default=False, description="当前用户持有该合约当前节点的待办")
     can_sign: bool = Field(default=False, description="当前用户可签署该合约当前待签方")
     sign_party: Literal["a", "b"] | None = Field(default=None, description="当前用户可签署的签约方")
+    can_initiate: bool = Field(default=False, description="当前用户可发起该合约签约")
     can_reset_legacy: bool = Field(default=False, description="当前用户可执行历史在途兼容重置")
     archived_at: DateTimeStr | None = Field(default=None, description="归档时间（归档后只读）")
     archive_reason: str | None = Field(default=None, description="归档原因")
@@ -293,7 +310,7 @@ class ContractOutSchema(BaseSchema):
     @field_validator("sign_status", mode="before")
     @classmethod
     def normalize_sign_status(cls, value: Any) -> Any:
-        allowed = {"unsigned", "sign_initiated", "party_b_signed", "both_signed"}
+        allowed = {"unsigned", "sign_initiated", "party_b_signed", "both_signed", "sign_rejected"}
         return value if value in allowed else "unsigned"
 
 
@@ -404,11 +421,11 @@ class ContractQueryParam(BaseModel):
 class ContractPendingSignQueryParam(BaseModel):
     """待签约列表查询条件。"""
 
-    tab: Literal["all", "pending_b", "pending_a"] = Field(default="all", description="签约阶段页签")
+    tab: Literal["all", "pending_init", "pending_b", "pending_a", "pending_rejected"] = Field(default="all", description="签约阶段页签")
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
-    mine: bool = Field(default=False, description="只看当前用户作为签约方的待签合约")
+    mine: bool = Field(default=False, description="只看当前用户需要处理的合约")
 
 
 class ContractTargetSheetQueryParam(BaseModel):

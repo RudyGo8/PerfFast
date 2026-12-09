@@ -34,6 +34,7 @@ from app.modules.perf.approval.model import (
 )
 from app.modules.perf.approval.workflow_constants import (
     EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+    EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
     EVENT_TASK_CREATED,
     INSTANCE_PENDING,
     NODE_APPROVAL,
@@ -41,8 +42,8 @@ from app.modules.perf.approval.workflow_constants import (
     TASK_PENDING,
 )
 from app.modules.perf.approval.workflow_identity import WorkflowPermissionChecker
-from app.modules.perf.constants import ROLE_CONTRACT_PARTY_A
-from app.modules.perf.contract.contract_service import SIGN_PARTY_B
+from app.modules.perf.constants import ROLE_CONTRACT_PARTY_A, ROLE_DEPT_HEAD
+from app.modules.perf.contract.contract_service import SIGN_INITIATED, SIGN_PARTY_B
 from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.org.identity_service import IdentityService
 from app.modules.perf.org.scope import get_user_role_codes
@@ -212,7 +213,25 @@ class InboxService:
             )
         )
         contract = ContractModel
-        signatures = (
+        signatures_b = (
+            select(
+                unread.c.id, unread.c.created_at, literal("contract_sign").label("biz_type"),
+                contract.id.label("biz_id"), literal(None, Integer()).label("instance_id"),
+                literal(None, Integer()).label("task_id"),
+                literal(ROLE_DEPT_HEAD).label("role_code"), contract.dept_name.label("title"),
+                literal("乙方签署").label("node_name"),
+            )
+            .select_from(unread)
+            .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
+            .where(
+                unread.c.event_type == EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+                contract.party_b_id == self.auth.user.id,
+                contract.sign_status == SIGN_INITIATED,
+                contract.is_deleted.is_(False),
+                contract.archived_at.is_(None),
+            )
+        )
+        signatures_a = (
             select(
                 unread.c.id, unread.c.created_at, literal("contract_sign").label("biz_type"),
                 contract.id.label("biz_id"), literal(None, Integer()).label("instance_id"),
@@ -230,7 +249,7 @@ class InboxService:
                 contract.archived_at.is_(None),
             )
         )
-        pending = union_all(approvals, signatures).subquery()
+        pending = union_all(approvals, signatures_b, signatures_a).subquery()
         rows = (await self.db.execute(
             select(pending, func.count().over().label("unread"))
             .order_by(pending.c.created_at.desc(), pending.c.id.desc())
@@ -252,7 +271,13 @@ class InboxService:
                 notice.read_at.is_(None),
                 select(WorkflowOutboxModel.id).where(
                     WorkflowOutboxModel.id == id,
-                    WorkflowOutboxModel.event_type.in_((EVENT_TASK_CREATED, EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED)),
+                    WorkflowOutboxModel.event_type.in_(
+                        (
+                            EVENT_TASK_CREATED,
+                            EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
+                            EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+                        )
+                    ),
                 ).exists(),
             )
             .values(read_at=datetime.now(UTC))

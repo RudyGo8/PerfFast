@@ -14,6 +14,7 @@ from app.modules.monitor.online.controller import OnlineRouter
 from app.modules.monitor.server.controller import ServerRouter
 from app.modules.ops.dbconsole.controller import DbConsoleRouter
 from app.modules.ops.ssh.controller import SshRouter
+from app.modules.perf.analytics_ai.controller import AnalyticsAiRouter, DataAiRouter
 from app.modules.perf.approval.approval_controller import ApprovalRouter
 from app.modules.perf.approval.workflow_controller import WorkflowRouter
 from app.modules.perf.audit.audit_controller import PerfAuditRouter
@@ -112,6 +113,8 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         ContractRouter,
         ContractAiRouter,
         EvaluationAiRouter,
+        AnalyticsAiRouter,
+        DataAiRouter,
         ReviewRouter,
         SummaryRouter,
         PerformanceRouter,

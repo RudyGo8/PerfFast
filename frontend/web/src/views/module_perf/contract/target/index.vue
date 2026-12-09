@@ -654,6 +654,7 @@ const { t } = useI18n();
 const { hasAuth } = useAuth();
 const userStore = useUserStore();
 const tableStore = useTableStore();
+const route = useRoute();
 
 /** 手工录入可选类型：战略指标只能由部门战略承接带入，不在下拉中提供 */
 const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"] as const;
@@ -1088,6 +1089,15 @@ async function loadOptions(): Promise<void> {
       (item) => item.dept_id === userStore.basicInfo.dept_id
     );
     deptId.value = ownDept?.dept_id ?? options.value.depts[0]?.dept_id;
+    // 「合约签署」页拒签后跳转过来时按该合约的部门/周期定位，避免运营再手工选一遍
+    const queryDeptId = Number(route.query.dept_id);
+    const queryPeriodId = Number(route.query.period_id);
+    if (options.value.depts.some((item) => item.dept_id === queryDeptId)) {
+      deptId.value = queryDeptId;
+    }
+    if (options.value.periods.some((item) => item.id === queryPeriodId)) {
+      periodId.value = queryPeriodId;
+    }
   } catch {
     ElMessage.error(t("module_perf.pageState.errorDesc"));
   } finally {

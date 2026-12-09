@@ -192,6 +192,8 @@ export interface PerfIndexChangeItem extends BaseType {
   change_type: PerfIndexChangeType;
   index_id?: number | null;
   index_name?: string | null;
+  /** 指标编号（列表接口补齐） */
+  index_code?: string | null;
   before_data?: Record<string, any> | null;
   after_data?: Record<string, any> | null;
   status: PerfIndexChangeStatus;
@@ -331,7 +333,7 @@ export interface PerfPendingIndexItem extends BaseType {
 }
 
 export interface PerfPendingIndexQuery extends PageQuery {
-  /** 关键词：指标名称 / 原始口径 / 提报人 */
+  /** 关键词：指标名称 / 指标定义与计算公式 / 提报人 */
   keyword?: string;
   index_type?: string;
   status?: PerfPendingIndexStatus;
