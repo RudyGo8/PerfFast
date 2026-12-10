@@ -51,7 +51,7 @@
                   >
                     <div class="min-w-0 flex-1 leading-5">
                       <div class="flex items-center gap-1">
-                        <span class="truncate text-[13px] font-medium">
+                        <span class="truncate text-data font-medium">
                           {{ period.period_code || "—" }}
                         </span>
                         <ElTag v-if="period.is_current" size="small" type="success" effect="plain">

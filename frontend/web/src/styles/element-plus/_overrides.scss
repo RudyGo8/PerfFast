@@ -762,6 +762,24 @@ html.dark .el-card {
   }
 }
 
+// ── ElTableV2（虚拟滚动表）与 ElTable 同一套 Data 层排版 ──
+// 表头 13/600、正文 13/400、行高 1.5；数值列右对齐由列配置决定，数字统一等宽不抖动。
+.el-table-v2 {
+  font-size: var(--table-font-size);
+  font-variant-numeric: tabular-nums;
+
+  .el-table-v2__header-cell {
+    font-size: var(--table-font-size);
+    font-weight: var(--table-header-font-weight);
+    line-height: var(--line-height-data);
+  }
+
+  .el-table-v2__row-cell {
+    font-size: var(--table-font-size);
+    line-height: var(--line-height-data);
+  }
+}
+
 // ── ElSwitch 开关优化 ──
 .el-switch {
   --el-switch-off-color: var(--fa-gray-400);
@@ -927,6 +945,7 @@ html.dark .el-card {
 .core-overlay-drawer__title {
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 

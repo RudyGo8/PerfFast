@@ -532,7 +532,7 @@ function ask() {
 }
 
 .index-governance__hint {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
@@ -544,20 +544,20 @@ function ask() {
 }
 
 .index-health__score {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-semibold);
   line-height: 32px;
   color: var(--el-color-primary);
 }
 
 .index-health__unit {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .index-health__version {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
@@ -587,13 +587,13 @@ function ask() {
 }
 
 .index-health__dimension-label {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .index-health__dimension-score {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
@@ -603,7 +603,7 @@ function ask() {
   gap: 12px;
   padding: 8px 0;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
   border-top: 1px dashed var(--el-border-color-lighter);
 }
@@ -614,8 +614,8 @@ function ask() {
 
 .index-health__block-title {
   margin-bottom: 4px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
@@ -633,7 +633,7 @@ function ask() {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
 }
 
@@ -642,22 +642,22 @@ function ask() {
 }
 
 .index-health__basis {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
 .index-health__empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .index-similar__name {
-  font-size: 13px;
+  font-size: var(--font-size-data);
 }
 
 .index-similar__code {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 

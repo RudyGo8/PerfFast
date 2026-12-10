@@ -131,6 +131,11 @@ class RunContext:
     tool_results: list = field(default_factory=list)
     events: list = field(default_factory=list)
     skill_instructions: str = ""
+    # 本轮已确认记忆：正文由 Memory Manager 渲染，只作参考，不进入系统指令。
+    memory_block: str = ""
+    memory_items: list = field(default_factory=list)
+    # 可选的引用判定钩子：由记忆实现决定「回答真的用了哪条」，框架不依赖具体实现。
+    memory_cite: Callable[[str], list[str]] | None = None
     approval_record: dict | None = None
     # 单轮证据册：核验、回答编排与展示复用同一份事实，恢复任务时为空并重建。
     evidence_book: object | None = None
@@ -157,6 +162,9 @@ class RunContext:
             tool_results=[],
             events=[],
             evidence_book=None,
+            memory_block="",
+            memory_items=[],
+            memory_cite=None,
             children={},
             agent_starts={},
             agent_results={},

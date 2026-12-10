@@ -139,8 +139,8 @@ function goLogin() {
 
   &__title {
     display: block;
-    font-size: var(--font-xl, 36rpx);
-    font-weight: 600;
+    font-size: var(--font-size-h2);
+    font-weight: var(--font-weight-semibold);
     @apply wot-text-text-main;
     margin-bottom: 28rpx;
 
@@ -194,7 +194,7 @@ function goLogin() {
   margin-top: 32rpx;
 
   &__link {
-    font-size: var(--font-md, 28rpx);
+    font-size: var(--font-size-body);
   }
 }
 

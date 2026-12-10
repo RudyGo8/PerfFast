@@ -211,7 +211,7 @@ defineExpose({ reset, open: openPanel });
   justify-content: center;
   width: 100%;
   height: 40px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-color-primary);
   cursor: pointer;
   background: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
@@ -226,12 +226,12 @@ defineExpose({ reset, open: openPanel });
   .fa-puzzle__entry {
     gap: 4px;
     height: 24px;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
     border-radius: 6px;
   }
 
   .fa-puzzle__entry-arrow {
-    font-size: 11px;
+    font-size: var(--font-size-caption);
   }
 }
 
@@ -260,7 +260,7 @@ defineExpose({ reset, open: openPanel });
 }
 
 .fa-puzzle__entry-arrow {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   opacity: 0.75;
   animation: puzzle-arrow-nudge 2.4s ease-in-out infinite;
 }
@@ -278,7 +278,7 @@ defineExpose({ reset, open: openPanel });
 
 .fa-puzzle__title {
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-primary);
 }
 
@@ -390,7 +390,7 @@ defineExpose({ reset, open: openPanel });
   width: 100%;
   height: 40px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-secondary);
   touch-action: none;
   background: var(--el-fill-color-light);

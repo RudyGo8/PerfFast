@@ -61,12 +61,59 @@ export interface AgentStageEvent {
   [key: string]: any;
 }
 
+/** 本轮引用的组织记忆：只展示来源，内容由后端注入并受权限过滤。 */
+export interface AgentMemoryItem {
+  memory_id: string;
+  title: string;
+  kind: string;
+  scope: string;
+  trust_level: string;
+  version: number;
+  score: number;
+  source_type?: string;
+}
+
+export interface AgentMemoryTrace {
+  /** 作用域内加载的候选数。 */
+  retrieved: number;
+  /** 相关性大于 0、进入排序的候选数。 */
+  matched?: number;
+  /** 实际渲染进本轮上下文的条数（受字符预算裁剪）。 */
+  injected: number;
+  /** 权限不足被过滤的条数。 */
+  filtered: number;
+  /** 来源缺失/变更/无法验证而排除的条数。 */
+  source_invalid?: number;
+  /** 回答正文中实际引用的条数。 */
+  cited?: number;
+  tokens: number;
+  vector_used: boolean;
+  cited_ids?: string[];
+  items: AgentMemoryItem[];
+}
+
+/** 执行预算：新的 Trace 同时给出上限与 used；旧会话可能只有扁平用量。 */
+export interface AgentBudget {
+  used?: Record<string, number>;
+  max_models?: number;
+  max_tools?: number;
+  max_steps?: number;
+  max_tokens?: number;
+  max_seconds?: number;
+  [key: string]: number | Record<string, number> | undefined;
+}
+
 export interface AgentTrace {
   model?: string;
   prompt_code?: string;
   duration_ms?: number;
   token_usage?: { model?: string; total_tokens?: number };
-  budget?: Record<string, number>;
+  budget?: AgentBudget;
+  budget_usage?: Record<string, number>;
+  /** 服务端统一判定的执行等级：L0 确定性快路径、L1 单智能体、L2 跨域、L3 复杂/持久任务。 */
+  execution_level?: "L0" | "L1" | "L2" | "L3";
+  /** 本轮因「工具 + 参数」完全相同而复用的只读步骤数。 */
+  deduped_steps?: number;
   intent?: Record<string, any>;
   plan?: { steps?: AgentPlanStep[] };
   steps?: AgentTraceStep[];
@@ -80,6 +127,8 @@ export interface AgentTrace {
   tasks?: AgentSubTask[];
   /** 实际加载的 Skill 记录（名称、版本与归属智能体）。 */
   skills?: AgentSkillLoad[];
+  /** 本轮引用的组织记忆（仅已确认）；为空表示没有可用记忆。 */
+  memory?: AgentMemoryTrace;
   artifacts?: string[];
   /** 回答来源：deterministic/evidence 为服务端确定文本，verified 通过数值核验，fallback 为回退。 */
   grounding?: string;
@@ -156,7 +205,11 @@ export interface AgentEvidenceItem {
   unit?: string;
   source_batch?: string;
   as_of_date?: string;
+  version?: string;
+  dimensions?: Record<string, string>;
   issues?: string[];
+  /** 同一事实键存在不同数值；即使状态是 insufficient，也要向用户明确说明冲突。 */
+  conflicting?: boolean;
 }
 
 export interface AgentSession {
@@ -183,7 +236,7 @@ export interface AgentChatResult {
   verification: AgentEvidenceItem[];
   outcome: string;
   trace: AgentTrace;
-  budget: Record<string, number>;
+  budget: AgentBudget;
   error?: string | null;
 }
 

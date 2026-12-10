@@ -207,7 +207,7 @@ const changeThemeColor = (color: string) => {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: clamp(1rem, 2.2vw, 1.25rem);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
   letter-spacing: -0.02em;
@@ -218,7 +218,7 @@ const changeThemeColor = (color: string) => {
   display: inline-block;
   padding: 0.28rem 0.6rem;
   font-size: var(--font-size-caption);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
   color: var(--el-color-primary);

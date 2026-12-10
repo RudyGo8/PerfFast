@@ -104,10 +104,20 @@
           <span class="agent-head__sep">·</span>
           <p>业务分析与智能问答</p>
         </div>
+        <ElButton
+          v-hasPerm="'module_ai:memory:query'"
+          class="agent-head__memory"
+          text
+          @click="memoryVisible = true"
+        >
+          记忆
+        </ElButton>
       </header>
 
       <AgentChatCore />
     </section>
+
+    <MemoryDrawer v-model="memoryVisible" />
   </div>
 </template>
 
@@ -118,6 +128,7 @@ import { ChatRound, Delete, Expand, Fold, Plus, Search } from "@element-plus/ico
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
+import MemoryDrawer from "@/components/ai-agent/MemoryDrawer.vue";
 import type { AgentSession } from "@/api/module_ai/agent";
 import { setAgentScene } from "@/components/ai-agent/context";
 import { useAgentStore } from "@stores";
@@ -141,6 +152,7 @@ const router = useRouter();
 
 const keyword = ref("");
 const sideCollapsed = ref(false);
+const memoryVisible = ref(false);
 
 type SessionPeriodKey = "today" | "yesterday" | "last7Days" | "last30Days" | "older";
 
@@ -284,8 +296,8 @@ onMounted(async () => {
 }
 
 .agent-side__title {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-bold);
   color: var(--el-text-color-primary);
 }
 
@@ -331,8 +343,8 @@ onMounted(async () => {
 
 .agent-side__label {
   padding: 8px 16px 6px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
   color: var(--el-text-color-placeholder);
 }
 
@@ -369,7 +381,7 @@ onMounted(async () => {
   place-items: center;
   width: 18px;
   margin-top: 2px;
-  font-size: 15px;
+  font-size: var(--font-size-body);
   color: var(--el-text-color-secondary);
 }
 
@@ -388,8 +400,8 @@ onMounted(async () => {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-medium);
   line-height: 1.4;
   color: var(--el-text-color-primary);
   white-space: nowrap;
@@ -398,14 +410,14 @@ onMounted(async () => {
 .agent-session__meta {
   display: block;
   margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .agent-session__scene {
   padding: 0 5px;
   margin-right: 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
   border-radius: 4px;
@@ -442,7 +454,7 @@ onMounted(async () => {
 
 .agent-side__empty {
   padding: 32px 16px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   text-align: center;
 }
@@ -450,7 +462,7 @@ onMounted(async () => {
 .agent-side__foot {
   flex: none;
   padding: 11px 16px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
   border-top: 1px solid var(--el-border-color-lighter);
 }
@@ -492,6 +504,11 @@ onMounted(async () => {
   background: var(--el-fill-color);
 }
 
+.agent-head__memory {
+  flex: none;
+  margin-left: auto;
+}
+
 .agent-head__titles {
   display: flex;
   gap: 8px;
@@ -503,8 +520,9 @@ onMounted(async () => {
 .agent-head__titles h1 {
   flex: none;
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
   white-space: nowrap;
 }
@@ -518,7 +536,7 @@ onMounted(async () => {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }

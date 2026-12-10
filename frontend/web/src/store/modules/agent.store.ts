@@ -11,7 +11,9 @@ import { computed, reactive, ref } from "vue";
 import AgentAPI, {
   streamAgentChat,
   type AgentArtifact,
+  type AgentBudget,
   type AgentEvidenceItem,
+  type AgentMemoryTrace,
   type AgentPlanStep,
   type AgentRunEvent,
   type AgentSession,
@@ -39,9 +41,10 @@ export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   /** Manager 拆出的子任务：只有真正启动的专业智能体才会有状态变化。 */
   tasks?: AgentSubTask[];
   artifacts?: AgentArtifact[];
+  memory?: AgentMemoryTrace | null;
   stages?: AgentStageEvent[];
   accepted?: boolean;
-  budget?: Record<string, number>;
+  budget?: AgentBudget;
   question?: string;
 }
 
@@ -89,6 +92,7 @@ function toMessage(row: AgentSessionMessage): AgentChatMessage {
   return {
     ...row,
     trace: row.extra?.trace ?? null,
+    memory: (row.extra?.trace as any)?.memory ?? null,
     evidence: row.extra?.evidence ?? [],
     verification: row.extra?.verification ?? [],
     artifacts: row.extra?.artifacts ?? [],
@@ -116,6 +120,8 @@ export const useAgentStore = defineStore("agentStore", () => {
   const brief = ref<{ key: string; revision: number } | null>(null);
   // 角色化快捷提问：由后端按当前身份权限与页面场景给出，前端只负责展示与发送。
   const suggestions = ref<AgentSuggestion[]>([]);
+  // 当前快捷提问对应的页面键：同一页面重复打开不重复请求。
+  const suggestionsKey = ref("");
   const trace = computed(
     () => [...messages.value].reverse().find((item) => item.role === "assistant")?.trace ?? null
   );
@@ -160,6 +166,8 @@ export const useAgentStore = defineStore("agentStore", () => {
         messages.value = [];
         error.value = "";
         brief.value = null;
+        // 身份变化可能改变可用能力，快捷提问需要按新身份重新获取。
+        suggestionsKey.value = "";
       }
       identityKey.value = active;
     } catch {
@@ -193,15 +201,34 @@ export const useAgentStore = defineStore("agentStore", () => {
     identityKey.value = "";
     brief.value = null;
     suggestions.value = [];
+    suggestionsKey.value = "";
+  }
+
+  /** 快捷提问只由页面决定；身份/权限仍由后端按登录会话过滤。 */
+  function suggestionKey(): string {
+    const page = agentPageContext as Record<string, any>;
+    return JSON.stringify({
+      page: page.page ?? "",
+      path: page.path ?? "",
+      scene: getAgentScene(),
+      filters: page.filters ?? {},
+    });
   }
 
   /** 重新获取当前页面的快捷提问；失败时保持空列表，不影响正常问答。 */
-  async function loadSuggestions(): Promise<void> {
+  async function loadSuggestions(force = false): Promise<void> {
+    const key = suggestionKey();
+    if (!force && key === suggestionsKey.value) return;
+    let ok = false;
     try {
       const response = await AgentAPI.suggestions(contextPayload());
       suggestions.value = response.data?.data?.items ?? [];
+      ok = true;
     } catch {
       suggestions.value = [];
+    } finally {
+      // 失败不记住页面键，下次打开或切页仍会重试。
+      suggestionsKey.value = ok ? key : "";
     }
   }
 
@@ -227,6 +254,8 @@ export const useAgentStore = defineStore("agentStore", () => {
   }
 
   async function openSession(sessionId: string) {
+    // 切换会话即终止上一轮：旧流的事件不得写入新会话的消息列表。
+    stop();
     const response = await AgentAPI.sessionDetail(sessionId);
     const session = response.data?.data;
     if (!session) throw new Error("会话不存在");
@@ -334,11 +363,14 @@ export const useAgentStore = defineStore("agentStore", () => {
       frame = null;
     };
 
+    // 旧请求可能在用户停止并重新提问后才结束；只有当前请求能改写全局忙碌状态。
+    const isCurrent = () => controller === activeController;
     const finish = () => {
       // 收尾前必须落盘最后一帧缓冲，否则流式正文与最终答案不一致。
       cancelFrame();
       flush();
       assistant.pending = false;
+      if (!isCurrent()) return;
       busy.value = false;
       controller = null;
       void refreshSessions();
@@ -349,6 +381,7 @@ export const useAgentStore = defineStore("agentStore", () => {
         payload,
         {
           onEvent(event) {
+            if (!isCurrent()) return;
             if (event.type === "accepted") assistant.accepted = true;
             else if (event.type === "stage")
               mergeStage(assistant, event as unknown as AgentStageEvent);
@@ -372,6 +405,8 @@ export const useAgentStore = defineStore("agentStore", () => {
               mergeAgentRun(assistant, event as unknown as AgentRunEvent);
             else if (event.type === "step" || event.type === "tool")
               mergeStep(assistant, event as AgentTraceStep);
+            else if (event.type === "memory")
+              assistant.memory = event as unknown as AgentMemoryTrace;
             else if (event.type === "evidence") {
               assistant.evidence = event.items ?? [];
               assistant.knowledge = event.knowledge ?? [];
@@ -385,16 +420,19 @@ export const useAgentStore = defineStore("agentStore", () => {
             }
           },
           onContent(delta) {
+            if (!isCurrent()) return;
             buffered += delta;
             schedule();
           },
           onReplace(text) {
+            if (!isCurrent()) return;
             // 服务端判定正文含证据外数值：丢弃未刷新缓冲，整体替换为新正文。
             cancelFrame();
             buffered = "";
             assistant.content = text;
           },
           onError(message) {
+            if (!isCurrent()) return;
             assistant.error = message;
             error.value = message;
           },
@@ -402,6 +440,7 @@ export const useAgentStore = defineStore("agentStore", () => {
             finish();
           },
           onIncomplete() {
+            if (!isCurrent()) return;
             assistant.error = assistant.content
               ? "连接中断，回答可能不完整，请重试。"
               : "连接中断，请重试。";
@@ -412,6 +451,10 @@ export const useAgentStore = defineStore("agentStore", () => {
         activeController.signal
       );
     } catch (exc: any) {
+      if (!isCurrent()) {
+        finish();
+        return;
+      }
       if (activeController.signal.aborted) {
         assistant.error = assistant.content ? "" : "已停止生成";
       } else {

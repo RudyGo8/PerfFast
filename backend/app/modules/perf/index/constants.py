@@ -3,6 +3,8 @@
 import unicodedata
 from typing import Final
 
+from app.modules.perf.constants import ATTRIBUTE_BASELINE, ATTRIBUTE_RANK, ATTRIBUTE_WEIGHT
+
 # 4 类标准指标类型（导航P1：指标类型是指标库锁定字段）。
 # H2 起「团队管理与个人成长指标」简称「团队管理指标」；旧库仍存旧名，
 # 读取时归一为简称、写入只落简称，查询时两种写法都命中（见 INDEX_TYPE_ALIAS）。
@@ -16,7 +18,7 @@ INDEX_TYPE_LEGACY: Final = "团队管理与个人成长指标"
 INDEX_TYPE_ALIAS: Final = {INDEX_TYPE_LEGACY: "团队管理指标"}
 
 # 3 类指标属性（导航P1：指标库不锁定，录入时选填）。
-INDEX_ATTRIBUTES: Final = ("底限型指标", "权重指标", "红黑榜")
+INDEX_ATTRIBUTES: Final = (ATTRIBUTE_BASELINE, ATTRIBUTE_WEIGHT, ATTRIBUTE_RANK)
 
 # 指标编号：V5 定稿规则 R01（B=业务 / F=财务 / T=团队管理 + 3 位流水，总长 4 位）。
 # R01 未定义战略指标，用 S；未知类型用 X，均保证不超过 4 位。

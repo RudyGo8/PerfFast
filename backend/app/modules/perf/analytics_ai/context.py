@@ -269,11 +269,11 @@ def _index_payload(row: IndexLibraryModel) -> dict[str, Any]:
         "status": row.status,
         "source_dept_id": row.source_dept_id,
         "owner_dept_name": row.owner_dept_name or "",
-        "unit": _guess_unit(row.definition or row.target_ref or ""),
+        "unit": guess_unit(row.definition or row.target_ref or ""),
     }
 
 
-def _guess_unit(text: str) -> str:
+def guess_unit(text: str) -> str:
     """指标定义/目标参考里出现单位时回填；没有就不猜。"""
     for unit in ("万元", "亿元", "小时", "分钟", "GB", "个", "项", "人", "天", "次", "分", "件", "台", "套", "份", "元", "%"):
         if unit in (text or ""):
@@ -396,6 +396,7 @@ async def load_period_series(
 __all__ = [
     "ANALYTICS_STATUS_SCOPE",
     "AnalysisContext",
+    "guess_unit",
     "load_context",
     "load_period_series",
 ]

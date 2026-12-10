@@ -48,6 +48,39 @@ export function periodSelectOptions(periods: PerfContractPeriodOption[]) {
   return periods.map((item) => ({ label: `${item.period_code} · ${item.name}`, value: item.id }));
 }
 
+/** 四类指标分组（1207 评审）：目标制定与合约审核共用同一口径 */
+export const CONTRACT_TARGET_GROUPS = [
+  {
+    key: "strategy",
+    type: "战略指标",
+    labelKey: "module_perf.contractTarget.group.strategy",
+    hintKey: "module_perf.contractTarget.group.strategyHint",
+  },
+  {
+    key: "finance",
+    type: "财务指标",
+    labelKey: "module_perf.contractTarget.group.finance",
+    hintKey: "module_perf.contractTarget.group.financeHint",
+  },
+  {
+    key: "business",
+    type: "业务指标",
+    labelKey: "module_perf.contractTarget.group.business",
+    hintKey: "module_perf.contractTarget.group.businessHint",
+  },
+  {
+    key: "team",
+    type: "团队管理指标",
+    labelKey: "module_perf.contractTarget.group.team",
+    hintKey: "module_perf.contractTarget.group.teamHint",
+  },
+] as const;
+
+/** 历史库的团队类型全称统一归到「团队管理指标」 */
+export function normalizeContractTargetType(value?: string | null): string {
+  return value === "团队管理与个人成长指标" ? "团队管理指标" : (value ?? "");
+}
+
 /** 审批流水节点 → i18n 词条 */
 export const APPROVAL_NODE_LABEL_KEYS: Record<string, string> = {
   submit: "module_perf.contractApproval.node.submit",

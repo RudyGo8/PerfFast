@@ -396,7 +396,7 @@ html.dark .login-page-footer {
   max-width: 48px;
   height: 40px;
   padding: 0;
-  font-size: 1rem;
+  font-size: var(--font-size-h3);
   font-weight: var(--font-weight-medium);
   color: var(--el-text-color-primary);
   text-align: center;

@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy import select
 
 from app.config.setting import settings
+from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.database import async_db_session
 from app.core.logger import logger
 from app.modules.ai.agent.crud import utcnow
@@ -33,6 +34,23 @@ def _history(rows) -> list[BaseMessage]:
         elif row.role == "assistant" and row.content:
             messages.append(AIMessage(content=row.content))
     return messages
+
+
+def _task_auth(ctx) -> AuthSchema:
+    """把 worker 重新加载的执行身份还原成业务 Service 需要的 AuthSchema。"""
+    identity = dict((ctx.resolved_scope or {}).get("identity") or {})
+    return AuthSchema(
+        user=CoreUserSchema(
+            id=ctx.principal.user_id,
+            username=ctx.principal.username,
+            is_superuser=ctx.principal.is_superuser,
+            dept_id=identity.get("dept_id"),
+        ),
+        is_admin=ctx.principal.is_superuser,
+        permissions=list(ctx.principal.permissions),
+        menu_ids=list(ctx.principal.menu_ids),
+        identity=identity,
+    )
 
 
 async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
@@ -68,6 +86,13 @@ async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
     lock_token = await AgentSessionLock().acquire(task.session_id, task.owner_id)
     if lock_token is None:
         raise RuntimeError("会话正在执行其他请求，本次任务稍后重试")
+    auth = _task_auth(ctx)
+
+    async def _memory(question: str, _ctx):
+        from app.modules.ai.memory.retrieval import MemoryRetriever
+
+        return await MemoryRetriever(auth).retrieve(question)
+
     try:
         result = await run_planned_agent(
             task.prompt,
@@ -79,9 +104,14 @@ async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
             system_prompt=system_prompt,
             checkpointer=checkpointer,
             thread_id=f"{task.thread_id}-{generation}",
+            memory_provider=_memory,
         )
         if session is not None:
             await _persist_result(task, result)
+            # 候选提取放在消息落库提交之后，避免长事务与 SQLite 写锁相互等待。
+            from app.modules.ai.memory.service import extract_turn_memories
+
+            await extract_turn_memories(auth, session_id=task.session_id, message=task.prompt, message_id=None)
         return result
     finally:
         await release_safely(task.session_id, lock_token)

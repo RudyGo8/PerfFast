@@ -3,12 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
-from test_role_dept_safety import db, super_auth  # noqa: F401, F811
 
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.engine import ApprovalOperator, _check_operator
 from app.modules.perf.constants import ALL_ROLES, ROLE_SUPER_ADMIN
-from app.modules.perf.contract.contract_service import NODE_REVIEW, ContractService
 from app.modules.system.role.schema import RoleOutSchema
 
 
@@ -23,12 +21,8 @@ def test_super_admin_is_the_only_system_role():
     assert role.role_type == "system"
 
 
-@pytest.mark.asyncio
-async def test_superuser_cannot_bypass_contract_node_role(db, super_auth):  # noqa: F811
-    with pytest.raises(CustomException, match="角色权限"):
-        await ContractService(super_auth, db)._assert_node_role(
-            contract=SimpleNamespace(emt_id=None), node=NODE_REVIEW
-        )
+# 合约审批已统一走 P2 流程引擎，节点角色校验由下方 `_check_operator` 用例覆盖；
+# 旧的 ContractService._assert_node_role 已随审批引擎接入删除，不再单独断言。
 
 
 def test_approval_engine_has_no_admin_bypass():

@@ -654,6 +654,7 @@ onMounted(loadAll);
 .panel-title {
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 
@@ -817,6 +818,7 @@ onMounted(loadAll);
   margin: 0 0 8px;
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 
@@ -879,6 +881,7 @@ onMounted(loadAll);
   margin: 0 0 10px;
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 

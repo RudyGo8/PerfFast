@@ -51,7 +51,7 @@
         <div
           v-for="(item, idx) in entries"
           :key="idx"
-          class="flex items-center gap-2 px-3 py-2 text-[13px] border-b border-(--el-border-color-lighter) last:border-0 cursor-pointer hover:bg-(--el-fill-color-light) transition-colors"
+          class="flex items-center gap-2 px-3 py-2 text-data border-b border-(--el-border-color-lighter) last:border-0 cursor-pointer hover:bg-(--el-fill-color-light) transition-colors"
           :class="{ 'font-semibold': item.is_dir }"
           @dblclick="item.is_dir && navTo(joinPath(dir, item.name))"
         >

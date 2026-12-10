@@ -890,6 +890,7 @@ function levelLabelOf(item: MapNodeData) {
 .detail-index__name {
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
 }

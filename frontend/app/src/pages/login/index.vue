@@ -407,8 +407,8 @@ async function handleOAuth(provider: OAuthProvider) {
   }
 
   .brand-title {
-    font-size: var(--font-3xl, 48rpx);
-    font-weight: 700;
+    font-size: var(--font-size-h1);
+    font-weight: var(--font-weight-bold);
     color: #0F3E4D;
 
     /* 暗黑模式下使用纯白，提升品牌标题醒目度 */
@@ -422,7 +422,7 @@ async function handleOAuth(provider: OAuthProvider) {
   }
 
   .brand-subtitle {
-    font-size: var(--font-md, 28rpx);
+    font-size: var(--font-size-body);
     @apply wot-text-text-auxiliary;
 
     /* 暗黑下提亮到 --text-color-2，避免 #9CA3AF 在深底上偏暗 */
@@ -454,8 +454,8 @@ async function handleOAuth(provider: OAuthProvider) {
 
   &__title {
     display: block;
-    font-size: var(--font-xl, 36rpx);
-    font-weight: 600;
+    font-size: var(--font-size-h2);
+    font-weight: var(--font-weight-semibold);
     @apply wot-text-text-main;
     margin-bottom: 18rpx;
 
@@ -539,7 +539,7 @@ async function handleOAuth(provider: OAuthProvider) {
 }
 
 .forgot-link {
-  font-size: var(--font-md, 28rpx);
+  font-size: var(--font-size-body);
 }
 
 /* ===== OAuth Section ===== */
@@ -560,7 +560,7 @@ async function handleOAuth(provider: OAuthProvider) {
 
   :deep(.wd-button) {
     height: 88rpx;
-    font-size: 30rpx;
+    font-size: var(--font-size-body);
   }
 }
 
@@ -579,7 +579,7 @@ async function handleOAuth(provider: OAuthProvider) {
 }
 
 .oauth-btn__label {
-  font-size: var(--font-xs, 20rpx);
+  font-size: var(--font-size-caption);
   @apply wot-text-text-auxiliary;
 }
 
@@ -594,12 +594,12 @@ async function handleOAuth(provider: OAuthProvider) {
   flex-shrink: 0;
 
   &__text {
-    font-size: var(--font-md, 28rpx);
+    font-size: var(--font-size-body);
     @apply wot-text-text-auxiliary;
   }
 
   &__link {
-    font-size: var(--font-md, 28rpx);
+    font-size: var(--font-size-body);
   }
 }
 

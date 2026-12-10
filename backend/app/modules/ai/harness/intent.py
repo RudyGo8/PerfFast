@@ -61,6 +61,9 @@ class IntentDecision(BaseModel):
     parameters: dict = Field(default_factory=dict)
     # 模型建议的工具序列：仅作规划输入，最终仍由服务端按注册表与权限校验。
     tools: list[str] = Field(default_factory=list, max_length=3)
+    # 路由来源由服务端写入：rule 表示确定性规则命中，model 表示模型分类；
+    # 模型即使输出该字段也会被覆盖，不能用于绕过快速路径判定。
+    route_source: Literal["rule", "model"] = "model"
 
     def clarify(self, *fields: str) -> "IntentDecision":
         missing = list(dict.fromkeys([*self.missing_fields, *fields]))
@@ -141,11 +144,11 @@ class IntentRouter:
             if rule.match(text, history_texts, context):
                 decision = rule.decide(text, history_texts, context)
                 if decision is not None:
-                    return self._normalize(decision, text, history_texts, context, allowed_tools)
+                    return self._normalize(decision, text, history_texts, context, allowed_tools, "rule")
         if model is None:
             raise RuntimeError("意图识别未命中规则，且未提供模型")
         decision = await self._classify(model, text, history_texts, context, allowed_tools)
-        return self._normalize(decision, text, history_texts, context, allowed_tools)
+        return self._normalize(decision, text, history_texts, context, allowed_tools, "model")
 
     async def _classify(
         self, model, text: str, history: list[str], context: dict, allowed_tools: set[str] | None
@@ -172,6 +175,7 @@ class IntentRouter:
         history: list[str],
         context: dict,
         allowed_tools: set[str] | None = None,
+        route_source: str = "model",
     ) -> IntentDecision:
         """实体回查用户原文；模型猜测的对象、越界参数和缺失条件都在这里收敛。"""
         trusted = [text, *history, *_context_texts(context)]
@@ -183,7 +187,7 @@ class IntentRouter:
             recovered = list(dict.fromkeys(re.findall(self.entity_pattern, text)))
             valid = recovered[: self.max_entities]
         tools = [name for name in dict.fromkeys(decision.tools) if not allowed_tools or name in allowed_tools]
-        update: dict = {"entities": valid[: self.max_entities], "tools": tools}
+        update: dict = {"entities": valid[: self.max_entities], "tools": tools, "route_source": route_source}
         if provided and not valid:
             update.update(missing_fields=list(dict.fromkeys([*decision.missing_fields, "entity"])))
         normalized = decision.model_copy(update=update)

@@ -381,7 +381,7 @@ const onError = (error: any) => {
   top: 1px;
   right: 1px;
   display: none;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
   color: var(--el-color-warning);
   cursor: pointer;
   background: var(--el-bg-color-overlay);

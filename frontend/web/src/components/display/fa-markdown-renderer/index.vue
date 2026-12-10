@@ -99,7 +99,7 @@ const renderedContent = computed(() => {
 
 <style lang="scss" scoped>
 .markdown-content {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   line-height: 1.6;
   color: var(--el-text-color-primary);
   overflow-wrap: break-word;
@@ -113,14 +113,14 @@ const renderedContent = computed(() => {
 
     code {
       font-family: "Courier New", Courier, monospace;
-      font-size: 13px;
+      font-size: var(--font-size-data);
     }
   }
 
   :deep(code) {
     padding: 2px 6px;
     font-family: "Courier New", Courier, monospace;
-    font-size: 13px;
+    font-size: var(--font-size-data);
     background: var(--el-fill-color-light);
     border-radius: 3px;
   }
@@ -167,7 +167,7 @@ const renderedContent = computed(() => {
     }
 
     th {
-      font-weight: 600;
+      font-weight: var(--font-weight-semibold);
       background: var(--el-fill-color-light);
     }
   }

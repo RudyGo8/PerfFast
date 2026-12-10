@@ -402,7 +402,7 @@ watch(menuOpen, (isMenuOpen: boolean) => {
           .art-svg-icon {
             display: block;
             margin: 0 auto;
-            font-size: 20px;
+            font-size: var(--font-size-h2);
           }
 
           span {
@@ -748,7 +748,7 @@ $popup-menu-radius: 6px;
   /* 右侧箭头 */
   .el-sub-menu__icon-arrow {
     width: 13px !important;
-    font-size: 13px !important;
+    font-size: var(--font-size-data) !important;
   }
 
   /* 菜单折叠 */

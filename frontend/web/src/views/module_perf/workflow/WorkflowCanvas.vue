@@ -191,14 +191,14 @@ defineExpose({ locate, fit: () => fitView({ duration: 250, padding: 0.18 }) });
 }
 
 .node-caption {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .workflow-node strong {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   white-space: nowrap;
 }
 

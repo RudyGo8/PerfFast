@@ -187,8 +187,20 @@ class ContractTargetModel(ModelMixin, UserMixin):
     index_type: Mapped[str | None] = mapped_column(
         String(50), default=None, nullable=True, comment="指标类型"
     )
+    # 1207 评审：属性决定是否占权重；底限型/红黑榜权重固定为 0（页面显示「不占权重」）。
+    attribute: Mapped[str] = mapped_column(
+        String(20),
+        default="权重指标",
+        server_default="权重指标",
+        nullable=False,
+        index=True,
+        comment="指标属性（权重指标/底限型指标/红黑榜）",
+    )
+    data_source_dept: Mapped[str | None] = mapped_column(
+        String(200), default=None, nullable=True, comment="取数源（一级部门名称快照）"
+    )
     measure_dimension: Mapped[str | None] = mapped_column(
-        Text, default=None, nullable=True, comment="衡量维度"
+        Text, default=None, nullable=True, comment="定义与公式"
     )
     annual_target: Mapped[str | None] = mapped_column(
         String(200),
@@ -296,6 +308,9 @@ class ContractApprovalModel(ModelMixin, UserMixin):
     # 审批流水按节点追加一份写入值，历史轮次的逐条意见仍可追溯（对齐 Flowable Comment 的追加语义）。
     opinions: Mapped[list | None] = mapped_column(
         JSONType, default=None, nullable=True, comment="本节点逐条审批意见快照"
+    )
+    target_diffs: Mapped[list | None] = mapped_column(
+        JSONType, default=None, nullable=True, comment="审批期在线改字段/删指标留痕"
     )
     operated_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, comment="操作时间"

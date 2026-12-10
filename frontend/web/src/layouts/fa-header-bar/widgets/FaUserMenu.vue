@@ -276,7 +276,7 @@ function closeUserMenu(): void {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-regular);
 }
 
@@ -284,7 +284,7 @@ function closeUserMenu(): void {
   max-width: calc(100% - 56px);
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-color-primary);
   white-space: nowrap;
 }
@@ -295,7 +295,7 @@ function closeUserMenu(): void {
 
 .identity-panel__hint {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 </style>

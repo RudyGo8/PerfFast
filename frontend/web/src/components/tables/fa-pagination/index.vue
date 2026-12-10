@@ -112,13 +112,13 @@ function handleCurrentChange(val: number) {
 
     li {
       box-sizing: border-box;
-      font-weight: 400 !important;
+      font-weight: var(--font-weight-regular) !important;
       background-color: transparent;
       border: 1px solid var(--fa-gray-300);
       transition: border-color 0.15s;
 
       &.is-active {
-        font-weight: 400;
+        font-weight: var(--font-weight-regular);
         color: #fff;
         background-color: var(--theme-color);
         border: 1px solid var(--theme-color);

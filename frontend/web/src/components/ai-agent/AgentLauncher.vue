@@ -117,6 +117,15 @@ const allowed = computed(
     checkPerm("module_ai:agent:query")
 );
 
+// 页面切换后预取当前身份可用的快捷提问；入口不可用时不发请求。
+watch(
+  () => [allowed.value, agentPageContext.path, JSON.stringify(agentPageContext.filters ?? {})],
+  ([isAllowed]) => {
+    if (isAllowed) void store.loadSuggestions();
+  },
+  { immediate: true }
+);
+
 function makeWindow() {
   return defineAsyncComponent({
     loader: () => import("./AgentFloatingWindow.vue"),
@@ -327,7 +336,7 @@ watch(
   z-index: 1800;
   max-width: 240px;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--el-color-danger);
   background: var(--el-bg-color);

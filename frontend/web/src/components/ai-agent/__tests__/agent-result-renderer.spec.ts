@@ -92,6 +92,53 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.find(".agent-result").exists()).toBe(false);
   });
 
+  it("never presents conflicting facts as metric cards, chart points or a definite value", () => {
+    const wrapper = mountRenderer({
+      evidence: [
+        {
+          metric: "销售额",
+          subject: "A1",
+          period: "2026-11",
+          value: "120",
+          unit: "万",
+          verification_status: "insufficient",
+          conflicting: true,
+        },
+      ],
+    });
+    const text = wrapper.text();
+    expect(text).toContain("数值冲突");
+    expect(text).toContain("未展示确定数值");
+    expect(text).not.toContain("120");
+    expect(wrapper.find(".agent-metrics").exists()).toBe(false);
+    expect(wrapper.find(".chart-stub").exists()).toBe(false);
+  });
+
+  it("degrades an unknown artifact type without hiding known artifacts", () => {
+    const wrapper = mountRenderer({
+      artifacts: [
+        {
+          artifact_id: "a1",
+          type: "future_chart",
+          title: "未来图表",
+          status: "verified",
+          data: {},
+        },
+        {
+          artifact_id: "a2",
+          type: "metric_cards",
+          title: "数据结果",
+          status: "verified",
+          data: { items: [{ label: "合约数量", value: "3", unit: "份" }] },
+        },
+      ],
+    });
+    const text = wrapper.text();
+    expect(text).toContain("暂不支持展示该产物类型");
+    expect(text).toContain("future_chart");
+    expect(text).toContain("合约数量");
+  });
+
   it("shows knowledge references with verification status", () => {
     const wrapper = mountRenderer({
       knowledge: [

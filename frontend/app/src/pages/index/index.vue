@@ -552,8 +552,8 @@ function getGreeting() {
 
   /* 数字区域（count-to 输出文本，用类控制字号字重） */
   :deep(.stat-count) {
-    font-size: 40rpx;
-    font-weight: 700;
+    font-size: var(--font-size-h2);
+    font-weight: var(--font-weight-bold);
     line-height: 1.2;
   }
 
@@ -637,8 +637,8 @@ function getGreeting() {
   }
 
   &__title {
-    font-size: 40rpx;
-    font-weight: 700;
+    font-size: var(--font-size-h2);
+    font-weight: var(--font-weight-bold);
     line-height: 1.3;
     margin-bottom: 8rpx;
     overflow: hidden;
@@ -647,13 +647,13 @@ function getGreeting() {
   }
 
   &__subtitle {
-    font-size: 24rpx;
+    font-size: var(--font-size-data);
     color: rgba(255, 255, 255, 0.88);
     margin-bottom: 8rpx;
   }
 
   &__desc {
-    font-size: 20rpx;
+    font-size: var(--font-size-caption);
     color: rgba(255, 255, 255, 0.68);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -674,15 +674,15 @@ function getGreeting() {
     border: 2rpx solid rgba(255, 255, 255, 0.35);
 
     &-text {
-      font-size: 24rpx;
-      font-weight: 500;
+      font-size: var(--font-size-body);
+      font-weight: var(--font-weight-medium);
       color: #FFFFFF;
       white-space: nowrap;
     }
 
     &-arrow {
       font-size: 28rpx;
-      font-weight: 400;
+      font-weight: var(--font-weight-regular);
       color: #FFFFFF;
       line-height: 1;
     }

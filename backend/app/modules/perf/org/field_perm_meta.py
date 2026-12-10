@@ -15,7 +15,7 @@ from app.modules.perf.constants import (
     OBJECT_SELF_EVALUATION,
 )
 
-# 5 个业务对象 / 37 个对象-字段（P7.2 自评新增 实际完成值 / 附件 / 进度评价）
+# 5 个业务对象 / 39 个对象-字段（P7.2 自评新增 实际完成值 / 附件 / 进度评价）
 FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
     {
         "object_code": OBJECT_CONTRACT_TARGET,
@@ -23,6 +23,8 @@ FIELD_PERMISSION_OBJECTS: Final[list[dict[str, Any]]] = [
         "fields": [
             {"field_code": "indexName", "field_name": "指标名称", "group": "指标基础"},
             {"field_code": "indexType", "field_name": "指标类型", "group": "指标基础"},
+            {"field_code": "attribute", "field_name": "指标属性", "group": "指标基础"},
+            {"field_code": "dataSourceDept", "field_name": "取数源", "group": "指标基础"},
             {"field_code": "measureDim", "field_name": "衡量维度", "group": "指标基础"},
             {"field_code": "yearTarget", "field_name": "年度目标值", "group": "目标值"},
             {"field_code": "weight", "field_name": "权重", "group": "目标值"},

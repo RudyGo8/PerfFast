@@ -362,6 +362,96 @@ def test_team_weight_limit_and_manual_strategy_rejected(test_client: TestClient,
     assert forbidden.status_code == 403, forbidden.text
 
 
+def test_non_weight_attributes_excluded_from_weight_total(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
+    """底限型/红黑榜不占权重：合计只算权重指标，非权重行落库为 0。"""
+    business = seed()
+    detail = _save(
+        test_client,
+        auth_headers,
+        business,
+        [
+            {
+                "source": "manual",
+                "index_name": "权重指标A",
+                "index_type": "业务指标",
+                "attribute": "权重指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "60",
+            },
+            {
+                "source": "manual",
+                "index_name": "底限指标B",
+                "index_type": "业务指标",
+                "attribute": "底限型指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "40",
+                "data_source_dept": "运营数据部",
+            },
+            {
+                "source": "manual",
+                "index_name": "权重指标C",
+                "index_type": "业务指标",
+                "attribute": "权重指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "",
+            },
+        ],
+    )
+    by_name = {target["index_name"]: target for target in detail["targets"]}
+    # 非权重属性即使传了 40，也按不占权重落库为 0
+    assert by_name["底限指标B"]["attribute"] == "底限型指标"
+    assert by_name["底限指标B"]["weight"] == "0"
+    assert by_name["底限指标B"]["data_source_dept"] == "运营数据部"
+    assert detail["weight_total"] == "60"
+
+    # 补足权重指标到 100 后口径仍只统计权重指标
+    detail = _save(
+        test_client,
+        auth_headers,
+        business,
+        [
+            {
+                "id": by_name["权重指标A"]["id"],
+                "uuid": by_name["权重指标A"]["uuid"],
+                "source": "manual",
+                "index_name": "权重指标A",
+                "index_type": "业务指标",
+                "attribute": "权重指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "60",
+            },
+            {
+                "id": by_name["底限指标B"]["id"],
+                "uuid": by_name["底限指标B"]["uuid"],
+                "source": "manual",
+                "index_name": "底限指标B",
+                "index_type": "业务指标",
+                "attribute": "底限型指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "0",
+            },
+            {
+                "id": by_name["权重指标C"]["id"],
+                "uuid": by_name["权重指标C"]["uuid"],
+                "source": "manual",
+                "index_name": "权重指标C",
+                "index_type": "业务指标",
+                "attribute": "权重指标",
+                "measure_dimension": "维度",
+                "annual_target": "100%",
+                "weight": "40",
+            },
+        ],
+        contract_id=detail["id"],
+    )
+    assert detail["weight_total"] == "100"
+
+
 def test_list_and_option_endpoints_accept_period_scope(test_client: TestClient, auth_headers: dict[str, str], seed: Any) -> None:
     """列表与选项接口按考核周期解析数据范围（不因周期参数报错）。"""
     business = seed(strategy_targets=["战略A"], with_library=True)

@@ -299,7 +299,7 @@ defineExpose({
 
     i {
       padding-left: 0;
-      font-size: 14px;
+      font-size: var(--font-size-body);
       color: #999;
     }
 

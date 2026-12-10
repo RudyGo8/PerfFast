@@ -11,6 +11,7 @@ const {
   updateSession,
   deleteSessions,
   streamAgentChat,
+  suggestions,
   tasksCreate,
   tasksList,
   identityOptions,
@@ -21,6 +22,7 @@ const {
   updateSession: vi.fn(),
   deleteSessions: vi.fn(),
   streamAgentChat: vi.fn(),
+  suggestions: vi.fn(),
   tasksCreate: vi.fn(),
   tasksList: vi.fn(),
   identityOptions: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock("@/api/module_ai/agent", () => ({
     sessionDetail,
     updateSession,
     deleteSessions,
+    suggestions,
     tasks: { create: tasksCreate, list: tasksList, cancel: vi.fn(), resume: vi.fn() },
   },
   streamAgentChat,
@@ -109,6 +112,40 @@ describe("agent store", () => {
     expect(assistant.steps).toHaveLength(1);
     expect(assistant.steps?.[0]?.status).toBe("completed");
     expect(store.busy).toBe(false);
+  });
+
+  it("keeps memory citations from the SSE event on the assistant message", async () => {
+    streamAgentChat.mockImplementation(async (_payload, handlers) => {
+      handlers.onEvent({
+        type: "memory",
+        retrieved: 2,
+        injected: 1,
+        filtered: 0,
+        tokens: 12,
+        vector_used: false,
+        items: [
+          {
+            memory_id: "m1",
+            title: "报表单位",
+            kind: "semantic",
+            scope: "personal",
+            trust_level: "user_confirmed",
+            version: 1,
+            score: 0.9,
+          },
+        ],
+      });
+      handlers.onContent("结论");
+      handlers.onEvent({ type: "done", trace: {}, budget: {} });
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    await store.send("按记忆回答");
+
+    const assistant = store.messages[1]!;
+    expect(assistant.memory?.injected).toBe(1);
+    expect(assistant.memory?.items[0]?.title).toBe("报表单位");
   });
 
   it("tracks accepted, stage and artifact events without faking agents", async () => {
@@ -246,6 +283,57 @@ describe("agent store", () => {
     expect(store.messages).toHaveLength(0);
     expect(store.activeSessionId).toBe("");
     expect(store.identityKey).toBe("role:other:3");
+  });
+
+  it("ignores late events from a stopped request after a new turn starts", async () => {
+    let firstHandlers: any;
+    let releaseFirst: () => void = () => {};
+    const firstStream = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    streamAgentChat.mockImplementationOnce(async (_payload, handlers) => {
+      firstHandlers = handlers;
+      await firstStream;
+    });
+    streamAgentChat.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.onContent("第二答");
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    const first = store.send("第一问");
+    await flushPromises();
+    expect(firstHandlers).toBeTruthy();
+    store.stop();
+    await store.send("第二问");
+    expect(store.messages[3]!.content).toBe("第二答");
+
+    // 旧请求在用户已停止并重新提问后才返回：不得污染新回答或全局忙碌状态。
+    firstHandlers.onContent("旧答");
+    firstHandlers.onError("旧错误");
+    firstHandlers.onDone();
+    releaseFirst();
+    await first;
+    expect(store.messages[1]!.content).toBe("");
+    expect(store.messages[3]!.content).toBe("第二答");
+    expect(store.busy).toBe(false);
+    expect(store.error).toBe("");
+  });
+
+  it("deduplicates suggestions for the same page and refreshes after navigation", async () => {
+    suggestions.mockResolvedValue({
+      data: { data: { items: [{ id: "todo", label: "我的待办", prompt: "我的待办" }] } },
+    });
+    setAgentPageContext({ page: "p1", path: "/p1" });
+    const store = useAgentStore();
+    await store.loadSuggestions();
+    await store.loadSuggestions();
+    expect(suggestions).toHaveBeenCalledTimes(1);
+    expect(store.suggestions).toHaveLength(1);
+
+    setAgentPageContext({ page: "p2", path: "/p2" });
+    await store.loadSuggestions();
+    expect(suggestions).toHaveBeenCalledTimes(2);
   });
 
   it("opens an existing session and maps persisted trace", async () => {

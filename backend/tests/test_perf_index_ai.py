@@ -6,7 +6,8 @@ from app.modules.ai.harness.evidence import EvidenceBook
 from app.modules.perf.index.schema import IndexDuplicateItem, IndexOutSchema
 from app.modules.perf.index_ai.schema import IndexQualityCheckRequest
 from app.modules.perf.index_ai.semantic import IndexSemanticCatalog
-from app.modules.perf.index_ai.service import IndexAdvisorService, _evidence_payload, _fact, _terms
+from app.modules.perf.index_ai.service import IndexAdvisorService, _evidence_payload, _fact
+from app.modules.perf.index_ai.terms import terms as _terms
 
 
 def _service() -> IndexAdvisorService:

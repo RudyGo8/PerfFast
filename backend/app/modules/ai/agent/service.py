@@ -30,6 +30,7 @@ from app.modules.ai.agent.schema import (
 )
 from app.modules.ai.harness.contracts import Principal
 from app.modules.ai.harness.tasks import TaskStore, serialize_task
+from app.modules.ai.memory.service import extract_turn_memories
 
 # 流式对话并发上限：模型调用长尾不定，超出名额先排队，超时明确返回繁忙。
 _capacity = asyncio.Semaphore(settings.AI_AGENT_MAX_CONCURRENCY)
@@ -188,6 +189,8 @@ class AgentChatService:
         async with async_db_session() as db, db.begin():
             service = AgentSessionService(self.auth, db)
             await service.finish_turn(await service._get(session_id), message, result)
+        # 提交后再做候选提取：失败不影响本轮答复，也不会延长消息写入事务。
+        await extract_turn_memories(self.auth, session_id=session_id, message=message, message_id=None)
 
     async def chat(self, session_id: str, message: str, page_context: dict | None = None) -> dict:
         if self.sessions is None:
@@ -214,6 +217,8 @@ class AgentChatService:
             await self.sessions.finish_turn(session, message, result)
             if managed:
                 await self.db.commit()
+                # 只在事务已提交、连接归还后提取候选，避免与请求事务争用同一行/同一连接。
+                await extract_turn_memories(self.auth, session_id=session.session_id, message=message, message_id=None)
             return result
         finally:
             await release_safely(session.session_id, token, db=lock_db)

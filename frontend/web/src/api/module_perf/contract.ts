@@ -31,6 +31,9 @@ export type ContractSignStatus =
 /** 合约目标来源，决定目标矩阵的锁定字段（4 来源 × 7 字段） */
 export type ContractTargetSource = "strategy" | "library" | "ai" | "manual";
 
+/** 指标属性：只有「权重指标」占权重，底限型/红黑榜权重固定为 0 */
+export type ContractTargetAttribute = "权重指标" | "底限型指标" | "红黑榜";
+
 /** 审批/签约流水的节点与动作 */
 export type ContractApprovalNode = "submit" | "review" | "emt" | "coo" | "ceo" | "sign" | "system";
 export type ContractApprovalAction =
@@ -54,6 +57,10 @@ export interface PerfContractTargetItem extends BaseType {
   strategy_name?: string | null;
   index_name?: string | null;
   index_type?: string | null;
+  /** 指标属性：底限型/红黑榜不占权重 */
+  attribute?: ContractTargetAttribute;
+  /** 取数源（一级部门名称快照） */
+  data_source_dept?: string | null;
   measure_dimension?: string | null;
   annual_target?: string | null;
   /** 权重与赋分上限保留 string：null/空串 = 未填，禁止转 number（看板 §6.3 陷阱 1） */
@@ -82,6 +89,8 @@ export interface PerfContractTargetFormItem {
   strategy_name?: string;
   index_name?: string;
   index_type?: string;
+  attribute?: ContractTargetAttribute;
+  data_source_dept?: string;
   measure_dimension?: string;
   annual_target?: string;
   weight?: string;
@@ -108,6 +117,7 @@ export interface PerfContractApprovalRecord extends BaseType {
   comment?: string | null;
   adjustments?: Array<Record<string, unknown>> | null;
   opinions?: PerfContractApprovalOpinion[] | null;
+  target_diffs?: Array<Record<string, unknown>> | null;
   operated_time?: string | null;
 }
 
@@ -133,6 +143,7 @@ export interface PerfContractItem extends BaseType {
   owner_name?: string;
   approval_status?: ContractApprovalStatus;
   sign_status?: ContractSignStatus;
+  current_node?: string | null;
   submit_count?: number;
   reject_reason?: string | null;
   emt_id?: number | null;
@@ -240,6 +251,8 @@ export interface PerfContractDeptOption {
 export interface PerfContractOptions {
   periods: PerfContractPeriodOption[];
   depts: PerfContractDeptOption[];
+  /** 取数源候选（一级部门名称） */
+  source_depts?: string[];
 }
 
 /** 目标制定页整表 */
@@ -284,9 +297,12 @@ export interface PerfContractLibraryOption {
   version?: string | null;
   name: string;
   index_type: string;
+  attribute?: string | null;
   category?: string;
   definition?: string | null;
   target_ref?: string | null;
+  /** 取数源部门名称 */
+  source_dept?: string | null;
   dept_names?: string[];
 }
 
@@ -300,6 +316,10 @@ export interface PerfContractSignedTarget {
   strategy_name?: string | null;
   index_name?: string | null;
   index_type?: string | null;
+  /** 指标属性：底限型/红黑榜不占权重 */
+  attribute?: ContractTargetAttribute;
+  /** 取数源（一级部门名称快照） */
+  data_source_dept?: string | null;
   measure_dimension?: string | null;
   annual_target?: string | null;
   weight?: string | null;
@@ -337,6 +357,8 @@ export interface PerfContractFilter {
   period_id?: number;
   period_code?: string;
   dept_id?: number;
+  party_a_id?: number;
+  party_b_id?: number;
   approval_status?: ContractApprovalStatus | string;
   sign_status?: ContractSignStatus | string;
   keyword?: string;
@@ -344,6 +366,8 @@ export interface PerfContractFilter {
   todo?: boolean;
   /** 只看已提交但没有进行中流程实例的历史在途合约 */
   legacy_only?: boolean;
+  /** 只看未完成签约归档的部门 */
+  incomplete_only?: boolean;
 }
 
 export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
@@ -351,6 +375,9 @@ export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
 export interface PerfContractPendingSignQuery extends PageQuery {
   tab?: "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected";
   period_id?: number;
+  dept_id?: number;
+  party_a_id?: number;
+  party_b_id?: number;
   keyword?: string;
   /** 只看当前用户需要处理的合约 */
   mine?: boolean;
@@ -389,11 +416,28 @@ export interface PerfContractTargetOpinion {
   ceo_opinion?: string;
 }
 
+/** 审核期在线编辑：只允许文档明确的五个字段，名称/类型/UUID 锁定 */
+export interface PerfContractApprovalTargetEdit {
+  id: number;
+  measure_dimension?: string | null;
+  attribute?: ContractTargetAttribute;
+  annual_target?: string | null;
+  weight?: string | null;
+  data_source_dept?: string | null;
+}
+
 export interface PerfContractApprovePayload {
   contract_id: number;
   comment?: string;
   adjustments?: PerfContractTargetAdjustment[];
   opinions?: PerfContractTargetOpinion[];
+  target_edits?: PerfContractApprovalTargetEdit[];
+  target_deletes?: number[];
+}
+
+export interface PerfContractBatchSubmitResult {
+  submitted: number[];
+  failed: Array<{ contract_id: number; msg: string }>;
 }
 
 const PerfContractAPI = {
@@ -418,6 +462,22 @@ const PerfContractAPI = {
       url: `${API_PATH}/pending-approval`,
       method: "get",
       params: query,
+    });
+  },
+
+  cooBuffer(query: PerfContractQuery) {
+    return request<ApiResponse<PageResult<PerfContractItem>>>({
+      url: `${API_PATH}/coo-buffer`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  batchSubmitCoo(body: { contract_ids: number[] }) {
+    return request<ApiResponse<PerfContractBatchSubmitResult>>({
+      url: `${API_PATH}/coo-buffer/batch-submit`,
+      method: "post",
+      data: body,
     });
   },
 

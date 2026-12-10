@@ -92,16 +92,16 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
     party_a = actors.auth("contract_party_a")
     ops = actors.auth("president_office_ops")
     coo = actors.auth("coo")
-    ceo = actors.auth("ceo")
 
     # 1) 能力判定
     sheet = await ContractService(head, db).target_sheet(None, actors.dept_id, actors.period_id)
     assert sheet.contract is None and sheet.can_edit and sheet.can_submit
     emt_sheet = await ContractService(emt, db).target_sheet(None, actors.dept_id, actors.period_id)
     assert not emt_sheet.can_edit and not emt_sheet.can_submit
-    # 运营有保存权限但不是乙方：页面不显示提交按钮（提交只认被考核人本人）
+    # 运营有保存权限；只有同时是该部门乙方本人时才显示提交按钮（提交只认被考核人本人）
     ops_sheet = await ContractService(ops, db).target_sheet(None, actors.dept_id, actors.period_id)
-    assert ops_sheet.can_edit and not ops_sheet.can_submit
+    ops_is_party_b = ops_sheet.dept is not None and ops_sheet.dept.party_b_id == actors.users["president_office_ops"][0]
+    assert ops_sheet.can_edit and ops_sheet.can_submit is ops_is_party_b
 
     finance_user = actors.users.get("finance")
     if finance_user and finance_user[0]:
@@ -158,19 +158,28 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
 
     detail = await ContractService(head, db).detail(detail.id)
     detail = await ContractService(head, db).save_targets(_save(actors, _payload(detail, annual_targets={target_a: "100%"}), contract_id=detail.id))
-    assert (await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))).approval_status == "pending_review"
+    assert (await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))).approval_status == "pending_emt"
 
-    # 待办筛选与按钮闸门：P2 任务归属到运营，未被考核人不应出现在“我的待办”中
-    pending_todo = await ContractService(ops, db).pending_approval(1, 10, ContractQueryParam(todo=True))
+    # 待办筛选与按钮闸门：P2 任务先归属分管 EMT，未被考核人不应出现在“我的待办”中
+    pending_todo = await ContractService(emt, db).pending_approval(1, 10, ContractQueryParam(todo=True))
     assert any(item.id == detail.id for item in pending_todo.items)
     head_todo = await ContractService(head, db).pending_approval(1, 10, ContractQueryParam(todo=True))
     assert all(item.id != detail.id for item in head_todo.items)
+    emt_detail = await ContractService(emt, db).detail(detail.id)
+    assert emt_detail.can_approve and not emt_detail.legacy_in_flight
     ops_detail = await ContractService(ops, db).detail(detail.id)
-    assert ops_detail.can_approve and not ops_detail.legacy_in_flight
+    assert not ops_detail.can_approve
     head_detail = await ContractService(head, db).detail(detail.id)
     assert not head_detail.can_approve
     legacy_page = await ContractService(ops, db).pending_approval(1, 10, ContractQueryParam(legacy_only=True))
     assert all(item.id != detail.id for item in legacy_page.items)
+
+    # 分管 EMT 通过 → 进入总裁办运营初审节点
+    emt_approved = await ContractService(emt, db).approve(ContractApproveSchema(contract_id=detail.id))
+    assert emt_approved.approval_status == "pending_review"
+    db.expire_all()
+    ops_detail = await ContractService(ops, db).detail(detail.id)
+    assert ops_detail.can_approve
 
     # 6) 初审：战略指标不可调整；手工权重 +5/-5 后仍为 100
     strategy_id = strategies[0].id
@@ -195,12 +204,12 @@ async def test_capabilities_and_snapshot_freeze(real_db) -> None:
             opinions=[ContractTargetOpinionSchema(target_id=target_a, review_opinion="初审：口径已确认")],
         )
     )
-    assert reviewed.approval_status == "pending_emt" and reviewed.weight_total == "100"
+    assert reviewed.approval_status == "pending_review" and reviewed.weight_total == "100"
     review_record = next(record for record in reviewed.approval_records if record.node == "review" and record.action == "approve")
     assert review_record.opinions and review_record.opinions[0]["value"] == "初审：口径已确认"
 
-    # 7) 四轮审批 → 运营发起签约 → 双签 → 冻结
-    for approver, expected in ((emt, "pending_coo"), (coo, "pending_ceo"), (ceo, "ceo_approved")):
+    # 7) 运营提交 COO → COO 终审 → 运营发起签约 → 双签 → 冻结
+    for approver, expected in ((ops, "pending_coo"), (coo, "ceo_approved")):
         reviewed = await ContractService(approver, db).approve(ContractApproveSchema(contract_id=detail.id))
         assert reviewed.approval_status == expected
     assert reviewed.sign_status == "unsigned" and reviewed.version_no == 0

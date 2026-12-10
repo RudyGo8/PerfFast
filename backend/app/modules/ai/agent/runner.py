@@ -23,10 +23,17 @@ from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内�
 from app.modules.ai.agent.crud import AgentMessageCRUD
 from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
 from app.modules.ai.agent.rules import build_intent_router
-from app.modules.ai.harness.contracts import Principal, RunContext, configured_budget, current_run
+from app.modules.ai.harness.contracts import (
+    Principal,
+    RunContext,
+    budget_configuration,
+    configured_budget,
+    current_run,
+)
 from app.modules.ai.harness.intent import IntentRouter
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import tool_gateway
+from app.modules.ai.memory.retrieval import MemoryRetriever
 
 EventSink = Callable[[dict], Awaitable[None]]
 
@@ -91,10 +98,12 @@ class AgentRunner:
         if self.system_prompt is None:
             self.system_prompt, self.prompt_code = await load_system_prompt(self.db)
 
+    async def memory(self, question: str, _ctx):
+        """本轮可用记忆：按当前身份检索，关键词优先；未启用时直接返回空包。"""
+        return await MemoryRetriever(self.auth).retrieve(question)
+
     async def history(self, session) -> list[BaseMessage]:
-        rows = await AgentMessageCRUD(self.auth, self.db).history(
-            session.session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES
-        )
+        rows = await AgentMessageCRUD(self.auth, self.db).history(session.session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES)
         return _history_messages(rows)
 
     async def run_turn(
@@ -115,11 +124,7 @@ class AgentRunner:
         if self.db is not None:
             await release_db_session(self.db)
         principal = Principal.from_auth(self.auth)
-        allowed = (
-            self.allowed_tools
-            if self.allowed_tools is not None
-            else set(self.gateway.registry.authorized_names(principal))
-        )
+        allowed = self.allowed_tools if self.allowed_tools is not None else set(self.gateway.registry.authorized_names(principal))
         scope = {
             "identity": dict(session.identity or {}),
             "page_context": dict(page_context if page_context is not None else (session.page_context or {})),
@@ -157,6 +162,7 @@ class AgentRunner:
                 plan_provider=self.plan_provider,
                 system_prompt=self.system_prompt,
                 agents=self.agents,
+                memory_provider=self.memory,
             )
             answer = result.get("answer", "")
         except CustomException as exc:
@@ -191,7 +197,8 @@ class AgentRunner:
             "prompt_code": self.prompt_code,
             "duration_ms": int((perf_counter() - started) * 1000),
             "token_usage": {"model": self.model_name or "custom", "total_tokens": int(used.get("tokens", 0))},
-            "budget": {**used, "max_seconds": context.budget.max_seconds},
+            # 上限与已用一起下发：前端能在高级详情里展示真实预算约束，不用猜测。
+            "budget": budget_configuration(context.budget),
             "steps": [event for event in events if event.get("type") in {"step", "tool"}],
             "verification": result.get("verification", []),
         }

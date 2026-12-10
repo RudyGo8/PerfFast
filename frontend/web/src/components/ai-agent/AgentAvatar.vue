@@ -375,7 +375,7 @@ const auraId = `agent-ai-aura-${uid}`;
 .ai-label-text {
   font-family: var(--brand-font);
   font-size: 8.8px;
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   letter-spacing: 0.2px;
   fill: var(--agent-ai-label);
 }

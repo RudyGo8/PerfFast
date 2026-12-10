@@ -1373,7 +1373,7 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 .change-tab-count {
   min-width: 18px;
   padding: 0 5px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 18px;
   color: var(--el-text-color-regular);
   text-align: center;
@@ -1392,14 +1392,14 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
   gap: 4px;
   padding: 10px 12px;
   margin-top: 14px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   background: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
   border: 1px solid color-mix(in srgb, var(--el-color-primary) 25%, transparent);
   border-radius: 6px;
 }
 
 .ai-precheck__title {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--el-color-primary);
 }
 
@@ -1408,8 +1408,8 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
   align-items: center;
   padding: 2px 8px;
   font-family: Consolas, monospace;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-color-primary);
   background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--el-color-primary) 30%, transparent);
@@ -1433,7 +1433,7 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 
 .diff-col {
   padding: 12px 14px;
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   border-radius: 8px;
 }
 
@@ -1451,8 +1451,8 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
   display: flex;
   justify-content: space-between;
   margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
 }
 
 .diff-col-old .diff-col-title {
@@ -1473,7 +1473,7 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 
 .diff-field-k {
   margin-bottom: 2px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
@@ -1483,7 +1483,7 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 }
 
 .diff-col-new .diff-field-v {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--el-color-success);
 }
 
@@ -1493,7 +1493,7 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
   gap: 6px;
   padding: 12px 14px;
   margin-top: 16px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   background: var(--el-fill-color-light);
   border-radius: 6px;
 }
@@ -1508,8 +1508,8 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 /* 分组小标题：全库汇总 / 我的审批 */
 .change-stat-title {
   margin-bottom: 8px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
@@ -1559,9 +1559,9 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 }
 
 .change-stat-value {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-h1);
   color: var(--el-text-color-primary);
 }
 </style>

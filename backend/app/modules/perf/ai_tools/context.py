@@ -5,12 +5,16 @@
 """
 
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
+
+from pydantic import ValidationError
 
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.ai.harness.contracts import current_run
+from app.modules.ai.harness.evidence import Fact
 
 PERF_DOMAIN = "perf"
 
@@ -72,8 +76,33 @@ def resolve_scope(*, dept_id: int | None = None, period_id: int | None = None, p
     }
 
 
-def fact(metric: str, subject: str, value: Any, unit: str = "", period: str = "") -> dict[str, Any]:
-    """业务事实：数值由 Service 返回，证据册按 ``required_domains`` 复核来源。"""
+def facts_extractor(payload: dict):
+    """业务工具统一的事实提取：结构不合法的条目跳过，交给证据册记警告。
+
+    事实值必须是可核验的有限数值；缺失值/文案值在事实生成端已被 ``fact`` 过滤，
+    这里再兜一层，避免任何单条坏事实中断整轮回答。
+    """
+    for item in payload.get("facts") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            yield Fact.model_validate(item)
+        except ValidationError:
+            continue
+
+
+def fact(metric: str, subject: str, value: Any, unit: str = "", period: str = "") -> dict[str, Any] | None:
+    """业务事实：数值由 Service 返回，证据册按 ``required_domains`` 复核来源。
+
+    没有可核验数值（``None`` / ``—`` / 非数值文案）时不产事实：缺失数据不是 0，
+    也不能把「未评估」「未匹配」当成已核验的数值事实。
+    """
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite():
+        return None
     return {
         "metric": metric,
         "subject": subject,
@@ -111,7 +140,8 @@ def ok_payload(
         "status": "ok",
         "scope": scope,
         "data": data,
-        "facts": facts or [],
+        # 不可核验的数值（缺失/未评估）在 fact() 处返回 None，这里统一剔除。
+        "facts": [item for item in (facts or []) if item],
         "provenance": provenance(source_table, batch=str(scope.get("period_code") or scope.get("period_id") or "live")),
         "warnings": warnings or [],
     }

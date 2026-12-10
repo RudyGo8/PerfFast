@@ -109,8 +109,8 @@ const siteTitle = computed(
 
 .login-left-view__eyebrow {
   margin-bottom: 12px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
   line-height: 1.5;
   color: var(--el-text-color-regular);
   letter-spacing: 0.08em;
@@ -134,7 +134,7 @@ const siteTitle = computed(
   h1 {
     margin: 0;
     font-size: clamp(26px, 2vw, 34px);
-    font-weight: 600;
+    font-weight: var(--font-weight-semibold);
     line-height: 1.4;
     color: var(--brand-blue);
     text-wrap: balance;
@@ -160,7 +160,7 @@ const siteTitle = computed(
 
   li {
     padding: 5px 12px;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
     line-height: 1.5;
     color: var(--brand-blue);
     background: color-mix(in srgb, var(--brand-blue) 5%, transparent);

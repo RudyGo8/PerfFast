@@ -16,7 +16,7 @@
             生成回显 / 生成文件路径
           </div>
           <div class="grid grid-cols-2 gap-x-3s-2 -ygap-x-3 gap-y-2 px-2 py-1.5">
-            <div class="flex text-[14px] items-center gap-2.5 min-w-0">
+            <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
                 后端路径
               </div>
@@ -25,7 +25,7 @@
                 >{{ backendModuleDirPreview }}</code
               >
             </div>
-            <div class="flex text-[14px] items-center gap-2.5 min-w-0">
+            <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
                 前端视图路径
               </div>
@@ -34,7 +34,7 @@
                 >{{ frontendViewDirPreview }}</code
               >
             </div>
-            <div class="flex text-[14px] items-center gap-2.5 min-w-0">
+            <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
                 前端 API 文件
               </div>
@@ -43,7 +43,7 @@
                 >{{ frontendApiFilePreview }}</code
               >
             </div>
-            <div class="flex text-[14px] items-center gap-2.5 min-w-0">
+            <div class="flex text-body items-center gap-2.5 min-w-0">
               <div
                 class="flex-none text-(--el-text-color-secondary) whitespace-nowrap inline-flex items-center gap-1"
               >
@@ -65,7 +65,7 @@
           </div>
           <div
             v-if="info.sub_table_name && info.sub_table_fk_name && !info.master_sub_hint"
-            class="text-[14px] text-(--el-color-warning) px-2 pb-1.5"
+            class="text-body text-(--el-color-warning) px-2 pb-1.5"
           >
             将额外生成子表代码（不创建子表菜单）
           </div>
@@ -82,7 +82,7 @@
           <template #header>
             <div class="flex items-baseline justify-between gap-3">
               <span>基础信息</span>
-              <span class="text-[12px] text-(--el-text-color-secondary) whitespace-nowrap"
+              <span class="text-caption text-(--el-text-color-secondary) whitespace-nowrap"
                 >切换步骤会先保存当前页</span
               >
             </div>

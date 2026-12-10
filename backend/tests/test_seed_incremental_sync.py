@@ -36,7 +36,8 @@ async def test_empty_database_loads_full_seed(empty_db):
     assert len(roles) == 13
     assert {"editor", "coo", "ceo", "president_office_ops", "data_provider", "hrbp"} <= roles
     menus = (await empty_db.execute(select(MenuModel.id))).all()
-    assert len(menus) == 268
+    # 268 为 P9 前基线；1207 指标中心新增 1 条、P10.2 新增 3 条记忆权限按钮。
+    assert len(menus) == 272
     legacy = await empty_db.scalar(select(MenuModel.id).where(MenuModel.route_name == "ModulePerfSystem"))
     assert legacy is None, "遗留空目录 /perf-system 已从种子移除，不应再被导入"
 

@@ -187,8 +187,8 @@ onUnmounted(() => {
       max-width: 150px;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: 12px;
-      font-weight: 600;
+      font-size: var(--font-size-caption);
+      font-weight: var(--font-weight-semibold);
       letter-spacing: 0.3px;
       white-space: nowrap;
     }

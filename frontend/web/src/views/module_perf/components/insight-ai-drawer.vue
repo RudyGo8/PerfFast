@@ -461,6 +461,9 @@
             <ElButton size="small" :disabled="!report" @click="exportMarkdown">
               {{ t("module_perf.insightAi.report.export") }}
             </ElButton>
+            <span v-if="report" class="insight-copy" title="复制 Markdown">
+              <FaCopyButton :text="reportMarkdown" />
+            </span>
             <ElTag v-if="report?.cache === 'hit'" size="small" type="success">
               {{ t("module_perf.insightAi.report.cacheHit") }}
             </ElTag>
@@ -777,6 +780,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import PerfAnalyticsAiAPI, {
   type AnalyticsAiQuery,
   type AnalyticsContribution,
@@ -829,6 +833,9 @@ const quality = ref<DataQuality | null>(null);
 const coverage = ref<Coverage | null>(null);
 const demand = ref<DemandSuggestion | null>(null);
 
+const reportMarkdown = computed(() =>
+  report.value ? reportToMarkdown(report.value, t("module_perf.insightAi.allScope")) : ""
+);
 const reportType = ref<"dept" | "org" | "quarter" | "risk" | "management">("org");
 const reportTypes = [
   { value: "dept" },
@@ -1016,14 +1023,15 @@ watch([() => props.periodCode, () => props.deptId, () => props.orgType, () => pr
 }
 
 .insight-label {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .insight-value {
   margin-top: 4px;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-h1);
 }
 
 .insight-section {

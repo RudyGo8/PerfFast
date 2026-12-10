@@ -233,7 +233,7 @@
                 :value="dict.dict_type || ''"
               >
                 <span :style="'float: left'">{{ dict.dict_name }}</span>
-                <span :style="'float: right; font-size: 13px; color: #8492a6'">
+                <span :style="'float: right; font-size: var(--font-size-data); color: #8492a6'">
                   {{ dict.dict_type }}
                 </span>
               </ElOption>

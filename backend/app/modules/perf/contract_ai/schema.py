@@ -34,6 +34,7 @@ class ContractAiTargetIn(BaseModel):
     strategy_name: str | None = Field(default=None, max_length=200)
     index_name: str | None = Field(default=None, max_length=500)
     index_type: str | None = Field(default=None, max_length=50)
+    attribute: str | None = Field(default=None, max_length=20, description="指标属性；未传按权重指标")
     measure_dimension: str | None = Field(default=None, max_length=5000)
     annual_target: str | None = Field(default=None, max_length=200)
     weight: str | None = Field(default=None, max_length=20)

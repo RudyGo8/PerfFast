@@ -1150,8 +1150,8 @@ async function handleChangeSaved() {
 
 .pending-stat-value {
   margin-top: 4px;
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-semibold);
   line-height: 32px;
 }
 

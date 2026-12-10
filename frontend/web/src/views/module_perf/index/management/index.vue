@@ -449,7 +449,7 @@ async function handleSaved() {
 .request-title {
   margin: 0;
   font-size: var(--font-size-h2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
@@ -503,7 +503,7 @@ async function handleSaved() {
   place-items: center;
   width: 48px;
   height: 48px;
-  font-size: 24px;
+  font-size: var(--font-size-h1);
   border-radius: 14px;
 }
 
@@ -525,7 +525,7 @@ async function handleSaved() {
 
 .entry-title {
   font-size: var(--font-size-h3);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
@@ -572,7 +572,7 @@ async function handleSaved() {
 .search-title {
   margin: 0 0 10px;
   font-size: var(--font-size-h3);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }

@@ -19,6 +19,7 @@ from app.core.exceptions import CustomException
 from app.core.validator import DateTimeStr
 
 ContractTargetSource = Literal["strategy", "library", "ai", "manual"]
+ContractTargetAttribute = Literal["权重指标", "底限型指标", "红黑榜"]
 ContractApprovalStatus = Literal["draft", "pending_review", "pending_emt", "pending_coo", "pending_ceo", "ceo_approved", "rejected"]
 ContractSignStatus = Literal["unsigned", "sign_initiated", "party_b_signed", "both_signed", "sign_rejected"]
 
@@ -77,12 +78,22 @@ class ContractTargetInSchema(BaseModel):
     strategy_name: str | None = Field(default=None, max_length=200, description="二级策略名称")
     index_name: str | None = Field(default=None, max_length=500, description="指标名称")
     index_type: str | None = Field(default=None, max_length=50, description="指标类型")
+    attribute: ContractTargetAttribute = Field(default="权重指标", description="指标属性（权重指标/底限型指标/红黑榜）")
+    data_source_dept: str | None = Field(default=None, max_length=200, description="取数源（一级部门名称）")
     measure_dimension: str | None = Field(default=None, description="衡量维度")
     annual_target: str | None = Field(default=None, max_length=200, description="年度目标值")
     weight: str | None = Field(default=None, description="权重（%），空串=未填")
     cap_score: str | None = Field(default=None, description="赋分上限（目标页只读，后端忽略该入参）")
     strategy_level2_id: str | None = Field(default=None, max_length=64, description="二级战略ID（新增 strategy 行时必填）")
     index_library_id: str | None = Field(default=None, max_length=64, description="指标库ID（新增 library 行时必填）")
+
+    @field_validator("attribute", mode="before")
+    @classmethod
+    def normalize_attribute(cls, value: Any) -> Any:
+        """兼容 1207 评审文案「红黑榜指标」与存量枚举「红黑榜」。"""
+        if value in (None, ""):
+            return "权重指标"
+        return "红黑榜" if value == "红黑榜指标" else value
 
     @field_validator("weight", "cap_score", mode="before")
     @classmethod
@@ -114,9 +125,11 @@ class ContractLibraryOptionSchema(BaseModel):
     version: str | None = Field(default=None, description="指标库条目版本（最近更新时间）")
     name: str
     index_type: str
+    attribute: str | None = Field(default=None, description="指标属性（权重指标/底限型指标/红黑榜）")
     category: str = ""
     definition: str | None = None
     target_ref: str | None = None
+    source_dept: str | None = Field(default=None, description="取数源部门名称")
     dept_names: list[str] = Field(default_factory=list, description="适用范围部门名称")
 
 
@@ -177,11 +190,35 @@ class ContractSubmitSchema(BaseModel):
     comment: str | None = Field(default=None, max_length=1000, description="提交说明")
 
 
+class ContractApprovalTargetEditSchema(BaseModel):
+    """审核期在线编辑：只允许文档明确的五个字段，名称/类型/UUID 锁定。"""
+
+    id: int = Field(..., ge=1, description="目标行ID")
+    measure_dimension: str | None = Field(default=None, max_length=5000, description="定义与公式")
+    attribute: ContractTargetAttribute | None = Field(default=None, description="指标属性")
+    annual_target: str | None = Field(default=None, max_length=200, description="目标值")
+    weight: str | None = Field(default=None, description="权重（%），底限/红黑榜固定为 0")
+    data_source_dept: str | None = Field(default=None, max_length=200, description="取数源部门")
+
+
 class ContractApproveSchema(BaseModel):
     contract_id: int = Field(..., ge=1, description="合约ID")
     comment: str | None = Field(default=None, max_length=1000, description="审批意见")
     adjustments: list[ContractTargetAdjustmentSchema] | None = Field(default=None, description="初审目标调整（仅初审节点）")
     opinions: list[ContractTargetOpinionSchema] | None = Field(default=None, description="当前节点的逐条意见（仅可写本节点列）")
+    target_edits: list[ContractApprovalTargetEditSchema] | None = Field(default=None, description="审核期在线编辑的目标字段")
+    target_deletes: list[int] | None = Field(default=None, description="审核期删除的非战略指标ID")
+
+
+class ContractBatchSubmitSchema(BaseModel):
+    """运营缓冲池批量提交 COO：一次推进多份已初审合约。"""
+
+    contract_ids: list[int] = Field(..., min_length=1, max_length=200, description="合约ID列表")
+
+
+class ContractBatchSubmitOutSchema(BaseModel):
+    submitted: list[int] = Field(default_factory=list, description="已提交合约ID")
+    failed: list[dict[str, Any]] = Field(default_factory=list, description="失败合约与原因")
 
 
 class ContractRejectSchema(BaseModel):
@@ -230,6 +267,8 @@ class ContractTargetOutSchema(_DecimalStrMixin, BaseSchema):
     strategy_name: str | None = Field(default=None, description="二级策略名称")
     index_name: str | None = Field(default=None, description="指标名称")
     index_type: str | None = Field(default=None, description="指标类型")
+    attribute: ContractTargetAttribute = Field(default="权重指标", description="指标属性")
+    data_source_dept: str | None = Field(default=None, description="取数源（一级部门名称）")
     measure_dimension: str | None = Field(default=None, description="衡量维度")
     annual_target: str | None = Field(default=None, description="年度目标值")
     weight: str | None = Field(default=None, description="权重（%），null=未填")
@@ -257,6 +296,7 @@ class ContractApprovalOutSchema(BaseSchema):
     comment: str | None = Field(default=None, description="审批意见")
     adjustments: list[dict[str, Any]] | None = Field(default=None, description="初审目标调整明细")
     opinions: list[dict[str, Any]] | None = Field(default=None, description="本节点逐条意见快照（历史意见）")
+    target_diffs: list[dict[str, Any]] | None = Field(default=None, description="本节点在线改字段/删指标留痕")
     operated_time: DateTimeStr | None = Field(default=None, description="操作时间")
 
 
@@ -281,6 +321,7 @@ class ContractOutSchema(BaseSchema):
     party_a_name: str = Field(default="", description="甲方姓名")
     party_b_id: int | None = Field(default=None, description="乙方ID")
     party_b_name: str = Field(default="", description="乙方姓名")
+    current_node: str | None = Field(default=None, description="当前待办节点（coo_submit=已初审待提交COO）")
     submitted_time: DateTimeStr | None = Field(default=None, description="最近提交时间")
     party_b_signed_time: DateTimeStr | None = Field(default=None, description="乙方签署时间")
     party_a_signed_time: DateTimeStr | None = Field(default=None, description="甲方签署时间")
@@ -377,6 +418,7 @@ class ContractOptionsOutSchema(BaseModel):
 
     periods: list[ContractPeriodOptionSchema] = Field(default_factory=list, description="周期选项")
     depts: list[ContractDeptOptionSchema] = Field(default_factory=list, description="当前用户可写的考核部门")
+    source_depts: list[str] = Field(default_factory=list, description="取数源部门候选（一级部门名称）")
 
 
 class ContractTargetSheetOutSchema(BaseModel):
@@ -411,11 +453,14 @@ class ContractQueryParam(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    party_a_id: int | None = Field(default=None, ge=1, description="签约甲方ID")
+    party_b_id: int | None = Field(default=None, ge=1, description="签约乙方ID")
     approval_status: str | None = Field(default=None, max_length=100, description="审批状态（逗号分隔多选）")
     sign_status: str | None = Field(default=None, max_length=100, description="签约状态（逗号分隔多选）")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
     todo: bool = Field(default=False, description="只看当前用户有审批待办的合约")
     legacy_only: bool = Field(default=False, description="只看已提交但无进行中流程实例的历史在途合约")
+    incomplete_only: bool = Field(default=False, description="只看未完成签约归档的部门")
 
 
 class ContractPendingSignQueryParam(BaseModel):
@@ -424,6 +469,9 @@ class ContractPendingSignQueryParam(BaseModel):
     tab: Literal["all", "pending_init", "pending_b", "pending_a", "pending_rejected"] = Field(default="all", description="签约阶段页签")
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    party_a_id: int | None = Field(default=None, ge=1, description="签约甲方ID")
+    party_b_id: int | None = Field(default=None, ge=1, description="签约乙方ID")
     keyword: str | None = Field(default=None, max_length=100, description="部门/签署人关键字")
     mine: bool = Field(default=False, description="只看当前用户需要处理的合约")
 
@@ -454,6 +502,8 @@ class ContractSignedTargetOutSchema(BaseModel):
     strategy_name: str | None = Field(default=None, description="二级策略名称")
     index_name: str | None = Field(default=None, description="指标名称")
     index_type: str | None = Field(default=None, description="指标类型")
+    attribute: ContractTargetAttribute = Field(default="权重指标", description="指标属性")
+    data_source_dept: str | None = Field(default=None, description="取数源（一级部门名称）")
     measure_dimension: str | None = Field(default=None, description="衡量维度")
     annual_target: str | None = Field(default=None, description="年度目标值")
     weight: str | None = Field(default=None, description="权重（%）")

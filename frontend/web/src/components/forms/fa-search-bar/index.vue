@@ -560,7 +560,7 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
       }
 
       span {
-        font-size: 14px;
+        font-size: var(--font-size-body);
         user-select: none;
       }
 
@@ -568,7 +568,7 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
         display: flex;
         align-items: center;
         margin-left: 4px;
-        font-size: 14px;
+        font-size: var(--font-size-body);
         transition: transform 0.2s ease;
       }
     }

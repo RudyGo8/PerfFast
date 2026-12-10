@@ -393,8 +393,8 @@ const metrics = computed(() =>
 }
 
 .recent-copy strong {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
   color: var(--el-text-color-primary);
 }
 
@@ -438,7 +438,7 @@ const metrics = computed(() =>
 
 .recent-copy time,
 .recent-link > :last-child {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 

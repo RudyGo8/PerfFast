@@ -73,7 +73,7 @@ function resolve(input: string | boolean | number): { label: string, cls: string
   gap: 6rpx;
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  font-size: 20rpx;
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 

@@ -422,8 +422,8 @@
   /* 迷你图表大数字（5 处使用） */
   .mc-value {
     margin-bottom: 0;
-    font-size: 16px;
-    font-weight: 700;
+    font-size: var(--font-size-h3);
+    font-weight: var(--font-weight-bold);
     line-height: 1;
   }
 
@@ -431,7 +431,7 @@
   .mc-unit {
     margin-left: 2px;
     font-size: var(--font-size-caption);
-    font-weight: 400;
+    font-weight: var(--font-weight-regular);
     opacity: 0.4;
   }
 }

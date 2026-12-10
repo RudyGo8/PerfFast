@@ -211,6 +211,10 @@ def test_turn_persists_messages_and_trace(test_client, super_id):
     trace = detail.messages[1].extra["trace"]
     assert trace["model"] == "fake-model" and trace["duration_ms"] >= 0
     assert trace["token_usage"]["total_tokens"] >= 0
+    # 高级详情需要真实上限与已用量，不能只下发一个无法解释的用量数字。
+    assert trace["budget"]["max_models"] >= 1
+    assert trace["budget"]["used"]["models"] >= 1
+    assert trace["execution_level"] in {"L0", "L1", "L2", "L3"}
     assert trace["steps"] and any(step["type"] == "tool" for step in trace["steps"])
     assert detail.messages[1].extra["plan"] and detail.messages[1].extra["evidence"]
 

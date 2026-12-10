@@ -320,7 +320,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
 
   /* 下拉选择框 正文文字大小调整 */
   .w-e-select-list ul li:last-of-type {
-    font-size: 16px !important;
+    font-size: var(--font-size-h3) !important;
   }
 
   /* 下拉选择框 hover 样式调整 */
@@ -405,7 +405,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
       h5,
       h6 {
         margin: 0.8em 0 0.4em;
-        font-weight: 700;
+        font-weight: var(--font-weight-bold);
         line-height: 1.35;
       }
 
@@ -462,7 +462,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
 
     strong,
     b {
-      font-weight: 700;
+      font-weight: var(--font-weight-bold);
     }
 
     i,

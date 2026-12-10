@@ -549,7 +549,7 @@ async function handleSynchDb(row: GenTableSchema): Promise<void> {
     const list = (xs: string[]) => (xs?.length ? xs.slice(0, 20).join(", ") : "无");
     return `
       <div :style="'line-height:1.6'">
-        <div :style="'font-weight:600;margin-bottom:6px'">${title}</div>
+        <div :style="'font-weight:var(--font-weight-semibold);margin-bottom:6px'">${title}</div>
         <div>新增：<b>${s.added}</b>；删除：<b>${s.removed}</b>；变更：<b>${s.changed}</b>；未变：${s.unchanged}</div>
         <div :style="'margin-top:6px'">新增列：${list(p.added || [])}</div>
         <div>删除列：${list(p.removed || [])}</div>

@@ -120,7 +120,7 @@
                     :span="12"
                     class="mb-3"
                   >
-                    <div class="mb-1.5 text-[13px] leading-5 text-gray-600">{{ field.label }}</div>
+                    <div class="mb-1.5 text-data leading-5 text-gray-600">{{ field.label }}</div>
                     <ElInput
                       v-if="field.type === 'text'"
                       :model-value="(formData.advanced_config?.[field.key] as string) ?? ''"

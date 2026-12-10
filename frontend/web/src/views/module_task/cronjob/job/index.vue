@@ -1228,21 +1228,21 @@ function handleViewJobState(row: JobLogTable) {
 .job-card-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
 
 .job-card-meta-icon {
   flex-shrink: 0;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-color-primary-light-3);
 }
 
 .job-card-meta-text {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }

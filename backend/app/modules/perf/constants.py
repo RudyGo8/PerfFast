@@ -79,6 +79,16 @@ ALL_INDEX_TYPES: Final = (
     *TEAM_INDEX_TYPES,
 )
 
+# ==================== 指标属性 ====================
+# 与指标库 `biz_index_library.attribute` 同一枚举：只有「权重指标」参与权重合计，
+# 底限型/红黑榜不占权重（合约目标行存 0，页面显示「不占权重」）。
+ATTRIBUTE_WEIGHT: Final = "权重指标"
+ATTRIBUTE_BASELINE: Final = "底限型指标"
+ATTRIBUTE_RANK: Final = "红黑榜"
+# 1207 评审文案把红黑榜写作「红黑榜指标」；入库前统一归一为存量值「红黑榜」。
+ATTRIBUTE_ALIASES: Final = {"红黑榜指标": ATTRIBUTE_RANK}
+INDEX_ATTRIBUTES: Final = (ATTRIBUTE_BASELINE, ATTRIBUTE_WEIGHT, ATTRIBUTE_RANK)
+
 # 受限写角色：只能新增/修改指定类型的指标，其余类型只读。
 # 财务角色负责全部考核部门的财务指标，人力BP 负责责任部门的团队管理指标。
 RESTRICTED_INDEX_WRITE_ROLES: Final = {

@@ -67,7 +67,7 @@ def _baseline(object_code: str, field: str, roles: Collection[str], maintenance:
         elif field in {"indexName", "indexType", "measureDim"}:
             # 财务/人力BP 只维护目标值与权重；指标定义字段归被考核人/编制人/运营。
             writers = writers & {"dept_head", "editor", "president_office_ops"}
-        elif field not in {"yearTarget", "weight"}:
+        elif field not in {"yearTarget", "weight", "attribute", "dataSourceDept"}:
             writers = frozenset()
     if role_set & writers:
         return LEVEL_EDIT
@@ -86,7 +86,7 @@ class FieldPermService:
 
     @staticmethod
     def get_objects() -> list[dict]:
-        """返回 5 个对象 / 37 个字段的只读元数据。"""
+        """返回 5 个对象 / 39 个字段的只读元数据。"""
         return FIELD_PERMISSION_OBJECTS
 
     async def get_list(self, object_code: str) -> list[FieldPermissionOutSchema]:

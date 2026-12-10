@@ -35,7 +35,7 @@
             <div class="p-3">
               <div class="mb-3 flex items-center justify-between">
                 <span class="text-sm font-bold">存储节点</span>
-                <span class="text-[10px] text-(--el-text-color-secondary)">拖拽到画布</span>
+                <span class="text-caption text-(--el-text-color-secondary)">拖拽到画布</span>
               </div>
               <ElInput
                 v-model="searchKeyword"
@@ -68,13 +68,13 @@
                   <span class="truncate text-xs font-medium text-(--el-text-color-primary)">{{
                     item.name
                   }}</span>
-                  <span class="truncate text-[10px] text-(--el-text-color-secondary)">
+                  <span class="truncate text-caption text-(--el-text-color-secondary)">
                     {{ protocolText(item.protocol, item.host) }}
                   </span>
                 </div>
                 <span
                   v-if="isNodePlaced(item.id)"
-                  class="ml-auto shrink-0 whitespace-nowrap text-[10px] text-(--el-color-success)"
+                  class="ml-auto shrink-0 whitespace-nowrap text-caption text-(--el-color-success)"
                   >已添加</span
                 >
               </div>
@@ -853,7 +853,7 @@ const handleClose = () => {
   gap: 4px;
   align-items: center;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1;
   color: var(--el-text-color-regular);
   white-space: nowrap;

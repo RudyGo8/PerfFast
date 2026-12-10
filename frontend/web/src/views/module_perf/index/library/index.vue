@@ -771,13 +771,13 @@ html.dark .library-page {
 
 /* 表格字号：表头 13px/600，内容 13px/400 */
 .library-page :deep(.el-table-v2__header-cell) {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
 }
 
 .library-page :deep(.el-table-v2__row-cell) {
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-regular);
 }
 
 .library-page :deep(.el-table-v2__row-cell .el-button) {
@@ -793,8 +793,8 @@ html.dark .library-page {
 
 .library-stat-value {
   margin-top: 4px;
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-semibold);
   line-height: 32px;
   color: var(--library-blue);
 }

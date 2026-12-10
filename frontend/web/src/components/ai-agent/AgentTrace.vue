@@ -5,6 +5,12 @@
       <span>{{ liveLabel }}</span>
       <span v-if="elapsed">{{ elapsed }}</span>
     </div>
+    <div v-else class="agent-trace__summary">
+      <span class="agent-trace__dot is-done" />
+      <span class="agent-trace__summary-text">{{ resultSummary }}</span>
+      <span v-for="label in riskLabels" :key="label" class="agent-trace__warn">{{ label }}</span>
+    </div>
+
     <details class="agent-trace__details" :open="pending && steps.length > 0">
       <summary>
         <span>执行过程</span>
@@ -38,6 +44,14 @@
         <span class="agent-trace__key">技能</span>
         <span>{{ skills.map((item) => `${item.name} v${item.version}`).join("、") }}</span>
       </div>
+      <div v-if="memory?.injected" class="agent-trace__row">
+        <span class="agent-trace__key">记忆</span>
+        <span>{{ memorySummary }}</span>
+      </div>
+      <div v-if="evidence.length || knowledge.length" class="agent-trace__row">
+        <span class="agent-trace__key">来源</span>
+        <span>{{ sourceSummary }}</span>
+      </div>
       <ol v-if="steps.length" class="agent-trace__steps">
         <li v-for="step in steps" :key="`${step.type}-${step.step_id}-${step.tool}`">
           <ElTag size="small" effect="plain" :type="statusTag(step.status)">{{
@@ -62,13 +76,60 @@
         <span>{{ trace.error }}</span>
       </div>
     </details>
+
+    <details v-if="hasAdvanced" class="agent-trace__details agent-trace__advanced">
+      <summary>
+        <span>高级详情</span>
+        <span class="agent-trace__meta">执行等级、模型调用与预算</span>
+      </summary>
+      <div v-if="level" class="agent-trace__row">
+        <span class="agent-trace__key">等级</span>
+        <span>{{ level }} · {{ LEVEL_LABEL[level] }}</span>
+      </div>
+      <div v-if="planModeLabel" class="agent-trace__row">
+        <span class="agent-trace__key">规划</span>
+        <span>{{ planModeLabel }}</span>
+      </div>
+      <div v-if="trace?.model" class="agent-trace__row">
+        <span class="agent-trace__key">模型</span>
+        <span>{{ trace.model }}</span>
+      </div>
+      <div v-if="modelCalls || toolCalls" class="agent-trace__row">
+        <span class="agent-trace__key">调用</span>
+        <span>模型 {{ modelCalls }} 次 · 工具 {{ toolCalls }} 次</span>
+      </div>
+      <div v-if="tokens" class="agent-trace__row">
+        <span class="agent-trace__key">Token</span>
+        <span>{{ tokens }}</span>
+      </div>
+      <div v-if="trace?.duration_ms !== undefined" class="agent-trace__row">
+        <span class="agent-trace__key">耗时</span>
+        <span>{{ seconds(trace.duration_ms) }}</span>
+      </div>
+      <div v-if="budgetSummary" class="agent-trace__row">
+        <span class="agent-trace__key">预算</span>
+        <span>{{ budgetSummary }}</span>
+      </div>
+      <div v-if="trace?.deduped_steps" class="agent-trace__row">
+        <span class="agent-trace__key">去重</span>
+        <span>{{ trace.deduped_steps }} 个只读步骤复用了已有结果</span>
+      </div>
+      <div v-if="evidence.length || artifacts.length" class="agent-trace__row">
+        <span class="agent-trace__key">产物</span>
+        <span>证据 {{ evidence.length }} 项 · 结构化产物 {{ artifacts.length }} 个</span>
+      </div>
+      <div v-if="memoryDetail" class="agent-trace__row">
+        <span class="agent-trace__key">记忆</span>
+        <span>{{ memoryDetail }}</span>
+      </div>
+    </details>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import type { AgentChatMessage } from "@stores";
-import type { AgentTraceStep } from "@/api/module_ai/agent";
+import type { AgentBudget, AgentTraceStep } from "@/api/module_ai/agent";
 
 const props = defineProps<{ message: AgentChatMessage }>();
 
@@ -76,8 +137,27 @@ const steps = computed<AgentTraceStep[]>(() => props.message.steps ?? []);
 const trace = computed(() => props.message.trace ?? null);
 const intent = computed(() => trace.value?.intent ?? null);
 const verification = computed(() => props.message.verification ?? []);
+const evidence = computed(() => props.message.evidence ?? []);
+const knowledge = computed(() => props.message.knowledge ?? []);
+const artifacts = computed(() => props.message.artifacts ?? []);
 const tasks = computed(() => props.message.tasks ?? []);
 const skills = computed(() => trace.value?.skills ?? []);
+const memory = computed(() => props.message.memory ?? trace.value?.memory ?? null);
+const level = computed(() => trace.value?.execution_level ?? "");
+const memorySummary = computed(() => {
+  const value = memory.value;
+  if (!value?.injected) return "";
+  const scopeLabel: Record<string, string> = { personal: "个人", dept: "部门", org: "组织" };
+  const names = (value.items ?? [])
+    .map((item) => `${item.title}（${scopeLabel[item.scope] ?? item.scope}）`)
+    .join("、");
+  // 注入是进入上下文，引用是回答正文真的用到；两者分开显示，不虚报使用量。
+  const cited = value.cited ?? 0;
+  const usage = cited
+    ? `注入 ${value.injected} 条，回答引用 ${cited} 条`
+    : `注入 ${value.injected} 条`;
+  return `${usage}：${names}`;
+});
 const pending = computed(() => !!props.message.pending);
 const elapsed = computed(() => {
   const duration = trace.value?.duration_ms;
@@ -92,6 +172,135 @@ const hasContent = computed(
     verification.value.length > 0 ||
     !!trace.value
 );
+
+const AGENT_LABEL: Record<string, string> = {
+  manager: "智汇",
+  index: "智标",
+  contract: "智约",
+  evaluation: "智评",
+  analytics: "智析",
+  data: "智数",
+  navigator: "智导",
+};
+const LEVEL_LABEL: Record<string, string> = {
+  L0: "规则快路径",
+  L1: "单智能体",
+  L2: "跨域协作",
+  L3: "复杂任务",
+};
+const PLAN_MODE_LABEL: Record<string, string> = {
+  fast: "按意图快速生成",
+  model: "模型规划",
+  fallback: "结构化失败后回退到意图工具",
+  provider: "业务提供器",
+  none: "无需执行计划",
+};
+const GROUNDING_LABEL: Record<string, string> = {
+  deterministic: "确定性规则回答",
+  evidence: "按证据原文回答",
+  fallback: "数值未通过核验，已回退为证据原文",
+  fallback_error: "回答模型异常，已降级为证据原文",
+};
+
+const resultSummary = computed(() => {
+  const participants = tasks.value.length
+    ? [...new Set(tasks.value.map((item) => item.title || AGENT_LABEL[item.agent] || item.agent))]
+    : (trace.value?.agents ?? []).map((name) => AGENT_LABEL[name] ?? name);
+  const parts = [participants.length ? `由 ${participants.join("、")} 完成` : "分析完成"];
+  if (evidence.value.length) parts.push(`证据 ${evidence.value.length} 项`);
+  if (knowledge.value.length) parts.push(`知识来源 ${knowledge.value.length} 篇`);
+  if (memory.value?.injected) parts.push(`记忆 ${memory.value.injected} 条`);
+  return parts.join(" · ");
+});
+const riskLabels = computed<string[]>(() => {
+  const labels: string[] = [];
+  const grounding = trace.value?.grounding ?? "";
+  if (grounding === "fallback" || grounding === "fallback_error") {
+    labels.push(GROUNDING_LABEL[grounding] ?? grounding);
+  }
+  const insufficient = verification.value.filter((item) =>
+    ["insufficient", "failed", "conflicting"].includes(String(item.verification_status ?? ""))
+  ).length;
+  if (insufficient) labels.push(`证据不足或不一致 ${insufficient} 项`);
+  if (trace.value?.error) labels.push(trace.value.error);
+  return labels;
+});
+const sourceSummary = computed(() => {
+  const parts: string[] = [];
+  if (evidence.value.length) parts.push(`核验证据 ${evidence.value.length} 项`);
+  if (knowledge.value.length) parts.push(`知识来源 ${knowledge.value.length} 篇`);
+  return parts.join(" · ");
+});
+
+const budget = computed<AgentBudget | null>(
+  () => props.message.budget ?? trace.value?.budget ?? null
+);
+const used = computed<Record<string, number>>(() => {
+  const value = budget.value;
+  if (!value) return {};
+  return value.used && typeof value.used === "object"
+    ? value.used
+    : (value as Record<string, number>);
+});
+const modelCalls = computed(() =>
+  Number(used.value.models ?? trace.value?.budget_usage?.models ?? 0)
+);
+const toolCalls = computed(() => Number(used.value.tools ?? trace.value?.budget_usage?.tools ?? 0));
+const tokens = computed(() =>
+  Number(trace.value?.token_usage?.total_tokens ?? used.value.tokens ?? 0)
+);
+const planModeLabel = computed(() => {
+  const mode = trace.value?.plan_mode ?? "";
+  return PLAN_MODE_LABEL[mode] ?? "";
+});
+const budgetSummary = computed(() => {
+  const value = budget.value;
+  if (!value) return "";
+  const limits: string[] = [];
+  const pairs: Array<[string, string]> = [
+    ["models", "模型"],
+    ["tools", "工具"],
+    ["tokens", "Token"],
+  ];
+  for (const [key, label] of pairs) {
+    const max = Number((value as Record<string, unknown>)[`max_${key}`] ?? 0);
+    if (!max) continue;
+    limits.push(`${label} ${used.value[key] ?? 0}/${max}`);
+  }
+  const secondsLimit = Number(value.max_seconds ?? 0);
+  // 用时在「耗时」行单独展示；预算行只说明上限，避免把未计量的秒数写成 0。
+  if (secondsLimit) limits.push(`时长上限 ${secondsLimit}s`);
+  return limits.join(" · ");
+});
+const memoryDetail = computed(() => {
+  const value = memory.value;
+  if (!value || !value.retrieved) return "";
+  const parts = [
+    `检索 ${value.retrieved}`,
+    `命中 ${value.matched ?? 0}`,
+    `注入 ${value.injected}`,
+    `过滤 ${value.filtered}`,
+    `来源失效 ${value.source_invalid ?? 0}`,
+    `引用 ${value.cited ?? 0}`,
+  ];
+  if (value.tokens) parts.push(`${value.tokens} tokens`);
+  parts.push(value.vector_used ? "向量检索" : "关键词检索");
+  return parts.join(" · ");
+});
+const hasAdvanced = computed(
+  () =>
+    !!level.value ||
+    !!planModeLabel.value ||
+    !!trace.value?.model ||
+    modelCalls.value > 0 ||
+    toolCalls.value > 0 ||
+    tokens.value > 0 ||
+    !!budgetSummary.value ||
+    !!trace.value?.deduped_steps ||
+    evidence.value.length + artifacts.value.length > 0 ||
+    !!memoryDetail.value
+);
+
 const STAGE_LABEL: Record<string, string> = {
   intent: "正在识别意图",
   plan: "正在制定计划",
@@ -166,19 +375,33 @@ function statusTag(status?: string) {
 <style scoped>
 .agent-trace {
   margin-bottom: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
-.agent-trace__live {
+.agent-trace__live,
+.agent-trace__summary {
   display: flex;
   gap: 8px;
   align-items: center;
   padding: 6px 10px;
   margin-bottom: 6px;
+  overflow: hidden;
   color: var(--el-text-color-primary);
   background: var(--el-fill-color-light);
   border-radius: 8px;
+}
+
+.agent-trace__summary-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-trace__warn {
+  flex: none;
+  margin-left: auto;
+  color: var(--el-color-warning);
 }
 
 .agent-trace__dot {
@@ -187,6 +410,11 @@ function statusTag(status?: string) {
   background: var(--el-color-primary);
   border-radius: 50%;
   animation: agent-pulse 1.2s ease-in-out infinite;
+}
+
+.agent-trace__dot.is-done {
+  background: var(--el-color-success);
+  animation: none;
 }
 
 @keyframes agent-pulse {
@@ -223,8 +451,12 @@ function statusTag(status?: string) {
   transform: rotate(90deg);
 }
 
+.agent-trace__advanced {
+  margin-top: 4px;
+}
+
 .agent-trace__meta {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
@@ -283,7 +515,7 @@ function statusTag(status?: string) {
 }
 
 .agent-trace__task-meta {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 

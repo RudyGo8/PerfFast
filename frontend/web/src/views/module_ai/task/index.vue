@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
 
 .task-hint {
   padding: 0 16px 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 </style>

@@ -1002,16 +1002,16 @@ onMounted(() => {
 }
 
 .kpi-value {
-  font-size: 28px;
-  font-weight: 700;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+  line-height: var(--line-height-h1);
   color: var(--el-text-color-primary);
 }
 
 .kpi-label {
   font-size: var(--font-size-body);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--el-text-color-primary);
 }
 
@@ -1038,7 +1038,8 @@ onMounted(() => {
   gap: 8px;
   align-items: center;
   font-size: var(--font-size-h3);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-color-danger);
   white-space: nowrap;
 }
@@ -1082,7 +1083,7 @@ onMounted(() => {
 
 .alert-count {
   margin-inline-start: auto;
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1118,7 +1119,7 @@ onMounted(() => {
 .panel-head h2 {
   margin: 0;
   font-size: var(--font-size-h3);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
@@ -1155,8 +1156,9 @@ onMounted(() => {
 
 .ring-total strong {
   font-size: var(--font-size-h1);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-h1);
   color: var(--el-text-color-primary);
 }
 
@@ -1219,7 +1221,7 @@ onMounted(() => {
 }
 
 .strategy-node.is-theme {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .strategy-node.is-theme :deep(svg) {

@@ -224,7 +224,7 @@ function generateMeteors(count: number): Meteor[] {
   &__title {
     margin: 0 0 0.5rem;
     font-size: var(--font-size-h1);
-    font-weight: 600;
+    font-weight: var(--font-weight-semibold);
   }
 
   &__subtitle {
@@ -241,7 +241,7 @@ function generateMeteors(count: number): Meteor[] {
     min-width: 80px;
     height: var(--el-component-custom-height);
     padding: 0 12px;
-    font-size: 14px;
+    font-size: var(--font-size-body);
     line-height: var(--el-component-custom-height);
     text-align: center;
     cursor: pointer;

@@ -276,6 +276,7 @@ flowchart LR
 | `test_analytics_ai_service.py`（SQLite 真实 ORM：概览/趋势/贡献/风险/报告/质量/覆盖/需求/查询/口径） | 15 passed |
 | `test_ai_analytics_tools.py`（注册/只读/权限/Agent 归属/Artifact） | 8 passed |
 | `test_analytics_ai_performance.py`（40 部门/80 指标，P95 与 SQL 次数、缓存身份隔离） | 2 passed |
+| `test_analytics_ai_real_pg.py`（真实 PostgreSQL 只读：状态分层/趋势不补 0/风险/缓存/智数/权限） | 7 passed |
 | 相关回归（review/performance/dashboard/data_center/demand + P9） | 89 passed, 3 skipped |
 | AI 全量回归（P1–P9） | 203 passed, 30 skipped |
 
@@ -300,7 +301,24 @@ flowchart LR
 
 ### 8.3 真实 PostgreSQL 只读验证
 
-待补充（见 §11 未验证项）。
+新增 `tests/test_analytics_ai_real_pg.py`（`AI_INTEGRATION_PG=1 ENVIRONMENT=dev`），
+用真实账号 + 登录服务口径计算的权限跑全部入口，**7 passed，无跳过、无写入**：
+
+| 用例 | 结论 |
+| --- | --- |
+| 概览状态分层 | `total` 等于库内汇总行数；四类状态互斥求和相等；无生效行时均值/极值为 null，不补 0 |
+| 趋势与报告 | 未评价周期分数为 null、增长率为 null；报告与趋势 `data_version` 一致；图表 series 长度与 categories 对齐 |
+| 风险 RulePack | `blocking` 全为 False，规则版本一致，`summary` 求和等于规则条数；无生效结果时 `perf-result-present` 为 fail |
+| 报告缓存 | 同身份第二次 `hit`、`refresh` 后 `miss`；换成另一个真实运营身份为 `miss`（键含用户与权限） |
+| 智数入口 | 六维质量、覆盖恒等式（已确认+待确认+无证据=指标数）、需求草稿责任部门来自真实取数源或要求人工选择、受控查询 ok/unsupported |
+| 统计口径 | 选中指标与开发库指标库首条一致，定义缺失时给 `policy_note` 不虚构制度 |
+| 权限 | 部门负责人身份被服务层拒绝（"无权限查看绩效分析"），非前端隐藏 |
+
+对比口径：开发库 26H2 汇总行状态均为 `not_evaluated`，`biz_self_eval` / `biz_score_review` 为空，
+因此真实验证覆盖的是**空态正确性与一致性**；带分数的均值/趋势/贡献/报告数值由
+`test_analytics_ai_service.py` 的合成数据按公式逐项断言（见 §8.1），两者互补，未用 SQLite 结果冒充实库性能。
+
+未做：真实库内合成评价数据的写入型验证（需 `AI_INTEGRATION_PG_WRITE=1` 授权），列入 §11。
 
 ### 8.4 前端
 
@@ -310,7 +328,7 @@ flowchart LR
 | TypeScript | 本次新增/修改文件通过；`vue-tsc --noEmit` 无本次相关错误（并行开发的 `pending-sign` 改动不计入） |
 | ESLint / Prettier / Stylelint | 本次文件全部通过 |
 | Vite 构建 | `pnpm vite build --mode development` 成功 |
-| Playwright | 未新增：需要登录态与可写验收环境；页面能力已由类型检查、构建与 Vitest 覆盖，真实浏览器验收列入待办 |
+| Playwright | 新增 `playwright/p9-insight-ai.spec.ts`：operations 角色 **3 passed / 1 skipped**（概览数字与接口逐项一致、趋势不补 0、风险规则状态逐条一致、报告来源段、六维质量与覆盖恒等式、深浅主题与无横向溢出） |
 
 ## 9. 前端 / 后端文件清单
 
@@ -319,7 +337,7 @@ flowchart LR
 - `app/modules/perf/analytics_ai/{__init__,schema,context,metrics,rules,report,query,governance,service,controller}.py`
 - `app/modules/perf/ai_tools/analytics.py`
 - `app/modules/ai/skills/{performance-analysis,data-governance}/SKILL.md`
-- 测试：`tests/analytics_ai_support.py`、`test_analytics_ai_{metrics,service,performance}.py`、`test_ai_analytics_tools.py`
+- 测试：`tests/analytics_ai_support.py`、`test_analytics_ai_{metrics,service,performance,real_pg}.py`、`test_ai_analytics_tools.py`
 
 **后端修改**
 
@@ -333,6 +351,7 @@ flowchart LR
 - `src/views/module_perf/components/insight-ai-drawer.vue`
 - `src/views/module_perf/components/insight-ai.ts`
 - `src/views/module_perf/components/__tests__/insight-ai.spec.ts`
+- `playwright/p9-insight-ai.spec.ts`（真实浏览器验收）
 
 **前端修改**
 
@@ -351,7 +370,8 @@ flowchart LR
 | 报告缓存为进程内 | 多副本不共享缓存 | 结果确定性；键含身份/范围/数据版本，不会串数据 |
 | 真实模型未验收 | 语义润色质量/时延/Token 未知 | 默认关闭；关闭路径与失败降级已测 |
 | P7/P8 异步 worker 未端到端 | 批量任务限制仍在 | P9 未新增异步任务 |
-| Playwright 未新增 | 未做真实浏览器深浅主题截图 | 列入 P10 / 页面验收 |
+| Playwright 仅覆盖 operations | 非汇总角色的服务端拒绝用例已写但本轮未执行 | 用 `--project=department` 补跑；接口 403 由后端单测已覆盖 |
+| 真实库合成评价数据 | 真实 PG 只验证空态与一致性 | 需 `AI_INTEGRATION_PG_WRITE=1` 授权后补 |
 | 红黑榜/底限型指标 | 无正式算法 | 不计算、不排名、不否决；输出未评估清单 |
 
 **业务验收条件**：确认指标方向与达成口径；确认下降/自评差异阈值是否可作正式提示；

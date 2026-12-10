@@ -18,7 +18,7 @@
           <span class="truncate text-xs font-semibold text-(--el-text-color-primary)">{{
             node?.data?.label || "存储节点"
           }}</span>
-          <span class="mt-0.5 text-[11px] text-(--el-text-color-secondary)">{{
+          <span class="mt-0.5 text-caption text-(--el-text-color-secondary)">{{
             protocolText
           }}</span>
         </div>
@@ -45,7 +45,7 @@
           />
           <ElButton :icon="FolderOpened" size="small" title="选择目录" @click="openPicker" />
         </div>
-        <p class="mt-1.5 text-[11px] leading-relaxed text-(--el-text-color-secondary)">
+        <p class="mt-1.5 text-caption leading-relaxed text-(--el-text-color-secondary)">
           执行流程时自动回显，可修改；留空则执行时手动选择源文件 / 目录。
         </p>
       </div>

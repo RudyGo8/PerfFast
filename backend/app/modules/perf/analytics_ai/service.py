@@ -33,6 +33,7 @@ from app.modules.ai.harness.middleware import budgeted_call
 from app.modules.perf.analytics_ai.context import (
     ANALYTICS_STATUS_SCOPE,
     AnalysisContext,
+    guess_unit,
     load_context,
     load_period_series,
 )
@@ -1139,11 +1140,7 @@ class DataAiService:
             if rule is not None
             else {}
         )
-        unit = ""
-        for candidate in ("万元", "亿元", "小时", "分钟", "GB", "个", "项", "人", "天", "次", "分", "件", "台", "套", "份", "元", "%"):
-            if candidate in (detail.definition or ""):
-                unit = candidate
-                break
+        unit = guess_unit(detail.definition or "")
         facts = [
             {"metric": "指标版本", "subject": detail.name, "value": str(detail.version), "unit": "版"},
             {"metric": "指标状态", "subject": detail.name, "value": "启用" if detail.status == 0 else "停用", "unit": ""},

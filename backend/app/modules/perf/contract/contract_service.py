@@ -68,6 +68,7 @@ from app.modules.perf.constants import (
     ACTION_RESUBMIT,
     ACTION_SUBMIT,
     ALL_INDEX_TYPES,
+    ATTRIBUTE_WEIGHT,
     AUDIT_MODULE_CONTRACT,
     AUDIT_TYPE_APPROVE,
     AUDIT_TYPE_CREATE,
@@ -109,9 +110,12 @@ from app.modules.system.user.model import UserModel
 from .contract_schema import (
     OPINION_FIELDS,
     ContractApprovalOutSchema,
+    ContractApprovalTargetEditSchema,
     ContractApproveSchema,
     ContractArchiveOutSchema,
     ContractArchiveSchema,
+    ContractBatchSubmitOutSchema,
+    ContractBatchSubmitSchema,
     ContractDeptOptionSchema,
     ContractDetailOutSchema,
     ContractLegacyResetSchema,
@@ -244,6 +248,8 @@ CONTRACT_SUBMIT_ROLES = frozenset({ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
 TARGET_FIELD_ALIASES = {
     "indexName": ("index_name", "index_snapshot"),
     "indexType": ("index_type", "index_snapshot"),
+    "attribute": ("attribute",),
+    "dataSourceDept": ("data_source_dept",),
     "measureDim": ("measure_dimension", "index_snapshot"),
     "yearTarget": ("annual_target", "index_snapshot"),
     "weight": ("weight", "excess_score"),
@@ -277,6 +283,8 @@ VERSION_DIFF_TARGET_FIELDS: tuple[str, ...] = (
     "strategy_name",
     "index_name",
     "index_type",
+    "attribute",
+    "data_source_dept",
     "measure_dimension",
     "annual_target",
     "weight",
@@ -299,6 +307,23 @@ def _weight_total(weights: list[Decimal | None]) -> Decimal:
     return sum((weight for weight in weights if weight is not None), Decimal("0"))
 
 
+def _is_weighted(target: ContractTargetModel) -> bool:
+    """只有「权重指标」参与权重合计；历史空值或未带该字段的草稿按权重指标处理。"""
+    return (getattr(target, "attribute", None) or ATTRIBUTE_WEIGHT) == ATTRIBUTE_WEIGHT
+
+
+def _weighted_condition():
+    """SQL 侧权重指标条件（与 `_is_weighted` 同口径）。"""
+    return or_(
+        ContractTargetModel.attribute.is_(None),
+        ContractTargetModel.attribute == ATTRIBUTE_WEIGHT,
+    )
+
+
+def _weight_values(targets: list[ContractTargetModel]) -> list[Decimal | None]:
+    return [target.weight for target in targets if _is_weighted(target)]
+
+
 def _sum_optional(values: list[Decimal | None]) -> Decimal | None:
     """可空数值列求和：全部未填时返回 None（与 SQL `SUM` 一致），避免把「未填」显示成 0。"""
     present = [value for value in values if value is not None]
@@ -313,9 +338,13 @@ def _excess_score(weight: Decimal | None, cap_score: Decimal | None) -> Decimal 
 
 
 def _team_weight_total(targets: list[ContractTargetModel]) -> Decimal:
-    """团队管理指标权重合计（含旧名兼容）。"""
+    """团队管理指标权重合计（含旧名兼容）；底限型/红黑榜不占权重。"""
     return sum(
-        (target.weight for target in targets if target.index_type in TEAM_INDEX_TYPES and target.weight is not None),
+        (
+            target.weight
+            for target in targets
+            if target.index_type in TEAM_INDEX_TYPES and _is_weighted(target) and target.weight is not None
+        ),
         Decimal("0"),
     )
 
@@ -348,8 +377,52 @@ class ContractService:
         statuses = self._split_statuses(search.approval_status)
         statuses = [status for status in statuses if status in IN_APPROVAL_STATUSES] if statuses else list(PENDING_STATUSES)
         conditions = await self._build_conditions(search, statuses=statuses)
+        # 已初审待提交 COO 的合约进入独立缓冲池，不混在「待我审批/待运营初审」列表
+        conditions.append(ContractModel.id.not_in(self._coo_submit_contract_ids()))
         conditions.append(await self._period_scope_condition(await self._search_period_id(search)))
         return await self._page(page_no=page_no, page_size=page_size, conditions=conditions)
+
+    async def coo_buffer(self, page_no: int, page_size: int, search: ContractQueryParam) -> PageResultSchema[ContractOutSchema]:
+        """已初审待提交 COO 缓冲池：当前待办节点为「运营提交COO」的合约。"""
+        conditions = await self._build_conditions(search, statuses=[STATUS_PENDING_REVIEW])
+        conditions.append(ContractModel.id.in_(self._coo_submit_contract_ids()))
+        conditions.append(await self._period_scope_condition(await self._search_period_id(search)))
+        return await self._page(page_no=page_no, page_size=page_size, conditions=conditions)
+
+    async def batch_submit_coo(self, data: ContractBatchSubmitSchema) -> ContractBatchSubmitOutSchema:
+        """运营缓冲池一键批量提交 COO：逐份校验当前节点，单份失败不影响其他合约。"""
+        submitted: list[int] = []
+        failed: list[dict[str, Any]] = []
+        for contract_id in data.contract_ids:
+            try:
+                async with self.db.begin_nested():
+                    contract = await self._get_contract(contract_id, for_update=True)
+                    task = await self._pending_task(contract)
+                    node = await self._task_node(task)
+                    if node != NODE_COO_SUBMIT:
+                        raise CustomException(msg="当前合约不在「运营提交COO」节点", code=RET.CONFLICT.code)
+                    await self.approve(ContractApproveSchema(contract_id=contract_id))
+                submitted.append(contract_id)
+            except CustomException as exc:
+                failed.append({"contract_id": contract_id, "msg": exc.msg})
+        return ContractBatchSubmitOutSchema(submitted=submitted, failed=failed)
+
+    def _coo_submit_contract_ids(self):
+        """有进行中实例、且当前待办节点为 coo_submit 的合约ID子查询。"""
+        return (
+            select(ApprovalInstanceModel.biz_id)
+            .select_from(ApprovalInstanceModel)
+            .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+            .join(ApprovalNodeModel, ApprovalNodeModel.id == WorkflowTaskModel.node_id)
+            .where(
+                ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                ApprovalInstanceModel.status == INSTANCE_PENDING,
+                ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
+                WorkflowTaskModel.status == TASK_PENDING,
+                WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                ApprovalNodeModel.node_key == NODE_COO_SUBMIT,
+            )
+        )
 
     async def pending_sign(self, page_no: int, page_size: int, search: ContractPendingSignQueryParam) -> PageResultSchema[ContractOutSchema]:
         """待签约列表：按页签区分「待发起」「待乙方签」「待甲方签」「已拒签」。
@@ -403,6 +476,12 @@ class ContractService:
         period_id = await self._search_period_id(search)
         if search.period_id is not None or search.period_code:
             conditions.append(ContractModel.period_id == period_id if period_id is not None else ContractModel.id < 0)
+        if search.dept_id is not None:
+            conditions.append(ContractModel.dept_id == search.dept_id)
+        if search.party_a_id is not None:
+            conditions.append(ContractModel.party_a_id == search.party_a_id)
+        if search.party_b_id is not None:
+            conditions.append(ContractModel.party_b_id == search.party_b_id)
         if search.keyword:
             conditions.append(self._keyword_condition(search.keyword))
         conditions.append(await self._period_scope_condition(period_id))
@@ -440,10 +519,27 @@ class ContractService:
         return await self._to_detail(contract)
 
     async def options(self) -> ContractOptionsOutSchema:
-        """目标制定页选项：全部周期 + 当前用户可写的考核部门。"""
+        """目标制定页选项：全部周期 + 当前用户可写的考核部门 + 取数源候选部门。"""
         period_rows = (await self.db.execute(select(PeriodModel).order_by(PeriodModel.period_code.asc()))).scalars().all()
         periods = [self._period_option(period) for period in period_rows]
-        return ContractOptionsOutSchema(periods=periods, depts=await self._dept_options())
+        return ContractOptionsOutSchema(
+            periods=periods,
+            depts=await self._dept_options(),
+            source_depts=await self._source_dept_names(),
+        )
+
+    async def _source_dept_names(self) -> list[str]:
+        """取数源候选：启用的一级部门名称。"""
+        rows = await self.db.execute(
+            select(DeptModel.name)
+            .where(
+                DeptModel.is_deleted.is_(False),  # noqa: E712
+                DeptModel.status == 0,
+                DeptModel.parent_id.is_(None),
+            )
+            .order_by(DeptModel.order.asc(), DeptModel.id.asc())
+        )
+        return [name for (name,) in rows.all()]
 
     async def strategy_options(self, dept_id: int, period_id: int | None = None) -> list[ContractStrategyOptionSchema]:
         """战略承接选项：部门对应的 active 二级策略（旧库 dept_id 全空，按展示名称精确匹配）。"""
@@ -493,9 +589,11 @@ class ContractService:
                 version=item.updated_time.isoformat() if item.updated_time else None,
                 name=item.name,
                 index_type=item.index_type,
+                attribute=item.attribute,
                 category=item.category,
                 definition=item.definition,
                 target_ref=item.target_ref,
+                source_dept=item.source_dept_name,
                 dept_names=item.dept_names,
             )
             for item in items
@@ -869,6 +967,8 @@ class ContractService:
             strategy_name=target.strategy_name,
             index_name=target.index_name,
             index_type=target.index_type,
+            attribute=target.attribute,
+            data_source_dept=target.data_source_dept,
             measure_dimension=target.measure_dimension,
             annual_target=target.annual_target,
             weight=target.weight,
@@ -968,7 +1068,7 @@ class ContractService:
 
         # 提交前逐条校验目标值（需求 4.2.2）+ G6 权重齐备且合计 = 100 + 团队管理指标 ≤10%
         self._check_targets_ready(targets)
-        self._check_weight_total([target.weight for target in targets], require_complete=True)
+        self._check_weight_total(_weight_values(targets), require_complete=True)
         self._check_team_weight(targets)
         if has_admin_privilege(self.auth):
             raise CustomException(msg="提交审批需切换到被考核人身份", code=RET.FORBIDDEN.code)
@@ -1068,10 +1168,15 @@ class ContractService:
         before = self._contract_snapshot(contract)
         opinions = await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
         adjustments = await self._apply_adjustments(contract=contract, node=node, items=data.adjustments or [])
+        target_diffs = await self._apply_target_edits(
+            contract=contract,
+            items=data.target_edits,
+            delete_ids=data.target_deletes,
+        )
         if node == NODE_REVIEW:
             # G6：初审无论是否调整都复核权重合计与团队管理指标上限
             targets = await self._targets(contract.id)
-            self._check_weight_total([target.weight for target in targets], require_complete=True)
+            self._check_weight_total(_weight_values(targets), require_complete=True)
             self._check_team_weight(targets)
 
         comment = data.comment or f"{NODE_LABEL[node]}通过"
@@ -1090,6 +1195,7 @@ class ContractService:
             comment=comment,
             adjustments=adjustments or None,
             opinions=opinions or None,
+            target_diffs=target_diffs or None,
         )
         await record_audit_log(
             self.db,
@@ -1292,6 +1398,7 @@ class ContractService:
         comment: str | None,
         adjustments: list[dict[str, Any]] | None = None,
         opinions: list[dict[str, Any]] | None = None,
+        target_diffs: list[dict[str, Any]] | None = None,
     ) -> None:
         self.db.add(
             ContractApprovalModel(
@@ -1304,6 +1411,7 @@ class ContractService:
                 comment=comment,
                 adjustments=adjustments,
                 opinions=opinions,
+                target_diffs=target_diffs,
                 operated_time=datetime.now(UTC),
                 created_id=self._user_id(),
                 updated_id=self._user_id(),
@@ -1331,7 +1439,7 @@ class ContractService:
         targets = await self._targets(contract.id)
         if not targets:
             raise CustomException(msg="经营合约至少需要 1 个指标才能发起签约", code=RET.PARAMERR.code)
-        self._check_weight_total([target.weight for target in targets], require_complete=True)
+        self._check_weight_total(_weight_values(targets), require_complete=True)
         self._check_team_weight(targets)
         detail = await self._transition(
             contract=contract,
@@ -1506,6 +1614,7 @@ class ContractService:
                 strategy_name=level1_name or "",
                 index_name=strategy.name,
                 index_type=INDEX_TYPE_STRATEGY,
+                attribute=ATTRIBUTE_WEIGHT,
                 measure_dimension=strategy.measurement_dimension,
                 annual_target=strategy.annual_target,
                 weight=None,
@@ -1653,7 +1762,7 @@ class ContractService:
         await self.db.flush()
 
         # G6 第一道闸：权重齐备时必须 = 100
-        self._check_weight_total([row.weight for row in plan], require_complete=False)
+        self._check_weight_total(_weight_values(plan), require_complete=False)
         return plan
 
     async def _preload_target_sources(
@@ -1735,6 +1844,8 @@ class ContractService:
             "contract_id": contract.id,
             "seq": temp_seq,
             "cap_score": DEFAULT_CAP_SCORE,
+            "attribute": self._normalize_attribute(item.attribute),
+            "data_source_dept": item.data_source_dept,
             "created_id": self._user_id(),
             "updated_id": self._user_id(),
         }
@@ -1742,7 +1853,7 @@ class ContractService:
             if not (item.index_name or "").strip():
                 raise CustomException(msg="指标名称不能为空", code=RET.PARAMERR.code)
             self._assert_manual_index_type(item.index_type)
-            weight = parse_decimal(item.weight, "权重")
+            weight = self._attribute_weight(common["attribute"], parse_decimal(item.weight, "权重"))
             self._assert_weight_range(weight)
             return ContractTargetModel(
                 **common,
@@ -1757,7 +1868,7 @@ class ContractService:
         if item.source == SOURCE_STRATEGY:
             strategy = self._load_strategy_source(sources=strategy_sources, raw_id=item.strategy_level2_id)
             level1_name = level1_names.get(strategy.level1_id)
-            weight = parse_decimal(item.weight, "权重")
+            weight = self._attribute_weight(common["attribute"], parse_decimal(item.weight, "权重"))
             self._assert_weight_range(weight)
             return ContractTargetModel(
                 **common,
@@ -1772,7 +1883,7 @@ class ContractService:
             )
         if item.source == SOURCE_LIBRARY:
             library = self._load_library_source(libraries=libraries_by_id, raw_id=item.index_library_id)
-            weight = parse_decimal(item.weight, "权重")
+            weight = self._attribute_weight(common["attribute"], parse_decimal(item.weight, "权重"))
             self._assert_weight_range(weight)
             return ContractTargetModel(
                 **common,
@@ -1878,6 +1989,8 @@ class ContractService:
             ("strategy_name", "二级策略名称"),
             ("index_name", "指标名称"),
             ("index_type", "指标类型"),
+            ("attribute", "指标属性"),
+            ("data_source_dept", "取数源"),
             ("measure_dimension", "衡量维度"),
             ("annual_target", "年度目标值"),
         ):
@@ -1897,16 +2010,19 @@ class ContractService:
         """按来源写入可编辑字段；`cap_score` 在目标页只读，一律保留库中值。
 
         四列审批意见不属于目标制定页的编辑范围：只由审批节点写入，目标保存不得覆盖。
+        指标属性与取数源对所有来源可改；非权重属性的权重强制归 0。
         """
         row.strategy_name = item.strategy_name
+        row.attribute = self._normalize_attribute(item.attribute)
+        row.data_source_dept = item.data_source_dept
         row.updated_id = self._user_id()
         if row.source == SOURCE_STRATEGY:
-            row.weight = parse_decimal(item.weight, "权重")
+            row.weight = self._attribute_weight(row.attribute, parse_decimal(item.weight, "权重"))
             self._assert_weight_range(row.weight)
             return
         if row.source in (SOURCE_LIBRARY, SOURCE_AI):
             row.annual_target = item.annual_target
-            row.weight = parse_decimal(item.weight, "权重")
+            row.weight = self._attribute_weight(row.attribute, parse_decimal(item.weight, "权重"))
             self._assert_weight_range(row.weight)
             if row.source == SOURCE_LIBRARY:
                 self._backfill_library_snapshot(row, libraries_by_id, libraries_by_uuid)
@@ -1918,7 +2034,7 @@ class ContractService:
         row.index_type = item.index_type
         row.measure_dimension = item.measure_dimension
         row.annual_target = item.annual_target
-        row.weight = parse_decimal(item.weight, "权重")
+        row.weight = self._attribute_weight(row.attribute, parse_decimal(item.weight, "权重"))
         self._assert_weight_range(row.weight)
 
     def _backfill_library_snapshot(
@@ -1940,6 +2056,19 @@ class ContractService:
             return
         row.index_library_uuid = library.uuid
         row.index_snapshot = self._library_snapshot(library)
+
+    @staticmethod
+    def _normalize_attribute(attribute: str | None) -> str:
+        if attribute == "红黑榜指标":
+            return "红黑榜"
+        return attribute or ATTRIBUTE_WEIGHT
+
+    @staticmethod
+    def _attribute_weight(attribute: str, weight: Decimal | None) -> Decimal | None:
+        """底限型/红黑榜不占权重：入库固定 0；权重指标保留用户填写值（含未填）。"""
+        if attribute != ATTRIBUTE_WEIGHT:
+            return Decimal("0")
+        return weight
 
     @staticmethod
     def _assert_weight_range(weight: Decimal | None) -> None:
@@ -2001,13 +2130,15 @@ class ContractService:
         }
         if targets is not None:
             snapshot["target_count"] = len(targets)
-            snapshot["weight_total"] = decimal_to_str(_sum_optional([target.weight for target in targets]))
+            snapshot["weight_total"] = decimal_to_str(_sum_optional(_weight_values(targets)))
             snapshot["team_weight_total"] = decimal_to_str(_team_weight_total(targets))
             snapshot["targets"] = [
                 {
                     "uuid": target.uuid,
                     "index_name": target.index_name,
                     "index_type": target.index_type,
+                    "attribute": target.attribute,
+                    "data_source_dept": target.data_source_dept,
                     "weight": decimal_to_str(target.weight),
                     "cap_score": decimal_to_str(target.cap_score),
                 }
@@ -2043,13 +2174,16 @@ class ContractService:
             if target.source == SOURCE_STRATEGY:
                 # 需求「二次修改 4」：战略指标的权重与赋分上限既定，审批环节不得调整
                 raise CustomException(msg="战略指标的权重与赋分上限既定，初审不可调整", code=RET.PARAMERR.code)
+            if not _is_weighted(target) and weight_delta != 0:
+                raise CustomException(msg=f"指标「{target.index_name}」为{target.attribute}，不占权重", code=RET.PARAMERR.code)
             new_weight = (target.weight or Decimal("0")) + weight_delta
             if new_weight < 0 or new_weight > WEIGHT_TARGET:
                 raise CustomException(msg="权重调整后必须在 0 ~ 100 之间", code=RET.PARAMERR.code)
             new_cap_score = (target.cap_score or DEFAULT_CAP_SCORE) + cap_delta
             if new_cap_score < 0 or new_cap_score > MAX_CAP_SCORE:
                 raise CustomException(msg=f"赋分上限调整后必须在 0 ~ {decimal_to_str(MAX_CAP_SCORE)} 之间", code=RET.PARAMERR.code)
-            target.weight = new_weight
+            if _is_weighted(target):
+                target.weight = new_weight
             target.cap_score = new_cap_score
             target.updated_id = self._user_id()
             applied.append(
@@ -2060,8 +2194,98 @@ class ContractService:
                     "cap_score_delta": decimal_to_str(cap_delta),
                 }
             )
-        self._check_weight_total([target.weight for target in targets], require_complete=True)
+        self._check_weight_total(_weight_values(targets), require_complete=True)
         return applied
+
+    async def _apply_target_edits(
+        self,
+        *,
+        contract: ContractModel,
+        items: list[ContractApprovalTargetEditSchema] | None,
+        delete_ids: list[int] | None,
+    ) -> list[dict[str, Any]]:
+        """审核期在线编辑/删除非战略指标，并生成字段级变更留痕。
+
+        锁定边界（1209 文档）：指标名称、指标类型、指标 UUID 不可改；战略指标不可删除。
+        其余 `定义与公式 / 指标属性 / 目标值 / 权重 / 取数源` 可由当前审批人直接修改。
+        修改后强制校验权重合计 = 100（底限型/红黑榜不占权重）。
+        """
+        edits = items or []
+        deletes = delete_ids or []
+        if not edits and not deletes:
+            return []
+        targets = await self._targets(contract.id)
+        by_id = {target.id: target for target in targets}
+        diffs: list[dict[str, Any]] = []
+
+        def record(target: ContractTargetModel, field: str, old: Any, new: Any, action: str = "modify_field") -> None:
+            if action == "modify_field" and _same_text(old, new):
+                return
+            diffs.append(
+                {
+                    "item_id": target.id,
+                    "item_uuid": target.uuid,
+                    "item_name": target.index_name,
+                    "action": action,
+                    "field": field,
+                    "old": old,
+                    "new": new,
+                }
+            )
+
+        for item in edits:
+            target = by_id.get(item.id)
+            if target is None:
+                raise CustomException(msg=f"目标不存在：{item.id}", code=RET.PARAMERR.code)
+            for field in ("measure_dimension", "attribute", "annual_target", "weight", "data_source_dept"):
+                if field not in item.model_fields_set:
+                    continue
+                value = getattr(item, field)
+                if field == "attribute":
+                    old = target.attribute
+                    new_attribute = self._normalize_attribute(value)
+                    target.attribute = new_attribute
+                    record(target, "attribute", old, new_attribute)
+                    if new_attribute != ATTRIBUTE_WEIGHT and target.weight not in (None, Decimal("0")):
+                        old_weight = decimal_to_str(target.weight)
+                        target.weight = Decimal("0")
+                        record(target, "weight", old_weight, "0")
+                elif field == "weight":
+                    if not _is_weighted(target):
+                        new_weight = Decimal("0")
+                    else:
+                        new_weight = parse_decimal(value, "权重")
+                        self._assert_weight_range(new_weight)
+                    old_weight = decimal_to_str(target.weight)
+                    target.weight = new_weight
+                    record(target, "weight", old_weight, decimal_to_str(new_weight))
+                else:
+                    old = getattr(target, field)
+                    setattr(target, field, value)
+                    record(target, field, old, value)
+            target.updated_id = self._user_id()
+
+        for target_id in deletes:
+            target = by_id.get(target_id)
+            if target is None:
+                raise CustomException(msg=f"目标不存在：{target_id}", code=RET.PARAMERR.code)
+            if target.source == SOURCE_STRATEGY:
+                raise CustomException(msg="战略指标不可删除", code=RET.PARAMERR.code)
+            record(
+                target,
+                "weight",
+                f"权重 {decimal_to_str(target.weight) or '未填'}",
+                "已删除",
+                action="delete_item",
+            )
+            await self.db.delete(target)
+        await self.db.flush()
+
+        if diffs:
+            remaining = await self._targets(contract.id)
+            self._check_weight_total(_weight_values(remaining), require_complete=True)
+            self._check_team_weight(remaining)
+        return diffs
 
     async def _apply_opinions(self, *, contract: ContractModel, node: str, items: list[ContractTargetOpinionSchema]) -> list[dict[str, Any]]:
         """写入当前节点的逐条意见（四列互不覆盖），并返回本次写入快照。
@@ -2259,6 +2483,10 @@ class ContractService:
             conditions.append(ContractModel.period_id == period_id if period_id is not None else ContractModel.id < 0)
         if search.dept_id is not None:
             conditions.append(ContractModel.dept_id == search.dept_id)
+        if search.party_a_id is not None:
+            conditions.append(ContractModel.party_a_id == search.party_a_id)
+        if search.party_b_id is not None:
+            conditions.append(ContractModel.party_b_id == search.party_b_id)
         if statuses is not None:
             conditions.append(ContractModel.approval_status.in_(statuses) if statuses else ContractModel.id < 0)
         elif search.approval_status:
@@ -2275,6 +2503,8 @@ class ContractService:
         if search.legacy_only:
             conditions.append(ContractModel.approval_status.in_(PENDING_STATUSES))
             conditions.append(ContractModel.id.not_in(self._pending_instance_subquery()))
+        if search.incomplete_only:
+            conditions.append(ContractModel.sign_status != SIGN_BOTH)
         return conditions
 
     def _pending_instance_subquery(self):
@@ -2321,9 +2551,17 @@ class ContractService:
             select(
                 ContractTargetModel.contract_id,
                 func.count(ContractTargetModel.id),
-                func.sum(ContractTargetModel.weight),
+                func.sum(case((_weighted_condition(), ContractTargetModel.weight), else_=None)),
                 func.sum(ContractTargetModel.cap_score),
-                func.sum(case((ContractTargetModel.index_type.in_(TEAM_INDEX_TYPES), ContractTargetModel.weight), else_=None)),
+                func.sum(
+                    case(
+                        (
+                            and_(_weighted_condition(), ContractTargetModel.index_type.in_(TEAM_INDEX_TYPES)),
+                            ContractTargetModel.weight,
+                        ),
+                        else_=None,
+                    )
+                ),
             )
             .where(ContractTargetModel.contract_id.in_(ids), ContractTargetModel.is_deleted.is_(False))
             .group_by(ContractTargetModel.contract_id)
@@ -2331,14 +2569,32 @@ class ContractService:
         agg = {contract_id: (count, weight, cap, team_weight) for contract_id, count, weight, cap, team_weight in (await self.db.execute(agg_stmt)).all()}
         flags = await self._access_flags(rows)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
-        return [
-            mask_hidden_fields(
-                self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id)),
-                levels,
-                TARGET_AGGREGATE_ALIASES,
+        node_rows = (
+            await self.db.execute(
+                select(ApprovalInstanceModel.biz_id, ApprovalNodeModel.node_key)
+                .select_from(ApprovalInstanceModel)
+                .join(WorkflowTaskModel, WorkflowTaskModel.instance_id == ApprovalInstanceModel.id)
+                .join(ApprovalNodeModel, ApprovalNodeModel.id == WorkflowTaskModel.node_id)
+                .where(
+                    ApprovalInstanceModel.biz_type == CONTRACT_BIZ_TYPE,
+                    ApprovalInstanceModel.status == INSTANCE_PENDING,
+                    ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
+                    ApprovalInstanceModel.biz_id.in_(ids),
+                    WorkflowTaskModel.status == TASK_PENDING,
+                    WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+                )
+                .order_by(WorkflowTaskModel.id.asc())
             )
-            for row in rows
-        ]
+        ).all()
+        current_nodes = {
+            biz_id: ENGINE_NODE_TO_BUSINESS.get(node_key, node_key) for biz_id, node_key in node_rows
+        }
+        items: list[ContractOutSchema] = []
+        for row in rows:
+            out = self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id))
+            out.current_node = current_nodes.get(row.id)
+            items.append(mask_hidden_fields(out, levels, TARGET_AGGREGATE_ALIASES))
+        return items
 
     def _to_out(
         self,
@@ -2466,7 +2722,7 @@ class ContractService:
             period=period,
             agg=(
                 len(targets),
-                _sum_optional([target.weight for target in targets]),
+                _sum_optional(_weight_values(targets)),
                 _sum_optional([target.cap_score for target in targets]),
                 _team_weight_total(targets),
             ),

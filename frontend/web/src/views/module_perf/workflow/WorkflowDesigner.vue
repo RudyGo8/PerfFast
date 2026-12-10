@@ -612,7 +612,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .definition-heading span {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
@@ -652,7 +652,7 @@ function onKeydown(event: KeyboardEvent) {
   justify-content: space-between;
   min-height: 35px;
   padding: 5px 8px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: inherit;
   text-align: left;
   cursor: grab;

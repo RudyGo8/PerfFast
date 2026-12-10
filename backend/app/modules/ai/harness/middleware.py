@@ -48,15 +48,17 @@ def _settle(budget, reservation, tokens: int | None) -> None:
     budget.settle_tokens(reservation, tokens)
 
 
-async def _structured_with_auto(model, messages, schema, output_tokens: int):
+async def _structured_with_auto(model, messages, schema, output_tokens: int, timeout: float):
     """在 `tool_choice=auto` 下再请求一次结构化结果。
 
     部分 OpenAI 兼容模型（如当前 DashScope 上的 glm-5.3）在被强制指向复杂 schema 时
     返回空响应；auto 模式下会正常发起同名工具调用。返回值只认与 schema 同名的工具。
+    这次重试同样是外部模型调用：受任务剩余超时约束，并计入模型调用次数。
     """
     tool = convert_to_openai_tool(schema)
     bound = model.bind(tools=[tool], tool_choice="auto", max_tokens=output_tokens) if hasattr(model, "bind") else model
-    message = await bound.ainvoke(messages, **({} if hasattr(bound, "bind") else {"max_tokens": output_tokens}))
+    async with asyncio.timeout(timeout):
+        message = await bound.ainvoke(messages, **({} if hasattr(bound, "bind") else {"max_tokens": output_tokens}))
     for call in getattr(message, "tool_calls", None) or []:
         if call.get("name") == tool["function"]["name"]:
             return schema.model_validate(call.get("args") or {}), message
@@ -96,7 +98,13 @@ async def budgeted_call(
             _settle(budget, reservation, first)
             return result["parsed"]
         # 兜底：强制工具调用返回空时改用 auto 重试；两次用量合并结算一次。
-        parsed, raw = await _structured_with_auto(model, messages, schema, output_tokens)
+        fallback_timeout = timeout
+        if budget is not None:
+            budget.consume("models")
+            fallback_timeout = budget.max_seconds - (monotonic() - budget._started)
+            if fallback_timeout <= 0:
+                raise BudgetExceeded("任务执行时间已耗尽")
+        parsed, raw = await _structured_with_auto(model, messages, schema, output_tokens, fallback_timeout)
         second = _usage_tokens(raw)
         total = None if first is None and second is None else (first or 0) + (second or 0)
         _settle(budget, reservation, total)

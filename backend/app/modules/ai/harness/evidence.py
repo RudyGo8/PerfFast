@@ -13,7 +13,7 @@ from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 Verification = Literal["verified", "partial", "insufficient", "failed"]
 
@@ -138,9 +138,10 @@ class EvidenceBook:
         self.knowledge: list[dict] = []
         self._lookup: dict[str, Evidence] | None = None
         self._versions: dict[tuple, list[Evidence]] | None = None
+        self._conflicts: set[str] | None = None
 
     def _invalidate(self):
-        self._lookup = self._versions = None
+        self._lookup = self._versions = self._conflicts = None
 
     def _index(self):
         if self._lookup is None:
@@ -185,8 +186,14 @@ class EvidenceBook:
         }
         provenance = [item for item in payload.get("provenance", []) if isinstance(item, dict)]
         added = []
-        for fact in extractor(payload):
-            fact = Fact.model_validate(fact)
+        for raw in extractor(payload):
+            try:
+                fact = Fact.model_validate(raw)
+            except ValidationError:
+                # 提取器给出的事实结构不合法（例如缺失值写成了文案）时跳过该条，
+                # 记入警告继续本轮：一条坏事实不能拖垮整次回答，也不能补 0 冒充数值。
+                self.warnings.append(f"事实格式无效已忽略：{str((raw or {}).get('metric') or '未命名')[:64]}")
+                continue
             sources = [item for item in provenance if item.get("domain") in fact.required_domains]
             verified, issues = self._check_sources(sources, fact, versions)
             batch = ",".join(sorted({str(item.get("batch_id")) for item in sources if item.get("batch_id")}))
@@ -300,6 +307,20 @@ class EvidenceBook:
                 lines.append("  没有可引用原文。")
         return "\n".join(lines)
 
+    def _conflicting_ids(self) -> set[str]:
+        """同一事实键出现不同数值即为多来源冲突；冲突事实不展示确定数值。"""
+        if self._conflicts is None:
+            grouped: dict[tuple, list[Evidence]] = {}
+            for item in self.items:
+                grouped.setdefault(_fact_key(item), []).append(item)
+            self._conflicts = {
+                item.evidence_id
+                for peers in grouped.values()
+                if len({peer.value for peer in peers}) > 1
+                for item in peers
+            }
+        return self._conflicts
+
     def _versions_conflict(self, item: Evidence) -> bool:
         if not item.version:
             return False
@@ -326,6 +347,8 @@ class EvidenceBook:
                 return "insufficient"
             if self._versions_conflict(fact):
                 return "insufficient"
+            if fact.evidence_id in self._conflicting_ids():
+                return "insufficient"
         return "verified"
 
     def claims(self) -> list[Claim]:
@@ -349,6 +372,7 @@ class EvidenceBook:
                     "as_of_date": fact.as_of_date,
                     "version": fact.version,
                     "issues": fact.issues,
+                    "conflicting": fact.evidence_id in self._conflicting_ids(),
                 }
             )
         return items
@@ -367,6 +391,10 @@ class EvidenceBook:
         text = "已核验的事实：\n" + "\n".join(lines) if lines else "现有证据不足以展示可核验的事实。"
         if unavailable:
             text += "\n部分事实存在来源缺失、版本冲突或证据不一致，未展示确定数值。"
+        conflicted = [item for item in self.items if item.evidence_id in self._conflicting_ids()]
+        if conflicted:
+            labels = list(dict.fromkeys(f"{item.metric}（{item.subject}）" for item in conflicted))
+            text += "\n同一指标存在多来源数值冲突，未展示确定数值：" + "、".join(labels) + "。"
         if any(item.completeness_status == "partial" for item in self.items):
             text += "\n本次数据不完整；未列出的指标不能视为零值或正常。"
         if self.warnings:

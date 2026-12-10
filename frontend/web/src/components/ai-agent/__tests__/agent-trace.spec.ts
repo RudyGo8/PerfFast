@@ -68,4 +68,66 @@ describe("agent trace", () => {
     });
     expect(wrapper.text()).toContain("智标正在执行");
   });
+
+  it("shows a normal result summary and keeps technical details in the advanced layer", () => {
+    const wrapper = mountTrace({
+      pending: false,
+      evidence: [
+        {
+          metric: "销售额",
+          subject: "A1",
+          value: "120",
+          unit: "万",
+          verification_status: "verified",
+        },
+      ],
+      trace: {
+        agents: ["manager", "index"],
+        execution_level: "L2",
+        plan_mode: "fast",
+        model: "glm-5.3",
+        duration_ms: 1500,
+        token_usage: { model: "glm-5.3", total_tokens: 321 },
+        budget: {
+          max_models: 12,
+          max_tools: 24,
+          max_tokens: 64000,
+          max_seconds: 180,
+          used: { models: 1, tools: 2, tokens: 321, seconds: 1.5 },
+        },
+        deduped_steps: 1,
+        grounding: "fallback_error",
+        memory: {
+          retrieved: 3,
+          matched: 2,
+          injected: 1,
+          filtered: 1,
+          source_invalid: 1,
+          cited: 1,
+          tokens: 45,
+          vector_used: false,
+          items: [
+            {
+              memory_id: "m1",
+              title: "报表单位",
+              kind: "semantic",
+              scope: "personal",
+              trust_level: "user_confirmed",
+              version: 1,
+              score: 1,
+            },
+          ],
+        },
+      },
+    });
+    const text = wrapper.text();
+    expect(text).toContain("由 智汇、智标 完成");
+    expect(text).toContain("证据 1 项");
+    expect(text).toContain("回答模型异常");
+    expect(text).toContain("L2 · 跨域协作");
+    expect(text).toContain("模型 1 次 · 工具 2 次");
+    expect(text).toContain("模型 1/12");
+    expect(text).toContain("来源失效 1");
+    expect(text).toContain("1 个只读步骤复用了已有结果");
+  });
 });

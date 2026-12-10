@@ -231,12 +231,13 @@ onMounted(load);
 }
 
 .knowledge-status span {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: #64748b;
 }
 
 .knowledge-status strong {
-  font-size: 20px;
+  font-size: var(--font-size-h2);
+  line-height: var(--line-height-title);
   color: #13a894;
 }
 
@@ -244,7 +245,7 @@ onMounted(load);
   max-height: 200px;
   padding: 8px 12px;
   overflow-y: auto;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.6;
   word-break: break-all;
   white-space: pre-wrap;

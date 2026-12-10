@@ -55,7 +55,7 @@
                 >
                   <!-- 前缀：协议（如 ftp://、oss://），点击回到最外层 -->
                   <span
-                    class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-[13px] text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
+                    class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-data text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
                     title="点击回到最外层"
                     @click="goOuter"
                     >{{ pathPrefix }}</span
@@ -107,7 +107,7 @@
                   />
                   <!-- 后缀：存储路径按钮，点击回到存储根目录 -->
                   <span
-                    class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-[13px] text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
+                    class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-data text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
                     title="点击回到存储根目录（FTP/SFTP 登录目录、对象存储桶根，不带路径前缀）"
                     @click="goRoot"
                     >存储路径</span
@@ -210,11 +210,11 @@
                 v-loading="activeTab.loading"
                 class="min-h-0 flex-1"
               >
-                <div class="mb-2 text-[13px] text-[#909399]">存储桶（账号下全部，点击进入）</div>
+                <div class="mb-2 text-data text-[#909399]">存储桶（账号下全部，点击进入）</div>
                 <div
                   v-for="b in objectBuckets"
                   :key="b"
-                  class="flex cursor-pointer items-center gap-2.5 rounded-lg border border-(--el-border-color) px-3.5 py-3 text-[13px] transition-colors hover:border-(--el-color-primary) hover:bg-(--el-fill-color-light)"
+                  class="flex cursor-pointer items-center gap-2.5 rounded-lg border border-(--el-border-color) px-3.5 py-3 text-data transition-colors hover:border-(--el-color-primary) hover:bg-(--el-fill-color-light)"
                   :title="`进入存储桶 ${b}`"
                   @click="enterBucket(b)"
                 >
@@ -345,7 +345,7 @@
               <!-- 状态栏 + 游标分页（桶列表最外层不显示） -->
               <div
                 v-if="!activeTab?.browseBuckets"
-                class="mt-2.5 flex shrink-0 items-center gap-2 text-[13px] text-[#606266]"
+                class="mt-2.5 flex shrink-0 items-center gap-2 text-data text-[#606266]"
               >
                 <span>当前页 {{ entries.length }} 项 · 第 {{ pageNo }} 页</span>
                 <span v-if="selectedRows.length" class="text-(--el-color-primary)"
@@ -430,7 +430,7 @@
         @close="shareDialog.visible = false"
       >
         <div class="inline-flex items-center gap-2">
-          <span class="text-[13px] text-[#909399]">有效期</span>
+          <span class="text-data text-[#909399]">有效期</span>
           <el-radio-group v-model="shareDialog.expireSeconds">
             <el-radio v-for="opt in shareExpireOptions" :key="opt.value" :value="opt.value">{{
               opt.label
@@ -468,7 +468,7 @@
         @confirm="confirmPickDir"
       >
         <div class="mb-2 inline-flex w-full items-center gap-2">
-          <span class="text-[13px] text-[#909399]">目标目录</span>
+          <span class="text-data text-[#909399]">目标目录</span>
           <div
             class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded px-2 text-xs text-(--el-text-color-regular)"
             :title="dirPicker.dir || '（最外层）'"
@@ -496,7 +496,7 @@
               <div
                 v-for="e in dirPicker.entries"
                 :key="e.name"
-                class="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] hover:bg-(--el-color-primary-light-9)"
+                class="flex cursor-pointer items-center gap-2 px-3 py-2 text-data hover:bg-(--el-color-primary-light-9)"
                 :title="`进入 ${e.name}`"
                 @click="pickerEnter(e.name || '')"
               >
@@ -1675,7 +1675,7 @@ onMounted(async () => {
 
 /* 路径地址栏面包屑：压缩字号/分隔符间距，与 h-7 地址栏垂直对齐 */
 .path-breadcrumb {
-  --el-breadcrumb-font-size: 12px;
+  --el-breadcrumb-font-size: var(--font-size-caption);
   --el-breadcrumb-separator-margin: 0 2px;
 }
 
@@ -1685,7 +1685,7 @@ onMounted(async () => {
 
 .path-breadcrumb :deep(.el-breadcrumb__inner),
 .path-breadcrumb :deep(.el-breadcrumb__inner a) {
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
   line-height: 24px;
 }
 

@@ -21,7 +21,10 @@ from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.contract.contract_schema import (
+    ContractApprovalTargetEditSchema,
     ContractApproveSchema,
+    ContractBatchSubmitSchema,
+    ContractQueryParam,
     ContractRejectSchema,
     ContractSignInitiateSchema,
     ContractSignSchema,
@@ -210,7 +213,6 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
     emt = _auth(data, data.emt, kind="role", role_code="emt")
     ops = _auth(data, data.ops, kind="role", role_code="president_office_ops")
     coo = _auth(data, data.coo, kind="role", role_code="coo")
-    ceo = _auth(data, data.ceo, kind="role", role_code="ceo")
     party_a = _auth(data, data.emt, kind="role", role_code="contract_party_a")
 
     async with maker() as db, db.begin():
@@ -231,14 +233,34 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
                 ],
             )
         )
+        # 战略承接行由后端自动带入，提交前必须把权重补齐（权重合计仍为 100）
+        payload = [
+            ContractTargetInSchema(
+                id=target.id,
+                uuid=target.uuid,
+                source=target.source,
+                strategy_name=target.strategy_name,
+                index_name=target.index_name,
+                index_type=target.index_type,
+                attribute=target.attribute,
+                measure_dimension=target.measure_dimension,
+                annual_target=target.annual_target,
+                weight="100" if target.source == "manual" else "0",
+                strategy_level2_id=target.strategy_level2_id,
+            )
+            for target in detail.targets
+        ]
+        detail = await service.save_targets(
+            ContractTargetSaveSchema(
+                contract_id=detail.id,
+                dept_id=data.dept_id,
+                period_id=data.period_id,
+                targets=payload,
+            )
+        )
         detail = await service.submit(ContractSubmitSchema(contract_id=detail.id))
-        assert detail.approval_status == "pending_review"
+        assert detail.approval_status == "pending_emt"
         contract_id = detail.id
-
-    async with maker() as db, db.begin():
-        approved = await ContractService(ops, db).approve(ContractApproveSchema(contract_id=contract_id))
-    assert approved.approval_status == "pending_emt"
-    assert approved.targets[0].weight == "100"
 
     async with maker() as db, db.begin():
         rejected = await ContractService(emt, db).reject(
@@ -248,16 +270,49 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
 
     async with maker() as db, db.begin():
         resubmitted = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=contract_id))
-    assert resubmitted.approval_status == "pending_review" and resubmitted.submit_count == 1
+    assert resubmitted.approval_status == "pending_emt" and resubmitted.submit_count == 1
 
+    manual_target = next(target for target in resubmitted.targets if target.source == "manual")
     async with maker() as db, db.begin():
-        assert (await ContractService(ops, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_emt"
+        reviewed = await ContractService(emt, db).approve(
+            ContractApproveSchema(
+                contract_id=contract_id,
+                target_edits=[
+                    ContractApprovalTargetEditSchema(
+                        id=manual_target.id,
+                        annual_target="110%",
+                        measure_dimension="审批期修订后的定义",
+                    )
+                ],
+            )
+        )
+    assert reviewed.approval_status == "pending_review"
+    assert reviewed.targets[0].weight == "100"
+    assert reviewed.targets[0].annual_target == "110%"
+    emt_record = next(
+        record
+        for record in reviewed.approval_records
+        if record.node == "emt" and record.action == "approve"
+    )
+    assert {diff["field"] for diff in (emt_record.target_diffs or [])} == {
+        "annual_target",
+        "measure_dimension",
+    }
     async with maker() as db, db.begin():
-        assert (await ContractService(emt, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_coo"
+        # 运营初审 → 进入「运营提交 COO」节点，状态仍投影为 pending_review
+        assert (await ContractService(ops, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_review"
     async with maker() as db, db.begin():
-        assert (await ContractService(coo, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_ceo"
+        # 运营初审通过后进入缓冲池，当前待办节点为 coo_submit；批量提交才推进 COO
+        buffer_page = await ContractService(ops, db).coo_buffer(1, 10, ContractQueryParam())
+        buffered = next(item for item in buffer_page.items if item.id == contract_id)
+        assert buffered.current_node == "coo_submit"
+        result = await ContractService(ops, db).batch_submit_coo(
+            ContractBatchSubmitSchema(contract_ids=[contract_id])
+        )
+        assert result.submitted == [contract_id]
+        assert (await ContractService(ops, db).detail(contract_id)).approval_status == "pending_coo"
     async with maker() as db, db.begin():
-        signed_ready = await ContractService(ceo, db).approve(ContractApproveSchema(contract_id=contract_id))
+        signed_ready = await ContractService(coo, db).approve(ContractApproveSchema(contract_id=contract_id))
     assert signed_ready.approval_status == "ceo_approved" and signed_ready.sign_status == "unsigned"
 
     # 审批通过后由总裁办运营显式发起签约

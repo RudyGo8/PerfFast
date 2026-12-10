@@ -21,6 +21,8 @@ from .contract_schema import (
     ContractApproveSchema,
     ContractArchiveOutSchema,
     ContractArchiveSchema,
+    ContractBatchSubmitOutSchema,
+    ContractBatchSubmitSchema,
     ContractDetailOutSchema,
     ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
@@ -140,6 +142,27 @@ async def get_pending_approval_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).pending_approval(page_no=page.page_no, page_size=page.page_size, search=search)
     return SuccessResponse(data=result, msg="查询待审批合约成功")
+
+
+@ContractRouter.get("/coo-buffer", summary="查询已初审待提交 COO 缓冲池", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])
+async def get_contract_coo_buffer_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    page: Annotated[PaginationQueryParam, Depends()],
+    search: Annotated[ContractQueryParam, Query(description="缓冲池查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).coo_buffer(page_no=page.page_no, page_size=page.page_size, search=search)
+    return SuccessResponse(data=result, msg="查询缓冲池成功")
+
+
+@ContractRouter.post("/coo-buffer/batch-submit", summary="批量提交 COO 审批", response_model=ResponseSchema[ContractBatchSubmitOutSchema])
+async def batch_submit_contract_coo_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractBatchSubmitSchema, Body(description="批量提交请求")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).batch_submit_coo(data)
+    return SuccessResponse(data=result, msg="批量提交完成")
 
 
 @ContractRouter.get("/pending-sign", summary="查询待签约合约", response_model=ResponseSchema[PageResultSchema[ContractOutSchema]])

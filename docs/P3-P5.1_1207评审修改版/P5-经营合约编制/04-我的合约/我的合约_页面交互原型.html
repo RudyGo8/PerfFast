@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>我的合约 · 页面交互原型（1209评审修改版）</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #e4e7ed;
+      --text: #303133;
+      --text-sub: #606266;
+      --text-muted: #909399;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --success: #16a34a;
+      --success-soft: #dcfce7;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+      --purple: #7c3aed;
+      --purple-soft: #f3e8ff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+    .proto-bar { background: #1e293b; color: #f8fafc; padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; position: sticky; top: 0; z-index: 50; }
+    .proto-bar .title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+    .proto-bar .badge { background: #334155; color: #93c5fd; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+    .role-switcher { display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: wrap; }
+    .role-btn { background: #334155; color: #cbd5e1; border: 1px solid #475569; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; transition: all .15s; }
+    .role-btn:hover { background: #475569; }
+    .role-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    .container { max-width: 1420px; margin: 0 auto; padding: 18px 24px 48px; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .filter-item { display: flex; align-items: center; gap: 6px; }
+    .filter-item label { font-size: 12px; color: var(--text-sub); white-space: nowrap; }
+    .filter-bar select, .filter-bar input { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: #fff; color: var(--text); }
+    .filter-bar select { min-width: 132px; }
+    .filter-bar input { min-width: 180px; }
+
+    .btn { padding: 6px 13px; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text); display: inline-flex; align-items: center; gap: 5px; transition: all .15s; }
+    .btn:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-sm { padding: 4px 9px; font-size: 12px; }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-success { background: var(--success); color: #fff; border-color: var(--success); }
+    .btn-success:hover:not(:disabled) { background: #15803d; }
+    .btn-warn { background: var(--warning); color: #fff; border-color: var(--warning); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 11px 12px; background: #f8fafc; color: var(--text-sub); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; white-space: nowrap; }
+    tr:hover td { background: #f8fafc; }
+
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .tag-blue { background: var(--primary-soft); color: var(--primary); }
+    .tag-warn { background: var(--warning-soft); color: var(--warning); }
+    .tag-success { background: var(--success-soft); color: var(--success); }
+    .tag-danger { background: var(--danger-soft); color: var(--danger); }
+    .tag-purple { background: var(--purple-soft); color: var(--purple); }
+    .tag-gray { background: #f1f5f9; color: #475569; }
+    .ver-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; font-weight: 600; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; }
+    .ver-pill.v2 { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .op-group { display: inline-flex; gap: 6px; align-items: center; }
+
+    .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: none; z-index: 100; }
+    .overlay.show { display: flex; justify-content: flex-end; }
+    .drawer { width: 820px; max-width: 96vw; background: #fff; height: 100%; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); }
+    .drawer.wide { width: 1080px; }
+    .drawer-header { padding: 15px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .drawer-body { padding: 18px 20px; overflow-y: auto; flex: 1; }
+    .drawer-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: #f8fafc; gap: 10px; flex-wrap: wrap; }
+
+    .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+    .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 9px 12px; }
+    .meta-box .k { font-size: 12px; color: var(--text-muted); }
+    .meta-box .v { font-size: 14px; font-weight: 600; margin-top: 2px; }
+
+    .detail-table td, .detail-table th { white-space: normal; font-size: 12.5px; padding: 9px 10px; }
+    .edit-input, .edit-select { width: 100%; padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12.5px; color: var(--text); background: #fff; }
+    .edit-input:focus, .edit-select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14); }
+    .edit-input.changed, .edit-select.changed { border-color: var(--success); background: #f0fdf4; }
+
+    .mode-tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 16px; gap: 4px; }
+    .mode-tab { padding: 9px 16px; font-size: 13px; font-weight: 600; color: var(--text-sub); cursor: pointer; border-bottom: 2px solid transparent; background: none; border-top: none; border-left: none; border-right: none; }
+    .mode-tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+    .node-switcher { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+    .node-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; cursor: pointer; background: #fff; transition: all .15s; }
+    .node-card:hover { border-color: #93c5fd; }
+    .node-card.active { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 1px var(--primary); }
+    .node-card .n-title { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+    .node-card .n-sub { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+
+    .diff-del { display: inline-block; background: #fee2e2; color: #991b1b; text-decoration: line-through; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+    .diff-add { display: inline-block; background: #dcfce7; color: #166534; font-weight: 600; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+    .diff-arrow { color: var(--text-muted); margin: 0 4px; font-size: 11px; }
+    .row-changed { background: #fafdfb; }
+    .weight-bar { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border-radius: 6px; font-size: 13px; margin: 10px 0 14px; }
+    .weight-ok { background: var(--success-soft); color: #166534; }
+    .weight-err { background: var(--danger-soft); color: #991b1b; }
+
+    .timeline-item { border-left: 2px solid #cbd5e1; padding: 0 0 12px 14px; position: relative; font-size: 12.5px; }
+    .timeline-item::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--success); position: absolute; left: -5px; top: 4px; }
+
+    .empty-row { text-align: center; padding: 36px 12px; color: var(--text-muted); }
+    .toast { position: fixed; bottom: 24px; right: 24px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; z-index: 200; max-width: 520px; }
+  </style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="title">
+      <span>P5 经营合约编制 · 我的合约</span>
+      <span class="badge">1209评审修改版 · 签约双方个人视图</span>
+    </div>
+    <div class="role-switcher">
+      <span>切换体验角色（运营/高层/管理员全量视角统一走「合约总表」）：</span>
+      <button class="role-btn active" onclick="setRole('party_b', this)">被考核人 / 签约乙方（陈明 · 本部门）</button>
+      <button class="role-btn" onclick="setRole('party_a', this)">签约甲方（宋晓天 · 分管部门）</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- 顶部筛选栏 -->
+    <div class="card">
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label>考核周期</label>
+          <select id="fCycle" onchange="render()">
+            <option value="">全部周期</option>
+            <option value="2026H1" selected>2026H1</option>
+            <option value="2025H2">2025H2</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label>审批状态</label>
+          <select id="fApprove" onchange="render()">
+            <option value="">全部审批状态</option>
+            <option value="审批通过">审批通过</option>
+            <option value="变更审批中">变更审批中</option>
+            <option value="审批中">审批中</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label>签约状态</label>
+          <select id="fSign" onchange="render()">
+            <option value="">全部签约状态</option>
+            <option value="已归档生效">已归档生效</option>
+            <option value="待甲方签约">待甲方签约</option>
+            <option value="待乙方签约">待乙方签约</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label>部门/签署人</label>
+          <input type="text" id="fKeyword" placeholder="输入部门 / 乙方 / 甲方..." oninput="render()" />
+        </div>
+        <button class="btn" onclick="resetFilters()">重置</button>
+        <button class="btn btn-primary" onclick="render()">查询</button>
+      </div>
+    </div>
+
+    <!-- 主列表：严格独立列，无合约编号、无导出PDF、无季度跟踪 -->
+    <div class="card" style="padding:0;overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>周期</th>
+            <th>考核部门</th>
+            <th>指标数</th>
+            <th>审批状态</th>
+            <th>签约状态</th>
+            <th>版本</th>
+            <th>签约乙方</th>
+            <th>签约甲方</th>
+            <th>生效时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 查看详情抽屉 -->
+  <div class="overlay" id="detailOverlay" onclick="if(event.target===this) closeDetail()">
+    <div class="drawer">
+      <div class="drawer-header">
+        <strong id="detailTitle">合约详情</strong>
+        <button class="btn btn-sm" onclick="closeDetail()">关闭</button>
+      </div>
+      <div class="drawer-body" id="detailBody"></div>
+    </div>
+  </div>
+
+  <!-- 历史版本对比抽屉 -->
+  <div class="overlay" id="historyOverlay" onclick="if(event.target===this) closeHistory()">
+    <div class="drawer wide">
+      <div class="drawer-header">
+        <strong id="historyTitle">历史版本对比</strong>
+        <button class="btn btn-sm" onclick="closeHistory()">关闭</button>
+      </div>
+      <div class="drawer-body" id="historyBody"></div>
+    </div>
+  </div>
+
+  <!-- 核心新功能：申请签后变更 + 模拟审批节点 Diff 对比视角抽屉 -->
+  <div class="overlay" id="amendOverlay" onclick="if(event.target===this) closeAmend()">
+    <div class="drawer wide">
+      <div class="drawer-header">
+        <div>
+          <strong id="amendTitle">申请签后变更</strong>
+          <span class="tag tag-blue" id="amendVerBadge" style="margin-left:8px;"></span>
+        </div>
+        <button class="btn btn-sm" onclick="closeAmend()">关闭</button>
+      </div>
+      <div class="drawer-body" id="amendBody"></div>
+      <div class="drawer-footer" id="amendFooter"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentRole = 'party_b';
+    let activeContractId = null;
+    let amendTab = 'edit'; // 'edit' | 'diff'
+    let activeApprovalNode = 'emt'; // 'emt' | 'ops' | 'coo'
+    let onlyChangedDiff = false;
+    let amendDraft = [];
+    let amendReason = '';
+    let approvalProgress = { emt: 'pending', ops: 'waiting', coo: 'waiting' };
+
+    const contracts = [
+      {
+        uid: 1, cycle: '2026H1', dept: '华东销售部', partyB: '陈明', partyA: '宋晓天',
+        approveStatus: '审批通过', signStatus: '已归档生效', version: 2,
+        effectiveTime: '2026-12-06 16:40',
+        items: [
+          { type: '战略指标', name: '核心大客户AI解决方案签约数', formula: '当期新签单笔≥200万的AI项目数', attr: '正向', target: '≥ 12 家', weight: 25, source: '战略管理部' },
+          { type: '财务指标', name: '年度营业收入达成率', formula: '实际确认营收 / 预算营收 × 100%', attr: '正向', target: '1.8 亿元', weight: 45, source: '财务部（ERP）' },
+          { type: '业务指标', name: '大客户季度续费率', formula: '到期续费客户数 / 到期应续客户数', attr: '正向', target: '≥ 92%', weight: 20, source: 'CRM系统' },
+          { type: '团队管理指标', name: '关键岗位核心人才保留率', formula: '1 - 核心岗主动离职率', attr: '门槛值', target: '≥ 95%', weight: 10, source: '人力资源部' }
+        ],
+        historySnapshots: [
+          {
+            version: 1, effectiveTime: '2026-11-28 15:10', reason: '2026H1 首次签署归档版本',
+            items: [
+              { type: '战略指标', name: '核心大客户AI解决方案签约数', formula: '当期新签单笔≥200万的AI项目数', attr: '正向', target: '≥ 10 家', weight: 25, source: '战略管理部' },
+              { type: '财务指标', name: '年度营业收入达成率', formula: '实际确认营收 / 预算营收 × 100%', attr: '正向', target: '1.7 亿元', weight: 45, source: '财务部（ERP）' },
+              { type: '业务指标', name: '大客户季度续费率', formula: '到期续费客户数 / 到期应续客户数', attr: '正向', target: '≥ 90%', weight: 20, source: 'CRM系统' },
+              { type: '团队管理指标', name: '关键岗位核心人才保留率', formula: '1 - 核心岗主动离职率', attr: '门槛值', target: '≥ 95%', weight: 10, source: '人力资源部' }
+            ]
+          }
+        ],
+        timeline: [
+          '2026-12-06 16:40 · 宋晓天（甲方）完成 2.0 版重签，归档生效并更新 targets 目标表',
+          '2026-12-06 14:15 · 陈明（乙方）完成 2.0 版电子签署',
+          '2026-12-05 18:00 · 孔繁斌（COO）终审通过签后变更申请（1.0 → 2.0）',
+          '2026-11-28 15:10 · 1.0 版首次双签归档生效'
+        ]
+      },
+      {
+        uid: 2, cycle: '2026H1', dept: '大客户解决方案部', partyB: '陈明', partyA: '宋晓天',
+        approveStatus: '审批通过', signStatus: '已归档生效', version: 1,
+        effectiveTime: '2026-12-03 11:20',
+        items: [
+          { type: '战略指标', name: '行业标杆解决方案落地数', formula: '当期验收通过的行业标杆案例数', attr: '正向', target: '≥ 8 家', weight: 40, source: '战略管理部' },
+          { type: '财务指标', name: '方案毛利率', formula: '(方案收入 - 交付成本) / 方案收入', attr: '正向', target: '≥ 42%', weight: 30, source: '财务部（ERP）' },
+          { type: '业务指标', name: '售前方案中标率', formula: '中标项目数 / 参与投标总数', attr: '正向', target: '≥ 38%', weight: 20, source: 'CRM系统' },
+          { type: '团队管理指标', name: '核心售前专家保留率', formula: '期末在职专家 / 期初专家数', attr: '门槛值', target: '≥ 95%', weight: 10, source: '人力资源部' }
+        ],
+        historySnapshots: [],
+        timeline: [
+          '2026-12-03 11:20 · 宋晓天（甲方）完成签署，1.0 版归档生效',
+          '2026-12-02 16:10 · 陈明（乙方）完成电子签署',
+          '2026-12-01 10:00 · 孔繁斌（COO）终审通过'
+        ]
+      },
+      {
+        uid: 3, cycle: '2026H1', dept: '华南销售部', partyB: '林涛', partyA: '宋晓天',
+        approveStatus: '审批通过', signStatus: '待甲方签约', version: 1,
+        effectiveTime: '-',
+        items: [
+          { type: '战略指标', name: '华南重点行业突破客户数', formula: '当期新签重点行业客户数', attr: '正向', target: '≥ 10 家', weight: 25, source: '战略管理部' },
+          { type: '财务指标', name: '区域营收达成率', formula: '实际营收 / 目标营收', attr: '正向', target: '1.5 亿元', weight: 45, source: '财务部（ERP）' },
+          { type: '业务指标', name: '回款及时率', formula: '按期回款金额 / 应收总额', attr: '正向', target: '≥ 93%', weight: 20, source: '财务部' },
+          { type: '团队管理指标', name: '销售骨干保留率', formula: '核心销售在职留存率', attr: '门槛值', target: '≥ 92%', weight: 10, source: '人力资源部' }
+        ],
+        historySnapshots: [],
+        timeline: [
+          '2026-12-07 09:40 · 林涛（乙方）已完成签署，等待甲方（宋晓天）签署'
+        ]
+      },
+      {
+        uid: 4, cycle: '2025H2', dept: '华东销售部', partyB: '陈明', partyA: '宋晓天',
+        approveStatus: '审批通过', signStatus: '已归档生效', version: 1,
+        effectiveTime: '2025-07-10 17:05',
+        items: [
+          { type: '战略指标', name: '重点客户数字化签约数', formula: '当期新签数字化大单数', attr: '正向', target: '≥ 8 家', weight: 30, source: '战略管理部' },
+          { type: '财务指标', name: '半年度营业收入', formula: 'ERP 确认营收总额', attr: '正向', target: '1.4 亿元', weight: 45, source: '财务部（ERP）' },
+          { type: '业务指标', name: '老客户续费率', formula: '到期续费率', attr: '正向', target: '≥ 90%', weight: 15, source: 'CRM系统' },
+          { type: '团队管理指标', name: '核心人才保留率', formula: '1 - 核心岗离职率', attr: '门槛值', target: '≥ 94%', weight: 10, source: '人力资源部' }
+        ],
+        historySnapshots: [],
+        timeline: ['2025-07-10 17:05 · 2025H2 合约 1.0 版双签归档生效']
+      }
+    ];
+
+    function formatVer(v) { return Number(v).toFixed(1); }
+
+    function setRole(role, btn) {
+      currentRole = role;
+      document.querySelectorAll('.role-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      render();
+      showToast('已切换体验角色：' + btn.textContent);
+    }
+
+    function resetFilters() {
+      document.getElementById('fCycle').value = '2026H1';
+      document.getElementById('fApprove').value = '';
+      document.getElementById('fSign').value = '';
+      document.getElementById('fKeyword').value = '';
+      render();
+    }
+
+    function approveTag(st) {
+      if (st === '审批通过') return `<span class="tag tag-success">${st}</span>`;
+      if (st === '变更审批中') return `<span class="tag tag-purple">${st}</span>`;
+      return `<span class="tag tag-blue">${st}</span>`;
+    }
+
+    function signTag(st) {
+      if (st === '已归档生效') return `<span class="tag tag-success">${st}</span>`;
+      if (st === '待甲方签约') return `<span class="tag tag-blue">${st}</span>`;
+      return `<span class="tag tag-warn">${st}</span>`;
+    }
+
+    function render() {
+      const fCycle = document.getElementById('fCycle').value;
+      const fApprove = document.getElementById('fApprove').value;
+      const fSign = document.getElementById('fSign').value;
+      const kw = document.getElementById('fKeyword').value.trim().toLowerCase();
+
+      const list = contracts.filter(c => {
+        if (currentRole === 'party_b' && c.partyB !== '陈明') return false;
+        if (currentRole === 'party_a' && c.partyA !== '宋晓天') return false;
+        if (fCycle && c.cycle !== fCycle) return false;
+        if (fApprove && c.approveStatus !== fApprove) return false;
+        if (fSign && c.signStatus !== fSign) return false;
+        if (kw && ![c.dept, c.partyB, c.partyA].some(v => v.toLowerCase().includes(kw))) return false;
+        return true;
+      });
+
+      if (!list.length) {
+        document.getElementById('tableBody').innerHTML = `<tr><td colspan="10" class="empty-row">当前条件下暂无合约记录</td></tr>`;
+        return;
+      }
+
+      document.getElementById('tableBody').innerHTML = list.map(c => {
+        const canAmend = c.signStatus === '已归档生效' && c.cycle === '2026H1';
+        return `
+          <tr>
+            <td><b>${c.cycle}</b></td>
+            <td><b>${c.dept}</b></td>
+            <td>${c.items.length} 项</td>
+            <td>${approveTag(c.approveStatus)}</td>
+            <td>${signTag(c.signStatus)}</td>
+            <td><span class="ver-pill ${c.version > 1 ? 'v2' : ''}">${formatVer(c.version)}</span></td>
+            <td>${c.partyB}</td>
+            <td>${c.partyA}</td>
+            <td style="font-size:12px;color:var(--text-muted);">${c.effectiveTime}</td>
+            <td>
+              <div class="op-group">
+                <button class="btn btn-sm" onclick="openDetail(${c.uid})">查看详情</button>
+                <button class="btn btn-sm" onclick="openHistory(${c.uid})">历史版本对比</button>
+                <button class="btn btn-sm btn-primary" ${canAmend ? '' : 'disabled title="仅当期已归档生效合约可申请签后变更"'} onclick="openAmend(${c.uid})">申请签后变更</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openDetail(uid) {
+      const c = contracts.find(x => x.uid === uid);
+      document.getElementById('detailTitle').textContent = `${c.cycle} · ${c.dept} 正式经营合约（版本 ${formatVer(c.version)}）`;
+      document.getElementById('detailBody').innerHTML = `
+        <div class="meta-grid">
+          <div class="meta-box"><div class="k">考核周期 / 部门</div><div class="v">${c.cycle} · ${c.dept}</div></div>
+          <div class="meta-box"><div class="k">当前生效版本</div><div class="v">${formatVer(c.version)}</div></div>
+          <div class="meta-box"><div class="k">签约乙方 / 甲方</div><div class="v">${c.partyB} / ${c.partyA}</div></div>
+          <div class="meta-box"><div class="k">生效时间</div><div class="v" style="font-size:12.5px;">${c.effectiveTime}</div></div>
+        </div>
+        <h4 style="font-size:14px;margin-bottom:10px;">冻结指标明细（权重合计 100%）</h4>
+        <table class="detail-table" style="margin-bottom:18px;">
+          <thead>
+            <tr>
+              <th>指标类型</th><th>指标名称</th><th>定义与计算公式</th><th>属性</th><th>目标值</th><th>权重</th><th>取数源</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${c.items.map(i => `
+              <tr>
+                <td>${i.type}</td>
+                <td><b>${i.name}</b></td>
+                <td style="color:var(--text-sub);">${i.formula}</td>
+                <td><span class="tag tag-gray">${i.attr}</span></td>
+                <td><b>${i.target}</b></td>
+                <td><b>${i.weight}%</b></td>
+                <td style="color:var(--text-muted);">${i.source}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+        <h4 style="font-size:14px;margin-bottom:10px;">审批与签署生效轨迹</h4>
+        <div>${c.timeline.map(t => `<div class="timeline-item">${t}</div>`).join('')}</div>
+      `;
+      document.getElementById('detailOverlay').classList.add('show');
+    }
+    function closeDetail() { document.getElementById('detailOverlay').classList.remove('show'); }
+
+    function openHistory(uid) {
+      const c = contracts.find(x => x.uid === uid);
+      document.getElementById('historyTitle').textContent = `历史版本对比 · ${c.dept}（当前版本 ${formatVer(c.version)}）`;
+      if (!c.historySnapshots.length) {
+        document.getElementById('historyBody').innerHTML = `
+          <div style="padding:32px;text-align:center;color:var(--text-muted);background:#f8fafc;border-radius:8px;border:1px dashed var(--border);">
+            该合约目前仅有首次归档版本 <b>${formatVer(c.version)}</b>，暂无历史变更版本可对比。<br/>
+            <span style="font-size:12px;">提示：点击「申请签后变更」并模拟审批通过重签后，将生成 <b>${formatVer(c.version + 1)}</b> 版本并自动保留 <b>${formatVer(c.version)}</b> 历史快照。</span>
+          </div>
+        `;
+      } else {
+        const prev = c.historySnapshots[c.historySnapshots.length - 1];
+        document.getElementById('historyBody').innerHTML = `
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:14px;">
+            对比版本：<b>${formatVer(prev.version)}（${prev.effectiveTime}）</b> → <b>${formatVer(c.version)}（${c.effectiveTime}，当前生效）</b>
+          </div>
+          ${renderDiffTable(prev.items, c.items, false)}
+        `;
+      }
+      document.getElementById('historyOverlay').classList.add('show');
+    }
+    function closeHistory() { document.getElementById('historyOverlay').classList.remove('show'); }
+
+    function openAmend(uid) {
+      activeContractId = uid;
+      const c = contracts.find(x => x.uid === uid);
+      amendDraft = c.items.map(i => ({ ...i }));
+      // 预置一项典型修改演示，方便评审直接体验 Diff，同时用户可任意自由编辑
+      amendReason = '因2026Q2华东区新增战略大客户攻坚专项，需同步上调AI方案签约目标并微调部分指标权重。';
+      amendTab = 'edit';
+      activeApprovalNode = 'emt';
+      onlyChangedDiff = false;
+      approvalProgress = { emt: 'pending', ops: 'waiting', coo: 'waiting' };
+
+      document.getElementById('amendTitle').textContent = `申请签后变更 · ${c.cycle} ${c.dept}`;
+      document.getElementById('amendVerBadge').textContent = `当前版本 ${formatVer(c.version)} → 预计生成 ${formatVer(c.version + 1)}`;
+      renderAmendDrawer();
+      document.getElementById('amendOverlay').classList.add('show');
+    }
+    function closeAmend() { document.getElementById('amendOverlay').classList.remove('show'); }
+
+    function countChangedFields(origItems, newItems) {
+      let fieldCount = 0;
+      let rowCount = 0;
+      const fields = ['formula', 'attr', 'target', 'weight', 'source'];
+      origItems.forEach((o, i) => {
+        const n = newItems[i];
+        let rowDiff = false;
+        fields.forEach(f => {
+          if (String(o[f]) !== String(n[f])) {
+            fieldCount++;
+            rowDiff = true;
+          }
+        });
+        if (rowDiff) rowCount++;
+      });
+      return { fieldCount, rowCount };
+    }
+
+    function diffCell(oldVal, newVal, suffix = '') {
+      if (String(oldVal) === String(newVal)) {
+        return `<span>${newVal}${suffix}</span>`;
+      }
+      return `<div><span class="diff-del">${oldVal}${suffix}</span><span class="diff-arrow">→</span><span class="diff-add">${newVal}${suffix}</span></div>`;
+    }
+
+    function renderDiffTable(origItems, newItems, onlyChanged) {
+      const fields = ['formula', 'attr', 'target', 'weight', 'source'];
+      const rowsHtml = origItems.map((o, idx) => {
+        const n = newItems[idx];
+        const isRowChanged = fields.some(f => String(o[f]) !== String(n[f]));
+        if (onlyChanged && !isRowChanged) return '';
+        return `
+          <tr class="${isRowChanged ? 'row-changed' : ''}">
+            <td>
+              ${o.type}
+              ${isRowChanged ? `<div style="margin-top:4px;"><span class="tag tag-success">有变更</span></div>` : `<div style="margin-top:4px;"><span class="tag tag-gray">未变更</span></div>`}
+            </td>
+            <td><b>${o.name}</b></td>
+            <td>${diffCell(o.formula, n.formula)}</td>
+            <td>${diffCell(o.attr, n.attr)}</td>
+            <td>${diffCell(o.target, n.target)}</td>
+            <td>${diffCell(o.weight, n.weight, '%')}</td>
+            <td>${diffCell(o.source, n.source)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      if (!rowsHtml.trim()) {
+        return `<div style="padding:24px;text-align:center;color:var(--text-muted);background:#f8fafc;border-radius:8px;">当前尚未修改任何指标字段，请先在「① 填写变更内容」中修改目标值、权重或口径后再预览 Diff。</div>`;
+      }
+
+      return `
+        <table class="detail-table">
+          <thead>
+            <tr>
+              <th style="width:95px;">类型/状态</th>
+              <th style="width:150px;">指标名称</th>
+              <th>定义与计算公式（前 vs 后）</th>
+              <th style="width:105px;">属性</th>
+              <th style="width:130px;">目标值</th>
+              <th style="width:100px;">权重%</th>
+              <th style="width:120px;">取数源</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    }
+
+    function renderAmendDrawer() {
+      const c = contracts.find(x => x.uid === activeContractId);
+      const totalWeight = amendDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+      const stats = countChangedFields(c.items, amendDraft);
+
+      const tabsHtml = `
+        <div class="mode-tabs">
+          <button class="mode-tab ${amendTab === 'edit' ? 'active' : ''}" onclick="amendTab='edit';renderAmendDrawer();">
+            ① 填写变更内容（基于原合约在线编辑）
+          </button>
+          <button class="mode-tab ${amendTab === 'diff' ? 'active' : ''}" onclick="amendTab='diff';renderAmendDrawer();">
+            ② 模拟审批节点 Diff 对比视角（${stats.fieldCount} 处变更）
+          </button>
+        </div>
+      `;
+
+      let contentHtml = '';
+      if (amendTab === 'edit') {
+        contentHtml = `
+          <div style="font-size:12.5px;color:var(--text-sub);margin-bottom:10px;">
+            以下加载自当前生效版本（<b>${formatVer(c.version)}</b>），您可直接在线修改指标的目标值、权重%、定义公式、属性及取数源；修改后的字段将以绿框高亮标出。
+          </div>
+          <table class="detail-table">
+            <thead>
+              <tr>
+                <th style="width:95px;">指标类型</th>
+                <th style="width:150px;">指标名称</th>
+                <th>定义与计算公式</th>
+                <th style="width:88px;">属性</th>
+                <th style="width:110px;">目标值</th>
+                <th style="width:78px;">权重%</th>
+                <th style="width:120px;">取数源</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${amendDraft.map((item, idx) => {
+                const orig = c.items[idx];
+                const ch = f => String(orig[f]) !== String(item[f]) ? 'changed' : '';
+                return `
+                  <tr>
+                    <td>${item.type}</td>
+                    <td><b>${item.name}</b></td>
+                    <td><input class="edit-input ${ch('formula')}" value="${item.formula}" oninput="updateAmendField(${idx}, 'formula', this.value)" /></td>
+                    <td>
+                      <select class="edit-select ${ch('attr')}" onchange="updateAmendField(${idx}, 'attr', this.value)">
+                        <option value="正向" ${item.attr === '正向' ? 'selected' : ''}>正向</option>
+                        <option value="负向" ${item.attr === '负向' ? 'selected' : ''}>负向</option>
+                        <option value="门槛值" ${item.attr === '门槛值' ? 'selected' : ''}>门槛值</option>
+                      </select>
+                    </td>
+                    <td><input class="edit-input ${ch('target')}" value="${item.target}" oninput="updateAmendField(${idx}, 'target', this.value)" /></td>
+                    <td><input class="edit-input ${ch('weight')}" type="number" min="0" max="100" value="${item.weight}" oninput="updateAmendField(${idx}, 'weight', this.value)" /></td>
+                    <td><input class="edit-input ${ch('source')}" value="${item.source}" oninput="updateAmendField(${idx}, 'source', this.value)" /></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+
+          <div class="weight-bar ${totalWeight === 100 ? 'weight-ok' : 'weight-err'}" id="amendWeightBar">
+            <span>权重合计实时校验：<b>${totalWeight}%</b> ｜ 已变更 <b>${stats.rowCount}</b> 项指标（共 <b>${stats.fieldCount}</b> 处字段）</span>
+            <span>${totalWeight === 100 ? '✓ 权重合计 = 100%，校验通过' : '✗ 权重合计必须严格等于 100%'}</span>
+          </div>
+
+          <label style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">变更原因 <span style="color:var(--danger);">*</span></label>
+          <textarea id="amendReasonInput" rows="3" style="width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;" placeholder="请详细说明签后变更的业务背景、调整依据及影响范围..." oninput="amendReason=this.value">${amendReason}</textarea>
+        `;
+      } else {
+        const nodeMeta = {
+          emt: { title: '分管EMT审批', person: '宋晓天（分管EMT）', desc: '核查业务目标合理性与战略对齐度' },
+          ops: { title: '总裁办运营审批', person: '高莉雯（总裁办运营）', desc: '核查指标口径规范性、权重配平与合规性' },
+          coo: { title: 'COO终审', person: '孔繁斌（COO）', desc: '最终审批签后变更并触发甲乙双方重签' }
+        };
+        const stBadge = st => st === 'approved'
+          ? '<span class="tag tag-success">已审批通过</span>'
+          : (st === 'pending' ? '<span class="tag tag-warn">当前待审核</span>' : '<span class="tag tag-gray">待前置流转</span>');
+
+        const curNode = nodeMeta[activeApprovalNode];
+        const curState = approvalProgress[activeApprovalNode];
+
+        contentHtml = `
+          <div style="font-size:12.5px;color:var(--text-sub);margin-bottom:10px;">
+            切换下方任意审批节点，体验该审核人在审批签后变更单时看到的 <b>「修改前 vs 修改后」红绿高亮 Diff 视图</b>：
+          </div>
+          <div class="node-switcher">
+            ${['emt', 'ops', 'coo'].map((key, i) => `
+              <div class="node-card ${activeApprovalNode === key ? 'active' : ''}" onclick="activeApprovalNode='${key}';renderAmendDrawer();">
+                <div class="n-title"><span>${i + 1}. ${nodeMeta[key].title}</span>${stBadge(approvalProgress[key])}</div>
+                <div class="n-sub">审核人：${nodeMeta[key].person}</div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12.5px;">
+            <div>
+              <b>当前视角：</b>${curNode.title}（${curNode.person}） · <span style="color:var(--text-sub);">${curNode.desc}</span>
+              <div style="margin-top:4px;color:var(--text-sub);"><b>申请变更原因：</b>${amendReason || '（未填写）'}</div>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;">
+              <input type="checkbox" ${onlyChangedDiff ? 'checked' : ''} onchange="onlyChangedDiff=this.checked;renderAmendDrawer();" /> 仅看有变更指标
+            </label>
+          </div>
+
+          ${renderDiffTable(c.items, amendDraft, onlyChangedDiff)}
+
+          <div style="margin-top:14px;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;font-size:12.5px;">
+            <div>
+              <b>审批流转闭环说明：</b>${curNode.title} 核对 Diff 无误点击通过后，依次流转至下一节点；<b>COO 终审通过</b>后触发甲乙双方重新签署，自动生成新版本 <b>${formatVer(c.version + 1)}</b> 并保留 <b>${formatVer(c.version)}</b> 历史快照。
+            </div>
+            <div>
+              ${curState === 'pending' ? `<button class="btn btn-sm btn-success" onclick="simulateNodeApprove('${activeApprovalNode}')">模拟「${curNode.title}」通过</button>` : ''}
+              ${curState === 'approved' ? `<span class="tag tag-success">✓ 该节点已通过</span>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      document.getElementById('amendBody').innerHTML = tabsHtml + contentHtml;
+
+      let footerHtml = `<span style="font-size:12px;color:var(--text-muted);">签后变更路径：分管EMT审批 → 总裁办运营审批 → COO终审 → 甲乙双签生效（生成新版本）</span><div style="display:flex;gap:8px;">`;
+      if (amendTab === 'edit') {
+        footerHtml += `
+          <button class="btn" onclick="closeAmend()">取消</button>
+          <button class="btn" onclick="amendTab='diff';renderAmendDrawer();">预览审批 Diff 视角</button>
+          <button class="btn btn-primary" id="btnSubmitAmend" ${totalWeight !== 100 ? 'disabled' : ''} onclick="submitAmendRequest()">提交签后变更申请</button>
+        `;
+      } else {
+        footerHtml += `
+          <button class="btn" onclick="amendTab='edit';renderAmendDrawer();">返回继续编辑</button>
+          <button class="btn" onclick="closeAmend()">关闭</button>
+        `;
+      }
+      footerHtml += `</div>`;
+      document.getElementById('amendFooter').innerHTML = footerHtml;
+    }
+
+    function updateAmendField(idx, field, val) {
+      amendDraft[idx][field] = field === 'weight' ? Number(val) : val;
+      const c = contracts.find(x => x.uid === activeContractId);
+      const totalWeight = amendDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+      const stats = countChangedFields(c.items, amendDraft);
+      const bar = document.getElementById('amendWeightBar');
+      const btn = document.getElementById('btnSubmitAmend');
+      if (bar) {
+        bar.className = 'weight-bar ' + (totalWeight === 100 ? 'weight-ok' : 'weight-err');
+        bar.innerHTML = `<span>权重合计实时校验：<b>${totalWeight}%</b> ｜ 已变更 <b>${stats.rowCount}</b> 项指标（共 <b>${stats.fieldCount}</b> 处字段）</span><span>${totalWeight === 100 ? '✓ 权重合计 = 100%，校验通过' : '✗ 权重合计必须严格等于 100%'}</span>`;
+      }
+      if (btn) btn.disabled = totalWeight !== 100;
+    }
+
+    function submitAmendRequest() {
+      const c = contracts.find(x => x.uid === activeContractId);
+      const totalWeight = amendDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+      if (totalWeight !== 100) {
+        showToast('权重合计必须严格等于 100%');
+        return;
+      }
+      const stats = countChangedFields(c.items, amendDraft);
+      if (stats.fieldCount === 0) {
+        showToast('请至少修改 1 项指标字段后再提交签后变更申请');
+        return;
+      }
+      if (!amendReason.trim()) {
+        showToast('请填写变更原因');
+        return;
+      }
+      amendTab = 'diff';
+      activeApprovalNode = 'emt';
+      approvalProgress = { emt: 'pending', ops: 'waiting', coo: 'waiting' };
+      renderAmendDrawer();
+      showToast('签后变更申请已提交！已为您切换至「审批节点 Diff 对比视角」，可模拟三级审批流转。');
+    }
+
+    function simulateNodeApprove(node) {
+      const c = contracts.find(x => x.uid === activeContractId);
+      if (node === 'emt') {
+        approvalProgress.emt = 'approved';
+        approvalProgress.ops = 'pending';
+        activeApprovalNode = 'ops';
+        renderAmendDrawer();
+        showToast('分管EMT审批已通过，流转至「总裁办运营审批」节点。');
+      } else if (node === 'ops') {
+        approvalProgress.ops = 'approved';
+        approvalProgress.coo = 'pending';
+        activeApprovalNode = 'coo';
+        renderAmendDrawer();
+        showToast('总裁办运营审批已通过，流转至「COO终审」节点。');
+      } else if (node === 'coo') {
+        approvalProgress.coo = 'approved';
+        // 归档旧版本快照并升级新版本
+        c.historySnapshots.push({
+          version: c.version,
+          effectiveTime: c.effectiveTime,
+          reason: '历史冻结快照',
+          items: c.items.map(i => ({ ...i }))
+        });
+        c.items = amendDraft.map(i => ({ ...i }));
+        c.version = c.version + 1;
+        c.effectiveTime = '2026-12-09 15:10';
+        c.approveStatus = '审批通过';
+        c.signStatus = '已归档生效';
+        c.timeline.unshift(`2026-12-09 15:10 · COO终审通过并完成甲乙双签，生效新版本 ${formatVer(c.version)}（变更原因：${amendReason}）`);
+        closeAmend();
+        render();
+        showToast(`COO终审通过且甲乙双方重签完成！合约已升级为 ${formatVer(c.version)} 版，旧版快照已保留（可点击「历史版本对比」查看）。`);
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 4500);
+    }
+
+    render();
+  </script>
+</body>
+</html>

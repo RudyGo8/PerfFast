@@ -18,7 +18,7 @@ from app.core.database import async_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.harness.artifact import Artifact, register_artifact_extractor
-from app.modules.ai.harness.evidence import EXTRACTORS, Fact, register_evidence_extractor
+from app.modules.ai.harness.evidence import EXTRACTORS, register_evidence_extractor
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
 from app.modules.perf.evaluation_ai.schema import (
     EvaluationAiQuery,
@@ -29,6 +29,7 @@ from app.modules.perf.evaluation_ai.schema import (
 from app.modules.perf.evaluation_ai.service import EvaluationAiService
 
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
+from .context import facts_extractor as _facts_extractor
 
 PERF_DOMAIN = frozenset({"perf"})
 _CONTEXT_TOOL = "perf_evaluation_context"
@@ -232,12 +233,6 @@ async def _brief(**kwargs) -> dict:
     except Exception as exc:
         logger.warning(f"绩效工具失败 tool={_BRIEF_TOOL} 错误类型={type(exc).__name__}")
         return error_payload(exc)
-
-
-def _facts_extractor(payload: dict):
-    for item in payload.get("facts") or []:
-        if isinstance(item, dict):
-            yield Fact.model_validate(item)
 
 
 def _severity(status: str) -> str:

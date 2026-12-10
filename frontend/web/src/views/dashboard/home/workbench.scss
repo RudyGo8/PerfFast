@@ -30,6 +30,7 @@
   margin: 0;
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
 }
 
 .workbench-heading h3 svg {
@@ -242,7 +243,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
   color: var(--stage-color);
   background: var(--el-bg-color);
   border: 2px solid var(--stage-color);
@@ -354,8 +355,9 @@
 
 .workbench-page-head h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--font-size-h2);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
 }
 
 .workbench-page-head p {
@@ -416,10 +418,10 @@
 }
 
 .workbench-kpi__value {
-  font-size: 28px;
+  font-size: var(--font-size-h1);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
+  line-height: var(--line-height-h1);
   color: var(--kpi-color);
 }
 
@@ -431,7 +433,7 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  font-size: 15px;
+  font-size: var(--font-size-body);
   color: var(--kpi-color);
   background: color-mix(in srgb, var(--kpi-color) 10%, var(--el-bg-color));
   border-radius: 9px;
@@ -472,6 +474,7 @@ html.dark .workbench-brief {
   margin: 0;
   font-size: var(--font-size-h3);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 
@@ -496,7 +499,7 @@ html.dark .workbench-brief {
 
 .workbench-brief__action svg {
   margin-left: 4px;
-  font-size: 14px;
+  font-size: var(--font-size-body);
 }
 
 /* 我的待办 + 快捷入口 */
@@ -595,7 +598,7 @@ html.dark .workbench-brief {
 
 .workbench-shortcut svg {
   flex-shrink: 0;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
 }
 
 @media (width < 1000px) {

@@ -392,7 +392,7 @@ function triggerCrop() {
   .title {
     padding-bottom: 10px;
     font-size: var(--font-size-h2);
-    font-weight: 500;
+    font-weight: var(--font-weight-medium);
   }
 
   .cutter-component {
@@ -445,7 +445,7 @@ function triggerCrop() {
   :deep(.dockBtn) {
     height: 26px;
     padding: 0 10px;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
     line-height: 26px;
     color: var(--el-color-primary) !important;
     background-color: var(--el-color-primary-light-9) !important;

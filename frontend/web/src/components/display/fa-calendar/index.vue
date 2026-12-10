@@ -213,8 +213,8 @@ const handleDeleteEvent = () => {
 }
 
 :deep(.el-calendar__title) {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
 }
 
 :deep(.el-calendar__header .el-button) {
@@ -228,7 +228,7 @@ const handleDeleteEvent = () => {
 :deep(.el-calendar-table thead th) {
   padding: 4px 0;
   font-size: var(--font-size-caption);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 :deep(.is-selected) {

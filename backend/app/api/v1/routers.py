@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.modules.ai.agent.controller import AgentRouter
 from app.modules.ai.config.controller import AiModelConfigRouter, AiPromptTemplateRouter
+from app.modules.ai.memory.controller import MemoryRouter
 from app.modules.ai.rag.controller import RagRouter
 from app.modules.common.file.controller import FileRouter
 from app.modules.generator.gencode.controller import GenRouter
@@ -89,7 +90,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         StorageTransferRouter,
         StorageWorkflowRouter,
     ],
-    "/ai": [AgentRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter],
+    "/ai": [AgentRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter, MemoryRouter],
     "/perf": [
         PerfDashboardRouter,
         DataCenterRouter,

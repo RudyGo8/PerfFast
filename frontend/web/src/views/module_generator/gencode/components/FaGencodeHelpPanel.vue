@@ -67,8 +67,8 @@ const rows = [
 <style scoped lang="scss">
 .gencode-help-collapse :deep(.el-collapse-item__header) {
   padding: 8px 12px;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-medium);
   background: var(--el-fill-color-light);
 }
 

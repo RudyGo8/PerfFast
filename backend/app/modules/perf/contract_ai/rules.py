@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.core.exceptions import CustomException
+from app.modules.perf.constants import ATTRIBUTE_WEIGHT
 from app.modules.perf.contract.contract_service import (
     DEFAULT_CAP_SCORE,
     EMPTY_TARGET_VALUES,
@@ -38,6 +39,7 @@ class RuleTarget:
     strategy_name: str | None = None
     index_name: str | None = None
     index_type: str | None = None
+    attribute: str | None = None
     measure_dimension: str | None = None
     annual_target: str | None = None
     weight: Decimal | None = None
@@ -57,6 +59,7 @@ class RuleTarget:
         return SimpleNamespace(
             index_name=self.index_name,
             index_type=self.index_type,
+            attribute=self.attribute,
             annual_target=self.annual_target,
             weight=self.weight,
         )
@@ -176,9 +179,11 @@ def _weight_rules(ctx: ReviewContext) -> list[dict[str, Any]]:
                 _result("weight-range", "权重取值范围", "fail", obj=label, blocking=True,
                         facts=[exc.msg], location=f"第 {target.seq or '?'} 条", suggestion="调整到 0~100 之间")
             )
-    total = sum((target.weight for target in ctx.targets if target.weight is not None), Decimal("0"))
+    # 与提交校验同口径：底限型/红黑榜不占权重，不参与合计与「未填写权重」判定。
+    weighted = [target for target in ctx.targets if (target.attribute or ATTRIBUTE_WEIGHT) == ATTRIBUTE_WEIGHT]
+    total = sum((target.weight for target in weighted if target.weight is not None), Decimal("0"))
     try:
-        ContractService._check_weight_total([target.weight for target in ctx.targets], require_complete=True)
+        ContractService._check_weight_total([target.weight for target in weighted], require_complete=True)
     except CustomException as exc:
         results.append(
             _result("weight-total", "权重合计", "fail", obj="合约", blocking=True,

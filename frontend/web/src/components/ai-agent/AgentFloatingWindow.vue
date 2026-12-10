@@ -62,14 +62,14 @@
           <div v-if="!messages.length" class="ai-intro">
             <h3>从当前业务开始</h3>
             <button
-              v-for="question in quickPrompts"
-              :key="question"
+              v-for="item in quickPrompts"
+              :key="item.id"
               type="button"
               class="ai-question"
               :disabled="busy"
-              @click="analyze(question)"
+              @click="analyze(item.prompt)"
             >
-              {{ question }} <span aria-hidden="true">↗</span>
+              {{ item.label }} <span aria-hidden="true">↗</span>
             </button>
             <button
               v-if="!busy"
@@ -100,6 +100,9 @@
                 </p>
                 <template v-if="message.content">
                   <FaMarkdownRenderer :content="message.content" />
+                  <div class="ai-turn-actions">
+                    <span title="复制回答"><FaCopyButton :text="message.content" /></span>
+                  </div>
                 </template>
                 <p v-if="message.error" role="alert" class="ai-error">
                   <span>{{ message.error }}</span>
@@ -177,6 +180,7 @@ import { useRouter } from "vue-router";
 import AgentProcess from "./AgentProcess.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import AgentTrace from "./AgentTrace.vue";
+import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import FaSvgIcon from "@/components/base/fa-svg-icon/index.vue";
 import FaMarkdownRenderer from "@/components/display/fa-markdown-renderer/index.vue";
 import { agentPageContext } from "./context";
@@ -226,12 +230,32 @@ const filterSummary = computed(() => {
     .map(([key, value]) => `${key}: ${value}`)
     .join(" · ");
 });
+// 优先使用后端按当前身份与页面生成的快捷提问；不可用时退回通用引导。
 const quickPrompts = computed(() => {
+  if (store.suggestions.length) {
+    return store.suggestions.map((item) => ({
+      id: item.id,
+      label: item.label,
+      prompt: item.prompt,
+    }));
+  }
   const title = String(context.value.title || "");
   return [
-    title ? `总结「${title}」页面的关键信息` : "总结当前页面的关键信息",
-    "列出需要关注的风险、异常或缺口",
-    "解释这些数据的口径、来源与适用范围",
+    {
+      id: "summary",
+      label: title ? `总结「${title}」页面的关键信息` : "总结当前页面的关键信息",
+      prompt: "请总结当前页面的关键信息，并说明数据来源与统计口径。",
+    },
+    {
+      id: "risk",
+      label: "列出需要关注的风险、异常或缺口",
+      prompt: "列出当前页面需要关注的风险、异常或数据缺口，并说明依据。",
+    },
+    {
+      id: "source",
+      label: "解释这些数据的口径、来源与适用范围",
+      prompt: "解释当前页面数据的统计口径、来源与适用范围。",
+    },
   ];
 });
 
@@ -301,6 +325,8 @@ watch(
       store.stop();
     } else {
       window.addEventListener("pagehide", leave);
+      // 每次展开都按当前页面刷新快捷提问；同一页面由 store 去重。
+      void store.loadSuggestions();
       await nextTick();
       inputRef.value?.focus({ preventScroll: true });
     }
@@ -368,7 +394,7 @@ input:focus-visible {
 .ai-head h2 {
   margin: 0;
   font-size: var(--font-size-body, 14px);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .ai-spark {
@@ -379,8 +405,8 @@ input:focus-visible {
 
 .ai-page {
   padding: 2px 6px;
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
   color: var(--brand-orange);
   background: color-mix(in srgb, var(--brand-orange) 10%, transparent);
   border-radius: 10px;
@@ -416,7 +442,7 @@ input:focus-visible {
   padding: 6px 10px;
   margin: 0 var(--ai-pad);
   font-size: var(--font-size-caption, 12px);
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
   background: var(--agent-primary-soft);
   border-radius: 8px;
 }
@@ -437,7 +463,7 @@ input:focus-visible {
   flex: 1;
   padding: 5px 8px;
   font-size: var(--font-size-caption, 12px);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: inherit;
   background: var(--el-fill-color-light);
   border: 0;
@@ -467,7 +493,7 @@ input:focus-visible {
 .ai-intro h3 {
   margin: 6px 0 4px;
   font-size: var(--font-size-data, 13px);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 .ai-question {
@@ -480,7 +506,7 @@ input:focus-visible {
   padding: 6px 10px;
   margin: 6px 0;
   font-size: var(--font-size-caption, 12px);
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
   color: inherit;
   text-align: left;
   background: transparent;
@@ -504,7 +530,7 @@ input:focus-visible {
   height: 32px;
   padding: 0;
   font-size: var(--font-size-caption, 12px);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: white;
   background: var(--brand-orange);
   border: 0;
@@ -552,10 +578,25 @@ input:focus-visible {
   gap: 8px;
 }
 
+.ai-turn-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.ai-turn-actions :deep(.el-button) {
+  padding: 2px;
+  color: var(--el-text-color-placeholder);
+}
+
+.ai-turn-actions :deep(.el-button:hover) {
+  color: var(--brand-orange);
+}
+
 .ai-status,
 .ai-notice {
   padding: 8px 10px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--el-text-color-secondary);
   background: var(--el-fill-color-light);
@@ -579,7 +620,7 @@ input:focus-visible {
   flex-shrink: 0;
   padding: 2px 10px;
   font-size: var(--font-size-caption, 12px);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--el-color-danger);
   cursor: pointer;
   background: transparent;
@@ -623,14 +664,14 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .ai-footnote button {
   padding: 0;
   font-size: var(--font-size-caption, 12px);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--brand-orange);
   background: none;
   border: 0;

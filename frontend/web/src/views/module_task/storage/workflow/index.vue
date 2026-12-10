@@ -86,7 +86,7 @@
             <div
               v-for="(t, idx) in (row as unknown as FlowTable)?.targets || []"
               :key="idx"
-              class="flex items-center gap-2 text-[13px]"
+              class="flex items-center gap-2 text-data"
             >
               <ElTooltip :content="nodeTip(t.target_id)" placement="top" :show-after="200">
                 <ElTag
@@ -125,7 +125,7 @@
       width="620px"
       @cancel="executeVisible = false"
     >
-      <div class="mb-3 text-[13px] text-(--el-text-color-regular)">
+      <div class="mb-3 text-data text-(--el-text-color-regular)">
         为以下源节点选择源文件 / 目录（回显节点默认源目录，可修改或浏览选择）：
       </div>
       <div class="flex flex-col gap-3">
@@ -134,7 +134,7 @@
           :key="s.source_id"
           class="flex items-center gap-2 rounded-lg border border-(--el-border-color-lighter) px-3 py-2"
         >
-          <span class="w-24 shrink-0 truncate text-[13px] font-medium" :title="s.source_name">{{
+          <span class="w-24 shrink-0 truncate text-data font-medium" :title="s.source_name">{{
             s.source_name
           }}</span>
           <ElInput

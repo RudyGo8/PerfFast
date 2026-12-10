@@ -1302,7 +1302,7 @@ defineExpose({ openCreate, openEdit });
   justify-content: space-between;
   padding: 8px 10px;
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--el-text-color-regular);
   background: var(--el-bg-color);
@@ -1330,7 +1330,7 @@ defineExpose({ openCreate, openEdit });
 .index-ai-tabs button {
   padding: 5px 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-secondary);
   cursor: pointer;
   background: transparent;
@@ -1339,7 +1339,7 @@ defineExpose({ openCreate, openEdit });
 }
 
 .index-ai-tabs button.is-active {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--el-color-primary);
   border-bottom-color: var(--el-color-primary);
 }
@@ -1350,7 +1350,7 @@ defineExpose({ openCreate, openEdit });
   min-width: 16px;
   height: 16px;
   margin-left: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   color: var(--el-color-primary);
   background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
   border-radius: 8px;
@@ -1363,7 +1363,7 @@ defineExpose({ openCreate, openEdit });
 .index-ai-empty {
   padding: 10px;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   background: var(--el-bg-color);
   border: 1px dashed var(--el-border-color-lighter);
@@ -1372,13 +1372,13 @@ defineExpose({ openCreate, openEdit });
 
 .index-ai-similar__summary {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
 }
 
 .index-ai-similar__meta {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
@@ -1410,18 +1410,18 @@ defineExpose({ openCreate, openEdit });
 }
 
 .index-ai-similar__head strong {
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-primary);
 }
 
 .index-ai-similar__code {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
 .index-ai-similar__score {
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-color-primary);
   background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
   border-radius: 8px;
@@ -1432,7 +1432,7 @@ defineExpose({ openCreate, openEdit });
   margin: 5px 0 0;
   overflow: hidden;
   -webkit-line-clamp: 2;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--el-text-color-regular);
   -webkit-box-orient: vertical;
@@ -1441,7 +1441,7 @@ defineExpose({ openCreate, openEdit });
 .index-ai-similar__difference,
 .index-ai-similar__suggestion {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
   color: var(--el-text-color-secondary);
 }
@@ -1466,8 +1466,8 @@ defineExpose({ openCreate, openEdit });
 }
 
 .index-ai-adopt__title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
@@ -1500,7 +1500,7 @@ defineExpose({ openCreate, openEdit });
 }
 
 .index-ai-adopt__head strong {
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-primary);
 }
 
@@ -1512,7 +1512,7 @@ defineExpose({ openCreate, openEdit });
   display: flex;
   gap: 6px;
   margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.5;
 }
 
@@ -1535,7 +1535,7 @@ defineExpose({ openCreate, openEdit });
 
 .index-ai-adopt__hint {
   margin: 6px 0 0;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
 }
 
@@ -1551,14 +1551,14 @@ defineExpose({ openCreate, openEdit });
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
 .index-version-preview__empty {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
@@ -1570,7 +1570,7 @@ defineExpose({ openCreate, openEdit });
   justify-content: space-between;
   padding: 8px 10px;
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-color-warning-dark-2);
   background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--el-color-warning) 30%, var(--el-border-color-lighter));

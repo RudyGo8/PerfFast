@@ -8,9 +8,14 @@
     >
       <header class="agent-artifact__head">
         <h5>{{ artifact.title }}</h5>
-        <ElTag size="small" effect="plain" :type="statusType(artifact.status)">
-          {{ statusLabel(artifact.status) }}
-        </ElTag>
+        <div class="agent-artifact__head-right">
+          <span v-if="artifact.type === 'brief'" title="复制报告内容">
+            <FaCopyButton :text="briefText(artifact)" />
+          </span>
+          <ElTag size="small" effect="plain" :type="statusType(artifact.status)">
+            {{ statusLabel(artifact.status) }}
+          </ElTag>
+        </div>
       </header>
 
       <div v-if="artifact.type === 'metric_cards'" class="agent-metrics" role="list">
@@ -94,6 +99,15 @@
           <ElButton size="small" type="primary" plain @click="openPage(item.path)"> 打开 </ElButton>
         </li>
       </ul>
+
+      <!-- 未知类型只降级这一张卡片，不影响同一条回答里的其他产物。 -->
+      <p v-else class="agent-artifact__unsupported">
+        暂不支持展示该产物类型（{{ artifact.type }}），请查看上方回答正文。
+      </p>
+
+      <p v-if="artifactSource(artifact)" class="agent-artifact__source">
+        {{ artifactSource(artifact) }}
+      </p>
     </section>
   </div>
 </template>
@@ -101,6 +115,7 @@
 <script setup lang="ts">
 import { useRouter } from "vue-router";
 import type { EChartsOption } from "@/plugins/echarts";
+import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import FaECharts from "@/components/charts/fa-echarts/index.vue";
 import type { AgentArtifact } from "@/api/module_ai/agent";
 
@@ -114,6 +129,27 @@ const router = useRouter();
 function openPage(path: string) {
   if (!path.startsWith("/")) return;
   void router.push(path);
+}
+
+/** 简报正文复制：只拼标题与段落，数字保持后端原文。 */
+function briefText(artifact: AgentArtifact) {
+  return (artifact.data.sections ?? [])
+    .map((section: { title: string; content: string }) => `## ${section.title}\n${section.content}`)
+    .join("\n\n");
+}
+
+/** 产物来源：证据条数与规则/数据版本，便于回溯到证据册。 */
+function artifactSource(artifact: AgentArtifact) {
+  const parts: string[] = [];
+  if (artifact.evidence_ids?.length) parts.push(`依据 ${artifact.evidence_ids.length} 条证据`);
+  if (artifact.version) {
+    parts.push(
+      Object.entries(artifact.version)
+        .map(([key, value]) => `${key} ${value}`)
+        .join(" · ")
+    );
+  }
+  return parts.join(" · ");
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -195,10 +231,24 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   margin-bottom: 10px;
 }
 
+.agent-artifact__head-right {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+
+.agent-artifact__source {
+  margin: 8px 0 0;
+  font-size: var(--font-size-caption);
+  color: var(--el-text-color-placeholder);
+  text-align: right;
+}
+
 .agent-artifact__head h5 {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
@@ -220,28 +270,29 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 .agent-metric__label {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-metric__value {
-  font-size: 20px;
-  font-weight: 650;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 
 .agent-metric__value small {
   margin-left: 4px;
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
   color: var(--el-text-color-secondary);
 }
 
 .agent-metric__meta {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
@@ -257,7 +308,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   gap: 8px;
   align-items: flex-start;
   padding: 4px 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
 }
 
@@ -267,14 +318,14 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 
 .agent-artifact__brief h6 {
   margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-regular);
 }
 
 .agent-artifact__brief p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.7;
   color: var(--el-text-color-secondary);
   white-space: pre-wrap;
@@ -306,16 +357,22 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 }
 
 .agent-artifact__nav-main strong {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
 .agent-artifact__nav-main small {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
+}
+
+.agent-artifact__unsupported {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--el-text-color-secondary);
 }
 </style>

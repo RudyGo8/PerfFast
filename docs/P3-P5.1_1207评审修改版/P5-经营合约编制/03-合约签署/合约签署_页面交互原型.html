@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>合约签署 · 页面交互原型（1209评审修改版）</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #e4e7ed;
+      --text: #303133;
+      --text-sub: #606266;
+      --text-muted: #909399;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --success: #16a34a;
+      --success-soft: #dcfce7;
+      --warning: #d97706;
+      --warning-soft: #fef3c7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+    .proto-bar { background: #1e293b; color: #f8fafc; padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; position: sticky; top: 0; z-index: 50; }
+    .proto-bar .title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+    .proto-bar .badge { background: #334155; color: #93c5fd; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+    .role-switcher { display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: wrap; }
+    .role-btn { background: #334155; color: #cbd5e1; border: 1px solid #475569; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; transition: all .15s; }
+    .role-btn:hover { background: #475569; }
+    .role-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 18px 24px 48px; }
+
+    .overview-section { margin-bottom: 16px; }
+    .section-title { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 10px; display: flex; align-items: center; gap: 6px; }
+    .section-title::before { content: ''; width: 3px; height: 14px; background: var(--primary); border-radius: 2px; display: inline-block; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+    @media (max-width: 900px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+    .stat-card:hover { border-color: #93c5fd; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06); }
+    .stat-card .label { color: var(--text-sub); font-size: 12px; }
+    .stat-card .value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .filter-item { display: flex; align-items: center; gap: 6px; }
+    .filter-item label { font-size: 12px; color: var(--text-sub); white-space: nowrap; }
+    .filter-bar select { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: #fff; min-width: 140px; color: var(--text); }
+
+    .btn { padding: 6px 13px; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; border: 1px solid var(--border); background: #fff; color: var(--text); display: inline-flex; align-items: center; gap: 5px; transition: all .15s; }
+    .btn:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-sm { padding: 4px 9px; font-size: 12px; }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-success { background: var(--success); color: #fff; border-color: var(--success); }
+    .btn-success:hover:not(:disabled) { background: #15803d; }
+    .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-danger-outline { background: #fff; color: var(--danger); border-color: #fca5a5; }
+    .btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+    .btn-warn { background: var(--warning); color: #fff; border-color: var(--warning); }
+    .btn-warn:hover:not(:disabled) { background: #b45309; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 11px 12px; background: #f8fafc; color: var(--text-sub); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; white-space: nowrap; }
+    tr:hover td { background: #f8fafc; }
+
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .tag-blue { background: var(--primary-soft); color: var(--primary); }
+    .tag-warn { background: var(--warning-soft); color: var(--warning); }
+    .tag-success { background: var(--success-soft); color: var(--success); }
+    .tag-danger { background: var(--danger-soft); color: var(--danger); }
+    .tag-gray { background: #f1f5f9; color: #475569; }
+    .ver-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; font-weight: 600; background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; }
+    .ver-pill.v2 { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+
+    .op-group { display: inline-flex; gap: 6px; align-items: center; }
+
+    .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: none; z-index: 100; }
+    .overlay.show { display: flex; justify-content: flex-end; }
+    .drawer { width: 780px; max-width: 96vw; background: #fff; height: 100%; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(15, 23, 42, 0.15); }
+    .drawer-header { padding: 15px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .drawer-body { padding: 20px; overflow-y: auto; flex: 1; }
+    .drawer-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: #f8fafc; gap: 10px; flex-wrap: wrap; }
+
+    .contract-paper { border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; background: #fff; }
+    .contract-paper table td, .contract-paper table th { white-space: normal; }
+    .sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+    .sign-box { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px; background: #f8fafc; }
+    .sign-box.signed { border-style: solid; border-color: #86efac; background: #f0fdf4; }
+
+    .edit-input { width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 13px; color: var(--text); }
+    .edit-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
+    .weight-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-top: 10px; }
+    .weight-ok { background: var(--success-soft); color: #166534; }
+    .weight-err { background: var(--danger-soft); color: #991b1b; }
+
+    .modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: none; align-items: center; justify-content: center; z-index: 120; }
+    .modal-overlay.show { display: flex; }
+    .modal { width: 480px; max-width: 94vw; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2); }
+    .modal-header { padding: 14px 18px; border-bottom: 1px solid var(--border); font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+    .modal-body { padding: 16px 18px; }
+    .modal-footer { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; background: #f8fafc; }
+
+    .empty-row { text-align: center; padding: 36px 12px; color: var(--text-muted); }
+    .toast { position: fixed; bottom: 24px; right: 24px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; z-index: 200; max-width: 480px; }
+  </style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="title">
+      <span>P5 经营合约编制 · 合约签署</span>
+      <span class="badge">1209评审修改版</span>
+    </div>
+    <div class="role-switcher">
+      <span>切换体验角色：</span>
+      <button class="role-btn active" onclick="setRole('ops', this)">总裁办运营 (发起签约/处理拒签)</button>
+      <button class="role-btn" onclick="setRole('party_b', this)">被考核人/乙方 (隐藏总览)</button>
+      <button class="role-btn" onclick="setRole('party_a', this)">签约甲方 (隐藏总览)</button>
+      <button class="role-btn" onclick="setRole('admin', this)">系统管理员</button>
+      <button class="role-btn" onclick="setRole('readonly', this)">只读高层 CEO/COO/EMT</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- 顶部「签约总览」：仅总裁办运营、系统管理员、只读高层可见；甲乙双方隐藏 -->
+    <div class="overview-section" id="overviewSection">
+      <div class="section-title">签约总览</div>
+      <div class="stats-grid" id="statsGrid"></div>
+    </div>
+
+    <!-- 筛选栏：考核周期、全部签约状态、部门、签约甲方、签约乙方（去掉模糊搜索框） -->
+    <div class="card">
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label>考核周期</label>
+          <select id="fCycle" onchange="render()">
+            <option value="2026H1" selected>2026H1</option>
+            <option value="2026H2">2026H2</option>
+            <option value="2025H2">2025H2</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label>签约状态</label>
+          <select id="fStatus" onchange="render()">
+            <option value="">全部签约状态</option>
+            <option value="pending_init">待运营发起签约</option>
+            <option value="pending_party_b">待乙方签约</option>
+            <option value="pending_party_a">待甲方签约</option>
+            <option value="signed">已归档生效</option>
+            <option value="sign_rejected">拒签待运营处理</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label>部门</label>
+          <select id="fDept" onchange="render()"></select>
+        </div>
+        <div class="filter-item">
+          <label>签约甲方</label>
+          <select id="fPartyA" onchange="render()"></select>
+        </div>
+        <div class="filter-item">
+          <label>签约乙方</label>
+          <select id="fPartyB" onchange="render()"></select>
+        </div>
+        <button class="btn" onclick="resetFilters()">重置</button>
+        <button class="btn btn-primary" onclick="render()">查询</button>
+      </div>
+    </div>
+
+    <!-- 主台账：严格拆分独立列，无合约编号 -->
+    <div class="card" style="padding:0;overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>考核周期</th>
+            <th>部门</th>
+            <th>签约乙方</th>
+            <th>签约甲方</th>
+            <th>签约状态</th>
+            <th>版本</th>
+            <th>乙方签署时间</th>
+            <th>甲方签署时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 合约查看 / 签署 / 运营处理抽屉 -->
+  <div class="overlay" id="drawerOverlay" onclick="if(event.target===this) closeDrawer()">
+    <div class="drawer">
+      <div class="drawer-header">
+        <strong id="drawerTitle">经营合约详情</strong>
+        <button class="btn btn-sm" onclick="closeDrawer()">关闭</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+      <div class="drawer-footer" id="drawerFooter"></div>
+    </div>
+  </div>
+
+  <!-- 拒签弹窗（去掉黄色警告条，更新 placeholder） -->
+  <div class="modal-overlay" id="rejectModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span>发起拒签</span>
+        <button class="btn btn-sm" onclick="closeRejectModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <label style="display:block;font-size:13px;font-weight:600;margin-bottom:8px;">拒签原因 <span style="color:var(--danger);">*</span></label>
+        <textarea id="rejectReason" rows="4" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:6px;font-size:13px;resize:vertical;" placeholder="请说明拒签原因及修改需求......"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeRejectModal()">取消</button>
+        <button class="btn btn-danger" onclick="confirmReject()">确认拒签</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentRole = 'ops';
+    let activeId = null;
+    let drawerMode = 'view'; // 'view' | 'ops_edit'
+    let editItemsDraft = [];
+
+    // 全公司 31 个签约部门示例
+    const allDepartments = [
+      '华东销售部', '大客户解决方案部', '华南销售部', '华北销售部', '西南销售部',
+      '西北销售部', '海外业务部', '大客户运营部', '生态合作部', '渠道管理部',
+      '研发中心', 'AI算法研究院', '基础平台部', '数据智能部', '产品管理部',
+      '质量保障部', '安全合规部', '供应链中心', '智能制造部', '采购中心',
+      '物流仓储部', '售后服务中心', '交付实施中心', '财务部', '人力资源部',
+      '战略发展部', '总裁办', '法务部', '行政部', '品牌市场部', '信息技术部'
+    ];
+
+    const statusMeta = {
+      pending_init: { label: '待运营发起签约', cls: 'tag-gray' },
+      pending_party_b: { label: '待乙方签约', cls: 'tag-warn' },
+      pending_party_a: { label: '待甲方签约', cls: 'tag-blue' },
+      signed: { label: '已归档生效', cls: 'tag-success' },
+      sign_rejected: { label: '拒签待运营处理', cls: 'tag-danger' }
+    };
+
+    const contracts = [
+      {
+        uid: 1, cycle: '2026H1', dept: '华东销售部', partyB: '陈明', partyA: '宋晓天',
+        status: 'pending_party_b', version: 1, bTime: '-', aTime: '-', rejectNote: '',
+        items: [
+          { type: '战略指标', name: '核心大客户AI解决方案签约数', target: '≥ 12 家', weight: 25 },
+          { type: '财务指标', name: '年度营业收入达成率', target: '1.8 亿元', weight: 45 },
+          { type: '业务指标', name: '大客户季度续费率', target: '≥ 92%', weight: 20 },
+          { type: '团队管理指标', name: '关键岗位核心人才保留率', target: '≥ 95%', weight: 10 }
+        ]
+      },
+      {
+        uid: 2, cycle: '2026H1', dept: '大客户解决方案部', partyB: '陈明', partyA: '宋晓天',
+        status: 'pending_party_a', version: 1, bTime: '2026-12-06 11:20', aTime: '-', rejectNote: '',
+        items: [
+          { type: '战略指标', name: '行业标杆解决方案落地数', target: '≥ 8 家', weight: 40 },
+          { type: '财务指标', name: '方案毛利率', target: '≥ 42%', weight: 30 },
+          { type: '业务指标', name: '售前方案中标率', target: '≥ 38%', weight: 20 },
+          { type: '团队管理指标', name: '核心售前专家保留率', target: '≥ 95%', weight: 10 }
+        ]
+      },
+      {
+        uid: 3, cycle: '2026H1', dept: '供应链中心', partyB: '赵刚', partyA: '牟霆',
+        status: 'pending_init', version: 1, bTime: '-', aTime: '-', rejectNote: '',
+        items: [
+          { type: '战略指标', name: '柔性供应链降本达成额', target: '≥ 1800万', weight: 30 },
+          { type: '财务指标', name: '存货周转天数', target: '≤ 28 天', weight: 30 },
+          { type: '业务指标', name: '订单准时交付率', target: '≥ 98%', weight: 30 },
+          { type: '团队管理指标', name: '班组长认证通过率', target: '≥ 90%', weight: 10 }
+        ]
+      },
+      {
+        uid: 4, cycle: '2026H1', dept: '研发中心', partyB: '周凯', partyA: '刘春杰',
+        status: 'sign_rejected', version: 1, bTime: '2026-12-05 09:30', aTime: '-',
+        rejectNote: '甲方（刘春杰）拒签：研发预算执行偏差率目标值建议调整为「≤ 4%」，权重上调至 20%，核心架构师保留率权重调整为 10%。',
+        items: [
+          { type: '战略指标', name: '新一代核心平台按期投产率', target: '100%', weight: 35 },
+          { type: '财务指标', name: '研发预算执行偏差率', target: '≤ 5%', weight: 15 },
+          { type: '业务指标', name: '重点版本按期交付率', target: '≥ 95%', weight: 35 },
+          { type: '团队管理指标', name: '核心架构师保留率', target: '≥ 95%', weight: 15 }
+        ]
+      },
+      {
+        uid: 5, cycle: '2026H1', dept: '财务部', partyB: '王苗苗', partyA: '孔繁斌',
+        status: 'signed', version: 2, bTime: '2026-12-04 10:15', aTime: '2026-12-04 16:40', rejectNote: '',
+        items: [
+          { type: '战略指标', name: '业财融合自动化覆盖率', target: '≥ 88%', weight: 30 },
+          { type: '业务指标', name: '月度结账准时率', target: '100%', weight: 50 },
+          { type: '团队管理指标', name: '核心财务骨干保留率', target: '≥ 95%', weight: 20 }
+        ]
+      },
+      {
+        uid: 6, cycle: '2026H1', dept: '华南销售部', partyB: '林涛', partyA: '宋晓天',
+        status: 'pending_init', version: 1, bTime: '-', aTime: '-', rejectNote: '',
+        items: [
+          { type: '战略指标', name: '华南区重点行业突破客户数', target: '≥ 10 家', weight: 25 },
+          { type: '财务指标', name: '区域营收达成率', target: '1.5 亿元', weight: 45 },
+          { type: '业务指标', name: '回款及时率', target: '≥ 93%', weight: 20 },
+          { type: '团队管理指标', name: '销售骨干保留率', target: '≥ 92%', weight: 10 }
+        ]
+      }
+    ];
+
+    function initFilterOptions() {
+      const fDept = document.getElementById('fDept');
+      fDept.innerHTML = `<option value="">所有部门</option>` + allDepartments.map(d => `<option value="${d}">${d}</option>`).join('');
+
+      const partyAs = [...new Set(contracts.map(c => c.partyA))];
+      document.getElementById('fPartyA').innerHTML = `<option value="">全部签约甲方</option>` + partyAs.map(p => `<option value="${p}">${p}</option>`).join('');
+
+      const partyBs = [...new Set(contracts.map(c => c.partyB))];
+      document.getElementById('fPartyB').innerHTML = `<option value="">全部签约乙方</option>` + partyBs.map(p => `<option value="${p}">${p}</option>`).join('');
+    }
+
+    function resetFilters() {
+      document.getElementById('fCycle').value = '2026H1';
+      document.getElementById('fStatus').value = '';
+      document.getElementById('fDept').value = '';
+      document.getElementById('fPartyA').value = '';
+      document.getElementById('fPartyB').value = '';
+      render();
+    }
+
+    function setRole(role, btn) {
+      currentRole = role;
+      document.querySelectorAll('.role-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      render();
+      showToast('已切换体验角色：' + btn.textContent);
+    }
+
+    function quickFilterStatus(st) {
+      document.getElementById('fStatus').value = st;
+      render();
+    }
+
+    function formatVer(v) {
+      return Number(v).toFixed(1);
+    }
+
+    function render() {
+      // 签约总览显隐：仅总裁办运营、系统管理员、只读高层可见；甲乙双方隐藏
+      const showOverview = ['ops', 'admin', 'readonly'].includes(currentRole);
+      document.getElementById('overviewSection').style.display = showOverview ? 'block' : 'none';
+
+      const fCycle = document.getElementById('fCycle').value;
+      const scoped = contracts.filter(c => {
+        if (c.cycle !== fCycle) return false;
+        if (currentRole === 'party_b') return c.partyB === '陈明';
+        if (currentRole === 'party_a') return c.partyA === '宋晓天';
+        return true;
+      });
+
+      if (showOverview) {
+        const cnt = st => scoped.filter(c => c.status === st).length;
+        document.getElementById('statsGrid').innerHTML = `
+          <div class="stat-card" onclick="quickFilterStatus('pending_init')"><div class="label">待运营发起签约</div><div class="value">${cnt('pending_init')}</div></div>
+          <div class="stat-card" onclick="quickFilterStatus('pending_party_b')"><div class="label">待乙方签约</div><div class="value" style="color:var(--warning)">${cnt('pending_party_b')}</div></div>
+          <div class="stat-card" onclick="quickFilterStatus('pending_party_a')"><div class="label">待甲方签约</div><div class="value" style="color:var(--primary)">${cnt('pending_party_a')}</div></div>
+          <div class="stat-card" onclick="quickFilterStatus('signed')"><div class="label">已归档生效</div><div class="value" style="color:var(--success)">${cnt('signed')}</div></div>
+          <div class="stat-card" onclick="quickFilterStatus('sign_rejected')"><div class="label">拒签待运营处理</div><div class="value" style="color:var(--danger)">${cnt('sign_rejected')}</div></div>
+        `;
+      }
+
+      const fSt = document.getElementById('fStatus').value;
+      const fDept = document.getElementById('fDept').value;
+      const fPartyA = document.getElementById('fPartyA').value;
+      const fPartyB = document.getElementById('fPartyB').value;
+
+      const list = scoped.filter(c =>
+        (!fSt || c.status === fSt) &&
+        (!fDept || c.dept === fDept) &&
+        (!fPartyA || c.partyA === fPartyA) &&
+        (!fPartyB || c.partyB === fPartyB)
+      );
+
+      if (!list.length) {
+        document.getElementById('tableBody').innerHTML = `<tr><td colspan="9" class="empty-row">当前筛选条件下暂无合约签约记录</td></tr>`;
+        return;
+      }
+
+      document.getElementById('tableBody').innerHTML = list.map(c => {
+        const m = statusMeta[c.status];
+        const opsBtns = buildRowActions(c);
+        return `
+          <tr>
+            <td><b>${c.cycle}</b></td>
+            <td><b>${c.dept}</b></td>
+            <td>${c.partyB}</td>
+            <td>${c.partyA}</td>
+            <td><span class="tag ${m.cls}">${m.label}</span></td>
+            <td><span class="ver-pill ${c.version > 1 ? 'v2' : ''}">${formatVer(c.version)}</span></td>
+            <td style="font-size:12px;color:var(--text-muted);">${c.bTime}</td>
+            <td style="font-size:12px;color:var(--text-muted);">${c.aTime}</td>
+            <td><div class="op-group">${opsBtns}</div></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function buildRowActions(c) {
+      const viewBtn = `<button class="btn btn-sm" onclick="openDrawer(${c.uid}, 'view')">查看合约</button>`;
+      if (currentRole === 'ops' || currentRole === 'admin') {
+        if (c.status === 'pending_init') {
+          return `${viewBtn}<button class="btn btn-sm btn-primary" onclick="directInitSign(${c.uid})">发起签约</button>`;
+        }
+        if (c.status === 'sign_rejected') {
+          return `${viewBtn}<button class="btn btn-sm btn-warn" onclick="openDrawer(${c.uid}, 'ops_edit')">运营处理</button>`;
+        }
+        return viewBtn;
+      }
+      if (currentRole === 'party_b' && c.status === 'pending_party_b') {
+        return `${viewBtn}<button class="btn btn-sm btn-primary" onclick="openDrawer(${c.uid}, 'view')">乙方签约</button><button class="btn btn-sm btn-danger-outline" onclick="openRejectModal(${c.uid})">拒签</button>`;
+      }
+      if (currentRole === 'party_a' && c.status === 'pending_party_a') {
+        return `${viewBtn}<button class="btn btn-sm btn-success" onclick="openDrawer(${c.uid}, 'view')">甲方签约</button><button class="btn btn-sm btn-danger-outline" onclick="openRejectModal(${c.uid})">拒签</button>`;
+      }
+      return viewBtn;
+    }
+
+    function directInitSign(uid) {
+      const c = contracts.find(x => x.uid === uid);
+      c.status = 'pending_party_b';
+      render();
+      showToast(`已发起「${c.dept}」(${formatVer(c.version)}版) 正式签约，已推送飞书通知给乙方（${c.partyB}）`);
+    }
+
+    function openDrawer(uid, mode) {
+      activeId = uid;
+      drawerMode = mode;
+      const c = contracts.find(x => x.uid === uid);
+      editItemsDraft = c.items.map(i => ({ ...i }));
+      renderDrawer();
+      document.getElementById('drawerOverlay').classList.add('show');
+    }
+
+    function renderDrawer() {
+      const c = contracts.find(x => x.uid === activeId);
+      const m = statusMeta[c.status];
+      const isOpsEdit = drawerMode === 'ops_edit' && (currentRole === 'ops' || currentRole === 'admin') && c.status === 'sign_rejected';
+
+      document.getElementById('drawerTitle').textContent = isOpsEdit
+        ? `运营处理拒签 · ${c.dept}（当前版本 ${formatVer(c.version)}）`
+        : `${c.dept} · ${c.cycle} 经营合约书（版本 ${formatVer(c.version)}）`;
+
+      const totalWeight = editItemsDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+
+      let tableHtml = '';
+      if (isOpsEdit) {
+        tableHtml = `
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:12.5px;">
+            <b>在线修订说明：</b>总裁办运营可直接修改下方合约明细中的指标名称、目标值与权重（%），确认权重合计为 100% 后点击「重新发起签约」，版本号将自动递增为 <b>${formatVer(c.version + 1)}</b> 并流转甲乙双方重签（不重走审批流）。
+          </div>
+          <table style="margin-bottom:8px;">
+            <thead>
+              <tr>
+                <th style="width:110px;">指标类型</th>
+                <th>指标名称</th>
+                <th style="width:140px;">目标值（可编辑）</th>
+                <th style="width:100px;">权重%（可编辑）</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${editItemsDraft.map((item, idx) => `
+                <tr>
+                  <td>${item.type}</td>
+                  <td><input class="edit-input" value="${item.name}" oninput="updateDraft(${idx}, 'name', this.value)" /></td>
+                  <td><input class="edit-input" value="${item.target}" oninput="updateDraft(${idx}, 'target', this.value)" /></td>
+                  <td><input class="edit-input" type="number" min="0" max="100" value="${item.weight}" oninput="updateDraft(${idx}, 'weight', this.value)" /></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+          <div class="weight-bar ${totalWeight === 100 ? 'weight-ok' : 'weight-err'}" id="weightCheckBar">
+            <span>当前指标权重合计：<b>${totalWeight}%</b></span>
+            <span>${totalWeight === 100 ? '✓ 权重校验通过，可重新发起签约' : '✗ 权重合计必须等于 100%'}</span>
+          </div>
+        `;
+      } else {
+        tableHtml = `
+          <table style="margin-bottom:14px;">
+            <thead><tr><th>指标类型</th><th>指标名称</th><th>目标值</th><th>权重</th></tr></thead>
+            <tbody>
+              ${c.items.map(i => `<tr><td>${i.type}</td><td><b>${i.name}</b></td><td>${i.target}</td><td><b>${i.weight}%</b></td></tr>`).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+
+      document.getElementById('drawerBody').innerHTML = `
+        ${c.rejectNote ? `<div style="background:var(--danger-soft);border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:13px;"><b>拒签说明：</b>${c.rejectNote}</div>` : ''}
+        <div class="contract-paper">
+          <div style="text-align:center;margin-bottom:16px;">
+            <h3 style="font-size:17px;">${c.cycle} ${c.dept}经营合约书</h3>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">版本：<span class="ver-pill ${c.version > 1 ? 'v2' : ''}">${formatVer(c.version)}</span> ｜ 状态：<span class="tag ${m.cls}">${m.label}</span></div>
+          </div>
+          ${tableHtml}
+          <div class="sign-grid">
+            <div class="sign-box ${c.bTime !== '-' ? 'signed' : ''}">
+              <div style="font-size:12px;color:var(--text-muted);">签约乙方（被考核人）</div>
+              <div style="font-size:15px;font-weight:600;margin:4px 0;">${c.partyB}</div>
+              <div style="font-size:12px;color:${c.bTime !== '-' ? 'var(--success)' : 'var(--text-muted)'};">${c.bTime !== '-' ? '✓ 已电子签署 · ' + c.bTime : '待签署'}</div>
+            </div>
+            <div class="sign-box ${c.aTime !== '-' ? 'signed' : ''}">
+              <div style="font-size:12px;color:var(--text-muted);">签约甲方</div>
+              <div style="font-size:15px;font-weight:600;margin:4px 0;">${c.partyA}</div>
+              <div style="font-size:12px;color:${c.aTime !== '-' ? 'var(--success)' : 'var(--text-muted)'};">${c.aTime !== '-' ? '✓ 已电子签署归档 · ' + c.aTime : '待签署'}</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      let footer = `<span style="font-size:12px;color:var(--text-muted);">当前节点：${m.label}</span><div style="display:flex;gap:8px;">`;
+      if (isOpsEdit) {
+        footer += `<button class="btn" onclick="closeDrawer()">取消</button>
+                   <button class="btn btn-primary" id="btnReinit" ${totalWeight !== 100 ? 'disabled' : ''} onclick="opsReinitSign()">重新发起签约（生成 ${formatVer(c.version + 1)} 版）</button>`;
+      } else if ((currentRole === 'ops' || currentRole === 'admin') && c.status === 'pending_init') {
+        footer += `<button class="btn btn-primary" onclick="opsInitSign()">发起签约</button>`;
+      } else if ((currentRole === 'ops' || currentRole === 'admin') && c.status === 'sign_rejected') {
+        footer += `<button class="btn btn-warn" onclick="drawerMode='ops_edit';renderDrawer();">进入运营在线编辑处理</button>`;
+      } else if (currentRole === 'party_b' && c.status === 'pending_party_b') {
+        footer += `<button class="btn btn-danger-outline" onclick="openRejectModal(${c.uid})">拒签</button>
+                   <button class="btn btn-primary" onclick="signPartyB()">确认并完成乙方签约</button>`;
+      } else if (currentRole === 'party_a' && c.status === 'pending_party_a') {
+        footer += `<button class="btn btn-danger-outline" onclick="openRejectModal(${c.uid})">拒签</button>
+                   <button class="btn btn-success" onclick="signPartyA()">确认并完成甲方签约（归档生效）</button>`;
+      } else {
+        footer += `<button class="btn" onclick="closeDrawer()">关闭</button>`;
+      }
+      footer += `</div>`;
+      document.getElementById('drawerFooter').innerHTML = footer;
+    }
+
+    function updateDraft(idx, field, val) {
+      editItemsDraft[idx][field] = field === 'weight' ? Number(val) : val;
+      const totalWeight = editItemsDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+      const bar = document.getElementById('weightCheckBar');
+      const btn = document.getElementById('btnReinit');
+      if (bar) {
+        bar.className = 'weight-bar ' + (totalWeight === 100 ? 'weight-ok' : 'weight-err');
+        bar.innerHTML = `<span>当前指标权重合计：<b>${totalWeight}%</b></span><span>${totalWeight === 100 ? '✓ 权重校验通过，可重新发起签约' : '✗ 权重合计必须等于 100%'}</span>`;
+      }
+      if (btn) btn.disabled = totalWeight !== 100;
+    }
+
+    function opsReinitSign() {
+      const totalWeight = editItemsDraft.reduce((s, x) => s + (Number(x.weight) || 0), 0);
+      if (totalWeight !== 100) {
+        showToast('指标权重合计必须等于 100%，请调整后再重新发起签约');
+        return;
+      }
+      const c = contracts.find(x => x.uid === activeId);
+      c.items = editItemsDraft.map(i => ({ ...i }));
+      c.version = c.version + 1;
+      c.status = 'pending_party_b';
+      c.bTime = '-';
+      c.aTime = '-';
+      c.rejectNote = '';
+      closeDrawer();
+      render();
+      showToast(`已保存修订并重新发起签约！版本号递增为 ${formatVer(c.version)}，已流转至乙方（${c.partyB}）重新签署。`);
+    }
+
+    function closeDrawer() { document.getElementById('drawerOverlay').classList.remove('show'); }
+
+    function opsInitSign() {
+      const c = contracts.find(x => x.uid === activeId);
+      c.status = 'pending_party_b';
+      closeDrawer();
+      render();
+      showToast(`已发起「${c.dept}」正式签约，已推送飞书通知给乙方（${c.partyB}）`);
+    }
+
+    function signPartyB() {
+      const c = contracts.find(x => x.uid === activeId);
+      c.status = 'pending_party_a';
+      c.bTime = '2026-12-09 14:20';
+      closeDrawer();
+      render();
+      showToast(`乙方（${c.partyB}）签约完成，已流转至甲方（${c.partyA}）签约！`);
+    }
+
+    function signPartyA() {
+      const c = contracts.find(x => x.uid === activeId);
+      c.status = 'signed';
+      c.aTime = '2026-12-09 14:35';
+      closeDrawer();
+      render();
+      showToast(`甲方签约归档生效（版本 ${formatVer(c.version)}）！已冻结快照、事务同步写入 targets 表并累加 P3 指标库频次。`);
+    }
+
+    function openRejectModal(uid) {
+      activeId = uid;
+      document.getElementById('rejectReason').value = '';
+      document.getElementById('rejectModal').classList.add('show');
+    }
+
+    function closeRejectModal() {
+      document.getElementById('rejectModal').classList.remove('show');
+    }
+
+    function confirmReject() {
+      const reason = document.getElementById('rejectReason').value.trim();
+      if (!reason) {
+        showToast('请说明拒签原因及修改需求');
+        return;
+      }
+      const c = contracts.find(x => x.uid === activeId);
+      c.status = 'sign_rejected';
+      c.rejectNote = `${currentRole === 'party_a' ? '甲方（' + c.partyA + '）' : '乙方（' + c.partyB + '）'}拒签：${reason}`;
+      closeRejectModal();
+      closeDrawer();
+      render();
+      showToast('已提交拒签，单据已移交总裁办运营在线修订并重新发起签约！');
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 4000);
+    }
+
+    initFilterOptions();
+    render();
+  </script>
+</body>
+</html>

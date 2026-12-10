@@ -14,6 +14,18 @@
       @reset="handleSearchReset"
     />
 
+    <div v-if="isAdmin || isOps" class="mt-3 flex flex-wrap items-center gap-2">
+      <ElButton type="primary" disabled>
+        {{ t("module_perf.contractSummary.batchLaunch") }}
+      </ElButton>
+      <ElButton type="warning" plain disabled>
+        {{ t("module_perf.contractSummary.batchRemind") }}
+      </ElButton>
+      <span class="text-xs text-(--el-text-color-secondary)">
+        {{ t("module_perf.contractSummary.batchPendingBackend") }}
+      </span>
+    </div>
+
     <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-6">
       <ElCard v-for="card in statCards" :key="card.key" class="fa-card-xs mt-0" shadow="hover">
         <div class="text-xs text-(--el-text-color-secondary)">{{ t(card.labelKey) }}</div>
@@ -33,9 +45,6 @@
             <span class="text-sm text-(--el-text-color-secondary)">
               {{ t("module_perf.contract.total", { count: pagination.total }) }}
             </span>
-            <ElButton :icon="Download" :loading="exporting" @click="handleExport">
-              {{ t("module_perf.contractSummary.export") }}
-            </ElButton>
             <ElButton v-if="isAdmin" type="warning" plain @click="openArchive">
               {{ t("module_perf.contractSummary.archive") }}
             </ElButton>
@@ -163,7 +172,6 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Download } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox, ElTag } from "element-plus";
 import { useTableStore, useUserStore } from "@stores";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
@@ -195,13 +203,16 @@ const tableStore = useTableStore();
 
 interface SummarySearchForm {
   period_id?: number;
+  dept_id?: number;
   approval_status?: ContractApprovalStatus;
   sign_status?: ContractSignStatus;
   keyword?: string;
   legacy_only?: boolean;
+  incomplete_only?: boolean;
 }
 
 const periods = ref<PerfContractPeriodOption[]>([]);
+const depts = ref<Array<{ dept_id: number; dept_name: string }>>([]);
 const searchForm = ref<SummarySearchForm>({});
 const searchItems = computed<SearchFormItem[]>(() => [
   {
@@ -212,6 +223,17 @@ const searchItems = computed<SearchFormItem[]>(() => [
       placeholder: t("module_perf.contractSummary.filterPeriod"),
       clearable: true,
       options: periodSelectOptions(periods.value),
+    },
+  },
+  {
+    label: "",
+    key: "dept_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contractSummary.filterDept"),
+      clearable: true,
+      filterable: true,
+      options: depts.value.map((item) => ({ label: item.dept_name, value: item.dept_id })),
     },
   },
   {
@@ -250,7 +272,13 @@ const searchItems = computed<SearchFormItem[]>(() => [
     label: "",
     key: "legacy_only",
     type: "checkbox",
-    props: { label: t("module_perf.contractSummary.legacyOnly") },
+    slots: { default: () => t("module_perf.contractSummary.legacyOnly") },
+  },
+  {
+    label: "",
+    key: "incomplete_only",
+    type: "checkbox",
+    slots: { default: () => t("module_perf.contractSummary.incompleteOnly") },
   },
 ]);
 const stats = ref<PerfContractStats>({
@@ -261,11 +289,15 @@ const stats = ref<PerfContractStats>({
   signed: 0,
   rejected: 0,
 });
-const exporting = ref(false);
 const detailVisible = ref(false);
 const activeContractId = ref<number>();
 const userStore = useUserStore();
 const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
+const isOps = computed(() =>
+  Boolean(
+    userStore.info?.roles?.some((role: { code?: string }) => role.code === "president_office_ops")
+  )
+);
 
 const transferVisible = ref(false);
 const transferRow = ref<PerfContractItem>();
@@ -281,7 +313,7 @@ const archiveReason = ref("");
 const archiveLoading = ref(false);
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
-  return [
+  const actions: TableOperationAction[] = [
     {
       key: "detail",
       label: t("module_perf.myContract.viewDetail"),
@@ -289,6 +321,28 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       perm: "module_perf:contract:query",
       run: () => openDetail(row),
     },
+  ];
+  if (isAdmin.value || isOps.value) {
+    actions.push(
+      {
+        key: "remind",
+        label: t("module_perf.contractSummary.remind"),
+        artType: "edit",
+        perm: "module_perf:contract:edit",
+        disabled: row.sign_status === "both_signed" || row.archived,
+        run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
+      },
+      {
+        key: "launch",
+        label: t("module_perf.contractSummary.launch"),
+        artType: "edit",
+        perm: "module_perf:contract:edit",
+        disabled: row.sign_status !== "both_signed" || row.archived,
+        run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
+      }
+    );
+  }
+  actions.push(
     {
       key: "transfer",
       label: t("module_perf.contractSummary.transferTitle"),
@@ -304,8 +358,9 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       perm: "module_perf:contract:edit",
       disabled: !row.can_reset_legacy,
       run: () => void handleResetLegacy(row),
-    },
-  ];
+    }
+  );
+  return actions;
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -451,6 +506,63 @@ const statCards = computed(() => [
   },
 ]);
 
+/** 当前卡点：后端未单独返回时，按审批/签约状态推导责任角色 */
+function currentHolder(row: PerfContractItem): { label: string; stayDays: number } {
+  const days = daysSince(row.updated_time || row.submitted_time);
+  if (row.sign_status === "both_signed") {
+    return { label: t("module_perf.contractSummary.holder.done"), stayDays: 0 };
+  }
+  if (row.sign_status === "sign_rejected") {
+    return { label: t("module_perf.contractSummary.holder.ops"), stayDays: days };
+  }
+  if (row.approval_status === "rejected") {
+    return {
+      label: row.party_b_name || t("module_perf.contractSummary.holder.partyB"),
+      stayDays: days,
+    };
+  }
+  if (row.approval_status === "pending_emt") {
+    return { label: row.emt_name || t("module_perf.contractSummary.holder.emt"), stayDays: days };
+  }
+  if (row.approval_status === "pending_review") {
+    return { label: t("module_perf.contractSummary.holder.ops"), stayDays: days };
+  }
+  if (row.approval_status === "pending_coo") {
+    return { label: t("module_perf.contractSummary.holder.coo"), stayDays: days };
+  }
+  if (row.approval_status === "pending_ceo") {
+    return { label: t("module_perf.contractSummary.holder.ceo"), stayDays: days };
+  }
+  if (row.approval_status === "ceo_approved") {
+    if (row.sign_status === "unsigned") {
+      return { label: t("module_perf.contractSummary.holder.opsInitiate"), stayDays: days };
+    }
+    if (row.sign_status === "sign_initiated") {
+      return {
+        label: row.party_b_name || t("module_perf.contractSummary.holder.partyB"),
+        stayDays: days,
+      };
+    }
+    if (row.sign_status === "party_b_signed") {
+      return {
+        label: row.party_a_name || t("module_perf.contractSummary.holder.partyA"),
+        stayDays: days,
+      };
+    }
+  }
+  if (row.approval_status === "draft") {
+    return { label: t("module_perf.contractSummary.holder.draft"), stayDays: days };
+  }
+  return { label: "—", stayDays: days };
+}
+
+function daysSince(value?: string | null): number {
+  if (!value) return 0;
+  const time = new Date(value.replace(" ", "T")).getTime();
+  if (!Number.isFinite(time)) return 0;
+  return Math.max(0, Math.floor((Date.now() - time) / 86_400_000));
+}
+
 const {
   columns,
   columnChecks,
@@ -505,15 +617,29 @@ const {
         },
       },
       {
-        prop: "legacy_in_flight",
-        label: t("module_perf.contractVersion.legacyTag"),
-        width: 120,
-        formatter: (row: PerfContractItem) =>
-          row.legacy_in_flight
-            ? h(ElTag, { size: "small", type: "danger", effect: "plain" }, () =>
-                t("module_perf.contractVersion.legacyTag")
+        prop: "current_holder",
+        label: t("module_perf.contractSummary.col.currentHolder"),
+        minWidth: 170,
+        formatter: (row: PerfContractItem) => {
+          const info = currentHolder(row);
+          const children = [h("span", info.label)];
+          if (info.stayDays >= 3) {
+            children.push(
+              h(ElTag, { size: "small", type: "danger", effect: "plain" }, () =>
+                t("module_perf.contractSummary.stayDays", { days: info.stayDays })
               )
-            : "—",
+            );
+          } else if (info.stayDays > 0) {
+            children.push(
+              h(
+                "span",
+                { class: "text-xs text-(--el-text-color-secondary)" },
+                `${info.stayDays}${t("module_perf.contractSummary.days")}`
+              )
+            );
+          }
+          return h("div", { class: "flex flex-wrap items-center gap-1" }, children);
+        },
       },
       {
         prop: "target_count",
@@ -528,23 +654,28 @@ const {
         formatter: (row: PerfContractItem) => (row.weight_total ? `${row.weight_total}%` : "—"),
       },
       {
-        prop: "cap_score_total",
-        label: t("module_perf.contractSummary.col.capTotal"),
-        width: 120,
-        formatter: (row: PerfContractItem) =>
-          row.cap_score_total ? `${row.cap_score_total}分` : "—",
-      },
-      {
         prop: "version_no",
         label: t("module_perf.contractVersion.version"),
         width: 90,
-        formatter: (row: PerfContractItem) => (row.version_no ? `V${row.version_no}` : "—"),
+        formatter: (row: PerfContractItem) => (row.version_no ? `${row.version_no}.0` : "—"),
       },
       {
-        prop: "owner_name",
-        label: t("module_perf.contractSummary.col.owner"),
-        width: 120,
-        formatter: (row: PerfContractItem) => row.owner_name || "—",
+        prop: "party_b_name",
+        label: t("module_perf.contractSummary.col.partyB"),
+        minWidth: 120,
+        formatter: (row: PerfContractItem) => row.party_b_name || row.owner_name || "—",
+      },
+      {
+        prop: "party_a_name",
+        label: t("module_perf.contractSummary.col.partyA"),
+        minWidth: 120,
+        formatter: (row: PerfContractItem) => row.party_a_name || "—",
+      },
+      {
+        prop: "emt_name",
+        label: t("module_perf.contractSummary.col.emt"),
+        minWidth: 120,
+        formatter: (row: PerfContractItem) => row.emt_name || "—",
       },
       {
         prop: "updated_time",
@@ -555,7 +686,7 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 150,
+        width: 220,
         align: "center",
         fixed: "right",
         formatter: (row: PerfContractItem) =>
@@ -571,8 +702,10 @@ async function loadPeriods(): Promise<void> {
   try {
     const res = await PerfContractAPI.contractOptions();
     periods.value = res.data.data?.periods ?? [];
+    depts.value = res.data.data?.depts ?? [];
   } catch {
     periods.value = [];
+    depts.value = [];
   }
 }
 
@@ -596,10 +729,12 @@ function currentQuery(): PerfContractFilter {
   const form = searchForm.value;
   return {
     period_id: form.period_id,
+    dept_id: form.dept_id,
     approval_status: form.approval_status,
     sign_status: form.sign_status,
     keyword: form.keyword?.trim() || undefined,
     legacy_only: form.legacy_only === true ? true : undefined,
+    incomplete_only: form.incomplete_only === true ? true : undefined,
   };
 }
 
@@ -619,82 +754,6 @@ async function handleSearch(): Promise<void> {
 async function handleSearchReset(): Promise<void> {
   searchForm.value = {};
   await refreshAll();
-}
-
-function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-async function handleExport(): Promise<void> {
-  exporting.value = true;
-  try {
-    // 导出全部匹配行：接口单页上限 100，按 has_next 继续取页，避免只导出第一页
-    const rows: PerfContractItem[] = [];
-    let pageNo = 1;
-    let hasNext = true;
-    while (hasNext && pageNo <= 100) {
-      const res = await PerfContractAPI.summaryContract({
-        ...currentQuery(),
-        page_no: pageNo,
-        page_size: 100,
-      });
-      const page = res.data.data;
-      rows.push(...(page?.items ?? []));
-      hasNext = page?.has_next === true;
-      pageNo += 1;
-    }
-    if (!rows.length) {
-      ElMessage.warning(t("module_perf.contractSummary.exportEmpty"));
-      return;
-    }
-    const headers = [
-      t("module_perf.contractSummary.col.dept"),
-      t("module_perf.contractSummary.col.deptType"),
-      t("module_perf.contractSummary.col.period"),
-      t("module_perf.contractSummary.col.approvalStatus"),
-      t("module_perf.contractSummary.col.signStatus"),
-      t("module_perf.contractSummary.col.targetCount"),
-      t("module_perf.contractSummary.col.weightTotal"),
-      t("module_perf.contractSummary.col.capTotal"),
-      t("module_perf.contractVersion.version"),
-      t("module_perf.contractSummary.col.owner"),
-      t("module_perf.contractSummary.col.updatedAt"),
-    ];
-    const lines = [headers.map(csvCell).join(",")];
-    for (const row of rows) {
-      lines.push(
-        [
-          row.dept_name,
-          row.dept_type,
-          row.period_code,
-          t(CONTRACT_STATUS_META[row.approval_status ?? "draft"].labelKey),
-          t(CONTRACT_SIGN_META[row.sign_status ?? "unsigned"].labelKey),
-          row.target_count ?? 0,
-          row.weight_total ?? "",
-          row.cap_score_total ?? "",
-          row.version_no ? `V${row.version_no}` : "",
-          row.owner_name,
-          row.updated_time,
-        ]
-          .map(csvCell)
-          .join(",")
-      );
-    }
-    const blob = new Blob([`${String.fromCharCode(0xfeff)}${lines.join("\n")}`], {
-      type: "text/csv;charset=utf-8",
-    });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `contract-summary-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-    ElMessage.success(t("module_perf.contractSummary.exportSuccess", { count: rows.length }));
-  } catch {
-    ElMessage.error(t("module_perf.contractSummary.exportFailed"));
-  } finally {
-    exporting.value = false;
-  }
 }
 
 onMounted(async () => {

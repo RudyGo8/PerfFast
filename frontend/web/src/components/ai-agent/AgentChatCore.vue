@@ -34,6 +34,9 @@
             class="agent-chat__markdown"
           />
           <div v-else-if="message.pending" class="agent-chat__typing"><span /><span /><span /></div>
+          <div v-if="!message.pending && message.content" class="agent-chat__message-actions">
+            <span title="复制回答"><FaCopyButton :text="message.content" /></span>
+          </div>
           <ElAlert
             v-if="message.error"
             type="warning"
@@ -122,6 +125,8 @@ import { Close, Promotion } from "@element-plus/icons-vue";
 import AgentAvatar from "./AgentAvatar.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import AgentTrace from "./AgentTrace.vue";
+import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
+import { agentPageContext } from "./context";
 import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AgentChatCore" });
@@ -154,6 +159,12 @@ watch(() => {
   const last = store.messages[store.messages.length - 1];
   return `${store.messages.length}:${last?.content?.length ?? 0}:${last?.pending ?? false}`;
 }, scrollToBottom);
+
+// 页面切换或筛选变化后重新取当前身份可用的快捷提问；相同页面由 store 去重。
+watch(
+  () => `${agentPageContext.path ?? ""}|${JSON.stringify(agentPageContext.filters ?? {})}`,
+  () => void store.loadSuggestions()
+);
 
 onMounted(() => {
   if (!store.sessions.length) void store.loadSessions();
@@ -214,7 +225,7 @@ onMounted(() => {
 .agent-chat__welcome h2 {
   margin: 0;
   font-size: clamp(20px, 2.2cqi, 26px);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
   letter-spacing: -0.3px;
 }
@@ -230,7 +241,7 @@ onMounted(() => {
 
 .agent-chat__suggestion {
   padding: 7px 14px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
   cursor: pointer;
   background: var(--el-bg-color);
@@ -258,7 +269,7 @@ onMounted(() => {
   max-width: 84%;
   padding: 9px 12px;
   margin: 0 0 14px auto;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.6;
   color: var(--el-color-white);
   white-space: pre-wrap;
@@ -275,9 +286,24 @@ onMounted(() => {
 }
 
 .agent-chat__markdown {
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.7;
   color: var(--el-text-color-primary);
+}
+
+.agent-chat__message-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.agent-chat__message-actions :deep(.el-button) {
+  padding: 2px;
+  color: var(--el-text-color-placeholder);
+}
+
+.agent-chat__message-actions :deep(.el-button:hover) {
+  color: var(--el-color-primary);
 }
 
 .agent-chat__error {
@@ -344,7 +370,7 @@ onMounted(() => {
 
 .agent-chat__composer-box :deep(.el-textarea__inner) {
   padding: 4px 2px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.7;
   background: transparent;
   border: 0;
@@ -362,7 +388,7 @@ onMounted(() => {
 .agent-chat__composer-tip {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
   white-space: nowrap;
 }
@@ -379,7 +405,7 @@ onMounted(() => {
   gap: 5px;
   align-items: center;
   padding: 7px 14px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-regular);
   cursor: pointer;
   background: var(--el-fill-color-light);
@@ -412,7 +438,7 @@ onMounted(() => {
 .agent-chat__hint {
   max-width: 920px;
   margin: 8px auto 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
   text-align: center;
 }

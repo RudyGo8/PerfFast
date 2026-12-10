@@ -12,6 +12,15 @@
         <ElTag v-if="status" :type="statusTagType" effect="plain" round>{{ statusLabel }}</ElTag>
       </header>
 
+      <ElAlert
+        v-if="conflicting.length"
+        class="agent-result__conflict"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`同一指标存在多来源数值冲突，未展示确定数值：${conflicting.join('、')}`"
+      />
+
       <div v-if="metrics.length" class="agent-metrics" role="list">
         <div v-for="item in metrics" :key="item.key" class="agent-metric" role="listitem">
           <span class="agent-metric__label">{{ item.label }}</span>
@@ -117,32 +126,45 @@ function formatValue(value?: string) {
   return Number.isFinite(number) ? numberFormat.format(number) : String(value);
 }
 
+const conflicting = computed(() => [
+  ...new Set(
+    items.value
+      .filter((item) => item.conflicting)
+      .map((item) => `${item.metric ?? "指标"}（${item.subject ?? "未标注对象"}）`)
+  ),
+]);
+
 const metrics = computed(() => {
   const seen = new Set<string>();
-  return items.value
-    .filter((item) => item.verification_status !== "insufficient" && item.metric)
-    .filter((item) => {
-      const key = `${item.metric}|${item.subject}|${item.period}|${item.unit}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 8)
-    .map((item) => ({
-      key: `${item.metric}|${item.subject}|${item.period}`,
-      label: item.metric,
-      value: formatValue(item.value),
-      unit: item.unit || "",
-      meta: [item.subject, item.period].filter(Boolean).join(" · "),
-    }));
+  return (
+    items.value
+      // 只有已核验事实能进指标卡；部分核验、冲突与证据不足仍可在明细表查看。
+      .filter((item) => item.verification_status === "verified" && !item.conflicting && item.metric)
+      .filter((item) => {
+        const key = `${item.metric}|${item.subject}|${item.period}|${item.unit}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 8)
+      .map((item) => ({
+        key: `${item.metric}|${item.subject}|${item.period}`,
+        label: item.metric,
+        value: formatValue(item.value),
+        unit: item.unit || "",
+        meta: [item.subject, item.period].filter(Boolean).join(" · "),
+      }))
+  );
 });
 
 const rows = computed(() =>
   items.value.slice(0, 30).map((item) => ({
     ...item,
-    value: formatValue(item.value),
-    status:
-      item.verification_status === "verified"
+    // 冲突事实不展示任何确定数值，避免读者误取其中一条。
+    value: item.conflicting ? "—" : formatValue(item.value),
+    status: item.conflicting
+      ? "数值冲突"
+      : item.verification_status === "verified"
         ? "已核验"
         : item.verification_status === "partial"
           ? "部分"
@@ -150,9 +172,9 @@ const rows = computed(() =>
             ? "不一致"
             : "证据不足",
     tag:
-      item.verification_status === "verified"
+      item.verification_status === "verified" && !item.conflicting
         ? "success"
-        : item.verification_status === "partial"
+        : item.verification_status === "partial" && !item.conflicting
           ? "warning"
           : "danger",
   }))
@@ -164,6 +186,8 @@ const chart = computed(() => {
     { metric: string; unit: string; points: { period: string; value: number }[] }
   >();
   for (const item of items.value) {
+    // 图表只画已核验且无冲突的数值；其余条目在明细表中如实标注状态。
+    if (item.verification_status !== "verified" || item.conflicting) continue;
     if (!item.metric || !item.period || !item.value) continue;
     const numeric = Number(item.value);
     if (!Number.isFinite(numeric)) continue;
@@ -211,7 +235,7 @@ const chart = computed(() => {
 .agent-result {
   min-width: 0;
   padding: 14px 16px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.6;
   color: var(--el-text-color-primary);
   background: var(--el-fill-color-lighter);
@@ -229,14 +253,18 @@ const chart = computed(() => {
 
 .agent-result__head h4 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
 }
 
 .agent-result__hint {
   margin: 3px 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
+}
+
+.agent-result__conflict {
+  margin-bottom: 10px;
 }
 
 .agent-metrics {
@@ -259,28 +287,29 @@ const chart = computed(() => {
 .agent-metric__label {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-metric__value {
-  font-size: 20px;
-  font-weight: 650;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }
 
 .agent-metric__value small {
   margin-left: 4px;
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
   color: var(--el-text-color-secondary);
 }
 
 .agent-metric__meta {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
@@ -298,7 +327,7 @@ const chart = computed(() => {
   align-items: baseline;
   justify-content: space-between;
   padding: 0 4px 4px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
@@ -322,7 +351,7 @@ const chart = computed(() => {
   gap: 8px;
   align-items: center;
   padding: 2px 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
 }
 </style>

@@ -4,8 +4,11 @@
     <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '10px 16px' }">
       <div class="grid grid-cols-2 items-end gap-x-6 gap-y-2 lg:grid-cols-5">
         <div class="min-w-0">
-          <div class="mb-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.period") }}
+          <div class="mb-1 flex items-center gap-1 text-xs text-(--el-text-color-secondary)">
+            <span>{{ t("module_perf.contractTarget.period") }}</span>
+            <ElTag size="small" type="success" effect="plain">
+              {{ t("module_perf.contractTarget.periodNeverLocked") }}
+            </ElTag>
           </div>
           <ElSelect
             v-model="periodId"
@@ -71,16 +74,34 @@
       </div>
     </ElCard>
 
-    <ElAlert
-      v-if="status === 'rejected' && contract?.reject_reason"
-      class="mt-3 shrink-0"
-      type="error"
-      :closable="false"
-      show-icon
-    >
-      <template #title>{{ t("module_perf.contractTarget.rejectReason") }}</template>
-      <div class="text-sm">{{ contract.reject_reason }}</div>
+    <ElAlert v-if="rejectNotice" class="mt-3 shrink-0" type="error" :closable="false" show-icon>
+      <template #title>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {{ t("module_perf.contractTarget.rejectNoticeTitle") }}（{{ rejectNotice.role }} ·
+            {{ rejectNotice.operator }}）：{{ rejectNotice.comment }}
+          </span>
+          <ElTag size="small" type="danger" effect="dark">
+            {{ t("module_perf.contractTarget.rejectNoticeTag") }}
+          </ElTag>
+        </div>
+      </template>
+      <div class="text-sm">{{ t("module_perf.contractTarget.rejectNoticeHint") }}</div>
     </ElAlert>
+
+    <!-- 四方并行编制进度：战略承接 / 财务 / 人力BP / 乙方汇总 -->
+    <div class="mt-3 grid shrink-0 grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
+      <div
+        v-for="step in progressSteps"
+        :key="step.key"
+        class="rounded-md border border-(--el-border-color-lighter) px-3 py-2"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <b class="truncate text-sm">{{ step.title }}</b>
+          <ElTag size="small" :type="step.tagType" effect="plain">{{ step.status }}</ElTag>
+        </div>
+      </div>
+    </div>
 
     <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
       <!-- 卡片头：标题 / 共 N 项 / 字段规则 / 列设置 / 刷新 -->
@@ -95,18 +116,6 @@
           <ElButton link :icon="QuestionFilled" @click="matrixVisible = !matrixVisible">
             {{ t("module_perf.contractTarget.fieldRules") }}
           </ElButton>
-          <ElPopover placement="bottom-end" trigger="click" :width="180">
-            <template #reference>
-              <ElButton link :icon="Operation">
-                {{ t("module_perf.contractTarget.columnSettings") }}
-              </ElButton>
-            </template>
-            <ElCheckboxGroup v-model="opinionFields" class="flex flex-col gap-2">
-              <ElCheckbox v-for="item in OPINION_COLUMNS" :key="item.field" :value="item.field">
-                {{ t(item.labelKey) }}
-              </ElCheckbox>
-            </ElCheckboxGroup>
-          </ElPopover>
           <ElButton link :icon="Refresh" :loading="loading" @click="loadSheet">
             {{ t("common.refresh") }}
           </ElButton>
@@ -224,176 +233,224 @@
         </div>
       </ElAlert>
 
-      <FaTable
-        :loading="loading"
-        :data="rows"
-        row-key="row_key"
-        border
-        disable-row-drag
-        :size="tableStore.tableSize"
-        :row-class-name="rowClassName"
-        :empty-text="emptyText"
+      <div
+        v-for="group in groups"
+        :key="group.key"
+        class="mx-4 mb-3 overflow-hidden rounded-md border border-(--el-border-color-lighter)"
       >
-        <ElTableColumn
-          type="index"
-          :label="t('module_perf.contractTarget.col.seq')"
-          width="56"
-          fixed
-        />
-        <ElTableColumn :label="t('module_perf.contractTarget.col.strategy')" min-width="150" fixed>
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.strategy_name"
-              :editable="canEditCell(row, 'strategy')"
-              :dirty="isDirty(row, 'strategy_name')"
-              :placeholder="t('module_perf.contractTarget.col.strategy')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('index')"
-          :label="t('module_perf.contractTarget.col.index')"
-          min-width="200"
-          fixed
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 bg-(--el-fill-color-light) px-3 py-2"
         >
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.index_name"
-              :editable="canEditCell(row, 'index')"
-              :locked="showLock(row, 'index')"
-              :lock-tip="lockTip"
-              :dirty="isDirty(row, 'index_name')"
-              :placeholder="t('module_perf.contractTarget.col.index')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('type')"
-          :label="t('module_perf.contractTarget.col.type')"
-          width="150"
-        >
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.index_type"
-              type="select"
-              :options="typeSelectOptions"
-              :editable="canEditCell(row, 'type')"
-              :locked="showLock(row, 'type')"
-              :lock-tip="lockTip"
-              :dirty="isDirty(row, 'index_type')"
-              :placeholder="t('module_perf.contractTarget.col.type')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('dimension')"
-          :label="t('module_perf.contractTarget.col.dimension')"
-          min-width="200"
-        >
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.measure_dimension"
-              :editable="canEditCell(row, 'dimension')"
-              :locked="showLock(row, 'dimension')"
-              :lock-tip="lockTip"
-              :dirty="isDirty(row, 'measure_dimension')"
-              :placeholder="t('module_perf.contractTarget.col.dimension')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('target')"
-          :label="t('module_perf.contractTarget.col.target')"
-          min-width="150"
-        >
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.annual_target"
-              :editable="canEditCell(row, 'target')"
-              :locked="showLock(row, 'target')"
-              :lock-tip="lockTip"
-              :dirty="isDirty(row, 'annual_target')"
-              :placeholder="t('module_perf.contractTarget.col.target')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('weight')"
-          :label="t('module_perf.contractTarget.col.weight')"
-          width="120"
-          align="right"
-        >
-          <template #default="{ row }">
-            <PerfEditableCell
-              v-model="row.weight"
-              suffix="%"
-              :editable="canEditCell(row, 'weight')"
-              :locked="showLock(row, 'weight')"
-              :lock-tip="lockTip"
-              :dirty="isDirty(row, 'weight')"
-              placeholder="—"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-if="fieldVisible('capScore')"
-          :label="t('module_perf.contractTarget.col.capScore')"
-          width="110"
-          align="right"
-        >
-          <template #default="{ row }">
-            <span class="inline-flex items-center gap-1 text-data">
-              {{ row.cap_score ? `${row.cap_score}分` : "100分" }}
-              <ElIcon
-                v-if="showLock(row, 'capScore')"
-                class="text-(--el-text-color-secondary)"
-                :size="12"
-              >
-                <Lock />
-              </ElIcon>
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <ElTag size="small" type="primary" effect="dark">{{ t(group.labelKey) }}</ElTag>
+            <span class="text-xs text-(--el-text-color-secondary)">
+              {{ t("module_perf.contractTarget.group.itemCount", { count: group.rows.length }) }}
             </span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-for="opinion in visibleOpinionColumns"
-          :key="opinion.field"
-          :label="t(opinion.labelKey)"
-          min-width="160"
+            <span class="text-xs text-(--el-text-color-secondary)">{{ t(group.hintKey) }}</span>
+          </div>
+          <div class="text-xs">
+            {{ t("module_perf.contractTarget.group.weightSubtotal") }}
+            <b
+              :class="
+                group.weightSubtotal === 100
+                  ? 'text-(--el-color-success)'
+                  : 'text-(--el-color-primary)'
+              "
+            >
+              {{ group.weightSubtotal }}%
+            </b>
+          </div>
+        </div>
+        <FaTable
+          :loading="loading"
+          :data="group.rows"
+          row-key="row_key"
+          border
+          disable-row-drag
+          :size="tableStore.tableSize"
+          :row-class-name="rowClassName"
+          :empty-text="t('module_perf.contractTarget.group.empty')"
         >
-          <template #default="{ row }">
-            <span class="text-data whitespace-normal">{{ row[opinion.field] || "—" }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          :label="t('module_perf.contractTarget.col.source')"
-          width="110"
-          align="center"
-        >
-          <template #default="{ row }">
-            <ElTag size="small" :type="sourceTag(row).type" effect="plain">
-              {{ t(sourceTag(row).labelKey) }}
-            </ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          :label="t('module_perf.contractTarget.col.operation')"
-          width="72"
-          align="center"
-          fixed="right"
-        >
-          <template #default="{ row }">
-            <ElButton
-              v-if="canRemoveRow(row)"
-              v-hasPerm="'module_perf:contract:edit'"
-              link
-              type="danger"
-              :icon="Delete"
-              @click="removeRow(row)"
-            />
-            <span v-else class="text-xs text-(--el-text-color-secondary)">—</span>
-          </template>
-        </ElTableColumn>
-      </FaTable>
+          <ElTableColumn
+            type="index"
+            :label="t('module_perf.contractTarget.col.seq')"
+            width="56"
+            fixed
+          />
+          <ElTableColumn
+            v-if="fieldVisible('index')"
+            :label="t('module_perf.contractTarget.col.index')"
+            min-width="220"
+            fixed
+          >
+            <template #default="{ row }">
+              <div class="flex min-w-0 items-center gap-1">
+                <PerfEditableCell
+                  v-model="row.index_name"
+                  :editable="canEditCell(row, 'index')"
+                  :locked="showLock(row, 'index')"
+                  :lock-tip="lockTip"
+                  :dirty="isDirty(row, 'index_name')"
+                  :placeholder="t('module_perf.contractTarget.col.index')"
+                />
+                <ElTag v-if="row.source === 'strategy'" size="small" type="info" effect="plain">
+                  {{ t("module_perf.contractTarget.nameLocked") }}
+                </ElTag>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('type')"
+            :label="t('module_perf.contractTarget.col.type')"
+            width="150"
+          >
+            <template #default="{ row }">
+              <PerfEditableCell
+                v-if="canEditCell(row, 'type')"
+                v-model="row.index_type"
+                type="select"
+                :options="typeSelectOptions"
+                :editable="true"
+                :dirty="isDirty(row, 'index_type')"
+                :placeholder="t('module_perf.contractTarget.col.type')"
+              />
+              <span v-else class="inline-flex items-center gap-1 text-data">
+                {{ row.index_type || "—" }}
+                <ElIcon v-if="row.id" class="text-(--el-text-color-secondary)" :size="12">
+                  <Lock />
+                </ElIcon>
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('dimension')"
+            :label="t('module_perf.contractTarget.col.dimension')"
+            min-width="200"
+          >
+            <template #default="{ row }">
+              <PerfEditableCell
+                v-model="row.measure_dimension"
+                :editable="canEditCell(row, 'dimension')"
+                :locked="showLock(row, 'dimension')"
+                :lock-tip="lockTip"
+                :dirty="isDirty(row, 'measure_dimension')"
+                :placeholder="t('module_perf.contractTarget.col.dimension')"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('attribute')"
+            :label="t('module_perf.contractTarget.col.attribute')"
+            width="150"
+          >
+            <template #default="{ row }">
+              <ElSelect
+                v-model="row.attribute"
+                size="small"
+                class="w-full"
+                :disabled="!canEditCell(row, 'attribute')"
+                @change="handleAttributeChange(row as TargetRow)"
+              >
+                <ElOption
+                  v-for="item in ATTRIBUTE_OPTIONS"
+                  :key="item.value"
+                  :label="t(`module_perf.contractTarget.attribute.${item.value}`)"
+                  :value="item.value"
+                />
+              </ElSelect>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('target')"
+            :label="t('module_perf.contractTarget.col.target')"
+            min-width="150"
+          >
+            <template #default="{ row }">
+              <PerfEditableCell
+                v-model="row.annual_target"
+                :editable="canEditCell(row, 'target')"
+                :locked="showLock(row, 'target')"
+                :lock-tip="lockTip"
+                :dirty="isDirty(row, 'annual_target')"
+                :placeholder="t('module_perf.contractTarget.col.target')"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('weight')"
+            :label="t('module_perf.contractTarget.col.weight')"
+            width="120"
+            align="right"
+          >
+            <template #default="{ row }">
+              <PerfEditableCell
+                v-if="attributeOf(row) === '权重指标'"
+                v-model="row.weight"
+                suffix="%"
+                :editable="canEditCell(row, 'weight')"
+                :locked="showLock(row, 'weight')"
+                :lock-tip="lockTip"
+                :dirty="isDirty(row, 'weight')"
+                placeholder="—"
+              />
+              <span v-else class="text-xs text-(--el-text-color-secondary)">
+                {{ t("module_perf.contractTarget.noWeight") }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            v-if="fieldVisible('dataSource')"
+            :label="t('module_perf.contractTarget.col.dataSource')"
+            min-width="160"
+          >
+            <template #default="{ row }">
+              <PerfEditableCell
+                v-model="row.data_source_dept"
+                :type="sourceDeptOptions.length ? 'select' : 'text'"
+                :options="sourceDeptOptions"
+                :editable="canEditCell(row, 'dataSource')"
+                :dirty="isDirty(row, 'data_source_dept')"
+                :placeholder="t('module_perf.contractTarget.dataSourcePlaceholder')"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="t('module_perf.contractTarget.col.source')"
+            width="110"
+            align="center"
+          >
+            <template #default="{ row }">
+              <ElTag size="small" :type="sourceTag(row).type" effect="plain">
+                {{ t(sourceTag(row).labelKey) }}
+              </ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="t('module_perf.contractTarget.col.operation')"
+            width="72"
+            align="center"
+            fixed="right"
+          >
+            <template #default="{ row }">
+              <span
+                v-if="row.source === 'strategy'"
+                class="text-xs text-(--el-text-color-secondary)"
+              >
+                {{ t("module_perf.contractTarget.notDeletable") }}
+              </span>
+              <ElButton
+                v-else-if="canRemoveRow(row)"
+                v-hasPerm="'module_perf:contract:edit'"
+                link
+                type="danger"
+                :icon="Delete"
+                @click="removeRow(row)"
+              />
+              <span v-else class="text-xs text-(--el-text-color-secondary)">—</span>
+            </template>
+          </ElTableColumn>
+        </FaTable>
+      </div>
 
       <!-- 底部固定栏：权重合计 + 校验提示 + 保存/提交 -->
       <div
@@ -621,7 +678,6 @@ import {
   EditPen,
   Lock,
   MagicStick,
-  Operation,
   Plus,
   Promotion,
   QuestionFilled,
@@ -634,10 +690,15 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
 import PerfContractAiPanel from "@/views/module_perf/contract/components/contract-ai-panel.vue";
 import PerfContractReviewDialog from "@/views/module_perf/contract/components/contract-review-dialog.vue";
+import {
+  CONTRACT_TARGET_GROUPS,
+  normalizeContractTargetType,
+} from "@/views/module_perf/contract/components/contract-meta";
 import PerfContractAiAPI, { type ContractAiReview } from "@/api/module_perf/contract-ai";
 import PerfContractAPI, {
   PERF_CONTRACT_API_READY,
   type ContractApprovalStatus,
+  type ContractTargetAttribute,
   type ContractTargetSource,
   type PerfContractDeptOption,
   type PerfContractDetail,
@@ -692,33 +753,44 @@ const SOURCE_TAG: Record<
   strategy: { labelKey: "module_perf.contractTarget.source.strategy", type: "danger" },
 };
 
-/** 7 个受锁定矩阵约束的字段 */
+/** 指标属性：只有权重指标参与权重合计 */
+const ATTRIBUTE_OPTIONS: Array<{ label: string; value: ContractTargetAttribute }> = [
+  { label: "权重指标", value: "权重指标" },
+  { label: "底限型指标", value: "底限型指标" },
+  { label: "红黑榜", value: "红黑榜" },
+];
+
+function normalizeAttribute(value?: string | null): ContractTargetAttribute {
+  if (value === "底限型指标" || value === "红黑榜" || value === "红黑榜指标") {
+    return value === "红黑榜指标" ? "红黑榜" : value;
+  }
+  return "权重指标";
+}
+
+function attributeOf(row: PerfContractTargetItem): ContractTargetAttribute {
+  return normalizeAttribute(row.attribute);
+}
+
+/** 受锁定矩阵约束的字段（1207 评审九列口径） */
 const MATRIX_FIELDS = [
-  { key: "strategy", labelKey: "module_perf.contractTarget.col.strategy" },
   { key: "index", labelKey: "module_perf.contractTarget.col.index" },
   { key: "type", labelKey: "module_perf.contractTarget.col.type" },
+  { key: "attribute", labelKey: "module_perf.contractTarget.col.attribute" },
   { key: "dimension", labelKey: "module_perf.contractTarget.col.dimension" },
   { key: "target", labelKey: "module_perf.contractTarget.col.target" },
   { key: "weight", labelKey: "module_perf.contractTarget.col.weight" },
-  { key: "capScore", labelKey: "module_perf.contractTarget.col.capScore" },
-] as const;
-
-/** 四列审批意见：本页只读展示，由审批页各节点写入对应列 */
-const OPINION_COLUMNS = [
-  { field: "review_opinion", labelKey: "module_perf.contractTarget.col.reviewOpinion" },
-  { field: "emt_opinion", labelKey: "module_perf.contractTarget.col.emtOpinion" },
-  { field: "coo_opinion", labelKey: "module_perf.contractTarget.col.cooOpinion" },
-  { field: "ceo_opinion", labelKey: "module_perf.contractTarget.col.ceoOpinion" },
+  { key: "dataSource", labelKey: "module_perf.contractTarget.col.dataSource" },
 ] as const;
 
 type MatrixFieldKey = (typeof MATRIX_FIELDS)[number]["key"];
 const fieldCodes: Partial<Record<MatrixFieldKey, string>> = {
   index: "indexName",
   type: "indexType",
+  attribute: "attribute",
   dimension: "measureDim",
   target: "yearTarget",
   weight: "weight",
-  capScore: "scoreCeiling",
+  dataSource: "dataSourceDept",
 };
 const fieldPermissions = ref<Record<string, "hidden" | "read" | "edit">>({});
 function fieldLevel(field: MatrixFieldKey) {
@@ -744,52 +816,52 @@ const LOCK_MATRIX: Array<{
     source: "manual",
     labelKey: "module_perf.contractTarget.source.manual",
     cells: {
-      strategy: "edit",
       index: "edit",
       type: "edit",
+      attribute: "edit",
       dimension: "edit",
       target: "edit",
       weight: "edit",
-      capScore: "fixed",
+      dataSource: "edit",
     },
   },
   {
     source: "library",
     labelKey: "module_perf.contractTarget.source.library",
     cells: {
-      strategy: "edit",
       index: "locked",
       type: "readonly",
+      attribute: "edit",
       dimension: "locked",
       target: "edit",
       weight: "edit",
-      capScore: "readonly",
+      dataSource: "edit",
     },
   },
   {
     source: "ai",
     labelKey: "module_perf.contractTarget.source.ai",
     cells: {
-      strategy: "edit",
       index: "locked",
       type: "readonly",
+      attribute: "edit",
       dimension: "locked",
       target: "edit",
       weight: "edit",
-      capScore: "readonly",
+      dataSource: "edit",
     },
   },
   {
     source: "strategy",
     labelKey: "module_perf.contractTarget.source.strategy",
     cells: {
-      strategy: "edit",
       index: "locked",
       type: "fixed",
+      attribute: "edit",
       dimension: "readonly",
       target: "locked",
       weight: "edit",
-      capScore: "locked",
+      dataSource: "edit",
     },
   },
 ];
@@ -861,16 +933,104 @@ const strategy = reactive({
 
 const status = computed<ContractApprovalStatus>(() => contract.value?.approval_status ?? "draft");
 const statusMeta = computed(() => STATUS_META[status.value] ?? STATUS_META.draft);
-const emptyText = computed(() =>
-  contract.value
-    ? t("module_perf.contractTarget.emptyTargets")
-    : t("module_perf.contractTarget.emptyGuide")
+
+/** 驳回通知：取最近一条驳回流水带出驳回节点与操作人（1207 评审：驳回态必须可追溯） */
+const REJECT_ROLE_KEYS: Record<string, string> = {
+  submit: "module_perf.contractTarget.rejectRole.partyB",
+  review: "module_perf.contractTarget.rejectRole.ops",
+  emt: "module_perf.contractTarget.rejectRole.emt",
+  coo_submit: "module_perf.contractTarget.rejectRole.ops",
+  coo: "module_perf.contractTarget.rejectRole.coo",
+  ceo: "module_perf.contractTarget.rejectRole.ceo",
+  system: "module_perf.contractTarget.rejectRole.system",
+};
+
+const rejectNotice = computed(() => {
+  if (status.value !== "rejected") return null;
+  const records = contract.value?.approval_records ?? [];
+  const latest = [...records].reverse().find((record) => record.action === "reject");
+  return {
+    role: t(REJECT_ROLE_KEYS[latest?.node ?? ""] ?? "module_perf.contractTarget.rejectRole.system"),
+    operator: latest?.operator_name || "—",
+    comment: contract.value?.reject_reason || latest?.comment || "—",
+  };
+});
+/** 四类分组：未知/历史类型归入业务指标，保证每行都有落点 */
+const groups = computed(() =>
+  CONTRACT_TARGET_GROUPS.map((group) => {
+    const groupRows = rows.value.filter((row) => {
+      const type = normalizeContractTargetType(row.index_type);
+      return (
+        type === group.type ||
+        (group.type === "业务指标" && !CONTRACT_TARGET_GROUPS.some((item) => item.type === type))
+      );
+    });
+    const subtotal = groupRows
+      .filter((row) => attributeOf(row) === "权重指标")
+      .reduce((sum, row) => sum + (weightOf(row) ?? 0), 0);
+    return { ...group, rows: groupRows, weightSubtotal: round2(subtotal) };
+  })
 );
-/** 意见列默认不展示，由「列设置」控制；数据始终保留在行对象里 */
-const opinionFields = ref<string[]>([]);
-const visibleOpinionColumns = computed(() =>
-  OPINION_COLUMNS.filter((item) => opinionFields.value.includes(item.field))
+
+const sourceDeptOptions = computed(() =>
+  (options.value.source_depts ?? []).map((item) => ({ label: item, value: item }))
 );
+
+function typeComplete(type: string): boolean {
+  const list = rows.value.filter((row) => normalizeContractTargetType(row.index_type) === type);
+  return (
+    list.length > 0 &&
+    list.every((row) => {
+      const targetFilled = (row.annual_target ?? "").trim().length > 0;
+      const weightFilled = attributeOf(row) !== "权重指标" || weightOf(row) !== null;
+      return Boolean(row.index_name?.trim()) && targetFilled && weightFilled;
+    })
+  );
+}
+
+/** 四方并行编制进度：按已录入数据推导，不新增独立确认状态 */
+const progressSteps = computed(() => {
+  const strategyRows = rows.value.filter(
+    (row) => normalizeContractTargetType(row.index_type) === "战略指标"
+  );
+  const allTargetsReady = rows.value.every((row) => (row.annual_target ?? "").trim().length > 0);
+  return [
+    {
+      key: "strategy",
+      title: t("module_perf.contractTarget.progress.strategy"),
+      status: strategyRows.length
+        ? t("module_perf.contractTarget.progress.autofilled")
+        : t("module_perf.contractTarget.progress.pending"),
+      tagType: strategyRows.length ? "success" : "info",
+    },
+    {
+      key: "finance",
+      title: t("module_perf.contractTarget.progress.finance"),
+      status: typeComplete("财务指标")
+        ? t("module_perf.contractTarget.progress.financeDone")
+        : t("module_perf.contractTarget.progress.compiling"),
+      tagType: typeComplete("财务指标") ? "success" : "warning",
+    },
+    {
+      key: "team",
+      title: t("module_perf.contractTarget.progress.team"),
+      status: typeComplete("团队管理指标")
+        ? t("module_perf.contractTarget.progress.bpDone")
+        : t("module_perf.contractTarget.progress.compiling"),
+      tagType: typeComplete("团队管理指标") ? "success" : "warning",
+    },
+    {
+      key: "business",
+      title: t("module_perf.contractTarget.progress.business"),
+      status:
+        weightOk.value && allTargetsReady
+          ? t("module_perf.contractTarget.progress.submitReady")
+          : t("module_perf.contractTarget.progress.weightPending"),
+      tagType: weightOk.value && allTargetsReady ? "success" : "danger",
+    },
+  ] as const;
+});
+/** 意见列已从目标制定九列口径移除，审批意见在审核页/详情时间轴查看 */
 const editable = computed(() => status.value === "draft" || status.value === "rejected");
 const sheetKey = computed(() =>
   deptId.value && periodId.value ? `${deptId.value}-${periodId.value}` : ""
@@ -945,17 +1105,21 @@ function rowTypeWritable(row: PerfContractTargetItem): boolean {
 
 function canEditCell(row: PerfContractTargetItem, field: MatrixFieldKey): boolean {
   if (!canSaveDraft.value || !rowTypeWritable(row) || lockOf(row, field) !== "edit") return false;
-  // 受限角色的二级策略名称随指标原样保留，不在本页修改
-  if (indexWriteTypes.value && field === "strategy") return false;
-  // 受限角色新增指标时需要填写指标定义字段（名称/类型/衡量维度），
+  // 指标类型录入后锁定，不允许跨组随意变更（新行仍可选类型）
+  if (field === "type" && row.id) return false;
+  // 底限型/红黑榜不占权重，权重列不可填
+  if (field === "weight" && attributeOf(row) !== "权重指标") return false;
+  // 受限角色新增指标时需要填写指标定义字段（名称/类型/属性/衡量维度/取数源），
   // 这是“新增”而非修改既有字段，不受字段权限矩阵的只读限制。
   if (!row.id && indexWriteTypes.value) {
     return (
       field === "index" ||
       field === "type" ||
+      field === "attribute" ||
       field === "dimension" ||
       field === "target" ||
-      field === "weight"
+      field === "weight" ||
+      field === "dataSource"
     );
   }
   return fieldLevel(field) === "edit";
@@ -970,10 +1134,11 @@ function canRemoveRow(row: PerfContractTargetItem): boolean {
   const fields = {
     index: row.index_name,
     type: row.index_type,
+    attribute: row.attribute,
     dimension: row.measure_dimension,
     target: row.annual_target,
     weight: row.weight || null,
-    capScore: row.cap_score || null,
+    dataSource: row.data_source_dept || null,
   };
   return (Object.keys(fields) as (keyof typeof fields)[]).every(
     (field) =>
@@ -1000,12 +1165,15 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+const weightRows = computed(() => rows.value.filter((row) => attributeOf(row) === "权重指标"));
 const weightTotal = computed(() =>
-  round2(rows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
+  round2(weightRows.value.reduce((sum, row) => sum + (weightOf(row) ?? 0), 0))
 );
 const missingWeightRows = computed(() =>
   fieldVisible("weight")
-    ? rows.value.flatMap((row, index) => (weightOf(row) === null ? [index + 1] : []))
+    ? rows.value.flatMap((row, index) =>
+        attributeOf(row) === "权重指标" && weightOf(row) === null ? [index + 1] : []
+      )
     : []
 );
 const weightWarning = computed(
@@ -1049,8 +1217,11 @@ function newRow(source: ContractTargetSource, extra: Partial<TargetRow> = {}): T
     source,
     strategy_name: "",
     index_name: "",
-    // 受限角色默认预选本角色唯一可维护的类型，避免新增空行无法填写
-    index_type: indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "",
+    // 受限角色默认预选本角色唯一可维护的类型，避免新增空行无法填写；
+    // 其他角色默认业务指标，切到其他类型时行会自动归入对应分组。
+    index_type: indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "业务指标",
+    attribute: "权重指标",
+    data_source_dept: "",
     measure_dimension: "",
     annual_target: "",
     weight: "",
@@ -1067,6 +1238,8 @@ function resetFromSheet(
   rows.value = targets.map((target, index) => ({
     ...target,
     row_key: target.uuid ? `row-${target.uuid}` : `tmp-${Date.now()}-${index}`,
+    attribute: normalizeAttribute(target.attribute),
+    data_source_dept: target.data_source_dept ?? "",
     weight: target.weight ?? "",
     cap_score: target.cap_score ?? "",
   }));
@@ -1176,6 +1349,8 @@ function toStrategyRow(item: PerfContractStrategyOption): TargetRow {
     strategy_name: item.strategy_name,
     index_name: item.index_name,
     index_type: "战略指标",
+    attribute: "权重指标",
+    data_source_dept: "",
     measure_dimension: item.measure_dimension ?? "",
     annual_target: item.annual_target ?? "",
     weight: "",
@@ -1197,6 +1372,11 @@ function handleAddManual(): void {
 function removeRow(row: PerfContractTargetItem & { row_key?: string }): void {
   if (!canRemoveRow(row)) return;
   rows.value = rows.value.filter((item) => item.row_key !== row.row_key);
+}
+
+/** 切到底限型/红黑榜时权重自动归 0；切回权重指标由用户重新填写 */
+function handleAttributeChange(row: TargetRow): void {
+  if (attributeOf(row) !== "权重指标") row.weight = "0";
 }
 
 async function openLibrary(): Promise<void> {
@@ -1255,6 +1435,8 @@ function confirmLibrary(): void {
     newRow("library", {
       index_name: item.name,
       index_type: item.index_type,
+      attribute: normalizeAttribute(item.attribute),
+      data_source_dept: item.source_dept ?? "",
       measure_dimension: item.definition ?? "",
       annual_target: "",
       weight: "",
@@ -1315,6 +1497,8 @@ function buildTargetsPayload(): PerfContractTargetFormItem[] {
     strategy_name: row.strategy_name ?? "",
     index_name: includeField(row, "index") ? (row.index_name ?? "") : undefined,
     index_type: includeField(row, "type") ? (row.index_type ?? "") : undefined,
+    attribute: includeField(row, "attribute") ? attributeOf(row) : undefined,
+    data_source_dept: includeField(row, "dataSource") ? (row.data_source_dept ?? "") : undefined,
     measure_dimension: includeField(row, "dimension") ? (row.measure_dimension ?? "") : undefined,
     annual_target: includeField(row, "target") ? (row.annual_target ?? "") : undefined,
     weight: includeField(row, "weight") ? String(row.weight ?? "") : undefined,
@@ -1456,7 +1640,13 @@ function handleAiAdopt(items: Partial<PerfContractTargetItem>[]): void {
     const source = (item.source ?? "manual") as ContractTargetSource;
     if (source === "library" && !canAddLibrary.value) continue;
     if (source !== "library" && !canAddManual.value) continue;
-    added.push(newRow(source, item as Partial<TargetRow>));
+    added.push(
+      newRow(source, {
+        ...(item as Partial<TargetRow>),
+        attribute: normalizeAttribute(item.attribute),
+        data_source_dept: item.data_source_dept ?? "",
+      })
+    );
   }
   if (!added.length) {
     ElMessage.warning(t("module_perf.contractAi.adoptSkipped"));

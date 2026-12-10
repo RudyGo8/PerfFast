@@ -338,6 +338,8 @@ def test_child_context_narrows_tools_and_shares_budget_and_identity(monkeypatch)
     assert child.allowed_tools == frozenset({"a"})
     assert child.budget is ctx.budget and child.principal is ctx.principal
     assert child.resolved_scope == {"dept_id": 3} and child.depth == 1
+    # 记忆只在 Manager 回答编排时注入，子智能体上下文不继承记忆正文。
+    assert child.memory_block == "" and child.memory_items == []
     with pytest.raises(ValueError, match="递归委派"):
         child.child("deeper", {"a"})
 

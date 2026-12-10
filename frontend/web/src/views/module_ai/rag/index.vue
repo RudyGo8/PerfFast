@@ -200,7 +200,7 @@ onMounted(load);
 
 .chunk-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   line-height: 1.6;
   overflow-wrap: break-word;
   white-space: pre-wrap;

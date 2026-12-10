@@ -41,7 +41,7 @@
     display: inline-flex;
     gap: 7px;
     align-items: center;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
     color: var(--sop-muted);
     white-space: nowrap;
   }
@@ -50,7 +50,7 @@
     padding: 3px 8px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: var(--font-size-caption);
-    font-weight: 500;
+    font-weight: var(--font-weight-medium);
     color: #475569;
     background: #f1f5f9;
     border-radius: 4px;
@@ -118,8 +118,8 @@
     place-items: center;
     width: 18px;
     height: 18px;
-    font-size: 11px;
-    font-weight: 800;
+    font-size: var(--font-size-caption);
+    font-weight: var(--font-weight-bold);
     color: var(--sop-primary);
     background: var(--sop-primary-soft);
     border-radius: 5px;
@@ -162,7 +162,7 @@
   .sop-variance-top span {
     padding: 1px 5px;
     font-size: var(--font-size-caption);
-    font-weight: 700;
+    font-weight: var(--font-weight-bold);
     border-radius: 3px;
   }
 
@@ -239,13 +239,13 @@
 
   .el-button {
     min-height: 30px;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
   }
 
   .el-input__wrapper,
   .el-select__wrapper {
     min-height: 30px;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
   }
 
   .el-card__body {

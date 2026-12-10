@@ -12,7 +12,7 @@ from langchain_core.tools import StructuredTool
 from app.config.setting import settings
 from app.core.database import async_db_session
 from app.core.logger import logger
-from app.modules.ai.harness.evidence import EXTRACTORS, Fact, register_evidence_extractor
+from app.modules.ai.harness.evidence import EXTRACTORS, register_evidence_extractor
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
 from app.modules.perf.contract.contract_schema import ContractQueryParam
 from app.modules.perf.contract.contract_service import ContractService
@@ -34,8 +34,10 @@ from app.modules.perf.strategy.strategy_service import StrategyService
 from .agents import register_perf_agents
 from .analytics import register_analytics_tools
 from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
+from .context import facts_extractor as _facts_extractor
 from .contract import register_contract_tools
 from .evaluation import register_evaluation_tools
+from .memory_sources import register_perf_memory_sources
 from .metric import register_metric_tools
 from .navigation import NAVIGATION_TOOL, register_navigation_tool
 from .rules import register_perf_intent_rules
@@ -318,12 +320,6 @@ async def _query_inbox(**kwargs) -> dict:
 _FACTS_EXTRACTOR = None
 
 
-def _facts_extractor(payload: dict):
-    for item in payload.get("facts") or []:
-        if isinstance(item, dict):
-            yield Fact.model_validate(item)
-
-
 _TOOL_DEFS: tuple[tuple[str, str, type, type, frozenset[str], Any, list[str]], ...] = (
     (
         "perf_query_periods",
@@ -472,3 +468,5 @@ def register_perf_tools() -> None:
     register_analytics_tools()
     register_perf_intent_rules()
     register_perf_agents()
+    # 记忆关联指标/合约时的来源校验；登记一次，检索期按对象类型批量调用。
+    register_perf_memory_sources()

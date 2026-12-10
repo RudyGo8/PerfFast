@@ -415,13 +415,13 @@ onBeforeUnmount(clearPoll);
 
 .batch-candidates__hint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 
 .batch-summary {
   margin-bottom: 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
 }
 

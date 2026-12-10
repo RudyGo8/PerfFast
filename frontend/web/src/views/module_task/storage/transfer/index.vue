@@ -100,7 +100,7 @@
               class="flex items-center gap-1.5 text-xs"
             >
               <span
-                class="shrink-0 rounded-[3px] bg-(--el-color-success) px-1.25 py-0.5 text-[11px] leading-none text-white"
+                class="shrink-0 rounded-[3px] bg-(--el-color-success) px-1.25 py-0.5 text-caption leading-none text-white"
                 >{{ formatSpeed(row.speed) }}</span
               >
               <span class="whitespace-nowrap text-(--el-text-color-secondary)"
@@ -294,7 +294,7 @@
           {{ detailRow.error_msg }}
         </div>
         <div
-          class="mb-2.5 mt-3.5 border-t border-(--el-border-color-lighter) pt-3 text-[13px] font-semibold text-(--el-text-color-primary)"
+          class="mb-2.5 mt-3.5 border-t border-(--el-border-color-lighter) pt-3 text-data font-semibold text-(--el-text-color-primary)"
         >
           传输步骤
         </div>
@@ -314,18 +314,16 @@
               </div>
               <div class="mt-1.5 break-all text-xs text-(--el-text-color-regular)">
                 <span
-                  class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-info) px-1.25 py-0.5 text-[11px] leading-none text-white"
+                  class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-info) px-1.25 py-0.5 text-caption leading-none text-white"
                   >源</span
                 >{{ sourceName(step.source_id) }} · {{ step.source_path || "—" }}
               </div>
-              <div
-                class="mt-1 text-center text-[14px] font-bold text-(--el-text-color-placeholder)"
-              >
+              <div class="mt-1 text-center text-body font-bold text-(--el-text-color-placeholder)">
                 ↓
               </div>
               <div class="mt-1.5 break-all text-xs text-(--el-text-color-regular)">
                 <span
-                  class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-primary) px-1.25 py-0.5 text-[11px] leading-none text-white"
+                  class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-primary) px-1.25 py-0.5 text-caption leading-none text-white"
                   >目标</span
                 >{{ sourceName(step.target_id) }} · {{ step.target_path }}
               </div>

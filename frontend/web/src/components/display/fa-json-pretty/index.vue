@@ -62,7 +62,7 @@ const displayText = computed(() => {
   font-family:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
     monospace;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   word-break: break-all;
   white-space: pre-wrap;
 }

@@ -831,7 +831,7 @@ defineExpose({
         margin-top: 8px;
 
         p {
-          font-size: 13px;
+          font-size: var(--font-size-data);
           color: var(--fa-gray-500);
         }
       }
