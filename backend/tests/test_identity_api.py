@@ -264,12 +264,16 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
     )
     headers = _login(test_client, MULTI_USER, MULTI_PASSWORD)
 
+    current = test_client.get("/system/user/current/info", headers=headers)
+    assert current.status_code == 200
+    assert {role["code"] for role in current.json()["data"]["roles"]} == {"dept_head", "emt"}
+
     options = test_client.get("/perf/user/identity/options", headers=headers)
     assert options.status_code == 200, options.text
     data = options.json()["data"]
     keys = [item["key"] for item in data["items"]]
     assert len(keys) == 2, data
-    assert data["active"] == keys[0]
+    assert data["active"] is None
     assert test_client.get("/perf/user/list", headers=headers).status_code == 403
     assert test_client.get("/perf/dept/tree", headers=headers).status_code == 403
     dept_options = test_client.get("/perf/inbox/dept-options", params={"kind": "todo"}, headers=headers)
@@ -302,7 +306,7 @@ def test_multi_identity_user_switches_and_resets(test_client: TestClient) -> Non
 
     reset = test_client.delete("/perf/user/identity", headers=headers)
     assert reset.status_code == 200, reset.text
-    assert reset.json()["data"]["active"] == keys[0]
+    assert reset.json()["data"]["active"] is None
 
 
 def test_password_login_records_success_and_failure(test_client: TestClient) -> None:

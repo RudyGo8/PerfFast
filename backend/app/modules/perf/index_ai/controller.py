@@ -1,5 +1,6 @@
 """绩效指标 AI：推荐与质量检查（只读，不提交审批）。"""
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Security
@@ -17,6 +18,9 @@ from app.modules.ai.harness.tasks import TaskStore
 from .batch import batch_from_task, enqueue_health_batch, register_health_batch_runner
 from .health import IndexHealthService, batch_result, resolve_scope_ids
 from .schema import (
+    IndexContextOut,
+    IndexDraftFromDocumentOut,
+    IndexDraftFromDocumentRequest,
     IndexDraftOut,
     IndexDraftRequest,
     IndexDuplicateCheckOut,
@@ -31,7 +35,7 @@ from .schema import (
     IndexRecommendRequest,
     IndexSimilarRequest,
 )
-from .service import IndexAdvisorService
+from .service import IndexAdvisorService, recommend_weights
 
 PerfIndexAiRouter = APIRouter(route_class=OperationLogRoute, prefix="/index/ai", tags=["绩效指标 AI"])
 
@@ -50,6 +54,41 @@ async def recommend_index_controller(
 ) -> JSONResponse:
     result = await IndexAdvisorService(auth, db).recommend(data)
     return SuccessResponse(data=result, msg="指标推荐完成")
+
+
+@PerfIndexAiRouter.post(
+    "/context",
+    summary="推荐上下文（部门/战略/历史/档案/记忆/制度条款）",
+    response_model=ResponseSchema[IndexContextOut],
+)
+async def recommend_context_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexRecommendRequest, Body(description="上下文条件")],
+) -> JSONResponse:
+    context = await IndexAdvisorService(auth, db).context(data)
+    return SuccessResponse(
+        data=IndexContextOut(
+            context=context.as_dict(),
+            weights=recommend_weights(),
+            generated_at=datetime.now(UTC).isoformat(),
+        ),
+        msg="推荐上下文已生成",
+    )
+
+
+@PerfIndexAiRouter.post(
+    "/draft/from-document",
+    summary="从业务资料提取指标候选并查重",
+    response_model=ResponseSchema[IndexDraftFromDocumentOut],
+)
+async def draft_from_document_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[IndexDraftFromDocumentRequest, Body(description="资料与查重条件")],
+) -> JSONResponse:
+    result = await IndexAdvisorService(auth, db).draft_from_document(data)
+    return SuccessResponse(data=result, msg="资料解析完成")
 
 
 @PerfIndexAiRouter.post(

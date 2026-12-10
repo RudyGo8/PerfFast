@@ -43,9 +43,12 @@ export const CONTRACT_SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as Contrac
   (value) => ({ value, labelKey: CONTRACT_SIGN_META[value].labelKey })
 );
 
-/** 考核周期下拉项：统一「周期编码 · 名称」展示 */
-export function periodSelectOptions(periods: PerfContractPeriodOption[]) {
-  return periods.map((item) => ({ label: `${item.period_code} · ${item.name}`, value: item.id }));
+/** 考核周期下拉项：默认「周期编码 · 名称」；codeOnly 只展示周期编码（筛选栏空间有限时用） */
+export function periodSelectOptions(periods: PerfContractPeriodOption[], codeOnly = false) {
+  return periods.map((item) => ({
+    label: codeOnly ? item.period_code : `${item.period_code} · ${item.name}`,
+    value: item.id,
+  }));
 }
 
 /** 四类指标分组（1207 评审）：目标制定与合约审核共用同一口径 */

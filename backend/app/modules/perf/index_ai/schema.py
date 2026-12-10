@@ -15,6 +15,9 @@ class IndexRecommendRequest(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     limit: int = Field(default=5, ge=1, le=10, description="返回候选数")
     semantic: bool = Field(default=True, description="是否启用向量语义召回")
+    # 当前业务页面与草稿类别：只参与相关性判断与结构缺口提示，不改动业务数据。
+    page: dict = Field(default_factory=dict, description="页面上下文（页面名/筛选）")
+    categories: list[str] = Field(default_factory=list, max_length=30, description="当前草稿已覆盖的指标类别")
 
 
 class IndexQualityCheckRequest(BaseModel):
@@ -66,6 +69,11 @@ class IndexRecommendation(BaseModel):
     semantic_score: float | None = None
     quality: list[IndexQualityIssue] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
+    # 来源区分：指标库已有指标 / 建议变更的已有指标 / AI 新生成候选，三者不得混为一谈。
+    origin: Literal["library", "change", "ai_generated"] = "library"
+    # 推荐依据：每条都带来源类型与可回溯引用，供前端「推荐依据」展示。
+    basis: list[dict] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
 
 
 class IndexRecommendOut(BaseModel):
@@ -82,6 +90,9 @@ class IndexRecommendOut(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     model: str = ""
     generated_at: str = ""
+    # 本轮上下文摘要：用了哪些档案/记忆/制度条款，以及排序权重（可解释、可复现）。
+    context: dict = Field(default_factory=dict)
+    weights: dict = Field(default_factory=dict)
 
 
 class IndexQualityOut(BaseModel):
@@ -338,4 +349,57 @@ class IndexHealthBatchOut(BaseModel):
     summary: dict = Field(default_factory=dict)
     truncated: bool = False
     rule_version: str = ""
+    elapsed_ms: int = 0
+
+
+class IndexContextOut(BaseModel):
+    """推荐上下文视图：来源、计数与耗时，供前端「推荐依据」与排查使用。"""
+
+    context: dict = Field(default_factory=dict)
+    weights: dict = Field(default_factory=dict)
+    generated_at: str = ""
+
+
+class IndexDraftFromDocumentRequest(BaseModel):
+    """从业务资料提取指标候选：只读解析，采纳由人工在前端确认。"""
+
+    document_id: str = Field(min_length=8, max_length=64, description="知识库/档案资料文档ID")
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+    semantic: bool = Field(default=False, description="是否同时做语义查重（会调用嵌入服务）")
+    limit: int = Field(default=10, ge=1, le=30, description="最多返回的候选数")
+
+
+class IndexDraftCandidate(BaseModel):
+    """一条从资料里提取的候选：保留来源位置与置信度，动作由查重结果决定。"""
+
+    name: str
+    definition: str = ""
+    formula: str = ""
+    target: str = ""
+    weight: str = ""
+    index_type: str = ""
+    measure_dimension: str = ""
+    dept_name: str = ""
+    period_code: str = ""
+    location: str = ""
+    source_text: str = ""
+    confidence: float = 0
+    kind: str = "extracted"
+    # create=建议新增 / change=建议在已有指标上调整 / exists=指标库已有
+    action: Literal["create", "change", "exists"] = "create"
+    matches: list[dict] = Field(default_factory=list, description="查重命中的已有指标")
+    needs_review: bool = False
+
+
+class IndexDraftFromDocumentOut(BaseModel):
+    """资料 → 候选 → 查重 的结果；不改动指标库，不自动提交。"""
+
+    document_id: str
+    document_title: str = ""
+    method: str = ""
+    candidates: list[IndexDraftCandidate] = Field(default_factory=list)
+    duties: list[dict] = Field(default_factory=list)
+    pending: list[dict] = Field(default_factory=list, description="待人工确认项")
+    warnings: list[str] = Field(default_factory=list)
     elapsed_ms: int = 0

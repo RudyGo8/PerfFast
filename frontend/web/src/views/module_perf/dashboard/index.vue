@@ -6,16 +6,18 @@
         <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
       <AdminWorkbench v-else-if="data" :data="data" />
-      <p v-else class="workbench-section workbench-empty">{{ t("workbench.noAccess") }}</p>
+      <FaCard v-else compact
+        ><p class="fa-stat-caption">{{ t("workbench.noAccess") }}</p></FaCard
+      >
     </template>
     <BusinessPortal v-else :data="data">
       <FaDashboardSkeleton v-if="loading" />
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
         <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
-      <p v-else-if="!data" class="workbench-section workbench-empty">
-        {{ t("workbench.noAccess") }}
-      </p>
+      <FaCard v-else-if="!data" compact
+        ><p class="fa-stat-caption">{{ t("workbench.noAccess") }}</p></FaCard
+      >
     </BusinessPortal>
 
     <ElButton

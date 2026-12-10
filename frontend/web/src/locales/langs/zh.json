@@ -82,6 +82,10 @@
       "description": "等更多配置"
     }
   },
+  "cards": {
+    "empty": "暂无数据",
+    "error": "图表数据加载失败"
+  },
   "common": {
     "tips": "提示",
     "retry": "重试",
@@ -1595,9 +1599,8 @@
       },
       "library": {
         "total": "共 {total} 条",
-        "effectiveTotal": "生效指标数",
-        "effectiveCaption": "当前生效指标",
-        "typeDistribution": "指标类型分布",
+        "effectiveTotal": "符合筛选的生效指标",
+        "typeDistribution": "全库生效指标类型分布",
         "typeStrategy": "战略",
         "typeFinance": "财务",
         "typeBusiness": "业务",
@@ -1961,6 +1964,22 @@
         "party_b_signed": "乙方已签",
         "both_signed": "双方已签",
         "sign_rejected": "已拒签待处理"
+      },
+      "filter": {
+        "period": "考核周期",
+        "periodAll": "全部周期",
+        "approvalStatus": "审批状态",
+        "approvalStatusAll": "全部审批状态",
+        "signStatus": "签约状态",
+        "signStatusAll": "全部签约状态",
+        "dept": "部门",
+        "deptAll": "所有部门",
+        "partyA": "签约甲方",
+        "partyAAll": "全部签约甲方",
+        "partyB": "签约乙方",
+        "partyBAll": "全部签约乙方",
+        "signer": "部门/签署人",
+        "signerPlaceholder": "输入部门 / 乙方 / 甲方..."
       }
     },
     "contractAi": {
@@ -1968,6 +1987,7 @@
       "tabRecommend": "指标推荐",
       "tabCheck": "配置检查",
       "tabDocument": "文档导入",
+      "tabProfile": "档案",
       "keywordPlaceholder": "补充业务主题或指标关键词（可留空）",
       "recommend": "推荐指标",
       "draftCount": "当前草稿 {count} 条",
@@ -2045,7 +2065,22 @@
       "briefFailed": "简报生成失败",
       "retry": "重试",
       "briefGenerating": "后台生成中…",
-      "briefEmpty": "按需生成审核简报；统计与规则结果不调用模型",
+      "briefEmpty": "暂无简报结果，可点击「生成简报」重试",
+      "briefLoading": "正在加载确定性简报…",
+      "modeNode": "当前节点：{node}",
+      "modeNotHandler": "当前身份不是该节点处理人",
+      "modeCapabilities": "审核能力 {count} 项",
+      "peerTitle": "同类组织对标（{type} · {period}）",
+      "peerCounts": "可比组织 {orgs} 个；指标数 本合约 {current} / 中位数 {median}（{min}–{max}）",
+      "peerTarget": "本合约 {current}；同类 {peers}",
+      "peerOnly": "同类组织有而本合约没有：{names}",
+      "opinionTitle": "历史 EMT 审核意见（{total} 条）",
+      "opinionRound": "第 {round} 轮",
+      "opinionResubmitted": "已重新提交",
+      "opinionAdjusted": "后续改动过目标",
+      "opinionFinal": "最终状态：{status}",
+      "actionApprove": "通过",
+      "actionReject": "驳回",
       "dept": "考核部门",
       "period": "考核周期",
       "statusLabel": "审批状态",
@@ -2061,11 +2096,56 @@
       "opinionFilled": "已填入审核意见草稿，可继续编辑后提交",
       "readOnlyHint": "仅草稿或已驳回状态可编辑时使用编制助手",
       "viewReview": "规则审查",
-      "taskTimeout": "解析任务超过 60 秒仍未完成，请稍后重试或取消"
+      "taskTimeout": "解析任务超过 60 秒仍未完成，请稍后重试或取消",
+      "basisLabel": "推荐依据",
+      "basisSource": {
+        "keyword": "关键词",
+        "dept": "部门",
+        "history": "历史合约",
+        "strategy": "战略",
+        "semantic": "语义",
+        "profile": "档案",
+        "memory": "记忆",
+        "knowledge": "制度",
+        "gap": "缺口"
+      },
+      "riskLabel": "风险提示：{values}",
+      "scopeAll": "全部",
+      "scopePersonal": "个人",
+      "scopeDept": "部门",
+      "profileTitle": "标题",
+      "profileSummary": "摘要",
+      "profileScope": "作用域",
+      "profileDept": "部门ID",
+      "profileVersion": "版本 {version}",
+      "profileStatus": {
+        "active": "生效",
+        "expired": "已过期",
+        "archived": "已失效"
+      },
+      "profileUpdated": "创建人 {by} · 更新 {time}",
+      "profileAttachments": "附件 {count}",
+      "profileEmpty": "暂无档案",
+      "profileCreate": "新建档案",
+      "profileEdit": "编辑",
+      "profileArchive": "失效",
+      "profileDelete": "删除",
+      "profileEffectiveDate": "生效日期",
+      "profileExpiresAt": "失效时间",
+      "fieldDuty": "岗位/部门职责",
+      "fieldGoals": "工作目标",
+      "fieldFocus": "业务关注方向",
+      "fieldExperience": "历史工作经验",
+      "fieldProcesses": "核心业务流程",
+      "fieldStrategy": "战略承接",
+      "saved": "档案已保存",
+      "archived": "档案已失效",
+      "deleted": "档案已删除",
+      "confirmArchive": "确认将档案「{title}」置为失效？",
+      "confirmDelete": "确认删除档案「{title}」？删除后不可恢复"
     },
     "contractTarget": {
       "period": "考核周期",
-      "periodNeverLocked": "永不锁死",
       "dept": "考核部门",
       "emt": "分管 EMT",
       "status": "审批状态",
@@ -2075,19 +2155,12 @@
       "addTarget": "+ 自主新增非库指标",
       "fromLibrary": "从指标库选择",
       "aiAssistant": "AI 指标助手",
-      "lockMatrixTitle": "字段锁定矩阵（4 来源 × 7 字段）",
       "sourceLabel": "来源",
       "source": {
         "manual": "手工新增",
         "library": "标准指标库",
         "ai": "AI 建议",
         "strategy": "战略指标"
-      },
-      "lock": {
-        "edit": "可编辑",
-        "locked": "锁定",
-        "readonly": "只读",
-        "fixed": "固定"
       },
       "strategyRowStyle": "战略指标行：左侧橙色竖条 + 浅底，整行锁定且不可删除",
       "col": {
@@ -2112,6 +2185,7 @@
       },
       "footerTotal": "权重合计",
       "readOnly": "只读（当前状态不可编辑）",
+      "statusReadOnly": "当前状态：{status}，仅可查看本合约。",
       "fromStrategy": "同步战略指标",
       "partyB": "乙方（部门负责人）",
       "rejectNoticeTitle": "审批驳回通知",
@@ -2144,17 +2218,13 @@
       "libraryCategory": "指标分类",
       "libraryEmpty": "没有匹配的指标",
       "librarySelected": "已选择 {count} 项",
-      "strategyTitle": "引入战略指标",
       "strategyAutoHint": "战略指标由部门战略承接自动带入，指标名称/类型/衡量维度/目标值/权重整行锁定且不可删除；如需调整承接关系请到「战略地图」维护。",
-      "strategyEmpty": "该部门暂无战略承接指标",
-      "strategyDuplicate": "所选战略指标已在目标列表中",
       "search": "搜索",
       "cancel": "取消",
       "confirm": "确定",
       "emptyTargets": "暂无指标，请新增或从指标库/战略承接引入",
       "targetsTitle": "合约指标",
       "itemCount": "{count} 项",
-      "fieldRules": "字段规则",
       "columnSettings": "列设置",
       "lockedTip": "该字段由指标来源锁定，需回到来源调整",
       "group": {
@@ -2181,6 +2251,7 @@
         "compiling": "编制中",
         "bpDone": "BP已完成",
         "submitReady": "可提交审批",
+        "readyForPartyB": "已就绪，待乙方提交",
         "weightPending": "权重待平衡"
       },
       "attribute": {
@@ -2192,7 +2263,11 @@
       "nameLocked": "名称锁定",
       "notDeletable": "不可删",
       "dataSourcePlaceholder": "选择取数源部门",
-      "emptyGuide": "本部门本期尚未制定经营合约，请从上方选择指标来源开始编制"
+      "emptyGuide": "本部门本期尚未制定经营合约，请从上方选择指标来源开始编制",
+      "manualHint": "保存后来源标记为「手工新增」，并自动沉淀至 P3 待确认指标库。",
+      "fieldRequired": "该项为必填",
+      "strategySynced": "已同步 {count} 条战略指标",
+      "strategyUpToDate": "战略指标已是最新，重复同步不会产生重复数据"
     },
     "contractApproval": {
       "chain": {
@@ -2332,8 +2407,6 @@
       "signPartyB": "乙方签署"
     },
     "pendingSign": {
-      "statusAll": "签约状态",
-      "searchPlaceholder": "部门 / 签署人",
       "dept": "考核部门",
       "period": "考核周期",
       "signStatus": "签约状态",
@@ -2372,19 +2445,9 @@
       "rejectReasonPlaceholder": "请说明拒签原因及修改需求......",
       "rejectReasonRequired": "拒签原因不能为空",
       "rejectSuccess": "已拒签，合约已退回总裁办运营处理",
-      "rejectFailed": "拒签失败，请稍后重试",
-      "tab": {
-        "all": "全部待签",
-        "pendingInit": "待发起签约",
-        "pendingB": "待乙方签署",
-        "pendingA": "待甲方签署",
-        "pendingRejected": "已拒签"
-      },
-      "mineOnly": "只看我待处理的"
+      "rejectFailed": "拒签失败，请稍后重试"
     },
     "myContract": {
-      "periodAll": "考核周期",
-      "signStatusAll": "签约状态",
       "period": "周期",
       "dept": "考核部门",
       "targets": "指标",
@@ -2420,8 +2483,6 @@
       "amendAtLeastOne": "请至少修改 1 项指标",
       "amendWeightInvalid": "变更后权重合计必须为 100%",
       "amendOldEmpty": "（空）",
-      "approvalStatusAll": "审批状态",
-      "keywordPlaceholder": "部门 / 签署人",
       "trackingTitle": "季度跟踪",
       "trackingQuarter": "季度",
       "trackingLocked": "季度已结束，只读",
@@ -2445,9 +2506,6 @@
       "trackingSubmitted": "季度跟踪已提交"
     },
     "contractSummary": {
-      "filterPeriod": "考核周期",
-      "filterDept": "部门",
-      "filterStatus": "审批状态",
       "incompleteOnly": "仅看未完成部门",
       "remind": "催办",
       "launch": "发起考核",
@@ -2496,7 +2554,6 @@
         "ceo": "CEO"
       },
       "empty": "当前条件下暂无合约数据",
-      "filterKeyword": "部门/负责人",
       "exportEmpty": "当前条件下没有可导出的数据",
       "exportSuccess": "已导出 {count} 条合约",
       "exportFailed": "导出失败，请稍后重试",
@@ -2508,8 +2565,6 @@
         "signed": "已签约",
         "rejected": "已驳回"
       },
-      "filterSignStatus": "签约状态",
-      "legacyOnly": "仅看历史在途",
       "transferTitle": "变更归属人",
       "transferOwner": "选择新负责人",
       "transferReason": "变更原因（必填）",
@@ -3350,6 +3405,10 @@
         "yearTrackingTarget": "全年跟踪目标"
       },
       "tracking": {
+        "progressBreakdown": "进度档位分布",
+        "currentPageStats": "当前页 · 仅统计已填报策略",
+        "filteredTotal": "筛选结果",
+        "reportedOnPage": "本页已填报",
         "q1": "Q1",
         "q2": "Q2",
         "q3": "Q3",

@@ -6,7 +6,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
+    <FaCard compact class="shrink-0">
       <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
         <div class="flex items-center gap-2">
           <span class="whitespace-nowrap text-sm text-(--el-text-color-secondary)">{{
@@ -63,7 +63,43 @@
           {{ t("module_perf.strategy.tracking.dirty", { count: dirtyRows.length }) }}
         </span>
       </div>
-    </ElCard>
+    </FaCard>
+
+    <template v-if="period && !pageError && !tableError">
+      <div class="mt-3 flex shrink-0 flex-wrap items-center gap-(--fa-card-gap)">
+        <FaStatGroup class="flex-1" :items="trackingStats" />
+        <ElButton
+          :aria-expanded="showProgressChart"
+          @click="showProgressChart = !showProgressChart"
+        >
+          {{ t("module_perf.strategy.tracking.progressBreakdown") }}
+        </ElButton>
+      </div>
+      <FaChartCard
+        v-if="showProgressChart"
+        class="mt-3 shrink-0"
+        :title="t('module_perf.strategy.tracking.progressBreakdown')"
+        :description="t('module_perf.strategy.tracking.currentPageStats')"
+        :loading="loading"
+        :empty="recordedCount === 0"
+        compact
+        min-height="48px"
+      >
+        <ul class="tracking-progress-grid">
+          <li v-for="grade in progressBreakdown" :key="grade.key">
+            <span class="fa-stat-label">{{ grade.label }}</span>
+            <strong class="tabular-nums">{{ grade.count }}</strong>
+            <ElProgress
+              :percentage="(grade.count / recordedCount) * 100"
+              :show-text="false"
+              :stroke-width="6"
+              :aria-label="grade.label"
+              color="var(--fa-theme-data)"
+            />
+          </li>
+        </ul>
+      </FaChartCard>
+    </template>
 
     <!-- 周期加载失败 / 列表加载失败 -->
     <ElCard v-if="pageError || tableError" class="fa-card-xs mt-3" shadow="hover">
@@ -158,9 +194,6 @@
                 })
               }}
             </ElTag>
-            <span class="text-sm text-(--el-text-color-secondary)">
-              {{ t("module_perf.strategy.tracking.total", { total }) }}
-            </span>
           </div>
         </template>
       </FaTableHeader>
@@ -515,6 +548,37 @@ const {
 });
 
 const total = computed(() => pagination.total);
+const showProgressChart = ref(false);
+const progressCounts = computed(() => {
+  const counts = new Map<PerfStrategyProgressGrade, number>();
+  for (const row of data.value) {
+    if (row.recorded) counts.set(row.progress_grade, (counts.get(row.progress_grade) ?? 0) + 1);
+  }
+  return counts;
+});
+const recordedCount = computed(() =>
+  [...progressCounts.value.values()].reduce((sum, count) => sum + count, 0)
+);
+const trackingStats = computed(() => [
+  {
+    key: "total",
+    label: t("module_perf.strategy.tracking.filteredTotal"),
+    value: loading.value ? null : total.value,
+  },
+  {
+    key: "reported",
+    label: t("module_perf.strategy.tracking.reportedOnPage"),
+    value: loading.value ? null : recordedCount.value,
+    theme: "data" as const,
+  },
+]);
+const progressBreakdown = computed(() =>
+  gradeOptions.value.map((grade) => ({
+    key: grade.value,
+    label: grade.label,
+    count: progressCounts.value.get(grade.value) ?? 0,
+  }))
+);
 const editableSelected = computed(() => selectedRows.value.filter((row) => row.editable));
 
 function rowSignature(row: PerfStrategyTrackingItem) {
@@ -782,6 +846,25 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
 </script>
 
 <style scoped>
+.tracking-progress-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--fa-card-gap);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.tracking-progress-grid li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+
+.tracking-progress-grid :deep(.el-progress) {
+  grid-column: 1 / -1;
+}
+
 .strategy-quarter-tabs :deep(.el-tabs__header) {
   margin: 0;
 }

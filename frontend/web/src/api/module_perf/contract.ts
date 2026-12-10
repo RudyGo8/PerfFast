@@ -373,14 +373,12 @@ export interface PerfContractFilter {
 export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
 
 export interface PerfContractPendingSignQuery extends PageQuery {
-  tab?: "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected";
+  /** 签约状态筛选：all=全部签约状态（含已归档生效） */
+  tab?: "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected" | "signed";
   period_id?: number;
   dept_id?: number;
   party_a_id?: number;
   party_b_id?: number;
-  keyword?: string;
-  /** 只看当前用户需要处理的合约 */
-  mine?: boolean;
 }
 
 export interface PerfContractTargetSheetQuery {

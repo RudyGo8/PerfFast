@@ -1,4 +1,4 @@
-import { request } from "@utils";
+import { request, type ExtendedRequestConfig } from "@utils";
 import { Auth } from "@/utils/auth";
 
 import { parseAgentSse, type AgentStreamHandlers } from "./agent-sse";
@@ -323,7 +323,9 @@ export const AgentAPI = {
       url: `${API_PATH}/suggestions`,
       method: "post",
       data: { page_context: pageContext },
-    });
+      // 进入页面时的后台预取，不弹全局成功提示
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
   tasks: {
     create(data: {

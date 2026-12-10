@@ -482,6 +482,32 @@ async def test_contract_approval_flag_checks_current_identity(db):
     conditions = await service._build_conditions(search)
     assert (await db.scalars(select(ContractModel.id).where(*conditions))).all() == [4]
 
+    aggregate = auth.model_copy(update={
+        "identity": None,
+        "role_permissions": {"coo": frozenset({"module_perf:contract:approve"}), "ceo": frozenset()},
+    })
+    aggregate_service = ContractService(aggregate, db)
+    assert (await aggregate_service._access_flags([contract]))[4]["can_approve"]
+    assert (await aggregate_service.pending_approval(1, 10, search)).total == 1
+
+    # CEO has business access but the only role that matched this task just lost its approve permission.
+    denied = aggregate.model_copy(update={"role_permissions": {
+        "coo": frozenset(), "ceo": frozenset({"module_perf:contract:approve"}),
+    }})
+    assert not (await ContractService(denied, db)._access_flags([contract]))[4]["can_approve"]
+
+    from app.core.dependencies import AuthPermission
+
+    # A permission from a system role without a business duty cannot be paired
+    # with a different business role's department and assignment.
+    permission_only = denied.model_copy(update={
+        "permissions": ["module_perf:contract:approve"],
+        "role_permissions": {"coo": frozenset(), "ceo": frozenset()},
+    })
+    scoped_auth = await AuthPermission(["module_perf:contract:approve"])(permission_only)
+    assert scoped_auth.allowed_role_codes == frozenset()
+    assert not (await ContractService(scoped_auth, db)._access_flags([contract]))[4]["can_approve"]
+
 
 async def test_done_and_initiated_share_one_projection(db, super_auth):
     await _seed(db)

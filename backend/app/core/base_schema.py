@@ -209,14 +209,22 @@ class AuthSchema(BaseModel):
 
     user: CoreUserSchema = Field(default_factory=CoreUserSchema, description="用户信息", exclude=True)
     # 管理员判定唯一入口的产物：`is_superuser` 标记或持有生效的 `SUPER_ADMIN` 角色。
-    # 管理员全权只在管理员身份显式生效后放开，未生效时仅保留非绩效域与工作台。
+    # 管理权限与业务角色分别校验，审批等操作仍须持有对应业务授权。
     is_admin: bool = Field(default=False, description="是否管理员账号")
     permissions: list[str] = Field(default_factory=list, description="用户权限标识列表")
     menu_ids: list[int] = Field(default_factory=list, description="角色授权的菜单ID列表")
-    # 当前生效的绩效身份：{"kind": "dept"|"role"|"admin", "role_code": str, "dept_id": int|None}。
-    # HTTP 会话由服务端初始化，解析与校验见 `perf/org/scope.py`。
-    identity: dict[str, Any] | None = Field(default=None, description="当前生效的绩效身份")
+    # HTTP 请求默认汇总授权；审批待办使用服务端解析出的单一身份校验具体节点。
+    identity: dict[str, Any] | None = Field(default=None, description="单次业务操作身份")
+    role_permissions: dict[str, frozenset[str]] | None = Field(default=None, exclude=True)
+    allowed_role_codes: frozenset[str] | None = Field(default=None, exclude=True)
     # 会话编号（Redis key 后缀），身份切换等会话级操作需要回写会话
     session_id: str | None = Field(default=None, description="会话编号")
     # 认证时从本次请求已加载的角色计算的数据权限范围；None 表示未计算，Permission 回退查库
     data_scopes: set[int] | None = Field(default=None, description="角色数据权限范围", exclude=True)
+
+    def roles_granting(self, *permissions: str) -> frozenset[str]:
+        required = set(permissions)
+        return frozenset(
+            role for role, grants in (self.role_permissions or {}).items()
+            if grants & required and (self.allowed_role_codes is None or role in self.allowed_role_codes)
+        )

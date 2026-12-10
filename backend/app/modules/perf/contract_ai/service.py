@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -19,31 +20,35 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
+from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
 from app.modules.ai.harness.middleware import budgeted_call
-from app.modules.perf.constants import TEAM_INDEX_TYPES
+from app.modules.perf.constants import ATTRIBUTE_WEIGHT, ROLE_EMT, ROLE_PRESIDENT_OFFICE_OPS, TEAM_INDEX_TYPES
 from app.modules.perf.contract.contract_schema import (
     ContractTargetSheetOutSchema,
     decimal_to_str,
     parse_decimal,
 )
 from app.modules.perf.contract.contract_service import ContractService
-from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+from app.modules.perf.contract.model import ContractApprovalModel, ContractModel, ContractTargetModel
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index_ai.schema import IndexRecommendRequest
 from app.modules.perf.index_ai.service import IndexAdvisorService
 from app.modules.perf.period.model import PeriodModel
+from app.modules.perf.org.scope import roles_for_department
 
 from .model import ContractAiReportModel
+from .peer import peer_benchmark
+from .review import MODE_OPS, emt_opinion_summary, resolve_review_mode
 from .rules import RULE_VERSION, ReviewContext, RuleTarget, evaluate, summarize
 from .schema import (
     ContractAiAnalyzeOut,
@@ -52,8 +57,11 @@ from .schema import (
     ContractAiCheck,
     ContractAiContextOut,
     ContractAiDraftRequest,
+    ContractAiOpinionSummary,
+    ContractAiPeerBenchmark,
     ContractAiRecommendItem,
     ContractAiRecommendOut,
+    ContractAiReviewMode,
     ContractAiReviewOut,
     ContractAiReviewRequest,
     ContractAiScopeOut,
@@ -416,6 +424,8 @@ class ContractAiService:
                         if candidate.strategy_refs
                         else ("历史合约" if entry.get("contracts") else "指标库")
                     ),
+                    basis=list(candidate.basis or []),
+                    risks=list(candidate.risks or []),
                 )
             )
         draft_categories = {
@@ -502,6 +512,7 @@ class ContractAiService:
                 basis=f"{item['version']} · {item['scenario']}",
                 suggestion=item["suggestion"],
                 location=item["location"],
+                blocking=bool(item["blocking"]),
             )
             for item in results
         ]
@@ -525,9 +536,12 @@ class ContractAiService:
             )
         total_weight = sum((row.weight for row in rules if row.weight is not None), Decimal("0"))
         type_counts: dict[str, int] = {}
+        attribute_counts: dict[str, int] = {}
         for row in rules:
             key = row.index_type or "未填写"
             type_counts[key] = type_counts.get(key, 0) + 1
+            attribute = row.attribute or ATTRIBUTE_WEIGHT
+            attribute_counts[attribute] = attribute_counts.get(attribute, 0) + 1
         warnings: list[str] = []
         if not history:
             warnings.append("没有历史已生效合约指标，历史对比为空，不代表指标异常")
@@ -543,7 +557,9 @@ class ContractAiService:
                     sum((row.weight for row in rules if row.index_type in TEAM_INDEX_TYPES and row.weight is not None), Decimal("0"))
                 ) or "0",
                 "type_distribution": type_counts,
+                "attribute_distribution": attribute_counts,
                 "strategy_count": sum(1 for row in rules if row.source == "strategy"),
+                "blocking": summary["blocking"],
                 "summary": summary,
             },
             history_comparison=comparison,
@@ -592,7 +608,8 @@ class ContractAiService:
             strategy_ids={str(item["id"]) for item in strategies},
             period_active=(period.status == 0) if period else False,
         )
-        content_hash = self._content_hash(detail, rows, libraries, ctx.strategy_ids, self._identity())
+        approvals = await self._approval_fingerprint(contract_id)
+        content_hash = self._content_hash(detail, rows, libraries, ctx.strategy_ids, self._identity(), approvals)
         return {
             "detail": detail,
             "rows": rows,
@@ -603,14 +620,36 @@ class ContractAiService:
             "content_hash": content_hash,
         }
 
+    async def _approval_fingerprint(self, contract_id: int) -> dict[str, int]:
+        """审批/签约流水指纹：新增审核记录后版本缓存失效（审核记录属于简报输入）。"""
+        try:
+            row = (
+                await self.db.execute(
+                    select(func.count(ContractApprovalModel.id), func.max(ContractApprovalModel.id)).where(
+                        ContractApprovalModel.contract_id == contract_id
+                    )
+                )
+            ).one()
+        except SQLAlchemyError:
+            await self.db.rollback()
+            logger.warning("审批流水指纹不可用，按空指纹处理")
+            return {}
+        return {"count": int(row[0] or 0), "last_id": int(row[1] or 0)}
+
     def _identity(self) -> dict[str, Any]:
         """有效业务身份：同内容不同角色可能看到不同字段，缓存不能跨身份复用。"""
         identity = self.auth.identity or {}
+        permissions = sorted(self.auth.permissions or [])
         return {
             "user_id": self.auth.user.id,
             "kind": identity.get("kind") or "",
             "role_code": identity.get("role_code") or "",
             "dept_id": identity.get("dept_id"),
+            # 权限变化（授权/回收）同样让旧结果失效，避免用旧视角复用新结果
+            "permissions": {
+                "count": len(permissions),
+                "digest": sha256("|".join(permissions).encode()).hexdigest()[:16],
+            },
         }
 
     @staticmethod
@@ -620,11 +659,13 @@ class ContractAiService:
         libraries: dict[str, dict[str, Any]],
         strategy_ids: set[str],
         identity: dict[str, Any],
+        approvals: dict[str, int] | None = None,
     ) -> str:
-        """内容 + 相关数据快照 + 有效身份 + 规则版本；审批状态变化不影响，内容变化必然失效。"""
+        """内容 + 相关数据快照 + 有效身份 + 审核流水 + 规则版本；任一变化即失效。"""
         payload = {
             "rule_version": RULE_VERSION,
             "identity": identity,
+            "approvals": approvals or {},
             "contract": {
                 "id": detail.id,
                 "dept_id": detail.dept_id,
@@ -870,6 +911,7 @@ class ContractAiService:
                 out = ContractAiBriefOut.model_validate(cached.payload)
                 out.cached = True
                 out.stale = False
+                await self._attach_review_view(out, detail, inputs["rows"])
                 out.elapsed_ms = int((perf_counter() - started) * 1000)
                 return out
 
@@ -944,6 +986,8 @@ class ContractAiService:
             generated_at=datetime.now(UTC).isoformat(),
             elapsed_ms=int((perf_counter() - started) * 1000),
         )
+        await self._attach_review_view(out, detail, inputs["rows"])
+        out.elapsed_ms = int((perf_counter() - started) * 1000)
         if persist:
             saved = await self._save_cache(
                 contract_id=detail.id,
@@ -951,24 +995,124 @@ class ContractAiService:
                 kind="brief",
                 content_hash=content_hash,
                 version_no=detail.version_no or 0,
-                payload=out.model_dump(mode="json"),
+                # 视角/对标/意见每次实时生成，不落缓存：避免把其他部门快照写进缓存表
+                payload=out.model_dump(mode="json", exclude={"mode", "peer", "opinions", "opinion_draft"}),
             )
             if not saved:
                 out.warnings.append("简报缓存不可用（数据库可能未应用迁移）；本次结果仍然有效")
         return out
 
+    async def _attach_review_view(
+        self,
+        out: ContractAiBriefOut,
+        detail,
+        rows: list[ContractAiTargetIn],
+    ) -> None:
+        """附加差异化视角：EMT 基础视角；运营视角追加历史意见归纳与同类组织对标。
+
+        这两个区块每次都实时计算（有界查询、零模型调用），不写入版本缓存，
+        因此其他部门合约或审核记录变化后不会返回过时的对标与意见归纳。
+        """
+        identity = self.auth.identity
+        admin = has_admin_privilege(self.auth)
+        if identity is None and self.auth.role_permissions is not None:
+            roles = await roles_for_department(self.auth, self.db, detail.dept_id, detail.period_id)
+            for role in (ROLE_PRESIDENT_OFFICE_OPS, ROLE_EMT):
+                if role in roles:
+                    identity = {"kind": "role", "role_code": role}
+                    admin = False
+                    break
+        mode = resolve_review_mode(
+            identity=identity, is_admin=admin, approval_status=detail.approval_status or "",
+        )
+        out.mode = ContractAiReviewMode.model_validate(asdict(mode))
+        if mode.role != MODE_OPS:
+            out.peer = None
+            out.opinions = None
+            out.opinion_draft = self._opinion_draft(out)
+            return
+        try:
+            scope = await self.contracts.readable_dept_ids(detail.period_id)
+            result = await peer_benchmark(
+                self.db,
+                period_id=detail.period_id,
+                period_code=detail.period_code or "",
+                dept_id=detail.dept_id,
+                dept_type=detail.dept_type or "",
+                rows=rows,
+                scope=scope,
+            )
+            out.peer = ContractAiPeerBenchmark.model_validate(result)
+        except SQLAlchemyError:
+            await self.db.rollback()
+            logger.warning(f"同类组织对标查询失败 contract={detail.id}")
+            out.warnings.append("同类组织对标暂不可用，已保留其他审查结果")
+        try:
+            summary = await emt_opinion_summary(self.db, contract_id=detail.id, dept_id=detail.dept_id)
+            out.opinions = ContractAiOpinionSummary.model_validate(summary)
+        except SQLAlchemyError:
+            await self.db.rollback()
+            logger.warning(f"历史 EMT 意见归纳查询失败 contract={detail.id}")
+            out.warnings.append("历史 EMT 意见归纳暂不可用，已保留其他审查结果")
+        out.opinion_draft = self._opinion_draft(out)
+
+    @staticmethod
+    def _opinion_draft(out: ContractAiBriefOut) -> str:
+        """审核意见草稿：只汇总确定性结论，供审批人修改后提交，不自动审批。"""
+        lines = [
+            f"{out.mode.label or '通用审核'}（{out.rule_version}）："
+            f"{out.basic_info.get('dept_name', '')} {out.basic_info.get('period_code', '')}，"
+            f"指标 {out.structure.get('count', 0)} 条，权重合计 {out.weights.get('total', '0')}%。"
+        ]
+        blocking = [rule for rule in out.risks if rule.status == "fail"]
+        if blocking:
+            lines.append("【阻断】" + "、".join(f"{rule.label}（{rule.location or '合约'}）" for rule in blocking[:5]))
+        warns = [rule for rule in out.risks if rule.status == "warn"]
+        if warns:
+            lines.append("【提示】" + "、".join(rule.label for rule in warns[:6]))
+        lines.extend(f"· {item}" for item in out.key_checks[:4])
+        if out.peer and out.peer.available:
+            counts = out.peer.counts or {}
+            lines.append(
+                f"【对标】同类组织 {len(out.peer.orgs)} 个，指标数中位数 {counts.get('median', 0)}，"
+                f"本合约 {counts.get('current', 0)}；差异提示 {len(out.peer.flags)} 项"
+            )
+        if out.opinions and out.opinions.available:
+            lines.append(
+                f"【历史意见】EMT 意见 {out.opinions.total} 条：通过 {out.opinions.approve}、驳回 {out.opinions.reject}"
+            )
+        if out.semantic_summary:
+            lines.append(f"【AI 提示】{out.semantic_summary}")
+        lines.append("以上为确定性规则与统计结果，请审批人复核后修改。")
+        return "\n".join(line for line in lines if line)
+
     @staticmethod
     def _structure(rows: list[ContractAiTargetIn]) -> dict[str, Any]:
         by_type: dict[str, int] = {}
         by_source: dict[str, int] = {}
+        by_attribute: dict[str, int] = {}
+        type_weight: dict[str, Decimal] = {}
         for row in rows:
             key = row.index_type or "未填写"
             by_type[key] = by_type.get(key, 0) + 1
             by_source[row.source] = by_source.get(row.source, 0) + 1
+            attribute = row.attribute or ATTRIBUTE_WEIGHT
+            by_attribute[attribute] = by_attribute.get(attribute, 0) + 1
+            try:
+                weight = parse_decimal(row.weight, "权重")
+            except CustomException:
+                weight = None
+            if weight is not None:
+                type_weight[key] = type_weight.get(key, Decimal("0")) + weight
         return {
             "count": len(rows),
             "by_type": [{"key": key, "count": value} for key, value in sorted(by_type.items())],
             "by_source": [{"key": key, "count": value} for key, value in sorted(by_source.items())],
+            "by_attribute": [{"key": key, "count": value} for key, value in sorted(by_attribute.items())],
+            "type_weight": [
+                {"key": key, "weight": decimal_to_str(value) or "0"}
+                for key, value in sorted(type_weight.items())
+            ],
         }
 
     @staticmethod
@@ -994,10 +1138,18 @@ class ContractAiService:
             key=lambda item: Decimal(item["weight"] or "0"),
             reverse=True,
         )[:5]
+        weighted = [
+            weight
+            for row, weight in parsed
+            if weight is not None and (row.attribute or ATTRIBUTE_WEIGHT) == ATTRIBUTE_WEIGHT
+        ]
         return {
             "total": decimal_to_str(total) or "0",
             "team_total": decimal_to_str(team_total) or "0",
             "detail_total": detail.weight_total or "",
+            "max": (decimal_to_str(max(weighted)) or "0") if weighted else "0",
+            "min": (decimal_to_str(min(weighted)) or "0") if weighted else "0",
+            "zero_count": sum(1 for weight in weighted if weight == 0),
             "top": top,
         }
 

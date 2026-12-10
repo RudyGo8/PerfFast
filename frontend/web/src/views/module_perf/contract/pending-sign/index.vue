@@ -1,32 +1,27 @@
 <!--
-  待签约（P5.3）：签约状态列表（待运营发起 → 待签约 → 乙方已签 → 双方已签 / 已拒签）。
+  合约签署（P5.3）：签约状态列表（待运营发起 → 待乙方签约 → 待甲方签约 → 已归档生效 / 拒签待运营处理）。
   审批通过后由总裁办运营发起签约；签署按钮以后端 `can_sign` / `sign_party` 为准，
   发起按钮以 `can_initiate` 为准；签约方拒签后退回运营修改并重新审批。
-  支持只看当前用户需要处理的记录；详情抽屉展示指标、历史意见、签署记录与版本。
+  1209 评审：筛选栏只用 5 个下拉（考核周期 / 签约状态 / 部门 / 签约甲方 / 签约乙方），无文本搜索框；
+  统计卡点击即把签约状态下拉切到对应状态。详情抽屉展示指标、历史意见、签署记录与版本。
 -->
 <template>
   <div class="fa-full-height">
-    <div v-if="showOverview" class="shrink-0">
-      <div class="mb-2 text-sm font-medium">{{ t("module_perf.pendingSign.overviewTitle") }}</div>
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <ElCard
-          v-for="card in statCards"
-          :key="card.key"
-          class="fa-card-xs mt-0 cursor-pointer hover:shadow-md"
-          shadow="hover"
-          @click="handleStatClick(card.tab)"
-        >
-          <div class="text-xs text-(--el-text-color-secondary)">{{ t(card.labelKey) }}</div>
-          <div class="mt-1 text-2xl font-semibold" :class="card.class">{{ card.value }}</div>
-        </ElCard>
-      </div>
-    </div>
+    <FaStatGroup
+      v-if="showOverview"
+      class="shrink-0"
+      :title="t('module_perf.pendingSign.overviewTitle')"
+      :items="statCards"
+      @select="handleStatClick"
+    />
 
     <FaSearchBar
       v-model="searchForm"
       class="mt-3"
       :items="searchItems"
       :span="4"
+      label-width="auto"
+      field-flex="0 1 14.5rem"
       :show-expand="false"
       @search="handleSearch"
       @reset="handleSearchReset"
@@ -40,26 +35,9 @@
         @refresh="loadData"
       >
         <template #left>
-          <div class="flex flex-wrap items-center gap-3">
-            <ElRadioGroup v-model="activeTab" size="small" @change="applyFilters">
-              <ElRadioButton value="all">{{ t("module_perf.pendingSign.tab.all") }}</ElRadioButton>
-              <ElRadioButton value="pending_init">{{
-                t("module_perf.pendingSign.tab.pendingInit")
-              }}</ElRadioButton>
-              <ElRadioButton value="pending_b">{{
-                t("module_perf.pendingSign.tab.pendingB")
-              }}</ElRadioButton>
-              <ElRadioButton value="pending_a">{{
-                t("module_perf.pendingSign.tab.pendingA")
-              }}</ElRadioButton>
-              <ElRadioButton value="pending_rejected">{{
-                t("module_perf.pendingSign.tab.pendingRejected")
-              }}</ElRadioButton>
-            </ElRadioGroup>
-            <span class="text-sm text-(--el-text-color-secondary)">
-              {{ t("module_perf.contract.total", { count: pagination.total }) }}
-            </span>
-          </div>
+          <span class="text-sm text-(--el-text-color-secondary)">
+            {{ t("module_perf.contract.total", { count: pagination.total }) }}
+          </span>
         </template>
       </FaTableHeader>
 
@@ -125,18 +103,25 @@ import {
 const { t } = useI18n();
 const tableStore = useTableStore();
 const userStore = useUserStore();
-const router = useRouter();
 const { hasAuth } = useAuth();
 
-type SignTab = "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected";
+/** 签约状态筛选值：与后端 pending-sign 的 tab 一一对应，all 表示全部签约状态 */
+type SignStatus =
+  | "all"
+  | "pending_init"
+  | "pending_b"
+  | "pending_a"
+  | "pending_rejected"
+  | "signed";
 
-interface SignStatCard {
-  key: string;
-  labelKey: string;
-  value: number;
-  class: string;
-  tab: SignTab | "signed";
-}
+/** 签约状态下拉项：与 5 张统计卡同一口径 */
+const SIGN_STATUS_OPTIONS: Array<{ value: Exclude<SignStatus, "all">; labelKey: string }> = [
+  { value: "pending_init", labelKey: "module_perf.pendingSign.overview.init" },
+  { value: "pending_b", labelKey: "module_perf.pendingSign.overview.pendingB" },
+  { value: "pending_a", labelKey: "module_perf.pendingSign.overview.pendingA" },
+  { value: "signed", labelKey: "module_perf.pendingSign.overview.signed" },
+  { value: "pending_rejected", labelKey: "module_perf.pendingSign.overview.rejected" },
+];
 
 const stats = reactive({ init: 0, b: 0, a: 0, signed: 0, rejected: 0 });
 
@@ -156,51 +141,12 @@ const canOpsHandle = computed(() => {
   return roles.includes("president_office_ops") || Boolean(userStore.basicInfo.admin_privilege);
 });
 
-const statCards = computed<SignStatCard[]>(() => [
-  {
-    key: "init",
-    labelKey: "module_perf.pendingSign.overview.init",
-    value: stats.init,
-    class: "text-(--el-color-primary)",
-    tab: "pending_init",
-  },
-  {
-    key: "b",
-    labelKey: "module_perf.pendingSign.overview.pendingB",
-    value: stats.b,
-    class: "text-(--el-color-warning)",
-    tab: "pending_b",
-  },
-  {
-    key: "a",
-    labelKey: "module_perf.pendingSign.overview.pendingA",
-    value: stats.a,
-    class: "text-(--el-color-warning)",
-    tab: "pending_a",
-  },
-  {
-    key: "signed",
-    labelKey: "module_perf.pendingSign.overview.signed",
-    value: stats.signed,
-    class: "text-(--el-color-success)",
-    tab: "signed",
-  },
-  {
-    key: "rejected",
-    labelKey: "module_perf.pendingSign.overview.rejected",
-    value: stats.rejected,
-    class: "text-(--el-color-danger)",
-    tab: "pending_rejected",
-  },
-]);
-
 interface SignSearchForm {
   period_id?: number;
+  tab?: Exclude<SignStatus, "all">;
   dept_id?: number;
   party_a_id?: number;
   party_b_id?: number;
-  keyword?: string;
-  mine?: boolean;
 }
 
 const periods = ref<PerfContractPeriodOption[]>([]);
@@ -224,63 +170,81 @@ const partyBOptions = computed(() => {
   }
   return [...seen].map(([value, label]) => ({ label, value }));
 });
-const activeTab = ref<SignTab>("all");
 const searchForm = ref<SignSearchForm>({});
+const statsByStatus = computed(
+  () =>
+    ({
+      pending_init: { value: stats.init, theme: "neutral" },
+      pending_b: { value: stats.b, theme: "data" },
+      pending_a: { value: stats.a, theme: "data" },
+      signed: { value: stats.signed, tone: "success" },
+      pending_rejected: { value: stats.rejected, tone: "danger" },
+    }) as const
+);
+const statCards = computed(() =>
+  SIGN_STATUS_OPTIONS.map(({ value, labelKey }) => ({
+    key: value,
+    label: t(labelKey),
+    active: searchForm.value.tab === value,
+    ...statsByStatus.value[value],
+  }))
+);
+
+/** 默认考核周期：当期（1209 评审：默认当期，支持切换） */
+const defaultPeriodId = ref<number>();
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "",
+    label: t("module_perf.contract.filter.period"),
     key: "period_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.pendingSign.period"),
+      placeholder: t("module_perf.contract.filter.periodAll"),
       clearable: true,
-      options: periodSelectOptions(periods.value),
+      options: periodSelectOptions(periods.value, true),
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.signStatus"),
+    key: "tab",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contract.filter.signStatusAll"),
+      clearable: true,
+      options: SIGN_STATUS_OPTIONS.map((item) => ({ label: t(item.labelKey), value: item.value })),
+    },
+  },
+  {
+    label: t("module_perf.contract.filter.dept"),
     key: "dept_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.pendingSign.dept"),
+      placeholder: t("module_perf.contract.filter.deptAll"),
       clearable: true,
       filterable: true,
       options: depts.value.map((item) => ({ label: item.dept_name, value: item.dept_id })),
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.partyA"),
     key: "party_a_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.pendingSign.partyA"),
+      placeholder: t("module_perf.contract.filter.partyAAll"),
       clearable: true,
       filterable: true,
       options: partyAOptions.value,
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.partyB"),
     key: "party_b_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.pendingSign.partyB"),
+      placeholder: t("module_perf.contract.filter.partyBAll"),
       clearable: true,
       filterable: true,
       options: partyBOptions.value,
     },
-  },
-  {
-    label: "",
-    key: "keyword",
-    type: "input",
-    props: { placeholder: t("module_perf.pendingSign.searchPlaceholder"), clearable: true },
-  },
-  {
-    label: "",
-    key: "mine",
-    type: "checkbox",
-    slots: { default: () => t("module_perf.pendingSign.mineOnly") },
   },
 ]);
 const detailVisible = ref(false);
@@ -430,6 +394,7 @@ async function loadPeriods(): Promise<void> {
     const res = await PerfContractAPI.contractOptions();
     periods.value = res.data.data?.periods ?? [];
     depts.value = res.data.data?.depts ?? [];
+    defaultPeriodId.value = periods.value.find((item) => item.is_current)?.id;
   } catch {
     periods.value = [];
     depts.value = [];
@@ -440,7 +405,7 @@ function formatTime(value?: string | null): string {
   return value ? formatToDateTime(value) : "—";
 }
 
-/** 签约总览：复用列表接口 total；已归档用 list 接口，其余用 pending-sign 页签 */
+/** 签约总览：5 态都复用签约列表接口的 total，与列表同一套筛选条件 */
 async function loadStats(): Promise<void> {
   const base = {
     page_no: 1,
@@ -449,19 +414,13 @@ async function loadStats(): Promise<void> {
     dept_id: searchForm.value.dept_id,
     party_a_id: searchForm.value.party_a_id,
     party_b_id: searchForm.value.party_b_id,
-    keyword: searchForm.value.keyword?.trim() || undefined,
   };
   try {
-    const listBase = { ...base };
     const [init, pendingB, pendingA, signed, rejected] = await Promise.all([
       PerfContractAPI.pendingSign({ ...base, tab: "pending_init" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_b" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_a" }),
-      PerfContractAPI.listContract({
-        ...listBase,
-        approval_status: "ceo_approved",
-        sign_status: "both_signed",
-      }),
+      PerfContractAPI.pendingSign({ ...base, tab: "signed" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_rejected" }),
     ]);
     stats.init = init.data.data?.total ?? 0;
@@ -474,13 +433,9 @@ async function loadStats(): Promise<void> {
   }
 }
 
-function handleStatClick(tab: SignStatCard["tab"]): void {
-  if (tab === "signed") {
-    // 已归档不在待签约页签内，统一去合约总表查看
-    void router.push({ path: "/contract/summary" });
-    return;
-  }
-  activeTab.value = tab;
+/** 统计卡下钻：把签约状态筛选切到对应状态 */
+function handleStatClick(tab: Exclude<SignStatus, "all">): void {
+  searchForm.value.tab = tab;
   void handleSearch();
 }
 
@@ -491,24 +446,18 @@ async function loadData(): Promise<void> {
 async function handleSearch(): Promise<void> {
   const form = searchForm.value;
   replaceSearchParams({
-    tab: activeTab.value,
+    tab: form.tab ?? "all",
     period_id: form.period_id,
     dept_id: form.dept_id,
     party_a_id: form.party_a_id,
     party_b_id: form.party_b_id,
-    keyword: form.keyword?.trim() || undefined,
-    mine: form.mine === true ? true : undefined,
   });
   await Promise.all([loadData(), loadStats()]);
 }
 
 async function handleSearchReset(): Promise<void> {
-  searchForm.value = {};
+  searchForm.value = { period_id: defaultPeriodId.value };
   await handleSearch();
-}
-
-function applyFilters(): void {
-  void handleSearch();
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -610,6 +559,7 @@ async function handleRejectSign(row: PerfContractItem): Promise<void> {
 
 onMounted(async () => {
   await loadPeriods();
-  await loadStats();
+  searchForm.value = { period_id: defaultPeriodId.value };
+  await handleSearch();
 });
 </script>

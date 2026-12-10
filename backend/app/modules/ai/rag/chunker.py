@@ -33,7 +33,7 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:32]
 
 
-def _windows(text: str, size: int, overlap: int) -> list[str]:
+def char_windows(text: str, size: int, overlap: int) -> list[str]:
     """按字符窗口滑动切分；overlap 必须小于 size，否则退化为无重叠。"""
     size = max(1, size)
     step = size - overlap if 0 <= overlap < size else size
@@ -48,7 +48,7 @@ def split_document(text: str, *, filename: str, file_type: str = "", page_number
 
     parents: list[Chunk] = []
     children: list[Chunk] = []
-    for p_index, parent_text in enumerate(_windows(normalized, settings.RAG_PARENT_CHUNK_SIZE, 0)):
+    for p_index, parent_text in enumerate(char_windows(normalized, settings.RAG_PARENT_CHUNK_SIZE, 0)):
         parent_id = _digest(filename, "p", str(p_index), parent_text)
         parents.append(
             Chunk(
@@ -63,7 +63,7 @@ def split_document(text: str, *, filename: str, file_type: str = "", page_number
             )
         )
         for c_index, child_text in enumerate(
-            _windows(parent_text, settings.RAG_CHUNK_SIZE, settings.RAG_CHUNK_OVERLAP)
+            char_windows(parent_text, settings.RAG_CHUNK_SIZE, settings.RAG_CHUNK_OVERLAP)
         ):
             children.append(
                 Chunk(

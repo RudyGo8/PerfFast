@@ -18,8 +18,10 @@ export const hasPerm: Directive = {
     }
 
     const { hasAuth } = useAuth();
-    if (!hasAuth(perms) && el.parentNode) {
-      el.parentNode.removeChild(el);
+    // 无权限时只隐藏、不移除：removeChild 会让 Vue 持有的节点脱离文档，之后该节点所在分支
+    // 更新时（如 v-if 变为 false）Vue 以 parentNode 作插入容器会拿到 null，整棵子树渲染中断。
+    if (!hasAuth(perms)) {
+      el.style.display = "none";
     }
   },
 };

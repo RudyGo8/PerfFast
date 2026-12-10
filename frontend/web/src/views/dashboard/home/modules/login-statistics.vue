@@ -1,37 +1,71 @@
 <template>
-  <div class="fa-card p-5 mb-5">
-    <div class="mb-4">
-      <h3 class="text-base font-medium m-0">{{ t("home.loginStatistics") }}</h3>
-      <p class="text-xs text-g-600 mt-1 mb-0">{{ t("home.loginStatisticsDesc") }}</p>
-    </div>
-
-    <ElRow :gutter="20">
+  <FaCard
+    :title="t('home.loginStatistics')"
+    :description="t('home.loginStatisticsDesc')"
+    class="mb-3"
+  >
+    <ElRow :gutter="12">
       <ElCol :xs="24" :md="8" class="mb-4 md:mb-0">
-        <div class="text-sm text-g-600 mb-2">{{ t("home.osDistribution") }}</div>
-        <FaRingChart
-          :data="loginStats.os_distribution"
-          height="260px"
-          :show-legend="true"
-          legend-position="bottom"
-        />
+        <FaChartCard
+          :title="t('home.osDistribution')"
+          :empty="!loginStats.os_distribution.length"
+          :loading="loading"
+          :error="error"
+          heading="h4"
+          min-height="260px"
+          compact
+        >
+          <FaRingChart
+            :data="loginStats.os_distribution"
+            height="260px"
+            :show-legend="true"
+            legend-position="bottom"
+          />
+        </FaChartCard>
       </ElCol>
       <ElCol :xs="24" :md="8" class="mb-4 md:mb-0">
-        <div class="text-sm text-g-600 mb-2">{{ t("home.browserDistribution") }}</div>
-        <FaRingChart
-          :data="loginStats.browser_distribution"
-          height="260px"
-          :show-legend="true"
-          legend-position="bottom"
-        />
+        <FaChartCard
+          :title="t('home.browserDistribution')"
+          :empty="!loginStats.browser_distribution.length"
+          :loading="loading"
+          :error="error"
+          heading="h4"
+          min-height="260px"
+          compact
+        >
+          <FaRingChart
+            :data="loginStats.browser_distribution"
+            height="260px"
+            :show-legend="true"
+            legend-position="bottom"
+          />
+        </FaChartCard>
       </ElCol>
       <ElCol :xs="24" :md="8">
-        <div class="text-sm text-g-600 mb-2">{{ t("home.locationTop") }}</div>
-        <FaHBarChart :data="locationValues" :x-axis-data="locationNames" height="260px" />
+        <FaChartCard
+          :title="t('home.locationTop')"
+          :empty="!locationNames.length"
+          :loading="loading"
+          :error="error"
+          heading="h4"
+          min-height="260px"
+          compact
+        >
+          <FaHBarChart :data="locationValues" :x-axis-data="locationNames" height="260px" />
+        </FaChartCard>
       </ElCol>
     </ElRow>
 
-    <div class="mt-5 pt-5" style="border-top: 1px solid var(--el-border-color-lighter)">
-      <div class="text-sm text-g-600 mb-2">{{ t("home.loginTrend") }}</div>
+    <FaChartCard
+      class="mt-3"
+      :title="t('home.loginTrend')"
+      :empty="!trend.dates.length"
+      :loading="loading"
+      :error="error"
+      heading="h4"
+      min-height="300px"
+      compact
+    >
       <FaLineChart
         :data="trendSeries"
         :x-axis-data="trend.dates"
@@ -39,8 +73,8 @@
         :show-legend="true"
         legend-position="bottom"
       />
-    </div>
-  </div>
+    </FaChartCard>
+  </FaCard>
 </template>
 
 <script setup lang="ts">
@@ -52,6 +86,8 @@ import DashboardAPI, {
 } from "@/api/module_monitor/dashboard";
 
 const { t } = useI18n();
+const loading = ref(true);
+const error = ref(false);
 
 const loginStats = ref<LoginStatistics>({
   os_distribution: [],
@@ -81,7 +117,9 @@ onMounted(async () => {
     if (statsRes.data?.data) loginStats.value = statsRes.data.data;
     if (trendRes.data?.data) trend.value = trendRes.data.data;
   } catch {
-    /* 统计加载失败不打断首页 */
+    error.value = true;
+  } finally {
+    loading.value = false;
   }
 });
 </script>

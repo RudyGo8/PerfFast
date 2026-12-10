@@ -18,7 +18,9 @@ function isViewer(name: string) {
 
 /** 首次登录会弹新手引导，遮罩会拦截点击；测试里显式跳过，不改业务代码。 */
 async function gotoSummary(page: Page) {
-  const list = page.waitForResponse((response) => matches(response, LIST, "GET"));
+  const list = page
+    .waitForResponse((response) => matches(response, LIST, "GET"))
+    .then((response) => response.json());
   await page.goto(SUMMARY_HASH);
   const tour = page.locator(".el-tour");
   // 引导在登录后异步挂载，先等它出现再跳过；没出现说明已关闭
@@ -37,8 +39,7 @@ async function gotoSummary(page: Page) {
 test.describe("P8 组织绩效汇总", () => {
   test("汇总表、统计卡片与状态标签按接口数据展示", async ({ page }) => {
     test.skip(!isViewer(role()), "仅汇总查看角色");
-    const list = await gotoSummary(page);
-    const payload = (await (await list).json()).data as {
+    const payload = (await gotoSummary(page)).data as {
       items: Array<Record<string, unknown>>;
       total: number;
     };
@@ -74,26 +75,25 @@ test.describe("P8 组织绩效汇总", () => {
     }
 
     // 统计卡片：部门总数取列表接口 total（不是「已评价」统计口径），未/待评价卡片取列表口径
-    const cards = page.locator(".fa-card-xs");
+    const metrics = page.locator(".fa-stat-group .fa-stat-group-item");
     const pending = items.filter(
       (item) => item.status === "not_evaluated" || item.status === "pending_evaluation"
     ).length;
     const evaluated = items.filter((item) => item.evaluated === true).length;
-    await expect(cards.filter({ hasText: /部门总数|Departments/ }).first()).toContainText(
-      String(payload.total)
-    );
-    await expect(cards.filter({ hasText: /未\/待评价|Not\/pending/ }).first()).toContainText(
-      String(pending)
-    );
-    await expect(cards.filter({ hasText: /^已评价|Evaluated/ }).first()).toContainText(
-      String(evaluated)
-    );
+    await expect(
+      metrics.filter({ hasText: /部门总数|Departments/ }).locator(".fa-stat-value")
+    ).toHaveText(String(payload.total));
+    await expect(
+      metrics.filter({ hasText: /未\/待评价|Not\/pending/ }).locator(".fa-stat-value")
+    ).toHaveText(String(pending));
+    await expect(
+      metrics.filter({ hasText: /^已评价|Evaluated/ }).locator(".fa-stat-value")
+    ).toHaveText(String(evaluated));
   });
 
   test("筛选联动：组织类型、状态、关键字与 PBC", async ({ page }) => {
     test.skip(role() !== "operations", "仅运营验证筛选");
-    const first = await gotoSummary(page);
-    const baseline = (await (await first).json()).data.items as Array<Record<string, unknown>>;
+    const baseline = (await gotoSummary(page)).data.items as Array<Record<string, unknown>>;
     const table = page.locator(".el-table").first();
     const rows = table.locator(".el-table__body-wrapper tbody tr");
     await expect(rows).toHaveCount(baseline.length);
@@ -101,11 +101,8 @@ test.describe("P8 组织绩效汇总", () => {
     const orgTypes = [...new Set(baseline.map((item) => item.org_type as string))];
     expect(orgTypes.length).toBeGreaterThan(1);
 
-    const selects = page
-      .locator(".el-card")
-      .filter({ has: page.locator(".el-select") })
-      .first()
-      .locator(".el-select");
+    const searchBar = page.locator(".fa-search-bar");
+    const selects = searchBar.locator(".el-select");
     const filtered = page.waitForResponse((response) => {
       if (!matches(response, LIST, "GET")) return false;
       return new URL(response.url()).searchParams.get("dept_type") === orgTypes[0];
@@ -130,11 +127,7 @@ test.describe("P8 组织绩效汇总", () => {
       if (!matches(response, LIST, "GET")) return false;
       return new URL(response.url()).searchParams.get("keyword") === keyword;
     });
-    const keywordInput = page
-      .locator(".el-input")
-      .filter({ has: page.locator(".el-input__prefix") })
-      .locator("input")
-      .first();
+    const keywordInput = searchBar.getByPlaceholder(/搜索部门\/负责人|Search department\/owner/);
     await keywordInput.fill(keyword);
     await keywordInput.press("Enter");
     const searchedItems = (await (await searched).json()).data.items as Array<
@@ -177,8 +170,7 @@ test.describe("P8 组织绩效汇总", () => {
 
   test("部门详情抽屉展示评价缺失与校验结论", async ({ page }) => {
     test.skip(role() !== "operations", "仅运营验证详情");
-    const list = await gotoSummary(page);
-    const listBody = (await (await list).json()).data as {
+    const listBody = (await gotoSummary(page)).data as {
       items: Array<Record<string, unknown>>;
       total: number;
     };
@@ -330,7 +322,7 @@ test.describe("P8 组织绩效汇总", () => {
     await expect(page.locator(".el-table").first()).toBeVisible();
     const read = () =>
       page.evaluate(() => {
-        const card = document.querySelector(".el-card");
+        const card = document.querySelector(".fa-card-surface");
         return {
           body: getComputedStyle(document.body).backgroundColor,
           card: card ? getComputedStyle(card).backgroundColor : "",

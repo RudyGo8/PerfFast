@@ -45,7 +45,9 @@ from app.modules.perf.org.scope import (
     IDENTITY_KIND_DEPT,
     IDENTITY_KIND_ROLE,
     EffectiveIdentity,
-    resolve_effective_scope,
+    business_roles,
+    period_accessible,
+    role_dept_grants,
 )
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.system.role.model import RoleModel
@@ -416,13 +418,12 @@ class WorkflowPermissionChecker:
         action: str,
         context: WorkflowContext,
     ) -> bool:
-        actor = await self._actor(db, operator)
-        if actor is None or node.handler is None:
+        if node.handler is None or action not in node.operations:
             return False
-        user, identity, duty = actor
-        if action not in node.operations:
-            return False
-        return await self._authorize_node(db, user.id, identity, duty, node, action, context)
+        for user, identity, duty in await self._actors(db, operator, context):
+            if await self._authorize_node(db, user.id, identity, duty, node, action, context):
+                return True
+        return False
 
     async def check_task(
         self,
@@ -434,11 +435,6 @@ class WorkflowPermissionChecker:
         context: WorkflowContext,
         replay: bool = False,
     ) -> bool:
-        actor = await self._actor(db, operator)
-        if actor is None:
-            return False
-        user, identity, duty = actor
-
         task_row = await db.get(WorkflowTaskModel, task.task_id)
         if (
             task_row is None
@@ -446,12 +442,6 @@ class WorkflowPermissionChecker:
             or task_row.round != task.round
             or (not replay and task_row.status != TASK_PENDING)
         ):
-            return False
-        # 人员任务必须是本人；角色任务必须仍持有该职责（协议允许 assignee 为空）。
-        if task_row.assignee_id is None:
-            if task_row.candidate_key != f"role:{duty}":
-                return False
-        elif task_row.assignee_id != user.id:
             return False
         instance = await db.get(ApprovalInstanceModel, task_row.instance_id)
         if (
@@ -475,7 +465,15 @@ class WorkflowPermissionChecker:
         node = next((item for item in document.nodes if item.key == node_row.node_key), None)
         if node is None or node.handler is None or action not in node.operations:
             return False
-        return await self._authorize_node(db, user.id, identity, duty, node, action, context)
+        for user, identity, duty in await self._actors(db, operator, context):
+            if task_row.assignee_id is None:
+                if task_row.candidate_key != f"role:{duty}":
+                    continue
+            elif task_row.assignee_id != user.id:
+                continue
+            if await self._authorize_node(db, user.id, identity, duty, node, action, context):
+                return True
+        return False
 
     async def check_instance(
         self,
@@ -485,19 +483,13 @@ class WorkflowPermissionChecker:
         action: str,
         context: WorkflowContext,
     ) -> bool:
-        actor = await self._actor(db, operator)
-        if actor is None:
-            return False
-        user, _, duty = actor
         if action not in {ACTION_SUBMIT, ACTION_RESUBMIT, ACTION_WITHDRAW, ACTION_CANCEL}:
             return False
-        # 辅助编辑者只能保存授权范围内的内容，不得提交/撤回/取消流程。
-        if duty == ROLE_EDITOR:
-            return False
-        submitter = context.submitter.user_id
-        if submitter is None or submitter != user.id:
-            return False
-        return await self._in_scope(db, duty, context)
+        for user, identity, duty in await self._actors(db, operator, context):
+            if duty != ROLE_EDITOR and context.submitter.user_id == user.id:
+                if await self._in_scope(db, identity, duty, context):
+                    return True
+        return False
 
     async def _authorize_node(
         self,
@@ -516,7 +508,7 @@ class WorkflowPermissionChecker:
         """
         if node.handler is None:
             return False
-        if node.handler.mode != HANDLER_USER and not await self._in_scope(db, duty, context):
+        if node.handler.mode != HANDLER_USER and not await self._in_scope(db, identity, duty, context):
             return False
         target = await self._candidate(db, node.handler, user_id, duty, context)
         if target is None or not self._identity_matches(identity, duty, target, context):
@@ -528,19 +520,35 @@ class WorkflowPermissionChecker:
     # ------------------------------------------------------------------ #
     # 生效身份
     # ------------------------------------------------------------------ #
+    async def _actors(
+        self, db: AsyncSession, operator: PersonRef, context: WorkflowContext
+    ) -> list[tuple[UserModel, EffectiveIdentity, str]]:
+        if self.auth.identity is not None or self.auth.role_permissions is None:
+            actor = await self._actor(db, operator)
+            return [actor] if actor else []
+
+        user = await self._active_user(db, operator)
+        if user is None:
+            return []
+        actors = []
+        for role in await business_roles(self.auth, db):
+            duty = role.duty
+            if duty is None:
+                continue
+            if duty in DEPT_SCOPED_IDENTITY_ROLES:
+                if context.dept_id is None:
+                    continue
+                identity = EffectiveIdentity(IDENTITY_KIND_DEPT, role.code, context.dept_id)
+            else:
+                identity = EffectiveIdentity(IDENTITY_KIND_ROLE, role.code)
+            actors.append((user, identity, duty))
+        return actors
+
     async def _actor(
         self, db: AsyncSession, operator: PersonRef
     ) -> tuple[UserModel, EffectiveIdentity, str] | None:
         """返回 (当前用户, 生效身份, 身份职责)；任何一层不成立都拒绝。"""
-        if not operator.user_id or not self.auth.user or operator.user_id != self.auth.user.id:
-            return None
-        user = await db.scalar(
-            select(UserModel).where(
-                UserModel.id == operator.user_id,
-                UserModel.status == 0,
-                UserModel.is_deleted.is_(False),
-            )
-        )
+        user = await self._active_user(db, operator)
         if user is None:
             return None
         identity = EffectiveIdentity.parse(self.auth.identity)
@@ -563,6 +571,17 @@ class WorkflowPermissionChecker:
         if identity.kind != expected_kind:
             return None
         return user, identity, duty
+
+    async def _active_user(self, db: AsyncSession, operator: PersonRef) -> UserModel | None:
+        if not operator.user_id or not self.auth.user or operator.user_id != self.auth.user.id:
+            return None
+        return await db.scalar(
+            select(UserModel).where(
+                UserModel.id == operator.user_id,
+                UserModel.status == 0,
+                UserModel.is_deleted.is_(False),
+            )
+        )
 
     async def _candidate(
         self,
@@ -595,15 +614,20 @@ class WorkflowPermissionChecker:
         return identity.kind == IDENTITY_KIND_ROLE
 
     async def _in_scope(
-        self, db: AsyncSession, duty: str, context: WorkflowContext
+        self, db: AsyncSession, identity: EffectiveIdentity, duty: str, context: WorkflowContext
     ) -> bool:
         """部门责任身份的部门域必须覆盖实例责任部门；职能角色不额外限制部门。"""
         if duty not in DEPT_GRANTED_ROLES:
             return True
         if context.dept_id is None or context.period_id is None:
             return False
-        scope = await resolve_effective_scope(self.auth, db, period_id=context.period_id)
-        return scope.dept_ids is None or context.dept_id in scope.dept_ids
+        if not await period_accessible(self.auth, db, context.period_id):
+            return False
+        if identity.kind == IDENTITY_KIND_DEPT and identity.dept_id != context.dept_id:
+            return False
+        return context.dept_id in await role_dept_grants(
+            self.auth, db, duty, period_id=context.period_id, selected_role_code=identity.role_code
+        )
 
     @staticmethod
     def _context_matches(instance: ApprovalInstanceModel, context: WorkflowContext) -> bool:

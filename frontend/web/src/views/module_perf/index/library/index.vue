@@ -20,37 +20,13 @@
     </ElCard>
 
     <template v-else>
-      <div class="library-stats shrink-0">
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.library.effectiveTotal") }}
-          </div>
-          <div class="library-stat-value">{{ effectiveTotal }}</div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.library.effectiveCaption") }}
-          </div>
-        </ElCard>
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.library.typeDistribution") }}
-          </div>
-          <div class="library-type-stats">
-            <div v-for="item in typeStats" :key="item.key" class="library-type-stat">
-              <div class="library-stat-value" :style="{ color: `var(${item.color})` }">
-                {{ item.count }}
-              </div>
-              <div class="library-type-name">{{ item.name }}</div>
-            </div>
-          </div>
-          <div class="library-type-bar">
-            <span
-              v-for="item in typeStats.filter((stat) => stat.percent > 0)"
-              :key="item.key"
-              :style="{ width: `${item.percent}%`, backgroundColor: `var(${item.color})` }"
-            />
-          </div>
-        </ElCard>
-      </div>
+      <FaDistributionCard
+        class="mb-3 shrink-0"
+        :title="t('module_perf.index.library.typeDistribution')"
+        :total-label="t('module_perf.index.library.effectiveTotal')"
+        :total="effectiveTotal ?? null"
+        :items="typeStats"
+      />
 
       <FaSearchBar
         v-show="showSearchBar"
@@ -164,6 +140,7 @@ defineOptions({
 
 import { useElementSize } from "@vueuse/core";
 import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexItem } from "@/api/module_perf/index";
+import { INDEX_TYPE_THEMES } from "@/components/cards/card.types";
 import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
 import PerfIndexHealthBatchDialog from "../components/index-health-batch-dialog.vue";
@@ -308,7 +285,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
 /** useTable 的 error 只做内部状态，页面错误提示通过 onError 钩子收集 */
 const pageError = ref<TableError | null>(null);
 /** 当前筛选条件下的生效指标数：未勾选「包含已废弃」时就是列表总数 */
-const effectiveTotal = ref(0);
+const effectiveTotal = ref<number>();
 
 const {
   data,
@@ -354,31 +331,24 @@ async function syncEffectiveTotal() {
 }
 
 /**
- * 指标类型：label 是后端固定枚举，统计卡与表格标签共用同一组语义色。
+ * 指标类型：label 是后端固定枚举，分布卡与表格标签共用同一套分类主题色。
  * 顺序与后端一致（战略 / 财务 / 业务 / 团队管理）。
  */
 const INDEX_TYPES = [
-  {
-    label: "战略指标",
-    name: "module_perf.index.library.typeStrategy",
-    color: "--library-strategy",
-  },
-  { label: "财务指标", name: "module_perf.index.library.typeFinance", color: "--library-finance" },
-  { label: "业务指标", name: "module_perf.index.library.typeBusiness", color: "--library-blue" },
-  { label: "团队管理指标", name: "module_perf.index.library.typeTeam", color: "--library-team" },
+  { label: "战略指标", name: "module_perf.index.library.typeStrategy" },
+  { label: "财务指标", name: "module_perf.index.library.typeFinance" },
+  { label: "业务指标", name: "module_perf.index.library.typeBusiness" },
+  { label: "团队管理指标", name: "module_perf.index.library.typeTeam" },
 ] as const;
 
-/** 类型分布：四项独立统计 + 比例条，数值取全库生效指标 */
+/** 分类计数仍取全库生效数据，顶部总数仍随当前筛选变化。 */
 const typeStats = computed(() => {
   const counts = new Map(meta.value.types.map((item) => [item.label, item.count]));
-  const items = INDEX_TYPES.map((item) => ({ ...item, count: counts.get(item.label) ?? 0 }));
-  const total = items.reduce((sum, item) => sum + item.count, 0);
-  return items.map((item) => ({
+  return INDEX_TYPES.map((item) => ({
     key: item.label,
-    name: t(item.name),
-    color: item.color,
-    count: item.count,
-    percent: total ? (item.count / total) * 100 : 0,
+    label: t(item.name),
+    value: counts.get(item.label) ?? 0,
+    theme: INDEX_TYPE_THEMES[item.label],
   }));
 });
 
@@ -529,31 +499,20 @@ function renderActions(row: PerfIndexItem) {
 }
 
 // ── 语义化标签：类型 / 属性 / 版本 / 状态统一用 ElTag ──
-const TYPE_TAG_COLOR: Record<string, string> = Object.fromEntries(
-  INDEX_TYPES.map((item) => [item.label, item.color])
-);
-
-/** 「详情」用蓝色链接，与橙色的申请变更、红色的申请废弃区分开（主题主色本身是红色） */
+/** 「详情」用深海蓝链接，与橙色的申请变更、红色的申请废弃区分开（主题主色本身是红色） */
 const DETAIL_LINK_STYLE = {
-  "--el-button-text-color": "var(--library-blue)",
-  "--el-button-hover-text-color": "var(--library-blue)",
-  "--el-button-active-text-color": "var(--library-blue)",
+  "--el-button-text-color": "var(--fa-theme-data)",
+  "--el-button-hover-text-color": "var(--fa-theme-data)",
+  "--el-button-active-text-color": "var(--fa-theme-data)",
 };
 
-/** 同一套底色与描边公式，只换语义色；色值定义在样式块的 CSS 变量里，深浅主题自适应 */
-function tagStyle(colorVar: string) {
-  return {
-    color: `var(${colorVar})`,
-    backgroundColor: `color-mix(in srgb, var(${colorVar}) 12%, transparent)`,
-    borderColor: `color-mix(in srgb, var(${colorVar}) 28%, transparent)`,
-  };
-}
-
 function renderTypeTag(indexType?: string | null) {
-  const colorVar = indexType ? TYPE_TAG_COLOR[indexType] : undefined;
+  const theme = indexType ? INDEX_TYPE_THEMES[indexType] : undefined;
   return h(
     ElTag,
-    colorVar ? { size: "small", style: tagStyle(colorVar) } : { size: "small", type: "info" },
+    theme
+      ? { size: "small", class: ["fa-theme-tag", `fa-theme-${theme}`] }
+      : { size: "small", type: "info" },
     () => indexType || "—"
   );
 }
@@ -567,7 +526,11 @@ function renderAttributeTag(attribute?: string | null) {
 }
 
 function renderVersionTag(version?: number) {
-  return h(ElTag, { size: "small", style: tagStyle("--library-blue") }, () => `v${version ?? 1}.0`);
+  return h(
+    ElTag,
+    { size: "small", class: ["fa-theme-tag", "fa-theme-data"] },
+    () => `v${version ?? 1}.0`
+  );
 }
 
 function renderStatusTag(status: PerfIndexItem["status"]) {
@@ -754,19 +717,6 @@ const tableWidth = computed(() => Math.floor(tableBoxWidth.value) || baseColumns
 .library-page {
   /* 正文 14px；表格字号在下方单独收窄 */
   font-size: var(--font-size-body);
-
-  /* 语义色：统计卡与类型标签共用（战略紫 / 财务绿 / 业务蓝 / 团队橙），深浅主题各取一档 */
-  --library-blue: #2563eb;
-  --library-strategy: #7c3aed;
-  --library-finance: #059669;
-  --library-team: #d97706;
-}
-
-html.dark .library-page {
-  --library-blue: #60a5fa;
-  --library-strategy: #a78bfa;
-  --library-finance: #34d399;
-  --library-team: #fbbf24;
 }
 
 /* 表格字号：表头 13px/600，内容 13px/400 */
@@ -782,48 +732,5 @@ html.dark .library-page {
 
 .library-page :deep(.el-table-v2__row-cell .el-button) {
   font-size: inherit;
-}
-
-.library-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.library-stat-value {
-  margin-top: 4px;
-  font-size: var(--font-size-h1);
-  font-weight: var(--font-weight-semibold);
-  line-height: 32px;
-  color: var(--library-blue);
-}
-
-.library-type-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.library-type-name {
-  margin-top: 2px;
-  font-size: var(--font-size-data);
-  line-height: 20px;
-  color: var(--el-text-color-regular);
-}
-
-.library-type-bar {
-  display: flex;
-  height: 4px;
-  margin-top: 10px;
-  overflow: hidden;
-  background-color: var(--el-fill-color-light);
-  border-radius: 2px;
-}
-
-@media (width <= 760px) {
-  .library-stats {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

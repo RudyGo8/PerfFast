@@ -30,29 +30,20 @@
     <FaDashboardSkeleton v-if="loading && !snapshot" />
 
     <template v-if="snapshot">
-      <!-- KPI：左侧图标 + 右侧数字与说明；波浪仅作装饰，不承载数据 -->
       <section class="kpi-grid">
-        <article
+        <FaStatsCard
           v-for="item in cards"
           :key="item.key"
-          class="fa-card kpi-card"
-          :class="item.accent"
-        >
-          <svg class="kpi-wave" viewBox="0 0 240 96" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M0 62c38-32 70 12 114-4 34-12 58-42 126-54v92H0z" />
-            <path d="M0 84c44-24 78 6 122-8 30-10 54-32 118-40v60H0z" />
-          </svg>
-          <span class="kpi-icon"><FaSvgIcon :icon="item.icon" /></span>
-          <div class="kpi-body">
-            <strong class="kpi-value"><FaCountTo :target="item.value" :duration="1200" /></strong>
-            <span class="kpi-label">{{ item.label }}</span>
-            <span class="kpi-meta">{{ item.meta }}</span>
-          </div>
-        </article>
+          :title="item.label"
+          :value="item.value"
+          :description="item.meta"
+          :icon="item.icon"
+          :theme="item.key === 'strategy' ? 'brand' : 'neutral'"
+        />
       </section>
 
       <!-- 风险与异常：点击任一状态直接筛选明细 -->
-      <section class="fa-card alert-bar" :aria-label="label('alerts')">
+      <FaCard as="section" class="alert-bar" :aria-label="label('alerts')">
         <div class="alert-title">
           <FaSvgIcon icon="ri:shield-check-line" />
           <span>{{ label("alerts") }}</span>
@@ -74,16 +65,19 @@
             <FaSvgIcon icon="ri:arrow-right-s-line" class="alert-arrow" />
           </button>
         </div>
-      </section>
+      </FaCard>
 
       <!-- 三个分析图表：3 : 5 : 4 栅格 -->
       <section class="chart-grid">
-        <article class="fa-card panel">
-          <header class="panel-head">
-            <h2>{{ charts.states.title }}</h2>
-            <span class="panel-note">{{ charts.states.note }}</span>
-          </header>
-          <div v-if="charts.states.hasData" class="states-body">
+        <FaChartCard
+          :title="charts.states.title"
+          :description="charts.states.note"
+          :empty="!charts.states.hasData"
+          :empty-text="label('noTracking')"
+          min-height="232px"
+          heading="h2"
+        >
+          <div class="states-body">
             <div class="donut">
               <FaECharts :options="charts.states.option" height="100%" inherit-theme not-merge />
               <div class="ring-total">
@@ -100,100 +94,100 @@
               </li>
             </ul>
           </div>
-          <ElEmpty v-else class="chart-empty" :image-size="52" :description="label('noTracking')" />
-        </article>
+        </FaChartCard>
 
-        <article class="fa-card panel">
-          <header class="panel-head">
-            <h2>{{ charts.themes.title }}</h2>
-            <span class="panel-note">{{ charts.themes.note }}</span>
-          </header>
-          <div
-            v-if="charts.themes.hasData"
-            class="chart-body"
-            :style="{ height: themeChartHeight }"
-          >
+        <FaChartCard
+          :title="charts.themes.title"
+          :description="charts.themes.note"
+          :empty="!charts.themes.hasData"
+          :empty-text="label('noTracking')"
+          :min-height="themeChartHeight"
+          heading="h2"
+        >
+          <div class="chart-body" :style="{ height: themeChartHeight }">
             <FaECharts :options="charts.themes.option" height="100%" inherit-theme not-merge />
           </div>
-          <ElEmpty v-else class="chart-empty" :image-size="52" :description="label('noTracking')" />
-        </article>
+        </FaChartCard>
 
-        <article class="fa-card panel">
-          <header class="panel-head">
-            <h2>{{ charts.trend.title }}</h2>
-            <span class="panel-note">{{ charts.trend.note }}</span>
-          </header>
-          <div v-if="charts.trend.hasData" class="chart-body">
+        <FaChartCard
+          :title="charts.trend.title"
+          :description="charts.trend.note"
+          :empty="!charts.trend.hasData"
+          :empty-text="label('noTracking')"
+          min-height="232px"
+          heading="h2"
+        >
+          <div class="chart-body">
             <FaECharts :options="charts.trend.option" height="100%" inherit-theme not-merge />
           </div>
-          <ElEmpty v-else class="chart-empty" :image-size="52" :description="label('noTracking')" />
-        </article>
+        </FaChartCard>
       </section>
 
       <!-- 执行明细：树形懒加载表格 -->
-      <section ref="tableSection" v-loading="loading" class="fa-card panel table-panel">
-        <header class="panel-head">
-          <h2>{{ label("executionDetail") }}</h2>
-          <ElTag v-if="state" closable @close="setState(undefined)">{{ stateLabel(state) }}</ElTag>
-        </header>
-        <ElAlert
-          v-if="branchError"
-          class="mb-3"
-          type="error"
-          :title="t('module_perf.common.errorDesc')"
-          :closable="false"
-        >
-          <ElButton link @click="resetTree">{{ t("module_perf.common.retry") }}</ElButton>
-        </ElAlert>
-        <FaTable
-          :key="treeVersion"
-          :data="roots"
-          :columns="columns"
-          :empty-text="label('emptyFiltered')"
-          empty-height="150px"
-          row-key="key"
-          :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
-          :load="loadChildren"
-          :show-table-header="false"
-          disable-row-drag
-          lazy
-        >
-          <template #name="{ row }">
-            <span class="strategy-node" :class="`is-${row.level}`">
-              <FaSvgIcon :icon="nodeIcons[row.level as StrategyDashboardNodeLevel]" />
-              <span class="strategy-name">{{ row.name }}</span>
-            </span>
+      <section ref="tableSection">
+        <FaCard v-loading="loading" :title="label('executionDetail')" heading="h2">
+          <template v-if="state" #actions>
+            <ElTag closable @close="setState(undefined)">{{ stateLabel(state) }}</ElTag>
           </template>
-          <template #owner_name="{ row }">{{ row.owner_name || "—" }}</template>
-          <template #dept_name="{ row }">{{ row.dept_name || "—" }}</template>
-          <template #child_count="{ row }">{{
-            row.level === "l2" ? "—" : row.child_count
-          }}</template>
-          <template #progress_percent="{ row }">
-            <div v-if="row.progress_percent != null" class="progress-cell">
-              <ElProgress
-                class="progress-bar"
-                :percentage="Math.min(row.progress_percent, 100)"
-                :show-text="false"
-                :stroke-width="6"
-              />
-              <span class="progress-value">{{ row.progress_percent }}%</span>
-            </div>
-            <span v-else class="muted">—</span>
-          </template>
-          <template #state="{ row }">
-            <span v-if="row.state" class="state-pill" :class="`state-${row.state}`">
-              {{ stateLabel(row.state) }}
-            </span>
-            <span v-else class="muted">—</span>
-          </template>
-          <template #summary="{ row }">{{ row.summary || "—" }}</template>
-          <template #actions="{ row }">
-            <ElButton link type="primary" @click="openDetail(row)">{{
-              label("viewDetail")
-            }}</ElButton>
-          </template>
-        </FaTable>
+          <ElAlert
+            v-if="branchError"
+            class="mb-3"
+            type="error"
+            :title="t('module_perf.common.errorDesc')"
+            :closable="false"
+          >
+            <ElButton link @click="resetTree">{{ t("module_perf.common.retry") }}</ElButton>
+          </ElAlert>
+          <FaTable
+            :key="treeVersion"
+            :data="roots"
+            :columns="columns"
+            :empty-text="label('emptyFiltered')"
+            empty-height="150px"
+            row-key="key"
+            :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
+            :load="loadChildren"
+            :show-table-header="false"
+            disable-row-drag
+            lazy
+          >
+            <template #name="{ row }">
+              <span class="strategy-node" :class="`is-${row.level}`">
+                <FaSvgIcon :icon="nodeIcons[row.level as StrategyDashboardNodeLevel]" />
+                <span class="strategy-name">{{ row.name }}</span>
+              </span>
+            </template>
+            <template #owner_name="{ row }">{{ row.owner_name || "—" }}</template>
+            <template #dept_name="{ row }">{{ row.dept_name || "—" }}</template>
+            <template #child_count="{ row }">{{
+              row.level === "l2" ? "—" : row.child_count
+            }}</template>
+            <template #progress_percent="{ row }">
+              <div v-if="row.progress_percent != null" class="progress-cell">
+                <ElProgress
+                  class="progress-bar"
+                  :percentage="Math.min(row.progress_percent, 100)"
+                  :show-text="false"
+                  :stroke-width="6"
+                />
+                <span class="progress-value">{{ row.progress_percent }}%</span>
+              </div>
+              <span v-else class="muted">—</span>
+            </template>
+            <template #state="{ row }">
+              <span v-if="row.state" class="state-pill" :class="`state-${row.state}`">
+                {{ stateLabel(row.state) }}
+              </span>
+              <span v-else class="muted">—</span>
+            </template>
+            <template #summary="{ row }">{{ row.summary || "—" }}</template>
+            <template #actions="{ row }">
+              <ElButton link type="primary" @click="openDetail(row)">{{
+                label("viewDetail")
+              }}</ElButton>
+            </template>
+          </FaTable>
+        </FaCard>
       </section>
     </template>
 
@@ -273,6 +267,9 @@ const chartExtraVars = [
   "--el-fill-color-light",
   "--el-border-color-lighter",
   "--el-text-color-secondary",
+  "--fa-theme-brand",
+  "--fa-theme-data",
+  "--fa-theme-neutral-aux",
 ] as const;
 const chartColors = ref<Record<string, string>>({});
 watch(
@@ -424,7 +421,6 @@ const cards = computed(() => {
       label: label("statStrategy"),
       meta: label("statStrategyMeta"),
       icon: cardIcons.strategy,
-      accent: "accent-danger",
     },
     {
       key: "l1",
@@ -432,7 +428,6 @@ const cards = computed(() => {
       label: label("statL1"),
       meta: label("statL1Meta"),
       icon: cardIcons.level1,
-      accent: "accent-theme",
     },
     {
       key: "l2",
@@ -440,7 +435,6 @@ const cards = computed(() => {
       label: label("statL2"),
       meta: label("statL2Meta"),
       icon: cardIcons.level2,
-      accent: "accent-warning",
     },
     {
       key: "owner",
@@ -448,7 +442,6 @@ const cards = computed(() => {
       label: label("statOwner"),
       meta: label("statOwnerMeta"),
       icon: cardIcons.owner,
-      accent: "accent-success",
     },
   ];
 });
@@ -569,7 +562,7 @@ const charts = computed(() => {
         stack: "themes",
         yAxisIndex: 0,
         barMaxWidth: 14,
-        itemStyle: { color: token("--el-color-primary") },
+        itemStyle: { color: token("--fa-theme-brand") },
         data: themeRows.value.map((theme) => theme.completed),
       },
       {
@@ -578,7 +571,7 @@ const charts = computed(() => {
         stack: "themes",
         yAxisIndex: 0,
         barMaxWidth: 14,
-        itemStyle: { color: token("--el-color-warning") },
+        itemStyle: { color: token("--fa-theme-data") },
         data: themeRows.value.map((theme) => theme.reported - theme.completed),
       },
       {
@@ -588,7 +581,7 @@ const charts = computed(() => {
         yAxisIndex: 0,
         barMaxWidth: 14,
         itemStyle: {
-          color: token("--el-color-info-light-3"),
+          color: token("--fa-theme-neutral-aux"),
           borderRadius: [0, 3, 3, 0],
         },
         data: themeRows.value.map((theme) => theme.total - theme.reported),
@@ -631,8 +624,8 @@ const charts = computed(() => {
         type: "line",
         symbol: "circle",
         symbolSize: 7,
-        lineStyle: { width: 2, color: token("--el-color-primary") },
-        itemStyle: { color: token("--el-color-primary") },
+        lineStyle: { width: 2, color: token("--fa-theme-data") },
+        itemStyle: { color: token("--fa-theme-data") },
         data: trend.map((point) => (point.reported > 0 ? point.reported : null)),
       },
       {
@@ -640,8 +633,8 @@ const charts = computed(() => {
         type: "line",
         symbol: "circle",
         symbolSize: 7,
-        lineStyle: { width: 2, color: token("--el-color-success") },
-        itemStyle: { color: token("--el-color-success") },
+        lineStyle: { width: 2, color: token("--fa-theme-brand") },
+        itemStyle: { color: token("--fa-theme-brand") },
         data: trend.map((point) => (point.reported > 0 ? point.completed : null)),
       },
       {
@@ -930,97 +923,7 @@ onMounted(() => {
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.kpi-card {
-  position: relative;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  min-width: 0;
-  padding: 16px 18px;
-  overflow: hidden;
-}
-
-.accent-danger {
-  --kpi-accent: var(--el-color-danger);
-}
-
-.accent-theme {
-  --kpi-accent: var(--el-color-primary);
-}
-
-.accent-warning {
-  --kpi-accent: var(--el-color-warning);
-}
-
-.accent-success {
-  --kpi-accent: var(--el-color-success);
-}
-
-.kpi-wave {
-  position: absolute;
-  right: -4%;
-  bottom: -8%;
-  z-index: 0;
-  width: 62%;
-  height: 82%;
-  color: var(--kpi-accent);
-  pointer-events: none;
-}
-
-.kpi-wave path {
-  opacity: 0.07;
-  fill: currentcolor;
-}
-
-.kpi-wave path + path {
-  opacity: 0.12;
-}
-
-.kpi-icon {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  font-size: 22px;
-  color: var(--kpi-accent);
-  background: color-mix(in srgb, var(--kpi-accent) 12%, transparent);
-  border-radius: 12px;
-}
-
-.kpi-body {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.kpi-value {
-  font-size: var(--font-size-h1);
-  font-weight: var(--font-weight-bold);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--line-height-h1);
-  color: var(--el-text-color-primary);
-}
-
-.kpi-label {
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-medium);
-  color: var(--el-text-color-primary);
-}
-
-.kpi-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
+  gap: var(--fa-card-gap);
 }
 
 /* ---------- 风险与异常 ---------- */
@@ -1096,50 +999,21 @@ onMounted(() => {
 .chart-grid {
   display: grid;
   grid-template-columns: 3fr 5fr 4fr;
-  gap: 16px;
+  gap: var(--fa-card-gap);
   align-items: stretch;
 }
 
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px 16px 12px;
-}
-
-.panel-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-  min-width: 0;
-}
-
-.panel-head h2 {
-  margin: 0;
-  font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-title);
-  color: var(--el-text-color-primary);
-}
-
-.panel-note {
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
-}
-
 .states-body {
-  display: flex;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: minmax(118px, 1fr) minmax(0, 0.9fr);
+  gap: var(--fa-card-gap);
   align-items: center;
   height: 232px;
 }
 
 .donut {
   position: relative;
-  flex: 1 1 auto;
-  min-width: 120px;
+  min-width: 0;
   height: 100%;
 }
 
@@ -1164,8 +1038,8 @@ onMounted(() => {
 
 .state-legend {
   display: grid;
-  flex: 0 0 auto;
   gap: 12px;
+  min-width: 0;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -1173,7 +1047,7 @@ onMounted(() => {
 
 .state-legend li {
   display: grid;
-  grid-template-columns: 8px minmax(48px, auto) 46px 30px;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
   font-size: var(--font-size-data);
@@ -1187,7 +1061,7 @@ onMounted(() => {
 }
 
 .legend-name {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .legend-value {
@@ -1198,15 +1072,6 @@ onMounted(() => {
 
 .chart-body {
   height: 232px;
-}
-
-.chart-empty {
-  height: 232px;
-}
-
-/* ---------- 明细表 ---------- */
-.table-panel {
-  padding-bottom: 16px;
 }
 
 .strategy-node {
@@ -1331,7 +1196,7 @@ onMounted(() => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .chart-grid .panel:last-child {
+  .chart-grid > :last-child {
     grid-column: 1 / -1;
   }
 }

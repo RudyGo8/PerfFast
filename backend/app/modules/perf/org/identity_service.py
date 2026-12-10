@@ -94,6 +94,9 @@ class IdentityService:
             else:
                 stale = True
 
+        if self.auth.identity is None and len(items) == 1:
+            active = items[0].key
+
         return IdentityListOutSchema(
             items=items,
             active=active,
@@ -165,6 +168,7 @@ class IdentityService:
             contexts.append(self.auth.model_copy(update={
                 "identity": EffectiveIdentity(item.kind, item.role_code, item.dept_id).as_dict(),
                 "permissions": permissions, "menu_ids": menu_ids, "data_scopes": data_scopes,
+                "role_permissions": None, "allowed_role_codes": None,
             }))
         return contexts
 
@@ -201,7 +205,7 @@ class IdentityService:
     async def reset(self, redis: Redis) -> IdentityListOutSchema:
         """切回服务端默认身份。"""
         previous = self.auth.identity
-        identity = await self.default_identity()
+        identity = None
         await self._update_session_identity(redis, identity)
         if previous != identity:
             await record_audit_log(
@@ -220,8 +224,8 @@ class IdentityService:
         return await self.list()
 
     async def _update_session_identity(
-        self, redis: Redis, identity: dict[str, Any], *, initialize: bool = False,
-    ) -> dict[str, Any]:
+        self, redis: Redis, identity: dict[str, Any] | None,
+    ) -> None:
         """读-改-写会话；用 compare_and_set 避免覆盖并发更新或复活已登出的会话。"""
         if not self.auth.session_id:
             raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
@@ -232,17 +236,17 @@ class IdentityService:
             raise CustomException(msg="会话已失效，请重新登录", code=RET.UNAUTHORIZED.code)
         original = raw.decode() if isinstance(raw, bytes) else str(raw)
         session = json.loads(original)
-        if initialize and "identity" in session:
-            existing = session["identity"]
-            return existing if isinstance(existing, dict) else {}
-        session["identity"] = identity
+        session.pop("identity", None)
+        session.pop("legacy_identity_override", None)
+        if identity is not None:
+            session["identity"] = identity
+            session["legacy_identity_override"] = True
         ttl = await crud.ttl(session_key)
         expire = ttl if isinstance(ttl, int) and ttl > 0 else settings.REFRESH_TOKEN_EXPIRE_SECONDS
         updated = json.dumps(session, ensure_ascii=False, default=str)
         written = await crud.compare_and_set(session_key, original, updated, expire)
         if not written:
             raise CustomException(msg="身份切换失败，请重试", code=RET.CONFLICT.code)
-        return identity
 
     async def _build_items(self, period_id: int | None) -> list[IdentityOutSchema]:
         roles = await self._granted_roles()

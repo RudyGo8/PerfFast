@@ -122,6 +122,25 @@
               {{ item.reason }}
             </div>
             <div
+              v-if="item.basis.length"
+              class="mt-1 flex flex-wrap items-center gap-1 text-xs text-(--el-text-color-secondary)"
+            >
+              <span>{{ t("module_perf.contractAi.basisLabel") }}</span>
+              <ElTag
+                v-for="(basis, index) in item.basis"
+                :key="`${basis.source}-${index}`"
+                size="small"
+                type="info"
+                effect="plain"
+                :title="basis.detail"
+              >
+                {{ basisLabel(basis.source) }}
+              </ElTag>
+            </div>
+            <div v-if="item.risks.length" class="mt-1 text-xs text-(--el-color-warning)">
+              {{ t("module_perf.contractAi.riskLabel", { values: item.risks.join("；") }) }}
+            </div>
+            <div
               class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--el-text-color-secondary)"
             >
               <span>
@@ -366,23 +385,202 @@
             </div>
           </div>
         </ElTabPane>
+
+        <ElTabPane :label="t('module_perf.contractAi.tabProfile')" name="profile">
+          <div class="mb-3 flex flex-wrap items-center gap-2">
+            <ElRadioGroup v-model="profileScope" size="small" @change="loadProfiles">
+              <ElRadioButton value="">
+                {{ t("module_perf.contractAi.scopeAll") }}
+              </ElRadioButton>
+              <ElRadioButton value="personal">
+                {{ t("module_perf.contractAi.scopePersonal") }}
+              </ElRadioButton>
+              <ElRadioButton value="dept">
+                {{ t("module_perf.contractAi.scopeDept") }}
+              </ElRadioButton>
+            </ElRadioGroup>
+            <ElButton size="small" :loading="profileLoading" @click="loadProfiles">
+              {{ t("common.refresh") }}
+            </ElButton>
+            <ElButton
+              v-hasPerm="'module_perf:contract:edit'"
+              class="ml-auto"
+              size="small"
+              type="primary"
+              @click="openProfileForm()"
+            >
+              {{ t("module_perf.contractAi.profileCreate") }}
+            </ElButton>
+          </div>
+
+          <ElEmpty
+            v-if="!profileLoading && !profiles.length"
+            :image-size="60"
+            :description="t('module_perf.contractAi.profileEmpty')"
+          />
+          <div v-for="profile in profiles" :key="profile.profile_id" class="ai-card">
+            <div class="flex flex-wrap items-center gap-2">
+              <b class="text-sm">{{ profile.title }}</b>
+              <ElTag size="small" :type="profile.scope_type === 'dept' ? 'primary' : 'info'">
+                {{ scopeLabel(profile.scope_type) }}
+              </ElTag>
+              <ElTag size="small" type="info" effect="plain">
+                {{ t("module_perf.contractAi.profileVersion", { version: profile.version }) }}
+              </ElTag>
+              <ElTag size="small" :type="profileStatusTag(profile.status)">
+                {{ profileStatusLabel(profile.status) }}
+              </ElTag>
+              <span class="ml-auto flex flex-wrap items-center gap-1">
+                <ElButton
+                  v-hasPerm="'module_perf:contract:edit'"
+                  size="small"
+                  @click="openProfileForm(profile)"
+                >
+                  {{ t("module_perf.contractAi.profileEdit") }}
+                </ElButton>
+                <ElButton
+                  v-hasPerm="'module_perf:contract:edit'"
+                  size="small"
+                  :disabled="profile.status === 'archived'"
+                  @click="archiveProfile(profile)"
+                >
+                  {{ t("module_perf.contractAi.profileArchive") }}
+                </ElButton>
+                <ElButton
+                  v-hasPerm="'module_perf:contract:edit'"
+                  size="small"
+                  type="danger"
+                  plain
+                  @click="deleteProfile(profile)"
+                >
+                  {{ t("module_perf.contractAi.profileDelete") }}
+                </ElButton>
+              </span>
+            </div>
+            <div
+              v-if="profile.summary"
+              class="mt-1 text-xs leading-5 text-(--el-text-color-regular)"
+            >
+              {{ profile.summary }}
+            </div>
+            <div
+              class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--el-text-color-secondary)"
+            >
+              <span>
+                {{
+                  t("module_perf.contractAi.profileUpdated", {
+                    by: profile.created_by,
+                    time: formatTime(profile.updated_time),
+                  })
+                }}
+              </span>
+              <span>
+                {{
+                  t("module_perf.contractAi.profileAttachments", {
+                    count: profile.document_ids.length,
+                  })
+                }}
+              </span>
+            </div>
+          </div>
+        </ElTabPane>
       </ElTabs>
+
+      <ElDialog
+        v-model="profileDialog.visible"
+        :title="
+          profileDialog.profileId
+            ? t('module_perf.contractAi.profileEdit')
+            : t('module_perf.contractAi.profileCreate')
+        "
+        width="640px"
+        append-to-body
+        destroy-on-close
+      >
+        <ElForm
+          :model="profileForm"
+          label-width="120px"
+          class="max-h-[60vh] overflow-y-auto"
+          @submit.prevent
+        >
+          <ElFormItem :label="t('module_perf.contractAi.profileScope')">
+            <ElRadioGroup v-model="profileForm.scope_type" :disabled="!!profileDialog.profileId">
+              <ElRadio value="personal">
+                {{ t("module_perf.contractAi.scopePersonal") }}
+              </ElRadio>
+              <ElRadio value="dept">{{ t("module_perf.contractAi.scopeDept") }}</ElRadio>
+            </ElRadioGroup>
+          </ElFormItem>
+          <ElFormItem
+            v-if="profileForm.scope_type === 'dept'"
+            :label="t('module_perf.contractAi.profileDept')"
+          >
+            <ElInputNumber
+              v-model="profileForm.dept_id"
+              :min="1"
+              :controls="false"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.contractAi.profileTitle')">
+            <ElInput v-model="profileForm.title" maxlength="200" clearable />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.contractAi.profileSummary')">
+            <ElInput v-model="profileForm.summary" type="textarea" :rows="2" maxlength="2000" />
+          </ElFormItem>
+          <ElFormItem
+            v-for="field in PROFILE_CONTENT_FIELDS"
+            :key="field.key"
+            :label="t(`module_perf.contractAi.${field.label}`)"
+          >
+            <ElInput v-model="profileForm.content[field.key]" type="textarea" :rows="3" />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.contractAi.profileEffectiveDate')">
+            <ElDatePicker
+              v-model="profileForm.effective_date"
+              type="date"
+              value-format="YYYY-MM-DD"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.contractAi.profileExpiresAt')">
+            <ElDatePicker
+              v-model="profileForm.expires_at"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+            />
+          </ElFormItem>
+        </ElForm>
+        <template #footer>
+          <ElButton @click="profileDialog.visible = false">{{ t("common.cancel") }}</ElButton>
+          <ElButton type="primary" :loading="profileSaving" @click="saveProfile">
+            {{ t("common.confirm") }}
+          </ElButton>
+        </template>
+      </ElDialog>
     </div>
   </ElDrawer>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import type { UploadRawFile } from "element-plus";
+import { formatToDateTime } from "@utils";
 import PerfContractAiAPI, {
   type ContractAiAnalyze,
+  type ContractAiBasisSource,
   type ContractAiDocument,
   type ContractAiExtractedItem,
   type ContractAiRecommend,
   type ContractAiRecommendItem,
   type ContractAiRuleStatus,
 } from "@/api/module_perf/contract-ai";
+import PerfProfileAPI, {
+  type PerfProfile,
+  type PerfProfileContent,
+  type PerfProfileScope,
+  type PerfProfileStatus,
+} from "@/api/module_perf/profile";
 import type { PerfContractTargetItem } from "@/api/module_perf/contract";
 
 defineOptions({ name: "PerfContractAiPanel" });
@@ -405,7 +603,39 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const tab = ref<"recommend" | "check" | "document">("recommend");
+/** 档案 6 个结构化字段与 i18n 词条后缀（module_perf.contractAi.fieldXxx） */
+const PROFILE_CONTENT_FIELDS = [
+  { key: "duty", label: "fieldDuty" },
+  { key: "goals", label: "fieldGoals" },
+  { key: "focus", label: "fieldFocus" },
+  { key: "experience", label: "fieldExperience" },
+  { key: "processes", label: "fieldProcesses" },
+  { key: "strategy", label: "fieldStrategy" },
+] satisfies { key: keyof PerfProfileContent; label: string }[];
+
+interface ProfileForm {
+  scope_type: PerfProfileScope;
+  dept_id: number | undefined;
+  title: string;
+  summary: string;
+  content: PerfProfileContent;
+  effective_date: string | null;
+  expires_at: string | null;
+}
+
+function emptyProfileForm(): ProfileForm {
+  return {
+    scope_type: "personal",
+    dept_id: undefined,
+    title: "",
+    summary: "",
+    content: { duty: "", goals: "", focus: "", experience: "", processes: "", strategy: "" },
+    effective_date: null,
+    expires_at: null,
+  };
+}
+
+const tab = ref<"recommend" | "check" | "document" | "profile">("recommend");
 const keyword = ref("");
 const loading = ref<"" | "recommend" | "analyze">("");
 const recommend = ref<ContractAiRecommend | null>(null);
@@ -419,6 +649,14 @@ const selectedItems = ref<ContractAiExtractedItem[]>([]);
 const documentTable = ref();
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let pollStarted = 0;
+
+// 个人与部门档案：切到「档案」页签才加载，不影响首屏推荐
+const profiles = ref<PerfProfile[]>([]);
+const profileScope = ref<"" | PerfProfileScope>("");
+const profileLoading = ref(false);
+const profileSaving = ref(false);
+const profileDialog = reactive({ visible: false, profileId: "" });
+const profileForm = reactive<ProfileForm>(emptyProfileForm());
 
 const isPendingDocument = computed(
   () => parsed.value?.status === "queued" || parsed.value?.status === "running"
@@ -539,6 +777,30 @@ function statusLabel(status: ContractAiRuleStatus) {
   return t(key);
 }
 
+function basisLabel(source: ContractAiBasisSource) {
+  const key = `module_perf.contractAi.basisSource.${source}`;
+  return t(key);
+}
+
+function scopeLabel(scope: PerfProfileScope) {
+  return scope === "dept"
+    ? t("module_perf.contractAi.scopeDept")
+    : t("module_perf.contractAi.scopePersonal");
+}
+
+function profileStatusLabel(status: PerfProfileStatus) {
+  const key = `module_perf.contractAi.profileStatus.${status}`;
+  return t(key);
+}
+
+function profileStatusTag(status: PerfProfileStatus): "success" | "warning" | "info" {
+  return status === "active" ? "success" : status === "expired" ? "warning" : "info";
+}
+
+function formatTime(value?: string | null) {
+  return value ? formatToDateTime(value) : "—";
+}
+
 async function handleUpload(file: UploadRawFile) {
   if (uploading.value) return false;
   uploading.value = true;
@@ -617,6 +879,115 @@ function adoptDocument() {
   documentTable.value?.clearSelection?.();
 }
 
+async function loadProfiles() {
+  profileLoading.value = true;
+  try {
+    const res = await PerfProfileAPI.list({
+      page_no: 1,
+      page_size: 100,
+      scope_type: profileScope.value || undefined,
+    });
+    profiles.value = res.data.data.items;
+  } catch {
+    // 请求拦截器统一提示服务端原因
+  } finally {
+    profileLoading.value = false;
+  }
+}
+
+function openProfileForm(profile?: PerfProfile) {
+  Object.assign(
+    profileForm,
+    profile
+      ? {
+          scope_type: profile.scope_type,
+          dept_id: profile.dept_id ?? undefined,
+          title: profile.title,
+          summary: profile.summary,
+          content: { ...profile.content },
+          effective_date: profile.effective_date,
+          // 后端返回 ISO 时间，转换成日期选择器的 value-format
+          expires_at: profile.expires_at ? formatToDateTime(profile.expires_at) : null,
+        }
+      : emptyProfileForm()
+  );
+  profileDialog.profileId = profile?.profile_id ?? "";
+  profileDialog.visible = true;
+}
+
+async function saveProfile() {
+  profileSaving.value = true;
+  try {
+    const body = {
+      title: profileForm.title,
+      summary: profileForm.summary,
+      content: { ...profileForm.content },
+      effective_date: profileForm.effective_date ?? undefined,
+      expires_at: profileForm.expires_at ?? undefined,
+    };
+    if (profileDialog.profileId) {
+      await PerfProfileAPI.update(profileDialog.profileId, body);
+    } else {
+      await PerfProfileAPI.create({
+        ...body,
+        scope_type: profileForm.scope_type,
+        dept_id: profileForm.scope_type === "dept" ? profileForm.dept_id : undefined,
+      });
+    }
+    ElMessage.success(t("module_perf.contractAi.saved"));
+    profileDialog.visible = false;
+    await loadProfiles();
+  } catch {
+    // 请求拦截器统一提示服务端原因
+  } finally {
+    profileSaving.value = false;
+  }
+}
+
+/** 档案破坏性操作的二次确认；用户取消返回 false */
+async function confirmProfile(message: string, title: string) {
+  try {
+    await ElMessageBox.confirm(message, title, {
+      type: "warning",
+      confirmButtonText: t("common.confirm"),
+      cancelButtonText: t("common.cancel"),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function archiveProfile(profile: PerfProfile) {
+  const confirmed = await confirmProfile(
+    t("module_perf.contractAi.confirmArchive", { title: profile.title }),
+    t("module_perf.contractAi.profileArchive")
+  );
+  if (!confirmed) return;
+  try {
+    await PerfProfileAPI.archive(profile.profile_id);
+    ElMessage.success(t("module_perf.contractAi.archived"));
+    await loadProfiles();
+  } catch {
+    // 请求拦截器统一提示服务端原因
+  }
+}
+
+async function deleteProfile(profile: PerfProfile) {
+  const confirmed = await confirmProfile(
+    t("module_perf.contractAi.confirmDelete", { title: profile.title }),
+    t("module_perf.contractAi.profileDelete")
+  );
+  if (!confirmed) return;
+  try {
+    await PerfProfileAPI.deleteProfile(profile.profile_id);
+    ElMessage.success(t("module_perf.contractAi.deleted"));
+    await loadProfiles();
+  } catch {
+    // 请求拦截器统一提示服务端原因
+  }
+}
+
 function handleClosed() {
   clearPoll();
 }
@@ -628,6 +999,10 @@ watch(
     if (!visible) clearPoll();
   }
 );
+
+watch(tab, (name) => {
+  if (name === "profile") void loadProfiles();
+});
 
 onBeforeUnmount(clearPoll);
 </script>

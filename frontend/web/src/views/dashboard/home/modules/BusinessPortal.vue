@@ -7,7 +7,7 @@
           :key="String(item.page.name)"
           type="button"
           class="shortcut-card"
-          :class="`tone-${item.tone}`"
+          :class="`fa-theme-${item.theme}`"
           @click="openPage(item.page)"
         >
           <span class="shortcut-icon"><FaSvgIcon :icon="item.page.meta.icon || item.icon" /></span>
@@ -77,12 +77,26 @@
         <WorkbenchCycle :stages="data.workbench?.cycle" />
       </WorkbenchSection>
       <div class="portal-columns">
-        <WorkbenchSection :title="t('workbench.attainment')" icon="ri:donut-chart-line">
-          <WorkbenchRing :data="attainment" />
-        </WorkbenchSection>
-        <WorkbenchSection :title="t('workbench.attainmentTrend')" icon="ri:line-chart-line">
+        <FaDistributionCard
+          :title="t('workbench.attainment')"
+          :items="
+            attainment?.map((item) => ({ key: item.name, label: item.name, value: item.value })) ||
+            []
+          "
+          :empty-text="t(attainment == null ? 'workbench.sourceUnavailable' : 'workbench.noData')"
+        />
+        <FaChartCard
+          :title="t('workbench.attainmentTrend')"
+          :empty="history.length <= 1"
+          :empty-text="
+            t(
+              personal?.attainment_history == null
+                ? 'workbench.sourceUnavailable'
+                : 'workbench.noAttainmentHistory'
+            )
+          "
+        >
           <FaLineChart
-            v-if="history.length > 1"
             :data="[
               {
                 name: t('workbench.attainmentRate'),
@@ -96,16 +110,7 @@
             height="168px"
             percent-axis
           />
-          <p v-else class="workbench-empty workbench-chart-empty">
-            {{
-              t(
-                personal?.attainment_history == null
-                  ? "workbench.sourceUnavailable"
-                  : "workbench.noAttainmentHistory"
-              )
-            }}
-          </p>
-        </WorkbenchSection>
+        </FaChartCard>
       </div>
     </template>
   </div>
@@ -122,7 +127,6 @@ import { formatMenuTitle } from "@/utils/navigation";
 import { useWorkbenchNavigation } from "../workbench";
 import WorkbenchCycle from "./WorkbenchCycle.vue";
 import WorkbenchMetrics from "./WorkbenchMetrics.vue";
-import WorkbenchRing from "./WorkbenchRing.vue";
 import WorkbenchSection from "./WorkbenchSection.vue";
 import WorkbenchTodos from "./WorkbenchTodos.vue";
 
@@ -136,64 +140,65 @@ const personal = computed(() => props.data?.workbench?.personal);
 const history = computed(() => personal.value?.attainment_history ?? []);
 const myContracts = computed(() => pages.value.get("ModulePerfMyContract"));
 
+/** 快捷入口按业务域归入四大色系：合约与战略用品牌橙，指标与数据用深海蓝，其余用石墨灰。 */
 const definitions = [
   {
     name: "ModulePerfContractTarget",
     perm: "contract",
-    tone: "workspace",
+    theme: "brand",
     icon: "ri:file-edit-line",
     label: "contractTarget",
   },
   {
     name: "ModulePerfSelfEvaluation",
     perm: "review",
-    tone: "report",
+    theme: "neutral",
     icon: "ri:task-line",
     label: "selfEvaluation",
   },
   {
     name: "ModulePerfIndexLibrary",
     perm: "index",
-    tone: "market",
+    theme: "data",
     icon: "ri:stack-line",
     label: "indexLibrary",
   },
   {
     name: "ModulePerfStrategyMap",
     perm: "strategy",
-    tone: "forecast",
+    theme: "brand",
     icon: "ri:focus-2-line",
     label: "strategyMap",
   },
   {
     name: "ModulePerfQuarterlyTracking",
     perm: "strategy",
-    tone: "inventory",
+    theme: "data",
     icon: "ri:bar-chart-2-line",
     label: "tracking",
   },
   {
     name: "ModulePerfMyContract",
     perm: "contract",
-    tone: "chat",
+    theme: "neutral",
     icon: "ri:file-list-3-line",
     label: "myContracts",
   },
   {
     name: "ModulePerfPendingSign",
     perm: "contract",
-    tone: "workspace",
+    theme: "brand",
     icon: "ri:quill-pen-line",
     label: "pendingSign",
   },
   {
     name: "ModulePerfDataCollection",
     perm: "demand",
-    tone: "inventory",
+    theme: "data",
     icon: "ri:database-2-line",
     label: "dataCollection",
   },
-];
+] as const;
 
 const shortcuts = computed(() =>
   definitions.flatMap((item) => {
@@ -236,18 +241,19 @@ const metrics = computed(() =>
       label: t("workbench.myContracts"),
       value: personal.value?.contracts,
       icon: "ri:file-list-3-line",
+      theme: "neutral" as const,
     },
     {
       label: t("workbench.pendingMySignature"),
       value: personal.value?.pending_sign,
       icon: "ri:quill-pen-line",
-      tone: "warning" as const,
+      theme: "brand" as const,
     },
     {
       label: t("workbench.pendingEvaluation"),
       value: personal.value?.pending_evaluation,
       icon: "ri:task-line",
-      tone: "info" as const,
+      theme: "neutral" as const,
     },
   ].map((item) => ({ ...item, detail: item.value == null ? sourceNote.value : undefined }))
 );
@@ -260,10 +266,8 @@ const metrics = computed(() =>
   gap: clamp(8px, 0.9vw, 16px);
 }
 
+/* 交互卡片：中性表面 + 主题色图标；悬浮只反馈边框、背景与轻量阴影 */
 .shortcut-card {
-  --shortcut-accent: #e95a3c;
-
-  position: relative;
   display: flex;
   gap: clamp(8px, 0.8vw, 14px);
   align-items: center;
@@ -273,74 +277,23 @@ const metrics = computed(() =>
   overflow: hidden;
   font: inherit;
   text-align: left;
-  background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color-light);
+  background: var(--default-box-color);
+  border: 1px solid var(--fa-card-border);
   border-radius: 12px;
   transition:
     border-color 0.18s ease,
     box-shadow 0.18s ease,
-    transform 0.18s ease;
-}
-
-.shortcut-card::after {
-  position: absolute;
-  right: -18%;
-  bottom: -52px;
-  left: -18%;
-  height: 96px;
-  pointer-events: none;
-  content: "";
-  background:
-    radial-gradient(
-      ellipse at 18% 100%,
-      color-mix(in srgb, var(--shortcut-accent) 11%, transparent),
-      transparent 62%
-    ),
-    linear-gradient(
-      115deg,
-      color-mix(in srgb, var(--shortcut-accent) 2%, transparent) 20%,
-      color-mix(in srgb, var(--shortcut-accent) 8%, transparent) 82%
-    );
-  border-radius: 50% 50% 0 0;
-}
-
-.shortcut-card > * {
-  position: relative;
-  z-index: 1;
+    background-color 0.18s ease;
 }
 
 .shortcut-card:hover {
-  border-color: color-mix(in srgb, var(--shortcut-accent) 42%, var(--el-border-color));
-  box-shadow: 0 6px 16px color-mix(in srgb, var(--shortcut-accent) 12%, transparent);
-  transform: translateY(-2px);
+  background: var(--fa-theme-soft);
+  border-color: color-mix(in srgb, var(--fa-theme-main) 40%, var(--fa-card-border));
+  box-shadow: var(--fa-card-shadow-hover);
 }
 
 .shortcut-card:focus-visible {
-  outline-color: var(--shortcut-accent);
-}
-
-.tone-workspace {
-  --shortcut-accent: #e95a3c;
-}
-
-.tone-forecast {
-  --shortcut-accent: #f59a15;
-}
-
-.tone-inventory {
-  --shortcut-accent: #2f8de4;
-}
-
-.tone-market {
-  --shortcut-accent: #7265e8;
-}
-
-.tone-report {
-  --shortcut-accent: #e74e63;
-}
-
-.tone-chat {
-  --shortcut-accent: #16a78a;
+  outline-color: var(--fa-theme-main);
 }
 
 .shortcut-icon {
@@ -350,8 +303,8 @@ const metrics = computed(() =>
   width: clamp(32px, 3vw, 48px);
   height: clamp(32px, 3vw, 48px);
   font-size: clamp(16px, 1.5vw, 24px);
-  color: var(--shortcut-accent);
-  background: color-mix(in srgb, var(--shortcut-accent) 12%, var(--el-fill-color-blank));
+  color: var(--fa-theme-main);
+  background: color-mix(in srgb, var(--fa-theme-main) 12%, var(--default-box-color));
   border-radius: clamp(8px, 0.75vw, 12px);
 }
 
@@ -374,9 +327,9 @@ const metrics = computed(() =>
   width: clamp(22px, 1.8vw, 30px);
   height: clamp(22px, 1.8vw, 30px);
   font-size: clamp(12px, 0.95vw, 15px);
-  color: var(--shortcut-accent);
-  background: color-mix(in srgb, var(--shortcut-accent) 7%, var(--el-fill-color-blank));
-  border: 1px solid color-mix(in srgb, var(--shortcut-accent) 18%, transparent);
+  color: var(--fa-theme-main);
+  background: color-mix(in srgb, var(--fa-theme-main) 7%, var(--default-box-color));
+  border: 1px solid color-mix(in srgb, var(--fa-theme-main) 18%, transparent);
   border-radius: 50%;
 }
 

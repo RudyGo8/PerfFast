@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.modules.ai.agent.controller import AgentRouter
 from app.modules.ai.config.controller import AiModelConfigRouter, AiPromptTemplateRouter
+from app.modules.ai.knowledge.controller import KnowledgeRouter
 from app.modules.ai.memory.controller import MemoryRouter
 from app.modules.ai.rag.controller import RagRouter
 from app.modules.common.file.controller import FileRouter
@@ -28,6 +29,7 @@ from app.modules.perf.evaluation_ai.controller import EvaluationAiRouter
 from app.modules.perf.inbox.controller import InboxRouter
 from app.modules.perf.index.controller import PerfIndexRouter
 from app.modules.perf.index_ai.controller import PerfIndexAiRouter
+from app.modules.perf.profile.controller import ProfileRouter
 from app.modules.perf.org.dept_controller import PerfDeptRouter
 from app.modules.perf.org.editor_auth_controller import PerfEditorAuthRouter
 from app.modules.perf.org.feishu_controller import PerfFeishuDeptRouter
@@ -90,7 +92,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         StorageTransferRouter,
         StorageWorkflowRouter,
     ],
-    "/ai": [AgentRouter, RagRouter, AiModelConfigRouter, AiPromptTemplateRouter, MemoryRouter],
+    "/ai": [AgentRouter, RagRouter, KnowledgeRouter, AiModelConfigRouter, AiPromptTemplateRouter, MemoryRouter],
     "/perf": [
         PerfDashboardRouter,
         DataCenterRouter,
@@ -113,6 +115,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         PerfStrategyRouter,
         ContractRouter,
         ContractAiRouter,
+        ProfileRouter,
         EvaluationAiRouter,
         AnalyticsAiRouter,
         DataAiRouter,

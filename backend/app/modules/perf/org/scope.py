@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.common.enums import RET
-from app.core.admin import is_admin
+from app.core.admin import has_admin_privilege, is_admin
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
@@ -145,11 +145,11 @@ def _invalidate_scope_cache(session: Session, flush_context: object) -> None:
     session.info.pop(_SCOPE_CACHE_KEY, None)
 
 
-def _identity_cache_key(auth: AuthSchema) -> tuple[str, ...]:
+def _identity_cache_key(auth: AuthSchema) -> tuple[str | frozenset[str] | None, ...]:
     """身份指纹：区分「未切换」「结构非法」「具体身份」三种状态，避免互相命中。"""
     raw = getattr(auth, "identity", None)
     if raw is None:
-        return ("none",)
+        return ("none", auth.allowed_role_codes)
     identity = EffectiveIdentity.parse(raw)
     if identity is None:
         return ("invalid",)
@@ -175,7 +175,10 @@ async def _active_roles(auth: AuthSchema, db: AsyncSession) -> dict[str, Granted
                    RoleModel.status == 0, RoleModel.is_deleted.is_(False))
         )
         cache[key] = {code: GrantedRole(role_id, code, duty) for role_id, code, duty in await db.execute(stmt)}
-    return cache[key]
+    roles = cache[key]
+    if auth.allowed_role_codes is None:
+        return roles
+    return {code: role for code, role in roles.items() if code in auth.allowed_role_codes}
 
 
 def _role_codes(roles: Iterable[GrantedRole]) -> set[str]:
@@ -210,6 +213,53 @@ async def get_user_role_codes(auth: AuthSchema, db: AsyncSession) -> set[str]:
         selected = _identity_role(roles, identity) if identity else None
         codes = _role_codes(role for role in roles.values() if role.duty is None or role == selected)
     return codes - await _unmapped_period_role_codes(auth, db, roles)
+
+
+async def business_roles(auth: AuthSchema, db: AsyncSession) -> list[GrantedRole]:
+    """Active business role assignments eligible for this operation."""
+    return [role for role in (await _active_roles(auth, db)).values() if role.duty is not None]
+
+
+async def department_authorization(
+    auth: AuthSchema, db: AsyncSession, dept_id: int, period_id: int | None,
+    module: str | None = None,
+) -> AuthSchema:
+    """Restrict the role/field policy to roles that cover this specific department."""
+    if auth.identity is not None or auth.role_permissions is None or has_admin_privilege(auth):
+        return auth
+    roles = await _department_roles(auth, db, dept_id, period_id, module)
+    return auth.model_copy(update={"allowed_role_codes": frozenset(role.code for role in roles)})
+
+
+async def roles_for_department(
+    auth: AuthSchema, db: AsyncSession, dept_id: int, period_id: int | None,
+    module: str | None = None,
+) -> set[str]:
+    """Roles whose own scope contains the target department in the requested period."""
+    if auth.identity is not None:
+        scoped = await resolve_effective_scope(auth, db, module, period_id)
+        return await get_user_role_codes(auth, db) if scoped.dept_ids is None or dept_id in scoped.dept_ids else set()
+    return _role_codes(await _department_roles(auth, db, dept_id, period_id, module))
+
+
+async def _department_roles(
+    auth: AuthSchema, db: AsyncSession, dept_id: int, period_id: int | None, module: str | None,
+) -> list[GrantedRole]:
+    if period_id is not None and not await period_accessible(auth, db, period_id):
+        return []
+    matched = []
+    for role in await business_roles(auth, db):
+        duty = role.duty
+        if duty is None:
+            continue
+        if duty in FULL_SCOPE_ROLES or (
+            duty in DEPT_GRANTED_ROLES
+            and dept_id in await role_dept_grants(
+                auth, db, duty, module, period_id, selected_role_code=role.code
+            )
+        ):
+            matched.append(role)
+    return matched
 
 
 async def _unmapped_period_role_codes(
@@ -348,7 +398,7 @@ async def role_dept_grants_map(
     if not duties:
         return {}
     cache = _scope_cache(db)
-    key = ("grants", auth.user.id, frozenset(duties), module, period_id, selected_role_code)
+    key = ("grants", auth.user.id, frozenset(duties), module, period_id, selected_role_code, auth.allowed_role_codes)
     if key in cache:
         return {duty: set(ids) for duty, ids in cache[key].items()}
 
@@ -507,7 +557,7 @@ async def resolve_effective_scope(
             result = EffectiveScope(frozenset(), [], False, None)
         else:
             result = await _identity_scope(auth, db, roles, identity, module, period_id)
-    elif await is_admin(auth, db):
+    elif auth.allowed_role_codes is None and await is_admin(auth, db):
         result = EffectiveScope(frozenset(role_codes), None, True, None)
     elif role_codes & FULL_SCOPE_ROLES:
         result = EffectiveScope(frozenset(role_codes), None, bool(auth.user.is_superuser), None)

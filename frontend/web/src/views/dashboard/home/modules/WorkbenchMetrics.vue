@@ -1,26 +1,30 @@
 <template>
   <div class="workbench-metrics">
-    <article v-for="item in items" :key="item.label" class="workbench-metric">
-      <div>
-        <strong>{{ item.value ?? "—" }}</strong>
-        <div>{{ item.label }}</div>
-        <p v-if="item.detail">{{ item.detail }}</p>
-      </div>
-      <span class="workbench-metric-icon" :class="item.tone">
-        <FaSvgIcon :icon="item.icon" />
-      </span>
-    </article>
+    <FaStatsCard
+      v-for="item in items"
+      :key="item.label"
+      :title="item.label"
+      :value="item.value"
+      :description="item.detail"
+      :theme="item.theme"
+      :tone="item.tone"
+      :icon="item.icon"
+      compact
+    />
   </div>
 </template>
 
 <script setup lang="ts">
+import type { CardTheme, CardTone } from "@/components/cards/card.types";
+
 defineProps<{
   items: {
     label: string;
     value?: number | string | null;
     detail?: string;
     icon: string;
-    tone?: "success" | "warning" | "danger" | "info";
+    theme?: CardTheme;
+    tone?: CardTone;
   }[];
 }>();
 </script>

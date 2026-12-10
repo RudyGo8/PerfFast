@@ -14,26 +14,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <!-- 顶部 5 态统计卡：点击下钻对应筛选 -->
-    <div v-if="!taskId" class="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-5">
-      <ElCard
-        v-for="card in statCards"
-        :key="card.key"
-        class="fa-card-xs mt-0"
-        :class="card.disabled ? 'opacity-70' : 'cursor-pointer hover:shadow-md'"
-        shadow="hover"
-        @click="handleStatClick(card)"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs text-(--el-text-color-secondary)">{{ t(card.labelKey) }}</span>
-          <ElTag v-if="card.disabled" size="small" type="info">
-            {{ t("module_perf.contractApproval.stats.pendingBackend") }}
-          </ElTag>
-        </div>
-        <div class="mt-1 text-2xl font-semibold" :class="card.class">{{ card.value }}</div>
-        <div class="mt-0.5 text-xs text-(--el-text-color-secondary)">{{ t(card.hintKey) }}</div>
-      </ElCard>
-    </div>
+    <FaStatGroup v-if="!taskId" class="shrink-0" :items="approvalStats" @select="handleStatClick" />
 
     <!-- 四维 Tab + 周期/关键字筛选 -->
     <ElCard v-if="!taskId" class="fa-card-xs mt-3 shrink-0" shadow="hover">
@@ -54,10 +35,11 @@
             </ElTag>
           </ElButton>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- 宽屏保持一行：可换行容器会收缩成最宽控件的宽度，导致三个控件各占一行 -->
+        <div class="flex flex-wrap items-center gap-2 lg:flex-nowrap">
           <ElSelect
             v-model="searchForm.period_id"
-            class="w-44"
+            style="width: 11rem"
             size="small"
             clearable
             :placeholder="t('module_perf.contractApproval.filterPeriod')"
@@ -72,7 +54,7 @@
           </ElSelect>
           <ElInput
             v-model="searchForm.keyword"
-            class="w-56"
+            style="width: 14rem"
             size="small"
             clearable
             :placeholder="t('module_perf.contractApproval.filterKeyword')"
@@ -304,15 +286,6 @@
                   </ElIcon>
                 </template>
               </div>
-
-              <ElAlert
-                v-if="detail.legacy_in_flight"
-                class="mt-3"
-                type="warning"
-                :closable="false"
-                show-icon
-                :title="t('module_perf.contractVersion.legacyHint')"
-              />
 
               <!-- 上一节点变更摘要 + AI 质量初审辅助 -->
               <div class="mt-3 grid gap-3 lg:grid-cols-2">
@@ -707,6 +680,14 @@
                 </div>
               </div>
               <ElAlert
+                v-else-if="detail.legacy_in_flight"
+                class="mt-3"
+                type="warning"
+                :closable="false"
+                show-icon
+                :title="t('module_perf.contractVersion.legacyHint')"
+              />
+              <ElAlert
                 v-else-if="isPending"
                 class="mt-3"
                 type="info"
@@ -732,6 +713,7 @@
 </template>
 
 <script setup lang="ts">
+import type { CardTheme, CardTone } from "@/components/cards/card.types";
 defineOptions({
   name: "ModulePerfContractApproval",
   inheritAttrs: false,
@@ -795,7 +777,8 @@ interface StatCard {
   labelKey: string;
   hintKey: string;
   value: number;
-  class: string;
+  theme?: CardTheme;
+  tone?: CardTone;
   tab: ApprovalTab;
   status?: ContractApprovalStatus;
   disabled?: boolean;
@@ -933,7 +916,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.todo",
     hintKey: "module_perf.contractApproval.stats.todoHint",
     value: stats.todo,
-    class: "text-(--el-color-primary)",
+    theme: "brand",
     tab: "todo",
   },
   {
@@ -941,7 +924,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.emt",
     hintKey: "module_perf.contractApproval.stats.emtHint",
     value: stats.emt,
-    class: "text-(--el-color-warning)",
+    theme: "data",
     tab: "all",
     status: "pending_emt",
   },
@@ -950,7 +933,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.ops",
     hintKey: "module_perf.contractApproval.stats.opsHint",
     value: stats.ops,
-    class: "text-(--el-color-primary)",
+    theme: "data",
     tab: "all",
     status: "pending_review",
   },
@@ -959,7 +942,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.ready",
     hintKey: "module_perf.contractApproval.stats.readyHint",
     value: stats.ready,
-    class: "text-(--el-color-info)",
+    theme: "neutral",
     tab: "ready_coo",
     disabled: !canUseCooBuffer.value,
   },
@@ -968,11 +951,26 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.coo",
     hintKey: "module_perf.contractApproval.stats.cooHint",
     value: stats.coo,
-    class: "text-(--el-color-success)",
+    theme: "data",
     tab: "all",
     status: "pending_coo",
   },
 ]);
+
+const approvalStats = computed(() =>
+  statCards.value.map((card) => ({
+    key: card.key,
+    label: t(card.labelKey),
+    value: card.value,
+    description: card.disabled
+      ? `${t(card.hintKey)} · ${t("module_perf.contractApproval.stats.pendingBackend")}`
+      : t(card.hintKey),
+    theme: card.theme,
+    tone: card.tone,
+    disabled: card.disabled,
+    active: activeTab.value === card.tab && searchForm.value.approval_status === card.status,
+  }))
+);
 
 const tabs = computed<TabItem[]>(() => [
   {
@@ -1658,8 +1656,9 @@ function handleTabClick(tab: { key: ApprovalTab; disabled?: boolean }): void {
   void Promise.all([loadList(), loadStats()]);
 }
 
-function handleStatClick(card: StatCard): void {
-  if (card.disabled) return;
+function handleStatClick(key: string): void {
+  const card = statCards.value.find((item) => item.key === key);
+  if (!card || card.disabled) return;
   activeTab.value = card.tab;
   searchForm.value.approval_status = card.status;
   selectedIds.value = [];

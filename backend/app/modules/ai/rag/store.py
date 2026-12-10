@@ -124,16 +124,24 @@ class VectorStore:
         return [dict(row) for row in (await db.execute(statement)).mappings()]
 
     @staticmethod
-    async def dense_search(db: AsyncSession, *, tenant_id: str, dense: list[float], top_k: int) -> list[dict]:
+    async def dense_search(
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        dense: list[float],
+        top_k: int,
+        source_keys: list[str] | None = None,
+    ) -> list[dict]:
+        """稠密召回；``source_keys`` 用于按来源收窄候选（知识库传可见文档 ID 做权限过滤）。"""
         tenant_id = _require_tenant(tenant_id)
         _check_vector(dense)
+        if source_keys is not None and not source_keys:
+            return []
         distance = VectorChunkModel.dense_embedding.max_inner_product(dense)
-        statement = (
-            select(VectorChunkModel, distance.label("distance"))
-            .where(VectorChunkModel.tenant_id == tenant_id)
-            .order_by(distance)
-            .limit(max(0, top_k))
-        )
+        statement = select(VectorChunkModel, distance.label("distance")).where(VectorChunkModel.tenant_id == tenant_id)
+        if source_keys is not None:
+            statement = statement.where(VectorChunkModel.filename.in_(source_keys))
+        statement = statement.order_by(distance).limit(max(0, top_k))
         rows = await db.execute(statement)
         return [{**{f: getattr(row, f) for f in FIELDS}, "score": float(-dist)} for row, dist in rows]
 

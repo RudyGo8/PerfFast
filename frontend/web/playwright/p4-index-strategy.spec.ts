@@ -98,11 +98,11 @@ test.describe("P4 指标管理：菜单权限", () => {
       name.startsWith("dept:editor");
 
     await openPage(page, "/#/index/change-approval");
-    const visible = await menuItem(page, "指标审批中心").count();
+    const approvalMenu = menuItem(page, "指标审批中心");
     if (expectReview) {
-      expect(visible, `${name} 应看到「指标审批」`).toBeGreaterThan(0);
+      await expect(approvalMenu.first(), `${name} 应看到「指标审批」`).toBeAttached();
     } else {
-      expect(visible, `${name} 不应看到「指标审批」`).toBe(0);
+      await expect(approvalMenu, `${name} 不应看到「指标审批」`).toHaveCount(0);
     }
   });
 
@@ -118,11 +118,11 @@ test.describe("P4 指标管理：菜单权限", () => {
       name.startsWith("role:contract_party_a");
 
     await openPage(page, "/#/index/pending");
-    const visible = await menuItem(page, "待确认指标库").count();
+    const pendingMenu = menuItem(page, "待确认指标库");
     if (expectPending) {
-      expect(visible, `${name} 应看到「待确认指标库」`).toBeGreaterThan(0);
+      await expect(pendingMenu.first(), `${name} 应看到「待确认指标库」`).toBeAttached();
     } else {
-      expect(visible, `${name} 不应看到「待确认指标库」`).toBe(0);
+      await expect(pendingMenu, `${name} 不应看到「待确认指标库」`).toHaveCount(0);
     }
   });
 });

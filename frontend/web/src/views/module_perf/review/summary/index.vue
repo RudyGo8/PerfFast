@@ -101,62 +101,32 @@
       </template>
     </FaSearchBar>
 
-    <div class="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-      <ElCard class="fa-card-xs mt-0" shadow="never">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.perfSummary.total") }}
-        </div>
-        <div class="mt-1 text-2xl font-bold">{{ totalCount }}</div>
-      </ElCard>
-      <ElCard class="fa-card-xs mt-0" shadow="never">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.perfSummary.evaluated") }}
-        </div>
-        <div class="mt-1 text-2xl font-bold text-[var(--el-color-success)]">
-          {{ evaluatedCount }}
-        </div>
-      </ElCard>
-      <ElCard class="fa-card-xs mt-0" shadow="never">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.perfSummary.pending") }}
-        </div>
-        <div class="mt-1 text-2xl font-bold text-[var(--el-color-warning)]">{{ pendingCount }}</div>
-      </ElCard>
-      <ElCard class="fa-card-xs mt-0" shadow="never">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.perfSummary.archivedCard") }}
-        </div>
-        <div class="mt-1 text-2xl font-bold text-[var(--el-color-primary)]">
-          {{ archivedCount }}
-        </div>
-      </ElCard>
-      <ElCard
-        v-for="item in pbcCards.slice(0, 3)"
-        :key="item.grade"
-        class="fa-card-xs mt-0"
-        shadow="never"
+    <FaStatGroup class="mt-3 shrink-0" :items="summaryCards" />
+    <div
+      v-if="stats && (pbcCards.length || scoreBands.length)"
+      class="mt-3 grid shrink-0 grid-cols-[repeat(auto-fit,minmax(min(100%,365px),1fr))] gap-(--fa-card-gap)"
+    >
+      <FaDistributionCard
+        compact
+        :title="t('module_perf.insightAi.overview.gradeDistribution')"
+        :total-label="t('module_perf.perfSummary.evaluated')"
+        :total="stats.total_count"
+        :items="pbcCards"
+      />
+      <FaChartCard
+        compact
+        :title="t('module_perf.insightAi.overview.scoreDistribution')"
+        :loading="loading"
+        :error="error"
+        :empty="!stats.total_count || !scoreBands.length"
+        min-height="120px"
       >
-        <div class="flex items-center justify-between">
-          <ElTag :type="pbcTagType(item.grade)" effect="dark" size="small">{{ item.grade }}</ElTag>
-          <span class="text-xs text-(--el-text-color-secondary)"
-            >{{ formatNumber(item.percent) }}%</span
-          >
-        </div>
-        <div class="mt-1 text-2xl font-bold">{{ item.count }}</div>
-      </ElCard>
-      <ElCard class="fa-card-xs mt-0" shadow="never">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.perfSummary.anomalies") }}
-        </div>
-        <div class="mt-1 flex items-baseline gap-1">
-          <span class="text-2xl font-bold text-[var(--el-color-danger)]">{{
-            validation?.error_count ?? 0
-          }}</span>
-          <span class="text-xs text-(--el-text-color-secondary)"
-            >/ {{ validation?.warning_count ?? 0 }}</span
-          >
-        </div>
-      </ElCard>
+        <FaBarChart
+          :data="scoreBands.map((band) => band.count)"
+          :x-axis-data="scoreBands.map((band) => band.range)"
+          height="120px"
+        />
+      </FaChartCard>
     </div>
 
     <ElAlert
@@ -1437,7 +1407,37 @@ const pbcOptions = computed(() => [
   ...(["A", "B+", "B", "C"] as const).map((grade) => ({ value: grade, label: grade })),
 ]);
 
-const pbcCards = computed(() => stats.value?.pbc_distribution ?? []);
+const summaryCards = computed(() => [
+  { key: "total", label: t("module_perf.perfSummary.total"), value: totalCount.value },
+  {
+    key: "evaluated",
+    label: t("module_perf.perfSummary.evaluated"),
+    value: evaluatedCount.value,
+    tone: "success" as const,
+  },
+  {
+    key: "pending",
+    label: t("module_perf.perfSummary.pending"),
+    value: pendingCount.value,
+    theme: "neutral" as const,
+  },
+  { key: "archived", label: t("module_perf.perfSummary.archivedCard"), value: archivedCount.value },
+  {
+    key: "anomalies",
+    label: t("module_perf.perfSummary.anomalies"),
+    value: `${validation.value?.error_count ?? 0} / ${validation.value?.warning_count ?? 0}`,
+    tone: "danger" as const,
+  },
+]);
+const pbcCards = computed(() =>
+  (stats.value?.pbc_distribution ?? []).map((item) => ({
+    key: item.grade,
+    label: item.grade,
+    value: item.count,
+    percent: Number(item.percent),
+  }))
+);
+const scoreBands = computed(() => stats.value?.score_distribution ?? []);
 const evaluatedCount = computed(() => list.value.filter((item) => item.evaluated).length);
 const pendingCount = computed(
   () =>
@@ -1510,7 +1510,7 @@ const confirmHint = computed(() =>
       : t("module_perf.perfSummary.ceoHint")
 );
 
-function pbcTagType(grade?: PbcGrade | string | null) {
+function pbcTagType(grade?: PbcGrade | string | null): "success" | "primary" | "warning" | "info" {
   return grade === "A"
     ? "success"
     : grade === "B+"
@@ -1546,11 +1546,6 @@ function formatCoefficient(value: unknown) {
   if (value === null || value === undefined) return "—";
   const num = Number(value);
   return Number.isFinite(num) ? num.toFixed(4) : "—";
-}
-
-function formatNumber(value?: number | string | null) {
-  const num = Number(value ?? 0);
-  return Number.isFinite(num) ? String(Number(num.toFixed(2))) : "0";
 }
 
 function signed(value?: number | string | null) {

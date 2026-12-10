@@ -1,6 +1,6 @@
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card" header="系统参数配置">
+    <FaCard title="系统参数配置">
       <ElTabs v-model="activeTab" tabPosition="left" class="h-full">
         <!-- 品牌标识 -->
         <ElTabPane label="品牌标识" name="brand">
@@ -226,7 +226,7 @@
           </ParamTabPane>
         </ElTabPane>
       </ElTabs>
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 

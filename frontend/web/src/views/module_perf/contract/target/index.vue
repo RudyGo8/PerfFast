@@ -1,18 +1,17 @@
 <template>
-  <div class="fa-full-height">
-    <!-- 紧凑信息栏：周期 / 部门 / 分管 EMT / 乙方 / 审批状态 -->
+  <div class="fa-full-height" style="flex: 1 0 auto">
+    <!-- 整页按内容撑高、由 #app-content 滚动：底部操作栏才能随滚动固定在视口底部 -->
+    <!-- 顶部基础信息条：标签与取值左右排列（1207 原型口径），窄屏自动折行 -->
     <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '10px 16px' }">
-      <div class="grid grid-cols-2 items-end gap-x-6 gap-y-2 lg:grid-cols-5">
-        <div class="min-w-0">
-          <div class="mb-1 flex items-center gap-1 text-xs text-(--el-text-color-secondary)">
-            <span>{{ t("module_perf.contractTarget.period") }}</span>
-            <ElTag size="small" type="success" effect="plain">
-              {{ t("module_perf.contractTarget.periodNeverLocked") }}
-            </ElTag>
-          </div>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
+            {{ t("module_perf.contractTarget.period") }}
+          </span>
           <ElSelect
             v-model="periodId"
             filterable
+            style="width: 11.5rem"
             :placeholder="t('module_perf.contractTarget.period')"
           >
             <ElOption
@@ -23,13 +22,14 @@
             />
           </ElSelect>
         </div>
-        <div class="min-w-0">
-          <div class="mb-1 text-xs text-(--el-text-color-secondary)">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.contractTarget.dept") }}
-          </div>
+          </span>
           <ElSelect
             v-model="deptId"
             filterable
+            style="width: 10.5rem"
             :disabled="options.depts.length <= 1"
             :placeholder="t('module_perf.contractTarget.dept')"
           >
@@ -41,23 +41,23 @@
             />
           </ElSelect>
         </div>
-        <div class="min-w-0">
-          <div class="mb-1 text-xs text-(--el-text-color-secondary)">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.contractTarget.emt") }}
-          </div>
-          <div class="truncate text-sm leading-8">{{ deptInfo?.party_a_name || "—" }}</div>
+          </span>
+          <span class="truncate text-sm">{{ deptInfo?.party_a_name || "—" }}</span>
         </div>
-        <div class="min-w-0">
-          <div class="mb-1 text-xs text-(--el-text-color-secondary)">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.contractTarget.partyB") }}
-          </div>
-          <div class="truncate text-sm leading-8">{{ deptInfo?.party_b_name || "—" }}</div>
+          </span>
+          <span class="truncate text-sm">{{ deptInfo?.party_b_name || "—" }}</span>
         </div>
-        <div class="min-w-0">
-          <div class="mb-1 text-xs text-(--el-text-color-secondary)">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.contractTarget.status") }}
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5 leading-8">
+          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
             <ElTag size="small" :type="statusMeta.type">{{ t(statusMeta.labelKey) }}</ElTag>
             <ElTag v-if="contract && (contract.submit_count ?? 0) > 0" size="small" type="info">
               {{
@@ -104,22 +104,12 @@
     </div>
 
     <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
-      <!-- 卡片头：标题 / 共 N 项 / 字段规则 / 列设置 / 刷新 -->
-      <div class="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
-        <div class="flex min-w-0 items-center gap-2">
-          <b class="text-sm">{{ t("module_perf.contractTarget.targetsTitle") }}</b>
-          <span class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.itemCount", { count: rows.length }) }}
-          </span>
-        </div>
-        <div class="flex shrink-0 items-center gap-3">
-          <ElButton link :icon="QuestionFilled" @click="matrixVisible = !matrixVisible">
-            {{ t("module_perf.contractTarget.fieldRules") }}
-          </ElButton>
-          <ElButton link :icon="Refresh" :loading="loading" @click="loadSheet">
-            {{ t("common.refresh") }}
-          </ElButton>
-        </div>
+      <!-- 卡片头：标题 / 共 N 项 -->
+      <div class="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
+        <b class="text-sm">{{ t("module_perf.contractTarget.targetsTitle") }}</b>
+        <span class="text-xs text-(--el-text-color-secondary)">
+          {{ t("module_perf.contractTarget.itemCount", { count: rows.length }) }}
+        </span>
       </div>
 
       <!-- 指标来源入口：四种来源统一放在表格工具栏 -->
@@ -128,8 +118,7 @@
           v-hasPerm="'module_perf:contract:edit'"
           type="primary"
           :disabled="!canAddManual"
-          :icon="Plus"
-          @click="handleAddManual"
+          @click="openManual"
         >
           {{ t("module_perf.contractTarget.addTarget") }}
         </ElButton>
@@ -146,7 +135,8 @@
           v-hasPerm="'module_perf:contract:edit'"
           :disabled="!canImportStrategy"
           :icon="Share"
-          @click="openStrategy"
+          :loading="strategySyncing"
+          @click="handleSyncStrategy"
         >
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
@@ -169,58 +159,6 @@
         >
           {{ t("module_perf.contractTarget.aiAssistant") }}
         </ElButton>
-      </div>
-
-      <!-- 字段规则：默认折叠，展开后是与行内单元格同源的完整锁定矩阵 -->
-      <div
-        v-if="matrixVisible"
-        class="mx-4 mb-3 shrink-0 overflow-x-auto rounded-md border border-(--el-border-color-lighter) p-2"
-      >
-        <div
-          class="mb-1 flex flex-wrap items-center gap-2 text-xs text-(--el-text-color-secondary)"
-        >
-          <span>{{ t("module_perf.contractTarget.lockMatrixTitle") }}</span>
-          <span class="inline-flex items-center gap-1">
-            <ElIcon><EditPen /></ElIcon>{{ t("module_perf.contractTarget.lock.edit") }}
-          </span>
-          <span class="inline-flex items-center gap-1">
-            <ElIcon><Lock /></ElIcon>{{ t("module_perf.contractTarget.lock.locked") }}
-          </span>
-          <span>{{ t("module_perf.contractTarget.lock.readonly") }}</span>
-          <span>{{ t("module_perf.contractTarget.lock.fixed") }}</span>
-        </div>
-        <table class="w-full border-collapse text-xs">
-          <thead>
-            <tr class="bg-(--el-fill-color-light)">
-              <th class="border border-(--el-border-color-lighter) px-2 py-1 text-left font-medium">
-                {{ t("module_perf.contractTarget.sourceLabel") }}
-              </th>
-              <th
-                v-for="field in visibleMatrixFields"
-                :key="field.key"
-                class="border border-(--el-border-color-lighter) px-2 py-1 font-medium"
-              >
-                {{ t(field.labelKey) }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in LOCK_MATRIX" :key="row.source">
-              <td class="border border-(--el-border-color-lighter) px-2 py-1">
-                {{ t(row.labelKey) }}
-              </td>
-              <td
-                v-for="field in visibleMatrixFields"
-                :key="field.key"
-                class="border border-(--el-border-color-lighter) px-2 py-1 text-center"
-              >
-                <span :class="LOCK_STATE_STYLE[row.cells[field.key]].class">
-                  {{ t(LOCK_STATE_STYLE[row.cells[field.key]].labelKey) }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
       </div>
 
       <ElAlert v-if="loadError" class="mx-4 mb-2 shrink-0" type="error" :closable="false" show-icon>
@@ -271,12 +209,6 @@
           :row-class-name="rowClassName"
           :empty-text="t('module_perf.contractTarget.group.empty')"
         >
-          <ElTableColumn
-            type="index"
-            :label="t('module_perf.contractTarget.col.seq')"
-            width="56"
-            fixed
-          />
           <ElTableColumn
             v-if="fieldVisible('index')"
             :label="t('module_perf.contractTarget.col.index')"
@@ -451,64 +383,61 @@
           </ElTableColumn>
         </FaTable>
       </div>
-
-      <!-- 底部固定栏：权重合计 + 校验提示 + 保存/提交 -->
-      <div
-        class="flex shrink-0 flex-wrap items-center gap-4 border-t border-(--el-border-color-lighter) px-4 py-2"
-      >
-        <div class="min-w-0">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.footerTotal") }}
-          </div>
-          <div class="text-lg leading-tight font-semibold" :class="weightTotalClass">
-            {{ fieldVisible("weight") ? `${weightTotalStr} / 100%` : "—" }}
-          </div>
-        </div>
-        <div class="min-w-[160px] flex-1">
-          <ElProgress
-            :percentage="Math.min(weightTotal, 100)"
-            :show-text="false"
-            :stroke-width="6"
-            :status="weightOk ? 'success' : undefined"
-          />
-          <div class="mt-1 text-xs" :class="footerHintClass">{{ footerHint }}</div>
-        </div>
-        <div v-if="canSaveDraft || canSubmit" class="flex shrink-0 gap-2">
-          <ElButton
-            v-if="canSaveDraft"
-            :loading="saving"
-            :icon="DocumentChecked"
-            @click="handleSave"
-          >
-            {{ t("module_perf.contractTarget.saveDraft") }}
-          </ElButton>
-          <ElButton
-            v-if="canSubmit"
-            type="primary"
-            :loading="submitting"
-            :icon="Promotion"
-            @click="handleSubmit"
-          >
-            {{
-              status === "rejected"
-                ? t("module_perf.contractTarget.resubmit")
-                : t("module_perf.contractTarget.submit")
-            }}
-          </ElButton>
-        </div>
-      </div>
     </ElCard>
 
-    <!-- 指标库选择 -->
-    <ElDialog
+    <!-- 底部固定操作栏：权重合计 + 校验提示 + 保存/提交（随滚动固定在页面底部） -->
+    <div
+      class="sticky bottom-0 z-10 mt-3 flex shrink-0 flex-wrap items-center gap-4 rounded-md border border-(--el-border-color-lighter) bg-(--el-bg-color) px-4 py-2 shadow-sm"
+    >
+      <div class="min-w-0">
+        <div class="text-xs text-(--el-text-color-secondary)">
+          {{ t("module_perf.contractTarget.footerTotal") }}
+        </div>
+        <div class="text-lg leading-tight font-semibold" :class="weightTotalClass">
+          {{ fieldVisible("weight") ? `${weightTotalStr} / 100%` : "—" }}
+        </div>
+      </div>
+      <div class="min-w-[160px] flex-1">
+        <ElProgress
+          :percentage="Math.min(weightTotal, 100)"
+          :show-text="false"
+          :stroke-width="6"
+          :status="weightOk ? 'success' : undefined"
+        />
+        <div class="mt-1 text-xs" :class="footerHintClass">{{ footerHint }}</div>
+      </div>
+      <div v-if="canSaveDraft || canSubmit" class="flex shrink-0 gap-2">
+        <ElButton v-if="canSaveDraft" :loading="saving" :icon="DocumentChecked" @click="handleSave">
+          {{ t("module_perf.contractTarget.saveDraft") }}
+        </ElButton>
+        <ElButton
+          v-if="canSubmit"
+          type="primary"
+          :loading="submitting"
+          :icon="Promotion"
+          @click="handleSubmit"
+        >
+          {{
+            status === "rejected"
+              ? t("module_perf.contractTarget.resubmit")
+              : t("module_perf.contractTarget.submit")
+          }}
+        </ElButton>
+      </div>
+    </div>
+
+    <!-- 指标库选择（右侧抽屉）：本部门推荐应用组织 + 全公司通用，支持类型筛选、关键词检索与分页 -->
+    <ElDrawer
       v-model="library.visible"
       :title="t('module_perf.contractTarget.libraryTitle')"
-      width="960px"
+      size="900px"
+      append-to-body
+      destroy-on-close
     >
       <div class="mb-3 flex flex-wrap items-center gap-2">
         <ElSelect
           v-model="library.indexType"
-          class="w-48"
+          style="width: 12rem"
           clearable
           :placeholder="t('module_perf.contractTarget.libraryType')"
         >
@@ -516,7 +445,7 @@
         </ElSelect>
         <ElInput
           v-model="library.keyword"
-          class="w-64"
+          style="width: 16rem"
           clearable
           :placeholder="t('module_perf.contractTarget.librarySearch')"
           @keyup.enter="loadLibrary"
@@ -526,14 +455,20 @@
         }}</ElButton>
       </div>
       <ElTable
+        ref="libraryTableRef"
         v-loading="library.loading"
-        :data="library.items"
+        :data="pagedLibraryItems"
         row-key="id"
         border
-        height="380"
+        height="460"
         @selection-change="onLibrarySelectionChange"
       >
-        <ElTableColumn type="selection" width="48" :selectable="canSelectLibraryItem" />
+        <ElTableColumn
+          type="selection"
+          width="48"
+          reserve-selection
+          :selectable="canSelectLibraryItem"
+        />
         <ElTableColumn
           prop="name"
           :label="t('module_perf.contractTarget.col.index')"
@@ -561,88 +496,30 @@
           <ElEmpty :image-size="60" :description="t('module_perf.contractTarget.libraryEmpty')" />
         </template>
       </ElTable>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs text-(--el-text-color-secondary)">
+          {{ t("module_perf.contractTarget.librarySelected", { count: library.selected.length }) }}
+        </span>
+        <ElPagination
+          v-model:current-page="library.page"
+          :page-size="LIBRARY_PAGE_SIZE"
+          :total="library.items.length"
+          layout="prev, pager, next"
+          small
+          background
+        />
+      </div>
       <template #footer>
-        <div class="flex items-center justify-between">
-          <span class="text-xs text-(--el-text-color-secondary)">
-            {{
-              t("module_perf.contractTarget.librarySelected", { count: library.selected.length })
-            }}
-          </span>
-          <div class="flex gap-2">
-            <ElButton @click="library.visible = false">{{
-              t("module_perf.contractTarget.cancel")
-            }}</ElButton>
-            <ElButton type="primary" @click="confirmLibrary">{{
-              t("module_perf.contractTarget.confirm")
-            }}</ElButton>
-          </div>
+        <div class="flex justify-end gap-2">
+          <ElButton @click="library.visible = false">{{
+            t("module_perf.contractTarget.cancel")
+          }}</ElButton>
+          <ElButton type="primary" @click="confirmLibrary">{{
+            t("module_perf.contractTarget.confirm")
+          }}</ElButton>
         </div>
       </template>
-    </ElDialog>
-
-    <!-- 战略承接选择 -->
-    <ElDialog
-      v-model="strategy.visible"
-      :title="t('module_perf.contractTarget.strategyTitle')"
-      width="860px"
-    >
-      <ElTable
-        v-loading="strategy.loading"
-        :data="strategy.items"
-        row-key="id"
-        border
-        height="360"
-        @selection-change="onStrategySelectionChange"
-      >
-        <ElTableColumn type="selection" width="48" />
-        <ElTableColumn
-          prop="strategy_name"
-          :label="t('module_perf.contractTarget.col.strategy')"
-          min-width="180"
-          show-overflow-tooltip
-        />
-        <ElTableColumn
-          prop="index_name"
-          :label="t('module_perf.contractTarget.col.index')"
-          min-width="240"
-          show-overflow-tooltip
-        />
-        <ElTableColumn
-          v-if="fieldVisible('dimension')"
-          prop="measure_dimension"
-          :label="t('module_perf.contractTarget.col.dimension')"
-          min-width="240"
-          show-overflow-tooltip
-        />
-        <ElTableColumn
-          v-if="fieldVisible('target')"
-          prop="annual_target"
-          :label="t('module_perf.contractTarget.col.target')"
-          min-width="200"
-          show-overflow-tooltip
-        />
-        <template #empty>
-          <ElEmpty :image-size="60" :description="t('module_perf.contractTarget.strategyEmpty')" />
-        </template>
-      </ElTable>
-      <template #footer>
-        <div class="flex items-center justify-between">
-          <span class="text-xs text-(--el-text-color-secondary)">
-            {{
-              t("module_perf.contractTarget.librarySelected", { count: strategy.selected.length })
-            }}
-          </span>
-          <div class="flex gap-2">
-            <ElButton @click="strategy.visible = false">{{
-              t("module_perf.contractTarget.cancel")
-            }}</ElButton>
-            <ElButton type="primary" @click="confirmStrategy">{{
-              t("module_perf.contractTarget.confirm")
-            }}</ElButton>
-          </div>
-        </div>
-      </template>
-    </ElDialog>
+    </ElDrawer>
 
     <!-- P7.1/P7.2 编制顾问：推荐、检查与文档导入；采纳只写入本地草稿 -->
     <PerfContractAiPanel
@@ -662,6 +539,81 @@
       :loading="reviewDialog.loading"
       @proceed="proceedAfterReview"
     />
+
+    <!-- 自主新增非库指标：弹窗录入，保存后来源为「手工新增」并自动沉淀至 P3 待确认指标库 -->
+    <ElDialog
+      v-model="manual.visible"
+      :title="t('module_perf.contractTarget.addTarget')"
+      width="560px"
+      append-to-body
+      destroy-on-close
+    >
+      <ElForm
+        ref="manualFormRef"
+        :model="manual.form"
+        :rules="manualRules"
+        label-width="96px"
+        @submit.prevent
+      >
+        <ElFormItem :label="t('module_perf.contractTarget.col.type')" prop="index_type">
+          <ElSelect v-model="manual.form.index_type" class="w-full">
+            <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem :label="t('module_perf.contractTarget.col.index')" prop="index_name">
+          <ElInput v-model="manual.form.index_name" maxlength="100" clearable />
+        </ElFormItem>
+        <ElFormItem :label="t('module_perf.contractTarget.col.dimension')" prop="measure_dimension">
+          <ElInput
+            v-model="manual.form.measure_dimension"
+            type="textarea"
+            :rows="2"
+            maxlength="500"
+          />
+        </ElFormItem>
+        <ElFormItem :label="t('module_perf.contractTarget.col.attribute')" prop="attribute">
+          <ElSelect v-model="manual.form.attribute" class="w-full">
+            <ElOption
+              v-for="item in ATTRIBUTE_OPTIONS"
+              :key="item.value"
+              :label="t(`module_perf.contractTarget.attribute.${item.value}`)"
+              :value="item.value"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem :label="t('module_perf.contractTarget.col.target')" prop="annual_target">
+          <ElInput v-model="manual.form.annual_target" maxlength="200" clearable />
+        </ElFormItem>
+        <ElFormItem :label="t('module_perf.contractTarget.col.dataSource')" prop="data_source_dept">
+          <ElSelect
+            v-model="manual.form.data_source_dept"
+            class="w-full"
+            filterable
+            allow-create
+            clearable
+            :placeholder="t('module_perf.contractTarget.dataSourcePlaceholder')"
+          >
+            <ElOption
+              v-for="item in sourceDeptOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </ElSelect>
+        </ElFormItem>
+      </ElForm>
+      <div class="text-xs text-(--el-text-color-secondary)">
+        {{ t("module_perf.contractTarget.manualHint") }}
+      </div>
+      <template #footer>
+        <ElButton @click="manual.visible = false">{{
+          t("module_perf.contractTarget.cancel")
+        }}</ElButton>
+        <ElButton type="primary" @click="confirmManual">{{
+          t("module_perf.contractTarget.confirm")
+        }}</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -675,16 +627,13 @@ import {
   Collection,
   Delete,
   DocumentChecked,
-  EditPen,
   Lock,
   MagicStick,
-  Plus,
   Promotion,
-  QuestionFilled,
-  Refresh,
   Share,
 } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import type { FormInstance, FormRules, TableInstance } from "element-plus";
 import { useTableStore } from "@stores";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
@@ -772,17 +721,15 @@ function attributeOf(row: PerfContractTargetItem): ContractTargetAttribute {
 }
 
 /** 受锁定矩阵约束的字段（1207 评审九列口径） */
-const MATRIX_FIELDS = [
-  { key: "index", labelKey: "module_perf.contractTarget.col.index" },
-  { key: "type", labelKey: "module_perf.contractTarget.col.type" },
-  { key: "attribute", labelKey: "module_perf.contractTarget.col.attribute" },
-  { key: "dimension", labelKey: "module_perf.contractTarget.col.dimension" },
-  { key: "target", labelKey: "module_perf.contractTarget.col.target" },
-  { key: "weight", labelKey: "module_perf.contractTarget.col.weight" },
-  { key: "dataSource", labelKey: "module_perf.contractTarget.col.dataSource" },
-] as const;
+type MatrixFieldKey =
+  | "index"
+  | "type"
+  | "attribute"
+  | "dimension"
+  | "target"
+  | "weight"
+  | "dataSource";
 
-type MatrixFieldKey = (typeof MATRIX_FIELDS)[number]["key"];
 const fieldCodes: Partial<Record<MatrixFieldKey, string>> = {
   index: "indexName",
   type: "indexType",
@@ -800,11 +747,10 @@ function fieldLevel(field: MatrixFieldKey) {
 function fieldVisible(field: MatrixFieldKey) {
   return fieldLevel(field) !== "hidden";
 }
-const visibleMatrixFields = computed(() => MATRIX_FIELDS.filter(({ key }) => fieldVisible(key)));
 type LockState = "edit" | "locked" | "readonly" | "fixed";
 
 /**
- * 4 来源 × 7 字段锁定矩阵（逐格判定，单元格渲染与矩阵图共用本表）。
+ * 4 来源 × 7 字段锁定矩阵：行内单元格的锁定与可编辑判定逐格取自本表。
  * edit = 可编辑；locked = 系统带入并显示锁图标；readonly = 只读展示；fixed = 固定值展示。
  */
 const LOCK_MATRIX: Array<{
@@ -866,22 +812,6 @@ const LOCK_MATRIX: Array<{
   },
 ];
 
-const LOCK_STATE_STYLE: Record<LockState, { labelKey: string; class: string }> = {
-  edit: { labelKey: "module_perf.contractTarget.lock.edit", class: "text-(--el-color-primary)" },
-  locked: {
-    labelKey: "module_perf.contractTarget.lock.locked",
-    class: "text-(--el-color-warning)",
-  },
-  readonly: {
-    labelKey: "module_perf.contractTarget.lock.readonly",
-    class: "text-(--el-text-color-secondary)",
-  },
-  fixed: {
-    labelKey: "module_perf.contractTarget.lock.fixed",
-    class: "text-(--el-text-color-secondary)",
-  },
-};
-
 type TargetRow = PerfContractTargetItem & { row_key: string };
 
 const options = ref<PerfContractOptions>({ periods: [], depts: [] });
@@ -901,8 +831,6 @@ const reviewDialog = reactive<{
   review: ContractAiReview | null;
   contractId: number | null;
 }>({ visible: false, loading: false, review: null, contractId: null });
-/** 字段规则默认折叠，按需展开 */
-const matrixVisible = ref(false);
 const optionsLoading = ref(true);
 const strategyMergedKey = ref("");
 let tempSeq = 0;
@@ -915,20 +843,58 @@ let savedTargets = "";
 const loadedKey = ref("");
 let loadingKey = "";
 
+/** 指标库抽屉：每页 10 条，跨页勾选由 ElTable reserve-selection 保留 */
+const LIBRARY_PAGE_SIZE = 10;
 const library = reactive({
   visible: false,
   loading: false,
   indexType: "",
   keyword: "",
+  page: 1,
   items: [] as PerfContractLibraryOption[],
   selected: [] as PerfContractLibraryOption[],
 });
+const libraryTableRef = ref<TableInstance | null>(null);
+const pagedLibraryItems = computed(() =>
+  library.items.slice((library.page - 1) * LIBRARY_PAGE_SIZE, library.page * LIBRARY_PAGE_SIZE)
+);
+const strategySyncing = ref(false);
 
-const strategy = reactive({
-  visible: false,
-  loading: false,
-  items: [] as PerfContractStrategyOption[],
-  selected: [] as PerfContractStrategyOption[],
+/** 自主新增非库指标弹窗：6 项全部必填 */
+interface ManualForm {
+  index_type: string;
+  index_name: string;
+  measure_dimension: string;
+  attribute: ContractTargetAttribute;
+  annual_target: string;
+  data_source_dept: string;
+}
+const emptyManualForm = (): ManualForm => ({
+  index_type: "",
+  index_name: "",
+  measure_dimension: "",
+  attribute: "权重指标",
+  annual_target: "",
+  data_source_dept: "",
+});
+const manual = reactive({ visible: false, form: emptyManualForm() });
+const manualFormRef = ref<FormInstance | null>(null);
+const manualRules = computed<FormRules>(() => {
+  const required = {
+    type: "string" as const,
+    required: true,
+    whitespace: true,
+    message: t("module_perf.contractTarget.fieldRequired"),
+    trigger: ["change", "blur"],
+  };
+  return {
+    index_type: [required],
+    index_name: [required],
+    measure_dimension: [required],
+    attribute: [required],
+    annual_target: [required],
+    data_source_dept: [required],
+  };
 });
 
 const status = computed<ContractApprovalStatus>(() => contract.value?.approval_status ?? "draft");
@@ -994,6 +960,18 @@ const progressSteps = computed(() => {
     (row) => normalizeContractTargetType(row.index_type) === "战略指标"
   );
   const allTargetsReady = rows.value.every((row) => (row.annual_target ?? "").trim().length > 0);
+  const businessProgress = !editable.value
+    ? { label: t(statusMeta.value.labelKey), type: statusMeta.value.type }
+    : weightOk.value && allTargetsReady
+      ? {
+          label: t(
+            canSubmit.value
+              ? "module_perf.contractTarget.progress.submitReady"
+              : "module_perf.contractTarget.progress.readyForPartyB"
+          ),
+          type: "success" as const,
+        }
+      : { label: t("module_perf.contractTarget.progress.weightPending"), type: "danger" as const };
   return [
     {
       key: "strategy",
@@ -1022,11 +1000,8 @@ const progressSteps = computed(() => {
     {
       key: "business",
       title: t("module_perf.contractTarget.progress.business"),
-      status:
-        weightOk.value && allTargetsReady
-          ? t("module_perf.contractTarget.progress.submitReady")
-          : t("module_perf.contractTarget.progress.weightPending"),
-      tagType: weightOk.value && allTargetsReady ? "success" : "danger",
+      status: businessProgress.label,
+      tagType: businessProgress.type,
     },
   ] as const;
 });
@@ -1198,6 +1173,11 @@ const weightTotalClass = computed(() =>
   weightOk.value ? "text-(--el-color-success)" : "text-(--el-color-danger)"
 );
 const footerHint = computed(() => {
+  if (!editable.value) {
+    return t("module_perf.contractTarget.statusReadOnly", {
+      status: t(statusMeta.value.labelKey),
+    });
+  }
   if (!fieldVisible("weight")) return "";
   if (missingWeightRows.value.length)
     return t("module_perf.contractTarget.weightMissing", {
@@ -1207,7 +1187,9 @@ const footerHint = computed(() => {
   return t("module_perf.contractTarget.matrixHint");
 });
 const footerHintClass = computed(() =>
-  weightOk.value ? "text-(--el-text-color-secondary)" : "text-(--el-color-danger)"
+  !editable.value || weightOk.value
+    ? "text-(--el-text-color-secondary)"
+    : "text-(--el-color-danger)"
 );
 
 function newRow(source: ContractTargetSource, extra: Partial<TargetRow> = {}): TargetRow {
@@ -1364,9 +1346,47 @@ async function handleDeptOrPeriodChange(): Promise<void> {
   await loadSheet();
 }
 
-function handleAddManual(): void {
+function openManual(): void {
   if (!canAddManual.value) return;
-  rows.value = [...rows.value, newRow("manual")];
+  manual.form = emptyManualForm();
+  // 受限角色只有一个可维护类型时直接预选；其他角色默认业务指标
+  manual.form.index_type =
+    typeOptions.value.length === 1 ? (typeOptions.value[0] ?? "") : "业务指标";
+  manual.visible = true;
+}
+
+async function confirmManual(): Promise<void> {
+  if (!canAddManual.value) return;
+  const valid = await Promise.resolve(manualFormRef.value?.validate()).catch(() => false);
+  if (!valid) return;
+  rows.value = [...rows.value, newRow("manual", { ...manual.form })];
+  manual.visible = false;
+}
+
+/** 同步战略指标：一键从 P4 战略表带入本部门承接的二级策略，按 strategy_level2_id 幂等去重 */
+async function handleSyncStrategy(): Promise<void> {
+  if (!canImportStrategy.value || !deptId.value || strategySyncing.value) return;
+  strategySyncing.value = true;
+  try {
+    const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
+    const existing = new Set(
+      rows.value
+        .filter((row) => row.source === "strategy")
+        .map((row) => row.strategy_level2_id)
+        .filter(Boolean)
+    );
+    const missing = (res.data.data ?? []).filter((item) => !existing.has(String(item.id)));
+    if (missing.length) rows.value = [...missing.map((item) => toStrategyRow(item)), ...rows.value];
+    ElMessage.success(
+      missing.length
+        ? t("module_perf.contractTarget.strategySynced", { count: missing.length })
+        : t("module_perf.contractTarget.strategyUpToDate")
+    );
+  } catch {
+    ElMessage.error(t("module_perf.pageState.errorDesc"));
+  } finally {
+    strategySyncing.value = false;
+  }
 }
 
 function removeRow(row: PerfContractTargetItem & { row_key?: string }): void {
@@ -1384,6 +1404,7 @@ async function openLibrary(): Promise<void> {
   library.visible = true;
   library.indexType = indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "";
   library.keyword = "";
+  library.page = 1;
   library.selected = [];
   await loadLibrary();
 }
@@ -1399,6 +1420,10 @@ async function loadLibrary(): Promise<void> {
       keyword: library.keyword.trim() || undefined,
     });
     library.items = res.data.data ?? [];
+    // 重新检索后旧勾选可能已不在结果里，清掉跨页保留的选择
+    library.page = 1;
+    library.selected = [];
+    libraryTableRef.value?.clearSelection();
   } catch {
     library.items = [];
     ElMessage.error(t("module_perf.pageState.errorDesc"));
@@ -1409,10 +1434,6 @@ async function loadLibrary(): Promise<void> {
 
 function onLibrarySelectionChange(selected: PerfContractLibraryOption[]): void {
   library.selected = selected;
-}
-
-function onStrategySelectionChange(selected: PerfContractStrategyOption[]): void {
-  strategy.selected = selected;
 }
 
 function canSelectLibraryItem(item: PerfContractLibraryOption): boolean {
@@ -1446,43 +1467,6 @@ function confirmLibrary(): void {
   );
   rows.value = [...rows.value, ...added];
   library.visible = false;
-}
-
-async function openStrategy(): Promise<void> {
-  if (!canImportStrategy.value || !deptId.value) return;
-  strategy.visible = true;
-  strategy.selected = [];
-  strategy.loading = true;
-  try {
-    const res = await PerfContractAPI.strategyOptions(deptId.value, periodId.value);
-    strategy.items = res.data.data ?? [];
-  } catch {
-    strategy.items = [];
-    ElMessage.error(t("module_perf.pageState.errorDesc"));
-  } finally {
-    strategy.loading = false;
-  }
-}
-
-function confirmStrategy(): void {
-  if (!canImportStrategy.value) return;
-  if (!strategy.selected.length) {
-    ElMessage.warning(t("module_perf.contractTarget.strategyEmpty"));
-    return;
-  }
-  const existing = new Set(
-    rows.value.filter((row) => row.source === "strategy").map((row) => row.strategy_level2_id)
-  );
-  const added = strategy.selected
-    .filter((item) => !existing.has(String(item.id)))
-    .map((item) => toStrategyRow(item));
-  if (!added.length) {
-    ElMessage.info(t("module_perf.contractTarget.strategyDuplicate"));
-    strategy.visible = false;
-    return;
-  }
-  rows.value = [...rows.value, ...added];
-  strategy.visible = false;
 }
 
 function buildTargetsPayload(): PerfContractTargetFormItem[] {

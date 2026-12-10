@@ -256,10 +256,16 @@ class EvidenceBook:
                 "step_id": step_id,
                 "query": query,
                 "status": status,
+                "title": doc.get("title") if isinstance(doc.get("title"), str) else "",
                 "filename": doc.get("filename") if isinstance(doc.get("filename"), str) else "",
                 "page_number": page,
                 "text": doc.get("text") if isinstance(doc.get("text"), str) else "",
                 "chunk_id": str(doc["chunk_id"]) if doc.get("chunk_id") is not None else "",
+                # 制度条款定位：条款号与章节路径由知识库给出，模型不得自行补写。
+                "clause_no": doc.get("clause_no") if isinstance(doc.get("clause_no"), str) else "",
+                "section_path": doc.get("section_path") if isinstance(doc.get("section_path"), str) else "",
+                "version_label": doc.get("version_label") if isinstance(doc.get("version_label"), str) else "",
+                "effective_date": doc.get("effective_date") if isinstance(doc.get("effective_date"), str) else "",
                 # 来源版本：知识库返回的真实入库时间；缺失时留空，不编造版本号。
                 "indexed_at": doc.get("indexed_at") if isinstance(doc.get("indexed_at"), str) else "",
             }
@@ -269,6 +275,10 @@ class EvidenceBook:
             if item not in self.knowledge:
                 self.knowledge.append(item)
             added.append(item)
+        for warning in payload.get("warnings") or []:
+            # 多版本并存等提示随证据一起进入回答上下文，不能只在接口返回里出现。
+            if isinstance(warning, str) and warning and warning not in self.warnings:
+                self.warnings.append(warning)
         return added
 
     def knowledge_report(self) -> list[dict]:
@@ -294,10 +304,21 @@ class EvidenceBook:
         for item in self.knowledge_report():
             page = f"第{item['page_number']}页" if item["page_number"] is not None else "未标页"
             version = f"｜入库 {item['indexed_at']}" if item.get("indexed_at") else ""
+            # 条款与版本定位：回答里引用制度必须给出这些字段，不能只说文件名叫什么。
+            clause = "｜".join(
+                part
+                for part in (
+                    item.get("clause_no") or "",
+                    item.get("section_path") or "",
+                    f"版本 {item['version_label']}" if item.get("version_label") else "",
+                    f"生效 {item['effective_date']}" if item.get("effective_date") else "",
+                )
+                if part
+            )
             support = "原文支持（仅限本次检索问题）" if item["verification_status"] == "verified" else "仅供参考，不能据此给出确定结论"
             lines.append(
                 f"- 问题 {json.dumps(item['query'], ensure_ascii=False)}｜{json.dumps(item['filename'] or '文件名缺失', ensure_ascii=False)}"
-                f"｜{page}{version}｜{support}（依据 {item['evidence_id']}；步骤 {item['step_id'] or '未标明'}）"
+                f"｜{page}{version}{'｜' + clause if clause else ''}｜{support}（依据 {item['evidence_id']}；步骤 {item['step_id'] or '未标明'}）"
             )
             if item["issues"]:
                 lines.append("  缺项或冲突：" + "；".join(item["issues"]))

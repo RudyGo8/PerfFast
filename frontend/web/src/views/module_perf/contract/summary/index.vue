@@ -5,16 +5,8 @@
 -->
 <template>
   <div class="fa-full-height">
-    <FaSearchBar
-      v-model="searchForm"
-      :items="searchItems"
-      :span="4"
-      :show-expand="false"
-      @search="handleSearch"
-      @reset="handleSearchReset"
-    />
-
-    <div v-if="isAdmin || isOps" class="mt-3 flex flex-wrap items-center gap-2">
+    <!-- 顶部全局动作栏：仅运营 / 管理员可见 -->
+    <div v-if="isAdmin || isOps" class="flex shrink-0 flex-wrap items-center gap-2">
       <ElButton type="primary" disabled>
         {{ t("module_perf.contractSummary.batchLaunch") }}
       </ElButton>
@@ -26,12 +18,19 @@
       </span>
     </div>
 
-    <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-6">
-      <ElCard v-for="card in statCards" :key="card.key" class="fa-card-xs mt-0" shadow="hover">
-        <div class="text-xs text-(--el-text-color-secondary)">{{ t(card.labelKey) }}</div>
-        <div class="mt-1 text-2xl font-semibold" :class="card.class">{{ card.value }}</div>
-      </ElCard>
-    </div>
+    <FaStatGroup class="mt-3 shrink-0" :items="statCards" />
+
+    <FaSearchBar
+      v-model="searchForm"
+      class="mt-3"
+      :items="searchItems"
+      :span="4"
+      label-width="auto"
+      field-flex="0 1 14.5rem"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
 
     <ElCard class="fa-table-card">
       <FaTableHeader
@@ -172,7 +171,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { ElButton, ElMessage, ElMessageBox, ElTag } from "element-plus";
 import { useTableStore, useUserStore } from "@stores";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
@@ -188,6 +187,7 @@ import PerfContractAPI, {
 } from "@/api/module_perf/contract";
 import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
+import { checkPerm } from "@/utils/checkPerm";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
   CONTRACT_SIGN_META,
@@ -203,11 +203,9 @@ const tableStore = useTableStore();
 
 interface SummarySearchForm {
   period_id?: number;
-  dept_id?: number;
   approval_status?: ContractApprovalStatus;
   sign_status?: ContractSignStatus;
-  keyword?: string;
-  legacy_only?: boolean;
+  dept_id?: number;
   incomplete_only?: boolean;
 }
 
@@ -216,32 +214,21 @@ const depts = ref<Array<{ dept_id: number; dept_name: string }>>([]);
 const searchForm = ref<SummarySearchForm>({});
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "",
+    label: t("module_perf.contract.filter.period"),
     key: "period_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.contractSummary.filterPeriod"),
+      placeholder: t("module_perf.contract.filter.periodAll"),
       clearable: true,
-      options: periodSelectOptions(periods.value),
+      options: periodSelectOptions(periods.value, true),
     },
   },
   {
-    label: "",
-    key: "dept_id",
-    type: "select",
-    props: {
-      placeholder: t("module_perf.contractSummary.filterDept"),
-      clearable: true,
-      filterable: true,
-      options: depts.value.map((item) => ({ label: item.dept_name, value: item.dept_id })),
-    },
-  },
-  {
-    label: "",
+    label: t("module_perf.contract.filter.approvalStatus"),
     key: "approval_status",
     type: "select",
     props: {
-      placeholder: t("module_perf.contractSummary.filterStatus"),
+      placeholder: t("module_perf.contract.filter.approvalStatusAll"),
       clearable: true,
       options: CONTRACT_STATUS_OPTIONS.map((item) => ({
         label: t(item.labelKey),
@@ -250,11 +237,11 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.signStatus"),
     key: "sign_status",
     type: "select",
     props: {
-      placeholder: t("module_perf.contractSummary.filterSignStatus"),
+      placeholder: t("module_perf.contract.filter.signStatusAll"),
       clearable: true,
       options: CONTRACT_SIGN_OPTIONS.map((item) => ({
         label: t(item.labelKey),
@@ -263,16 +250,15 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
-    key: "keyword",
-    type: "input",
-    props: { placeholder: t("module_perf.contractSummary.filterKeyword"), clearable: true },
-  },
-  {
-    label: "",
-    key: "legacy_only",
-    type: "checkbox",
-    slots: { default: () => t("module_perf.contractSummary.legacyOnly") },
+    label: t("module_perf.contract.filter.dept"),
+    key: "dept_id",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contract.filter.deptAll"),
+      clearable: true,
+      filterable: true,
+      options: depts.value.map((item) => ({ label: item.dept_name, value: item.dept_id })),
+    },
   },
   {
     label: "",
@@ -323,24 +309,14 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
     },
   ];
   if (isAdmin.value || isOps.value) {
-    actions.push(
-      {
-        key: "remind",
-        label: t("module_perf.contractSummary.remind"),
-        artType: "edit",
-        perm: "module_perf:contract:edit",
-        disabled: row.sign_status === "both_signed" || row.archived,
-        run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
-      },
-      {
-        key: "launch",
-        label: t("module_perf.contractSummary.launch"),
-        artType: "edit",
-        perm: "module_perf:contract:edit",
-        disabled: row.sign_status !== "both_signed" || row.archived,
-        run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
-      }
-    );
+    actions.push({
+      key: "remind",
+      label: t("module_perf.contractSummary.remind"),
+      artType: "edit",
+      perm: "module_perf:contract:edit",
+      disabled: row.sign_status === "both_signed" || row.archived,
+      run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
+    });
   }
   actions.push(
     {
@@ -361,6 +337,16 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
     }
   );
   return actions;
+}
+
+/** 行内「发起考核」：与顶部批量入口同一权限口径；仅已签约归档可点，后端未接入前只提示 */
+const canLaunch = computed(
+  () => (isAdmin.value || isOps.value) && checkPerm("module_perf:contract:edit")
+);
+
+function handleLaunch(row: PerfContractItem): void {
+  if (row.sign_status !== "both_signed" || row.archived) return;
+  ElMessage.info(t("module_perf.contractSummary.batchPendingBackend"));
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -470,39 +456,39 @@ async function handleResetLegacy(row: PerfContractItem): Promise<void> {
 const statCards = computed(() => [
   {
     key: "total",
-    labelKey: "module_perf.contractSummary.stats.total",
+    label: t("module_perf.contractSummary.stats.total"),
     value: stats.value.total,
-    class: "text-(--el-color-primary)",
+    theme: "neutral" as const,
   },
   {
     key: "submitted",
-    labelKey: "module_perf.contractSummary.stats.submitted",
+    label: t("module_perf.contractSummary.stats.submitted"),
     value: stats.value.submitted,
     class: "",
   },
   {
     key: "inApproval",
-    labelKey: "module_perf.contractSummary.stats.inApproval",
+    label: t("module_perf.contractSummary.stats.inApproval"),
     value: stats.value.in_approval,
-    class: "text-(--el-color-warning)",
+    theme: "data" as const,
   },
   {
     key: "approved",
-    labelKey: "module_perf.contractSummary.stats.approved",
+    label: t("module_perf.contractSummary.stats.approved"),
     value: stats.value.approved,
-    class: "text-(--el-color-success)",
+    tone: "success" as const,
   },
   {
     key: "signed",
-    labelKey: "module_perf.contractSummary.stats.signed",
+    label: t("module_perf.contractSummary.stats.signed"),
     value: stats.value.signed,
-    class: "text-(--el-color-success)",
+    tone: "success" as const,
   },
   {
     key: "rejected",
-    labelKey: "module_perf.contractSummary.stats.rejected",
+    label: t("module_perf.contractSummary.stats.rejected"),
     value: stats.value.rejected,
-    class: "text-(--el-color-danger)",
+    tone: "danger" as const,
   },
 ]);
 
@@ -686,13 +672,28 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 220,
+        width: 300,
         align: "center",
         fixed: "right",
         formatter: (row: PerfContractItem) =>
-          renderTableOperationCell(rowActions(row), {
-            wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
-          }),
+          h("div", { class: "inline-flex flex-wrap items-center justify-center gap-2" }, [
+            renderTableOperationCell(rowActions(row), {
+              wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
+            }),
+            canLaunch.value
+              ? h(
+                  ElButton,
+                  {
+                    size: "small",
+                    type: "primary",
+                    link: true,
+                    disabled: row.sign_status !== "both_signed" || row.archived,
+                    onClick: () => handleLaunch(row),
+                  },
+                  () => t("module_perf.contractSummary.launch")
+                )
+              : null,
+          ]),
       },
     ],
   },
@@ -729,11 +730,9 @@ function currentQuery(): PerfContractFilter {
   const form = searchForm.value;
   return {
     period_id: form.period_id,
-    dept_id: form.dept_id,
     approval_status: form.approval_status,
     sign_status: form.sign_status,
-    keyword: form.keyword?.trim() || undefined,
-    legacy_only: form.legacy_only === true ? true : undefined,
+    dept_id: form.dept_id,
     incomplete_only: form.incomplete_only === true ? true : undefined,
   };
 }

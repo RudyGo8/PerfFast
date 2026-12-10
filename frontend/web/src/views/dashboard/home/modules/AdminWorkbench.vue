@@ -7,22 +7,20 @@
   </header>
 
   <div class="workbench-kpis">
-    <button
+    <FaStatsCard
       v-for="card in kpiCards"
       :key="card.key"
-      type="button"
-      class="workbench-kpi"
-      :class="`tone-${card.tone}`"
-      :disabled="!card.page"
-      @click="card.page && openPage(card.page)"
-    >
-      <span class="workbench-kpi__label">{{ card.label }}</span>
-      <strong class="workbench-kpi__value">{{ card.text }}</strong>
-      <span class="workbench-kpi__icon"><FaSvgIcon :icon="card.icon" /></span>
-    </button>
+      :title="card.label"
+      :value="card.text"
+      :theme="card.theme"
+      :tone="card.tone"
+      :icon="card.icon"
+      :clickable="Boolean(card.page)"
+      @activate="card.page && openPage(card.page)"
+    />
   </div>
 
-  <section class="workbench-section workbench-brief">
+  <FaCard as="section" class="workbench-brief" compact theme="ai">
     <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
     <div class="workbench-brief__text">
       <h3>{{ t("workbench.aiBrief") }}</h3>
@@ -38,14 +36,11 @@
       {{ briefActionLabel }}
       <FaSvgIcon v-if="!briefRunning" icon="ri:arrow-right-line" />
     </ElButton>
-  </section>
+  </FaCard>
 
   <div class="workbench-split">
     <WorkbenchTodos :title="t('workbench.myTodos')" :todos="data.todos" />
-    <section class="workbench-section workbench-shortcuts">
-      <header class="workbench-heading">
-        <h3><FaSvgIcon icon="ri:grid-line" />{{ t("workbench.quickLinks") }}</h3>
-      </header>
+    <WorkbenchSection :title="t('workbench.quickLinks')" icon="ri:grid-line">
       <div v-if="shortcuts.length" class="workbench-shortcut-grid">
         <button
           v-for="item in shortcuts"
@@ -59,7 +54,7 @@
         </button>
       </div>
       <p v-else class="workbench-empty">{{ t("workbench.noShortcuts") }}</p>
-    </section>
+    </WorkbenchSection>
   </div>
 
   <WorkbenchSection :title="t('workbench.cycle')" icon="ri:git-commit-line">
@@ -73,6 +68,7 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PerfDashboard } from "@/api/module_perf/dashboard";
+import type { CardTheme, CardTone } from "@/components/cards/card.types";
 import type { AppRouteRecord } from "@/types/router";
 import { useAgentStore } from "@stores";
 import { requestAgentOpen } from "@/components/ai-agent/open";
@@ -111,12 +107,24 @@ function kpiValue(key: string, fallback: number | null): { text: string; value: 
   return { text: percent ? `${rounded}%` : `${rounded}`, value };
 }
 
-const kpiCards = computed(() => [
+interface KpiCard {
+  key: string;
+  label: string;
+  icon: string;
+  text: string;
+  value: number | null;
+  theme?: CardTheme;
+  tone?: CardTone;
+  page?: AppRouteRecord;
+}
+
+/** 待办、待审核是普通统计（石墨灰），逾期是异常（状态色），签约率是业务数据（深海蓝）。 */
+const kpiCards = computed<KpiCard[]>(() => [
   {
     key: "my_todos",
     label: t("workbench.myTodos"),
     icon: "ri:inbox-unarchive-line",
-    tone: "warning" as const,
+    theme: "neutral" as const,
     ...kpiValue("my_todos", props.data.todos.total),
     page: pages.value.get("ModulePerfWorkflowInbox"),
   },
@@ -124,7 +132,7 @@ const kpiCards = computed(() => [
     key: "pending_review",
     label: t("workbench.pendingReview"),
     icon: "ri:task-line",
-    tone: "warning" as const,
+    theme: "neutral" as const,
     ...kpiValue("pending_review", null),
     page: pages.value.get("ModulePerfWorkflowInbox"),
   },
@@ -140,7 +148,7 @@ const kpiCards = computed(() => [
     key: "signing_rate",
     label: t("workbench.contractSigningRate"),
     icon: "ri:file-chart-line",
-    tone: "success" as const,
+    theme: "data" as const,
     ...kpiValue(
       "signing_rate",
       signingTotals.value.total

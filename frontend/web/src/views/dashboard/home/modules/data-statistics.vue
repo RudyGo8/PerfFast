@@ -1,39 +1,25 @@
 <template>
-  <ElRow :gutter="20">
-    <ElCol v-for="item in cards" :key="item.key" :xs="24" :sm="12" :lg="6" class="mb-5">
-      <div
-        class="fa-card h-36 px-6 py-5 transition-shadow"
-        :class="{ 'cursor-pointer hover:shadow-md': item.clickable }"
-        @click="item.clickable ? go(item.to) : undefined"
-      >
-        <div class="flex h-full items-start justify-between">
-          <div class="flex flex-col justify-between h-full">
-            <div class="text-3xl font-bold leading-none">
-              <FaCountTo :target="item.value" :duration="1200" />
-            </div>
-            <div>
-              <div class="text-sm font-medium text-g-600">{{ item.label }}</div>
-              <div class="mt-1 text-xs text-g-500">{{ item.meta }}</div>
-            </div>
-          </div>
-          <div class="size-12 rounded-xl flex items-center justify-center" :class="item.iconBg">
-            <FaSvgIcon :icon="item.icon" class="text-2xl" :class="item.iconColor" />
-          </div>
-        </div>
-      </div>
-    </ElCol>
-  </ElRow>
+  <div
+    class="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-(--fa-card-gap)"
+  >
+    <FaStatsCard
+      v-for="item in cards"
+      :key="item.key"
+      :title="item.label"
+      :value="item.value"
+      :description="item.meta"
+      :icon="item.icon"
+      :theme="item.theme"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
 import DashboardAPI, { type DashboardStatistics } from "@/api/module_monitor/dashboard";
 
 const { t } = useI18n();
-const router = useRouter();
 
 const statistics = ref<DashboardStatistics>({
   notice_published: 0,
@@ -51,10 +37,7 @@ const cards = computed(() => [
     label: t("home.publishedNotices"),
     meta: `${t("home.allNotices")} ${statistics.value.notice_total}`,
     icon: "ri:notification-3-line",
-    iconBg: "bg-danger/10",
-    iconColor: "text-danger",
-    to: "/system/notice",
-    clickable: false,
+    theme: "brand" as const,
   },
   {
     key: "notice_total",
@@ -62,10 +45,7 @@ const cards = computed(() => [
     label: t("home.allNotices"),
     meta: t("home.goToNotice"),
     icon: "ri:megaphone-line",
-    iconBg: "bg-warning/10",
-    iconColor: "text-warning",
-    to: "/system/notice",
-    clickable: false,
+    theme: "neutral" as const,
   },
   {
     key: "today_logins",
@@ -73,10 +53,7 @@ const cards = computed(() => [
     label: t("home.todayLogins"),
     meta: `${t("home.last7Days")} ${statistics.value.week_logins}`,
     icon: "ri:login-box-line",
-    iconBg: "bg-theme/10",
-    iconColor: "text-theme",
-    to: "/system/log",
-    clickable: false,
+    theme: "neutral" as const,
   },
   {
     key: "today_operations",
@@ -84,16 +61,9 @@ const cards = computed(() => [
     label: t("home.todayOperations"),
     meta: `${t("home.last7Days")} ${statistics.value.week_operations}`,
     icon: "ri:cursor-line",
-    iconBg: "bg-success/10",
-    iconColor: "text-success",
-    to: "/system/log",
-    clickable: false,
+    theme: "neutral" as const,
   },
 ]);
-
-const go = (path: string) => {
-  router.push(path).catch(() => ElMessage.warning(t("home.routeNotFound", { href: path })));
-};
 
 onMounted(async () => {
   try {

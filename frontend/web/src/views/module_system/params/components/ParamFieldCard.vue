@@ -1,7 +1,9 @@
 <template>
-  <div
-    class="flex items-start gap-4 p-4 rounded-lg border bg-(--el-fill-color-blank) transition-shadow duration-200 hover:shadow-[0_2px_8px_rgb(0_0_0/6%)]"
-    :class="modified ? 'border-(--el-color-primary)!' : 'border-(--el-border-color-light)'"
+  <FaCard
+    as="div"
+    compact
+    class="flex flex-wrap items-start gap-(--fa-card-gap)"
+    :class="{ 'is-modified': modified }"
   >
     <div
       class="param-field-label w-28 shrink-0 text-sm font-medium leading-9 text-right text-(--el-text-color-regular)"
@@ -18,7 +20,7 @@
         保存
       </ElButton>
     </div>
-  </div>
+  </FaCard>
 </template>
 
 <script setup lang="ts">
@@ -37,3 +39,9 @@ interface Emits {
 
 defineEmits<Emits>();
 </script>
+
+<style scoped>
+.fa-card.is-modified {
+  --fa-card-surface-border: var(--el-color-primary);
+}
+</style>

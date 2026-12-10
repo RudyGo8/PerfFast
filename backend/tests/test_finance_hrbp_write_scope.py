@@ -28,6 +28,7 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.contract.contract_schema import ContractTargetInSchema
 from app.modules.perf.contract.contract_service import ContractService
+from app.modules.perf.contract.contract_tracking_service import ContractTrackingService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.org.field_perm_service import get_field_permissions
 from app.modules.perf.org.model import DeptProfileModel
@@ -154,6 +155,38 @@ async def test_list_self_eval_returns_write_policy(policy_db):
     assert finance_listing.index_write_types == [INDEX_TYPE_FINANCE]
     hrbp_listing = await ReviewService(auth_for(11, "hrbp"), policy_db).list_self_eval("26H2", 1)
     assert set(hrbp_listing.index_write_types or []) == {INDEX_TYPE_TEAM, INDEX_TYPE_TEAM_LEGACY}
+
+
+async def test_combined_admin_cannot_write_contract_in_disabled_period(policy_db):
+    period = await policy_db.get(PeriodModel, 1)
+    period.status = 1
+    await policy_db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=10, is_superuser=True), role_permissions={})
+    with pytest.raises(CustomException, match="无权操作该部门"):
+        await ContractService(auth, policy_db)._assert_dept_writable(1, 1)
+
+
+async def test_combined_roles_keep_their_own_department_write_policy(policy_db):
+    policy_db.add_all([
+        UserRolesModel(user_id=10, role_id=3),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=3, user_id=10),
+    ])
+    await policy_db.flush()
+    auth = auth_for(10, "finance").model_copy(update={
+        "identity": None,
+        "role_permissions": {"finance": frozenset(), "dept_head": frozenset()},
+    })
+    service = ContractService(auth, policy_db)
+    assert await service._index_write_types(1, 1) is None
+    assert await service._index_write_types(2, 1) == frozenset({INDEX_TYPE_FINANCE})
+    await service._assert_dept_writable(1, 1, submit=True)
+    with pytest.raises(CustomException, match="无权操作该部门"):
+        await service._assert_dept_writable(2, 1, submit=True)
+
+    tracking = ContractTrackingService(auth, policy_db)
+    await tracking._assert_write_role(1, 1)
+    with pytest.raises(CustomException, match="仅被考核人"):
+        await tracking._assert_write_role(2, 1)
 
 
 async def test_finance_can_edit_finance_only(policy_db):

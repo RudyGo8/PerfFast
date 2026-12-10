@@ -66,6 +66,25 @@ export interface ContractAiContext {
   warnings: string[];
 }
 
+/** 推荐依据来源：关键词 / 部门 / 历史合约 / 战略 / 语义 / 档案 / 记忆 / 制度 / 缺口 */
+export type ContractAiBasisSource =
+  | "keyword"
+  | "dept"
+  | "history"
+  | "strategy"
+  | "semantic"
+  | "profile"
+  | "memory"
+  | "knowledge"
+  | "gap";
+
+/** 单条推荐依据：来源类型 + 说明 + 可回溯引用 */
+export interface ContractAiBasis {
+  source: ContractAiBasisSource;
+  detail: string;
+  ref: string;
+}
+
 export interface ContractAiRecommendItem {
   index_id: number;
   code?: string | null;
@@ -83,6 +102,8 @@ export interface ContractAiRecommendItem {
   strategy_refs: string[];
   present_in_draft: boolean;
   source: string;
+  basis: ContractAiBasis[];
+  risks: string[];
 }
 
 export interface ContractAiSummary {
@@ -108,7 +129,9 @@ export interface ContractAiAnalyzeStats {
   weight_total?: string;
   team_weight_total?: string;
   type_distribution?: Record<string, number>;
+  attribute_distribution?: Record<string, number>;
   strategy_count?: number;
+  blocking?: number;
   summary?: ContractAiSummary;
 }
 
@@ -134,6 +157,7 @@ export interface ContractAiCheck {
   basis: string;
   suggestion: string;
   location: string;
+  blocking?: boolean;
 }
 
 export interface ContractAiAnalyze {
@@ -194,6 +218,74 @@ export interface ContractAiReview {
   elapsed_ms: number;
 }
 
+export interface ContractAiReviewMode {
+  role: "emt" | "ops" | "general";
+  label: string;
+  capabilities: string[];
+  identity_kind: string;
+  identity_role: string;
+  node: string;
+  node_label: string;
+  at_node: boolean;
+  reason: string;
+}
+
+export interface ContractAiPeerOrg {
+  dept_id: number;
+  dept_name: string;
+  target_count: number;
+  approval_status: string;
+}
+
+/** 同类组织对标：描述性统计，flags 为启发式提示，不阻断审批 */
+export interface ContractAiPeerBenchmark {
+  available: boolean;
+  reason: string;
+  period_code: string;
+  dept_type: string;
+  scope: string;
+  orgs: ContractAiPeerOrg[];
+  counts: Record<string, number>;
+  types: { key: string; current: number; median: number; average: number }[];
+  attributes: { key: string; current: number; median: number; average: number }[];
+  weights: Record<string, number>;
+  targets: {
+    index_name: string;
+    current: string;
+    peers: { dept_name: string; target: string }[];
+    distinct: number;
+    differs: boolean;
+  }[];
+  peers_only: string[];
+  duplicates: Record<string, number>;
+  abnormal: Record<string, number>;
+  history: Record<string, string | number | boolean>;
+  flags: string[];
+  warnings: string[];
+}
+
+export interface ContractAiOpinionItem {
+  contract_id: number;
+  period_code: string;
+  round: number;
+  action: string;
+  operator_name: string;
+  operated_time: string;
+  comment: string;
+  handling: { resubmitted?: boolean; adjusted?: boolean; final_status?: string };
+}
+
+export interface ContractAiOpinionSummary {
+  available: boolean;
+  reason: string;
+  total: number;
+  approve: number;
+  reject: number;
+  categories: { key: string; count: number }[];
+  items: ContractAiOpinionItem[];
+  warnings: string[];
+}
+
 export interface ContractAiBrief {
   contract_id: number;
   status: ContractAiTaskStatus;
@@ -201,16 +293,22 @@ export interface ContractAiBrief {
   version_no: number;
   content_hash: string;
   rule_version: string;
+  mode: ContractAiReviewMode;
   basic_info: Record<string, string | number>;
   structure: {
     count?: number;
     by_type?: { key: string; count: number }[];
     by_source?: { key: string; count: number }[];
+    by_attribute?: { key: string; count: number }[];
+    type_weight?: { key: string; weight: string }[];
   };
   weights: {
     total?: string;
     team_total?: string;
     detail_total?: string;
+    max?: string;
+    min?: string;
+    zero_count?: number;
     top?: { index_name: string; weight: string; index_type: string }[];
   };
   strategy: {
@@ -243,6 +341,9 @@ export interface ContractAiBrief {
   risks: ContractAiCheck[];
   key_checks: string[];
   semantic_summary: string;
+  peer: ContractAiPeerBenchmark | null;
+  opinions: ContractAiOpinionSummary | null;
+  opinion_draft: string;
   facts: Record<string, unknown>[];
   cached: boolean;
   stale: boolean;

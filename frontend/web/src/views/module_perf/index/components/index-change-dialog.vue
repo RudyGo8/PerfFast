@@ -60,7 +60,7 @@
       <p v-else class="index-version-preview__empty">{{ labels.versionNoDiff }}</p>
     </section>
 
-    <section v-if="dialog.type === 'create'" class="index-ai-assist">
+    <section v-if="dialog.type === 'create'" class="index-ai-assist fa-theme-ai">
       <div class="index-ai-assist__head">
         <strong class="inline-flex items-center gap-1">
           <FaSvgIcon icon="ri:sparkling-line" aria-hidden="true" />
@@ -79,7 +79,7 @@
             @keydown.enter.stop.prevent="generateDraft"
           />
           <ElButton
-            color="#7c3aed"
+            type="primary"
             :loading="aiLoading"
             :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
             @click="generateDraft"
@@ -323,7 +323,7 @@
         </ElButton>
         <ElButton @click="handleDialogClose">{{ t("common.cancel") }}</ElButton>
         <ElButton
-          color="#2563eb"
+          type="primary"
           :loading="submitting"
           :disabled="aiLoading || duplicateLoading"
           @click="handleFormSubmit()"

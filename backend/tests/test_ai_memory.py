@@ -513,3 +513,17 @@ def test_render_block_respects_char_budget():
     assert block.count("- [") < 10
     # 实际注入条数与渲染出的记录一致，不能把被预算裁掉的记忆算作已注入。
     assert len(rendered) == block.count("- [")
+
+
+def test_read_only_recall_does_not_count_usage():
+    """个性化推荐等下游复用同一检索，但不能把召回算成「被回答引用」。"""
+
+    async def scenario(db):
+        auth = _auth()
+        row = await _active(db, auth, "指标推荐优先展示本部门考核指标")
+        pack = await MemoryRetriever(auth, db).retrieve("推荐 指标", touch=False)
+        assert [item.memory_id for item in pack.items] == [row.memory_id]
+        await db.refresh(row)
+        assert row.use_count == 0 and row.last_used_at is None
+
+    _run(scenario)

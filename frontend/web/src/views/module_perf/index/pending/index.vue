@@ -20,51 +20,18 @@
     </ElCard>
 
     <template v-else>
-      <div class="pending-stats shrink-0">
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsPending") }}
-          </div>
-          <div class="pending-stat-value" style="color: var(--el-color-warning)">
-            {{ pendingStats.pending }}
-          </div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsPendingCaption") }}
-          </div>
-        </ElCard>
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsInApproval") }}
-          </div>
-          <div class="pending-stat-value" style="color: var(--el-color-primary)">
-            {{ pendingStats.in_approval }}
-          </div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsInApprovalCaption") }}
-          </div>
-        </ElCard>
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsApproved") }}
-          </div>
-          <div class="pending-stat-value" style="color: var(--el-color-success)">
-            {{ pendingStats.approved }}
-          </div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsApprovedCaption") }}
-          </div>
-        </ElCard>
-        <ElCard class="fa-card-xs mt-0" shadow="hover" :body-style="{ padding: '14px 18px' }">
-          <div class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsAiFlagged") }}
-          </div>
-          <div class="pending-stat-value" style="color: var(--el-color-danger)">
-            {{ pendingStats.ai_flagged }}
-          </div>
-          <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.index.pending.statsAiFlaggedCaption") }}
-          </div>
-        </ElCard>
+      <div class="pending-stats mb-3 grid shrink-0 gap-(--fa-card-gap)">
+        <FaStatsCard
+          v-for="card in statCards"
+          :key="card.key"
+          :title="t(`module_perf.index.pending.stats${card.label}`)"
+          :description="t(`module_perf.index.pending.stats${card.label}Caption`)"
+          :value="pendingStats?.[card.key]"
+          :loading="statsLoading && !pendingStats"
+          :theme="card.theme"
+          :tone="card.tone"
+          :icon="card.icon"
+        />
       </div>
 
       <FaSearchBar
@@ -263,6 +230,7 @@ import PerfIndexAPI, {
   type PerfPendingSubmitForm,
 } from "@/api/module_perf/index";
 import PerfPeriodAPI from "@/api/module_perf/period";
+import type { CardTheme, CardTone } from "@/components/cards/card.types";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import { h } from "vue";
@@ -343,18 +311,30 @@ function emptySearchForm(): PendingSearchForm {
   };
 }
 
-const pendingStats = ref<PerfPendingIndexStatistics>({
-  pending: 0,
-  in_approval: 0,
-  approved: 0,
-  ai_flagged: 0,
-});
+const statCards: {
+  key: keyof PerfPendingIndexStatistics;
+  label: string;
+  icon: string;
+  theme?: CardTheme;
+  tone?: CardTone;
+}[] = [
+  { key: "pending", label: "Pending", theme: "neutral", icon: "ri:inbox-line" },
+  { key: "in_approval", label: "InApproval", theme: "brand", icon: "ri:time-line" },
+  { key: "approved", label: "Approved", tone: "success", icon: "ri:checkbox-circle-line" },
+  { key: "ai_flagged", label: "AiFlagged", tone: "danger", icon: "ri:alarm-warning-line" },
+];
+
+const pendingStats = ref<PerfPendingIndexStatistics>();
+const statsLoading = ref(true);
 
 async function loadStats() {
+  statsLoading.value = true;
   try {
     pendingStats.value = (await PerfIndexAPI.getPendingStatistics()).data.data;
   } catch {
     // 统计失败不阻塞列表
+  } finally {
+    statsLoading.value = false;
   }
 }
 
@@ -1142,22 +1122,6 @@ async function handleChangeSaved() {
 
 <style scoped>
 .pending-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.pending-stat-value {
-  margin-top: 4px;
-  font-size: var(--font-size-h1);
-  font-weight: var(--font-weight-semibold);
-  line-height: 32px;
-}
-
-@media (width <= 768px) {
-  .pending-stats {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
 }
 </style>

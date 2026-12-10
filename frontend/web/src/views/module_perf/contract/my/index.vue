@@ -30,6 +30,8 @@
         v-model="searchForm"
         :items="searchItems"
         :span="4"
+        label-width="auto"
+        field-flex="0 1 14.5rem"
         :show-expand="false"
         @search="handleSearch"
         @reset="handleSearchReset"
@@ -393,21 +395,21 @@ const showSummaryRedirect = computed(() => {
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "",
+    label: t("module_perf.contract.filter.period"),
     key: "period_id",
     type: "select",
     props: {
-      placeholder: t("module_perf.myContract.periodAll"),
+      placeholder: t("module_perf.contract.filter.periodAll"),
       clearable: true,
-      options: periodSelectOptions(periods.value),
+      options: periodSelectOptions(periods.value, true),
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.approvalStatus"),
     key: "approval_status",
     type: "select",
     props: {
-      placeholder: t("module_perf.myContract.approvalStatusAll"),
+      placeholder: t("module_perf.contract.filter.approvalStatusAll"),
       clearable: true,
       options: CONTRACT_STATUS_OPTIONS.map((item) => ({
         label: t(item.labelKey),
@@ -416,11 +418,11 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.signStatus"),
     key: "sign_status",
     type: "select",
     props: {
-      placeholder: t("module_perf.myContract.signStatusAll"),
+      placeholder: t("module_perf.contract.filter.signStatusAll"),
       clearable: true,
       options: CONTRACT_SIGN_OPTIONS.map((item) => ({
         label: t(item.labelKey),
@@ -429,10 +431,10 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.contract.filter.signer"),
     key: "keyword",
     type: "input",
-    props: { placeholder: t("module_perf.myContract.keywordPlaceholder"), clearable: true },
+    props: { placeholder: t("module_perf.contract.filter.signerPlaceholder"), clearable: true },
   },
 ]);
 

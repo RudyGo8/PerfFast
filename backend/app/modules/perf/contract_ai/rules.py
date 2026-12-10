@@ -4,7 +4,7 @@
 - **强制阻断（FAIL + blocking）只来自现有提交校验**（目标名称/目标值、权重范围与合计、
   团队管理指标上限、至少一条指标、甲乙双方、归档只读），不新增业务口径；
 - 其余为辅助治理提示（WARN）：指标停用/缺引用、重复指标、定义缺失、目标值格式、
-  部门适用性、战略承接、引用版本变化、赋分上限；
+  部门适用性、战略承接、引用版本变化、赋分上限、指标属性结构；
 - 未取得数据（如尚未加载指标库）标为 ``unassessed``，不按 PASS 处理。
 """
 
@@ -25,7 +25,7 @@ from app.modules.perf.contract.contract_service import (
     ContractService,
 )
 
-RULE_VERSION = "contract-review/v1"
+RULE_VERSION = "contract-review/v2"
 
 _NUMBER = re.compile(r"[0-9０-９]")
 
@@ -396,11 +396,38 @@ def _cap_score(ctx: ReviewContext) -> list[dict[str, Any]]:
     return results
 
 
+def _attribute_structure(ctx: ReviewContext) -> list[dict[str, Any]]:
+    """指标属性结构一致性（辅助提示，不新增业务口径）。
+
+    属性为空按「权重指标」处理是入库、前端与提交校验的共同默认，不算异常；
+    只指出「底限型/红黑榜填了权重、提交时会被清零」这一客观矛盾。
+    """
+    counts: dict[str, int] = {}
+    for target in ctx.targets:
+        key = target.attribute or ATTRIBUTE_WEIGHT
+        counts[key] = counts.get(key, 0) + 1
+    results: list[dict[str, Any]] = []
+    for target in ctx.targets:
+        if target.attribute and target.attribute != ATTRIBUTE_WEIGHT and (target.weight or Decimal("0")) != 0:
+            results.append(
+                _result("attribute-weight", "属性与权重一致性", "warn",
+                        obj=target.name or f"第 {target.seq or '?'} 条",
+                        facts=[f"{target.attribute}不占权重，当前填写 {target.weight}%，提交时会按 0 处理"],
+                        location=f"第 {target.seq or '?'} 条",
+                        suggestion="删除该行权重，或把属性改回权重指标")
+            )
+    if not results:
+        detail = "、".join(f"{key} {value} 条" for key, value in sorted(counts.items()))
+        results.append(_pass("attribute-structure", "指标属性结构", detail or "没有指标行"))
+    return results
+
+
 # 规则清单：顺序即执行顺序；测试与文档共用，避免两处清单漂移。
 RULES = (
     _contract_ready,
     _required_fields,
     _weight_rules,
+    _attribute_structure,
     _index_state,
     _duplicates,
     _definitions,

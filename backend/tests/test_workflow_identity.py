@@ -686,6 +686,25 @@ async def test_role_identity_and_department_identity_cannot_be_merged(identity_d
         db, task=snapshot, operator=PersonRef(user_id=EMT), action="approve", context=context
     )
 
+    aggregate = auth_for(EMT, "emt").model_copy(update={
+        "identity": None,
+        "role_permissions": {"emt": frozenset(), "dept_head": frozenset()},
+    })
+    checker = WorkflowPermissionChecker(aggregate)
+    assert await checker.check_task(
+        db, task=snapshot, operator=PersonRef(user_id=EMT), action="approve", context=context
+    )
+    emt_node = WorkflowNodeSchema(
+        key="emt_review", type="APPROVAL", name="EMT", handler={
+            "mode": "PERIOD_ROLE", "role_codes": ["emt"],
+        },
+        approve_mode="SINGLE", operations=["approve"],
+    )
+    assert not await checker.check(
+        db, operator=PersonRef(user_id=EMT), node=emt_node, action="approve",
+        context=context_for(dept_id=3),
+    ), "组丙负责人授权不能扩大同一账号的 EMT 审批部门"
+
 
 async def test_role_revocation_invalidates_existing_task(identity_db):
     db = identity_db

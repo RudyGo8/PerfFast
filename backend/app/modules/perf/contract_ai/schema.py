@@ -98,6 +98,9 @@ class ContractAiRecommendItem(BaseModel):
     strategy_refs: list[str] = Field(default_factory=list)
     present_in_draft: bool = False
     source: str = Field(default="指标库", description="来源（指标库/历史合约/战略承接）")
+    # 推荐依据与风险：来源类型 + 可回溯引用，前端「推荐依据」直接展示。
+    basis: list[dict] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
 
 
 class ContractAiRecommendOut(BaseModel):
@@ -124,6 +127,7 @@ class ContractAiCheck(BaseModel):
     basis: str = ""
     suggestion: str = ""
     location: str = ""
+    blocking: bool = Field(default=False, description="是否为提交阶段强制阻断（只来自现有提交校验）")
 
 
 class ContractAiAnalyzeOut(BaseModel):
@@ -188,6 +192,73 @@ class ContractAiReviewOut(BaseModel):
     generated_at: str = ""
     elapsed_ms: int = 0
 
+# ==================== 差异化审核视角 ====================
+
+
+class ContractAiReviewMode(BaseModel):
+    """审核视角：服务端由会话身份与审批节点推导，接口不接受前端指定。"""
+
+    role: Literal["emt", "ops", "general"] = "general"
+    label: str = ""
+    capabilities: list[str] = Field(default_factory=list, description="该视角覆盖的审核能力（展示用，非权限）")
+    identity_kind: str = ""
+    identity_role: str = ""
+    node: str = Field(default="", description="合约当前审批节点 key")
+    node_label: str = ""
+    at_node: bool = Field(default=False, description="当前身份是否正是该节点的处理人")
+    reason: str = ""
+
+
+class ContractAiPeerOrg(BaseModel):
+    dept_id: int
+    dept_name: str = ""
+    target_count: int = 0
+    approval_status: str = ""
+
+
+class ContractAiPeerBenchmark(BaseModel):
+    """同类组织对标：描述性统计，flags 为启发式提示，不阻断审批。"""
+
+    available: bool = False
+    reason: str = ""
+    period_code: str = ""
+    dept_type: str = ""
+    scope: str = ""
+    orgs: list[ContractAiPeerOrg] = Field(default_factory=list)
+    counts: dict = Field(default_factory=dict)
+    types: list[dict] = Field(default_factory=list, description="指标类型占比：当前/中位数/均值")
+    attributes: list[dict] = Field(default_factory=list, description="指标属性占比：当前/中位数/均值")
+    weights: dict = Field(default_factory=dict)
+    targets: list[dict] = Field(default_factory=list, description="同名指标目标值差异")
+    peers_only: list[str] = Field(default_factory=list, description="同类组织有而本合约没有的指标")
+    duplicates: dict = Field(default_factory=dict)
+    abnormal: dict = Field(default_factory=dict)
+    history: dict = Field(default_factory=dict)
+    flags: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ContractAiOpinionItem(BaseModel):
+    contract_id: int
+    period_code: str = ""
+    round: int = 1
+    action: str = ""
+    operator_name: str = ""
+    operated_time: str = ""
+    comment: str = ""
+    handling: dict = Field(default_factory=dict, description="处理情况：是否重提/是否改动/最终状态")
+
+
+class ContractAiOpinionSummary(BaseModel):
+    available: bool = False
+    reason: str = ""
+    total: int = 0
+    approve: int = 0
+    reject: int = 0
+    categories: list[dict] = Field(default_factory=list, description="按关键词归类的意见主题")
+    items: list[ContractAiOpinionItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
 # ==================== 审核简报 ====================
 
 
@@ -207,6 +278,7 @@ class ContractAiBriefOut(BaseModel):
     version_no: int = 0
     content_hash: str = ""
     rule_version: str = ""
+    mode: ContractAiReviewMode = Field(default_factory=ContractAiReviewMode, description="差异化审核视角")
     basic_info: dict = Field(default_factory=dict)
     structure: dict = Field(default_factory=dict)
     weights: dict = Field(default_factory=dict)
@@ -217,6 +289,9 @@ class ContractAiBriefOut(BaseModel):
     risks: list[ContractAiCheck] = Field(default_factory=list)
     key_checks: list[str] = Field(default_factory=list)
     semantic_summary: str = ""
+    peer: ContractAiPeerBenchmark | None = Field(default=None, description="同类组织对标（运营视角）")
+    opinions: ContractAiOpinionSummary | None = Field(default=None, description="历史 EMT 意见归纳（运营视角）")
+    opinion_draft: str = Field(default="", description="审核意见草稿；仅建议，不自动提交")
     facts: list[dict] = Field(default_factory=list)
     cached: bool = False
     stale: bool = False

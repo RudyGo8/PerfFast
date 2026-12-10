@@ -1,42 +1,25 @@
 <template>
   <div class="fa-full-height sop-workspace sop-page knowledge-page">
-    <el-card shadow="never" class="knowledge-metrics">
-      <el-row :gutter="16">
-        <el-col :span="8">
-          <el-statistic title="文档数量" :value="metrics.documentCount" />
-        </el-col>
-        <el-col :span="8">
-          <el-statistic title="切片总数" :value="metrics.chunkCount" />
-        </el-col>
-        <el-col :span="8">
-          <div class="knowledge-status">
-            <span>索引状态</span><strong>{{ metrics.indexStatus }}</strong>
-          </div>
-        </el-col>
-      </el-row>
-    </el-card>
+    <FaStatGroup class="shrink-0" theme="ai" :items="statCards" />
 
-    <el-card shadow="never" class="knowledge-library">
-      <template #header>
-        <div class="flex items-center justify-between">
-          <div class="flex items-baseline gap-2 min-w-0">
-            <span>知识库文档</span>
-            <span class="text-xs font-normal text-(--el-text-color-secondary) truncate"
-              >解析后入向量库，供智能问答检索</span
-            >
-          </div>
-          <div class="flex gap-2">
-            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-            <el-upload
-              :show-file-list="false"
-              :http-request="handleBatchUpload"
-              accept=".pdf,.docx,.doc,.xlsx,.xls"
-              multiple
-              :disabled="uploading"
-            >
-              <el-button type="primary" :loading="uploading" :icon="Upload">批量上传</el-button>
-            </el-upload>
-          </div>
+    <FaCard
+      class="knowledge-library"
+      title="知识库文档"
+      description="解析后入向量库，供智能问答检索"
+      theme="ai"
+    >
+      <template #actions>
+        <div class="flex gap-2">
+          <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+          <el-upload
+            :show-file-list="false"
+            :http-request="handleBatchUpload"
+            accept=".pdf,.docx,.doc,.xlsx,.xls"
+            multiple
+            :disabled="uploading"
+          >
+            <el-button type="primary" :loading="uploading" :icon="Upload">批量上传</el-button>
+          </el-upload>
         </div>
       </template>
 
@@ -48,12 +31,12 @@
                 :size="18"
                 :color="
                   getFilePresentation(row.filename).tone === 'danger'
-                    ? '#f56c6c'
+                    ? 'var(--el-color-danger)'
                     : getFilePresentation(row.filename).tone === 'primary'
-                      ? '#409eff'
+                      ? 'var(--fa-theme-data)'
                       : getFilePresentation(row.filename).tone === 'success'
-                        ? '#67c23a'
-                        : '#909399'
+                        ? 'var(--el-color-success)'
+                        : 'var(--el-color-info)'
                 "
               >
                 <component :is="getFilePresentation(row.filename).icon" />
@@ -100,7 +83,7 @@
       </el-table>
 
       <div v-if="loadError" class="mt-3 text-sm text-red-500">{{ loadError }}</div>
-    </el-card>
+    </FaCard>
 
     <el-drawer v-model="drawerVisible" :title="`分块预览：${drawerFilename}`" size="50%">
       <div v-loading="drawerLoading">
@@ -121,6 +104,8 @@
 </template>
 
 <script setup lang="ts">
+import FaCard from "@/components/cards/fa-card/index.vue";
+import FaStatGroup from "@/components/cards/fa-stat-group/index.vue";
 import { Refresh, Upload } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { computed, onMounted, ref } from "vue";
@@ -204,41 +189,18 @@ async function openChunkDrawer(filename: string) {
   }
 }
 
+const statCards = computed(() => [
+  { key: "documents", label: "文档数量", value: metrics.value.documentCount },
+  { key: "chunks", label: "切片总数", value: metrics.value.chunkCount },
+  { key: "status", label: "索引状态", value: metrics.value.indexStatus },
+]);
+
 onMounted(load);
 </script>
 
 <style scoped>
-.knowledge-metrics,
-.knowledge-library {
-  margin: 0;
-  border-color: #e6ebf2;
-  border-radius: 8px;
-  box-shadow: none;
-}
-
-.knowledge-metrics :deep(.el-card__body) {
-  padding: 14px 18px;
-}
-
 .knowledge-library {
   flex: 1;
-}
-
-.knowledge-status {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.knowledge-status span {
-  font-size: var(--font-size-caption);
-  color: #64748b;
-}
-
-.knowledge-status strong {
-  font-size: var(--font-size-h2);
-  line-height: var(--line-height-title);
-  color: #13a894;
 }
 
 .chunk-text {

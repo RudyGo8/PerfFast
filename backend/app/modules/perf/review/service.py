@@ -54,6 +54,8 @@ from app.modules.perf.demand.demand_service import DataDemandService
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import (
+    department_authorization,
+    roles_for_department,
     get_user_role_codes,
     period_accessible,
     period_dept_scope_filter,
@@ -472,36 +474,23 @@ class ReviewService:
         返回当前身份角色码，供调用方进一步按指标类型裁剪（财务只写财务指标、
         人力BP 只写团队管理指标）；部门范围仍由统一解析器决定。
         """
-        codes = await self._ensure_roles(
-            frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP}),
-            msg="无权限操作该部门的自评",
-        )
-        if has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes:
-            return codes
-        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
-        if scope is None or dept_id in scope:
+        codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
+        if has_admin_privilege(self.auth) or codes & {
+            ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP,
+        }:
             return codes
         raise CustomException(msg="无权限操作该部门的自评", code=RET.FORBIDDEN.code)
 
     async def _assert_dept_head(self, dept_id: int, period_id: int) -> None:
-        codes = await self._role_codes()
-        if has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes:
-            return
-        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
-        if ROLE_DEPT_HEAD not in codes or scope is None or dept_id not in scope:
+        if not await self._can_submit_self_eval(dept_id, period_id):
             raise CustomException(msg="仅被考核人本人可以提交自评", code=RET.FORBIDDEN.code)
 
     async def _can_submit_self_eval(self, dept_id: int, period_id: int) -> bool:
-        """提交/发起评审资格：被考核人本人、总裁办运营或管理员；辅助编辑者只能代填。"""
+        """提交由覆盖该部门的被考核人或运营角色办理。"""
         if has_admin_privilege(self.auth):
             return True
-        codes = await self._role_codes()
-        if ROLE_PRESIDENT_OFFICE_OPS in codes:
-            return True
-        if ROLE_DEPT_HEAD not in codes:
-            return False
-        scope = await self._scope_dept_ids(module="self_evaluation", period_id=period_id)
-        return scope is None or dept_id in scope
+        codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
+        return bool(codes & {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
 
     async def _get_period(self, period_code: str | None, required: bool = True) -> PeriodModel | None:
         """按编码取周期；`required=False` 时缺失返回 None。"""
@@ -820,12 +809,17 @@ class ReviewService:
             default="draft",
         )
 
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
-        score_levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        target_auth = await department_authorization(
+            self.auth, self.db, target_dept.id, period.id, "self_evaluation"
+        )
+        levels = await effective_field_permissions(self.db, target_auth, OBJECT_SELF_EVALUATION)
+        score_levels = await effective_field_permissions(self.db, target_auth, OBJECT_SCORE_REVIEW)
         details = await self._score_review_details(period.id, target_dept.id)
         evidence = await self._self_eval_evidence(period, target_dept.id) if items else ({}, {}, "data-collection-evidence/v1")
         evidence_version = self._apply_self_eval_review(items, details, evidence)
-        write_types = None if has_admin_privilege(self.auth) else writable_index_types(await self._role_codes())
+        write_types = None if has_admin_privilege(self.auth) else writable_index_types(
+            await roles_for_department(self.auth, self.db, target_dept.id, period.id, "self_evaluation")
+        )
         groups: dict[str, list[SelfEvalOutSchema]] = {}
         for item in items:
             masked = mask_hidden_fields(item, levels, SELF_EVAL_FIELDS)
@@ -875,7 +869,10 @@ class ReviewService:
         period = await self._get_period(data.period_code)
         assert period is not None
         codes = await self._assert_self_eval_write(data.dept_id, period.id)
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
+        target_auth = await department_authorization(
+            self.auth, self.db, data.dept_id, period.id, "self_evaluation"
+        )
+        levels = await effective_field_permissions(self.db, target_auth, OBJECT_SELF_EVALUATION)
         # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
         write_types = None if has_admin_privilege(self.auth) else writable_index_types(codes)
         dept, _profile = await self._get_business_dept(data.dept_id)
@@ -1815,7 +1812,8 @@ class ReviewService:
         """组装得分评审响应（JSONB 快照 → Schema，评审人姓名按主键回填）。"""
         out = ScoreReviewItemSchema.model_validate(row)
         out.period_code = period_code
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        target_auth = await department_authorization(self.auth, self.db, row.dept_id, row.period_id)
+        levels = await effective_field_permissions(self.db, target_auth, OBJECT_SCORE_REVIEW)
         out.indicator_details = [
             mask_hidden_fields(item, levels, SCORE_INDICATOR_FIELDS) for item in _parse_indicator_details(row.indicator_details)
         ]
@@ -1835,8 +1833,9 @@ class ReviewService:
         - 逐项校正与四项总体调整只要非 0 就必须填写依据（方案 §4.7.2）；
         - 终审（finalized）后分数不可回退，只能走合约调整审批。
         """
-        codes = await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限编辑得分评审")
+        await self._ensure_roles(SCORE_REVIEW_EDIT_ROLES, msg="无权限编辑得分评审")
         row, period_code = await self._get_score_review_row(id)
+        codes = await roles_for_department(self.auth, self.db, row.dept_id, row.period_id)
         stage = row.review_stage
         if stage not in {"emt", "coo"}:
             raise CustomException(msg="评审已完成，分数不可回退；如需调整请走合约调整审批", code=RET.PARAMERR.code)
@@ -1846,7 +1845,8 @@ class ReviewService:
             raise CustomException(msg=f"当前评审阶段为 {stage}，您无权编辑", code=RET.FORBIDDEN.code)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, f"当前评审阶段为 {stage}，您无权编辑")
 
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        target_auth = await department_authorization(self.auth, self.db, row.dept_id, row.period_id)
+        levels = await effective_field_permissions(self.db, target_auth, OBJECT_SCORE_REVIEW)
         assert_editable_fields(levels, {"finalScore", "reviewComment"})
         stored = _parse_indicator_details(row.indicator_details)
         stored_by_target = {detail.target_id: detail for detail in stored if detail.target_id}
@@ -1963,14 +1963,15 @@ class ReviewService:
 
     async def approve_score_review(self, id: int) -> ScoreReviewItemSchema:
         """通过当前阶段：EMT → COO → finalized。"""
-        codes = await self._ensure_roles(
+        await self._ensure_roles(
             SCORE_REVIEW_EDIT_ROLES, msg="无权限通过得分评审", allow_superuser=False
         )
         row, period_code = await self._get_score_review_row(id)
+        codes = await roles_for_department(self.auth, self.db, row.dept_id, row.period_id)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限通过该部门的评审")
         now = datetime.now(UTC)
         if row.review_stage == "emt":
-            if not self._admin_override() and ROLE_EMT not in codes:
+            if ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可通过此阶段评审", code=RET.FORBIDDEN.code)
             # 图 3.1.2 的 EMT 校准节点：有在途实例才推进，历史批次保持原样
             if await pending_review_instance(self.db, row.period_id, row.dept_id) is not None:
@@ -1989,7 +1990,7 @@ class ReviewService:
             row.emt_score = row.final_score
             summary = "得分评审通过：emt → coo"
         elif row.review_stage == "coo":
-            if not self._admin_override() and ROLE_COO not in codes:
+            if ROLE_COO not in codes:
                 raise CustomException(msg="仅 COO 可通过此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "finalized"
             row.status = "finalized"
@@ -2016,17 +2017,18 @@ class ReviewService:
 
     async def reject_score_review(self, id: int, reason: str) -> ScoreReviewItemSchema:
         """驳回当前阶段：EMT 驳回留在 EMT（rejected）；COO 驳回退回 EMT。"""
-        codes = await self._ensure_roles(
+        await self._ensure_roles(
             SCORE_REVIEW_EDIT_ROLES, msg="无权限驳回得分评审", allow_superuser=False
         )
         row, period_code = await self._get_score_review_row(id)
+        codes = await roles_for_department(self.auth, self.db, row.dept_id, row.period_id)
         await self._assert_review_dept_scope(row.dept_id, row.period_id, "无权限驳回该部门的评审")
         reason = (reason or "").strip()
         if not reason:
             raise CustomException(msg="驳回原因不能为空", code=RET.PARAMERR.code)
         stage = row.review_stage
         if stage == "emt":
-            if not self._admin_override() and ROLE_EMT not in codes:
+            if ROLE_EMT not in codes:
                 raise CustomException(msg="仅 EMT 可驳回此阶段评审", code=RET.FORBIDDEN.code)
             if await pending_review_instance(self.db, row.period_id, row.dept_id) is not None:
                 await act_review_initial(
@@ -2040,7 +2042,7 @@ class ReviewService:
             row.review_stage = "emt"
             row.status = "rejected"
         elif stage == "coo":
-            if not self._admin_override() and ROLE_COO not in codes:
+            if ROLE_COO not in codes:
                 raise CustomException(msg="仅 COO 可驳回此阶段评审", code=RET.FORBIDDEN.code)
             row.review_stage = "emt"
             row.status = "rejected"

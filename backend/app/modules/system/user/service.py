@@ -358,11 +358,11 @@ class UserService:
         # 管理员全权只在管理员身份生效时成立；切到业务身份后与普通账号一样按该身份收敛。
         user_dict.is_admin = is_admin_auth(self.auth)
         user_dict.admin_privilege = has_admin_privilege(self.auth)
-        identity_role = (self.auth.identity or {}).get("role_code", "")
+        identity_role = self.auth.identity.get("role_code", "") if self.auth.identity is not None else None
         if not user_dict.admin_privilege and user_dict.roles:
             user_dict.roles = [
                 role for role in user_dict.roles
-                if role.status == 0 and (role.duty_code is None or role.code == identity_role)
+                if role.status == 0 and (identity_role is None or role.duty_code is None or role.code == identity_role)
             ]
             authorized_menus = set(self.auth.menu_ids)
             for role in user_dict.roles:

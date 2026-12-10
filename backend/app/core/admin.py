@@ -81,13 +81,12 @@ def is_admin_identity(auth: AuthSchema) -> bool:
 def has_admin_privilege(auth: AuthSchema) -> bool:
     """管理员全权：账号有资格，且当前身份未切换或就是管理员身份。
 
-    HTTP 会话的身份一定由 ``get_current_user`` 初始化；``identity is None`` 只出现在
-    内部调用/测试等无会话上下文，按账号资格放行。显式业务身份（包括 ``kind: none``）
-    一律收敛，不允许再凭 ``is_superuser`` 放行。
+    默认聚合会话按账号资格使用管理权限。若接口已选定业务角色范围，
+    或旧客户端显式指定业务身份，则按相应业务授权收敛。
     """
     if not is_admin_auth(auth):
         return False
     identity = auth.identity if isinstance(auth.identity, dict) else None
     if identity is None:
-        return True
+        return auth.allowed_role_codes is None
     return identity.get("kind") == "admin"

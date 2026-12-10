@@ -18,7 +18,7 @@
           v-for="item in visibleFormItems"
           :key="item.key"
           class="search-field"
-          :style="{ '--search-field-weight': item.span ?? span }"
+          :style="{ '--search-field-weight': item.span ?? span, '--search-field-flex': fieldFlex }"
           :xs="getColSpan(item.span, 'xs')"
           :sm="getColSpan(item.span, 'sm')"
           :md="getColSpan(item.span, 'md')"
@@ -293,6 +293,8 @@ interface Props {
   showExpand?: boolean;
   /** 按钮靠左对齐限制（表单项小于等于该值时） */
   buttonLeftLimit?: number;
+  /** 固定模式（showExpand=false）下字段的 flex 简写；默认按 span 等分整行，末行控件会被拉满 */
+  fieldFlex?: string;
   /** 是否显示重置按钮 */
   showReset?: boolean;
   /** 是否显示搜索按钮 */
@@ -521,7 +523,7 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
   }
 
   .search-form--fixed .search-field {
-    flex: var(--search-field-weight) 1 11rem;
+    flex: var(--search-field-flex, var(--search-field-weight) 1 11rem);
     min-inline-size: 0;
     max-inline-size: 100%;
   }

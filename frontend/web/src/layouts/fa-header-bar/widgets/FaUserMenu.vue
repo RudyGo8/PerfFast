@@ -55,43 +55,6 @@
               <span class="block mt-0.5 text-xs text-g-500 truncate">{{ displayEmail }}</span>
             </div>
           </div>
-          <!-- 只有可切换项（多身份或身份失效需重选）时才显示，单身份没有选择意义 -->
-          <div
-            v-if="identities.length && (identities.length > 1 || identityStale)"
-            class="identity-panel"
-          >
-            <div class="identity-panel__head">
-              <span>当前身份</span>
-              <span
-                v-if="activeIdentityLabel"
-                class="identity-panel__current"
-                :title="activeIdentityLabel"
-              >
-                {{ activeIdentityLabel }}
-              </span>
-            </div>
-            <!-- 下拉选项留在头像菜单内，鼠标移入选项时不会触发菜单关闭。 -->
-            <ElSelect
-              v-model="identityKey"
-              size="small"
-              class="identity-panel__select"
-              :teleported="false"
-              :loading="identityLoading"
-              :disabled="identityLoading"
-              placeholder="请选择绩效身份"
-              @change="handleIdentityChange"
-            >
-              <ElOption
-                v-for="item in identities"
-                :key="item.key"
-                :label="item.label"
-                :value="item.key"
-              />
-            </ElSelect>
-            <p v-if="identityHint" class="identity-panel__hint">
-              {{ identityHint }}
-            </p>
-          </div>
           <ul class="py-4 mt-3 border-t border-g-300/80">
             <li
               class="flex items-center p-2 mb-3 select-none rounded-md cursor-pointer last:mb-0 hover:bg-(--el-color-primary)/10"
@@ -124,10 +87,9 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { useAgentStore, useUserStore } from "@stores";
+import { ElMessageBox } from "element-plus";
+import { useUserStore } from "@stores";
 import { mittBus } from "@utils";
-import PerfIdentityAPI, { type PerfIdentityItem } from "@/api/module_perf/identity";
 
 defineOptions({ name: "FaUserMenu" });
 
@@ -154,59 +116,6 @@ const displayName = computed(
 );
 
 const displayEmail = computed(() => (userInfo.value as { email?: string })?.email || "");
-
-// ─── 绩效身份切换 ───
-// 一个用户可能同时是多个部门的被考核人、多个职能角色：不切换时后端按全部角色聚合，
-// 切换后数据范围与按钮权限只按该身份生效（防止以部门负责人身份操作 EMT 审批）。
-const identities = ref<PerfIdentityItem[]>([]);
-const identityKey = ref<string>("");
-const identityLoading = ref(false);
-const identityStale = ref(false);
-
-const activeIdentityLabel = computed(
-  () => identities.value.find((item) => item.key === identityKey.value)?.label ?? ""
-);
-const identityHint = computed(() => {
-  if (identityStale.value) return "身份已失效，请重新选择";
-  if (!identityKey.value) return "请选择绩效身份";
-  return "";
-});
-
-async function loadIdentities(): Promise<void> {
-  try {
-    const response = await PerfIdentityAPI.options();
-    const data = response.data.data;
-    identities.value = data?.items ?? [];
-    identityKey.value = data?.active ?? "";
-    identityStale.value = Boolean(data?.stale);
-  } catch {
-    identities.value = [];
-  }
-}
-
-async function handleIdentityChange(value: string): Promise<void> {
-  identityLoading.value = true;
-  try {
-    const response = await PerfIdentityAPI.switch(value);
-    identities.value = response.data.data?.items ?? identities.value;
-    identityKey.value = response.data.data?.active ?? value;
-    identityStale.value = false;
-    // 身份切换后旧会话不再可用：立即清空助手会话，避免重载前短暂展示旧身份数据。
-    useAgentStore().reset();
-    await userStore.getUserInfo();
-    ElMessage.success("身份已切换，页面将按新身份重新加载");
-    // 菜单/按钮权限已变，整页重载保证路由与按钮状态一致
-    window.setTimeout(() => window.location.reload(), 300);
-  } catch {
-    // 失败时回滚选中项，避免显示与实际身份不一致
-    const response = await PerfIdentityAPI.options().catch(() => null);
-    identityKey.value = response?.data.data?.active ?? "";
-  } finally {
-    identityLoading.value = false;
-  }
-}
-
-onMounted(loadIdentities);
 
 function goPage(path: string): void {
   router.push(path);
@@ -264,38 +173,5 @@ function closeUserMenu(): void {
   background-color: var(--el-color-success);
   border-radius: 50%;
   box-shadow: 0 0 2px rgb(0 0 0 / 20%);
-}
-
-.identity-panel {
-  padding-top: 12px;
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
-.identity-panel__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-  font-size: var(--font-size-data);
-  color: var(--el-text-color-regular);
-}
-
-.identity-panel__current {
-  max-width: calc(100% - 56px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
-  color: var(--el-color-primary);
-  white-space: nowrap;
-}
-
-.identity-panel__select {
-  width: 100%;
-}
-
-.identity-panel__hint {
-  margin: 4px 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
 }
 </style>

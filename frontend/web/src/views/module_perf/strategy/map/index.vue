@@ -1224,15 +1224,15 @@ onMounted(() => {
 /* 地图专属色板：层级色条 / 进度 / 风险 / 公司根节点，统一在这里适配深浅主题。 */
 .strategy-map {
   --map-risk: #f97316;
-  --map-accent-strategy: #e64a19;
+  --map-accent-strategy: var(--fa-theme-brand);
   --map-accent-l1: #475569;
   --map-accent-l2: #94a3b8;
   --map-level2-bg: #f5f7fa;
-  --map-progress: #e64a19;
+  --map-progress: var(--fa-theme-brand);
   --map-node-bg: var(--el-bg-color);
   --map-company-bg: #292e34;
   --map-company-border: rgb(255 255 255 / 10%);
-  --map-company-accent: #e64a19;
+  --map-company-accent: var(--fa-theme-brand);
   --map-company-dot: #292e34;
 
   transition: padding-right 0.28s ease;

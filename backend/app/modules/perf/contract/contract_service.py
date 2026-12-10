@@ -98,7 +98,7 @@ from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index.schema import IndexQueryParam
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, writable_index_types
+from app.modules.perf.org.scope import department_authorization, get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, roles_for_department, writable_index_types
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import StrategyL2Model
@@ -425,7 +425,9 @@ class ContractService:
         )
 
     async def pending_sign(self, page_no: int, page_size: int, search: ContractPendingSignQueryParam) -> PageResultSchema[ContractOutSchema]:
-        """待签约列表：按页签区分「待发起」「待乙方签」「待甲方签」「已拒签」。
+        """签约列表：按签约状态区分「待发起」「待乙方签」「待甲方签」「已拒签」「已归档生效」。
+
+        全部签约状态包含已归档生效（1209 评审：签约状态筛选覆盖 5 态）。
 
         `mine=True` 时只保留当前用户需要处理的合约（与 P2.5 待办中心的
         `contract_sign` 来源同口径），避免非签约人看到并点击无效的签署按钮。
@@ -445,6 +447,8 @@ class ContractService:
             conditions.append(ContractModel.sign_status == SIGN_INITIATED)
         elif search.tab == "pending_a":
             conditions.append(ContractModel.sign_status == SIGN_PARTY_B)
+        elif search.tab == "signed":
+            conditions.append(ContractModel.sign_status == SIGN_BOTH)
         else:
             conditions.append(
                 or_(
@@ -453,7 +457,9 @@ class ContractService:
                         ContractModel.sign_status == SIGN_UNSIGNED,
                         ContractModel.archived_at.is_(None),
                     ),
-                    ContractModel.sign_status.in_((SIGN_INITIATED, SIGN_PARTY_B, SIGN_REJECTED)),
+                    ContractModel.sign_status.in_(
+                        (SIGN_INITIATED, SIGN_PARTY_B, SIGN_REJECTED, SIGN_BOTH)
+                    ),
                 )
             )
         if search.mine:
@@ -573,7 +579,7 @@ class ContractService:
         """
         if dept_id is not None:
             await self._assert_dept_readable(dept_id, period_id)
-        write_types = await self._index_write_types()
+        write_types = await self._index_write_types(dept_id, period_id)
         if index_type and write_types is not None and index_type not in write_types:
             raise CustomException(msg=f"当前身份只能选择{'、'.join(sorted(write_types))}", code=RET.FORBIDDEN.code)
         page = await IndexLibraryService(self.auth, self.db).page(
@@ -614,8 +620,8 @@ class ContractService:
         period = await self._get_period(period_id)
         if contract is None:
             contract = await self._find_contract(dept_id=dept_id, period_id=period_id)
-        field_permissions = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
-        write_types = await self._index_write_types()
+        field_permissions = await self._target_field_levels(dept_id, period_id)
+        write_types = await self._index_write_types(dept_id, period_id)
         policy = sorted(write_types) if write_types is not None else None
         can_edit, can_submit = await self._capabilities(
             dept_id=dept_id,
@@ -663,7 +669,7 @@ class ContractService:
             raise CustomException(msg="该部门本期不存在已签署完成的合约", code=RET.NOT_FOUND.code)
 
         period = await self._get_period(contract.period_id)
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         version = await self._latest_version(contract.id)
         if version is not None:
             out = ContractSignedOutSchema.model_validate(version.snapshot)
@@ -700,7 +706,7 @@ class ContractService:
                 .order_by(ContractVersionModel.version_no.desc())
             )
         ).scalars().all()
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         snapshots = [self._masked_snapshot(row.snapshot, levels) for row in rows]
         # rows 为新→旧；同一轮遍历中当前行的“上一版本”是它后面最近的一条带旧版本号记录
         result: list[ContractVersionOutSchema] = []
@@ -1070,8 +1076,8 @@ class ContractService:
         self._check_targets_ready(targets)
         self._check_weight_total(_weight_values(targets), require_complete=True)
         self._check_team_weight(targets)
-        if has_admin_privilege(self.auth):
-            raise CustomException(msg="提交审批需切换到被考核人身份", code=RET.FORBIDDEN.code)
+        if has_admin_privilege(self.auth) and self.auth.role_permissions is None:
+            raise CustomException(msg="提交审批需由被考核人办理", code=RET.FORBIDDEN.code)
         if contract.party_b_id != self._user_id():
             raise CustomException(msg="仅被考核人本人可提交经营合约审批", code=RET.FORBIDDEN.code)
         # 流程必须已发布且等于已确认的四级审批链，避免运行未确认规则
@@ -1160,8 +1166,8 @@ class ContractService:
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
-        if has_admin_privilege(self.auth):
-            raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
+        if has_admin_privilege(self.auth) and self.auth.role_permissions is None:
+            raise CustomException(msg="审批需由授权的业务角色办理", code=RET.FORBIDDEN.code)
         task = await self._pending_task(contract, expected_task_id=expected_task_id)
         node = await self._task_node(task)
 
@@ -1217,8 +1223,8 @@ class ContractService:
         """驳回：由 P2 任务推进，流程回调把合约置为 `rejected` 并写入驳回原因。"""
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
-        if has_admin_privilege(self.auth):
-            raise CustomException(msg="审批需切换到对应业务身份", code=RET.FORBIDDEN.code)
+        if has_admin_privilege(self.auth) and self.auth.role_permissions is None:
+            raise CustomException(msg="审批需由授权的业务角色办理", code=RET.FORBIDDEN.code)
         task = await self._pending_task(contract, expected_task_id=expected_task_id)
         node = await self._task_node(task)
 
@@ -1476,7 +1482,7 @@ class ContractService:
         await self._assert_visible(contract)
         self._assert_not_archived(contract)
         user_id = self._user_id()
-        codes = await get_user_role_codes(self.auth, self.db)
+        codes = await self._signing_roles(self.auth, contract)
         if data.party == "b":
             if ROLE_DEPT_HEAD not in codes or contract.party_b_id != user_id:
                 raise CustomException(msg="仅被考核人本人可拒签乙方", code=RET.FORBIDDEN.code)
@@ -1511,13 +1517,13 @@ class ContractService:
     async def sign(self, data: ContractSignSchema) -> ContractDetailOutSchema:
         """签署：乙方先签（`party_b_signed`），甲方后签（`both_signed` 并落 `signed_time`）。
 
-        业务账号须选择相应签约身份并与合约签约人一致。
+        签约授权和合约签约人均须匹配。
         """
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
         self._assert_not_archived(contract)
         user_id = self._user_id()
-        codes = await get_user_role_codes(self.auth, self.db)
+        codes = await self._signing_roles(self.auth, contract)
         now = datetime.now(UTC)
 
         if data.party == "b":
@@ -1657,9 +1663,9 @@ class ContractService:
                 source = strategy_sources.get(row.strategy_level2_id)
                 by_strategy[str(source.id) if source else row.strategy_level2_id] = row
 
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         # 财务只写财务指标、人力BP 只写团队管理指标；其他类型必须原样保留。
-        write_types = await self._index_write_types()
+        write_types = await self._index_write_types(contract.dept_id, contract.period_id)
         plan: list[ContractTargetModel] = []
         matched: set[int] = set()
         strategy_keys: set[str] = set()
@@ -2384,8 +2390,21 @@ class ContractService:
 
     # ==================== 数据范围与权限 ====================
 
+    async def _target_field_levels(self, dept_id: int, period_id: int) -> dict[str, str]:
+        target_auth = await department_authorization(self.auth, self.db, dept_id, period_id, MODULE_CONTRACT)
+        return await effective_field_permissions(self.db, target_auth, OBJECT_CONTRACT_TARGET)
+
     async def _scope(self, period_id: int | None = None) -> list[int] | None:
         return await resolve_scope_dept_ids(self.auth, self.db, MODULE_CONTRACT, period_id)
+
+    async def readable_dept_ids(self, period_id: int | None = None) -> list[int] | None:
+        """合约可读部门范围（None = 不限部门）；AI 对标与跨部门校验复用同一口径。"""
+        return await self._scope(period_id)
+
+    async def _signing_roles(self, auth: AuthSchema, contract: ContractModel) -> set[str]:
+        if auth.role_permissions is None:
+            return await get_user_role_codes(auth, self.db)
+        return await roles_for_department(auth, self.db, contract.dept_id, contract.period_id, MODULE_CONTRACT)
 
     async def _assert_dept_readable(self, dept_id: int, period_id: int | None = None) -> None:
         scope = await self._scope(period_id)
@@ -2399,25 +2418,21 @@ class ContractService:
         财务与人力BP 的指标类型、字段与状态限制在 `_sync_targets` 内二次校验，
         部门范围仍由 `resolve_scope_dept_ids` 解析（财务全量、人力BP 按周期映射）。
         """
-        if not await self._has_write_role(submit=submit):
+        allowed = CONTRACT_SUBMIT_ROLES if submit else CONTRACT_EDIT_ROLES
+        if not has_admin_privilege(self.auth) and not (allowed & await get_user_role_codes(self.auth, self.db)):
             raise CustomException(msg="当前身份无权执行该合约操作", code=RET.FORBIDDEN.code)
-        scope = await self._scope(period_id)
-        if scope is None or dept_id in scope:
-            return
-        raise CustomException(msg="无权操作该部门合约", code=RET.FORBIDDEN.code)
-
-    async def _has_write_role(self, *, submit: bool) -> bool:
-        if has_admin_privilege(self.auth):
-            return True
-        roles = CONTRACT_SUBMIT_ROLES if submit else CONTRACT_EDIT_ROLES
-        return bool(roles & await get_user_role_codes(self.auth, self.db))
+        if not await self._can_write(dept_id, period_id, submit=submit):
+            raise CustomException(msg="无权操作该部门合约", code=RET.FORBIDDEN.code)
 
     async def _can_write(self, dept_id: int, period_id: int | None, *, submit: bool) -> bool:
-        """合约写能力（服务端权威判定，目标制定页的按钮状态同源）。"""
-        if not await self._has_write_role(submit=submit):
-            return False
-        scope = await self._scope(period_id)
-        return scope is None or dept_id in scope
+        """合约写能力按目标部门的实际授权计算。"""
+        if has_admin_privilege(self.auth) and not submit:
+            scope = await self._scope(period_id)
+            return scope is None or dept_id in scope
+        allowed = CONTRACT_SUBMIT_ROLES if submit else CONTRACT_EDIT_ROLES
+        return bool(allowed & await roles_for_department(
+            self.auth, self.db, dept_id, period_id, MODULE_CONTRACT
+        ))
 
     async def _capabilities(
         self,
@@ -2443,18 +2458,23 @@ class ContractService:
         can_submit = (
             can_edit
             # 提交进入 P2 流程，必须是业务身份；管理员身份只用于维护草稿
-            and not has_admin_privilege(self.auth)
+            and (self.auth.role_permissions is not None or not has_admin_privilege(self.auth))
             and party_b_id == self._user_id()
             and await self._can_write(dept_id, period_id, submit=True)
-            and (await self._index_write_types()) is None
+            and (await self._index_write_types(dept_id, period_id)) is None
         )
         return can_edit, can_submit
 
-    async def _index_write_types(self) -> frozenset[str] | None:
+    async def _index_write_types(self, dept_id: int | None = None, period_id: int | None = None) -> frozenset[str] | None:
         """当前身份可写的指标类型；`None` 表示不限。管理员不按类型收窄。"""
         if has_admin_privilege(self.auth):
             return None
-        return writable_index_types(await get_user_role_codes(self.auth, self.db))
+        roles = (
+            await roles_for_department(self.auth, self.db, dept_id, period_id, MODULE_CONTRACT)
+            if dept_id is not None
+            else await get_user_role_codes(self.auth, self.db)
+        )
+        return writable_index_types(roles)
 
     async def _assert_visible(self, contract: ContractModel) -> None:
         """用记录所属周期约束详情和业务动作。"""
@@ -2568,7 +2588,6 @@ class ContractService:
         )
         agg = {contract_id: (count, weight, cap, team_weight) for contract_id, count, weight, cap, team_weight in (await self.db.execute(agg_stmt)).all()}
         flags = await self._access_flags(rows)
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
         node_rows = (
             await self.db.execute(
                 select(ApprovalInstanceModel.biz_id, ApprovalNodeModel.node_key)
@@ -2593,6 +2612,7 @@ class ContractService:
         for row in rows:
             out = self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id))
             out.current_node = current_nodes.get(row.id)
+            levels = await self._target_field_levels(row.dept_id, row.period_id)
             items.append(mask_hidden_fields(out, levels, TARGET_AGGREGATE_ALIASES))
         return items
 
@@ -2640,7 +2660,19 @@ class ContractService:
         can_ops_manage = admin or ROLE_PRESIDENT_OFFICE_OPS in roles
         result: dict[int, dict[str, Any]] = {}
         for row in rows:
-            sign_party = None if admin else self._sign_party(row, roles)
+            sign_party = None
+            is_next_signer = (
+                row.sign_status == SIGN_INITIATED and row.party_b_id == self._user_id()
+                or row.sign_status == SIGN_PARTY_B and row.party_a_id == self._user_id()
+            )
+            if is_next_signer and (not admin or self.auth.role_permissions is not None):
+                sign_auth = self.auth
+                if self.auth.role_permissions is not None:
+                    sign_auth = self.auth.model_copy(update={
+                        "allowed_role_codes": self.auth.roles_granting("module_perf:contract:sign"),
+                    })
+                sign_roles = await self._signing_roles(sign_auth, row)
+                sign_party = self._sign_party(row, sign_roles)
             legacy = row.approval_status in IN_APPROVAL_STATUSES and row.id not in active_ids
             result[row.id] = {
                 "legacy_in_flight": legacy,
@@ -2659,7 +2691,7 @@ class ContractService:
 
     async def _approval_todo_ids(self, contract_ids: Select | set[int]) -> set[int]:
         """合约待办列表与审批按钮使用同一节点权限。"""
-        if has_admin_privilege(self.auth):
+        if has_admin_privilege(self.auth) and self.auth.role_permissions is None:
             return set()
         task_rows = await self.db.execute(
             select(ApprovalInstanceModel, WorkflowTaskModel, ApprovalNodeModel)
@@ -2676,7 +2708,12 @@ class ContractService:
                 WorkflowTaskModel.assignee_id == self._user_id(),
             )
         )
-        engine = WorkflowRuntimeEngine.for_auth(self.auth)
+        approval_auth = self.auth
+        if self.auth.role_permissions is not None:
+            approval_auth = self.auth.model_copy(update={
+                "allowed_role_codes": self.auth.roles_granting("module_perf:contract:approve"),
+            })
+        engine = WorkflowRuntimeEngine.for_auth(approval_auth)
         operator = self._operator()
         todo_ids: set[int] = set()
         for instance, task, node in task_rows:
@@ -2729,7 +2766,7 @@ class ContractService:
             flags=flags.get(contract.id),
         )
         detail = ContractDetailOutSchema(**base.model_dump())
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_CONTRACT_TARGET)
+        levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         detail.targets = [mask_hidden_fields(self._to_target_out(target), levels, TARGET_FIELD_ALIASES) for target in targets]
         detail.approval_records = [ContractApprovalOutSchema.model_validate(record) for record in records]
         detail.sign_records = self._sign_records(contract, detail.approval_records)

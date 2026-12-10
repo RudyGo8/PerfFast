@@ -38,7 +38,8 @@ class Principal:
     """执行身份：来自登录会话，恢复任务时从数据库重新加载。
 
     ``menu_ids`` 是角色授权的菜单范围，供导航类工具判断「用户能进入哪些页面」；
-    它与权限一样只来自服务端收集结果，不接受任务快照或前端参数。
+    ``dept_id`` 是当前身份的部门，供按部门授权的内容（如制度文档）做范围过滤。
+    它们与权限一样只来自服务端收集结果，不接受任务快照或前端参数。
     """
 
     user_id: int
@@ -46,6 +47,7 @@ class Principal:
     permissions: frozenset[str] = frozenset()
     is_superuser: bool = False
     menu_ids: frozenset[int] = frozenset()
+    dept_id: int | None = None
 
     def __post_init__(self):
         if self.user_id <= 0 or not self.username:
@@ -58,12 +60,17 @@ class Principal:
     def from_auth(cls, auth) -> "Principal":
         from app.core.admin import has_admin_privilege
 
+        # 当前生效身份优先（身份切换后以绩效身份为准），缺省回落到用户主部门。
+        dept = (auth.identity or {}).get("dept_id")
+        if not isinstance(dept, int) or isinstance(dept, bool):
+            dept = getattr(auth.user, "dept_id", None)
         return cls(
             user_id=auth.user.id,
             username=auth.user.username,
             permissions=frozenset(auth.permissions),
             is_superuser=has_admin_privilege(auth),
             menu_ids=frozenset(auth.menu_ids or ()),
+            dept_id=dept if isinstance(dept, int) and not isinstance(dept, bool) else None,
         )
 
 

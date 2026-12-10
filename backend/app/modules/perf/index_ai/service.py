@@ -15,6 +15,7 @@ from decimal import Decimal
 from time import perf_counter
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
@@ -25,6 +26,10 @@ from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
 from app.modules.ai.harness.evidence import EvidenceBook, register_evidence_extractor
 from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.knowledge.access import KnowledgeAccess
+from app.modules.ai.knowledge.chunker import knowledge_terms
+from app.modules.ai.knowledge.model import KnowledgeDocumentModel
+from app.modules.ai.knowledge.parser import parse_document_async
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.index.change_service import current_period_id
 from app.modules.perf.index.constants import INDEX_ATTRIBUTES
@@ -32,12 +37,17 @@ from app.modules.perf.index.library_service import IndexLibraryService
 from app.modules.perf.index.schema import IndexDuplicateItem, IndexOutSchema, IndexQueryParam
 from app.modules.perf.org.dept_schema import DeptQueryParam
 from app.modules.perf.org.dept_service import DeptService
+from app.modules.perf.profile.extract import extract_from_document
 from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
 
+from .context import RecommendationContext, enrich, gap_categories
 from .schema import (
     DuplicateReview,
+    IndexDraftCandidate,
     IndexDraftFields,
+    IndexDraftFromDocumentOut,
+    IndexDraftFromDocumentRequest,
     IndexDraftOut,
     IndexDraftRequest,
     IndexDraftReview,
@@ -98,6 +108,65 @@ def _evidence_payload(scope: dict, facts: list[dict], *, tool_name: str) -> tupl
     return payload, book.report(), book.dump()
 
 
+DEFAULT_WEIGHTS = {
+    "base": 0.2,
+    "keyword": 1.0,
+    "dept": 2.0,
+    "history": 1.5,
+    "strategy": 2.0,
+    "semantic": 5.0,
+    "profile": 2.5,
+    "memory": 1.5,
+    "knowledge": 1.0,
+    "gap": 1.0,
+}
+
+
+def recommend_weights() -> dict[str, float]:
+    """解析可配置权重；非法条目忽略并沿用默认值，保证排序始终可复现。"""
+    weights = dict(DEFAULT_WEIGHTS)
+    for part in (settings.INDEX_RECOMMEND_WEIGHTS or "").split(","):
+        key, _, value = part.partition("=")
+        key = key.strip()
+        if key not in weights:
+            continue
+        try:
+            weights[key] = float(value)
+        except ValueError:
+            continue
+    return weights
+
+
+def _context_terms(items: list[dict], *fields: str) -> set[str]:
+    """把上下文条目里指定字段的词项并成一个集合，供逐候选匹配与解释使用。"""
+    wanted: set[str] = set()
+    for item in items:
+        wanted |= set(knowledge_terms(" ".join(str(item.get(field) or "") for field in fields)))
+    return wanted
+
+
+def _context_basis(
+    source: str, hits: list[str], items: list[dict], id_key: str, *fields: str
+) -> list[dict]:
+    """命中的上下文条目 → 可回溯依据；最多两条，避免推荐解释过长。"""
+    hit_terms = set(hits)
+    basis = []
+    for item in items:
+        text = " ".join(str(item.get(field) or "") for field in fields)
+        if not hit_terms & set(knowledge_terms(text)):
+            continue
+        basis.append(
+            {
+                "source": source,
+                "detail": str(item.get("title") or item.get(id_key) or ""),
+                "ref": str(item.get(id_key) or ""),
+            }
+        )
+        if len(basis) >= 2:
+            break
+    return basis
+
+
 def _fact(metric: str, subject: str, value: float, unit: str = "", *, path: str = "") -> dict:
     return {
         "metric": metric,
@@ -121,7 +190,8 @@ class IndexAdvisorService:
     # ------------------------------------------------------------------ #
     # 推荐
     # ------------------------------------------------------------------ #
-    async def recommend(self, data: IndexRecommendRequest, *, use_llm: bool = True) -> IndexRecommendOut:
+    async def context(self, data: IndexRecommendRequest) -> RecommendationContext:
+        """组装本轮推荐上下文；所有来源都按当前身份重新查询并过滤。"""
         identity = self.auth.identity or {}
         dept_id = data.dept_id or identity.get("dept_id")
         period_id = data.period_id or await current_period_id(self.db)
@@ -130,11 +200,48 @@ class IndexAdvisorService:
         historical = await self._historical_targets(dept_id, period_id)
         history_names = [item["index_name"] for item in historical if item.get("index_name")]
         history_strategy = [item["strategy_name"] for item in historical if item.get("strategy_name")]
+        enabled = settings.INDEX_RECOMMEND_CONTEXT_ENABLE
+        profiles, memories, knowledge, trace = await enrich(
+            self.auth,
+            self.db,
+            keyword=data.keyword,
+            dept_id=dept_id,
+            include_profiles=enabled,
+            include_memory=enabled,
+            # 制度检索在开启向量时会调用嵌入服务，与语义召回保持同一个开关。
+            include_knowledge=enabled and data.semantic,
+        )
+        return RecommendationContext(
+            keyword=data.keyword,
+            dept_id=dept_id,
+            dept_name=dept_name,
+            period_id=period_id,
+            period_code=await self._period_code(period_id),
+            page=dict(data.page or {}),
+            strategies=[*strategy_names, *history_strategy],
+            history_names=history_names,
+            profiles=profiles,
+            memories=memories,
+            knowledge=knowledge,
+            gaps=gap_categories([str(item) for item in (data.categories or [])], []),
+            trace=trace,
+        )
 
+    async def recommend(self, data: IndexRecommendRequest, *, use_llm: bool = True) -> IndexRecommendOut:
+        weights = recommend_weights()
+        context = await self.context(data)
+        dept_id, dept_name, period_id = context.dept_id, context.dept_name, context.period_id
+        strategy_names, history_names = context.strategies, context.history_names
         query_text = " ".join(
             part
-            for part in [data.keyword, dept_name, *strategy_names[:8], *history_strategy[:6], *history_names[:6]]
-            if part
+            for part in [
+                data.keyword,
+                dept_name,
+                *(strategy_names[:8]),
+                *(history_names[:6]),
+                *(str(value) for value in (context.page or {}).values()),
+            ]
+            if isinstance(part, str) and part
         )
         semantic_scores = dict(
             await IndexSemanticCatalog.search_dense(self.db, query_text, top_k=max(data.limit * 3, 8))
@@ -150,7 +257,12 @@ class IndexAdvisorService:
             if library.total > settings.INDEX_SEARCH_CANDIDATE_LIMIT
             else []
         )
-        wanted = terms(expand(" ".join([data.keyword, dept_name, *strategy_names, *history_strategy, *history_names])))
+        wanted = terms(expand(" ".join([data.keyword, dept_name, *strategy_names, *history_names])))
+        # 上下文信号只算一次词项集合，逐候选比对时不再重复分词。
+        profile_terms = _context_terms(context.profiles, ("title",), ("text",))
+        memory_terms = _context_terms(context.memories, ("title",), ("content",))
+        clause_terms = _context_terms(context.knowledge, ("title", "clause_no"), ("text",))
+        gap_set = set(context.gaps.get("missing_categories") or [])
         scored: list[IndexRecommendation] = []
         for item in library.items:
             candidate = self._score_candidate(
@@ -162,6 +274,12 @@ class IndexAdvisorService:
                 strategy_names=strategy_names,
                 history_names=history_names,
                 semantic_score=semantic_scores.get(item.id),
+                profile_terms=profile_terms,
+                memory_terms=memory_terms,
+                clause_terms=clause_terms,
+                gaps=gap_set,
+                weights=weights,
+                context=context,
             )
             if candidate is not None:
                 scored.append(candidate)
@@ -209,7 +327,7 @@ class IndexAdvisorService:
             "dept_id": dept_id,
             "dept_name": dept_name,
             "period_id": period_id,
-            "period_code": await self._period_code(period_id),
+            "period_code": context.period_code,
             "keyword": data.keyword,
         }
         _, report, evidence = _evidence_payload(scope, facts, tool_name="index_recommend")
@@ -231,6 +349,14 @@ class IndexAdvisorService:
             warnings=warnings + ([] if (model_name or not use_llm) else ["模型不可用，已使用规则与检索结果生成推荐理由"]),
             model=model_name,
             generated_at=datetime.now(UTC).isoformat(),
+            context={
+                "profiles": context.profiles,
+                "memories": context.memories,
+                "knowledge": context.knowledge,
+                "gaps": context.gaps,
+                "trace": context.trace,
+            },
+            weights=weights,
         )
 
     def _score_candidate(
@@ -244,7 +370,14 @@ class IndexAdvisorService:
         strategy_names: list[str],
         history_names: list[str],
         semantic_score: float | None,
+        profile_terms: set[str] | None = None,
+        memory_terms: set[str] | None = None,
+        clause_terms: set[str] | None = None,
+        gaps: set[str] | None = None,
+        weights: dict[str, float] | None = None,
+        context: RecommendationContext | None = None,
     ) -> IndexRecommendation | None:
+        weights = weights or recommend_weights()
         haystack = " ".join(
             part for part in [item.name, item.definition or "", item.category, item.depts or ""] if part
         )
@@ -275,25 +408,51 @@ class IndexAdvisorService:
             return None
         if keyword and not matched and not dept_match and semantic < 0.7:
             return None
+        profile_hits = matched_terms(haystack, set(profile_terms or ()))
+        memory_hits = matched_terms(haystack, set(memory_terms or ()))
+        clause_hits = matched_terms(haystack, set(clause_terms or ()))
+        gap_match = bool(gaps and item.category in gaps)
         score = (
-            0.2
-            + min(keyword_score, 12)
-            + (2.0 if dept_match else 0)
-            + min(usage * 1.5, 6)
-            + min(len(strategy_refs) * 2, 4)
-            + semantic * 5
+            weights["base"]
+            + min(keyword_score, 12) * weights["keyword"]
+            + (weights["dept"] if dept_match else 0)
+            + min(usage, 4) * weights["history"]
+            + min(len(strategy_refs), 2) * weights["strategy"]
+            + semantic * weights["semantic"]
+            + min(len(profile_hits), 2) * weights["profile"]
+            + min(len(memory_hits), 2) * weights["memory"]
+            + min(len(clause_hits), 2) * weights["knowledge"]
+            + (weights["gap"] if gap_match else 0)
         )
         reason_parts = []
+        basis: list[dict] = []
         if matched:
             reason_parts.append(f"命中关键词：{'、'.join(matched[:4])}")
+            basis.append({"source": "keyword", "detail": "、".join(matched[:4]), "ref": ""})
         if dept_match and dept_name:
             reason_parts.append(f"适用于{dept_name}")
+            basis.append({"source": "dept", "detail": dept_name, "ref": str(dept_id or "")})
         if usage:
             reason_parts.append(f"历史合约引用 {usage} 次")
+            basis.append({"source": "history", "detail": f"{usage} 次", "ref": ""})
         if strategy_refs:
             reason_parts.append(f"承接战略：{'、'.join(strategy_refs[:2])}")
+            basis.append({"source": "strategy", "detail": "、".join(strategy_refs[:2]), "ref": ""})
         if semantic >= 0.6:
             reason_parts.append(f"语义相似度 {semantic:.2f}")
+            basis.append({"source": "semantic", "detail": f"{semantic:.2f}", "ref": ""})
+        if profile_hits:
+            reason_parts.append(f"与档案相关：{'、'.join(profile_hits[:3])}")
+            basis.extend(_context_basis("profile", profile_hits, context.profiles if context else [], "profile_id", "title", "text"))
+        if memory_hits:
+            reason_parts.append(f"与已确认记忆相关：{'、'.join(memory_hits[:3])}")
+            basis.extend(_context_basis("memory", memory_hits, context.memories if context else [], "memory_id", "title", "content"))
+        if clause_hits:
+            reason_parts.append(f"制度条款提及：{'、'.join(clause_hits[:3])}")
+            basis.extend(_context_basis("knowledge", clause_hits, context.knowledge if context else [], "document_id", "title", "clause_no", "text"))
+        if gap_match:
+            reason_parts.append(f"补齐结构缺口：{item.category}")
+            basis.append({"source": "gap", "detail": item.category, "ref": ""})
         quality = self._quality_issues(
             IndexQualityCheckRequest(
                 name=item.name,
@@ -326,6 +485,8 @@ class IndexAdvisorService:
             strategy_refs=strategy_refs,
             semantic_score=round(semantic, 4) if semantic else None,
             quality=[issue for issue in quality if issue.status != "pass"][:3],
+            basis=basis,
+            risks=[f"{issue.label}：{issue.detail or issue.suggestion}" for issue in quality if issue.status != "pass"][:3],
         )
 
     async def _recommendation_reasons(
@@ -864,6 +1025,64 @@ class IndexAdvisorService:
             evidence=report,
             provenance=recommendation.provenance,
             generated_at=datetime.now(UTC).isoformat(),
+        )
+
+    async def draft_from_document(self, data: IndexDraftFromDocumentRequest) -> IndexDraftFromDocumentOut:
+        """业务资料 → 指标候选 → 查重建议；只读，不写指标库也不自动提交。"""
+        started = perf_counter()
+        access = KnowledgeAccess.from_auth(self.auth)
+        row = await self.db.scalar(
+            select(KnowledgeDocumentModel).where(
+                KnowledgeDocumentModel.document_id == data.document_id,
+                KnowledgeDocumentModel.is_deleted.is_(False),
+            )
+        )
+        if row is None or not (access.is_admin or access.visible(row) or row.created_by == access.user_id):
+            raise CustomException(msg="资料不存在或无权访问")
+        if not row.storage_path:
+            raise CustomException(msg="资料缺少原始文件，无法解析")
+        parsed = await parse_document_async(
+            row.storage_path,
+            max_pages=settings.KNOWLEDGE_DOC_MAX_PAGES,
+            parser=settings.KNOWLEDGE_DOC_PARSER,
+            timeout=settings.KNOWLEDGE_DOC_TIMEOUT_SECONDS,
+        )
+        extracted = extract_from_document(parsed)
+        library = IndexLibraryService(self.auth, self.db)
+        candidates: list[IndexDraftCandidate] = []
+        for item in extracted["candidates"][: data.limit]:
+            exact = (await library.exact_duplicates(item["name"])).matches
+            semantic = await library.semantic_duplicates(item["name"]) if data.semantic else []
+            matches = [
+                {"id": match.id, "name": match.name, "match": "exact", "similarity": match.similarity}
+                for match in exact
+            ] + [
+                {"id": match.id, "name": match.name, "match": "semantic", "similarity": match.similarity}
+                for match in semantic[:3]
+            ]
+            if exact:
+                action = "exists"
+            elif any(float(match.get("similarity") or 0) >= settings.INDEX_SEMANTIC_HIGH_THRESHOLD for match in matches):
+                action = "change"
+            else:
+                action = "create"
+            candidates.append(
+                IndexDraftCandidate(
+                    **{key: item[key] for key in ("name", "definition", "formula", "target", "weight", "index_type", "measure_dimension", "dept_name", "period_code", "location", "source_text", "confidence", "kind")},
+                    action=action,
+                    matches=matches,
+                    needs_review=item["confidence"] < 0.7 or item["kind"] in {"unrecognized", "inferred"},
+                )
+            )
+        return IndexDraftFromDocumentOut(
+            document_id=row.document_id,
+            document_title=row.title or row.filename,
+            method=extracted["method"],
+            candidates=candidates,
+            duties=extracted["duties"],
+            pending=extracted["pending"][: data.limit],
+            warnings=extracted["warnings"],
+            elapsed_ms=int((perf_counter() - started) * 1000),
         )
 
     async def _duplicate_checks(self, name: str) -> tuple[list[IndexDuplicateItem], list[IndexDuplicateItem]]:

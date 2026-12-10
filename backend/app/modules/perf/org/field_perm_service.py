@@ -265,7 +265,7 @@ async def effective_field_permissions(db: AsyncSession, auth: AuthSchema, object
     from app.modules.perf.org.scope import get_user_role_codes
 
     cache = db.info.setdefault("field_permissions", {})
-    key = (auth.user.id, repr(auth.identity), object_code)
+    key = (auth.user.id, repr(auth.identity), auth.allowed_role_codes, object_code)
     if key not in cache:
         role_codes = await get_user_role_codes(auth, db)
         cache[key] = await get_field_permissions(db, object_code, auth.user.id, role_codes, maintenance=has_admin_privilege(auth))

@@ -21,40 +21,35 @@
 
     <template v-else>
       <!-- 三大操作卡片：全员统一走审批流 -->
-      <section class="request-home">
-        <ElCard class="fa-card-xs mt-0" :body-style="{ padding: '24px 28px' }">
-          <header class="request-head">
-            <h2 class="request-title">{{ t("module_perf.index.management.requestTitle") }}</h2>
-          </header>
-
-          <div class="entry-grid">
-            <button
-              v-for="entry in entries"
-              :key="entry.key"
-              type="button"
-              class="entry-card"
-              @click="entry.run"
-            >
-              <span class="entry-head">
-                <span class="entry-icon" :class="entry.iconClass">
-                  <FaSvgIcon :icon="entry.icon" />
-                </span>
-                <span class="entry-title">{{ entry.title }}</span>
+      <FaCard as="section" :title="t('module_perf.index.management.requestTitle')" heading="h2">
+        <div class="entry-grid">
+          <FaCard
+            as="button"
+            v-for="entry in entries"
+            :key="entry.key"
+            type="button"
+            class="entry-card"
+            @click="entry.run"
+          >
+            <span class="entry-head">
+              <span class="entry-icon" :class="entry.iconClass">
+                <FaSvgIcon :icon="entry.icon" />
               </span>
-              <span class="entry-desc">{{ entry.desc }}</span>
-              <span class="entry-desc entry-desc--sub">{{ entry.descSub }}</span>
-              <span class="entry-cta">
-                {{ entry.cta }}
-                <FaSvgIcon icon="ri:arrow-right-line" class="text-sm" />
-              </span>
-            </button>
-          </div>
+              <span class="entry-title">{{ entry.title }}</span>
+            </span>
+            <span class="entry-desc">{{ entry.desc }}</span>
+            <span class="entry-desc entry-desc--sub">{{ entry.descSub }}</span>
+            <span class="entry-cta">
+              {{ entry.cta }}
+              <FaSvgIcon icon="ri:arrow-right-line" class="text-sm" />
+            </span>
+          </FaCard>
+        </div>
 
-          <p v-if="!entries.length" class="entry-hint">
-            {{ t("module_perf.index.management.readonlyEntry") }}
-          </p>
-        </ElCard>
-      </section>
+        <p v-if="!entries.length" class="entry-hint">
+          {{ t("module_perf.index.management.readonlyEntry") }}
+        </p>
+      </FaCard>
 
       <div class="search-block">
         <div class="search-title">
@@ -437,27 +432,10 @@ async function handleSaved() {
 </script>
 
 <style scoped>
-/* 申请首页：顶部对齐、撑满可用宽度，与其他列表页保持同一版心 */
-.request-home {
-  width: 100%;
-}
-
-.request-head {
-  margin-bottom: 18px;
-}
-
-.request-title {
-  margin: 0;
-  font-size: var(--font-size-h2);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-title);
-  color: var(--el-text-color-primary);
-}
-
 .entry-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--fa-card-gap);
   align-items: stretch;
 }
 
@@ -466,24 +444,14 @@ async function handleSaved() {
   flex-direction: column;
   gap: 8px;
   align-items: stretch;
-  min-height: 168px;
-  padding: 20px 24px 18px;
-  text-align: left;
+  min-height: 148px;
+  text-align: start;
   cursor: pointer;
-  background: var(--default-box-color);
-  border: 1px solid var(--fa-card-border);
-  border-radius: calc(var(--custom-radius) + 2px);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    background-color 0.2s ease;
 }
 
-.entry-card:hover,
 .entry-card:focus-visible {
-  outline: none;
-  border-color: var(--el-color-primary);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 6%);
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
 }
 
 .entry-card:active {
@@ -501,10 +469,10 @@ async function handleSaved() {
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  font-size: var(--font-size-h1);
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+  border-radius: var(--fa-card-radius);
 }
 
 .entry-icon.is-create {
@@ -513,8 +481,8 @@ async function handleSaved() {
 }
 
 .entry-icon.is-update {
-  color: var(--el-color-info);
-  background: color-mix(in srgb, var(--el-color-info) 14%, transparent);
+  color: var(--brand-nav-color);
+  background: var(--brand-nav-soft);
 }
 
 /* 废弃=停用/归档语义，用警示色而非危险色 */
@@ -590,7 +558,6 @@ async function handleSaved() {
 
   .entry-card {
     min-height: 0;
-    padding: 16px 18px;
   }
 }
 </style>

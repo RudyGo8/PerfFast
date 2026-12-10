@@ -24,6 +24,8 @@ from .schema import (
     MemoryIdsSchema,
     MemoryOutSchema,
     MemoryQueryParam,
+    MemoryRecallItem,
+    MemoryRecallOut,
     MemoryStatsOut,
     MemoryUpdateSchema,
 )
@@ -61,6 +63,33 @@ async def detail_memory_controller(
 ) -> JSONResponse:
     result = await MemoryService(auth, db).get(memory_id)
     return SuccessResponse(data=result, msg="获取记忆成功")
+
+
+@MemoryRouter.get("/recall", summary="只读召回已确认记忆", response_model=ResponseSchema[MemoryRecallOut])
+async def recall_memory_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    query: Annotated[str, Query(max_length=500, description="检索问题")],
+    limit: Annotated[int, Query(ge=1, le=20, description="最多返回条数")] = 5,
+) -> JSONResponse:
+    """给个性化推荐等下游使用的只读召回：不注入会话、不计使用次数。"""
+    pack = await MemoryRetriever(auth, db).retrieve(query, limit=limit, touch=False)
+    scores = {item.memory_id: item.score for item in pack.trace.items}
+    items = [
+        MemoryRecallItem(
+            memory_id=row.memory_id,
+            title=row.title,
+            content=row.content,
+            kind=row.kind,
+            scope=row.scope,
+            trust_level=row.trust_level,
+            version=row.version,
+            score=scores.get(row.memory_id, 0.0),
+            source_type=row.source_type,
+        )
+        for row in pack.items
+    ]
+    return SuccessResponse(data=MemoryRecallOut(items=items, trace=pack.trace), msg="召回成功")
 
 
 @MemoryRouter.get("/stats", summary="记忆统计", response_model=ResponseSchema[MemoryStatsOut])

@@ -250,6 +250,9 @@ async def _recommend(**kwargs) -> dict:
                 "matched_on": item.matched_on,
                 "historical_usage": item.historical_usage,
                 "strategy_refs": item.strategy_refs,
+                # 推荐依据与风险随工具结果返回，回答里才能说清「为什么是它」。
+                "basis": item.basis,
+                "risks": item.risks,
             }
             for item in result.recommendations
         ]

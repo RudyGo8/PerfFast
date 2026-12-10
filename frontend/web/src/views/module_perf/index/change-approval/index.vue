@@ -19,60 +19,19 @@
     </ElCard>
 
     <template v-else>
-      <!-- 第一排：指标审批汇总（仅系统管理员 / 总裁办运营） -->
-      <section v-if="canViewSummary">
-        <div class="change-stat-title">{{ t("module_perf.index.change.summaryTitle") }}</div>
-        <div class="change-stat-grid">
-          <button
-            v-for="card in summaryCards"
-            :key="card.key"
-            type="button"
-            class="change-stat-card"
-            :class="{ 'is-active': card.active }"
-            @click="drillSummary(card.key)"
-          >
-            <span class="change-stat-label">{{ card.label }}</span>
-            <span class="change-stat-value">{{ card.value }}</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- 第二排：我的审批 -->
-      <section>
-        <div class="change-stat-title">{{ t("module_perf.index.change.myApprovalTitle") }}</div>
-        <div class="change-stat-grid change-stat-grid--mine">
-          <button
-            v-for="card in myCards"
-            :key="card.key"
-            type="button"
-            class="change-stat-card"
-            :class="{ 'is-active': card.active }"
-            @click="drillMine(card.key)"
-          >
-            <span class="change-stat-label">{{ card.label }}</span>
-            <span class="change-stat-value">{{ card.value }}</span>
-          </button>
-        </div>
-      </section>
-
-      <ElCard class="fa-card-xs mt-0" shadow="hover">
-        <ElTabs :model-value="activeTab" @tab-change="handleTabChange">
-          <ElTabPane v-for="tab in tabs" :key="tab.name" :name="tab.name">
-            <template #label>
-              <span class="change-tab-label">
-                {{ tab.label }}
-                <span
-                  v-if="tab.count"
-                  class="change-tab-count"
-                  :class="{ 'is-hot': tab.name === 'todo' }"
-                >
-                  {{ tab.count }}
-                </span>
-              </span>
-            </template>
-          </ElTabPane>
-        </ElTabs>
-      </ElCard>
+      <FaStatGroup
+        v-if="canViewSummary"
+        class="mb-3 shrink-0"
+        :title="t('module_perf.index.change.summaryTitle')"
+        :items="summaryCards"
+        @select="drillSummary"
+      />
+      <FaStatGroup
+        class="mb-3 shrink-0"
+        :title="t('module_perf.index.change.myApprovalTitle')"
+        :items="viewCards"
+        @select="handleTabChange"
+      />
 
       <FaSearchBar
         v-show="showSearchBar"
@@ -515,8 +474,6 @@ import {
   ElInput,
   ElMessage,
   ElResult,
-  ElTabPane,
-  ElTabs,
   ElTag,
   ElTimeline,
   ElTimelineItem,
@@ -552,29 +509,6 @@ const canViewAllTab = computed(
     (userStore.basicInfo.roles ?? []).some((role) => ALL_TAB_ROLES.has(role?.code ?? ""))
 );
 
-const tabs = computed<{ name: TabName; label: string; count: number }[]>(() => {
-  const entries = [
-    {
-      name: "todo" as TabName,
-      label: t("module_perf.index.change.tabTodo"),
-      count: stats.value.todo,
-    },
-    {
-      name: "done" as TabName,
-      label: t("module_perf.index.change.tabDone"),
-      count: stats.value.done,
-    },
-    { name: "cc" as TabName, label: t("module_perf.index.change.tabCc"), count: stats.value.cc },
-  ];
-  if (canViewAllTab.value) {
-    entries.push({
-      name: "all" as TabName,
-      label: t("module_perf.index.change.tabAllRecords"),
-      count: stats.value.total,
-    });
-  }
-  return entries;
-});
 const activeTab = ref<TabName>("todo");
 
 const summaryCards = computed(() => [
@@ -588,42 +522,43 @@ const summaryCards = computed(() => [
     key: "in_review",
     label: t("module_perf.index.change.statInReview"),
     value: stats.value.in_review,
+    theme: "data" as const,
     active: activeTab.value === "all" && searchForm.value.status_group === "in_review",
   },
   {
     key: "approved",
     label: t("module_perf.index.change.statApproved"),
     value: stats.value.approved,
+    tone: "success" as const,
     active: activeTab.value === "all" && searchForm.value.status_group === "approved",
   },
   {
     key: "rejected",
     label: t("module_perf.index.change.statRejected"),
     value: stats.value.rejected,
+    tone: "danger" as const,
     active: activeTab.value === "all" && searchForm.value.status_group === "rejected",
   },
 ]);
 
-const myCards = computed(() => [
-  {
-    key: "todo" as TabName,
-    label: t("module_perf.index.change.tabTodo"),
-    value: stats.value.todo,
-    active: activeTab.value === "todo",
-  },
-  {
-    key: "done" as TabName,
-    label: t("module_perf.index.change.tabDone"),
-    value: stats.value.done,
-    active: activeTab.value === "done",
-  },
-  {
-    key: "cc" as TabName,
-    label: t("module_perf.index.change.tabCc"),
-    value: stats.value.cc,
-    active: activeTab.value === "cc",
-  },
-]);
+const viewCards = computed(() => {
+  const labels = { todo: "tabTodo", done: "tabDone", cc: "tabCc" } as const;
+  const items = (["todo", "done", "cc"] as const).map((key) => ({
+    key: key as TabName,
+    label: t(`module_perf.index.change.${labels[key]}`),
+    value: stats.value[key],
+    active: activeTab.value === key,
+  }));
+  if (canViewAllTab.value && !canViewSummary.value) {
+    items.push({
+      key: "all",
+      label: t("module_perf.index.change.tabAllRecords"),
+      value: stats.value.total,
+      active: activeTab.value === "all",
+    });
+  }
+  return items;
+});
 
 interface ChangeSearchForm {
   change_type?: TypeFilter;
@@ -863,14 +798,8 @@ function drillSummary(key: string) {
   void handleTabChange("all");
 }
 
-/** 点第二排：切到对应的我的视角 */
-function drillMine(key: TabName) {
-  activeTab.value = key;
-  void handleTabChange(key);
-}
-
-async function handleTabChange(name: string | number) {
-  activeTab.value = name as TabName;
+async function handleTabChange(name: TabName) {
+  activeTab.value = name;
   replaceSearchParams(searchParams());
   await getData();
 }
@@ -1364,28 +1293,6 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
 </script>
 
 <style scoped>
-.change-tab-label {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.change-tab-count {
-  min-width: 18px;
-  padding: 0 5px;
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-  color: var(--el-text-color-regular);
-  text-align: center;
-  background: var(--el-fill-color);
-  border-radius: 9px;
-}
-
-.change-tab-count.is-hot {
-  color: #fff;
-  background: var(--el-color-danger);
-}
-
 .ai-precheck {
   display: flex;
   flex-direction: column;
@@ -1502,66 +1409,5 @@ function statusTag(status: PerfIndexChangeStatus): "info" | "warning" | "success
   .diff-split {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-/* 统计卡：两排分组，卡片可点击下钻，选中态高亮 */
-/* 分组小标题：全库汇总 / 我的审批 */
-.change-stat-title {
-  margin-bottom: 8px;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-  color: var(--el-text-color-primary);
-}
-
-.change-stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.change-stat-grid--mine {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.change-stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  align-items: flex-start;
-  padding: 14px 18px;
-  text-align: left;
-  cursor: pointer;
-  background: var(--default-box-color);
-  border: 1px solid var(--fa-card-border);
-  border-radius: calc(var(--custom-radius) + 2px);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.change-stat-card:hover,
-.change-stat-card:focus-visible {
-  outline: none;
-  border-color: var(--el-color-primary);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 6%);
-}
-
-.change-stat-card.is-active {
-  border-color: var(--el-color-primary);
-  box-shadow: inset 0 0 0 1px var(--el-color-primary);
-}
-
-.change-stat-label {
-  font-size: var(--font-size-data);
-  line-height: var(--line-height-data);
-  color: var(--el-text-color-secondary);
-}
-
-.change-stat-value {
-  font-size: var(--font-size-h1);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-h1);
-  color: var(--el-text-color-primary);
 }
 </style>

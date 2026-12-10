@@ -23,7 +23,7 @@ import type {
   TooltipComponentOption,
 } from "echarts";
 // 引入柱状、折线和饼图常用图表
-import { BarChart, CustomChart, LineChart, PieChart, RadarChart } from "echarts/charts";
+import { BarChart, CustomChart, GaugeChart, LineChart, PieChart, RadarChart } from "echarts/charts";
 // 引入标题，提示框，直角坐标系，数据集，内置数据转换器组件，
 import {
   DataZoomComponent,
@@ -48,6 +48,7 @@ echarts.use([
   LineChart,
   PieChart,
   CustomChart,
+  GaugeChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -192,7 +193,10 @@ function themedOptions() {
 
 function render() {
   if (!active || !chartRef.value || (!dirty && chartInstance)) return;
-  if (!chartInstance) chartInstance = echarts.init(chartRef.value);
+  if (!chartInstance) {
+    if (!chartRef.value.clientWidth || !chartRef.value.clientHeight) return;
+    chartInstance = echarts.init(chartRef.value);
+  }
   const options = themedOptions();
   if (props.replaceMerge)
     chartInstance.setOption(options, {
@@ -221,7 +225,9 @@ function activate() {
       if (width === observedWidth && height === observedHeight) return;
       observedWidth = width;
       observedHeight = height;
-      chartInstance?.resize();
+      if (!width || !height) return;
+      if (chartInstance) chartInstance.resize();
+      else render();
     });
     observer.observe(chartRef.value);
   }
@@ -239,22 +245,23 @@ function activate() {
 
 /** 首屏外/隐藏容器里的图表延后到进入视口再初始化，避免和首屏渲染抢主线程 */
 function activateWhenVisible() {
-  if (active || visibleOnce || !chartRef.value) return;
+  if (active || visibleOnce || visibilityObserver || !chartRef.value) return;
   if (typeof IntersectionObserver === "undefined") {
     activate();
     return;
   }
-  visibilityObserver ??= new IntersectionObserver(
+  const observer = new IntersectionObserver(
     (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      visibilityObserver?.disconnect();
+      if (visibilityObserver !== observer || !entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
       visibilityObserver = undefined;
       activate();
     },
     // 严格按视口判断：首屏外图表不初始化，滚动到可见时再渲染
     { rootMargin: "0px" }
   );
-  visibilityObserver.observe(chartRef.value);
+  visibilityObserver = observer;
+  observer.observe(chartRef.value);
 }
 
 watch(
@@ -270,17 +277,17 @@ onActivated(() => {
   if (visibleOnce) activate();
   else activateWhenVisible();
 });
-onDeactivated(() => {
-  active = false;
-  observer?.disconnect();
-  themeObserver?.disconnect();
-});
-onBeforeUnmount(() => {
+function disconnectObservers() {
   active = false;
   observer?.disconnect();
   themeObserver?.disconnect();
   visibilityObserver?.disconnect();
   visibilityObserver = undefined;
+}
+
+onDeactivated(disconnectObservers);
+onBeforeUnmount(() => {
+  disconnectObservers();
   chartInstance?.dispose();
   chartInstance = null;
 });

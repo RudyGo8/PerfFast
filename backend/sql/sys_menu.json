@@ -2872,7 +2872,7 @@
         ]
       },
       {
-        "name": "向量知识库",
+        "name": "制度知识库",
         "type": 2,
         "order": 4,
         "permission": "module_ai:rag:query",
@@ -2884,11 +2884,11 @@
         "keep_alive": true,
         "hidden": false,
         "always_show": false,
-        "title": "向量知识库",
+        "title": "制度知识库",
         "params": null,
         "affix": false,
         "redirect": null,
-        "description": "pgvector 向量知识库：文本入库、混合检索、来源引用",
+        "description": "制度原文入库、条款检索与版本治理（按权限过滤，只引用现行有效制度）",
         "children": [
           {
             "name": "检索知识库",

@@ -32,7 +32,7 @@ from app.modules.perf.constants import (
     ROLE_EDITOR,
     ROLE_PRESIDENT_OFFICE_OPS,
 )
-from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
+from app.modules.perf.org.scope import resolve_scope_dept_ids, roles_for_department
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 
@@ -124,10 +124,10 @@ class ContractTrackingService:
         if scope is not None and dept_id not in scope:
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
 
-    async def _assert_write_role(self) -> None:
+    async def _assert_write_role(self, dept_id: int, period_id: int) -> None:
         if has_admin_privilege(self.auth):
             return
-        codes = await get_user_role_codes(self.auth, self.db)
+        codes = await roles_for_department(self.auth, self.db, dept_id, period_id, MODULE_QUARTERLY_TRACKING)
         if not codes & TRACKING_WRITE_ROLES:
             raise CustomException(msg="仅被考核人、授权编辑者或运营可填报季度跟踪", code=RET.FORBIDDEN.code)
 
@@ -259,9 +259,9 @@ class ContractTrackingService:
         )
 
     async def save(self, data: ContractTrackingSaveSchema) -> ContractTrackingOutSchema:
-        await self._assert_write_role()
         period = await self._period(data.period_code)
         dept = await self._dept(data.dept_id)
+        await self._assert_write_role(dept.id, period.id)
         await self._assert_scope(dept.id, period.id)
         options = _quarter_options(period)
         if options and data.quarter not in options:

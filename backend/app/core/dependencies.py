@@ -177,40 +177,26 @@ async def _authenticate(
     from app.modules.perf.org.identity_service import IdentityService
     from app.modules.perf.org.scope import EffectiveIdentity
 
-    # 管理员身份只在没有业务身份时补位为默认；有业务身份的管理员仍需显式切换。
     auth = AuthSchema(user=user, session_id=session_id, is_admin=is_admin_account(user_obj))
 
-    raw_identity = user_info.get("identity")
-    service = IdentityService(auth, db)
-    missing_identity = "identity" not in user_info
-    # 会话里是 `{"kind": "none"}` 说明登录时还没有业务身份；角色可能是登录后才授予的，
-    # 不在这里补算，账号会一直停在「无」（业务菜单只剩工作台），直到重新登录。
-    # 管理员与普通账号同一口径；解析后仍无业务身份时不重写会话，避免无角色账号每请求写一次 Redis。
-    unidentified = isinstance(raw_identity, dict) and raw_identity.get("kind") == "none"
-    if missing_identity or unidentified:
-        default_identity = await service.default_identity()
-        if missing_identity or default_identity.get("kind") != "none":
-            try:
-                raw_identity = await service._update_session_identity(
-                    redis, default_identity, initialize=missing_identity,
-                )
-            except CustomException as exc:
-                # 并发请求可能已抢先写入同一会话；本次请求按解析出的默认身份继续
-                if exc.code != RET.CONFLICT.code:
-                    raise
-                raw_identity = default_identity
-    auth.identity = raw_identity if isinstance(raw_identity, dict) else {}
+    # 只有显式调用旧版身份接口的客户端保留单角色会话。已有浏览器会话中的
+    # 自动选中身份不再收窄授权，每次请求都按数据库中的有效角色重新计算。
+    raw_identity = user_info.get("identity") if user_info.get("legacy_identity_override") else None
+    auth.identity = raw_identity if isinstance(raw_identity, dict) else None
     identity = EffectiveIdentity.parse(auth.identity)
-    # 只校验当前身份是否仍授予，不构建完整身份列表（认证链路的每请求开销）
-    active = bool(identity) and await service.is_active(identity)
+    active = identity is not None and await IdentityService(auth, db).is_active(identity)
+    identity_role_code = identity.role_code if active else ("" if auth.identity is not None else None)
+    if auth.identity is None:
+        auth.role_permissions = {
+            role.code: frozenset(
+                menu.permission for menu in role.menus
+                if menu.permission and menu.status == 0 and not menu.is_deleted
+            )
+            for role in user_obj.roles
+            if role.status == 0 and not role.is_deleted and role.duty_code is not None
+        }
     auth.permissions, auth.menu_ids = LoginService._collect_permissions(
-        user_obj, identity_role_code=identity.role_code if active and identity else "",
-    )
-    # 数据权限范围直接取本次已加载的角色，避免每个 Permission 查询再重复查一次角色表；
-    # 角色仍来自本次请求的数据库读取，权限变更的实时性不变。
-    raw_identity_dict = auth.identity if isinstance(auth.identity, dict) else None
-    identity_role_code = (
-        raw_identity_dict.get("role_code") if raw_identity_dict is not None else None
+        user_obj, identity_role_code=identity_role_code,
     )
     auth.data_scopes = {
         int(role.data_scope)
@@ -219,12 +205,12 @@ async def _authenticate(
         and not role.is_deleted
         and bool(role.system_scope_enabled)
         and (
-            raw_identity_dict is None
+            auth.identity is None
             or role.duty_code is None
             or role.code == identity_role_code
         )
     }
-    if not active:
+    if auth.identity is not None and not active:
         auth.permissions = [perm for perm in auth.permissions if not perm.startswith("module_perf:") or perm == "module_perf:dashboard:query"]
     return auth
 
@@ -267,10 +253,20 @@ class AuthPermission:
         if user.id is None:
             return auth
 
+        if auth.role_permissions is not None and _requires_business_permission(self.permissions):
+            permitted = auth.roles_granting(*self.permissions)
+            # Administrative access can browse and maintain data. Workflow actions still use
+            # business role grants, even for an account that also administers the system.
+            if not auth.is_admin or any(
+                permission.rsplit(":", 1)[-1] in {"approve", "submit", "sign"}
+                for permission in self.permissions
+            ):
+                auth = auth.model_copy(update={"allowed_role_codes": permitted})
+
         if auth.is_admin and (
-            is_admin_identity(auth) or not _requires_business_permission(self.permissions)
+            auth.identity is None or is_admin_identity(auth) or not _requires_business_permission(self.permissions)
         ):
-            # 管理员全权只在管理员身份显式生效后放开；未生效时仅保留非绩效域与工作台入口。
+            # 管理权限与具体业务操作的角色范围由服务层分别校验。
             return auth
 
         if not self.permissions:

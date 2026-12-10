@@ -321,6 +321,11 @@ class Settings(BaseSettings):
     INDEX_SEMANTIC_HIGH_THRESHOLD: float = 0.8  # 高度相似下限
     INDEX_SEMANTIC_DUPLICATE_THRESHOLD: float = 0.72  # 语义查重阈值（进入查重结果的最小相似度）
     INDEX_SEARCH_CANDIDATE_LIMIT: int = 500  # 单次语义检索的结构化候选上限（超出时按相关度截断并告警）
+    # 推荐排序权重（逗号分隔 key=value）：可配置、可解释，不冒充「已验证的最优权重」。
+    INDEX_RECOMMEND_WEIGHTS: str = (
+        "base=0.2,keyword=1,dept=2,history=1.5,strategy=2,semantic=5,profile=2.5,memory=1.5,knowledge=1,gap=1"
+    )
+    INDEX_RECOMMEND_CONTEXT_ENABLE: bool = True  # 推荐是否读取档案/记忆/制度条款（关闭后只用业务数据）
     # 健康度：规则版本与扣分权重固定、可追溯；不在工具或模型里临时调参。
     INDEX_HEALTH_RULE_VERSION: str = "index-health/v1"
     # 七个治理维度的权重（逗号分隔 key=value）；缺失的维度回落到代码内默认权重。
@@ -377,6 +382,28 @@ class Settings(BaseSettings):
     RAG_CHUNK_OVERLAP: int = 100  # 子块重叠字符数
     RAG_PARENT_CHUNK_SIZE: int = 2400  # 父块目标字符数
     RAG_TENANT_ID: str = "default"  # 默认租户/项目隔离标识
+
+    # ================================================= #
+    # ******************* 制度知识库 ******************* #
+    # ================================================= #
+    KNOWLEDGE_ENABLE: bool = True  # 制度知识库总开关；关闭时检索直接返回未启用
+    KNOWLEDGE_TENANT_ID: str = "knowledge"  # 知识库向量租户标识（与指标语义库分开）
+    KNOWLEDGE_DOC_MAX_MB: int = 30  # 单份制度文档上传大小上限（MB）
+    KNOWLEDGE_DOC_INLINE_MAX_MB: int = 5  # 不超过该体积同步解析入库，超过走持久任务
+    KNOWLEDGE_DOC_MAX_PAGES: int = 300  # PDF 最大解析页数
+    KNOWLEDGE_DOC_TIMEOUT_SECONDS: float = 180  # 单份文档解析+入库总超时
+    KNOWLEDGE_DOC_PARSER: str = "light"  # light=pypdf/openpyxl；docling=可选重型解析器
+    KNOWLEDGE_DOC_SCAN_LIMIT: int = 1000  # 单次权限过滤扫描的文档上限（按更新时间倒序）
+    KNOWLEDGE_TOP_K: int = 5  # 默认召回条款数
+    KNOWLEDGE_CANDIDATE_LIMIT: int = 300  # 关键词预筛后参与打分的候选条款上限
+    KNOWLEDGE_CONTEXT_MAX_CHARS: int = 4000  # 注入回答的制度原文总字符预算
+    KNOWLEDGE_VECTOR_ENABLE: bool = True  # 是否建/用稠密向量；关闭或服务不可用时只用关键词
+    KNOWLEDGE_EMBEDDING_RESTRICTED: bool = False  # restricted 文档是否允许送外部 Embedding 服务
+    # 图片解析：OCR 本地执行，视觉模型会把图片发送到外部服务，必须显式开启才生效。
+    KNOWLEDGE_OCR_ENABLE: bool = False  # 是否启用本地 OCR（依赖 pytesseract + tesseract 可执行文件）
+    KNOWLEDGE_VISION_ENABLE: bool = False  # 是否允许把图片发送给视觉模型（需显式授权外部传输）
+    KNOWLEDGE_VISION_MODEL: str = ""  # 视觉模型名；留空复用 OPENAI_MODEL
+    KNOWLEDGE_VISION_TIMEOUT_SECONDS: float = 60  # 单张图片视觉解析超时
 
     @model_validator(mode="after")
     def _merge_localhost_hosts(self) -> "Settings":

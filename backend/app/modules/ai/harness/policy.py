@@ -30,5 +30,10 @@ async def load_principal(user_id: int) -> Principal:
         )
         permissions, menu_ids = LoginService._collect_permissions(permission_user)
         return Principal(
-            user.id, user.username, frozenset(permissions), user.is_superuser, frozenset(menu_ids)
+            user.id,
+            user.username,
+            frozenset(permissions),
+            user.is_superuser,
+            frozenset(menu_ids),
+            dept_id=user.dept_id,
         )

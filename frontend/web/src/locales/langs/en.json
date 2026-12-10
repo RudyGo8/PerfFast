@@ -82,6 +82,10 @@
       "description": "More configurations"
     }
   },
+  "cards": {
+    "empty": "No data",
+    "error": "Unable to load chart data"
+  },
   "common": {
     "tips": "Prompt",
     "retry": "Retry",
@@ -1595,9 +1599,8 @@
       },
       "library": {
         "total": "{total} records",
-        "effectiveTotal": "Effective indicators",
-        "effectiveCaption": "Currently effective",
-        "typeDistribution": "Indicator types",
+        "effectiveTotal": "Effective indicators matching filters",
+        "typeDistribution": "Type distribution across all effective indicators",
         "typeStrategy": "Strategy",
         "typeFinance": "Finance",
         "typeBusiness": "Business",
@@ -1961,6 +1964,22 @@
         "party_b_signed": "Signed by party B",
         "both_signed": "Signed by both parties",
         "sign_rejected": "Signature rejected"
+      },
+      "filter": {
+        "period": "Period",
+        "periodAll": "All periods",
+        "approvalStatus": "Approval status",
+        "approvalStatusAll": "All approval statuses",
+        "signStatus": "Signature status",
+        "signStatusAll": "All signature statuses",
+        "dept": "Department",
+        "deptAll": "All departments",
+        "partyA": "Signing Party A",
+        "partyAAll": "All Party A",
+        "partyB": "Signing Party B",
+        "partyBAll": "All Party B",
+        "signer": "Department / signer",
+        "signerPlaceholder": "Enter department / Party B / Party A..."
       }
     },
     "contractAi": {
@@ -1968,6 +1987,7 @@
       "tabRecommend": "Recommendations",
       "tabCheck": "Configuration check",
       "tabDocument": "Document import",
+      "tabProfile": "Profiles",
       "keywordPlaceholder": "Optional business topic or metric keyword",
       "recommend": "Recommend metrics",
       "draftCount": "{count} draft rows",
@@ -2045,7 +2065,22 @@
       "briefFailed": "Brief generation failed",
       "retry": "Retry",
       "briefGenerating": "Generating in background…",
-      "briefEmpty": "Generate the brief on demand; statistics and rules do not call the model",
+      "briefEmpty": "No brief yet; click Generate brief to retry",
+      "briefLoading": "Loading the deterministic brief…",
+      "modeNode": "Current node: {node}",
+      "modeNotHandler": "This identity is not the handler of the node",
+      "modeCapabilities": "{count} review capabilities",
+      "peerTitle": "Peer organization benchmark ({type} · {period})",
+      "peerCounts": "{orgs} comparable organizations; metric count this contract {current} / median {median} ({min}–{max})",
+      "peerTarget": "This contract {current}; peers {peers}",
+      "peerOnly": "Metrics peers have but this contract does not: {names}",
+      "opinionTitle": "Historical EMT review opinions ({total})",
+      "opinionRound": "round {round}",
+      "opinionResubmitted": "Resubmitted",
+      "opinionAdjusted": "Targets changed later",
+      "opinionFinal": "Final status: {status}",
+      "actionApprove": "Approve",
+      "actionReject": "Reject",
       "dept": "Department",
       "period": "Period",
       "statusLabel": "Approval status",
@@ -2061,11 +2096,56 @@
       "opinionFilled": "Added to the opinion draft; edit before submitting",
       "readOnlyHint": "The drafting assistant is available only for draft or rejected contracts",
       "viewReview": "Rule review",
-      "taskTimeout": "Parsing is still running after 60 seconds; retry or cancel later"
+      "taskTimeout": "Parsing is still running after 60 seconds; retry or cancel later",
+      "basisLabel": "Basis",
+      "basisSource": {
+        "keyword": "Keyword",
+        "dept": "Department",
+        "history": "History",
+        "strategy": "Strategy",
+        "semantic": "Semantic",
+        "profile": "Profile",
+        "memory": "Memory",
+        "knowledge": "Policy",
+        "gap": "Gap"
+      },
+      "riskLabel": "Risks: {values}",
+      "scopeAll": "All",
+      "scopePersonal": "Personal",
+      "scopeDept": "Department",
+      "profileTitle": "Title",
+      "profileSummary": "Summary",
+      "profileScope": "Scope",
+      "profileDept": "Department ID",
+      "profileVersion": "v{version}",
+      "profileStatus": {
+        "active": "Active",
+        "expired": "Expired",
+        "archived": "Archived"
+      },
+      "profileUpdated": "Created by {by} · updated {time}",
+      "profileAttachments": "Attachments {count}",
+      "profileEmpty": "No profiles yet",
+      "profileCreate": "New profile",
+      "profileEdit": "Edit",
+      "profileArchive": "Archive",
+      "profileDelete": "Delete",
+      "profileEffectiveDate": "Effective date",
+      "profileExpiresAt": "Expires at",
+      "fieldDuty": "Role / department duties",
+      "fieldGoals": "Goals",
+      "fieldFocus": "Business focus",
+      "fieldExperience": "Past experience",
+      "fieldProcesses": "Core processes",
+      "fieldStrategy": "Strategy alignment",
+      "saved": "Profile saved",
+      "archived": "Profile archived",
+      "deleted": "Profile deleted",
+      "confirmArchive": "Archive profile \"{title}\"?",
+      "confirmDelete": "Delete profile \"{title}\"? This cannot be undone."
     },
     "contractTarget": {
       "period": "Period",
-      "periodNeverLocked": "Never locked",
       "dept": "Department",
       "emt": "Responsible EMT",
       "status": "Approval status",
@@ -2075,19 +2155,12 @@
       "addTarget": "+ Add non-library indicator",
       "fromLibrary": "Pick from library",
       "aiAssistant": "AI indicator assistant",
-      "lockMatrixTitle": "Field lock matrix (4 sources × 7 fields)",
       "sourceLabel": "Source",
       "source": {
         "manual": "Manual",
         "library": "Standard library",
         "ai": "AI suggestion",
         "strategy": "Strategy"
-      },
-      "lock": {
-        "edit": "Editable",
-        "locked": "Locked",
-        "readonly": "Read only",
-        "fixed": "Fixed"
       },
       "strategyRowStyle": "Strategy rows: orange left bar and tinted background, locked and not deletable",
       "col": {
@@ -2112,6 +2185,7 @@
       },
       "footerTotal": "Total weight",
       "readOnly": "Read-only (not editable in current status)",
+      "statusReadOnly": "Current status: {status}. This contract is read-only.",
       "fromStrategy": "Sync strategy targets",
       "partyB": "Party B (department head)",
       "rejectNoticeTitle": "Approval rejected",
@@ -2144,17 +2218,13 @@
       "libraryCategory": "Category",
       "libraryEmpty": "No matching index",
       "librarySelected": "{count} selected",
-      "strategyTitle": "Import strategy targets",
       "strategyAutoHint": "Strategy targets are imported from the department's L2 strategies; name/type/dimension/target/weight are locked and rows cannot be deleted. Maintain the linkage in Strategy Map.",
-      "strategyEmpty": "No strategy targets for this department",
-      "strategyDuplicate": "Selected strategy targets already exist",
       "search": "Search",
       "cancel": "Cancel",
       "confirm": "Confirm",
       "emptyTargets": "No targets. Add one or import from the index library / strategy.",
       "targetsTitle": "Contract targets",
       "itemCount": "{count} items",
-      "fieldRules": "Field rules",
       "columnSettings": "Columns",
       "lockedTip": "Locked by the indicator source; adjust it at the source",
       "group": {
@@ -2181,6 +2251,7 @@
         "compiling": "In progress",
         "bpDone": "BP done",
         "submitReady": "Ready to submit",
+        "readyForPartyB": "Ready for Party B to submit",
         "weightPending": "Weight unbalanced"
       },
       "attribute": {
@@ -2192,7 +2263,11 @@
       "nameLocked": "Name locked",
       "notDeletable": "Not deletable",
       "dataSourcePlaceholder": "Select data source department",
-      "emptyGuide": "No contract targets for this department and period yet — choose an indicator source above to start."
+      "emptyGuide": "No contract targets for this department and period yet — choose an indicator source above to start.",
+      "manualHint": "Saved rows are tagged as manually added and automatically sink to the P3 pending index library.",
+      "fieldRequired": "This field is required",
+      "strategySynced": "Synced {count} strategy targets",
+      "strategyUpToDate": "Strategy targets are up to date; repeated syncs create no duplicates"
     },
     "contractApproval": {
       "chain": {
@@ -2332,8 +2407,6 @@
       "signPartyB": "Party B signs"
     },
     "pendingSign": {
-      "statusAll": "Signature status",
-      "searchPlaceholder": "Department / signer",
       "dept": "Department",
       "period": "Period",
       "signStatus": "Signature status",
@@ -2372,19 +2445,9 @@
       "rejectReasonPlaceholder": "Describe the rejection reason and required changes...",
       "rejectReasonRequired": "Rejection reason is required",
       "rejectSuccess": "Rejected; the contract is returned to the President's Office operations",
-      "rejectFailed": "Rejection failed, please retry",
-      "tab": {
-        "all": "All pending",
-        "pendingInit": "Pending initiation",
-        "pendingB": "Pending Party B",
-        "pendingA": "Pending Party A",
-        "pendingRejected": "Rejected"
-      },
-      "mineOnly": "Only my items"
+      "rejectFailed": "Rejection failed, please retry"
     },
     "myContract": {
-      "periodAll": "Period",
-      "signStatusAll": "Signature status",
       "period": "Period",
       "dept": "Department",
       "targets": "Indicators",
@@ -2420,8 +2483,6 @@
       "amendAtLeastOne": "Change at least one target",
       "amendWeightInvalid": "Total weight after change must be 100%",
       "amendOldEmpty": "(empty)",
-      "approvalStatusAll": "Approval status",
-      "keywordPlaceholder": "Department / signer",
       "trackingTitle": "Quarterly tracking",
       "trackingQuarter": "Quarter",
       "trackingLocked": "Quarter ended; read-only",
@@ -2445,9 +2506,6 @@
       "trackingSubmitted": "Quarterly tracking submitted"
     },
     "contractSummary": {
-      "filterPeriod": "Period",
-      "filterDept": "Department",
-      "filterStatus": "Approval status",
       "incompleteOnly": "Only incomplete departments",
       "remind": "Remind",
       "launch": "Launch evaluation",
@@ -2496,7 +2554,6 @@
         "ceo": "CEO"
       },
       "empty": "No contract data for the current filters",
-      "filterKeyword": "Department / owner",
       "exportEmpty": "No data to export",
       "exportSuccess": "Exported {count} contracts",
       "exportFailed": "Export failed, please retry",
@@ -2508,8 +2565,6 @@
         "signed": "Signed",
         "rejected": "Rejected"
       },
-      "filterSignStatus": "Signature status",
-      "legacyOnly": "Legacy in-flight only",
       "transferTitle": "Transfer owner",
       "transferOwner": "Select the new owner",
       "transferReason": "Reason (required)",
@@ -3350,6 +3405,10 @@
         "yearTrackingTarget": "Full-year tracking target"
       },
       "tracking": {
+        "progressBreakdown": "Progress breakdown",
+        "currentPageStats": "Current page · reported strategies only",
+        "filteredTotal": "Filtered strategies",
+        "reportedOnPage": "Reported on this page",
         "q1": "Q1",
         "q2": "Q2",
         "q3": "Q3",

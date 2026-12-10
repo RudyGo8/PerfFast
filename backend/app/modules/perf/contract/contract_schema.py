@@ -466,7 +466,7 @@ class ContractQueryParam(BaseModel):
 class ContractPendingSignQueryParam(BaseModel):
     """待签约列表查询条件。"""
 
-    tab: Literal["all", "pending_init", "pending_b", "pending_a", "pending_rejected"] = Field(default="all", description="签约阶段页签")
+    tab: Literal["all", "pending_init", "pending_b", "pending_a", "pending_rejected", "signed"] = Field(default="all", description="签约状态筛选")
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")

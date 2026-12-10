@@ -175,8 +175,12 @@ class MemoryRetriever:
         *,
         limit: int | None = None,
         max_chars: int | None = None,
+        touch: bool = True,
     ) -> MemoryPack:
-        """检索并渲染；无命中、来源无效或没有记忆时直接返回空包，不调用模型。"""
+        """检索并渲染；无命中、来源无效或没有记忆时直接返回空包，不调用模型。
+
+        ``touch=False`` 用于只读召回接口（如个性化推荐），不记录使用次数。
+        """
         if not settings.AI_MEMORY_ENABLE or not (query or "").strip():
             return MemoryPack()
         limit = max(1, min(limit or settings.AI_MEMORY_RETRIEVE_LIMIT, 20))
@@ -221,7 +225,7 @@ class MemoryRetriever:
         scored = self._score(verified, terms, vector)
         score_of = {row.memory_id: score for row, score in scored[:limit]}
         block, rendered = render_block([row for row, _ in scored[:limit]], max_chars=max_chars)
-        if rendered:
+        if rendered and touch:
             await self._touch([row.memory_id for row in rendered])
         trace = MemoryTrace(
             retrieved=len(rows),

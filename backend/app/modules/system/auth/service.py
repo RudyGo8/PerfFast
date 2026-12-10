@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET, RedisInitKeyConfig
 from app.config.setting import settings
-from app.core.base_schema import AuthSchema, CoreUserSchema, JWTOutSchema, JWTPayloadSchema
+from app.core.base_schema import AuthSchema, JWTOutSchema, JWTPayloadSchema
 from app.core.database import async_db_session
 from app.core.exceptions import CustomException
 from app.core.logger import logger
@@ -405,14 +405,7 @@ class LoginService:
 
         now = datetime.now()
 
-        from app.modules.perf.org.identity_service import IdentityService
-
-        # 管理员与普通账号一样走默认身份解析：未命中业务身份时落 `{"kind": "none"}`，
-        # 管理员身份需要显式切换才生效。
-        identity = await IdentityService(
-            AuthSchema(user=CoreUserSchema.model_validate(user)), db
-        ).default_identity()
-        permissions, menu_ids = cls._collect_permissions(user, identity_role_code=(identity or {}).get("role_code", ""))
+        permissions, menu_ids = cls._collect_permissions(user)
 
         session_dict = LoginService._build_session_dict(
             user=user,
@@ -425,7 +418,6 @@ class LoginService:
             login_type=login_type,
         )
         # 会话创建时间（UTC）：滑动续期的绝对存活上限判据，见 dependencies._authenticate
-        session_dict["identity"] = identity
         session_dict["created_at"] = datetime.now(UTC).isoformat()
         session_info = json.dumps(session_dict, default=str)
 

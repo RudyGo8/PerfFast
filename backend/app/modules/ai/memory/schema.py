@@ -124,3 +124,24 @@ class MemoryTrace(BaseModel):
     vector_used: bool = False
     cited_ids: list[str] = Field(default_factory=list)
     items: list[MemoryTraceItem] = Field(default_factory=list)
+
+
+class MemoryRecallItem(BaseModel):
+    """只读召回结果：给个性化推荐等下游使用，不含向量与治理字段。"""
+
+    memory_id: str
+    title: str
+    content: str
+    kind: str
+    scope: str
+    trust_level: str
+    version: int
+    score: float = 0.0
+    source_type: str = ""
+
+
+class MemoryRecallOut(BaseModel):
+    """召回结果与计量；空列表表示当前身份没有可用记忆。"""
+
+    items: list[MemoryRecallItem] = Field(default_factory=list)
+    trace: MemoryTrace = Field(default_factory=MemoryTrace)

@@ -6,13 +6,7 @@
         <div class="flex flex-col gap-4 h-full min-h-0">
           <ElRow :gutter="16">
             <ElCol :span="24">
-              <ElCard shadow="hover" class="fa-card">
-                <template #header>
-                  <div class="flex items-center gap-2">
-                    <FaSvgIcon icon="ri:database-2-line" class="text-lg" />
-                    <h3>Redis监控信息</h3>
-                  </div>
-                </template>
+              <FaCard title="Redis监控信息">
                 <ElDescriptions :column="descColumns" border>
                   <ElDescriptionsItem label="Redis版本">
                     {{ cache.info?.redis_version || "-" }}
@@ -56,32 +50,32 @@
                     {{ cache.info?.instantaneous_output_kbps || 0 }}kps
                   </ElDescriptionsItem>
                 </ElDescriptions>
-              </ElCard>
+              </FaCard>
             </ElCol>
           </ElRow>
 
           <ElRow :gutter="16" class="flex-1 min-h-0">
             <ElCol :xs="24" :sm="12" class="mb-5">
-              <ElCard shadow="hover" class="fa-card flex-1 flex flex-col chart-card">
-                <template #header>
-                  <div class="flex items-center gap-2">
-                    <FaSvgIcon icon="ri:bar-chart-2-line" class="text-lg" />
-                    <h3>命令统计</h3>
-                  </div>
-                </template>
-                <div ref="commandstats" class="flex flex-1 items-center justify-center min-h-75" />
-              </ElCard>
+              <FaChartCard
+                title="命令统计"
+                :loading="monitorLoading"
+                :error="monitorError"
+                :empty="!cache.command_stats?.length"
+                min-height="300px"
+              >
+                <FaECharts :options="commandOptions" height="300px" inherit-theme />
+              </FaChartCard>
             </ElCol>
             <ElCol :xs="24" :sm="12" class="mb-5">
-              <ElCard shadow="hover" class="fa-card flex-1 flex flex-col chart-card">
-                <template #header>
-                  <div class="flex items-center gap-2">
-                    <FaSvgIcon icon="ri:pie-chart-2-line" class="text-lg" />
-                    <h3>内存信息</h3>
-                  </div>
-                </template>
-                <div ref="usedmemory" class="flex flex-1 items-center justify-center min-h-75" />
-              </ElCard>
+              <FaChartCard
+                title="内存信息"
+                :loading="monitorLoading"
+                :error="monitorError"
+                :empty="!cache.info?.used_memory_human"
+                min-height="300px"
+              >
+                <FaECharts :options="memoryOptions" height="300px" inherit-theme />
+              </FaChartCard>
             </ElCol>
           </ElRow>
         </div>
@@ -278,7 +272,7 @@ import CacheAPI, {
   type CacheMonitor,
   type RedisInfo,
 } from "@/api/module_monitor/cache";
-import { echarts } from "@/plugins/echarts";
+import type { EChartsOption } from "echarts";
 import { useWindowSize } from "@vueuse/core";
 
 // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
@@ -295,8 +289,8 @@ const loading = ref(true);
 const subLoading = ref(false);
 const nowCacheName = ref("");
 
-const commandstats = ref<HTMLElement | null>(null);
-const usedmemory = ref<HTMLElement | null>(null);
+const monitorLoading = ref(true);
+const monitorError = ref(false);
 const cache = ref<CacheMonitor>({
   info: {} as RedisInfo,
   command_stats: [],
@@ -307,9 +301,6 @@ const cacheForm = ref<CacheForm>({
   cache_key: "",
   cache_value: "",
 });
-
-let commandstatsInstance: echarts.ECharts | null = null;
-let usedmemoryInstance: echarts.ECharts | null = null;
 
 const resetCacheForm = () => {
   cacheKeys.value = [];
@@ -405,65 +396,42 @@ const handleClearCacheAll = async () => {
 };
 
 const getInfo = async () => {
+  monitorLoading.value = true;
+  monitorError.value = false;
   try {
-    loading.value = true;
     const response = await CacheAPI.getCacheInfo();
     cache.value = response.data.data || { info: {}, command_stats: [], db_size: 0 };
-    void initCharts();
   } catch (error: unknown) {
+    monitorError.value = true;
     if (import.meta.env.DEV) console.error("获取缓存监控数据失败:", error);
     ElMessage.error("获取缓存监控数据失败");
   } finally {
-    loading.value = false;
+    monitorLoading.value = false;
   }
 };
 
-/** 等待容器完成布局（路由过渡/首次渲染时 clientWidth/Height 可能为 0），避免 ECharts "Can't get DOM width or height" 警告 */
-const waitForSize = (el: HTMLElement): Promise<void> =>
-  new Promise((resolve) => {
-    const check = () => {
-      // 组件卸载后 template ref 置 null，此时 ref 不再指向 el，直接结束避免悬挂循环
-      if (
-        (commandstats.value !== el && usedmemory.value !== el) ||
-        (el.clientWidth > 0 && el.clientHeight > 0)
-      ) {
-        resolve();
-        return;
-      }
-      requestAnimationFrame(check);
-    };
-    check();
-  });
-
-const initCharts = async () => {
-  if (!commandstats.value || !usedmemory.value) return;
-  await Promise.all([waitForSize(commandstats.value), waitForSize(usedmemory.value)]);
-  if (!commandstats.value || !usedmemory.value) return; // 等待期间组件被卸载
-
-  commandstatsInstance = echarts.init(commandstats.value, "macarons");
-  usedmemoryInstance = echarts.init(usedmemory.value, "macarons");
-
-  commandstatsInstance.setOption({
-    tooltip: { trigger: "item", formatter: "{a} <br/>{b} : {c} ({d}%)" },
-    series: [
-      {
-        name: "命令",
-        type: "pie",
-        roseType: "radius",
-        radius: ["20%", "70%"],
-        center: ["50%", "50%"],
-        data: cache.value.command_stats || [],
-        animationEasing: "cubicInOut",
-        animationDuration: 1000,
-        label: {
-          fontSize: 14,
-        },
+const commandOptions = computed<EChartsOption>(() => ({
+  tooltip: { trigger: "item", formatter: "{a} <br/>{b} : {c} ({d}%)" },
+  series: [
+    {
+      name: "命令",
+      type: "pie",
+      roseType: "radius",
+      radius: ["20%", "70%"],
+      center: ["50%", "50%"],
+      data: cache.value.command_stats.map((item) => ({ ...item, value: Number(item.value) })),
+      animationEasing: "cubicInOut",
+      animationDuration: 1000,
+      label: {
+        fontSize: 14,
       },
-    ],
-  });
+    },
+  ],
+}));
 
+const memoryOptions = computed<EChartsOption>(() => {
   const usedMemory = cache.value.info?.used_memory_human || "0";
-  usedmemoryInstance.setOption({
+  return {
     tooltip: { formatter: `{b} <br/>{a} : ${usedMemory}` },
     series: [
       {
@@ -479,34 +447,11 @@ const initCharts = async () => {
         },
       },
     ],
-  });
-
-  void nextTick(() => {
-    commandstatsInstance?.resize();
-    usedmemoryInstance?.resize();
-  });
-};
-
-const handleChartResize = () => {
-  commandstatsInstance?.resize();
-  usedmemoryInstance?.resize();
-};
+  };
+});
 
 onMounted(() => {
-  getCacheNameList();
-  getInfo();
-  window.addEventListener("resize", handleChartResize);
-});
-
-watch(activeTab, (tab) => {
-  if (tab === "0") {
-    nextTick(() => void initCharts());
-  }
-});
-
-onUnmounted(() => {
-  window.removeEventListener("resize", handleChartResize);
-  commandstatsInstance?.dispose();
-  usedmemoryInstance?.dispose();
+  void getCacheNameList();
+  void getInfo();
 });
 </script>
