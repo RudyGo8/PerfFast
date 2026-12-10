@@ -37,7 +37,8 @@ from .field_perm_schema import (
 )
 
 BASELINE_EDIT_ROLES: Final = {
-    "contract_target": frozenset({"dept_head", "editor", "president_office_ops", "finance", "hrbp"}),
+    # 战略管理在合约页核验战略指标（目标值/权重/属性/取数源），指标类型由角色写范围收窄。
+    "contract_target": frozenset({"dept_head", "editor", "president_office_ops", "finance", "hrbp", "strategy_admin"}),
     "self_evaluation": frozenset({"dept_head", "editor", "president_office_ops", "finance", "hrbp"}),
     "score_review": frozenset({"emt", "coo", "president_office_ops"}),
     "data_collection": frozenset({"data_provider", "editor", "president_office_ops"}),

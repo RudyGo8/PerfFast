@@ -107,26 +107,31 @@
                 prop="weight"
                 :label="t('module_perf.evaluationAi.weightLabel')"
                 width="80"
+                align="right"
               />
               <ElTableColumn
                 prop="self_score"
                 :label="t('module_perf.evaluationAi.selfScore')"
                 width="86"
+                align="right"
               />
               <ElTableColumn
                 prop="initial_score"
                 :label="t('module_perf.evaluationAi.initialScore')"
                 width="86"
+                align="right"
               />
               <ElTableColumn
                 prop="final_score"
                 :label="t('module_perf.evaluationAi.finalScore')"
                 width="86"
+                align="right"
               />
               <ElTableColumn
                 prop="initial_vs_final"
                 :label="t('module_perf.evaluationAi.initialVsFinal')"
                 width="110"
+                align="right"
               />
               <ElTableColumn
                 prop="adjustment_reason"

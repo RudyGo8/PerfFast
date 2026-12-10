@@ -475,22 +475,47 @@ class ReviewService:
         人力BP 只写团队管理指标）；部门范围仍由统一解析器决定。
         """
         codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
-        if has_admin_privilege(self.auth) or codes & {
+        if not (has_admin_privilege(self.auth) or codes & {
             ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP,
-        }:
-            return codes
-        raise CustomException(msg="无权限操作该部门的自评", code=RET.FORBIDDEN.code)
+        }):
+            raise CustomException(msg="无权限操作该部门的自评", code=RET.FORBIDDEN.code)
+        if not await self._evaluation_launched(dept_id, period_id):
+            raise CustomException(
+                msg="该部门本期考核尚未发起，请先在合约总表发起考核", code=RET.FORBIDDEN.code
+            )
+        return codes
 
     async def _assert_dept_head(self, dept_id: int, period_id: int) -> None:
         if not await self._can_submit_self_eval(dept_id, period_id):
             raise CustomException(msg="仅被考核人本人可以提交自评", code=RET.FORBIDDEN.code)
 
     async def _can_submit_self_eval(self, dept_id: int, period_id: int) -> bool:
-        """提交由覆盖该部门的被考核人或运营角色办理。"""
+        """提交由覆盖该部门的被考核人或运营角色办理，且该部门本期已发起考核。"""
+        if not await self._evaluation_launched(dept_id, period_id):
+            return False
         if has_admin_privilege(self.auth):
             return True
         codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
         return bool(codes & {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
+
+    async def _evaluation_launched(self, dept_id: int, period_id: int) -> bool:
+        """该部门本期是否已由运营/管理员「发起考核」（合约总表）。
+
+        发起考核是 P7.1 完成情况录入的解锁条件（1209 评审）：未发起的部门整表只读，
+        避免签约后未经发起就直接录入，也保证「发起考核」按钮有真实业务效果。
+        """
+        launched = await self.db.scalar(
+            select(ContractModel.evaluation_launched_at)
+            .where(
+                ContractModel.dept_id == dept_id,
+                ContractModel.period_id == period_id,
+                ContractModel.is_deleted.is_(False),
+                ContractModel.sign_status == "both_signed",
+            )
+            .order_by(ContractModel.id.desc())
+            .limit(1)
+        )
+        return launched is not None
 
     async def _get_period(self, period_code: str | None, required: bool = True) -> PeriodModel | None:
         """按编码取周期；`required=False` 时缺失返回 None。"""
@@ -833,6 +858,7 @@ class ReviewService:
             overall_status=overall_status,
             index_write_types=sorted(write_types) if write_types is not None else None,
             can_submit=await self._can_submit_self_eval(target_dept.id, period.id),
+            evaluation_launched=await self._evaluation_launched(target_dept.id, period.id),
             evidence_contract_version=evidence_version,
             groups=[SelfEvalGroupSchema(category=category, items=group_items) for category, group_items in groups.items()],
         )

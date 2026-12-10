@@ -56,43 +56,26 @@ import { getCssVar } from "@utils";
 import type { ChartThemeConfig } from "@/types/component/chart";
 import type { UseChartOptions, BaseChartProps } from "@/types/component/chart";
 // 图表主题配置
-/** 图表分类色板：四大核心色系 Token（主色在前、辅助色在后），与卡片主题同源 */
-const CHART_PALETTE_VARS = [
-  "--fa-theme-data",
-  "--fa-theme-brand",
-  "--fa-theme-ai",
-  "--fa-theme-neutral",
-  "--fa-theme-data-aux",
-  "--fa-theme-brand-aux",
-  "--fa-theme-ai-aux",
-  "--fa-theme-neutral-aux",
-] as const;
-
-/**
- * 色板数组在模块内只创建一次，深浅主题切换时原地刷新；
- * 图表组件在 setup 阶段拿到的引用因此始终是当前主题的色值。
- */
-const palette: string[] = [];
-
-export function refreshChartPalette(): void {
-  palette.splice(0, palette.length, ...CHART_PALETTE_VARS.map((name) => getCssVar(name).trim()));
-}
-
-export const useChartOps = (): ChartThemeConfig => {
-  refreshChartPalette();
-  return {
-    /** */
-    chartHeight: "16rem",
-    /** 字体大小 */
-    fontSize: 13,
-    /** 字体颜色 */
-    fontColor: getCssVar("--el-text-color-secondary").trim(),
-    /** 单系列默认色：深海蓝（数据分析、趋势图表） */
-    themeColor: palette[0] ?? "",
-    /** 颜色组 */
-    colors: palette,
-  };
-};
+export const useChartOps = (): ChartThemeConfig => ({
+  /** */
+  chartHeight: "16rem",
+  /** 字体大小 */
+  fontSize: 13,
+  /** 字体颜色 */
+  fontColor: "#999",
+  /** 主题颜色 */
+  themeColor: getCssVar("--el-color-primary-light-1"),
+  /** 颜色组 */
+  colors: [
+    getCssVar("--el-color-primary-light-1"),
+    "#4ABEFF",
+    "#EDF2FF",
+    "#14DEBA",
+    "#FFAF20",
+    "#FA8A6C",
+    "#FFAF20",
+  ],
+});
 
 // 常量定义
 const RESIZE_DELAYS = [50, 100, 200, 350] as const;
@@ -742,7 +725,6 @@ export function useChartComponent<T extends BaseChartProps>(options: UseChartCom
 
     // 监听主题变化
     const themeStopHandle = watch(isDark, () => {
-      refreshChartPalette();
       emptyStateManager.updateStyle();
       updateChart();
     });

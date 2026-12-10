@@ -19,7 +19,7 @@
 
 // 全局统一 ElCard 卡片圆角，与 dashboard 首页一致
 .el-card {
-  --el-card-border-radius: var(--fa-card-radius);
+  --el-card-border-radius: calc(var(--custom-radius) + 2px);
 }
 
 .fa-card,
@@ -99,104 +99,28 @@
 
 // Shared surfaces use a fixed radius and a low-contrast border in both box modes.
 :root {
-  --fa-card-radius: 8px;
+  /* 与 .fa-card 同一套圆角公式，跟随主题「自定义圆角」设置 */
+  --fa-card-radius: calc(var(--custom-radius) + 4px);
   --fa-card-gap: 12px;
   --fa-card-padding: 16px;
-  --fa-card-shadow: 0 1px 2px rgb(15 23 42 / 6%);
-  --fa-card-shadow-hover: 0 2px 8px rgb(15 23 42 / 10%);
   --fa-stat-size: 28px;
   --fa-stat-min-height: 100px;
   --fa-stat-compact-min-height: 76px;
-
-  // 默认主题为石墨灰（通用统计）；色值定义见 core/_brand.scss
-  --fa-theme-main: var(--fa-theme-neutral);
-  --fa-theme-aux: var(--fa-theme-neutral-aux);
-  --fa-theme-soft: var(--fa-theme-neutral-soft);
-  --fa-theme-ink: color-mix(in srgb, var(--fa-theme-main) 72%, var(--el-text-color-primary));
-  --fa-stat-tone: var(--fa-theme-main);
-}
-
-// 四大核心色系 → 主题作用域。任何元素加 .fa-theme-* 即获得该色系，
-// 卡片变体、分类标签、分布图例共用这一套变量；业务状态色仍走 .fa-card-tone-*。
-@mixin fa-theme-scope($name) {
-  --fa-theme-main: var(--fa-theme-#{$name});
-  --fa-theme-aux: var(--fa-theme-#{$name}-aux);
-  --fa-theme-soft: var(--fa-theme-#{$name}-soft);
-  // 小字号文字用 ink：主色与正文色混合，保证 4.5:1 对比度；主色本身只用于数字、图标、图形
-  --fa-theme-ink: color-mix(in srgb, var(--fa-theme-main) 72%, var(--el-text-color-primary));
-  --fa-stat-tone: var(--fa-theme-main);
-  // 卡片表面：主题浅色背景 + 辅助色轻边框
-  --fa-card-surface-bg: var(--fa-theme-soft);
-  --fa-card-surface-border: var(--fa-theme-aux);
-}
-
-.fa-theme-brand {
-  @include fa-theme-scope("brand");
-}
-
-.fa-theme-ai {
-  @include fa-theme-scope("ai");
-}
-
-.fa-theme-data {
-  @include fa-theme-scope("data");
-}
-
-.fa-theme-neutral {
-  @include fa-theme-scope("neutral");
-}
-
-// 普通内容卡片：中性背景、轻量边框、弱阴影；带主题的卡片由主题作用域覆盖背景与边框。
-// 选择器不限定 .fa-card，ElCard 同样可以挂 .fa-card-surface 复用这套表面（内边距仍由 ElCard 自己控制）。
-.fa-card-surface,
-[data-box-mode] .fa-card-surface {
-  color: var(--el-text-color-primary);
-  background: var(--fa-card-surface-bg, var(--default-box-color));
-  border: 1px solid var(--fa-card-surface-border, var(--fa-card-border)) !important;
-  border-radius: var(--fa-card-radius) !important;
-  box-shadow: var(--fa-card-shadow) !important;
+  --fa-stat-tone: var(--brand-nav-color);
 }
 
 .fa-card.fa-card-surface,
 [data-box-mode] .fa-card.fa-card-surface {
   min-width: 0;
   padding: var(--fa-card-padding);
+  color: var(--el-text-color-primary);
+  background: var(--default-box-color);
+  border: 1px solid var(--fa-card-surface-border, var(--fa-card-border)) !important;
+  border-radius: var(--fa-card-radius) !important;
+  box-shadow: none !important;
 
   &.fa-card-compact {
     padding-block: 10px;
-  }
-}
-
-// Element Plus 消费主题：AI / 数据主题作用域内的 EP 组件主色跟随色系。
-// 品牌橙与全局主色几乎一致、白字对比度更低，neutral 不覆盖，沿用全局主色。
-.fa-theme-ai,
-.fa-theme-data {
-  --el-color-primary: var(--fa-theme-main);
-  --el-color-primary-light-3: color-mix(in srgb, var(--fa-theme-main) 70%, var(--el-bg-color));
-  --el-color-primary-light-5: color-mix(in srgb, var(--fa-theme-main) 50%, var(--el-bg-color));
-  --el-color-primary-light-7: color-mix(in srgb, var(--fa-theme-main) 30%, var(--el-bg-color));
-  --el-color-primary-light-8: color-mix(in srgb, var(--fa-theme-main) 20%, var(--el-bg-color));
-  --el-color-primary-light-9: color-mix(in srgb, var(--fa-theme-main) 10%, var(--el-bg-color));
-  --el-color-primary-dark-2: color-mix(in srgb, var(--fa-theme-main) 80%, #000);
-}
-
-// 分类标签（ElTag）：文字取 ink，底色与描边取主题色
-.el-tag.fa-theme-tag {
-  --el-tag-text-color: var(--fa-theme-ink);
-  --el-tag-bg-color: color-mix(in srgb, var(--fa-theme-main) 12%, transparent);
-  --el-tag-border-color: color-mix(in srgb, var(--fa-theme-main) 28%, transparent);
-}
-
-// 交互卡片：悬浮只反馈边框、背景与轻量阴影，不做位移
-button.fa-card-surface {
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-
-  &:hover:not(:disabled) {
-    background: var(--fa-theme-soft) !important;
-    border-color: color-mix(in srgb, var(--fa-theme-main) 40%, var(--fa-card-border)) !important;
-    box-shadow: var(--fa-card-shadow-hover) !important;
   }
 }
 
@@ -262,7 +186,10 @@ button.fa-card-surface {
   overflow-wrap: anywhere;
 }
 
-// 业务状态色：只用于成功、警告、异常等状态，不参与卡片分类装饰
+.fa-card-tone-emphasis {
+  --fa-stat-tone: var(--brand-orange);
+}
+
 .fa-card-tone-success {
   --fa-stat-tone: var(--el-color-success);
 }

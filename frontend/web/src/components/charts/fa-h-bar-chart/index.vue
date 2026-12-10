@@ -10,7 +10,8 @@
 
 <script setup lang="ts">
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
-import { type EChartsOption } from "@/plugins/echarts";
+import { getCssVar } from "@utils";
+import { graphic, type EChartsOption } from "@/plugins/echarts";
 import type { BarChartProps, BarDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaHBarChart" });
 
@@ -56,21 +57,46 @@ const getColor = (customColor?: string, index?: number) => {
     return props.colors![index % props.colors!.length];
   }
 
-  // 单系列默认色：深海蓝
-  return useChartOps().themeColor;
+  // 默认渐变色
+  return new graphic.LinearGradient(0, 0, 1, 0, [
+    {
+      offset: 0,
+      color: getCssVar("--el-color-primary"),
+    },
+    {
+      offset: 1,
+      color: getCssVar("--el-color-primary-light-4"),
+    },
+  ]);
+};
+
+// 创建渐变色
+const createGradientColor = (color: string) => {
+  return new graphic.LinearGradient(0, 0, 1, 0, [
+    {
+      offset: 0,
+      color,
+    },
+    {
+      offset: 1,
+      color,
+    },
+  ]);
 };
 
 // 获取基础样式配置
-const getBaseItemStyle = (color: string | undefined) => ({
+const getBaseItemStyle = (
+  color: string | InstanceType<typeof graphic.LinearGradient> | undefined
+) => ({
   borderRadius: 4,
-  color,
+  color: typeof color === "string" ? createGradientColor(color) : color,
 });
 
 // 创建系列配置
 const createSeriesItem = (config: {
   name?: string;
   data: number[];
-  color?: string;
+  color?: string | InstanceType<typeof graphic.LinearGradient>;
   barWidth?: string | number;
   stack?: string;
 }) => {

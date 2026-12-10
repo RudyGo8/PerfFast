@@ -90,10 +90,12 @@ ATTRIBUTE_ALIASES: Final = {"红黑榜指标": ATTRIBUTE_RANK}
 INDEX_ATTRIBUTES: Final = (ATTRIBUTE_BASELINE, ATTRIBUTE_WEIGHT, ATTRIBUTE_RANK)
 
 # 受限写角色：只能新增/修改指定类型的指标，其余类型只读。
-# 财务角色负责全部考核部门的财务指标，人力BP 负责责任部门的团队管理指标。
+# 财务角色负责全部考核部门的财务指标，人力BP 负责责任部门的团队管理指标，
+# 战略管理在合约页只核验战略指标（引入的二级策略行不允许改类型）。
 RESTRICTED_INDEX_WRITE_ROLES: Final = {
     ROLE_FINANCE: frozenset({INDEX_TYPE_FINANCE}),
     ROLE_HRBP: frozenset(TEAM_INDEX_TYPES),
+    ROLE_STRATEGY_ADMIN: frozenset({INDEX_TYPE_STRATEGY}),
 }
 # 不受指标类型限制的写角色（被考核人/编制人/运营）
 FULL_INDEX_WRITE_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS})

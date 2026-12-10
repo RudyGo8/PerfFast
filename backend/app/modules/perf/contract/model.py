@@ -22,6 +22,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -34,7 +35,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.config.setting import settings
 from app.core.base_model import JSONType, ModelMixin, UserMixin
+from app.utils.common_util import SqlalchemyUtil
 
 
 class ContractModel(ModelMixin, UserMixin):
@@ -87,6 +90,30 @@ class ContractModel(ModelMixin, UserMixin):
     )
     reject_reason: Mapped[str | None] = mapped_column(
         Text, default=None, nullable=True, comment="最近一次驳回原因"
+    )
+
+    # 四方并行编制：财务/人力BP/战略管理各自「提交给乙方部门负责人」的完成标记，
+    # 只表示该部分编制完成，不推进审批状态；本人再次保存草稿即自动撤回标记。
+    strategy_ready: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        comment="战略指标已核验提交",
+    )
+    finance_ready: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        comment="财务指标已编制提交",
+    )
+    hrbp_ready: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        comment="团队管理指标已编制提交",
+    )
+
+    # 1209 评审：签约归档后由总裁办运营/管理员在合约总表「发起考核」，
+    # 解锁该部门本周期的 P7.1 完成情况录入，并向自评人（乙方）发送提醒。
+    evaluation_launched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None, nullable=True, comment="发起考核时间（空=未发起）"
     )
 
     emt_id: Mapped[int | None] = mapped_column(

@@ -24,6 +24,9 @@ from .contract_schema import (
     ContractBatchSubmitOutSchema,
     ContractBatchSubmitSchema,
     ContractDetailOutSchema,
+    ContractEvaluationBatchLaunchOutSchema,
+    ContractEvaluationBatchLaunchSchema,
+    ContractEvaluationLaunchSchema,
     ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
     ContractLibraryQueryParam,
@@ -32,6 +35,9 @@ from .contract_schema import (
     ContractPendingSignQueryParam,
     ContractQueryParam,
     ContractRejectSchema,
+    ContractRemindBatchSchema,
+    ContractRemindOutSchema,
+    ContractRemindSchema,
     ContractSignedOutSchema,
     ContractSignedQueryParam,
     ContractSignInitiateSchema,
@@ -277,6 +283,17 @@ async def save_contract_targets_controller(
     return SuccessResponse(data=result, msg="保存合约目标成功")
 
 
+@ContractRouter.post("/target/submit-section", summary="提交本人负责的编制部分给乙方", response_model=ResponseSchema[ContractTargetSheetOutSchema])
+async def submit_contract_section_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractTargetSaveSchema, Body(description="目标矩阵保存参数")],
+) -> JSONResponse:
+    """财务 / 人力BP / 战略管理：保存后把本人负责的部分标记为完成，交给乙方汇总提交。"""
+    result = await ContractService(auth, db).submit_section(data=data)
+    return SuccessResponse(data=result, msg="已提交给乙方部门负责人")
+
+
 @ContractRouter.post("/target/submit", summary="提交合约审批", response_model=ResponseSchema[ContractDetailOutSchema])
 async def submit_contract_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:submit"]))],
@@ -285,6 +302,50 @@ async def submit_contract_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).submit(data=data)
     return SuccessResponse(data=result, msg="提交合约审批成功")
+
+
+@ContractRouter.post("/evaluation/launch", summary="发起考核", response_model=ResponseSchema[ContractDetailOutSchema])
+async def launch_contract_evaluation_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractEvaluationLaunchSchema, Body(description="发起考核参数")],
+) -> JSONResponse:
+    """签约归档后解锁该部门 P7.1 完成情况录入，并提醒自评人（乙方）录入。"""
+    result = await ContractService(auth, db).launch_evaluation(data=data)
+    return SuccessResponse(data=result, msg="已发起考核")
+
+
+@ContractRouter.post("/evaluation/launch-batch", summary="一键批量发起考核", response_model=ResponseSchema[ContractEvaluationBatchLaunchOutSchema])
+async def launch_contract_evaluation_batch_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractEvaluationBatchLaunchSchema, Body(description="批量发起考核参数")],
+) -> JSONResponse:
+    """扫描当前筛选范围内已签约归档且未发起的合约；`dry_run` 只返回预览清单。"""
+    result = await ContractService(auth, db).launch_evaluation_batch(data=data)
+    return SuccessResponse(data=result, msg="批量发起考核完成")
+
+
+@ContractRouter.post("/remind", summary="飞书催办当前卡点责任人", response_model=ResponseSchema[ContractRemindOutSchema])
+async def remind_contract_holder_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractRemindSchema, Body(description="催办参数")],
+) -> JSONResponse:
+    """按需模拟发送：解析当前卡点责任人并落审计，不调用外部飞书接口。"""
+    result = await ContractService(auth, db).remind(data=data)
+    return SuccessResponse(data=result, msg="已发送飞书催办（模拟）")
+
+
+@ContractRouter.post("/remind-batch", summary="批量飞书催办未完成部门", response_model=ResponseSchema[ContractRemindOutSchema])
+async def remind_contract_holders_batch_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractRemindBatchSchema, Body(description="批量催办参数")],
+) -> JSONResponse:
+    """扫描当前筛选范围内未完成签约归档的合约，逐一解析责任人并落审计。"""
+    result = await ContractService(auth, db).remind_batch(data=data)
+    return SuccessResponse(data=result, msg="已批量发送飞书催办（模拟）")
 
 
 @ContractRouter.post("/legacy/reset", summary="重置历史在途合约", response_model=ResponseSchema[ContractDetailOutSchema])

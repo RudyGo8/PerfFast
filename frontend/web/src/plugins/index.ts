@@ -13,6 +13,7 @@ import { initI18n } from "@/locales";
 import { initRouter } from "@/router";
 import { initStore } from "@stores";
 import { initErrorHandle } from "@utils";
+import { initTableAutoWidth } from "@/plugins/tableAutoWidth";
 
 /**
  * 插件注册入口 —— 调用顺序依赖说明：
@@ -22,6 +23,7 @@ import { initErrorHandle } from "@utils";
  * 3. initGlobDirectives  全局指令（v-auth、v-highlight 等，依赖 router 的 meta 权限）
  * 4. initErrorHandle     全局错误处理（window.onerror、unhandledrejection）
  * 5. initI18n            国际化（依赖 Element Plus 部分类型，但 Element Plus 尚未注册，先注册语言包）
+ * 6. initTableAutoWidth  原生 ElTable 内容列宽自适应（全局 mixin，组件挂载前注册）
  *
  * 注意：
  * - Element Plus 组件由 unplugin-vue-components 自动按需注册，无需手动调用
@@ -35,4 +37,5 @@ export async function initPlugins(app: App<Element>): Promise<void> {
   initGlobDirectives(app);
   initErrorHandle(app);
   initI18n(app);
+  initTableAutoWidth(app);
 }

@@ -66,9 +66,21 @@
     </FaCard>
 
     <template v-if="period && !pageError && !tableError">
-      <div class="mt-3 flex shrink-0 flex-wrap items-center gap-(--fa-card-gap)">
-        <FaStatGroup class="flex-1" :items="trackingStats" />
+      <div class="mt-3 flex shrink-0 flex-wrap items-stretch gap-(--fa-card-gap)">
+        <div class="tracking-stats">
+          <FaStatsCard
+            v-for="item in trackingStats"
+            :key="item.key"
+            layout="kpi"
+            :title="item.label"
+            :value="item.value"
+            :description="item.desc"
+            :tone="item.tone"
+            :icon="item.icon"
+          />
+        </div>
         <ElButton
+          class="tracking-stats-toggle"
           :aria-expanded="showProgressChart"
           @click="showProgressChart = !showProgressChart"
         >
@@ -94,7 +106,7 @@
               :show-text="false"
               :stroke-width="6"
               :aria-label="grade.label"
-              color="var(--fa-theme-data)"
+              color="var(--brand-nav-color)"
             />
           </li>
         </ul>
@@ -278,6 +290,7 @@ import { h } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import PerfStrategyTrackingCell from "../components/strategy-tracking-cell.vue";
 import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
+import { percentage } from "@/views/dashboard/home/workbench";
 import { checkPerm } from "@/utils/checkPerm";
 
 /** 弹窗组件按需加载：先 await 加载器再挂载，保证 open 调用时 ref 已就绪 */
@@ -564,12 +577,17 @@ const trackingStats = computed(() => [
     key: "total",
     label: t("module_perf.strategy.tracking.filteredTotal"),
     value: loading.value ? null : total.value,
+    desc: t("module_perf.strategy.tracking.currentPageStats"),
+    tone: "primary" as const,
+    icon: "ri:list-check-2",
   },
   {
     key: "reported",
     label: t("module_perf.strategy.tracking.reportedOnPage"),
     value: loading.value ? null : recordedCount.value,
-    theme: "data" as const,
+    desc: percentage(recordedCount.value, total.value),
+    tone: "success" as const,
+    icon: "ri:checkbox-circle-line",
   },
 ]);
 const progressBreakdown = computed(() =>
@@ -846,6 +864,18 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
 </script>
 
 <style scoped>
+.tracking-stats {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--fa-card-gap);
+  min-width: 0;
+}
+
+.tracking-stats-toggle {
+  align-self: center;
+}
+
 .tracking-progress-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));

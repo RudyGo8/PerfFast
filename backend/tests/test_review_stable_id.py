@@ -7,6 +7,7 @@
 - 初审单项分不得超过赋分上限。
 """
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -72,6 +73,7 @@ async def _seed(db) -> dict[str, int]:
             dept_name="室内BU",
             approval_status="ceo_approved",
             sign_status="both_signed",
+            evaluation_launched_at=datetime.now(UTC),
         )
     )
     # 同名指标两条（不同明细 ID），验证按名称定位会串行、按稳定 ID 不会

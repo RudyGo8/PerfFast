@@ -1175,6 +1175,14 @@
   {
    "role_code": "strategy_admin",
    "permission": "module_ai:agent:task"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:contract:query"
+  },
+  {
+   "role_code": "strategy_admin",
+   "permission": "module_perf:contract:edit"
   }
  ],
  "corrections": [
@@ -1224,6 +1232,11 @@
    "date": "2026-12-08",
    "change": "收回 editor 的 module_perf:index:review",
    "reason": "1207 评审角色矩阵：辅助编辑者对指标审批中心不可见；该权限只把门审批中心页面与 change/list|detail|approve|reject 接口。"
+  },
+  {
+   "date": "2026-12-25",
+   "change": "为 strategy_admin 追加 module_perf:contract:query|edit",
+   "reason": "目标制定权限矩阵要求战略管理核验「战略指标」并可保存草稿；此前该角色连合约页面都打不开。数据范围由 org/scope.py 在合约模块内按全量部门放行（_full_scope），不再影响其他模块。"
   }
  ]
 }

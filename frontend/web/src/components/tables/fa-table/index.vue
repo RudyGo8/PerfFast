@@ -427,13 +427,104 @@ function isNumericColumn(column: ColumnOption, rows: Record<string, any>[]) {
   return numeric / samples.length >= 0.8;
 }
 
+/**
+ * 内容自适应列宽：按表头与首屏单元格文本估算单行所需宽度，避免短文本被挤成两行。
+ * 只加宽不缩窄——显式 width 的列抬高 width，其余列抬高 minWidth；长文本封顶后仍正常换行。
+ * 文本宽度用 canvas 按表格实际字体测量（Data 档 13px，表头 600），不触发布局。
+ */
+const AUTO_WIDTH_MAX = 480;
+const CELL_H_PADDING = 24;
+const TAG_H_ALLOWANCE = 14;
+const ICON_ALLOWANCE = 18;
+const MIN_COLUMN_WIDTH = 80;
+
+let measureContext: CanvasRenderingContext2D | null = null;
+const measureFonts = new Map<number, string>();
+
+/** 表格实际字体（Data 档 + 品牌字体栈），与单元格计算样式同源，按字重缓存 */
+function tableMeasureFont(weight: number): string {
+  const cached = measureFonts.get(weight);
+  if (cached) return cached;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const fontSize = rootStyle.getPropertyValue("--table-font-size").trim() || "13px";
+  const fontFamily = getComputedStyle(document.body).fontFamily || "sans-serif";
+  const font = `${weight} ${fontSize} ${fontFamily}`;
+  measureFonts.set(weight, font);
+  return font;
+}
+
+function measureTextWidth(text: string, weight: number): number {
+  if (!text) return 0;
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (!measureContext) return 0;
+  measureContext.font = tableMeasureFont(weight);
+  return measureContext.measureText(text).width;
+}
+
+/** 单元格展示文本：状态列取标签文案，formatter 返回字符串时以它为准，VNode/插槽退回原始值 */
+function columnCellText(column: ColumnOption, row: Record<string, any>): string | null {
+  const raw = column.prop ? readCellValue(row, column.prop) : null;
+  if (column.status) {
+    const status = raw === null || raw === undefined ? undefined : column.status[String(raw)];
+    if (status?.text) return status.text;
+  }
+  let value: unknown = raw;
+  if (column.formatter) {
+    try {
+      const formatted = column.formatter(row);
+      if (typeof formatted === "string" || typeof formatted === "number") value = formatted;
+    } catch {
+      // 格式化失败时退回原始值
+    }
+  }
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number") return String(value);
+  return null;
+}
+
+const isOperationColumn = (column: ColumnOption) =>
+  column.prop === "operation" || column.label === "操作";
+
+/** 列的内容需求：表头 + 首屏文本 + 图标/标签内边距，封顶 AUTO_WIDTH_MAX */
+function measureColumnNeed(column: ColumnOption, rows: Record<string, any>[]): number {
+  let widest = typeof column.label === "string" ? measureTextWidth(column.label, 600) : 0;
+  for (const row of rows.slice(0, 50)) {
+    const text = columnCellText(column, row);
+    if (text) widest = Math.max(widest, measureTextWidth(text, 400));
+  }
+  const iconAllowance = column.sortable || column.filters ? ICON_ALLOWANCE : 0;
+  const tagAllowance = column.status ? TAG_H_ALLOWANCE : 0;
+  return Math.min(
+    AUTO_WIDTH_MAX,
+    Math.ceil(widest) + CELL_H_PADDING + iconAllowance + tagAllowance + 2
+  );
+}
+
+function fitColumnWidth(column: ColumnOption, rows: Record<string, any>[]): ColumnOption {
+  // 特殊列、操作列不参与；tooltip 截断列不靠换行展示，保持设计宽度
+  if (column.type || !column.prop || isOperationColumn(column)) return column;
+  if (column.showOverflowTooltip) return column;
+  const width = Number(column.width);
+  const minWidth = Number(column.minWidth);
+  if (column.width !== undefined && !Number.isFinite(width)) return column;
+  if (column.minWidth !== undefined && !Number.isFinite(minWidth)) return column;
+
+  const need = Math.max(MIN_COLUMN_WIDTH, measureColumnNeed(column, rows));
+  if (Number.isFinite(width) && width > 0) {
+    return need > width ? { ...column, width: need } : column;
+  }
+  const floor = Number.isFinite(minWidth) && minWidth > 0 ? minWidth : MIN_COLUMN_WIDTH;
+  return need > floor ? { ...column, minWidth: need } : column;
+}
+
 /** 渲染用列：未显式声明 align 的数值列自动右对齐；操作列等显式 align 与特殊列保持原样 */
 const displayColumns = computed(() => {
-  // 用原始行取样：对齐只跟数据批次有关，不订阅行内字段，行内编辑时表格不会整表重渲染
+  // 用原始行取样：对齐/宽度只跟数据批次有关，不订阅行内字段，行内编辑时表格不会整表重渲染
   const rows = toRaw(props.data ?? []);
   return props.columns.map((column) => {
-    if (column.align || column.type) return column;
-    return isNumericColumn(column, rows) ? { ...column, align: "right" } : column;
+    const sized = fitColumnWidth(column, rows);
+    if (column.align || column.type) return sized;
+    return isNumericColumn(column, rows) ? { ...sized, align: "right" } : sized;
   });
 });
 

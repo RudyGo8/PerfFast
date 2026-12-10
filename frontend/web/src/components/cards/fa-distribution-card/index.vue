@@ -16,11 +16,16 @@
             :key="item.key"
             class="fa-distribution-segment"
             :class="item.colorClass"
-            :style="{ width: `${item.percent}%` }"
+            :style="{ width: `${item.percent}%`, '--fa-stat-tone': item.color }"
           />
         </div>
         <ul class="fa-distribution-legend">
-          <li v-for="item in segments" :key="item.key" :class="item.colorClass">
+          <li
+            v-for="item in segments"
+            :key="item.key"
+            :class="item.colorClass"
+            :style="{ '--fa-stat-tone': item.color }"
+          >
             <i aria-hidden="true" />
             <span class="fa-stat-label">{{ item.label }}</span>
             <strong>{{ item.value }}</strong>
@@ -36,12 +41,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import FaCard from "../fa-card/index.vue";
-import type { CardTheme, DistributionItem } from "../card.types";
+import type { DistributionItem } from "../card.types";
 
 defineOptions({ name: "FaDistributionCard" });
-
-/** 未指定主题时按统一分类色轮转，顺序与图表色板一致（见 hooks/core/useChart.ts） */
-const FALLBACK_THEMES: CardTheme[] = ["data", "brand", "ai", "neutral"];
 
 const props = withDefaults(
   defineProps<{
@@ -65,11 +67,7 @@ const segments = computed(() =>
     return {
       ...item,
       percent: Number.isFinite(share) ? Math.min(100, Math.max(0, share)) : 0,
-      colorClass: item.theme
-        ? `fa-theme-${item.theme}`
-        : item.tone
-          ? `fa-card-tone-${item.tone}`
-          : `fa-theme-${FALLBACK_THEMES[index % FALLBACK_THEMES.length]}`,
+      colorClass: item.tone ? `fa-card-tone-${item.tone}` : `fa-dist-shade-${index % 4}`,
     };
   })
 );
@@ -111,6 +109,18 @@ const percentFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigit
   background-color: var(--fa-stat-tone);
 }
 
+.fa-dist-shade-1 {
+  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 72%, var(--el-bg-color));
+}
+
+.fa-dist-shade-2 {
+  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 50%, var(--el-bg-color));
+}
+
+.fa-dist-shade-3 {
+  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 32%, var(--el-bg-color));
+}
+
 .fa-distribution-legend {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
@@ -138,5 +148,7 @@ const percentFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigit
 
 .fa-distribution-legend strong {
   font-weight: var(--font-weight-semibold);
+  color: var(--fa-stat-tone);
+  color: color-mix(in srgb, var(--fa-stat-tone) 80%, var(--el-text-color-primary));
 }
 </style>

@@ -10,7 +10,7 @@
           菜单、页面路由与接口路径对照（写入本地时）
         </span>
       </template>
-      <ElTable :data="rows" border size="small" class="gencode-rules-table">
+      <ElTable :data="rows" border size="small">
         <ElTableColumn prop="parent" label="上级目录" min-width="88" />
         <ElTableColumn prop="sidebar" label="侧栏结构（目录→菜单→按钮）" min-width="200" />
         <ElTableColumn prop="page" label="浏览器地址（页面路由）" min-width="160" />
@@ -78,10 +78,6 @@ const rows = [
 
 .gencode-help-collapse :deep(.el-collapse-item__content) {
   padding: 10px 12px 12px;
-}
-
-.gencode-rules-table :deep(.el-table__cell) {
-  font-size: var(--font-size-data);
 }
 
 .gencode-help-footnote code {

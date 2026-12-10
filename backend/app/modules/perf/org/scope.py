@@ -38,6 +38,7 @@ from app.modules.perf.constants import (
     ALL_ROLES,
     FULL_INDEX_WRITE_ROLES,
     FULL_SCOPE_ROLES,
+    MODULE_CONTRACT,
     PERIOD_MAPPED_ROLES,
     RESTRICTED_INDEX_WRITE_ROLES,
     ROLE_CONTRACT_PARTY_A,
@@ -45,6 +46,7 @@ from app.modules.perf.constants import (
     ROLE_EDITOR,
     ROLE_EMT,
     ROLE_HRBP,
+    ROLE_STRATEGY_ADMIN,
     ROLE_SUPER_ADMIN,
 )
 from app.modules.perf.org.model import DeptProfileModel, EditorAuthModel, UserRoleDeptModel
@@ -65,6 +67,17 @@ DEPT_SCOPED_IDENTITY_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR})
 
 # 有业务部门授予、需要按部门解析的角色。其余业务角色没有部门归属（如数据提供人按本人承接取数）。
 DEPT_GRANTED_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EMT, ROLE_HRBP, ROLE_CONTRACT_PARTY_A, ROLE_EDITOR})
+
+
+def _full_scope(role_code: str | None, module: str | None) -> bool:
+    """角色在该模块是否不限部门。
+
+    战略管理要核验**全量部门**的战略指标（目标制定权限矩阵），但它没有部门授予，
+    也不该因此拿到数据需求等其他模块的全量范围，所以只在合约模块内按全量处理。
+    """
+    if role_code in FULL_SCOPE_ROLES:
+        return True
+    return role_code == ROLE_STRATEGY_ADMIN and module == MODULE_CONTRACT
 
 
 class ScopeDeniedError(CustomException):
@@ -252,7 +265,7 @@ async def _department_roles(
         duty = role.duty
         if duty is None:
             continue
-        if duty in FULL_SCOPE_ROLES or (
+        if _full_scope(duty, module) or (
             duty in DEPT_GRANTED_ROLES
             and dept_id in await role_dept_grants(
                 auth, db, duty, module, period_id, selected_role_code=role.code
@@ -493,7 +506,7 @@ async def _identity_scope(
         return EffectiveScope(frozenset(), [], False, identity)
 
     active_codes = frozenset(_role_codes([selected]))
-    if selected.duty in FULL_SCOPE_ROLES:
+    if _full_scope(selected.duty, module):
         return EffectiveScope(active_codes, None, False, identity)
 
     dept_ids = await role_dept_grants(auth, db, selected.duty, module, period_id, selected_role_code=selected.code)
@@ -559,7 +572,7 @@ async def resolve_effective_scope(
             result = await _identity_scope(auth, db, roles, identity, module, period_id)
     elif auth.allowed_role_codes is None and await is_admin(auth, db):
         result = EffectiveScope(frozenset(role_codes), None, True, None)
-    elif role_codes & FULL_SCOPE_ROLES:
+    elif any(_full_scope(code, module) for code in role_codes):
         result = EffectiveScope(frozenset(role_codes), None, bool(auth.user.is_superuser), None)
     else:
         grants = await role_dept_grants_map(auth, db, role_codes, module, period_id)

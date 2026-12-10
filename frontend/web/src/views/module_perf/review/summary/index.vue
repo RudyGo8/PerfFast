@@ -221,7 +221,7 @@
               prop="dept_name"
               v-if="fieldVisible('deptName')"
               :label="t('module_perf.perfSummary.col.dept')"
-              min-width="150"
+              min-width="180"
               fixed="left"
             />
             <ElTableColumn
@@ -233,7 +233,7 @@
             <ElTableColumn
               prop="org_type"
               :label="t('module_perf.perfSummary.col.deptType')"
-              width="112"
+              width="150"
             />
             <ElTableColumn
               prop="org_score_range"
@@ -1419,7 +1419,7 @@ const summaryCards = computed(() => [
     key: "pending",
     label: t("module_perf.perfSummary.pending"),
     value: pendingCount.value,
-    theme: "neutral" as const,
+    tone: "warning" as const,
   },
   { key: "archived", label: t("module_perf.perfSummary.archivedCard"), value: archivedCount.value },
   {
@@ -1435,6 +1435,7 @@ const pbcCards = computed(() =>
     label: item.grade,
     value: item.count,
     percent: Number(item.percent),
+    tone: pbcTagType(item.grade),
   }))
 );
 const scoreBands = computed(() => stats.value?.score_distribution ?? []);

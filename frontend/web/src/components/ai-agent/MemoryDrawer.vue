@@ -234,7 +234,7 @@ const {
         formatter: (row: MemoryItem) => memorySource(row),
       },
       { prop: "version", label: "版本", width: 70, align: "center" },
-      { prop: "use_count", label: "引用", width: 70, align: "center" },
+      { prop: "use_count", label: "引用", width: 70, align: "right" },
       { prop: "updated_time", label: "更新时间", width: 165, showOverflowTooltip: true },
       {
         prop: "operation",

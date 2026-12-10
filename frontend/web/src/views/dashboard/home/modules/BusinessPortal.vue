@@ -7,7 +7,7 @@
           :key="String(item.page.name)"
           type="button"
           class="shortcut-card"
-          :class="`fa-theme-${item.theme}`"
+          :class="`tone-${item.tone}`"
           @click="openPage(item.page)"
         >
           <span class="shortcut-icon"><FaSvgIcon :icon="item.page.meta.icon || item.icon" /></span>
@@ -140,65 +140,64 @@ const personal = computed(() => props.data?.workbench?.personal);
 const history = computed(() => personal.value?.attainment_history ?? []);
 const myContracts = computed(() => pages.value.get("ModulePerfMyContract"));
 
-/** 快捷入口按业务域归入四大色系：合约与战略用品牌橙，指标与数据用深海蓝，其余用石墨灰。 */
 const definitions = [
   {
     name: "ModulePerfContractTarget",
     perm: "contract",
-    theme: "brand",
+    tone: "workspace",
     icon: "ri:file-edit-line",
     label: "contractTarget",
   },
   {
     name: "ModulePerfSelfEvaluation",
     perm: "review",
-    theme: "neutral",
+    tone: "report",
     icon: "ri:task-line",
     label: "selfEvaluation",
   },
   {
     name: "ModulePerfIndexLibrary",
     perm: "index",
-    theme: "data",
+    tone: "market",
     icon: "ri:stack-line",
     label: "indexLibrary",
   },
   {
     name: "ModulePerfStrategyMap",
     perm: "strategy",
-    theme: "brand",
+    tone: "forecast",
     icon: "ri:focus-2-line",
     label: "strategyMap",
   },
   {
     name: "ModulePerfQuarterlyTracking",
     perm: "strategy",
-    theme: "data",
+    tone: "inventory",
     icon: "ri:bar-chart-2-line",
     label: "tracking",
   },
   {
     name: "ModulePerfMyContract",
     perm: "contract",
-    theme: "neutral",
+    tone: "chat",
     icon: "ri:file-list-3-line",
     label: "myContracts",
   },
   {
     name: "ModulePerfPendingSign",
     perm: "contract",
-    theme: "brand",
+    tone: "workspace",
     icon: "ri:quill-pen-line",
     label: "pendingSign",
   },
   {
     name: "ModulePerfDataCollection",
     perm: "demand",
-    theme: "data",
+    tone: "inventory",
     icon: "ri:database-2-line",
     label: "dataCollection",
   },
-] as const;
+];
 
 const shortcuts = computed(() =>
   definitions.flatMap((item) => {
@@ -241,19 +240,18 @@ const metrics = computed(() =>
       label: t("workbench.myContracts"),
       value: personal.value?.contracts,
       icon: "ri:file-list-3-line",
-      theme: "neutral" as const,
     },
     {
       label: t("workbench.pendingMySignature"),
       value: personal.value?.pending_sign,
       icon: "ri:quill-pen-line",
-      theme: "brand" as const,
+      tone: "warning" as const,
     },
     {
       label: t("workbench.pendingEvaluation"),
       value: personal.value?.pending_evaluation,
       icon: "ri:task-line",
-      theme: "neutral" as const,
+      tone: "info" as const,
     },
   ].map((item) => ({ ...item, detail: item.value == null ? sourceNote.value : undefined }))
 );
@@ -266,8 +264,10 @@ const metrics = computed(() =>
   gap: clamp(8px, 0.9vw, 16px);
 }
 
-/* 交互卡片：中性表面 + 主题色图标；悬浮只反馈边框、背景与轻量阴影 */
 .shortcut-card {
+  --shortcut-accent: #e95a3c;
+
+  position: relative;
   display: flex;
   gap: clamp(8px, 0.8vw, 14px);
   align-items: center;
@@ -277,23 +277,74 @@ const metrics = computed(() =>
   overflow: hidden;
   font: inherit;
   text-align: left;
-  background: var(--default-box-color);
-  border: 1px solid var(--fa-card-border);
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-light);
   border-radius: 12px;
   transition:
     border-color 0.18s ease,
     box-shadow 0.18s ease,
-    background-color 0.18s ease;
+    transform 0.18s ease;
+}
+
+.shortcut-card::after {
+  position: absolute;
+  right: -18%;
+  bottom: -52px;
+  left: -18%;
+  height: 96px;
+  pointer-events: none;
+  content: "";
+  background:
+    radial-gradient(
+      ellipse at 18% 100%,
+      color-mix(in srgb, var(--shortcut-accent) 11%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--shortcut-accent) 2%, transparent) 20%,
+      color-mix(in srgb, var(--shortcut-accent) 8%, transparent) 82%
+    );
+  border-radius: 50% 50% 0 0;
+}
+
+.shortcut-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .shortcut-card:hover {
-  background: var(--fa-theme-soft);
-  border-color: color-mix(in srgb, var(--fa-theme-main) 40%, var(--fa-card-border));
-  box-shadow: var(--fa-card-shadow-hover);
+  border-color: color-mix(in srgb, var(--shortcut-accent) 42%, var(--el-border-color));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--shortcut-accent) 12%, transparent);
+  transform: translateY(-2px);
 }
 
 .shortcut-card:focus-visible {
-  outline-color: var(--fa-theme-main);
+  outline-color: var(--shortcut-accent);
+}
+
+.tone-workspace {
+  --shortcut-accent: #e95a3c;
+}
+
+.tone-forecast {
+  --shortcut-accent: #f59a15;
+}
+
+.tone-inventory {
+  --shortcut-accent: #2f8de4;
+}
+
+.tone-market {
+  --shortcut-accent: #7265e8;
+}
+
+.tone-report {
+  --shortcut-accent: #e74e63;
+}
+
+.tone-chat {
+  --shortcut-accent: #16a78a;
 }
 
 .shortcut-icon {
@@ -303,8 +354,8 @@ const metrics = computed(() =>
   width: clamp(32px, 3vw, 48px);
   height: clamp(32px, 3vw, 48px);
   font-size: clamp(16px, 1.5vw, 24px);
-  color: var(--fa-theme-main);
-  background: color-mix(in srgb, var(--fa-theme-main) 12%, var(--default-box-color));
+  color: var(--shortcut-accent);
+  background: color-mix(in srgb, var(--shortcut-accent) 12%, var(--el-fill-color-blank));
   border-radius: clamp(8px, 0.75vw, 12px);
 }
 
@@ -327,9 +378,9 @@ const metrics = computed(() =>
   width: clamp(22px, 1.8vw, 30px);
   height: clamp(22px, 1.8vw, 30px);
   font-size: clamp(12px, 0.95vw, 15px);
-  color: var(--fa-theme-main);
-  background: color-mix(in srgb, var(--fa-theme-main) 7%, var(--default-box-color));
-  border: 1px solid color-mix(in srgb, var(--fa-theme-main) 18%, transparent);
+  color: var(--shortcut-accent);
+  background: color-mix(in srgb, var(--shortcut-accent) 7%, var(--el-fill-color-blank));
+  border: 1px solid color-mix(in srgb, var(--shortcut-accent) 18%, transparent);
   border-radius: 50%;
 }
 

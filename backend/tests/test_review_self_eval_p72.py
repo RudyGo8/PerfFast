@@ -8,6 +8,7 @@
 - `contract-evaluation/v1` 输出供 P8 汇总消费。
 """
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -100,6 +101,7 @@ async def _seed(db) -> dict[str, int]:
             owner_name="被考核人",
             approval_status="ceo_approved",
             sign_status="both_signed",
+            evaluation_launched_at=datetime.now(UTC),
             version_no=1,
             party_b_id=2,
             party_b_name="被考核人",
@@ -183,6 +185,33 @@ async def test_self_eval_reads_signed_snapshot_and_saves_actual_fields(db, auths
     assert row.actual_value == "已完成 3 个项目，进度 100%"
     assert row.attachments == [{"name": "验收单.pdf", "url": "/files/p71.pdf", "size": 2048, "type": "pdf"}]
     assert row.index_library_uuid == "u-1"
+
+
+async def test_self_eval_locked_until_evaluation_launched(db, auths) -> None:
+    """发起考核前，完成情况录入整表只读；发起后恢复可写（1209 评审）。"""
+    ids = await _seed(db)
+    contract = await db.get(ContractModel, 1)
+    contract.evaluation_launched_at = None
+    await db.flush()
+
+    service = ReviewService(auths["head"], db)
+    listing = await service.list_self_eval(period_code="TEST-H2", dept_id=ids["dept_id"])
+    assert listing.evaluation_launched is False
+    assert listing.can_submit is False
+    with pytest.raises(CustomException, match="尚未发起"):
+        async with db.begin_nested():
+            await service.save_self_eval(
+                data=SelfEvalBatchSaveSchema(
+                    period_code="TEST-H2",
+                    dept_id=ids["dept_id"],
+                    items=[_item(101, actual_value="未发起时不可录入")],
+                )
+            )
+
+    contract.evaluation_launched_at = datetime.now(UTC)
+    await db.flush()
+    launched = await service.list_self_eval(period_code="TEST-H2", dept_id=ids["dept_id"])
+    assert launched.evaluation_launched is True and launched.can_submit is True
 
 
 async def test_self_eval_includes_p6_evidence(db, auths) -> None:

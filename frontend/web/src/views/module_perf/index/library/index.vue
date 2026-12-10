@@ -20,13 +20,23 @@
     </ElCard>
 
     <template v-else>
-      <FaDistributionCard
-        class="mb-3 shrink-0"
-        :title="t('module_perf.index.library.typeDistribution')"
-        :total-label="t('module_perf.index.library.effectiveTotal')"
-        :total="effectiveTotal ?? null"
-        :items="typeStats"
-      />
+      <div class="library-kpis shrink-0">
+        <FaStatsCard
+          v-for="card in kpiCards"
+          :key="card.key"
+          layout="kpi"
+          compact
+          clickable
+          class="library-kpi"
+          :class="{ 'is-selected': card.selected }"
+          :style="{ '--fa-stat-tone': card.color, '--fa-stat-soft': card.soft }"
+          :title="card.label"
+          :value="card.value"
+          :description="card.caption"
+          :icon="card.icon"
+          @activate="selectType(card.type)"
+        />
+      </div>
 
       <FaSearchBar
         v-show="showSearchBar"
@@ -140,7 +150,6 @@ defineOptions({
 
 import { useElementSize } from "@vueuse/core";
 import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexItem } from "@/api/module_perf/index";
-import { INDEX_TYPE_THEMES } from "@/components/cards/card.types";
 import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
 import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
 import PerfIndexHealthBatchDialog from "../components/index-health-batch-dialog.vue";
@@ -284,8 +293,6 @@ const searchItems = computed<SearchFormItem[]>(() => [
 
 /** useTable 的 error 只做内部状态，页面错误提示通过 onError 钩子收集 */
 const pageError = ref<TableError | null>(null);
-/** 当前筛选条件下的生效指标数：未勾选「包含已废弃」时就是列表总数 */
-const effectiveTotal = ref<number>();
 
 const {
   data,
@@ -308,7 +315,6 @@ const {
   hooks: {
     onSuccess: () => {
       pageError.value = null;
-      void syncEffectiveTotal();
     },
     onError: (err) => (pageError.value = err),
   },
@@ -316,41 +322,70 @@ const {
 
 useActivationRefresh(refreshData);
 
-async function syncEffectiveTotal() {
-  if (searchParams.status === 0) {
-    effectiveTotal.value = pagination.total;
-    return;
-  }
-  const res = await PerfIndexAPI.listIndex({
-    ...searchParams,
-    status: 0,
-    page_no: 1,
-    page_size: 1,
-  });
-  effectiveTotal.value = res.data.data?.total ?? 0;
-}
-
 /**
- * 指标类型：label 是后端固定枚举，分布卡与表格标签共用同一套分类主题色。
+ * 指标类型：label 是后端固定枚举，表格沿用指标类型标签语义色。
  * 顺序与后端一致（战略 / 财务 / 业务 / 团队管理）。
  */
 const INDEX_TYPES = [
-  { label: "战略指标", name: "module_perf.index.library.typeStrategy" },
-  { label: "财务指标", name: "module_perf.index.library.typeFinance" },
-  { label: "业务指标", name: "module_perf.index.library.typeBusiness" },
-  { label: "团队管理指标", name: "module_perf.index.library.typeTeam" },
+  { label: "战略指标", color: "--library-strategy", icon: "ri:flag-2-line" },
+  { label: "财务指标", color: "--library-finance", icon: "ri:money-cny-circle-line" },
+  { label: "业务指标", color: "--library-blue", icon: "ri:briefcase-3-line" },
+  { label: "团队管理指标", color: "--library-team", icon: "ri:team-line" },
 ] as const;
 
-/** 分类计数仍取全库生效数据，顶部总数仍随当前筛选变化。 */
+/** 分类计数取全库生效数据，不随筛选变化，保证点某类时其他类仍显示全库口径。 */
 const typeStats = computed(() => {
   const counts = new Map(meta.value.types.map((item) => [item.label, item.count]));
   return INDEX_TYPES.map((item) => ({
     key: item.label,
-    label: t(item.name),
+    label: item.label,
     value: counts.get(item.label) ?? 0,
-    theme: INDEX_TYPE_THEMES[item.label],
   }));
 });
+
+/** 五张 KPI 卡：全库总数 + 四类分类数，点击联动表格的类型筛选。 */
+const kpiCards = computed(() => {
+  const total = meta.value.types.length
+    ? typeStats.value.reduce((sum, item) => sum + item.value, 0)
+    : null;
+  const selected = searchForm.value.index_type ?? undefined;
+  const percent = (value: number) =>
+    total ? `${((value / total) * 100).toFixed(2).replace(/\.00$/, "")}%` : "0%";
+  return [
+    {
+      key: "total",
+      type: undefined,
+      label: t("module_perf.index.library.kpiTotalLabel"),
+      value: total,
+      caption: t("module_perf.index.library.kpiTotalCaption"),
+      icon: "ri:stack-line",
+      color: "var(--library-total)",
+      soft: "var(--library-total-soft)",
+      selected: !selected,
+    },
+    ...typeStats.value.map((item, index) => {
+      const type = INDEX_TYPES[index];
+      return {
+        key: item.key,
+        type: item.key as string | undefined,
+        label: item.label,
+        value: item.value,
+        caption: percent(item.value),
+        icon: type?.icon ?? "ri:stack-line",
+        color: `var(${type?.color})`,
+        soft: `var(${type?.color}-soft)`,
+        selected: selected === item.key,
+      };
+    }),
+  ];
+});
+
+/** 点分类卡写入类型筛选，点总数卡清空类型筛选，都按搜索栏同一路径刷新。 */
+function selectType(type?: string) {
+  if ((searchForm.value.index_type ?? undefined) === type) return;
+  searchForm.value.index_type = type;
+  void handleSearchBarSearch(searchForm.value);
+}
 
 async function handleSearchBarSearch(params: LibrarySearchForm) {
   await searchBarRef.value?.validate?.();
@@ -499,20 +534,31 @@ function renderActions(row: PerfIndexItem) {
 }
 
 // ── 语义化标签：类型 / 属性 / 版本 / 状态统一用 ElTag ──
-/** 「详情」用深海蓝链接，与橙色的申请变更、红色的申请废弃区分开（主题主色本身是红色） */
+const TYPE_TAG_COLOR: Record<string, string> = Object.fromEntries(
+  INDEX_TYPES.map((item) => [item.label, item.color])
+);
+
+/** 「详情」用蓝色链接，与橙色的申请变更、红色的申请废弃区分开（主题主色本身是红色） */
 const DETAIL_LINK_STYLE = {
-  "--el-button-text-color": "var(--fa-theme-data)",
-  "--el-button-hover-text-color": "var(--fa-theme-data)",
-  "--el-button-active-text-color": "var(--fa-theme-data)",
+  "--el-button-text-color": "var(--library-blue)",
+  "--el-button-hover-text-color": "var(--library-blue)",
+  "--el-button-active-text-color": "var(--library-blue)",
 };
 
+/** 同一套底色与描边公式，只换语义色；色值定义在样式块的 CSS 变量里，深浅主题自适应 */
+function tagStyle(colorVar: string) {
+  return {
+    color: `var(${colorVar})`,
+    backgroundColor: `color-mix(in srgb, var(${colorVar}) 12%, transparent)`,
+    borderColor: `color-mix(in srgb, var(${colorVar}) 28%, transparent)`,
+  };
+}
+
 function renderTypeTag(indexType?: string | null) {
-  const theme = indexType ? INDEX_TYPE_THEMES[indexType] : undefined;
+  const colorVar = indexType ? TYPE_TAG_COLOR[indexType] : undefined;
   return h(
     ElTag,
-    theme
-      ? { size: "small", class: ["fa-theme-tag", `fa-theme-${theme}`] }
-      : { size: "small", type: "info" },
+    colorVar ? { size: "small", style: tagStyle(colorVar) } : { size: "small", type: "info" },
     () => indexType || "—"
   );
 }
@@ -526,11 +572,7 @@ function renderAttributeTag(attribute?: string | null) {
 }
 
 function renderVersionTag(version?: number) {
-  return h(
-    ElTag,
-    { size: "small", class: ["fa-theme-tag", "fa-theme-data"] },
-    () => `v${version ?? 1}.0`
-  );
+  return h(ElTag, { size: "small", style: tagStyle("--library-blue") }, () => `v${version ?? 1}.0`);
 }
 
 function renderStatusTag(status: PerfIndexItem["status"]) {
@@ -692,44 +734,220 @@ const baseColumns = computed<any[]>(() => [
 
 /**
  * ElTableV2 的 width 是可视宽度：固定列按它贴在右侧，列内容超出部分在主表内横向滚动。
- * 容器比列宽合计宽时，富余宽度按 1:2 分给「指标名称」和「定义与计算公式」，避免右侧留白。
+ * 列宽按内容测算（表头 + 首屏单元格文本，含标签/编号 chip 的内边距），
+ * 富余宽度在各列上限内均摊——不再把宽屏空间按 1:2 只塞给名称和定义列。
  */
-const baseColumnsWidth = computed(() =>
-  baseColumns.value.reduce((sum: number, column: any) => sum + (Number(column.width) || 0), 0)
-);
-const extraWidth = computed(() =>
-  Math.max(0, Math.floor(tableBoxWidth.value) - baseColumnsWidth.value)
-);
-const v2Columns = computed(() => {
-  if (!extraWidth.value) return baseColumns.value;
-  const nameExtra = Math.round(extraWidth.value / 3);
-  return baseColumns.value.map((column) => {
-    if (column.key === "name") return { ...column, width: column.width + nameExtra };
-    if (column.key === "definition")
-      return { ...column, width: column.width + extraWidth.value - nameExtra };
-    return column;
-  });
+const CELL_H_PADDING = 16; // .el-table-v2 单元格左右内边距
+const TAG_H_PADDING = 14; // ElTag 左右内边距 + 边框
+const TAG_COLUMN_KEYS = new Set(["index_type", "attribute", "status", "version"]);
+const COLUMN_MAX_WIDTH: Record<string, number> = {
+  code: 96,
+  name: 300,
+  definition: 560,
+  index_type: 120,
+  attribute: 110,
+  depts: 240,
+  source_dept_name: 220,
+  usage_count: 80,
+  status: 90,
+  updated_time: 170,
+  creator_name: 130,
+  version: 80,
+  operation: 208,
+};
+/** 长文本列的软下限：空间不够时先收缩它们，保证短列完整展示 */
+const COLUMN_MIN_WIDTH: Record<string, number> = {
+  name: 160,
+  definition: 240,
+};
+
+let measureContext: CanvasRenderingContext2D | null = null;
+function measureTextWidth(text: string, weight: number): number {
+  if (!text) return 0;
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (!measureContext) return 0;
+  const fontSize =
+    getComputedStyle(document.documentElement).getPropertyValue("--font-size-data").trim() ||
+    "13px";
+  const fontFamily = getComputedStyle(document.body).fontFamily || "sans-serif";
+  measureContext.font = `${weight} ${fontSize} ${fontFamily}`;
+  return measureContext.measureText(text).width;
+}
+
+/** 列在单元格里实际展示的文本，与各 cellRenderer 保持一致 */
+function columnCellText(row: PerfIndexItem, key: string): string {
+  switch (key) {
+    case "code":
+      return row.code || "—";
+    case "name":
+      return row.name || "—";
+    case "definition":
+      return row.definition || "—";
+    case "index_type":
+      return row.index_type || "—";
+    case "attribute":
+      return row.attribute || "—";
+    case "depts":
+      return row.depts || "—";
+    case "source_dept_name":
+      return row.source_dept_name || "—";
+    case "usage_count":
+      return String(row.usage_count ?? 0);
+    case "status":
+      return row.status === 1
+        ? t("module_perf.index.library.deprecated")
+        : t("module_perf.index.library.effective");
+    case "updated_time":
+      return (row.updated_time ?? "").slice(0, 16) || "—";
+    case "creator_name":
+      return row.creator_name || "—";
+    case "version":
+      return `v${row.version ?? 1}.0`;
+    default:
+      return "";
+  }
+}
+
+const columnNeeds = computed<Record<string, number>>(() => {
+  const needs: Record<string, number> = {};
+  for (const column of baseColumns.value) {
+    const key = String(column.key);
+    const max = COLUMN_MAX_WIDTH[key] ?? 200;
+    if (key === "operation") {
+      needs[key] = Math.min(max, Number(column.width) || max);
+      continue;
+    }
+    let widest = measureTextWidth(String(column.title ?? ""), 600);
+    for (const row of data.value.slice(0, 50)) {
+      widest = Math.max(widest, measureTextWidth(columnCellText(row, key), 400));
+    }
+    const extra = CELL_H_PADDING + (TAG_COLUMN_KEYS.has(key) ? TAG_H_PADDING : 0) + 2;
+    const floor = Number(column.width) || 60;
+    needs[key] = Math.min(max, Math.max(floor, Math.ceil(widest + extra)));
+  }
+  return needs;
 });
-const tableWidth = computed(() => Math.floor(tableBoxWidth.value) || baseColumnsWidth.value);
+
+const v2Columns = computed(() => {
+  const needs = columnNeeds.value;
+  const widths: Record<string, number> = {};
+  for (const column of baseColumns.value) {
+    const key = String(column.key);
+    const need = needs[key] ?? 80;
+    const softMin = COLUMN_MIN_WIDTH[key];
+    widths[key] = softMin === undefined ? need : Math.min(need, Math.max(softMin, 80));
+  }
+  const keys = Object.keys(widths).filter((key) => key !== "operation");
+  let spare =
+    Math.floor(tableBoxWidth.value) - Object.values(widths).reduce((sum, width) => sum + width, 0);
+
+  // 富余先补内容缺口小的列，剩余再给长文本列：短列完整展示，定义列吃剩下的空间
+  const unmet = keys
+    .filter((key) => (needs[key] ?? 0) > (widths[key] ?? 0))
+    .sort((a, b) => (needs[a] ?? 0) - (widths[a] ?? 0) - ((needs[b] ?? 0) - (widths[b] ?? 0)));
+  for (const key of unmet) {
+    if (spare <= 0) break;
+    const gap = (needs[key] ?? 0) - (widths[key] ?? 0);
+    const add = Math.min(gap, spare);
+    widths[key] = (widths[key] ?? 0) + add;
+    spare -= add;
+  }
+
+  // 内容需求都满足后仍有富余：均摊到各列（受上限约束），避免右侧留白
+  while (spare > 0) {
+    const growable = keys.filter((key) => (widths[key] ?? 0) < (COLUMN_MAX_WIDTH[key] ?? 200));
+    if (!growable.length) break;
+    const step = Math.max(1, Math.floor(spare / growable.length));
+    for (const key of growable) {
+      if (spare <= 0) break;
+      const current = widths[key] ?? 0;
+      const add = Math.min(step, (COLUMN_MAX_WIDTH[key] ?? 200) - current, spare);
+      widths[key] = current + add;
+      spare -= add;
+    }
+  }
+  return baseColumns.value.map((column) => ({
+    ...column,
+    width: widths[String(column.key)] ?? 80,
+  }));
+});
+const tableWidth = computed(
+  () =>
+    Math.floor(tableBoxWidth.value) ||
+    Object.values(columnNeeds.value).reduce((sum, width) => sum + width, 0)
+);
 </script>
 
 <style scoped>
 .library-page {
   /* 正文 14px；表格字号在下方单独收窄 */
   font-size: var(--font-size-body);
+
+  /* 指标类型标签色（战略紫 / 财务绿 / 业务蓝 / 团队橙）+ 卡片浅底，深浅主题各取一档 */
+  --library-total: #334155;
+  --library-total-soft: #f1f5f9;
+  --library-strategy: #8b5cf6;
+  --library-strategy-soft: #f3e8ff;
+  --library-finance: #059669;
+  --library-finance-soft: #e6f4f1;
+  --library-blue: #3978f6;
+  --library-blue-soft: #edf2ff;
+  --library-team: #ea8500;
+  --library-team-soft: #fff4e5;
 }
 
-/* 表格字号：表头 13px/600，内容 13px/400 */
-.library-page :deep(.el-table-v2__header-cell) {
-  font-size: var(--font-size-data);
-  font-weight: var(--font-weight-semibold);
+html.dark .library-page {
+  --library-total: #cbd5e1;
+  --library-total-soft: color-mix(in srgb, #cbd5e1 12%, transparent);
+  --library-strategy: #a78bfa;
+  --library-strategy-soft: color-mix(in srgb, #a78bfa 16%, transparent);
+  --library-finance: #34d399;
+  --library-finance-soft: color-mix(in srgb, #34d399 16%, transparent);
+  --library-blue: #60a5fa;
+  --library-blue-soft: color-mix(in srgb, #60a5fa 16%, transparent);
+  --library-team: #fbbf24;
+  --library-team-soft: color-mix(in srgb, #fbbf24 16%, transparent);
 }
 
-.library-page :deep(.el-table-v2__row-cell) {
-  font-size: var(--font-size-data);
-  font-weight: var(--font-weight-regular);
+/* 顶部五张 KPI 卡：等宽等高，点击联动下方类型筛选 */
+.library-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--fa-card-gap);
+  margin-bottom: var(--fa-card-gap);
 }
 
+.library-kpi {
+  transition: border-color 0.15s ease;
+}
+
+.library-kpi:hover {
+  border-color: color-mix(in srgb, var(--fa-stat-tone) 42%, var(--fa-card-border)) !important;
+}
+
+.library-kpi.is-selected {
+  border-color: color-mix(in srgb, var(--fa-stat-tone) 70%, var(--fa-card-border)) !important;
+}
+
+@media (width < 1280px) {
+  .library-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (width < 760px) {
+  .library-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width < 480px) {
+  .library-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 表头与正文排版统一由全局 .el-table-v2 规则提供，这里只让行内按钮继承正文字号 */
 .library-page :deep(.el-table-v2__row-cell .el-button) {
   font-size: inherit;
 }

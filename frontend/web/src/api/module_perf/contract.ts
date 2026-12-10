@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf/contract";
 
@@ -179,6 +180,15 @@ export interface PerfContractItem extends BaseType {
   archived_at?: string | null;
   archive_reason?: string | null;
   archived?: boolean;
+  /** 发起考核时间（空=未发起）；有值即操作列显示「已发起考核」 */
+  evaluation_launched_at?: string | null;
+}
+
+/** 一键批量发起考核的结果 / 预览 */
+export interface PerfContractEvaluationBatchResult {
+  count: number;
+  dept_names: string[];
+  dry_run: boolean;
 }
 
 /** 版本差异中的单个字段变更（OpenMetadata / Frappe 风格） */
@@ -264,8 +274,12 @@ export interface PerfContractTargetSheet {
   index_write_types?: string[] | null;
   /** 服务端权威判定：当前身份可保存该部门目标 */
   can_edit?: boolean;
-  /** 服务端权威判定：当前身份可提交该部门合约 */
+  /** 服务端权威判定：当前身份可提交该部门合约（提交审批，进审批流） */
   can_submit?: boolean;
+  /** 服务端权威判定：当前身份可把本人负责的部分提交给乙方部门负责人 */
+  can_submit_section?: boolean;
+  /** 各段编制完成标记：strategy/finance/hrbp → 是否已提交给乙方 */
+  section_ready?: Record<string, boolean>;
   dept?: PerfContractDeptOption | null;
   period?: PerfContractPeriodOption | null;
 }
@@ -570,6 +584,14 @@ const PerfContractAPI = {
     });
   },
 
+  submitTargetSection(body: PerfContractTargetPayload) {
+    return request<ApiResponse<PerfContractTargetSheet>>({
+      url: `${API_PATH}/target/submit-section`,
+      method: "post",
+      data: body,
+    });
+  },
+
   submitTarget(body: { contract_id: number; comment?: string }) {
     return request<ApiResponse<PerfContractDetail>>({
       url: `${API_PATH}/target/submit`,
@@ -616,6 +638,45 @@ const PerfContractAPI = {
       method: "post",
       data: body,
     });
+  },
+
+  /** 发起考核（运营/管理员）：记录发起时间并提醒自评人；成功提示由页面统一给出 */
+  launchEvaluation(body: { contract_id: number }) {
+    return request<ApiResponse<PerfContractDetail>>({
+      url: `${API_PATH}/evaluation/launch`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  /** 一键批量发起考核；`dry_run` 只取预览清单 */
+  launchEvaluationBatch(body: { period_id: number; dept_id?: number; dry_run?: boolean }) {
+    return request<ApiResponse<PerfContractEvaluationBatchResult>>({
+      url: `${API_PATH}/evaluation/launch-batch`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  /** 飞书催办（模拟发送）：后端解析当前卡点责任人并落审计 */
+  remindContract(body: { contract_id: number }) {
+    return request<ApiResponse<{ count: number; targets: string[] }>>({
+      url: `${API_PATH}/remind`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  remindContractBatch(body: { period_id: number; dept_id?: number }) {
+    return request<ApiResponse<{ count: number; targets: string[] }>>({
+      url: `${API_PATH}/remind-batch`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   /** 历史在途合约受控重置（仅运营/管理员，后端校验无进行中实例） */

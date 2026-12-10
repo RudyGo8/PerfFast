@@ -42,41 +42,11 @@
   --line-height-caption: 1.5;
   --brand-nav-color: var(--brand-blue);
   --brand-nav-soft: #e7ecee;
-
-  /* 四大核心色系（卡片与图表的分类色）：主色 / 辅助色 / 浅色背景。
-     只表达分类语义；成功、警告、异常仍用 --el-color-success / warning / danger。
-     消费方见 core/_box-mode.scss 的 .fa-theme-* 与 hooks/core/useChart.ts 的色板。 */
-  --fa-theme-brand: #e64a19;
-  --fa-theme-brand-aux: #ffccbc;
-  --fa-theme-brand-soft: #fff0e9;
-  --fa-theme-ai: #7c3aed;
-  --fa-theme-ai-aux: #ddd6fe;
-  --fa-theme-ai-soft: #f3eeff;
-  --fa-theme-data: #2563eb;
-  --fa-theme-data-aux: #c5d9fa;
-  --fa-theme-data-soft: #eff6ff;
-  --fa-theme-neutral: #334155;
-  --fa-theme-neutral-aux: #cbd5e1;
-  --fa-theme-neutral-soft: #f1f5f9;
 }
 
 html.dark {
   --brand-nav-color: #cfd8db;
   --brand-nav-soft: #26363c;
-
-  /* 深色模式各取一档：主色在深色卡片上 ≥ 4.5:1，辅助色 ≥ 3:1，浅色背景改为深色底上的同色系淡染 */
-  --fa-theme-brand: #ff7043;
-  --fa-theme-brand-aux: #b84a2a;
-  --fa-theme-brand-soft: #2a1710;
-  --fa-theme-ai: #a78bfa;
-  --fa-theme-ai-aux: #7c5cd6;
-  --fa-theme-ai-soft: #1e1836;
-  --fa-theme-data: #60a5fa;
-  --fa-theme-data-aux: #4a74c9;
-  --fa-theme-data-soft: #141f38;
-  --fa-theme-neutral: #cbd5e1;
-  --fa-theme-neutral-aux: #64748b;
-  --fa-theme-neutral-soft: #1c2430;
 }
 
 /* 导航与页签使用性能蓝；变量仅限于导航区域，主要按钮继续使用能量橙。 */
@@ -95,9 +65,4 @@ body {
   font-family: var(--brand-font);
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
-}
-
-/* 品牌色不代替错误、警告、成功等业务状态色。 */
-.el-table {
-  font-variant-numeric: tabular-nums;
 }

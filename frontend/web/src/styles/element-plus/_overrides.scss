@@ -664,6 +664,8 @@ html.dark .el-card {
 .el-table {
   // EP 组件样式在打包顺序上晚于本文件，字号/行高必须 !important 才能稳定落在 Data 层。
   font-size: var(--table-font-size) !important;
+  // 表格数字统一等宽，逐行比较时列宽不抖动
+  font-variant-numeric: tabular-nums;
 
   th.el-table__cell {
     font-size: var(--table-font-size) !important;
@@ -672,11 +674,6 @@ html.dark .el-card {
     .cell {
       line-height: var(--line-height-data);
     }
-  }
-
-  // 数值列（右对齐）统一等宽数字，避免行间抖动
-  .el-table__cell.is-right .cell {
-    font-variant-numeric: tabular-nums;
   }
 
   // 表格行圆角 + 悬停高亮
@@ -944,7 +941,7 @@ html.dark .el-card {
 
 .core-overlay-drawer__title {
   font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
 }

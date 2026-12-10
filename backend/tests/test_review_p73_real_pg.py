@@ -9,6 +9,7 @@ EMT/COO finalScore=edit、initialScore=read）。
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -63,6 +64,7 @@ async def real_db():
                 owner_name=actors.users["dept_head"][1],
                 approval_status="ceo_approved",
                 sign_status="both_signed",
+                evaluation_launched_at=datetime.now(UTC),
                 version_no=1,
                 party_b_id=actors.users["dept_head"][0],
                 party_b_name=actors.users["dept_head"][1],

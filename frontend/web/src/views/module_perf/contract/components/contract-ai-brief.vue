@@ -9,10 +9,7 @@
   - 意见草稿由服务端按视角生成，必须由审批人编辑并走原有审批动作提交。
 -->
 <template>
-  <ElCard
-    class="fa-card-xs fa-card-surface fa-theme-ai mt-3"
-    :body-style="{ padding: '12px 16px' }"
-  >
+  <ElCard class="fa-card-xs mt-3" :body-style="{ padding: '12px 16px' }">
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
       <b class="text-sm">{{ t("module_perf.contractAi.briefTitle") }}</b>
       <div class="flex flex-wrap items-center gap-2">

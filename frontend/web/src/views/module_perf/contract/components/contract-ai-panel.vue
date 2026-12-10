@@ -250,21 +250,25 @@
                   prop="current_weight"
                   :label="t('module_perf.contractAi.currentWeight')"
                   width="100"
+                  align="right"
                 />
                 <ElTableColumn
                   prop="last_weight"
                   :label="t('module_perf.contractAi.lastWeight')"
                   width="100"
+                  align="right"
                 />
                 <ElTableColumn
                   prop="current_target"
                   :label="t('module_perf.contractAi.currentTarget')"
                   min-width="120"
+                  align="right"
                 />
                 <ElTableColumn
                   prop="last_target"
                   :label="t('module_perf.contractAi.lastTarget')"
                   min-width="120"
+                  align="right"
                 />
                 <ElTableColumn
                   prop="last_period"
@@ -357,9 +361,15 @@
                 prop="annual_target"
                 :label="t('module_perf.contractAi.target')"
                 width="100"
+                align="right"
                 show-overflow-tooltip
               />
-              <ElTableColumn prop="weight" :label="t('module_perf.contractAi.weight')" width="80" />
+              <ElTableColumn
+                prop="weight"
+                :label="t('module_perf.contractAi.weight')"
+                width="80"
+                align="right"
+              />
               <ElTableColumn prop="kind" :label="t('module_perf.contractAi.kind')" width="90" />
               <ElTableColumn
                 prop="location"

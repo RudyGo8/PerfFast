@@ -228,6 +228,48 @@ class ContractRejectSchema(BaseModel):
     comment: str = Field(..., min_length=1, max_length=1000, description="驳回原因（必填）")
 
 
+class ContractEvaluationLaunchSchema(BaseModel):
+    """发起考核：签约归档后解锁该部门的 P7.1 完成情况录入。"""
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+
+
+class ContractEvaluationBatchLaunchSchema(BaseModel):
+    """一键批量发起考核：扫描当前筛选范围（周期/部门）内已签约且未发起的合约。"""
+
+    period_id: int = Field(..., ge=1, description="考核周期ID")
+    dept_id: int | None = Field(default=None, ge=1, description="只发起指定部门（空=范围内全部）")
+    dry_run: bool = Field(default=False, description="只预览可发起的部门，不写库")
+
+
+class ContractRemindSchema(BaseModel):
+    """飞书催办（模拟发送）：向该合约当前卡点责任人发提醒。"""
+
+    contract_id: int = Field(..., ge=1, description="合约ID")
+
+
+class ContractRemindBatchSchema(BaseModel):
+    """批量催办：扫描当前筛选范围内尚未完成签约的合约。"""
+
+    period_id: int = Field(..., ge=1, description="考核周期ID")
+    dept_id: int | None = Field(default=None, ge=1, description="只催办指定部门（空=范围内全部）")
+
+
+class ContractRemindOutSchema(BaseModel):
+    """催办结果：单条返回责任人，批量返回部门数与责任人合集。"""
+
+    count: int = Field(default=0, description="催办的单据数")
+    targets: list[str] = Field(default_factory=list, description="当前卡点责任人（姓名+角色）")
+
+
+class ContractEvaluationBatchLaunchOutSchema(BaseModel):
+    """批量发起结果 / 预览。"""
+
+    count: int = Field(default=0, description="发起（或可发起）的部门数")
+    dept_names: list[str] = Field(default_factory=list, description="部门名称")
+    dry_run: bool = Field(default=False, description="是否为预览")
+
+
 class ContractLegacyResetSchema(BaseModel):
     """历史在途合约兼容重置：接入 P2 前已提交、但没有流程实例的存量数据。"""
 
@@ -340,6 +382,7 @@ class ContractOutSchema(BaseSchema):
     archived_at: DateTimeStr | None = Field(default=None, description="归档时间（归档后只读）")
     archive_reason: str | None = Field(default=None, description="归档原因")
     archived: bool = Field(default=False, description="是否已归档")
+    evaluation_launched_at: DateTimeStr | None = Field(default=None, description="发起考核时间（空=未发起）")
 
     @field_validator("approval_status", mode="before")
     @classmethod
@@ -432,6 +475,12 @@ class ContractTargetSheetOutSchema(BaseModel):
     )
     can_edit: bool = Field(default=False, description="当前身份可保存该部门目标（服务端权威判定）")
     can_submit: bool = Field(default=False, description="当前身份可提交该部门合约（服务端权威判定）")
+    can_submit_section: bool = Field(
+        default=False, description="当前身份可把本人负责的部分提交给乙方部门负责人（财务/人力BP/战略管理）"
+    )
+    section_ready: dict[str, bool] = Field(
+        default_factory=dict, description="各段编制完成标记：strategy/finance/hrbp → 是否已提交给乙方"
+    )
     dept: ContractDeptOptionSchema | None = Field(default=None, description="部门信息")
     period: ContractPeriodOptionSchema | None = Field(default=None, description="周期信息")
 

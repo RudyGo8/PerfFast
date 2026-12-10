@@ -2,7 +2,7 @@
 <template>
   <div class="fa-full-height sop-workspace sop-page knowledge-page">
     <!-- 统计：全部由当前列表计算，不额外发请求 -->
-    <FaStatGroup class="shrink-0" theme="ai" :items="statCards" />
+    <FaStatGroup class="shrink-0" :items="statCards" />
 
     <!-- 检索测试：默认收起 -->
     <FaCard compact>
@@ -72,7 +72,6 @@
       class="knowledge-library"
       title="制度知识库"
       description="上传后自动解析条款并建立索引，供智能问答引用"
-      theme="ai"
     >
       <template #actions>
         <el-button

@@ -230,6 +230,10 @@ EVENT_NODE_COMPLETED: Final = "workflow.node.completed"
 EVENT_TASK_CREATED: Final = "workflow.task.created"
 EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED: Final = "contract.party_a.sign_requested"
 EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED: Final = "contract.party_b.sign_requested"
+# 目标制定：财务/人力BP/战略管理「提交给乙方」后提示部门负责人汇总（不进审批流）
+EVENT_CONTRACT_SECTION_SUBMITTED: Final = "contract.section.submitted"
+# 合约总表：运营/管理员「发起考核」后提醒自评人（乙方）录入完成情况
+EVENT_CONTRACT_EVALUATION_LAUNCHED: Final = "contract.evaluation.launched"
 EVENT_TASK_COMPLETED: Final = "workflow.task.completed"
 EVENT_INSTANCE_FINISHED: Final = "workflow.instance.finished"
 EVENT_INSTANCE_TERMINATED: Final = "workflow.instance.terminated"

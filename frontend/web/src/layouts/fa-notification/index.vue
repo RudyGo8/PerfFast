@@ -27,11 +27,18 @@
             <span class="min-w-0 grow">
               <span class="block text-sm text-g-900">{{ item.title }}</span>
               <span class="mt-1.5 block text-xs text-g-500">
-                {{
-                  item.biz_type === "contract_sign"
-                    ? $t("notice.partyASignTask")
-                    : $t("notice.approvalTask", { node: item.node_name })
-                }}
+                <template v-if="item.biz_type === 'contract_section'">
+                  {{ $t("notice.sectionSubmitted", { node: item.node_name }) }}
+                </template>
+                <template v-else-if="item.biz_type === 'contract_evaluation'">
+                  {{ $t("notice.evaluationLaunched") }}
+                </template>
+                <template v-else-if="item.biz_type === 'contract_sign'">
+                  {{ $t("notice.partyASignTask") }}
+                </template>
+                <template v-else>
+                  {{ $t("notice.approvalTask", { node: item.node_name }) }}
+                </template>
                 · {{ item.created_at }}
               </span>
             </span>
@@ -169,6 +176,40 @@ const handleMarkAsRead = (index: number) => {
 
 async function openApproval(item: PerfApprovalNotification) {
   const user = userStore.basicInfo;
+  if (item.biz_type === "contract_evaluation") {
+    // 发起考核通知：直接进入该部门本周期的 P7.1 完成情况录入
+    try {
+      await noticeStore.markApprovalNotificationRead(item.id);
+    } catch {
+      // 已读保存失败时仍跳转，避免挡住业务操作。
+    }
+    emit("update:value", false);
+    await router.push({
+      path: "/review/self",
+      query: {
+        dept_id: item.dept_id == null ? undefined : String(item.dept_id),
+        period_id: item.period_id == null ? undefined : String(item.period_id),
+      },
+    });
+    return;
+  }
+  if (item.biz_type === "contract_section") {
+    // 段位提交通知：直接回到该部门本周期的目标制定页汇总
+    try {
+      await noticeStore.markApprovalNotificationRead(item.id);
+    } catch {
+      // 已读保存失败时仍跳转，避免挡住业务操作。
+    }
+    emit("update:value", false);
+    await router.push({
+      path: "/contract/target",
+      query: {
+        dept_id: item.dept_id == null ? undefined : String(item.dept_id),
+        period_id: item.period_id == null ? undefined : String(item.period_id),
+      },
+    });
+    return;
+  }
   const canOpenContractTask = item.biz_type === "contract" || item.biz_type === "contract_sign";
   if (
     !canOpenContractTask &&

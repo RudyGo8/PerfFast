@@ -41,6 +41,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from uuid import uuid4
 
 from pydantic import ValidationError
 from sqlalchemy import Select, and_, case, func, or_, select, update
@@ -54,8 +55,10 @@ from app.core.exceptions import CustomException
 from app.modules.perf.approval.interfaces import PersonRef
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel, WorkflowOutboxModel, WorkflowTaskModel
 from app.modules.perf.approval.workflow_constants import (
+    EVENT_CONTRACT_EVALUATION_LAUNCHED,
     EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
     EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+    EVENT_CONTRACT_SECTION_SUBMITTED,
     INSTANCE_APPROVED,
     INSTANCE_PENDING,
     TASK_PENDING,
@@ -76,7 +79,9 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SIGN,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
+    INDEX_TYPE_FINANCE,
     INDEX_TYPE_STRATEGY,
+    INDEX_TYPE_TEAM,
     MODULE_CONTRACT,
     NODE_CEO,
     NODE_COO,
@@ -84,13 +89,16 @@ from app.modules.perf.constants import (
     NODE_EMT,
     NODE_REVIEW,
     OBJECT_CONTRACT_TARGET,
+    ROLE_CEO,
     ROLE_CONTRACT_PARTY_A,
+    ROLE_COO,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
     ROLE_EMT,
     ROLE_FINANCE,
     ROLE_HRBP,
     ROLE_PRESIDENT_OFFICE_OPS,
+    ROLE_STRATEGY_ADMIN,
     TEAM_INDEX_TYPES,
 )
 from app.modules.perf.index.library_service import IndexLibraryService
@@ -105,7 +113,7 @@ from app.modules.perf.strategy.model import StrategyL2Model
 from app.modules.perf.strategy.strategy_service import contract_strategy_rows
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
-from app.modules.system.user.model import UserModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 from .contract_schema import (
     OPINION_FIELDS,
@@ -118,6 +126,9 @@ from .contract_schema import (
     ContractBatchSubmitSchema,
     ContractDeptOptionSchema,
     ContractDetailOutSchema,
+    ContractEvaluationBatchLaunchOutSchema,
+    ContractEvaluationBatchLaunchSchema,
+    ContractEvaluationLaunchSchema,
     ContractLegacyResetSchema,
     ContractLibraryOptionSchema,
     ContractOptionsOutSchema,
@@ -126,6 +137,9 @@ from .contract_schema import (
     ContractPeriodOptionSchema,
     ContractQueryParam,
     ContractRejectSchema,
+    ContractRemindBatchSchema,
+    ContractRemindOutSchema,
+    ContractRemindSchema,
     ContractSignedOutSchema,
     ContractSignedTargetOutSchema,
     ContractSignInitiateSchema,
@@ -237,12 +251,31 @@ TEAM_WEIGHT_LIMIT = Decimal("10")
 # 提交时视为「未填写」的目标值（需求 4.2.2：目标值为空或为「—」不允许提交）
 EMPTY_TARGET_VALUES = frozenset({"", "—", "-"})
 
-# 合约业务操作的角色门禁：保存草稿含辅助编辑者与财务/人力BP（字段范围另行收窄），
-# 提交只认被考核人与总裁办运营（需求「权限管理」矩阵）。
+# 合约业务操作的角色门禁：保存草稿含辅助编辑者、财务/人力BP 与战略管理（字段范围另行收窄），
+# 提交审批只认被考核人与总裁办运营（需求「权限管理」矩阵）。
 CONTRACT_EDIT_ROLES = frozenset(
-    {ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP}
+    {ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS, ROLE_FINANCE, ROLE_HRBP, ROLE_STRATEGY_ADMIN}
 )
 CONTRACT_SUBMIT_ROLES = frozenset({ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
+
+# 四方并行编制里「提交给乙方部门负责人」的三个部分：角色 → 合约完成标记。
+# 辅助编辑者协助乙方编业务指标，不单独成段；乙方本人直接「提交审批」进审批流。
+CONTRACT_SECTION_ROLES = {
+    ROLE_STRATEGY_ADMIN: "strategy",
+    ROLE_FINANCE: "finance",
+    ROLE_HRBP: "hrbp",
+}
+# 段位 → 该段负责的指标类型（提交前校验该段已录完）
+CONTRACT_SECTION_TYPES = {
+    "strategy": frozenset({INDEX_TYPE_STRATEGY}),
+    "finance": frozenset({INDEX_TYPE_FINANCE}),
+    "hrbp": frozenset(TEAM_INDEX_TYPES),
+}
+CONTRACT_SECTION_LABELS = {
+    "strategy": INDEX_TYPE_STRATEGY,
+    "finance": INDEX_TYPE_FINANCE,
+    "hrbp": INDEX_TYPE_TEAM,
+}
 
 
 TARGET_FIELD_ALIASES = {
@@ -629,6 +662,9 @@ class ContractService:
             approval_status=contract.approval_status if contract is not None else STATUS_DRAFT,
             party_b_id=contract.party_b_id if contract is not None else None,
         )
+        # 能否「提交给乙方」：财务/人力BP/战略管理在可编辑状态下提交本人负责的部分；
+        # 能直接提交审批的身份（乙方本人/运营）不再显示第二个提交按钮。
+        can_submit_section = can_edit and not can_submit and bool(await self._section_keys(dept_id, period_id))
         if contract is not None:
             detail = await self._to_detail(contract)
             return ContractTargetSheetOutSchema(
@@ -638,6 +674,8 @@ class ContractService:
                 index_write_types=policy,
                 can_edit=can_edit,
                 can_submit=can_submit,
+                can_submit_section=can_submit_section,
+                section_ready=self._section_ready(contract),
                 dept=await self._dept_option(dept_id),
                 period=self._period_option(period),
             )
@@ -648,6 +686,8 @@ class ContractService:
             index_write_types=policy,
             can_edit=can_edit,
             can_submit=can_submit,
+            can_submit_section=can_submit_section,
+            section_ready=self._section_ready(None),
             dept=await self._dept_option(dept.id),
             period=self._period_option(period),
         )
@@ -1027,6 +1067,9 @@ class ContractService:
         existing = [] if created else await self._targets(contract.id)
         before = None if created else self._contract_snapshot(contract, existing)
         targets = await self._sync_targets(contract=contract, items=data.targets, existing_rows=existing)
+        # 再次保存 = 撤回自己「提交给乙方」的完成标记，乙方看到的就是「编制中」
+        for key in await self._section_keys(dept.id, period.id):
+            setattr(contract, f"{key}_ready", False)
         await self.db.flush()
         await self.db.refresh(contract)
         await record_audit_log(
@@ -1047,6 +1090,60 @@ class ContractService:
             after_data=self._contract_snapshot(contract, targets),
         )
         return await self._to_detail(contract, targets=targets)
+
+    async def submit_section(self, data: ContractTargetSaveSchema) -> ContractTargetSheetOutSchema:
+        """财务/人力BP/战略管理把本人负责的部分提交给乙方部门负责人。
+
+        - 先按整表保存（权限、来源锁定、权重闸门与保存草稿同源），再给本角色对应的段打完成标记；
+        - 只标记自己的段，不推进审批状态：审批由乙方确认后点「提交审批」发起；
+        - 提交前校验该段目标值已录完（权重由乙方统筹，段位提交不卡权重）；
+        - 返回整表，前端据此刷新按钮与进度卡，无需二次请求。
+        """
+        sections = await self._section_keys(data.dept_id, data.period_id)
+        if not sections:
+            raise CustomException(msg="当前身份没有需要提交的编制部分", code=RET.FORBIDDEN.code)
+        detail = await self.save_targets(data)
+        contract = await self._get_contract(detail.id, for_update=True)
+        targets = await self._targets(contract.id)
+        for key in sorted(sections):
+            self._check_section_ready(targets, key)
+            setattr(contract, f"{key}_ready", True)
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=(
+                f"提交{'/'.join(CONTRACT_SECTION_LABELS[key] for key in sorted(sections))}"
+                f"给乙方部门负责人：{contract.dept_name}"
+            ),
+        )
+        if contract.party_b_id and contract.party_b_id != self._user_id():
+            # 站内通知乙方：事件与业务同事务写入，由 Outbox 投递器补建通知行（铃铛未读）
+            self.db.add(
+                WorkflowOutboxModel(
+                    aggregate_type="contract",
+                    aggregate_id=str(contract.id),
+                    event_type=EVENT_CONTRACT_SECTION_SUBMITTED,
+                    payload={
+                        "contract_id": contract.id,
+                        "recipient_id": contract.party_b_id,
+                        "section_label": "、".join(CONTRACT_SECTION_LABELS[key] for key in sorted(sections)),
+                        "operator_name": self._operator_name(),
+                    },
+                    dedup_key=f"contract:{contract.id}:section-submit:{uuid4().hex}",
+                    created_id=self._user_id(),
+                    updated_id=self._user_id(),
+                )
+            )
+            await self.db.flush()
+        return await self.target_sheet(contract_id=contract.id, dept_id=None, period_id=None)
 
     # ==================== 写：提交 / 重提 ====================
 
@@ -1306,6 +1403,233 @@ class ContractService:
         )
         await self.db.flush()
         return await self._to_detail(contract)
+
+    # ==================== 写：发起考核（1209 评审） ====================
+
+    async def _assert_evaluation_operator(self) -> None:
+        if has_admin_privilege(self.auth):
+            return
+        roles = await get_user_role_codes(self.auth, self.db)
+        if ROLE_PRESIDENT_OFFICE_OPS not in roles:
+            raise CustomException(msg="仅总裁办运营或管理员可发起考核", code=RET.FORBIDDEN.code)
+
+    async def launch_evaluation(self, data: ContractEvaluationLaunchSchema) -> ContractDetailOutSchema:
+        """发起考核：签约归档后由运营/管理员解锁该部门 P7.1 完成情况录入。
+
+        只记发起时间，不改审批/签约状态；已发起过直接 409，避免重复触发。
+        """
+        await self._assert_evaluation_operator()
+        contract = await self._get_contract(data.contract_id, for_update=True)
+        await self._assert_visible(contract)
+        if contract.evaluation_launched_at is not None:
+            raise CustomException(msg="该部门本期考核已发起，请勿重复操作", code=RET.CONFLICT.code)
+        if contract.sign_status != SIGN_BOTH:
+            raise CustomException(msg="仅双方签署完成的合约可发起考核", code=RET.CONFLICT.code)
+        if contract.archived_at is not None:
+            raise CustomException(msg="已归档的合约不可发起考核", code=RET.CONFLICT.code)
+        await self._launch_evaluation(contract)
+        return await self._to_detail(contract)
+
+    async def launch_evaluation_batch(
+        self, data: ContractEvaluationBatchLaunchSchema
+    ) -> ContractEvaluationBatchLaunchOutSchema:
+        """一键批量发起考核：扫描当前筛选范围（周期 + 可选部门）内可发起的合约。
+
+        `dry_run=True` 只回预览清单（前端二次确认弹窗用），不写库。
+        """
+        await self._assert_evaluation_operator()
+        await self._get_period(data.period_id)
+        conditions = [
+            ContractModel.is_deleted.is_(False),
+            ContractModel.period_id == data.period_id,
+            ContractModel.sign_status == SIGN_BOTH,
+            ContractModel.archived_at.is_(None),
+            ContractModel.evaluation_launched_at.is_(None),
+        ]
+        if data.dept_id is not None:
+            conditions.append(ContractModel.dept_id == data.dept_id)
+        scope = await self._scope(data.period_id)
+        if scope is not None:
+            conditions.append(ContractModel.dept_id.in_(scope) if scope else ContractModel.id < 0)
+        rows = (
+            (await self.db.execute(
+                select(ContractModel).where(*conditions).order_by(ContractModel.id).with_for_update()
+            )).scalars().all()
+        )
+        if not data.dry_run:
+            for row in rows:
+                await self._launch_evaluation(row)
+        return ContractEvaluationBatchLaunchOutSchema(
+            count=len(rows),
+            dept_names=[row.dept_name for row in rows],
+            dry_run=data.dry_run,
+        )
+
+    async def _launch_evaluation(self, contract: ContractModel) -> None:
+        """写发起时间 + 审计 + 提醒自评人；状态校验与行锁由调用方负责。"""
+        contract.evaluation_launched_at = datetime.now(UTC)
+        contract.updated_id = self._user_id()
+        await self.db.flush()
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"发起考核：{contract.dept_name}（解锁 P7.1 完成情况录入）",
+        )
+        if contract.party_b_id:
+            self.db.add(
+                WorkflowOutboxModel(
+                    aggregate_type="contract",
+                    aggregate_id=str(contract.id),
+                    event_type=EVENT_CONTRACT_EVALUATION_LAUNCHED,
+                    payload={"contract_id": contract.id, "recipient_id": contract.party_b_id},
+                    dedup_key=f"contract:{contract.id}:evaluation-launch:{uuid4().hex}",
+                    created_id=self._user_id(),
+                    updated_id=self._user_id(),
+                )
+            )
+            await self.db.flush()
+
+    # ==================== 写：飞书催办（模拟） ====================
+
+    # 卡点角色 → 责任方展示标签；具体姓名按合约快照或角色持有人解析
+    REMIND_ROLE_LABELS = {
+        ROLE_PRESIDENT_OFFICE_OPS: "运营",
+        ROLE_COO: "COO",
+        ROLE_CEO: "CEO",
+        ROLE_DEPT_HEAD: "乙方",
+        ROLE_EMT: "分管EMT",
+        ROLE_CONTRACT_PARTY_A: "甲方",
+    }
+
+    async def remind(self, data: ContractRemindSchema) -> ContractRemindOutSchema:
+        """向当前卡点责任人发送飞书催办（外部消息按需求先做模拟：只落审计与回执）。"""
+        await self._assert_evaluation_operator()
+        contract = await self._get_contract(data.contract_id)
+        await self._assert_visible(contract)
+        targets = await self._remind_targets(contract)
+        if not targets:
+            raise CustomException(msg="该合约已完成签约归档，无需催办", code=RET.CONFLICT.code)
+        await record_audit_log(
+            self.db,
+            operator_id=self._user_id(),
+            operator_name=self._operator_name(),
+            operation_module=AUDIT_MODULE_CONTRACT,
+            operation_type=AUDIT_TYPE_UPDATE,
+            target_type="contract",
+            target_id=contract.id,
+            target_name=contract.dept_name,
+            change_summary=f"飞书催办（模拟）：{contract.dept_name} → {'、'.join(targets)}",
+        )
+        await self.db.flush()
+        return ContractRemindOutSchema(count=1, targets=targets)
+
+    async def remind_batch(self, data: ContractRemindBatchSchema) -> ContractRemindOutSchema:
+        """批量催办当前筛选范围内尚未完成签约归档的合约。"""
+        await self._assert_evaluation_operator()
+        await self._get_period(data.period_id)
+        conditions = [
+            ContractModel.is_deleted.is_(False),
+            ContractModel.period_id == data.period_id,
+            ContractModel.sign_status != SIGN_BOTH,
+            ContractModel.archived_at.is_(None),
+        ]
+        if data.dept_id is not None:
+            conditions.append(ContractModel.dept_id == data.dept_id)
+        scope = await self._scope(data.period_id)
+        if scope is not None:
+            conditions.append(ContractModel.dept_id.in_(scope) if scope else ContractModel.id < 0)
+        rows = (
+            (await self.db.execute(select(ContractModel).where(*conditions).order_by(ContractModel.id)))
+            .scalars()
+            .all()
+        )
+        targets: set[str] = set()
+        reminded = 0
+        for contract in rows:
+            people = await self._remind_targets(contract)
+            if not people:
+                continue
+            reminded += 1
+            targets.update(people)
+            await record_audit_log(
+                self.db,
+                operator_id=self._user_id(),
+                operator_name=self._operator_name(),
+                operation_module=AUDIT_MODULE_CONTRACT,
+                operation_type=AUDIT_TYPE_UPDATE,
+                target_type="contract",
+                target_id=contract.id,
+                target_name=contract.dept_name,
+                change_summary=f"飞书催办（模拟）：{contract.dept_name} → {'、'.join(people)}",
+            )
+        await self.db.flush()
+        return ContractRemindOutSchema(count=reminded, targets=sorted(targets))
+
+    async def _remind_targets(self, contract: ContractModel) -> list[str]:
+        """当前卡点责任人（与合约总表「当前卡点与停留」同口径）；已签约归档返回空。"""
+        if contract.sign_status == SIGN_BOTH or contract.archived_at is not None:
+            return []
+        role = self._holder_role(contract)
+        if role is None:
+            return []
+        label = self.REMIND_ROLE_LABELS.get(role, role)
+        if role == ROLE_DEPT_HEAD:
+            return [f"{contract.party_b_name or '乙方'}({label})"]
+        if role == ROLE_EMT:
+            return [f"{contract.emt_name or '分管EMT'}({label})"]
+        if role == ROLE_CONTRACT_PARTY_A:
+            return [f"{contract.party_a_name or '甲方'}({label})"]
+        names = await self._role_holder_names(role)
+        return [f"{name}({label})" for name in names] or [label]
+
+    @staticmethod
+    def _holder_role(contract: ContractModel) -> str | None:
+        """按审批/签约状态定位卡在谁手上（与前端 currentHolder 一致）。"""
+        if contract.sign_status == SIGN_REJECTED:
+            return ROLE_PRESIDENT_OFFICE_OPS
+        if contract.approval_status == STATUS_REJECTED:
+            return ROLE_DEPT_HEAD
+        if contract.approval_status == STATUS_PENDING_EMT:
+            return ROLE_EMT
+        if contract.approval_status == STATUS_PENDING_REVIEW:
+            return ROLE_PRESIDENT_OFFICE_OPS
+        if contract.approval_status == STATUS_PENDING_COO:
+            return ROLE_COO
+        if contract.approval_status == STATUS_PENDING_CEO:
+            return ROLE_CEO
+        if contract.approval_status == STATUS_CEO_APPROVED:
+            if contract.sign_status == SIGN_UNSIGNED:
+                return ROLE_PRESIDENT_OFFICE_OPS
+            if contract.sign_status == SIGN_INITIATED:
+                return ROLE_DEPT_HEAD
+            if contract.sign_status == SIGN_PARTY_B:
+                return ROLE_CONTRACT_PARTY_A
+            return None
+        if contract.approval_status == STATUS_DRAFT:
+            return ROLE_DEPT_HEAD
+        return None
+
+    async def _role_holder_names(self, code: str) -> list[str]:
+        names = (
+            (await self.db.execute(
+                select(UserModel.name)
+                .join(UserRolesModel, UserRolesModel.user_id == UserModel.id)
+                .join(RoleModel, RoleModel.id == UserRolesModel.role_id)
+                .where(
+                    RoleModel.code == code,
+                    UserModel.is_deleted.is_(False),
+                    UserModel.status == 0,
+                )
+                .order_by(UserModel.id)
+            )).scalars().all()
+        )
+        return [name for name in names if name][:5]
 
     # ==================== P2 流程辅助 ====================
 
@@ -2092,6 +2416,24 @@ class ContractService:
                 raise CustomException(msg=f"第 {index} 条指标「{name}」未填写年度目标值", code=RET.PARAMERR.code)
 
     @staticmethod
+    def _check_section_ready(targets: list[ContractTargetModel], section: str) -> None:
+        """段位提交前校验：本段有指标，且每条都有指标名称与目标值。
+
+        权重不在段位校验内——全表权重由乙方统筹，财务/人力BP 提交时可能还没平衡。
+        """
+        label = CONTRACT_SECTION_LABELS[section]
+        types = CONTRACT_SECTION_TYPES[section]
+        rows = [row for row in targets if (row.index_type or "") in types]
+        if not rows:
+            raise CustomException(msg=f"本部门本期没有{label}，无需提交", code=RET.PARAMERR.code)
+        for row in rows:
+            name = (row.index_name or "").strip()
+            if not name:
+                raise CustomException(msg=f"{label}存在未填写指标名称的行", code=RET.PARAMERR.code)
+            if (row.annual_target or "").strip() in EMPTY_TARGET_VALUES:
+                raise CustomException(msg=f"{label}「{name}」未填写目标值，暂不能提交", code=RET.PARAMERR.code)
+
+    @staticmethod
     def _check_weight_total(weights: list[Decimal | None], *, require_complete: bool) -> None:
         """权重合计校验（G6）。
 
@@ -2464,6 +2806,25 @@ class ContractService:
             and (await self._index_write_types(dept_id, period_id)) is None
         )
         return can_edit, can_submit
+
+    async def _section_keys(self, dept_id: int | None, period_id: int | None) -> set[str]:
+        """当前身份负责「提交给乙方」的部分（strategy/finance/hrbp）。
+
+        按目标部门的角色解析，与 `_can_write` 同源；乙方/辅助编辑者/运营不对应任何段，
+        返回空集合，前端因此不会给他们显示「提交」按钮。
+        """
+        roles = (
+            await roles_for_department(self.auth, self.db, dept_id, period_id, MODULE_CONTRACT)
+            if dept_id is not None
+            else await get_user_role_codes(self.auth, self.db)
+        )
+        return {CONTRACT_SECTION_ROLES[role] for role in roles if role in CONTRACT_SECTION_ROLES}
+
+    @staticmethod
+    def _section_ready(contract: ContractModel | None) -> dict[str, bool]:
+        if contract is None:
+            return dict.fromkeys(CONTRACT_SECTION_TYPES, False)
+        return {key: bool(getattr(contract, f"{key}_ready", False)) for key in CONTRACT_SECTION_TYPES}
 
     async def _index_write_types(self, dept_id: int | None = None, period_id: int | None = None) -> frozenset[str] | None:
         """当前身份可写的指标类型；`None` 表示不限。管理员不按类型收窄。"""

@@ -33,8 +33,10 @@ from app.modules.perf.approval.model import (
     WorkflowTaskModel,
 )
 from app.modules.perf.approval.workflow_constants import (
+    EVENT_CONTRACT_EVALUATION_LAUNCHED,
     EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
     EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+    EVENT_CONTRACT_SECTION_SUBMITTED,
     EVENT_TASK_CREATED,
     INSTANCE_PENDING,
     NODE_APPROVAL,
@@ -43,7 +45,7 @@ from app.modules.perf.approval.workflow_constants import (
 )
 from app.modules.perf.approval.workflow_identity import WorkflowPermissionChecker
 from app.modules.perf.constants import ROLE_CONTRACT_PARTY_A, ROLE_DEPT_HEAD
-from app.modules.perf.contract.contract_service import SIGN_INITIATED, SIGN_PARTY_B
+from app.modules.perf.contract.contract_service import EDITABLE_STATUSES, SIGN_INITIATED, SIGN_PARTY_B
 from app.modules.perf.contract.model import ContractModel
 from app.modules.perf.org.identity_service import IdentityService
 from app.modules.perf.org.scope import get_user_role_codes
@@ -194,6 +196,7 @@ class InboxService:
                 task.assignee_role.label("role_code"),
                 func.coalesce(instance.biz_title, node.node_name, node.node_code).label("title"),
                 func.coalesce(node.node_name, node.node_code).label("node_name"),
+                instance.dept_id.label("dept_id"), instance.period_id.label("period_id"),
             )
             .select_from(unread)
             .join(task, task.id == unread.c.payload["task_id"].as_integer())
@@ -220,6 +223,7 @@ class InboxService:
                 literal(None, Integer()).label("task_id"),
                 literal(ROLE_DEPT_HEAD).label("role_code"), contract.dept_name.label("title"),
                 literal("乙方签署").label("node_name"),
+                contract.dept_id.label("dept_id"), contract.period_id.label("period_id"),
             )
             .select_from(unread)
             .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
@@ -238,6 +242,7 @@ class InboxService:
                 literal(None, Integer()).label("task_id"),
                 literal(ROLE_CONTRACT_PARTY_A).label("role_code"), contract.dept_name.label("title"),
                 literal("甲方签署").label("node_name"),
+                contract.dept_id.label("dept_id"), contract.period_id.label("period_id"),
             )
             .select_from(unread)
             .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
@@ -249,7 +254,47 @@ class InboxService:
                 contract.archived_at.is_(None),
             )
         )
-        pending = union_all(approvals, signatures_b, signatures_a).subquery()
+        # 目标制定：财务/人力BP/战略管理把本人部分提交给乙方后，提示乙方汇总提交审批
+        sections = (
+            select(
+                unread.c.id, unread.c.created_at, literal("contract_section").label("biz_type"),
+                contract.id.label("biz_id"), literal(None, Integer()).label("instance_id"),
+                literal(None, Integer()).label("task_id"),
+                literal(ROLE_DEPT_HEAD).label("role_code"), contract.dept_name.label("title"),
+                unread.c.payload["section_label"].as_string().label("node_name"),
+                contract.dept_id.label("dept_id"), contract.period_id.label("period_id"),
+            )
+            .select_from(unread)
+            .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
+            .where(
+                unread.c.event_type == EVENT_CONTRACT_SECTION_SUBMITTED,
+                contract.party_b_id == self.auth.user.id,
+                contract.approval_status.in_(tuple(EDITABLE_STATUSES)),
+                contract.is_deleted.is_(False),
+                contract.archived_at.is_(None),
+            )
+        )
+        # 合约总表「发起考核」后提醒自评人（乙方）录入完成情况
+        evaluations = (
+            select(
+                unread.c.id, unread.c.created_at, literal("contract_evaluation").label("biz_type"),
+                contract.id.label("biz_id"), literal(None, Integer()).label("instance_id"),
+                literal(None, Integer()).label("task_id"),
+                literal(ROLE_DEPT_HEAD).label("role_code"), contract.dept_name.label("title"),
+                literal("完成情况录入").label("node_name"),
+                contract.dept_id.label("dept_id"), contract.period_id.label("period_id"),
+            )
+            .select_from(unread)
+            .join(contract, contract.id == unread.c.payload["contract_id"].as_integer())
+            .where(
+                unread.c.event_type == EVENT_CONTRACT_EVALUATION_LAUNCHED,
+                contract.party_b_id == self.auth.user.id,
+                contract.evaluation_launched_at.is_not(None),
+                contract.is_deleted.is_(False),
+                contract.archived_at.is_(None),
+            )
+        )
+        pending = union_all(approvals, signatures_b, signatures_a, sections, evaluations).subquery()
         rows = (await self.db.execute(
             select(pending, func.count().over().label("unread"))
             .order_by(pending.c.created_at.desc(), pending.c.id.desc())
@@ -276,6 +321,8 @@ class InboxService:
                             EVENT_TASK_CREATED,
                             EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
                             EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+                            EVENT_CONTRACT_SECTION_SUBMITTED,
+                            EVENT_CONTRACT_EVALUATION_LAUNCHED,
                         )
                     ),
                 ).exists(),

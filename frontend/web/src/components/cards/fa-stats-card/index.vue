@@ -4,14 +4,14 @@
     :type="clickable ? 'button' : undefined"
     :disabled="clickable && (disabled || loading) ? true : undefined"
     :aria-busy="loading || undefined"
-    :class="[boxStyle, theme && `fa-theme-${theme}`, tone && `fa-card-tone-${tone}`]"
+    :class="[boxStyle, tone && `fa-card-tone-${tone}`, `is-${layout}`, { 'is-plain': plain }]"
     :compact="compact"
     class="fa-stats-card"
     @click="clickable && emit('activate', $event)"
   >
     <div class="fa-stats-copy">
       <div v-if="title" class="fa-stat-label" :style="{ color: textColor }">{{ title }}</div>
-      <div class="fa-stat-value">
+      <div class="fa-stat-value" :class="{ 'is-empty': !hasValue }">
         <ElSkeleton v-if="loading" :rows="0" animated />
         <slot v-else name="value" :value="displayValue">{{ displayValue }}</slot>
         <span v-if="!loading && hasValue && unit" class="fa-stat-caption">{{ unit }}</span>
@@ -39,7 +39,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import FaCard from "../fa-card/index.vue";
-import type { CardTheme, CardTone, CardValue } from "../card.types";
+import type { CardTone, CardValue } from "../card.types";
 
 defineOptions({ name: "FaStatsCard" });
 
@@ -51,8 +51,11 @@ const props = withDefaults(
     unit?: string;
     icon?: string;
     description?: string;
-    theme?: CardTheme;
     tone?: CardTone;
+    /** 展示变体：default 横排；hero 数值在上（首页统计）；kpi 彩色数值 + 浅色图标（工作台） */
+    layout?: "default" | "hero" | "kpi";
+    /** 去掉卡片底色与边框，用于已经处在卡片内部的统计区 */
+    plain?: boolean;
     trend?: { label: string; tone?: CardTone };
     compact?: boolean;
     loading?: boolean;
@@ -68,7 +71,7 @@ const props = withDefaults(
     iconSize?: number;
     iconBgRadius?: number;
   }>(),
-  { decimals: 0, separator: "," }
+  { decimals: 0, separator: ",", layout: "default" }
 );
 
 const emit = defineEmits<{ activate: [event: MouseEvent] }>();
@@ -119,6 +122,10 @@ button.fa-stats-card:focus-visible {
   outline-offset: 2px;
 }
 
+button.fa-stats-card:hover:not(:disabled) {
+  background: var(--el-fill-color-light);
+}
+
 .fa-stats-copy {
   display: grid;
   flex: 1;
@@ -151,11 +158,6 @@ button.fa-stats-card:focus-visible {
   border-radius: var(--fa-card-radius);
 }
 
-/* 主题卡片已是浅色背景：图标底改用表面色，形成白底色块 */
-.fa-stats-card[class*="fa-theme-"] .fa-stats-icon {
-  background: var(--default-box-color);
-}
-
 .fa-card-compact .fa-stat-value {
   font-size: var(--font-size-h1);
 }
@@ -163,5 +165,128 @@ button.fa-stats-card:focus-visible {
 .fa-card-compact .fa-stats-icon {
   flex-basis: 32px;
   height: 32px;
+}
+
+/* 首页统计卡：数值占主位，图标落在右上，标题与说明贴底。 */
+.fa-stats-card.is-hero {
+  display: grid;
+  grid-template-rows: auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 2px;
+  align-content: space-between;
+  align-items: start;
+  min-height: 144px;
+
+  --fa-card-padding: 20px 24px;
+}
+
+.is-hero .fa-stats-copy {
+  display: contents;
+}
+
+.is-hero .fa-stat-value {
+  grid-area: 1 / 1;
+  font-size: var(--fa-stat-size);
+  font-weight: var(--font-weight-bold);
+}
+
+.is-hero .fa-stat-label {
+  grid-area: 2 / 1;
+  font-size: var(--font-size-body);
+}
+
+.is-hero .fa-stats-caption {
+  grid-area: 3 / 1;
+}
+
+.is-hero .fa-stats-icon {
+  flex: none;
+  grid-area: 1 / 2;
+  width: 48px;
+  height: 48px;
+  font-size: 24px;
+  border-radius: 12px;
+}
+
+/* 工作台 KPI 卡：浅色小图标 + 彩色核心数字 + 底部辅助色带。 */
+.fa-stats-card.is-kpi {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  align-content: start;
+  min-height: 136px;
+
+  --fa-card-padding: 16px;
+}
+
+.is-kpi .fa-stats-copy {
+  display: contents;
+}
+
+.is-kpi .fa-stat-label {
+  grid-area: 1 / 2;
+  align-self: center;
+  font-weight: var(--font-weight-medium);
+}
+
+.is-kpi .fa-stats-icon {
+  flex: none;
+  grid-area: 1 / 1;
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  /* 允许调用方传入更浅的容器底色，缺省仍按主色 13% 混合 */
+  background: var(--fa-stat-soft, color-mix(in srgb, var(--fa-stat-tone) 13%, transparent));
+  border-radius: 7px;
+}
+
+.is-kpi .fa-stat-value {
+  grid-area: 2 / 1 / auto / -1;
+  align-self: center;
+  font-size: var(--font-size-h1);
+  font-weight: var(--font-weight-bold);
+  color: var(--fa-stat-tone);
+  color: color-mix(in srgb, var(--fa-stat-tone) 80%, var(--el-text-color-primary));
+}
+
+/* 缺值保持中性色，避免把占位符当成预警色读。 */
+.is-kpi .fa-stat-value.is-empty {
+  color: var(--el-text-color-placeholder);
+}
+
+.is-kpi .fa-stats-caption {
+  grid-area: 3 / 1 / auto / -1;
+  align-self: end;
+  padding: 6px 10px;
+  background: var(--fa-stat-soft, color-mix(in srgb, var(--fa-stat-tone) 9%, transparent));
+  border-radius: 6px;
+}
+
+/* 紧凑版 KPI：指标库这类一行多张的统计组用，高度压到 100px 上下。 */
+.fa-stats-card.is-kpi.fa-card-compact {
+  row-gap: 4px;
+  min-height: 100px;
+
+  --fa-card-padding: 12px 14px;
+}
+
+.fa-stats-card.is-kpi.fa-card-compact .fa-stat-value {
+  font-weight: var(--font-weight-semibold);
+}
+
+.fa-stats-card.is-kpi.fa-card-compact .fa-stats-caption {
+  padding: 3px 8px;
+}
+
+/* 已处于卡片内部时去掉自身底色与边框，避免叠框。 */
+.fa-stats-card.is-plain {
+  min-height: 0;
+
+  --fa-card-padding: 0;
+
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 </style>

@@ -1,5 +1,5 @@
 <template>
-  <FaCard :title="title" :heading="heading" :theme="theme" compact class="fa-stat-group">
+  <FaCard :title="title" :heading="heading" compact class="fa-stat-group">
     <div class="fa-stat-group-items">
       <component
         :is="item.active === undefined ? 'div' : 'button'"
@@ -8,7 +8,7 @@
         :type="item.active === undefined ? undefined : 'button'"
         :aria-pressed="item.active"
         :disabled="item.disabled"
-        :class="[item.theme && `fa-theme-${item.theme}`, item.tone && `fa-card-tone-${item.tone}`]"
+        :class="item.tone && `fa-card-tone-${item.tone}`"
         class="fa-stat-group-item"
         @click="item.active !== undefined && !item.disabled && emit('select', item.key)"
       >
@@ -22,7 +22,7 @@
 
 <script setup lang="ts" generic="Key extends string">
 import FaCard from "../fa-card/index.vue";
-import type { CardTheme, StatGroupItem } from "../card.types";
+import type { StatGroupItem } from "../card.types";
 
 defineOptions({ name: "FaStatGroup" });
 
@@ -30,7 +30,6 @@ defineProps<{
   items: StatGroupItem<Key>[];
   title?: string;
   heading?: "h2" | "h3" | "h4";
-  theme?: CardTheme;
 }>();
 
 const emit = defineEmits<{ select: [key: Key] }>();
@@ -67,7 +66,6 @@ const emit = defineEmits<{ select: [key: Key] }>();
   font-size: var(--font-size-h1);
 }
 
-.fa-stat-group-item[class*="fa-theme-"] .fa-stat-value,
 .fa-stat-group-item[class*="fa-card-tone-"] .fa-stat-value {
   color: color-mix(in srgb, var(--fa-stat-tone) 65%, var(--el-text-color-primary));
 }
@@ -76,19 +74,15 @@ button.fa-stat-group-item {
   cursor: pointer;
 }
 
-button.fa-stat-group-item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--fa-theme-main) 5%, transparent);
-  border-radius: 4px;
-}
-
+button.fa-stat-group-item:hover:not(:disabled),
 button.fa-stat-group-item[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--fa-theme-main) 10%, transparent);
+  background: var(--brand-nav-soft);
   border-radius: 4px;
 }
 
 button.fa-stat-group-item[aria-pressed="true"] .fa-stat-label {
   font-weight: var(--font-weight-semibold);
-  color: var(--fa-theme-ink);
+  color: var(--brand-nav-color);
 }
 
 button.fa-stat-group-item:focus-visible {

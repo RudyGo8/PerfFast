@@ -10,9 +10,10 @@
     <FaStatsCard
       v-for="card in kpiCards"
       :key="card.key"
+      layout="kpi"
       :title="card.label"
-      :value="card.text"
-      :theme="card.theme"
+      :value="card.value === null ? null : card.text"
+      :description="card.desc"
       :tone="card.tone"
       :icon="card.icon"
       :clickable="Boolean(card.page)"
@@ -20,7 +21,7 @@
     />
   </div>
 
-  <FaCard as="section" class="workbench-brief" compact theme="ai">
+  <FaCard as="section" class="workbench-brief" compact>
     <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
     <div class="workbench-brief__text">
       <h3>{{ t("workbench.aiBrief") }}</h3>
@@ -68,7 +69,6 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PerfDashboard } from "@/api/module_perf/dashboard";
-import type { CardTheme, CardTone } from "@/components/cards/card.types";
 import type { AppRouteRecord } from "@/types/router";
 import { useAgentStore } from "@stores";
 import { requestAgentOpen } from "@/components/ai-agent/open";
@@ -107,33 +107,30 @@ function kpiValue(key: string, fallback: number | null): { text: string; value: 
   return { text: percent ? `${rounded}%` : `${rounded}`, value };
 }
 
-interface KpiCard {
-  key: string;
-  label: string;
-  icon: string;
-  text: string;
-  value: number | null;
-  theme?: CardTheme;
-  tone?: CardTone;
-  page?: AppRouteRecord;
-}
+const todoCountLabel = computed(() =>
+  t("workbench.todoCount", {
+    shown: props.data.todos.items.length,
+    total: props.data.todos.total,
+  })
+);
 
-/** 待办、待审核是普通统计（石墨灰），逾期是异常（状态色），签约率是业务数据（深海蓝）。 */
-const kpiCards = computed<KpiCard[]>(() => [
+const kpiCards = computed(() => [
   {
     key: "my_todos",
     label: t("workbench.myTodos"),
     icon: "ri:inbox-unarchive-line",
-    theme: "neutral" as const,
+    tone: "warning" as const,
     ...kpiValue("my_todos", props.data.todos.total),
+    desc: todoCountLabel.value,
     page: pages.value.get("ModulePerfWorkflowInbox"),
   },
   {
     key: "pending_review",
     label: t("workbench.pendingReview"),
     icon: "ri:task-line",
-    theme: "neutral" as const,
+    tone: "warning" as const,
     ...kpiValue("pending_review", null),
+    desc: period.value,
     page: pages.value.get("ModulePerfWorkflowInbox"),
   },
   {
@@ -142,19 +139,23 @@ const kpiCards = computed<KpiCard[]>(() => [
     icon: "ri:error-warning-line",
     tone: "danger" as const,
     ...kpiValue("overdue", stats.value?.overdue_schedule ?? null),
+    desc: period.value,
     page: pages.value.get("ModulePerfAssessmentSchedule"),
   },
   {
     key: "signing_rate",
     label: t("workbench.contractSigningRate"),
     icon: "ri:file-chart-line",
-    theme: "data" as const,
+    tone: "success" as const,
     ...kpiValue(
       "signing_rate",
       signingTotals.value.total
         ? Math.round((signingTotals.value.signed * 1000) / signingTotals.value.total) / 10
         : null
     ),
+    desc: signingTotals.value.total
+      ? `${t("workbench.signed")} ${signingTotals.value.signed} / ${signingTotals.value.total}`
+      : t("workbench.contractBasis"),
     page: pages.value.get("ModulePerfContractSummary"),
   },
 ]);

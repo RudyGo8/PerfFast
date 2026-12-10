@@ -117,6 +117,16 @@
       </template>
 
       <ElScrollbar v-loading="loading" class="min-h-0 flex-1 px-3 pb-3">
+        <ElAlert
+          v-if="!evaluationLaunched && !error"
+          class="mx-1 mt-1 shrink-0"
+          type="warning"
+          :closable="false"
+          show-icon
+        >
+          <template #title>{{ t("module_perf.selfEvaluation.notLaunchedTitle") }}</template>
+          <div class="text-xs">{{ t("module_perf.selfEvaluation.notLaunchedHint") }}</div>
+        </ElAlert>
         <ElAlert v-if="error" type="error" :closable="false" show-icon>
           <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
           <div class="flex flex-wrap items-center gap-2">
@@ -541,6 +551,7 @@ import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue"
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
+const route = useRoute();
 const { hasAuth } = useAuth();
 
 /** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
@@ -595,6 +606,7 @@ const writableItems = computed(() =>
 
 /** 财务只写财务指标、人力BP 只写团队管理指标；其余类型整行只读 */
 function rowWritable(item: PerfSelfEvalItem): boolean {
+  if (!evaluationLaunched.value) return false;
   return !indexWriteTypes.value || indexWriteTypes.value.includes(item.index_category ?? "");
 }
 const overallStatus = computed<SelfEvalStatus>(() => data.value?.overall_status ?? "draft");
@@ -616,8 +628,11 @@ const submitting = ref(false);
 const launching = ref(false);
 
 /** 只有草稿/被驳回且拥有保存权限时可编辑 */
+/** 该部门本期是否已发起考核：未发起时整表只读（1209 评审） */
+const evaluationLaunched = computed(() => data.value?.evaluation_launched !== false);
 const editable = computed(
   () =>
+    evaluationLaunched.value &&
     (overallStatus.value === "draft" || overallStatus.value === "rejected") &&
     hasAuth("module_perf:review:save")
 );
@@ -846,8 +861,13 @@ async function handleLaunch() {
 onMounted(async () => {
   await loadFieldPermissions();
   await loadOptions();
-  periodCode.value = defaultPeriodCode();
-  deptId.value = depts.value[0]?.id;
+  // 发起考核通知带着部门/周期跳进来时按通知定位，避免用户再手工选一遍
+  const queryPeriodId = Number(route.query.period_id);
+  const queryDeptId = Number(route.query.dept_id);
+  const queryPeriod = periods.value.find((item) => item.id === queryPeriodId);
+  const queryDept = depts.value.find((item) => item.id === queryDeptId);
+  periodCode.value = queryPeriod?.period_code ?? defaultPeriodCode();
+  deptId.value = queryDept?.id ?? depts.value[0]?.id;
   await nextTick();
   initialized = true;
   await loadData();

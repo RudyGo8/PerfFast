@@ -19,11 +19,16 @@ import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.common.enums import RET
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.model import ApprovalInstanceModel, WorkflowTaskModel
+from app.modules.perf.approval.workflow_notification import _publisher
 from app.modules.perf.contract.contract_schema import (
     ContractApproveSchema,
+    ContractEvaluationBatchLaunchSchema,
+    ContractEvaluationLaunchSchema,
     ContractLegacyResetSchema,
     ContractPendingSignQueryParam,
     ContractQueryParam,
+    ContractRemindBatchSchema,
+    ContractRemindSchema,
     ContractSignInitiateSchema,
     ContractSignRejectSchema,
     ContractSignSchema,
@@ -36,6 +41,7 @@ from app.modules.perf.contract.contract_schema import (
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel, ContractVersionModel
 from app.modules.perf.contract.workflow_adapter import _sink_manual_targets
+from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.index.model import IndexChangeModel
 from tests.contract_real_identities import RealActors, RealIdentityUnavailable, opened_real_db
 
@@ -505,3 +511,158 @@ async def test_legacy_in_flight_reset_is_audited_not_tampered(real_db) -> None:
     records = [record for record in detail.approval_records if record.action == "legacy_reset"]
     assert len(records) == 1 and records[0].node == "system"
     assert not [record for record in detail.approval_records if record.action in {"approve", "reject"}]
+
+
+async def test_section_submit_marks_ready_for_party_b(real_db) -> None:
+    """财务/人力BP 提交本人负责的部分：打完成标记给乙方看，再次保存即撤回。
+
+    段位提交只推进「编制完成」、不进审批流；乙方本人才有「提交审批」按钮。
+    """
+    db, actors = real_db
+    finance_user = actors.users.get("finance")
+    hrbp_user = actors.users.get("hrbp")
+    if not (finance_user and finance_user[0] and hrbp_user and hrbp_user[0]):
+        pytest.skip("真实库缺少财务 / 人力BP 角色持有人")
+
+    head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
+    finance = actors.auth("finance")
+    hrbp = actors.auth("hrbp")
+    detail = await ContractService(head, db).save_targets(
+        _save(
+            actors,
+            [
+                {"source": "manual", "index_name": "段位验收-业务", "index_type": "业务指标", "annual_target": "100%", "weight": "60"},
+                {"source": "manual", "index_name": "段位验收-财务", "index_type": "财务指标", "annual_target": "1.8 亿元", "weight": "40"},
+                {"source": "manual", "index_name": "段位验收-团队", "index_type": "团队管理指标", "annual_target": "2 次", "weight": "0"},
+            ],
+        )
+    )
+
+    # 1) 财务能「提交本人部分」，但拿不到「提交审批」
+    sheet = await ContractService(finance, db).target_sheet(detail.id, None, None)
+    assert sheet.can_edit and not sheet.can_submit and sheet.can_submit_section
+    assert sheet.section_ready == {"strategy": False, "finance": False, "hrbp": False}
+    submitted = await ContractService(finance, db).submit_section(_save(actors, _payload(detail), contract_id=detail.id))
+    assert submitted.section_ready["finance"] is True and submitted.section_ready["hrbp"] is False
+    assert submitted.can_submit_section
+
+    # 1b) 乙方收到站内通知：Outbox 投递后出现在通知中心，可直接回目标制定页
+    await _publisher.publish_pending(db)
+    notices = [
+        item for item in (await InboxService(head, db).approval_notifications()).items
+        if item.biz_type == "contract_section"
+    ]
+    assert notices and notices[0].node_name == "财务指标"
+    assert (notices[0].dept_id, notices[0].period_id) == (actors.dept_id, actors.period_id)
+    assert (await InboxService(head, db).approval_notifications()).unread >= 1
+
+    # 2) 乙方看到「财务已完成」，自己仍是唯一的提交审批人
+    head_sheet = await ContractService(head, db).target_sheet(detail.id, None, None)
+    assert head_sheet.can_submit and not head_sheet.can_submit_section
+    assert head_sheet.section_ready["finance"] is True
+
+    # 3) 财务再次保存草稿 = 撤回完成标记，回到编制中
+    db.expire_all()
+    await ContractService(finance, db).save_targets(_save(actors, _payload(detail), contract_id=detail.id))
+    reverted = await ContractService(head, db).target_sheet(detail.id, None, None)
+    assert reverted.section_ready["finance"] is False
+
+    # 4) 人力BP 只动自己的段；乙方没有段，走段位提交被拒
+    hrbp_submitted = await ContractService(hrbp, db).submit_section(_save(actors, _payload(detail), contract_id=detail.id))
+    assert hrbp_submitted.section_ready["hrbp"] is True and hrbp_submitted.section_ready["finance"] is False
+    with pytest.raises(CustomException) as rejected:
+        await ContractService(head, db).submit_section(_save(actors, _payload(detail), contract_id=detail.id))
+    assert rejected.value.code == RET.FORBIDDEN.code
+
+
+async def test_launch_evaluation_unlocks_and_notifies(real_db) -> None:
+    """发起考核：运营/管理员标记发起时间并通知乙方；重复发起 409；批量按周期扫描。"""
+    db, actors = real_db
+    head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
+    ops = actors.auth("president_office_ops")
+    detail = await ContractService(head, db).save_targets(
+        _save(
+            actors,
+            [{"source": "manual", "index_name": "发起考核-业务", "index_type": "业务指标", "annual_target": "100%", "weight": "100"}],
+        )
+    )
+    contract = await db.get(ContractModel, detail.id)
+    contract.sign_status = "both_signed"
+    await db.flush()
+    assert (await ContractService(head, db).detail(detail.id)).evaluation_launched_at is None
+
+    # 1) 只有运营 / 管理员能发起
+    with pytest.raises(CustomException) as denied:
+        async with db.begin_nested():
+            await ContractService(head, db).launch_evaluation(
+                ContractEvaluationLaunchSchema(contract_id=detail.id)
+            )
+    assert denied.value.code == RET.FORBIDDEN.code
+
+    # 2) 发起成功 → 记录发起时间；重复发起 409
+    launched = await ContractService(ops, db).launch_evaluation(
+        ContractEvaluationLaunchSchema(contract_id=detail.id)
+    )
+    assert launched.evaluation_launched_at is not None
+    with pytest.raises(CustomException) as duplicated:
+        async with db.begin_nested():
+            await ContractService(ops, db).launch_evaluation(
+                ContractEvaluationLaunchSchema(contract_id=detail.id)
+            )
+    assert duplicated.value.code == RET.CONFLICT.code
+
+    # 3) 自评人（乙方）收到「考核已发起」站内通知
+    await _publisher.publish_pending(db)
+    notices = [
+        item for item in (await InboxService(head, db).approval_notifications()).items
+        if item.biz_type == "contract_evaluation"
+    ]
+    assert notices and notices[0].biz_id == detail.id
+
+    # 4) 批量：预览与执行都跳过已发起的部门，不会重复发起
+    preview = await ContractService(ops, db).launch_evaluation_batch(
+        ContractEvaluationBatchLaunchSchema(period_id=actors.period_id, dept_id=actors.dept_id, dry_run=True)
+    )
+    assert preview.dry_run and preview.count == 0
+    empty = await ContractService(ops, db).launch_evaluation_batch(
+        ContractEvaluationBatchLaunchSchema(period_id=actors.period_id, dept_id=actors.dept_id)
+    )
+    assert empty.count == 0 and empty.dept_names == []
+
+
+async def test_remind_targets_current_holder(real_db) -> None:
+    """飞书催办（模拟）：解析当前卡点责任人并落审计；已签约归档无需催办。"""
+    db, actors = real_db
+    head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
+    ops = actors.auth("president_office_ops")
+    detail = await ContractService(head, db).save_targets(
+        _save(
+            actors,
+            [{"source": "manual", "index_name": "催办验收-业务", "index_type": "业务指标", "annual_target": "100%", "weight": "100"}],
+        )
+    )
+
+    # 草稿卡在乙方：责任人标签带角色
+    result = await ContractService(ops, db).remind(ContractRemindSchema(contract_id=detail.id))
+    assert result.count == 1 and result.targets and "(乙方)" in result.targets[0]
+
+    # 卡在分管 EMT：按合约快照姓名解析
+    contract = await db.get(ContractModel, detail.id)
+    contract.approval_status = "pending_emt"
+    await db.flush()
+    emt = await ContractService(ops, db).remind(ContractRemindSchema(contract_id=detail.id))
+    assert emt.targets and "(分管EMT)" in emt.targets[0]
+
+    # 批量催办只扫未完成签约的合约
+    batch = await ContractService(ops, db).remind_batch(
+        ContractRemindBatchSchema(period_id=actors.period_id, dept_id=actors.dept_id)
+    )
+    assert batch.count >= 1 and batch.targets
+
+    # 已签约归档无需催办
+    contract.sign_status = "both_signed"
+    await db.flush()
+    with pytest.raises(CustomException) as done:
+        async with db.begin_nested():
+            await ContractService(ops, db).remind(ContractRemindSchema(contract_id=detail.id))
+    assert done.value.code == RET.CONFLICT.code

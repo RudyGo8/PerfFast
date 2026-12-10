@@ -11,8 +11,10 @@ from app.modules.system.user.model import UserModel
 from .model import WorkflowNotificationModel
 from .workflow_constants import (
     EVENT_CC_SENT,
+    EVENT_CONTRACT_EVALUATION_LAUNCHED,
     EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
     EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+    EVENT_CONTRACT_SECTION_SUBMITTED,
     EVENT_INSTANCE_FINISHED,
     EVENT_INSTANCE_STARTED,
     EVENT_INSTANCE_TERMINATED,
@@ -32,6 +34,8 @@ async def _deliver_notification(db: AsyncSession, event: OutboxEvent) -> None:
         EVENT_TASK_CREATED,
         EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED,
         EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED,
+        EVENT_CONTRACT_SECTION_SUBMITTED,
+        EVENT_CONTRACT_EVALUATION_LAUNCHED,
     ):
         recipients = [event.payload.get("recipient_id")]
     else:
@@ -62,6 +66,8 @@ _publisher = WorkflowOutboxPublisher(
         EVENT_TASK_CREATED: _deliver_notification,
         EVENT_CONTRACT_PARTY_A_SIGN_REQUESTED: _deliver_notification,
         EVENT_CONTRACT_PARTY_B_SIGN_REQUESTED: _deliver_notification,
+        EVENT_CONTRACT_SECTION_SUBMITTED: _deliver_notification,
+        EVENT_CONTRACT_EVALUATION_LAUNCHED: _deliver_notification,
         EVENT_INSTANCE_FINISHED: _deliver_notification,
         EVENT_INSTANCE_TERMINATED: _deliver_notification,
         EVENT_INSTANCE_STARTED: _consume_audit_event,

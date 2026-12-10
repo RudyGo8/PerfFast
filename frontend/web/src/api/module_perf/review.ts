@@ -143,6 +143,8 @@ export interface PerfSelfEvalList {
   index_write_types?: string[] | null;
   /** 仅被考核人本人/运营/管理员可提交与发起评审 */
   can_submit?: boolean;
+  /** 该部门本期是否已发起考核；false 时完成情况录入整表只读 */
+  evaluation_launched?: boolean;
   evidence_contract_version?: string;
   groups: PerfSelfEvalGroup[];
 }

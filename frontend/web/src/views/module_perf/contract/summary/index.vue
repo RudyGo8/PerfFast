@@ -1,21 +1,20 @@
 <!--
-  合约总表（P5.3）：统计卡片（SQL 聚合）+ 多条件筛选 + 宽表 + CSV 导出 + 详情抽屉。
-  额外提供「仅看历史在途」与受控兼容重置：只对已提交但没有进行中公共流程实例的
-  存量合约开放，操作人限总裁办运营或管理员，重置原因写入审批时间轴与审计日志。
+  合约总表（P5.3，1209 评审）：顶部动作栏 + 6 张统计卡 + 多条件筛选 + 14 列宽表。
+  - 操作列按原型只保留「催办 / 发起考核 / 已发起考核」；点击行打开详情弹窗，
+    转移负责人与历史在途兼容重置仍保留在详情/操作列（转移仅管理员）。
+  - 「发起考核」走后端真实接口：记录发起时间、通知自评人，重复发起 409；
+    「飞书催办」尚未接入消息接口，按钮提示由后端待接。
 -->
 <template>
   <div class="fa-full-height">
-    <!-- 顶部全局动作栏：仅运营 / 管理员可见 -->
+    <!-- 顶部全局动作栏：仅运营 / 管理员可见（1209 评审：发起考核为真实接口，飞书催办待接入） -->
     <div v-if="isAdmin || isOps" class="flex shrink-0 flex-wrap items-center gap-2">
-      <ElButton type="primary" disabled>
+      <ElButton type="primary" :loading="batchPreviewLoading" @click="openBatchLaunch">
         {{ t("module_perf.contractSummary.batchLaunch") }}
       </ElButton>
-      <ElButton type="warning" plain disabled>
+      <ElButton type="warning" plain @click="handleBatchRemind">
         {{ t("module_perf.contractSummary.batchRemind") }}
       </ElButton>
-      <span class="text-xs text-(--el-text-color-secondary)">
-        {{ t("module_perf.contractSummary.batchPendingBackend") }}
-      </span>
     </div>
 
     <FaStatGroup class="mt-3 shrink-0" :items="statCards" />
@@ -67,10 +66,46 @@
         :pagination="pagination"
         :size="tableStore.tableSize"
         :empty-text="t('module_perf.contractSummary.empty')"
+        @row-click="openDetail"
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
     </ElCard>
+
+    <!-- 发起考核确认：单个 / 一键批量共用，列出联动动作 -->
+    <ElDialog v-model="launchVisible" :title="launchTitle" width="560px" append-to-body>
+      <div class="space-y-3 text-sm">
+        <p v-if="launchMode === 'batch'">
+          {{
+            t("module_perf.contractSummary.launchBatchIntro", {
+              count: launchDepts.length,
+              period: currentPeriodCode || "—",
+            })
+          }}
+        </p>
+        <p v-else>
+          {{ t("module_perf.contractSummary.launchSingleIntro", { dept: launchDepts[0] ?? "—" }) }}
+        </p>
+        <div v-if="launchMode === 'batch'" class="flex flex-wrap gap-2">
+          <ElTag v-for="name in launchDepts" :key="name" size="small" type="primary" effect="plain">
+            {{ name }}
+          </ElTag>
+        </div>
+        <ElAlert type="info" :closable="false" show-icon>
+          <template #title>{{ t("module_perf.contractSummary.launchEffectTitle") }}</template>
+          <div class="text-xs leading-5">
+            <div>1. {{ t("module_perf.contractSummary.launchEffectUnlock") }}</div>
+            <div>2. {{ t("module_perf.contractSummary.launchEffectNotify") }}</div>
+          </div>
+        </ElAlert>
+      </div>
+      <template #footer>
+        <ElButton @click="launchVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="launching" @click="confirmLaunch">
+          {{ t("module_perf.contractSummary.launchConfirm") }}
+        </ElButton>
+      </template>
+    </ElDialog>
 
     <PerfContractDetailDrawer
       v-model="detailVisible"
@@ -171,7 +206,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { ElButton, ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { ElButton, ElMessage, ElTag } from "element-plus";
 import { useTableStore, useUserStore } from "@stores";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
@@ -186,7 +221,6 @@ import PerfContractAPI, {
   type PerfContractStats,
 } from "@/api/module_perf/contract";
 import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
-import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import { checkPerm } from "@/utils/checkPerm";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
 import {
@@ -298,55 +332,197 @@ const archivePeriodCode = ref("");
 const archiveReason = ref("");
 const archiveLoading = ref(false);
 
-function rowActions(row: PerfContractItem): TableOperationAction[] {
-  const actions: TableOperationAction[] = [
-    {
-      key: "detail",
-      label: t("module_perf.myContract.viewDetail"),
-      artType: "view",
-      perm: "module_perf:contract:query",
-      run: () => openDetail(row),
-    },
-  ];
-  if (isAdmin.value || isOps.value) {
-    actions.push({
-      key: "remind",
-      label: t("module_perf.contractSummary.remind"),
-      artType: "edit",
-      perm: "module_perf:contract:edit",
-      disabled: row.sign_status === "both_signed" || row.archived,
-      run: () => ElMessage.info(t("module_perf.contractSummary.batchPendingBackend")),
-    });
-  }
-  actions.push(
-    {
-      key: "transfer",
-      label: t("module_perf.contractSummary.transferTitle"),
-      artType: "edit",
-      perm: "module_perf:contract:edit",
-      disabled: !isAdmin.value || row.archived,
-      run: () => void openTransfer(row),
-    },
-    {
-      key: "reset",
-      label: t("module_perf.contractVersion.legacyReset"),
-      artType: "edit",
-      perm: "module_perf:contract:edit",
-      disabled: !row.can_reset_legacy,
-      run: () => void handleResetLegacy(row),
-    }
-  );
-  return actions;
-}
-
-/** 行内「发起考核」：与顶部批量入口同一权限口径；仅已签约归档可点，后端未接入前只提示 */
+/** 发起考核 / 催办：运营与管理员；其余角色只读（已发起的显示状态标签） */
 const canLaunch = computed(
   () => (isAdmin.value || isOps.value) && checkPerm("module_perf:contract:edit")
 );
 
-function handleLaunch(row: PerfContractItem): void {
-  if (row.sign_status !== "both_signed" || row.archived) return;
-  ElMessage.info(t("module_perf.contractSummary.batchPendingBackend"));
+const launchVisible = ref(false);
+const launching = ref(false);
+const batchPreviewLoading = ref(false);
+const launchMode = ref<"single" | "batch">("single");
+const launchContractId = ref<number | null>(null);
+const launchDepts = ref<string[]>([]);
+
+/** 批量发起弹窗展示的周期编码（筛选栏选中的周期） */
+const currentPeriodCode = computed(
+  () => periods.value.find((item) => item.id === searchForm.value.period_id)?.period_code ?? ""
+);
+
+const launchTitle = computed(() =>
+  launchMode.value === "batch"
+    ? t("module_perf.contractSummary.launchBatchTitle", { count: launchDepts.value.length })
+    : t("module_perf.contractSummary.launchTitle", { dept: launchDepts.value[0] ?? "" })
+);
+
+/** 行内操作：未签完 → 催办；已签约未发起 → 发起考核；已发起 → 状态标签 */
+function operationCell(row: PerfContractItem) {
+  const launched = Boolean(row.evaluation_launched_at);
+  const signed = row.sign_status === "both_signed" && !row.archived;
+  const children = [];
+  if (canLaunch.value && !row.archived) {
+    if (signed) {
+      children.push(
+        launched
+          ? h(
+              ElTag,
+              { size: "small", type: "success", effect: "plain" },
+              () => `✓ ${t("module_perf.contractSummary.launched")}`
+            )
+          : h(
+              ElButton,
+              {
+                size: "small",
+                type: "primary",
+                onClick: (event: MouseEvent) => {
+                  event.stopPropagation();
+                  openLaunch(row);
+                },
+              },
+              () => t("module_perf.contractSummary.launch")
+            )
+      );
+    } else {
+      children.push(
+        h(
+          ElButton,
+          {
+            size: "small",
+            type: "warning",
+            plain: true,
+            onClick: (event: MouseEvent) => {
+              event.stopPropagation();
+              void handleRemind(row);
+            },
+          },
+          () => t("module_perf.contractSummary.remind")
+        )
+      );
+    }
+  } else if (launched) {
+    children.push(
+      h(ElTag, { size: "small", type: "success", effect: "plain" }, () =>
+        t("module_perf.contractSummary.launched")
+      )
+    );
+  }
+  // 转移负责人：管理员维护动作，文档原型未列，保留在操作列末尾
+  if (isAdmin.value && !row.archived) {
+    children.push(
+      h(
+        ElButton,
+        {
+          size: "small",
+          link: true,
+          type: "primary",
+          onClick: (event: MouseEvent) => {
+            event.stopPropagation();
+            void openTransfer(row);
+          },
+        },
+        () => t("module_perf.contractSummary.transferTitle")
+      )
+    );
+  }
+  if (!children.length) return h("span", { class: "text-(--el-text-color-secondary)" }, "—");
+  return h("div", { class: "inline-flex flex-wrap items-center justify-center gap-1" }, children);
+}
+
+function openLaunch(row: PerfContractItem): void {
+  if (!row.id || row.evaluation_launched_at) return;
+  launchMode.value = "single";
+  launchContractId.value = row.id;
+  launchDepts.value = [row.dept_name ?? ""];
+  launchVisible.value = true;
+}
+
+async function openBatchLaunch(): Promise<void> {
+  const periodId = searchForm.value.period_id;
+  if (!periodId) {
+    ElMessage.warning(t("module_perf.contractSummary.launchPeriodRequired"));
+    return;
+  }
+  batchPreviewLoading.value = true;
+  try {
+    const res = await PerfContractAPI.launchEvaluationBatch({
+      period_id: periodId,
+      dept_id: searchForm.value.dept_id,
+      dry_run: true,
+    });
+    const result = res.data.data;
+    if (!result?.count) {
+      ElMessage.info(t("module_perf.contractSummary.launchBatchEmpty"));
+      return;
+    }
+    launchMode.value = "batch";
+    launchContractId.value = null;
+    launchDepts.value = result.dept_names;
+    launchVisible.value = true;
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    batchPreviewLoading.value = false;
+  }
+}
+
+async function confirmLaunch(): Promise<void> {
+  if (launching.value) return;
+  launching.value = true;
+  try {
+    if (launchMode.value === "single" && launchContractId.value) {
+      await PerfContractAPI.launchEvaluation({ contract_id: launchContractId.value });
+    } else if (searchForm.value.period_id) {
+      await PerfContractAPI.launchEvaluationBatch({
+        period_id: searchForm.value.period_id,
+        dept_id: searchForm.value.dept_id,
+      });
+    }
+    const count = launchDepts.value.length;
+    launchVisible.value = false;
+    ElMessage.success(t("module_perf.contractSummary.launchSuccess", { count }));
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  } finally {
+    launching.value = false;
+  }
+}
+
+async function handleRemind(row: PerfContractItem): Promise<void> {
+  if (!row.id) return;
+  try {
+    const res = await PerfContractAPI.remindContract({ contract_id: row.id });
+    ElMessage.success(
+      t("module_perf.contractSummary.remindSuccess", {
+        dept: row.dept_name ?? "",
+        targets: res.data.data?.targets.join("、") ?? "",
+      })
+    );
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  }
+}
+
+async function handleBatchRemind(): Promise<void> {
+  const periodId = searchForm.value.period_id;
+  if (!periodId) {
+    ElMessage.warning(t("module_perf.contractSummary.launchPeriodRequired"));
+    return;
+  }
+  try {
+    const res = await PerfContractAPI.remindContractBatch({
+      period_id: periodId,
+      dept_id: searchForm.value.dept_id,
+    });
+    const count = res.data.data?.count ?? 0;
+    if (!count) {
+      ElMessage.info(t("module_perf.contractSummary.remindBatchEmpty"));
+      return;
+    }
+    ElMessage.success(t("module_perf.contractSummary.remindBatchSuccess", { count }));
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
+  }
 }
 
 function openDetail(row: PerfContractItem): void {
@@ -423,54 +599,23 @@ async function handleArchive(): Promise<void> {
   }
 }
 
-async function handleResetLegacy(row: PerfContractItem): Promise<void> {
-  if (!row.id || !row.can_reset_legacy) return;
-  let reason: string;
-  try {
-    const result = await ElMessageBox.prompt(
-      t("module_perf.contractVersion.legacyResetHint"),
-      t("module_perf.contractVersion.legacyReset"),
-      {
-        type: "warning",
-        confirmButtonText: t("module_perf.contractVersion.confirmReset"),
-        cancelButtonText: t("module_perf.pendingSign.cancel"),
-        inputType: "textarea",
-        inputPlaceholder: t("module_perf.contractVersion.legacyResetPlaceholder"),
-        inputValidator: (value: string) =>
-          Boolean(value?.trim()) || t("module_perf.contractVersion.legacyResetRequired"),
-      }
-    );
-    reason = result.value.trim();
-  } catch {
-    return;
-  }
-  try {
-    await PerfContractAPI.resetLegacyContract({ contract_id: row.id, reason });
-    ElMessage.success(t("module_perf.contractVersion.legacyResetSuccess"));
-    await refreshAll();
-  } catch (error: unknown) {
-    ElMessage.error(resolveApiError(error, t("module_perf.pageState.errorDesc")));
-  }
-}
-
 const statCards = computed(() => [
   {
     key: "total",
     label: t("module_perf.contractSummary.stats.total"),
     value: stats.value.total,
-    theme: "neutral" as const,
   },
   {
     key: "submitted",
     label: t("module_perf.contractSummary.stats.submitted"),
     value: stats.value.submitted,
-    class: "",
+    tone: "primary" as const,
   },
   {
     key: "inApproval",
     label: t("module_perf.contractSummary.stats.inApproval"),
     value: stats.value.in_approval,
-    theme: "data" as const,
+    tone: "info" as const,
   },
   {
     key: "approved",
@@ -571,6 +716,8 @@ const {
         label: t("module_perf.contractSummary.col.dept"),
         minWidth: 160,
         showOverflowTooltip: true,
+        formatter: (row: PerfContractItem) =>
+          h("b", { class: "font-semibold" }, row.dept_name ?? "—"),
       },
       {
         prop: "dept_type",
@@ -637,7 +784,16 @@ const {
         prop: "weight_total",
         label: t("module_perf.contractSummary.col.weightTotal"),
         width: 110,
-        formatter: (row: PerfContractItem) => (row.weight_total ? `${row.weight_total}%` : "—"),
+        formatter: (row: PerfContractItem) => {
+          if (!row.weight_total) return "—";
+          const text = `${row.weight_total}%`;
+          const balanced = Number(row.weight_total) === 100;
+          return h(
+            "b",
+            { class: balanced ? "text-(--el-color-success)" : "text-(--el-color-danger)" },
+            text
+          );
+        },
       },
       {
         prop: "version_no",
@@ -672,28 +828,10 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 300,
+        width: 220,
         align: "center",
         fixed: "right",
-        formatter: (row: PerfContractItem) =>
-          h("div", { class: "inline-flex flex-wrap items-center justify-center gap-2" }, [
-            renderTableOperationCell(rowActions(row), {
-              wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
-            }),
-            canLaunch.value
-              ? h(
-                  ElButton,
-                  {
-                    size: "small",
-                    type: "primary",
-                    link: true,
-                    disabled: row.sign_status !== "both_signed" || row.archived,
-                    onClick: () => handleLaunch(row),
-                  },
-                  () => t("module_perf.contractSummary.launch")
-                )
-              : null,
-          ]),
+        formatter: (row: PerfContractItem) => operationCell(row),
       },
     ],
   },
@@ -757,6 +895,9 @@ async function handleSearchReset(): Promise<void> {
 
 onMounted(async () => {
   await loadPeriods();
+  // 与原型一致：默认只看当前考核周期（可清空看全部），批量发起考核也用它作范围
+  const current = periods.value.find((item) => item.is_current) ?? periods.value[0];
+  if (current) searchForm.value.period_id = current.id;
   await loadStats();
 });
 </script>

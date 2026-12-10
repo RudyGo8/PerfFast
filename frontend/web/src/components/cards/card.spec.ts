@@ -66,35 +66,24 @@ describe("card primitives", () => {
     expect(card.get(".fa-distribution-total strong").text()).toBe("0");
   });
 
-  it("colors each distribution item by its theme, tone or a positional fallback", async () => {
-    const card = mount(FaDistributionCard, {
-      props: {
-        title: "Types",
-        items: [
-          { key: "strategy", label: "Strategy", value: 1, theme: "brand" },
-          { key: "finance", label: "Finance", value: 1, theme: "neutral" },
-          { key: "rejected", label: "Rejected", value: 1, tone: "danger" },
-          { key: "other", label: "Other", value: 1 },
-        ],
-      },
+  it("keeps value semantics across the hero and kpi presentation variants", async () => {
+    const hero = mount(FaStatsCard, {
+      props: { title: "Visits", value: 12, layout: "hero", icon: "ri:eye-line" },
       global,
     });
-    const classes = card.findAll(".fa-distribution-legend li").map((item) => item.classes());
-    expect(classes[0]).toContain("fa-theme-brand");
-    expect(classes[1]).toContain("fa-theme-neutral");
-    expect(classes[2]).toContain("fa-card-tone-danger");
-    // 未指定主题时按位置轮转（data / brand / ai / neutral），保证相邻项不同色
-    expect(classes[3]).toContain("fa-theme-neutral");
-    expect(card.get(".fa-distribution-segment").classes()).toContain("fa-theme-brand");
-  });
+    expect(hero.classes()).toContain("is-hero");
+    expect(hero.get(".fa-stat-value").text()).toBe("12");
+    expect(hero.find(".fa-stats-icon").exists()).toBe(true);
 
-  it("applies the category theme to cards without touching status tones", async () => {
-    const card = mount(FaStatsCard, { props: { title: "Docs", value: 3, theme: "ai" }, global });
-    expect(card.classes()).toEqual(expect.arrayContaining(["fa-card-surface", "fa-theme-ai"]));
-    expect(card.classes()).not.toContain("fa-card-tone-ai");
-    await card.setProps({ theme: undefined, tone: "warning" });
-    expect(card.classes()).toContain("fa-card-tone-warning");
-    expect(card.classes().some((name) => name.startsWith("fa-theme-"))).toBe(false);
+    const kpi = mount(FaStatsCard, {
+      props: { title: "Open", value: 3, layout: "kpi", plain: true },
+      global,
+    });
+    expect(kpi.classes()).toEqual(expect.arrayContaining(["is-kpi", "is-plain"]));
+    expect(kpi.get(".fa-stat-value").text()).toBe("3");
+    expect(kpi.get(".fa-stat-value").classes()).not.toContain("is-empty");
+    await kpi.setProps({ value: null });
+    expect(kpi.get(".fa-stat-value").classes()).toContain("is-empty");
   });
 
   it("gives loading and errors precedence over mounting the chart", async () => {

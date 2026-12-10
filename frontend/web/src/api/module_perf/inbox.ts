@@ -78,6 +78,9 @@ export interface PerfApprovalNotification {
   biz_id: number;
   instance_id: number | null;
   task_id?: number | null;
+  /** 目标制定段位提交通知据此跳转到对应部门/周期 */
+  dept_id?: number | null;
+  period_id?: number | null;
   created_at: string;
 }
 

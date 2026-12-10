@@ -174,9 +174,9 @@ const searchForm = ref<SignSearchForm>({});
 const statsByStatus = computed(
   () =>
     ({
-      pending_init: { value: stats.init, theme: "neutral" },
-      pending_b: { value: stats.b, theme: "data" },
-      pending_a: { value: stats.a, theme: "data" },
+      pending_init: { value: stats.init, tone: "primary" },
+      pending_b: { value: stats.b, tone: "warning" },
+      pending_a: { value: stats.a, tone: "warning" },
       signed: { value: stats.signed, tone: "success" },
       pending_rejected: { value: stats.rejected, tone: "danger" },
     }) as const

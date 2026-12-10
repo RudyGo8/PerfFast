@@ -8,7 +8,7 @@ const { warning, push, markRead, user, hasAuth, notices } = vi.hoisted(() => ({
   markRead: vi.fn(),
   user: { basicInfo: { roles: [{ duty_code: "coo" }] } },
   hasAuth: vi.fn<(permission: string) => boolean>(),
-  notices: { showApproval: true, signature: false },
+  notices: { showApproval: true, signature: false, section: false },
 }));
 vi.mock("element-plus", () => ({ ElMessage: { warning } }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -23,11 +23,25 @@ vi.mock("@/store/modules/notice.store", () => ({
           {
             id: 4,
             title: "经营合约",
-            node_name: notices.signature ? "甲方签署" : "分管EMT审批",
-            role_code: notices.signature ? "contract_party_a" : "emt",
-            biz_type: notices.signature ? "contract_sign" : "index_change",
+            node_name: notices.section
+              ? "财务指标"
+              : notices.signature
+                ? "甲方签署"
+                : "分管EMT审批",
+            role_code: notices.section
+              ? "dept_head"
+              : notices.signature
+                ? "contract_party_a"
+                : "emt",
+            biz_type: notices.section
+              ? "contract_section"
+              : notices.signature
+                ? "contract_sign"
+                : "index_change",
             biz_id: 23,
-            instance_id: notices.signature ? null : 66,
+            instance_id: notices.signature || notices.section ? null : 66,
+            dept_id: notices.section ? 2 : undefined,
+            period_id: notices.section ? 1 : undefined,
             created_at: "2026-12-08 17:00:00",
           },
         ]
@@ -42,6 +56,7 @@ beforeEach(() => {
   user.basicInfo.roles = [{ duty_code: "coo" }];
   notices.showApproval = true;
   notices.signature = false;
+  notices.section = false;
 });
 
 function renderNotifications() {
@@ -128,6 +143,24 @@ it("opens the signing flow while the user's current role is COO", async () => {
         approvalInstance: undefined,
         openTask: "1",
       },
+    });
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("jumps to the target page when a section is submitted to Party B", async () => {
+  notices.section = true;
+  const wrapper = renderNotifications();
+  try {
+    const notice = wrapper.get("button");
+    expect(notice.text()).toContain("notice.sectionSubmitted");
+    await notice.trigger("click");
+    await flushPromises();
+    expect(markRead).toHaveBeenCalledWith(4);
+    expect(push).toHaveBeenCalledWith({
+      path: "/contract/target",
+      query: { dept_id: "2", period_id: "1" },
     });
   } finally {
     wrapper.unmount();

@@ -1,15 +1,14 @@
 <template>
-  <div
-    class="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-(--fa-card-gap)"
-  >
+  <div class="home-stats">
     <FaStatsCard
       v-for="item in cards"
       :key="item.key"
+      layout="hero"
       :title="item.label"
       :value="item.value"
       :description="item.meta"
       :icon="item.icon"
-      :theme="item.theme"
+      :tone="item.tone"
     />
   </div>
 </template>
@@ -37,7 +36,7 @@ const cards = computed(() => [
     label: t("home.publishedNotices"),
     meta: `${t("home.allNotices")} ${statistics.value.notice_total}`,
     icon: "ri:notification-3-line",
-    theme: "brand" as const,
+    tone: "danger" as const,
   },
   {
     key: "notice_total",
@@ -45,7 +44,7 @@ const cards = computed(() => [
     label: t("home.allNotices"),
     meta: t("home.goToNotice"),
     icon: "ri:megaphone-line",
-    theme: "neutral" as const,
+    tone: "warning" as const,
   },
   {
     key: "today_logins",
@@ -53,7 +52,7 @@ const cards = computed(() => [
     label: t("home.todayLogins"),
     meta: `${t("home.last7Days")} ${statistics.value.week_logins}`,
     icon: "ri:login-box-line",
-    theme: "neutral" as const,
+    tone: "primary" as const,
   },
   {
     key: "today_operations",
@@ -61,7 +60,7 @@ const cards = computed(() => [
     label: t("home.todayOperations"),
     meta: `${t("home.last7Days")} ${statistics.value.week_operations}`,
     icon: "ri:cursor-line",
-    theme: "neutral" as const,
+    tone: "success" as const,
   },
 ]);
 

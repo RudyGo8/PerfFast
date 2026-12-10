@@ -1,12 +1,11 @@
 <template>
   <div class="fa-full-height sop-workspace sop-page knowledge-page">
-    <FaStatGroup class="shrink-0" theme="ai" :items="statCards" />
+    <FaStatGroup class="shrink-0" :items="statCards" />
 
     <FaCard
       class="knowledge-library"
       title="知识库文档"
       description="解析后入向量库，供智能问答检索"
-      theme="ai"
     >
       <template #actions>
         <div class="flex gap-2">
@@ -31,12 +30,12 @@
                 :size="18"
                 :color="
                   getFilePresentation(row.filename).tone === 'danger'
-                    ? 'var(--el-color-danger)'
+                    ? '#f56c6c'
                     : getFilePresentation(row.filename).tone === 'primary'
-                      ? 'var(--fa-theme-data)'
+                      ? '#409eff'
                       : getFilePresentation(row.filename).tone === 'success'
-                        ? 'var(--el-color-success)'
-                        : 'var(--el-color-info)'
+                        ? '#67c23a'
+                        : '#909399'
                 "
               >
                 <component :is="getFilePresentation(row.filename).icon" />

@@ -247,7 +247,7 @@
             <ElTableColumn
               :label="t('module_perf.evaluationAi.evidenceCount')"
               width="90"
-              align="center"
+              align="right"
             >
               <template #default="{ row }">{{ row.evidence.length }}</template>
             </ElTableColumn>

@@ -713,7 +713,7 @@
 </template>
 
 <script setup lang="ts">
-import type { CardTheme, CardTone } from "@/components/cards/card.types";
+import type { CardTone } from "@/components/cards/card.types";
 defineOptions({
   name: "ModulePerfContractApproval",
   inheritAttrs: false,
@@ -777,8 +777,7 @@ interface StatCard {
   labelKey: string;
   hintKey: string;
   value: number;
-  theme?: CardTheme;
-  tone?: CardTone;
+  tone: CardTone;
   tab: ApprovalTab;
   status?: ContractApprovalStatus;
   disabled?: boolean;
@@ -916,7 +915,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.todo",
     hintKey: "module_perf.contractApproval.stats.todoHint",
     value: stats.todo,
-    theme: "brand",
+    tone: "primary",
     tab: "todo",
   },
   {
@@ -924,7 +923,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.emt",
     hintKey: "module_perf.contractApproval.stats.emtHint",
     value: stats.emt,
-    theme: "data",
+    tone: "warning",
     tab: "all",
     status: "pending_emt",
   },
@@ -933,7 +932,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.ops",
     hintKey: "module_perf.contractApproval.stats.opsHint",
     value: stats.ops,
-    theme: "data",
+    tone: "primary",
     tab: "all",
     status: "pending_review",
   },
@@ -942,7 +941,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.ready",
     hintKey: "module_perf.contractApproval.stats.readyHint",
     value: stats.ready,
-    theme: "neutral",
+    tone: "info",
     tab: "ready_coo",
     disabled: !canUseCooBuffer.value,
   },
@@ -951,7 +950,7 @@ const statCards = computed<StatCard[]>(() => [
     labelKey: "module_perf.contractApproval.stats.coo",
     hintKey: "module_perf.contractApproval.stats.cooHint",
     value: stats.coo,
-    theme: "data",
+    tone: "success",
     tab: "all",
     status: "pending_coo",
   },
@@ -965,7 +964,6 @@ const approvalStats = computed(() =>
     description: card.disabled
       ? `${t(card.hintKey)} · ${t("module_perf.contractApproval.stats.pendingBackend")}`
       : t(card.hintKey),
-    theme: card.theme,
     tone: card.tone,
     disabled: card.disabled,
     active: activeTab.value === card.tab && searchForm.value.approval_status === card.status,

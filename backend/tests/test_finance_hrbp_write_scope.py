@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -75,6 +76,7 @@ async def policy_db():
                         dept_name="考核一部",
                         approval_status="draft",
                         sign_status="both_signed",
+                        evaluation_launched_at=datetime.now(UTC),
                     ),
                 ]
             )

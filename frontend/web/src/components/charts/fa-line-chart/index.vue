@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 import { graphic, type EChartsOption } from "@/plugins/echarts";
-import { hexToRgba } from "@utils";
+import { getCssVar, hexToRgba } from "@utils";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { LineChartProps, LineDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaLineChart" });
@@ -103,7 +103,7 @@ const copyRealData = (): number[] | LineDataItem[] => {
 };
 
 // 获取颜色配置（优化：缓存主题色）
-const primaryColor = computed(() => useChartOps().themeColor);
+const primaryColor = computed(() => getCssVar("--el-color-primary"));
 
 const getColor = (customColor?: string, index?: number): string => {
   if (customColor) return customColor;

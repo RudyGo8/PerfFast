@@ -164,6 +164,9 @@ class SelfEvalListOutSchema(BaseModel):
         default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
     )
     can_submit: bool = Field(default=False, description="当前身份是否可提交/发起评审（仅被考核人本人、运营或管理员）")
+    evaluation_launched: bool = Field(
+        default=False, description="该部门本期是否已发起考核；未发起时完成情况录入只读"
+    )
     evidence_contract_version: str = Field(
         default="data-collection-evidence/v1", description="P6 证据包契约版本"
     )

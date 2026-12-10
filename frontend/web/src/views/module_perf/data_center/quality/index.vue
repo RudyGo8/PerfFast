@@ -1,7 +1,7 @@
 <!-- 数据质量：真实业务表只读巡检结果 + 解决/忽略处理；不生成示例问题。 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs fa-card-surface mt-0 shrink-0" :body-style="{ padding: '14px 18px' }">
+    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '14px 18px' }">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="m-0 text-h2 font-semibold">{{ t("module_perf.dataCenter.quality.title") }}</h2>
@@ -42,12 +42,7 @@
     </ElCard>
 
     <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-5">
-      <ElCard
-        v-for="card in summaryCards"
-        :key="card.key"
-        class="fa-card-xs fa-card-surface fa-theme-data mt-0"
-        shadow="never"
-      >
+      <ElCard v-for="card in summaryCards" :key="card.key" class="fa-card-xs mt-0" shadow="never">
         <div class="text-caption text-(--el-text-color-secondary)">{{ card.label }}</div>
         <div class="mt-1 text-h2 font-semibold">{{ card.value }}</div>
       </ElCard>

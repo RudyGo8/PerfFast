@@ -34,11 +34,12 @@
         <FaStatsCard
           v-for="item in cards"
           :key="item.key"
+          layout="kpi"
           :title="item.label"
           :value="item.value"
           :description="item.meta"
           :icon="item.icon"
-          :theme="item.key === 'strategy' ? 'brand' : 'neutral'"
+          :tone="item.tone"
         />
       </section>
 
@@ -267,9 +268,6 @@ const chartExtraVars = [
   "--el-fill-color-light",
   "--el-border-color-lighter",
   "--el-text-color-secondary",
-  "--fa-theme-brand",
-  "--fa-theme-data",
-  "--fa-theme-neutral-aux",
 ] as const;
 const chartColors = ref<Record<string, string>>({});
 watch(
@@ -421,6 +419,7 @@ const cards = computed(() => {
       label: label("statStrategy"),
       meta: label("statStrategyMeta"),
       icon: cardIcons.strategy,
+      tone: "emphasis" as const,
     },
     {
       key: "l1",
@@ -428,6 +427,7 @@ const cards = computed(() => {
       label: label("statL1"),
       meta: label("statL1Meta"),
       icon: cardIcons.level1,
+      tone: "primary" as const,
     },
     {
       key: "l2",
@@ -435,6 +435,7 @@ const cards = computed(() => {
       label: label("statL2"),
       meta: label("statL2Meta"),
       icon: cardIcons.level2,
+      tone: "success" as const,
     },
     {
       key: "owner",
@@ -442,6 +443,7 @@ const cards = computed(() => {
       label: label("statOwner"),
       meta: label("statOwnerMeta"),
       icon: cardIcons.owner,
+      tone: "warning" as const,
     },
   ];
 });
@@ -562,7 +564,7 @@ const charts = computed(() => {
         stack: "themes",
         yAxisIndex: 0,
         barMaxWidth: 14,
-        itemStyle: { color: token("--fa-theme-brand") },
+        itemStyle: { color: token("--el-color-primary") },
         data: themeRows.value.map((theme) => theme.completed),
       },
       {
@@ -571,7 +573,7 @@ const charts = computed(() => {
         stack: "themes",
         yAxisIndex: 0,
         barMaxWidth: 14,
-        itemStyle: { color: token("--fa-theme-data") },
+        itemStyle: { color: token("--el-color-warning") },
         data: themeRows.value.map((theme) => theme.reported - theme.completed),
       },
       {
@@ -581,7 +583,7 @@ const charts = computed(() => {
         yAxisIndex: 0,
         barMaxWidth: 14,
         itemStyle: {
-          color: token("--fa-theme-neutral-aux"),
+          color: token("--el-color-info-light-3"),
           borderRadius: [0, 3, 3, 0],
         },
         data: themeRows.value.map((theme) => theme.total - theme.reported),
@@ -624,8 +626,8 @@ const charts = computed(() => {
         type: "line",
         symbol: "circle",
         symbolSize: 7,
-        lineStyle: { width: 2, color: token("--fa-theme-data") },
-        itemStyle: { color: token("--fa-theme-data") },
+        lineStyle: { width: 2, color: token("--el-color-primary") },
+        itemStyle: { color: token("--el-color-primary") },
         data: trend.map((point) => (point.reported > 0 ? point.reported : null)),
       },
       {
@@ -633,8 +635,8 @@ const charts = computed(() => {
         type: "line",
         symbol: "circle",
         symbolSize: 7,
-        lineStyle: { width: 2, color: token("--fa-theme-brand") },
-        itemStyle: { color: token("--fa-theme-brand") },
+        lineStyle: { width: 2, color: token("--el-color-success") },
+        itemStyle: { color: token("--el-color-success") },
         data: trend.map((point) => (point.reported > 0 ? point.completed : null)),
       },
       {

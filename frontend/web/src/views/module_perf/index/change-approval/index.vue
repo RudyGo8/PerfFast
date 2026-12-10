@@ -522,7 +522,7 @@ const summaryCards = computed(() => [
     key: "in_review",
     label: t("module_perf.index.change.statInReview"),
     value: stats.value.in_review,
-    theme: "data" as const,
+    tone: "warning" as const,
     active: activeTab.value === "all" && searchForm.value.status_group === "in_review",
   },
   {

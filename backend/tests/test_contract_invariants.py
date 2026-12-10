@@ -42,6 +42,24 @@ def test_submit_requires_target_value() -> None:
     assert "指标名称" in missing_name.value.msg
 
 
+def test_section_submit_requires_target_value_only() -> None:
+    """段位提交只校验本段目标值：权重由乙方统筹，财务可以先交。"""
+    finance = _target("财务指标A", "1.8 亿元")
+    finance.index_type = "财务指标"
+    finance.weight = None
+    ContractService._check_section_ready([finance], "finance")
+
+    finance.annual_target = "—"
+    with pytest.raises(CustomException) as empty:
+        ContractService._check_section_ready([finance], "finance")
+    assert empty.value.code == RET.PARAMERR.code and "目标值" in empty.value.msg
+
+    # 本期没有该段指标时不允许提交，避免把空段点成「已完成」
+    with pytest.raises(CustomException) as missing:
+        ContractService._check_section_ready([finance], "hrbp")
+    assert "团队管理指标" in missing.value.msg
+
+
 def test_excess_score_formula() -> None:
     assert _excess_score(Decimal("10"), Decimal("130")) == Decimal("3.00")
     assert _excess_score(Decimal("5"), Decimal("100")) == Decimal("0.00")

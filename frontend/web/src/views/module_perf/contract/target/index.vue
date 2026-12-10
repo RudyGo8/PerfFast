@@ -406,10 +406,25 @@
         />
         <div class="mt-1 text-xs" :class="footerHintClass">{{ footerHint }}</div>
       </div>
-      <div v-if="canSaveDraft || canSubmit" class="flex shrink-0 gap-2">
+      <div v-if="canSaveDraft || canSubmit || canSubmitSection" class="flex shrink-0 gap-2">
         <ElButton v-if="canSaveDraft" :loading="saving" :icon="DocumentChecked" @click="handleSave">
           {{ t("module_perf.contractTarget.saveDraft") }}
         </ElButton>
+        <!-- 财务/人力BP/战略管理：提交本人负责的部分给乙方，不直接进审批流 -->
+        <ElTooltip
+          v-if="canSubmitSection"
+          :content="t('module_perf.contractTarget.sectionSubmitTip')"
+          placement="top"
+        >
+          <ElButton
+            type="primary"
+            :loading="submitting"
+            :icon="Promotion"
+            @click="handleSectionSubmit"
+          >
+            {{ t("module_perf.contractTarget.sectionSubmit") }}
+          </ElButton>
+        </ElTooltip>
         <ElButton
           v-if="canSubmit"
           type="primary"
@@ -423,6 +438,15 @@
               : t("module_perf.contractTarget.submit")
           }}
         </ElButton>
+        <!-- 辅助编辑者等只能存草稿的身份：说明为什么没有提交按钮 -->
+        <ElTag
+          v-if="canSaveDraft && !canSubmit && !canSubmitSection"
+          size="small"
+          type="info"
+          effect="plain"
+        >
+          {{ t("module_perf.contractTarget.draftOnlyHint") }}
+        </ElTag>
       </div>
     </div>
 
@@ -656,6 +680,7 @@ import PerfContractAPI, {
   type PerfContractStrategyOption,
   type PerfContractTargetFormItem,
   type PerfContractTargetItem,
+  type PerfContractTargetSheet,
 } from "@/api/module_perf/contract";
 import { useAuth } from "@/hooks";
 import { useUserStore } from "@stores";
@@ -942,23 +967,21 @@ const sourceDeptOptions = computed(() =>
   (options.value.source_depts ?? []).map((item) => ({ label: item, value: item }))
 );
 
-function typeComplete(type: string): boolean {
-  const list = rows.value.filter((row) => normalizeContractTargetType(row.index_type) === type);
-  return (
-    list.length > 0 &&
-    list.every((row) => {
-      const targetFilled = (row.annual_target ?? "").trim().length > 0;
-      const weightFilled = attributeOf(row) !== "权重指标" || weightOf(row) !== null;
-      return Boolean(row.index_name?.trim()) && targetFilled && weightFilled;
-    })
-  );
-}
-
-/** 四方并行编制进度：按已录入数据推导，不新增独立确认状态 */
+/**
+ * 四方并行编制进度：战略/财务/团队三段以各角色「提交给乙方」的完成标记为准，
+ * 未提交时显示编制中；乙方汇总段仍按权重与目标值推导（他自己就是提交人）。
+ */
 const progressSteps = computed(() => {
   const strategyRows = rows.value.filter(
     (row) => normalizeContractTargetType(row.index_type) === "战略指标"
   );
+  const sectionState = (key: string, doneKey: string) =>
+    sectionReady.value[key]
+      ? { status: t(`module_perf.contractTarget.progress.${doneKey}`), tagType: "success" as const }
+      : {
+          status: t("module_perf.contractTarget.progress.compiling"),
+          tagType: "warning" as const,
+        };
   const allTargetsReady = rows.value.every((row) => (row.annual_target ?? "").trim().length > 0);
   const businessProgress = !editable.value
     ? { label: t(statusMeta.value.labelKey), type: statusMeta.value.type }
@@ -976,26 +999,22 @@ const progressSteps = computed(() => {
     {
       key: "strategy",
       title: t("module_perf.contractTarget.progress.strategy"),
-      status: strategyRows.length
-        ? t("module_perf.contractTarget.progress.autofilled")
-        : t("module_perf.contractTarget.progress.pending"),
+      status: sectionReady.value.strategy
+        ? t("module_perf.contractTarget.progress.strategyDone")
+        : strategyRows.length
+          ? t("module_perf.contractTarget.progress.autofilled")
+          : t("module_perf.contractTarget.progress.pending"),
       tagType: strategyRows.length ? "success" : "info",
     },
     {
       key: "finance",
       title: t("module_perf.contractTarget.progress.finance"),
-      status: typeComplete("财务指标")
-        ? t("module_perf.contractTarget.progress.financeDone")
-        : t("module_perf.contractTarget.progress.compiling"),
-      tagType: typeComplete("财务指标") ? "success" : "warning",
+      ...sectionState("finance", "financeDone"),
     },
     {
       key: "team",
       title: t("module_perf.contractTarget.progress.team"),
-      status: typeComplete("团队管理指标")
-        ? t("module_perf.contractTarget.progress.bpDone")
-        : t("module_perf.contractTarget.progress.compiling"),
-      tagType: typeComplete("团队管理指标") ? "success" : "warning",
+      ...sectionState("hrbp", "bpDone"),
     },
     {
       key: "business",
@@ -1017,6 +1036,10 @@ const sheetKey = computed(() =>
  */
 const canEditSheet = ref(false);
 const canSubmitSheet = ref(false);
+/** 财务/人力BP/战略管理：可把本人负责的部分提交给乙方（不直接进审批流） */
+const canSubmitSectionSheet = ref(false);
+/** 各段编制完成标记，乙方据此判断「财务已完成 / BP已完成 / 已核验」 */
+const sectionReady = ref<Record<string, boolean>>({});
 const canWriteSheet = computed(
   () =>
     Boolean(sheetKey.value) &&
@@ -1042,6 +1065,9 @@ const canImportStrategy = computed(
 );
 const canSubmit = computed(
   () => canWriteSheet.value && canSubmitSheet.value && hasAuth("module_perf:contract:submit")
+);
+const canSubmitSection = computed(
+  () => canWriteSheet.value && canSubmitSectionSheet.value && hasAuth("module_perf:contract:edit")
 );
 
 function lockOf(row: PerfContractTargetItem, field: MatrixFieldKey): LockState {
@@ -1232,6 +1258,17 @@ function resetFromSheet(
   savedTargets = JSON.stringify(buildTargetsPayload());
 }
 
+/** 把整表响应（查询 / 段位提交）落到页面状态：权限、指标行与各段完成标记 */
+function applySheet(sheet: PerfContractTargetSheet | null): void {
+  fieldPermissions.value = sheet?.field_permissions ?? {};
+  indexWriteTypes.value = sheet?.index_write_types ?? null;
+  canEditSheet.value = sheet?.can_edit === true;
+  canSubmitSheet.value = sheet?.can_submit === true;
+  canSubmitSectionSheet.value = sheet?.can_submit_section === true;
+  sectionReady.value = sheet?.section_ready ?? {};
+  resetFromSheet(sheet?.contract ?? null, sheet?.targets ?? []);
+}
+
 async function loadOptions(): Promise<void> {
   optionsLoading.value = true;
   try {
@@ -1274,13 +1311,8 @@ async function loadSheet(): Promise<void> {
       period_id: periodId.value,
     });
     if (seq !== loadSeq) return;
-    const sheet = res.data.data;
-    fieldPermissions.value = sheet.field_permissions ?? {};
-    indexWriteTypes.value = sheet.index_write_types ?? null;
-    canEditSheet.value = sheet.can_edit === true;
-    canSubmitSheet.value = sheet.can_submit === true;
-    deptInfo.value = sheet.dept ?? null;
-    resetFromSheet(sheet.contract ?? null, sheet.targets ?? []);
+    applySheet(res.data.data);
+    deptInfo.value = res.data.data.dept ?? null;
     loadedKey.value = key;
     // 战略承接指标独立补齐：合约表先渲染，不把首屏卡在第二支请求上；
     // 保存/提交会等待该 Promise，避免在承接行尚未落表时生成不完整 payload。
@@ -1291,9 +1323,7 @@ async function loadSheet(): Promise<void> {
   } catch {
     if (seq === loadSeq) {
       loadError.value = true;
-      canEditSheet.value = false;
-      canSubmitSheet.value = false;
-      resetFromSheet(null, []);
+      applySheet(null);
     }
   } finally {
     if (seq === loadSeq) loading.value = false;
@@ -1523,11 +1553,39 @@ async function handleSave(): Promise<void> {
     });
     resetFromSheet(res.data.data, res.data.data?.targets ?? []);
     strategyMergedKey.value = `${deptId.value}-${periodId.value}`;
+    // 段位负责人保存草稿会撤回自己的「已提交」标记，刷新进度卡（保存响应不带段位状态）
+    if (canSubmitSectionSheet.value) await loadSheet();
     ElMessage.success(t("module_perf.contractTarget.saveSuccess"));
   } catch (error: unknown) {
     ElMessage.error(resolveError(error, t("module_perf.contractTarget.saveFailed")));
   } finally {
     saving.value = false;
+  }
+}
+
+/**
+ * 财务/人力BP/战略管理：提交本人负责的部分给乙方部门负责人。
+ * 服务端先按整表保存再打完成标记，所以这里不做权重 = 100 的校验（权重由乙方统筹）。
+ */
+async function handleSectionSubmit(): Promise<void> {
+  if (!canSubmitSection.value) return;
+  if (mergePromise) await mergePromise;
+  if (!canSubmitSection.value || !validateBeforeSave()) return;
+  submitting.value = true;
+  try {
+    const res = await PerfContractAPI.submitTargetSection({
+      contract_id: contract.value?.id,
+      dept_id: deptId.value!,
+      period_id: periodId.value!,
+      targets: buildTargetsPayload(),
+    });
+    applySheet(res.data.data);
+    strategyMergedKey.value = `${deptId.value}-${periodId.value}`;
+    ElMessage.success(t("module_perf.contractTarget.sectionSubmitSuccess"));
+  } catch (error: unknown) {
+    ElMessage.error(resolveError(error, t("module_perf.contractTarget.saveFailed")));
+  } finally {
+    submitting.value = false;
   }
 }
 

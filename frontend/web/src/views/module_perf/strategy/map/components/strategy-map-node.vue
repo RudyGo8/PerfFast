@@ -181,7 +181,7 @@ const showProgress = computed(
 
 /* 层级：战略主题品牌橙，一级策略石板蓝灰，二级策略中性浅灰。 */
 .map-node.is-strategy {
-  --level-accent: var(--map-accent-strategy, var(--fa-theme-brand));
+  --level-accent: var(--map-accent-strategy, #e64a19);
 }
 
 .map-node.is-level1 {
@@ -389,7 +389,7 @@ const showProgress = computed(
 .map-node__bar > span {
   display: block;
   height: 100%;
-  background: var(--map-progress, var(--fa-theme-brand));
+  background: var(--map-progress, #e64a19);
   border-radius: 999px;
   transition: width 0.3s ease;
 }

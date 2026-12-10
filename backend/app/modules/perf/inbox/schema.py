@@ -69,6 +69,9 @@ class InboxApprovalNotificationSchema(BaseModel):
     biz_id: int
     instance_id: int | None
     task_id: int | None = None
+    # 段位提交通知直接跳目标制定页，需要部门/周期定位
+    dept_id: int | None = None
+    period_id: int | None = None
     created_at: DateTimeStr
 
 

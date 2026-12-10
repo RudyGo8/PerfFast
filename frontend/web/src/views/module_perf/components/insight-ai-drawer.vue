@@ -181,16 +181,19 @@
                 prop="target"
                 :label="t('module_perf.insightAi.overview.target')"
                 width="90"
+                align="right"
               />
               <ElTableColumn
                 prop="actual"
                 :label="t('module_perf.insightAi.overview.actual')"
                 width="90"
+                align="right"
               />
               <ElTableColumn
                 prop="achievement_rate"
                 :label="t('module_perf.insightAi.overview.rate')"
                 width="90"
+                align="right"
               />
               <ElTableColumn :label="t('module_perf.insightAi.overview.statusLabel')" width="90">
                 <template #default="{ row }">
@@ -232,16 +235,19 @@
                 prop="comprehensive_score"
                 :label="t('module_perf.insightAi.trend.score')"
                 width="100"
+                align="right"
               />
               <ElTableColumn
                 prop="change"
                 :label="t('module_perf.insightAi.trend.change')"
                 width="90"
+                align="right"
               />
               <ElTableColumn
                 prop="growth_rate"
                 :label="t('module_perf.insightAi.trend.growthRate')"
                 width="100"
+                align="right"
               />
               <ElTableColumn :label="t('module_perf.insightAi.trend.comparable')" width="90">
                 <template #default="{ row }">
@@ -291,6 +297,7 @@
                 prop="rank"
                 :label="t('module_perf.insightAi.trend.rank')"
                 width="70"
+                align="right"
               />
               <ElTableColumn
                 prop="dept_name"
@@ -301,21 +308,25 @@
                 prop="self_weighted_score"
                 :label="t('module_perf.insightAi.trend.selfWeighted')"
                 width="110"
+                align="right"
               />
               <ElTableColumn
                 prop="initial_weighted_score"
                 :label="t('module_perf.insightAi.trend.initialWeighted')"
                 width="110"
+                align="right"
               />
               <ElTableColumn
                 prop="final_score"
                 :label="t('module_perf.insightAi.trend.finalScore')"
                 width="100"
+                align="right"
               />
               <ElTableColumn
                 prop="self_vs_final"
                 :label="t('module_perf.insightAi.trend.selfVsFinal')"
                 width="110"
+                align="right"
               />
             </ElTable>
           </template>
@@ -358,21 +369,25 @@
                 prop="weight"
                 :label="t('module_perf.insightAi.contribution.weight')"
                 width="80"
+                align="right"
               />
               <ElTableColumn
                 prop="delta"
                 :label="t('module_perf.insightAi.contribution.delta')"
                 width="90"
+                align="right"
               />
               <ElTableColumn
                 prop="weighted_delta"
                 :label="t('module_perf.insightAi.contribution.weightedDelta')"
                 width="110"
+                align="right"
               />
               <ElTableColumn
                 prop="share"
                 :label="t('module_perf.insightAi.contribution.share')"
                 width="90"
+                align="right"
               />
               <ElTableColumn
                 :label="t('module_perf.insightAi.contribution.classification')"
@@ -619,6 +634,7 @@
                 prop="weight"
                 :label="t('module_perf.insightAi.contribution.weight')"
                 width="80"
+                align="right"
               />
               <ElTableColumn :label="t('module_perf.insightAi.coverage.indicators')" width="100">
                 <template #default="{ row }">

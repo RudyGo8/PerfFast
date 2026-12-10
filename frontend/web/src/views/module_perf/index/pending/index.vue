@@ -24,11 +24,11 @@
         <FaStatsCard
           v-for="card in statCards"
           :key="card.key"
+          layout="kpi"
           :title="t(`module_perf.index.pending.stats${card.label}`)"
           :description="t(`module_perf.index.pending.stats${card.label}Caption`)"
           :value="pendingStats?.[card.key]"
           :loading="statsLoading && !pendingStats"
-          :theme="card.theme"
           :tone="card.tone"
           :icon="card.icon"
         />
@@ -230,7 +230,6 @@ import PerfIndexAPI, {
   type PerfPendingSubmitForm,
 } from "@/api/module_perf/index";
 import PerfPeriodAPI from "@/api/module_perf/period";
-import type { CardTheme, CardTone } from "@/components/cards/card.types";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import { h } from "vue";
@@ -311,18 +310,12 @@ function emptySearchForm(): PendingSearchForm {
   };
 }
 
-const statCards: {
-  key: keyof PerfPendingIndexStatistics;
-  label: string;
-  icon: string;
-  theme?: CardTheme;
-  tone?: CardTone;
-}[] = [
-  { key: "pending", label: "Pending", theme: "neutral", icon: "ri:inbox-line" },
-  { key: "in_approval", label: "InApproval", theme: "brand", icon: "ri:time-line" },
+const statCards = [
+  { key: "pending", label: "Pending", tone: "warning", icon: "ri:inbox-line" },
+  { key: "in_approval", label: "InApproval", tone: "emphasis", icon: "ri:time-line" },
   { key: "approved", label: "Approved", tone: "success", icon: "ri:checkbox-circle-line" },
   { key: "ai_flagged", label: "AiFlagged", tone: "danger", icon: "ri:alarm-warning-line" },
-];
+] as const;
 
 const pendingStats = ref<PerfPendingIndexStatistics>();
 const statsLoading = ref(true);

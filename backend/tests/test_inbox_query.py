@@ -27,7 +27,7 @@ from app.modules.perf.approval.model import (
     WorkflowOutboxModel,
     WorkflowTaskModel,
 )
-from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT
+from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT, EVENT_CONTRACT_SECTION_SUBMITTED
 from app.modules.perf.approval.workflow_notification import _publisher
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.audit.model import AuditLogModel
@@ -870,3 +870,45 @@ async def test_editor_todo_requires_trusted_edit_scope(db, monkeypatch):
     assert (await service.page(KIND_TODO)).total == (await service.counts()).todo == 0
     with pytest.raises(Exception, match="无权"):
         await service.detail("runtime_flow", 200, instance_id=2)
+
+
+async def test_section_submit_notifies_party_b(db):
+    """财务/BP/战略管理段位提交后，乙方在通知中心看到未读提示并可直接回目标制定页。"""
+    await _seed(db)
+    db.add(
+        ContractModel(
+            id=7,
+            period_id=1,
+            dept_id=6,
+            dept_name="战略部",
+            approval_status="draft",
+            party_b_id=OWNER_ID,
+            party_b_name="负责人乙",
+        )
+    )
+    await db.flush()
+    db.add(
+        WorkflowOutboxModel(
+            id=200,
+            aggregate_type="contract",
+            aggregate_id="7",
+            event_type=EVENT_CONTRACT_SECTION_SUBMITTED,
+            payload={"contract_id": 7, "recipient_id": OWNER_ID, "section_label": "财务指标"},
+            dedup_key="contract:7:section-submit:test",
+        )
+    )
+    await db.flush()
+    db.add(WorkflowNotificationModel(outbox_id=200, recipient_id=OWNER_ID, created_at=BASE))
+    await db.flush()
+
+    owner = InboxService(AuthSchema(user=CoreUserSchema(id=OWNER_ID)), db)
+    notices = await owner.approval_notifications()
+    assert notices.unread == 1
+    item = notices.items[0]
+    assert (item.biz_type, item.biz_id, item.node_name) == ("contract_section", 7, "财务指标")
+    assert (item.dept_id, item.period_id) == (6, 1)
+    # 只有乙方本人收到，其他身份收不到
+    assert (await InboxService(AuthSchema(user=CoreUserSchema(id=EMT_ID)), db).approval_notifications()).unread == 0
+
+    await owner.mark_approval_notification_read(200)
+    assert (await owner.approval_notifications()).unread == 0

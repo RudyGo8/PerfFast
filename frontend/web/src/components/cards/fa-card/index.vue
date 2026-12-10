@@ -1,9 +1,5 @@
 <template>
-  <component
-    :is="as"
-    class="fa-card fa-card-surface"
-    :class="[{ 'fa-card-compact': compact }, theme && `fa-theme-${theme}`]"
-  >
+  <component :is="as" class="fa-card fa-card-surface" :class="{ 'fa-card-compact': compact }">
     <header v-if="title || description || $slots.title || $slots.actions" class="fa-card-heading">
       <div class="fa-card-heading-copy">
         <component :is="heading" v-if="title || $slots.title" class="fa-card-title">
@@ -20,8 +16,6 @@
 </template>
 
 <script setup lang="ts">
-import type { CardTheme } from "../card.types";
-
 defineOptions({ name: "FaCard" });
 
 withDefaults(
@@ -31,8 +25,6 @@ withDefaults(
     title?: string;
     description?: string;
     compact?: boolean;
-    /** 分类主题：决定卡片浅色背景与强调色 */
-    theme?: CardTheme;
   }>(),
   { as: "article", heading: "h3" }
 );
