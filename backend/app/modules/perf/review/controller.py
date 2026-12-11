@@ -4,18 +4,25 @@
 权限码统一 `module_perf:review:<动作>`，与 `backend/sql/sys_menu.json` 的按钮节点一致。
 """
 
+import urllib.parse
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Path, Query, Security
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Body, Depends, File, Form, Path, Query, Security, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.response import ResponseSchema, SuccessResponse
+from app.common.response import ResponseSchema, StreamResponse, SuccessResponse
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
+from app.utils.common_util import bytes2file_response
 
 from .schema import (
+    CalibrationItemSchema,
+    CalibrationQueryParam,
+    CalibrationUpdateSchema,
+    CrossReviewConfigOutSchema,
+    CrossReviewConfigUpdateSchema,
     CrossReviewDeptSchema,
     CrossReviewDimensionSchema,
     CrossReviewQueryParam,
@@ -24,10 +31,15 @@ from .schema import (
     EvaluationResultSchema,
     InitialReviewApproveSchema,
     InitialReviewGroupSchema,
+    InitialReviewModifySchema,
     InitialReviewRejectSchema,
+    InitialReviewStatsSchema,
+    InitialReviewSubmitCalibrationSchema,
+    PresentationImportResultSchema,
     PresentationQueryParam,
     PresentationSaveSchema,
     PresentationScoreItemSchema,
+    PresentationStatsSchema,
     ReviewOptionsSchema,
     ScoreReviewItemSchema,
     ScoreReviewQueryParam,
@@ -37,6 +49,7 @@ from .schema import (
     SelfEvalHistorySchema,
     SelfEvalListOutSchema,
     SelfEvalQueryParam,
+    SelfEvalUploadSchema,
     SummaryCalibrateSchema,
     SummaryCeoReviewSchema,
     SummaryCooReviewSchema,
@@ -91,6 +104,16 @@ async def save_self_evaluation_controller(
     return SuccessResponse(data=result, msg="保存自评成功")
 
 
+@ReviewRouter.post("/self-evaluation/upload", summary="上传自评维度", response_model=ResponseSchema[dict])
+async def upload_self_evaluation_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:save"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[SelfEvalUploadSchema, Body(description="自评上传参数")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).upload_self_eval(data=data)
+    return SuccessResponse(data=result, msg="上传自评成功")
+
+
 @ReviewRouter.post("/self-evaluation/submit", summary="提交自评", response_model=ResponseSchema[dict])
 async def submit_self_evaluation_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:submit"]))],
@@ -143,9 +166,46 @@ async def get_initial_review_list_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     period_code: Annotated[str | None, Query(max_length=20, description="周期编码")] = None,
+    status: Annotated[str | None, Query(max_length=30, description="初审状态；为空=全部")] = None,
+    keyword: Annotated[str | None, Query(max_length=100, description="部门关键词")] = None,
 ) -> JSONResponse:
-    result = await ReviewService(auth, db).list_initial_review(period_code=period_code)
+    result = await ReviewService(auth, db).list_initial_review(
+        period_code=period_code, status=status, keyword=keyword
+    )
     return SuccessResponse(data=result, msg="查询待初审列表成功")
+
+
+@ReviewRouter.get("/initial-review/stats", summary="初审统计卡", response_model=ResponseSchema[InitialReviewStatsSchema])
+async def get_initial_review_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码")] = None,
+) -> JSONResponse:
+    result = await ReviewService(auth, db).initial_review_stats(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询初审统计成功")
+
+
+@ReviewRouter.patch("/initial-review/{audit_id}", summary="修改已初审待提交记录", response_model=ResponseSchema[dict])
+async def update_initial_review_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    audit_id: Annotated[int, Path(ge=1, description="初审记录ID")],
+    data: Annotated[InitialReviewModifySchema, Body(description="初审修改参数")],
+) -> JSONResponse:
+    if data.audit_id != audit_id:
+        data = data.model_copy(update={"audit_id": audit_id})
+    result = await ReviewService(auth, db).update_initial_review(data=data)
+    return SuccessResponse(data=result, msg="初审修改成功")
+
+
+@ReviewRouter.post("/initial-review/submit-calibration", summary="单条/批量提交校准", response_model=ResponseSchema[dict])
+async def submit_initial_calibration_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:approve"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[InitialReviewSubmitCalibrationSchema, Body(description="提交校准参数")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).submit_initial_calibration(data=data)
+    return SuccessResponse(data=result, msg="提交校准成功")
 
 
 @ReviewRouter.post("/initial-review/approve", summary="初审通过", response_model=ResponseSchema[dict])
@@ -168,7 +228,62 @@ async def reject_initial_review_controller(
     return SuccessResponse(data=result, msg="初审驳回成功")
 
 
-# ==================== 3. 得分评审 ====================
+# ==================== 3. 经营合约校准 ====================
+
+
+@ReviewRouter.get("/calibration/list", summary="查询经营合约校准列表", response_model=ResponseSchema[list[CalibrationItemSchema]])
+async def get_calibration_list_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[CalibrationQueryParam, Query(description="校准查询条件")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).list_calibrations(
+        period_code=search.period_code, status=search.status, keyword=search.keyword
+    )
+    return SuccessResponse(data=result, msg="查询经营合约校准列表成功")
+
+
+@ReviewRouter.patch("/calibration/{id}", summary="保存校准调分", response_model=ResponseSchema[CalibrationItemSchema])
+async def update_calibration_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:calibrate"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1, description="校准记录ID")],
+    data: Annotated[CalibrationUpdateSchema, Body(description="校准调分与说明")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).update_calibration(id=id, data=data)
+    return SuccessResponse(data=result, msg="保存校准成功")
+
+
+@ReviewRouter.post("/calibration/{id}/submit", summary="提交校准", response_model=ResponseSchema[CalibrationItemSchema])
+async def submit_calibration_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:calibrate"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1, description="校准记录ID")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).submit_calibration(id=id)
+    return SuccessResponse(data=result, msg="提交校准成功")
+
+
+@ReviewRouter.get("/calibration/export", summary="导出校准表")
+async def export_calibration_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[CalibrationQueryParam, Query(description="校准查询条件")],
+) -> StreamingResponse:
+    content = await ReviewService(auth, db).export_calibrations(
+        period_code=search.period_code, status=search.status, keyword=search.keyword
+    )
+    return StreamResponse(
+        data=bytes2file_response(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={urllib.parse.quote('经营合约校准表.xlsx')}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+# ==================== 4. 得分评审 ====================
 
 
 @ReviewRouter.get("/score-review/list", summary="查询得分评审列表", response_model=ResponseSchema[PageResultSchema[ScoreReviewItemSchema]])
@@ -244,8 +359,23 @@ async def get_presentation_score_list_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     search: Annotated[PresentationQueryParam, Query(description="查询条件")],
 ) -> JSONResponse:
-    result = await ReviewService(auth, db).list_presentation_scores(period_code=search.period_code, dept_id=search.dept_id)
-    return SuccessResponse(data=result, msg="查询述职打分列表成功")
+    result = await ReviewService(auth, db).list_presentation_scores(
+        period_code=search.period_code,
+        dept_id=search.dept_id,
+        org_type=search.org_type,
+        keyword=search.keyword,
+    )
+    return SuccessResponse(data=result, msg="查询述职情况汇总成功")
+
+
+@ReviewRouter.get("/presentation-score/stats", summary="查询述职统计", response_model=ResponseSchema[PresentationStatsSchema])
+async def get_presentation_score_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码")] = None,
+) -> JSONResponse:
+    result = await ReviewService(auth, db).presentation_stats(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询述职统计成功")
 
 
 @ReviewRouter.post("/presentation-score/save", summary="保存述职打分", response_model=ResponseSchema[PresentationScoreItemSchema])
@@ -255,10 +385,74 @@ async def save_presentation_score_controller(
     data: Annotated[PresentationSaveSchema, Body(description="述职打分参数")],
 ) -> JSONResponse:
     result = await ReviewService(auth, db).save_presentation_score(data=data)
-    return SuccessResponse(data=result, msg="保存述职打分成功")
+    return SuccessResponse(data=result, msg="保存述职得分成功")
+
+
+@ReviewRouter.delete("/presentation-score/{id}", summary="删除述职得分", response_model=ResponseSchema[dict])
+async def delete_presentation_score_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:present"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1, description="述职得分记录ID")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).delete_presentation_score(id=id)
+    return SuccessResponse(data=result, msg="删除述职得分成功")
+
+
+@ReviewRouter.post("/presentation-score/import", summary="导入述职得分", response_model=ResponseSchema[PresentationImportResultSchema])
+async def import_presentation_score_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:present"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str, Form(min_length=1, max_length=20, description="周期编码")],
+    file: Annotated[UploadFile, File(description="述职得分 Excel")],
+) -> JSONResponse:
+    contents = await file.read()
+    result = await ReviewService(auth, db).import_presentation_scores(contents, period_code=period_code)
+    return SuccessResponse(data=result, msg="导入述职得分成功")
+
+
+@ReviewRouter.get("/presentation-score/export", summary="导出述职台账")
+async def export_presentation_score_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[PresentationQueryParam, Query(description="查询条件")],
+) -> StreamingResponse:
+    content = await ReviewService(auth, db).export_presentation_scores(
+        period_code=search.period_code,
+        dept_id=search.dept_id,
+        org_type=search.org_type,
+        keyword=search.keyword,
+    )
+    return StreamResponse(
+        data=bytes2file_response(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={urllib.parse.quote('述职情况汇总.xlsx')}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 # ==================== 5. 跨部门互评 ====================
+
+
+@ReviewRouter.get("/cross-review/config", summary="查询跨部门互评配置", response_model=ResponseSchema[CrossReviewConfigOutSchema])
+async def get_cross_review_config_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:cross-config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码")] = None,
+) -> JSONResponse:
+    result = await ReviewService(auth, db).get_cross_review_config(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询跨部门互评配置成功")
+
+
+@ReviewRouter.put("/cross-review/config", summary="保存跨部门互评配置", response_model=ResponseSchema[CrossReviewConfigOutSchema])
+async def save_cross_review_config_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:cross-config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[CrossReviewConfigUpdateSchema, Body(description="跨部门互评配置")],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).save_cross_review_config(data=data)
+    return SuccessResponse(data=result, msg="保存跨部门互评配置成功")
 
 
 @ReviewRouter.get("/cross-review/template", summary="查询互评维度模板", response_model=ResponseSchema[list[CrossReviewDimensionSchema]])
@@ -303,6 +497,23 @@ async def submit_cross_review_controller(
 
 
 # ==================== 6. 绩效汇总 ====================
+
+
+@SummaryRouter.get("/export", summary="导出组织绩效汇总")
+async def export_summary_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[SummaryQueryParam, Query(description="查询条件")],
+) -> StreamingResponse:
+    content = await SummaryService(auth, db).export_summary(search=search)
+    return StreamResponse(
+        data=bytes2file_response(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={urllib.parse.quote('组织绩效汇总.xlsx')}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @SummaryRouter.get("/list", summary="查询绩效汇总列表", response_model=ResponseSchema[PageResultSchema[SummaryItemSchema]])

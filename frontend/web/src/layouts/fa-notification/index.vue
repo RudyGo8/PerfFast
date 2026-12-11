@@ -72,7 +72,7 @@
         v-show="noticeList.length === 0 && noticeStore.approvalNotifications.length === 0"
         class="h-full text-g-500 text-center bg-transparent! flex flex-col items-center justify-center mt-12"
       >
-        <FaSvgIcon icon="system-uicons:inbox" class="text-5xl" />
+        <FaSvgIcon icon="ri:inbox-archive-line" class="text-5xl" />
         <p class="mt-3.5 text-xs bg-transparent!">{{ $t("notice.empty") }}</p>
       </div>
     </ElScrollbar>

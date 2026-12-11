@@ -1,6 +1,7 @@
 """AI 通用配置 · 请求/响应模型。"""
 
 import re
+from math import isfinite
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -8,9 +9,26 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.base_schema import BaseSchema
 
 ModelProvider = Literal["openai", "anthropic", "custom", "local"]
+ModelPurpose = Literal["fast", "main", "fallback", "embedding", "vision"]
 PromptScene = Literal["chat", "rag", "agent", "custom"]
 
 PROMPT_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]*$")
+THINKING_PROTOCOLS = {"auto", "adaptive", "enable_thinking", "deepseek", "reasoning_effort", "none"}
+
+
+def _validate_model_params(value: dict | None) -> dict | None:
+    if value is None:
+        return None
+    mode = value.get("thinking_mode")
+    protocol = value.get("thinking_protocol")
+    timeout = value.get("timeout_seconds")
+    if mode is not None and mode not in ("off", "on"):
+        raise ValueError("思考模式必须为 off 或 on")
+    if protocol is not None and (not isinstance(protocol, str) or protocol not in THINKING_PROTOCOLS):
+        raise ValueError("未知思考协议")
+    if timeout is not None and (type(timeout) not in (int, float) or not isfinite(timeout) or not 1 <= timeout <= 180):
+        raise ValueError("单次模型超时须为 1 到 180 秒")
+    return value
 
 
 class AiModelConfigQueryParam(BaseModel):
@@ -34,6 +52,7 @@ class AiModelConfigCreateSchema(BaseModel):
     is_default: bool = Field(default=False, description="是否设为默认模型")
     status: int = Field(default=0, ge=0, le=1, description="状态（0启用 1停用）")
     remark: str = Field(default="", max_length=2000, description="备注")
+    _validate_params = field_validator("params")(_validate_model_params)
 
 
 class AiModelConfigUpdateSchema(BaseModel):
@@ -48,6 +67,7 @@ class AiModelConfigUpdateSchema(BaseModel):
     is_default: bool | None = None
     status: int | None = Field(default=None, ge=0, le=1)
     remark: str | None = Field(default=None, max_length=2000)
+    _validate_params = field_validator("params")(_validate_model_params)
 
 
 class AiModelConfigOutSchema(BaseSchema):
@@ -62,6 +82,37 @@ class AiModelConfigOutSchema(BaseSchema):
     is_default: bool = Field(default=False, description="是否默认模型")
     status: int = Field(default=0, description="状态（0启用 1停用）")
     remark: str = Field(default="", description="备注")
+
+
+class ModelBindingIn(BaseModel):
+    purposes: set[ModelPurpose] = Field(max_length=5)
+
+
+class ModelBindingOut(BaseModel):
+    purpose: ModelPurpose
+    model_id: int
+    name: str
+    model_name: str
+
+
+class ModelProbeOut(BaseModel):
+    ok: bool
+    model_name: str
+    duration_ms: int
+    reason: str = ""
+
+
+class ModelUsageOut(BaseModel):
+    model_id: int | None
+    model: str
+    purpose: str
+    calls: int
+    successes: int
+    fallbacks: int
+    p50_ms: float
+    p95_ms: float
+    total_tokens: int
+    measured_tokens: int
 
 
 class AiPromptTemplateQueryParam(BaseModel):

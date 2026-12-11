@@ -16,6 +16,7 @@ jinja2==3.1.6                          # 模板引擎（代码生成）
 loguru==0.7.3                          # 日志
 openai==2.46.0                         # OpenAI 兼容接口
 openpyxl==3.1.5                        # Excel 导入导出
+pypdf==6.18.1                          # 知识库与合约 PDF 文字解析
 psutil==7.2.2                          # 系统信息采集
 py-ip2region==3.0.4                    # IP 归属地离线查询
 pydantic[email]>=2.12.5                # 数据校验 + 邮箱
@@ -35,6 +36,7 @@ websockets>=16.0,<17.0                 # WebSocket
 langchain==1.5.0                       # Agent 编排
 langchain-core==1.8.1                  # Agent/工具/中间件基础类型
 langchain-openai==1.8.0                # OpenAI 兼容模型接入
+langchain-anthropic==1.7.0             # Anthropic 原生模型接入
 langgraph==1.2.22                      # 工作流与人工中断
 langgraph-checkpoint-postgres==3.2.1   # 持久任务 Checkpoint
 langchain-mcp-adapters==0.3.2          # MCP 工具接入

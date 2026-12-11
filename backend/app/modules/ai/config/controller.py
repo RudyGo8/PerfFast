@@ -27,11 +27,53 @@ from .schema import (
     AiPromptTemplateOutSchema,
     AiPromptTemplateQueryParam,
     AiPromptTemplateUpdateSchema,
+    ModelBindingIn,
+    ModelBindingOut,
+    ModelProbeOut,
+    ModelPurpose,
+    ModelUsageOut,
 )
 from .service import AiModelConfigService, AiPromptTemplateService
 
 AiModelConfigRouter = APIRouter(route_class=OperationLogRoute, prefix="/model", tags=["AI·模型配置"])
 AiPromptTemplateRouter = APIRouter(route_class=OperationLogRoute, prefix="/prompt", tags=["AI·Prompt 配置"])
+
+
+@AiModelConfigRouter.get("/bindings", summary="查询模型用途绑定", response_model=ResponseSchema[list[ModelBindingOut]])
+async def model_bindings_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).bindings())
+
+
+@AiModelConfigRouter.put("/bindings/{id}", summary="更新模型用途绑定", response_model=ResponseSchema[list[ModelBindingOut]])
+async def update_model_bindings_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+    data: ModelBindingIn,
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).bind(id, data.purposes), msg="已保存模型用途")
+
+
+@AiModelConfigRouter.post("/probe/{id}", summary="测试模型连通性", response_model=ResponseSchema[ModelProbeOut])
+async def probe_model_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+    purpose: ModelPurpose = "main",
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).probe(id, purpose))
+
+
+@AiModelConfigRouter.get("/usage", summary="查询模型调用统计", response_model=ResponseSchema[list[ModelUsageOut]])
+async def model_usage_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    days: Annotated[int, Query(ge=1, le=30)] = 7,
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).usage(days))
 
 
 @AiModelConfigRouter.get("/list", summary="查询模型配置列表", response_model=ResponseSchema[PageResultSchema[AiModelConfigOutSchema]])

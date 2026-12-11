@@ -522,6 +522,7 @@ def build_planned_workflow(
     system_prompt: str = PLANNED_SYSTEM_PROMPT,
     agents: AgentRegistry | None = None,
     memory_provider=None,
+    model_router=None,
 ):
     """编译有界计划工作流；``model`` 只在意图、规划与回答编排时使用。
 
@@ -532,6 +533,26 @@ def build_planned_workflow(
     registry = gateway.registry
     agents = agents or AGENT_REGISTRY
     book_factory = evidence_book_factory or (lambda task_id: EvidenceBook(task_id))
+
+    def select_model(purpose: str, reason: str):
+        return model_router(purpose, reason) if model_router is not None else model
+
+    async def recall_memory(question: str, ctx) -> dict:
+        if memory_provider is None:
+            return {}
+        try:
+            pack = await memory_provider(question, ctx)
+        except Exception:  # noqa: BLE001 - 记忆不可用不阻断回答
+            return {}
+        if pack is None or getattr(pack, "trace", None) is None:
+            return {}
+        ctx.memory_block = pack.block or ""
+        ctx.memory_items = list(pack.items or [])
+        ctx.memory_cite = getattr(pack, "cite", None)
+        trace = pack.trace.model_dump()
+        if ctx.emit is not None and trace.get("injected"):
+            await ctx.emit({"type": "memory", **trace})
+        return trace
 
     async def _emit(ctx, step=None, **event):
         if ctx.emit is None:
@@ -556,33 +577,18 @@ def build_planned_workflow(
         await _stage(ctx, "intent", "running")
         if intent_router is not None:
             decision = await intent_router.route(
-                question, history=history, context=state.get("scope") or {}, model=model, allowed_tools=allowed
+                question, history=history, context=state.get("scope") or {},
+                model=select_model("fast", "intent_classification"), allowed_tools=allowed
             )
         else:
             decision = IntentDecision(intent="execute")
         await _stage(ctx, "intent", "completed", intent=decision.intent)
-        memory_trace: dict = {}
-        if memory_provider is not None and decision.intent != "clarify":
-            # 记忆只做补充：检索失败、为空都不影响本轮执行，也不额外调用模型（默认关键词）。
-            try:
-                pack = await memory_provider(question, ctx)
-            except Exception:  # noqa: BLE001 - 记忆不可用不能阻断回答
-                pack = None
-            if pack is not None and getattr(pack, "trace", None) is not None:
-                ctx.memory_block = pack.block or ""
-                ctx.memory_items = list(pack.items or [])
-                ctx.memory_cite = getattr(pack, "cite", None)
-                memory_trace = pack.trace.model_dump()
-                if ctx.emit is not None and memory_trace.get("injected"):
-                    await ctx.emit({"type": "memory", **memory_trace})
         trace = {
             "intent": decision.model_dump(),
             "plan_mode": "none",
             "agents": [MANAGER],
             "execution_level": "L1",
         }
-        if memory_trace:
-            trace["memory"] = memory_trace
         if ctx.emit is not None:
             await ctx.emit({"type": "intent", "intent": decision.model_dump()})
 
@@ -599,7 +605,12 @@ def build_planned_workflow(
             # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
             return await finish(clarification_message(decision))
         if decision.intent == "general":
-            if model is None:
+            ctx.execution_level = "L1"
+            memory_trace = await recall_memory(question, ctx)
+            if memory_trace:
+                trace["memory"] = memory_trace
+            answer_model = select_model("fast", "L1_general")
+            if answer_model is None:
                 raise RuntimeError("通用问答未配置模型")
             # 记忆与页面信息放在用户消息里，不进入系统指令层，不能改变执行规则。
             human = "\n\n".join(
@@ -610,8 +621,8 @@ def build_planned_workflow(
             messages = answer_messages(system_prompt, human, history)
             if ctx.stream_answer and ctx.emit is not None:
                 parts = []
-                async for chunk in budgeted_stream(model, messages):
-                    content = chunk.content if isinstance(chunk.content, str) else ""
+                async for chunk in budgeted_stream(answer_model, messages):
+                    content = str(chunk.text) if hasattr(chunk, "text") else (chunk.content if isinstance(chunk.content, str) else "")
                     if content:
                         parts.append(content)
                         await ctx.emit({"type": "content", "content": content})
@@ -622,8 +633,8 @@ def build_planned_workflow(
                         await ctx.emit({"type": "memory", **trace["memory"]})
                     await _agent_event(ctx, MANAGER, "completed", agents)
                 return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
-            response = await budgeted_call(model, messages)
-            answer = (response.content if isinstance(response.content, str) else str(response.content)).strip()
+            response = await budgeted_call(answer_model, messages)
+            answer = (str(response.text) if hasattr(response, "text") else str(response.content)).strip()
             return await finish(answer)
         if not allowed:
             raise PermissionError("当前执行身份没有可用工具")
@@ -652,11 +663,13 @@ def build_planned_workflow(
         else:
             plan = None
         if plan is None and plan_provider is None:
-            if model is None:
+            needs_main = decision.complex_task or checkpointer is not None or len(decision.tools) >= 3
+            plan_model = select_model("main" if needs_main else "fast", "complex_planning" if needs_main else "simple_planning")
+            if plan_model is None:
                 raise RuntimeError("计划生成未配置模型或计划提供器")
             try:
                 plan = await propose_plan(
-                    model,
+                    plan_model,
                     question=question,
                     registry=registry,
                     allowed_tools=allowed,
@@ -709,9 +722,13 @@ def build_planned_workflow(
         trace["agents"] = [MANAGER, *dict.fromkeys(task.agent for task in tasks)]
         trace["tasks"] = [task.model_dump() for task in tasks]
         trace["plan"] = plan.model_dump()
-        trace["execution_level"] = execution_level(
-            decision, plan, tasks, trace["plan_mode"], persistent=checkpointer is not None
-        )
+        level = execution_level(decision, plan, tasks, trace["plan_mode"], persistent=checkpointer is not None)
+        ctx.execution_level = trace["execution_level"] = level
+        if level == "L0":
+            trace["model_route"] = "L0_deterministic"
+        memory_trace = await recall_memory(question, ctx)
+        if memory_trace:
+            trace["memory"] = memory_trace
         await _stage(
             ctx,
             "plan",
@@ -1136,6 +1153,11 @@ def build_planned_workflow(
             return {"answer": state["answer"]}
         book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
         trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
+        level = trace.get("execution_level", "L1")
+        ctx.execution_level = level
+        complex_plan = len(state["plan"]) >= 3 or any(step.get("dependencies") for step in state["plan"])
+        purpose = "main" if level == "L3" or (level == "L2" and complex_plan) else "fast"
+        answer_model = None if level == "L0" else select_model(purpose, f"{level}_{purpose}_answer")
         missing = [step for step in state["plan"] if step["status"] != "completed"]
         empty_tools = empty_step_tools(state.get("results", []))
         # 缺失与空结果说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
@@ -1182,14 +1204,14 @@ def build_planned_workflow(
                 if part
             )
             messages = answer_messages(instructions, human, state.get("history") or [])
-            streamed = bool(ctx.stream_answer and ctx.emit is not None and model is not None)
-            if model is None:
+            streamed = bool(ctx.stream_answer and ctx.emit is not None and answer_model is not None)
+            if answer_model is None:
                 answer, trace["grounding"] = evidence_text, "evidence"
             elif streamed:
                 parts = []
                 try:
-                    async for chunk in budgeted_stream(model, messages):
-                        content = chunk.content if isinstance(chunk.content, str) else ""
+                    async for chunk in budgeted_stream(answer_model, messages):
+                        content = str(chunk.text) if hasattr(chunk, "text") else (chunk.content if isinstance(chunk.content, str) else "")
                         if content:
                             parts.append(content)
                             await ctx.emit({"type": "content", "content": content})
@@ -1212,7 +1234,7 @@ def build_planned_workflow(
                         await ctx.emit({"type": "content_replace", "content": answer})
             else:
                 try:
-                    response = await budgeted_call(model, messages)
+                    response = await budgeted_call(answer_model, messages)
                 except BudgetExceeded:
                     raise
                 except Exception as exc:  # noqa: BLE001 - 模型异常降级为证据原文
@@ -1220,7 +1242,7 @@ def build_planned_workflow(
                     trace["grounding"] = "fallback_error"
                     answer = evidence_text
                 else:
-                    body = (response.content if isinstance(response.content, str) else str(response.content)).strip()
+                    body = (str(response.text) if hasattr(response, "text") else str(response.content)).strip()
                     grounded = numbers_grounded(body, book, state["question"])
                     trace["grounding"] = "verified" if grounded else "fallback"
                     answer = body if grounded else evidence_text
@@ -1273,6 +1295,7 @@ async def run_planned_agent(
     system_prompt: str = PLANNED_SYSTEM_PROMPT,
     agents: AgentRegistry | None = None,
     memory_provider=None,
+    model_router=None,
 ) -> dict:
     """在工作流中执行一次有界计划请求；调用方负责设置 ``current_run``。"""
     ctx = _run()
@@ -1289,6 +1312,7 @@ async def run_planned_agent(
         system_prompt=system_prompt,
         agents=agents,
         memory_provider=memory_provider,
+        model_router=model_router,
     )
     config = {"configurable": {"thread_id": thread_id or ctx.task_id}, "recursion_limit": settings.AI_HARNESS_MAX_STEPS * 2}
     initial: PlannedState = {
@@ -1311,7 +1335,12 @@ async def run_planned_agent(
         "verification": state.get("verification", []),
         "outcome": state.get("outcome", ""),
         "repair_count": state.get("repair_count", 0),
-        "trace": {**state.get("trace", {}), "tasks": tasks or state.get("trace", {}).get("tasks", [])},
+        "trace": {
+            **state.get("trace", {}),
+            "tasks": tasks or state.get("trace", {}).get("tasks", []),
+            "model_calls": list(ctx.budget.model_calls),
+            "model_fallback_reason": ctx.budget.model_fallback_reason,
+        },
         "tool_results": ctx.tool_results,
         "budget": ctx.budget.snapshot(),
     }

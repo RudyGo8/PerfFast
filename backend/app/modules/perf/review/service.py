@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -27,27 +29,33 @@ from app.modules.perf.approval.workflow_constants import ACTION_APPROVE, ACTION_
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.constants import (
+    ATTRIBUTE_WEIGHT,
     AUDIT_MODULE_REVIEW,
     AUDIT_MODULE_SUMMARY,
     AUDIT_TYPE_APPROVE,
     AUDIT_TYPE_CREATE,
+    AUDIT_TYPE_EXPORT,
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
+    FULL_INDEX_WRITE_ROLES,
+    INDEX_TYPE_FINANCE,
     MODULE_DATA_COLLECTION,
     OBJECT_DATA_COLLECTION,
     OBJECT_PERF_SUMMARY,
     OBJECT_SCORE_REVIEW,
     OBJECT_SELF_EVALUATION,
+    RESTRICTED_INDEX_WRITE_ROLES,
     ROLE_CEO,
+    ROLE_CONTRACT_PARTY_A,
     ROLE_COO,
-    ROLE_DATA_PROVIDER,
     ROLE_DEPT_HEAD,
     ROLE_EDITOR,
     ROLE_EMT,
     ROLE_FINANCE,
     ROLE_HRBP,
     ROLE_PRESIDENT_OFFICE_OPS,
+    TEAM_INDEX_TYPES,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel, ContractVersionModel
 from app.modules.perf.demand.demand_service import DataDemandService
@@ -55,31 +63,41 @@ from app.modules.perf.org.field_perm_service import assert_editable_fields, effe
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import (
     department_authorization,
-    roles_for_department,
     get_user_role_codes,
     period_accessible,
     period_dept_scope_filter,
     resolve_scope_dept_ids,
+    roles_for_department,
     writable_index_types,
 )
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.user.model import UserModel
+from app.utils.excel_util import ExcelUtil
 
 from .model import (
+    CrossReviewConfigModel,
     CrossReviewModel,
     PerfSummaryModel,
     PerfSummaryRuleModel,
     PresentationScoreModel,
     ScoreReviewModel,
     SelfEvalModel,
+    SelfEvalRecordModel,
 )
 from .schema import (
     EVALUATION_RESULT_CONTRACT_VERSION,
     SELF_EVAL_EDITABLE_STATUSES,
+    CalibrationIndicatorSchema,
+    CalibrationItemSchema,
+    CalibrationUpdateSchema,
     CrossDimensionScoreSchema,
+    CrossReviewConfigDeptSchema,
+    CrossReviewConfigOutSchema,
+    CrossReviewConfigUpdateSchema,
     CrossReviewDeptSchema,
     CrossReviewDimensionSchema,
+    CrossReviewMatrixRowSchema,
     CrossReviewSubmissionSchema,
     EvaluationContractVersionSchema,
     EvaluationDeptResultSchema,
@@ -89,17 +107,26 @@ from .schema import (
     EvaluationScoreReviewSchema,
     InitialReviewGroupSchema,
     InitialReviewItemSchema,
+    InitialReviewModifySchema,
+    InitialReviewStatsSchema,
+    InitialReviewSubmitCalibrationSchema,
+    PresentationImportResultSchema,
     PresentationJudgeScoreSchema,
+    PresentationSaveSchema,
     PresentationScoreItemSchema,
+    PresentationStatsSchema,
     ReviewDeptOptionSchema,
     ReviewPeriodOptionSchema,
     ScoreAdjustPairSchema,
     ScoreIndicatorDetailSchema,
     ScoreReviewItemSchema,
+    SelfEvalAttachmentSchema,
     SelfEvalGroupSchema,
     SelfEvalHistorySchema,
     SelfEvalListOutSchema,
     SelfEvalOutSchema,
+    SelfEvalProgressSchema,
+    SelfEvalUploadSchema,
     SummaryCeoReviewSchema,
     SummaryItemSchema,
     SummaryPbcDistributionSchema,
@@ -194,18 +221,52 @@ PRESENTATION_SCORING_ROLES: frozenset[str] = frozenset(
     {ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS}
 )
 # 绩效汇总可见/可算角色（妙搭 summary.service.ts:61-80）
-SUMMARY_VIEW_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
-SUMMARY_CALC_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
-SUMMARY_ARCHIVE_ROLES: frozenset[str] = frozenset({ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS})
+SUMMARY_VIEW_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO})
+SUMMARY_CALC_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO})
+SUMMARY_ARCHIVE_ROLES: frozenset[str] = frozenset({ROLE_CEO})
 # 有真实计分结果的汇总状态：calculating 已按规则算出系数（待核定），rule_missing 只有原始分不算
 EVALUATED_SUMMARY_STATUSES: frozenset[str] = frozenset({"calculating", "coo_reviewed", "ceo_reviewed", "calibrated", "archived"})
 
 # 跨部门互评四维模板（妙搭 summary.service.ts:1373-1378，逐字复刻）
+ORG_TYPE_ALIASES = {
+    "非经营体-有战略指标": "有战略指标-非经营体",
+    "非经营体-无战略指标": "无战略指标-非经营体",
+    "有战略指标-非经营体": "非经营体-有战略指标",
+    "无战略指标-非经营体": "非经营体-无战略指标",
+}
+
+
+def _org_type_variants(value: str) -> list[str]:
+    """兼容历史库「有战略指标-非经营体」与 1210 文档「非经营体-有战略指标」两种写法。"""
+    alias = ORG_TYPE_ALIASES.get(value)
+    return [value, alias] if alias else [value]
+
+
 CROSS_REVIEW_DIMENSIONS: tuple[CrossReviewDimensionSchema, ...] = (
-    CrossReviewDimensionSchema(code="delivery_quality", name="交付质量", description="工作输出的质量与专业度", weight=30),
-    CrossReviewDimensionSchema(code="delivery_timeliness", name="交付及时度", description="需求响应与交付时效", weight=30),
-    CrossReviewDimensionSchema(code="collaboration_smoothness", name="协作流畅度", description="沟通协作顺畅程度", weight=20),
-    CrossReviewDimensionSchema(code="cooperation", name="配合度", description="跨部门配合支持力度", weight=20),
+    CrossReviewDimensionSchema(
+        code="delivery_timeliness",
+        name="需求响应时效",
+        description="跨部门工单与协同请求的响应速度与守时度",
+        weight=25,
+    ),
+    CrossReviewDimensionSchema(
+        code="delivery_quality",
+        name="交付成果质量",
+        description="交付物一次性验收通过率与业务契合度",
+        weight=35,
+    ),
+    CrossReviewDimensionSchema(
+        code="collaboration_smoothness",
+        name="跨部门协作主动性",
+        description="面对边界问题主动补位与共担目标的意愿",
+        weight=20,
+    ),
+    CrossReviewDimensionSchema(
+        code="cooperation",
+        name="流程规范与透明度",
+        description="关键节点同步、文档沉淀与合规配合度",
+        weight=20,
+    ),
 )
 CROSS_DIMENSION_MAP = {item.code: item for item in CROSS_REVIEW_DIMENSIONS}
 
@@ -490,32 +551,110 @@ class ReviewService:
             raise CustomException(msg="仅被考核人本人可以提交自评", code=RET.FORBIDDEN.code)
 
     async def _can_submit_self_eval(self, dept_id: int, period_id: int) -> bool:
-        """提交由覆盖该部门的被考核人或运营角色办理，且该部门本期已发起考核。"""
+        """提交由被考核人/乙方办理（1210 评审：运营/管理员只能保存草稿）。"""
         if not await self._evaluation_launched(dept_id, period_id):
             return False
-        if has_admin_privilege(self.auth):
-            return True
         codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
-        return bool(codes & {ROLE_DEPT_HEAD, ROLE_PRESIDENT_OFFICE_OPS})
+        return ROLE_DEPT_HEAD in codes
+
+    async def _signed_contract(self, dept_id: int, period_id: int) -> ContractModel | None:
+        """取该部门本周期最新一份双签合约。"""
+        return (
+            await self.db.execute(
+                select(ContractModel)
+                .where(
+                    ContractModel.dept_id == dept_id,
+                    ContractModel.period_id == period_id,
+                    ContractModel.is_deleted.is_(False),  # noqa: E712
+                    ContractModel.sign_status == "both_signed",
+                )
+                .order_by(ContractModel.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
 
     async def _evaluation_launched(self, dept_id: int, period_id: int) -> bool:
-        """该部门本期是否已由运营/管理员「发起考核」（合约总表）。
+        """该部门本期是否已由运营/管理员「发起考核」（合约总表）。"""
+        contract = await self._signed_contract(dept_id, period_id)
+        return contract is not None and contract.evaluation_launched_at is not None
 
-        发起考核是 P7.1 完成情况录入的解锁条件（1209 评审）：未发起的部门整表只读，
-        避免签约后未经发起就直接录入，也保证「发起考核」按钮有真实业务效果。
-        """
-        launched = await self.db.scalar(
-            select(ContractModel.evaluation_launched_at)
-            .where(
-                ContractModel.dept_id == dept_id,
-                ContractModel.period_id == period_id,
-                ContractModel.is_deleted.is_(False),
-                ContractModel.sign_status == "both_signed",
+    async def _self_eval_record(self, period_id: int, dept_id: int, *, create: bool = False) -> SelfEvalRecordModel | None:
+        """取自评主记录；按需创建（保存/上传时）。"""
+        row = (
+            await self.db.execute(
+                select(SelfEvalRecordModel).where(
+                    SelfEvalRecordModel.period_id == period_id,
+                    SelfEvalRecordModel.dept_id == dept_id,
+                    SelfEvalRecordModel.is_deleted.is_(False),  # noqa: E712
+                )
             )
-            .order_by(ContractModel.id.desc())
-            .limit(1)
-        )
-        return launched is not None
+        ).scalars().first()
+        if row is None and create:
+            contract = await self._signed_contract(dept_id, period_id)
+            row = SelfEvalRecordModel(
+                period_id=period_id,
+                dept_id=dept_id,
+                contract_id=contract.id if contract is not None else None,
+                status="self_evaluating",
+                created_id=self._user_id,
+                updated_id=self._user_id,
+            )
+            self.db.add(row)
+            await self.db.flush()
+        return row
+
+    @staticmethod
+    def _self_eval_record_status(contract: ContractModel | None, record: SelfEvalRecordModel | None) -> str:
+        """整体状态：合约未发起=locked，归档=archived，否则以主记录为准。"""
+        if contract is None or contract.evaluation_launched_at is None:
+            return "locked"
+        if contract.archived_at is not None:
+            return "archived"
+        return (record.status if record is not None else None) or "self_evaluating"
+
+    @staticmethod
+    def _self_eval_status_label(status: str) -> str:
+        return {
+            "locked": "未发起考核锁定",
+            "self_evaluating": "并行自评中",
+            "submitted": "已提交初审",
+            "rejected": "初审驳回待修改",
+            "archived": "历史已归档",
+        }.get(status, status)
+
+    async def _self_eval_role_context(self, dept_id: int, period_id: int) -> dict[str, Any]:
+        """自评页的角色上下文：可见/可写指标类型、可保存/提交、可上传维度。"""
+        codes = await roles_for_department(self.auth, self.db, dept_id, period_id, "self_evaluation")
+        admin = has_admin_privilege(self.auth)
+        full = admin or bool(codes & FULL_INDEX_WRITE_ROLES)
+        restricted = codes & {ROLE_FINANCE, ROLE_HRBP}
+        visible_types = None
+        if not full and restricted:
+            visible_types = frozenset().union(*(RESTRICTED_INDEX_WRITE_ROLES[code] for code in restricted))
+        upload_types: list[str] = []
+        if ROLE_FINANCE in codes:
+            upload_types.append("finance")
+        if ROLE_HRBP in codes:
+            upload_types.append("hrbp")
+        if ROLE_EDITOR in codes:
+            upload_types.append("assistant")
+        return {
+            "codes": codes,
+            "is_admin": admin,
+            "visible_types": visible_types,
+            "write_types": None if full else writable_index_types(codes),
+            "can_save": admin or full or bool(codes & {ROLE_FINANCE, ROLE_HRBP}),
+            "can_submit": bool(codes & {ROLE_DEPT_HEAD}),
+            "upload_types": upload_types,
+        }
+
+    @staticmethod
+    def _self_eval_item_types(upload_type: str) -> frozenset[str]:
+        if upload_type == "finance":
+            return frozenset({INDEX_TYPE_FINANCE})
+        if upload_type == "hrbp":
+            return frozenset(TEAM_INDEX_TYPES)
+        return frozenset({"业务指标", "战略指标"})
 
     async def _get_period(self, period_code: str | None, required: bool = True) -> PeriodModel | None:
         """按编码取周期；`required=False` 时缺失返回 None。"""
@@ -596,7 +735,15 @@ class ReviewService:
         scope = await self._scope_dept_ids()
         if scope is not None:
             depts = [(dept, profile) for dept, profile in depts if dept.id in scope]
-        dept_options = [ReviewDeptOptionSchema(id=dept.id, name=dept.name, dept_type=(profile.dept_type if profile else "")) for dept, profile in depts]
+        dept_options = [
+            ReviewDeptOptionSchema(
+                id=dept.id,
+                name=dept.name,
+                dept_type=(profile.dept_type if profile else ""),
+                head_name=(profile.head_name if profile else ""),
+            )
+            for dept, profile in depts
+        ]
         return periods, dept_options
 
     # ==================== 1. 指标自评 ====================
@@ -677,6 +824,7 @@ class ReviewService:
                     strategy_name=item.get("strategy_name"),
                     index_name=item.get("index_name"),
                     index_type=item.get("index_type"),
+                    attribute=item.get("attribute") or ATTRIBUTE_WEIGHT,
                     measure_dimension=item.get("measure_dimension"),
                     annual_target=item.get("annual_target"),
                     weight=Decimal(str(weight)) if weight not in (None, "") else None,
@@ -805,9 +953,18 @@ class ReviewService:
             row = by_target.get(target.id)
             if row is None and target.index_name:
                 row = by_name.pop(target.index_name, None)
+            index_code = (target.index_snapshot or {}).get("code") or target.index_library_uuid or ""
             if row is not None:
                 used_ids.add(row.id)
-                items.append(SelfEvalOutSchema.model_validate(row))
+                item = SelfEvalOutSchema.model_validate(row)
+                item.contract_target_id = target.id
+                item.index_code = index_code
+                item.index_category = target.index_type or row.index_category
+                item.attribute = target.attribute or ATTRIBUTE_WEIGHT
+                item.annual_target = target.annual_target or item.annual_target
+                item.weight = target.weight if target.weight is not None else item.weight
+                item.cap_score = target.cap_score
+                items.append(item)
                 continue
             items.append(
                 SelfEvalOutSchema(
@@ -816,8 +973,10 @@ class ReviewService:
                     dept_name=target_dept.name,
                     contract_target_id=target.id,
                     index_library_uuid=target.index_library_uuid,
+                    index_code=index_code,
                     index_name=target.index_name or "",
                     index_category=target.index_type or "",
+                    attribute=target.attribute or ATTRIBUTE_WEIGHT,
                     annual_target=target.annual_target or "",
                     weight=target.weight or ZERO,
                     cap_score=target.cap_score,
@@ -826,13 +985,53 @@ class ReviewService:
                 )
             )
         # 合约里已删除、但历史上已保存的自评行仍要展示（不能被静默吞掉）
-        items.extend(SelfEvalOutSchema.model_validate(row) for row in rows if row.id not in used_ids)
+        for row in rows:
+            if row.id in used_ids:
+                continue
+            item = SelfEvalOutSchema.model_validate(row)
+            item.index_code = item.index_code or row.index_library_uuid or ""
+            item.attribute = item.attribute or ATTRIBUTE_WEIGHT
+            items.append(item)
 
-        overall_status = max(
-            (item.status for item in items),
-            key=lambda status: SELF_EVAL_STATUS_WEIGHT.get(status, 0),
-            default="draft",
+        contract = await self._signed_contract(target_dept.id, period.id)
+        record = await self._self_eval_record(period.id, target_dept.id)
+        overall_status = self._self_eval_record_status(contract, record)
+        role_ctx = await self._self_eval_role_context(target_dept.id, period.id)
+        if not has_admin_privilege(self.auth) and not (
+            role_ctx["codes"]
+            & {
+                ROLE_DEPT_HEAD,
+                ROLE_EDITOR,
+                ROLE_FINANCE,
+                ROLE_HRBP,
+                ROLE_PRESIDENT_OFFICE_OPS,
+                ROLE_CEO,
+                ROLE_COO,
+                ROLE_EMT,
+                ROLE_CONTRACT_PARTY_A,
+            }
+        ):
+            raise CustomException(msg="当前身份无权查看完成情况录入", code=RET.FORBIDDEN.code)
+        editable_status = overall_status in {"self_evaluating", "rejected"}
+
+        def progress_count(categories: frozenset[str]) -> tuple[int, int]:
+            rows_in_category = [item for item in items if (item.index_category or "") in categories]
+            return len(rows_in_category), sum(1 for item in rows_in_category if (item.actual_value or "").strip())
+
+        finance_total, finance_completed = progress_count(frozenset({INDEX_TYPE_FINANCE}))
+        team_total, team_completed = progress_count(frozenset(TEAM_INDEX_TYPES))
+        business_total, business_completed = progress_count(frozenset({"业务指标", "战略指标"}))
+        progress = SelfEvalProgressSchema(
+            finance_total=finance_total,
+            finance_completed=finance_completed,
+            team_total=team_total,
+            team_completed=team_completed,
+            business_total=business_total,
+            business_completed=business_completed,
         )
+        visible_types = role_ctx["visible_types"]
+        if visible_types is not None:
+            items = [item for item in items if (item.index_category or "") in visible_types]
 
         target_auth = await department_authorization(
             self.auth, self.db, target_dept.id, period.id, "self_evaluation"
@@ -842,9 +1041,7 @@ class ReviewService:
         details = await self._score_review_details(period.id, target_dept.id)
         evidence = await self._self_eval_evidence(period, target_dept.id) if items else ({}, {}, "data-collection-evidence/v1")
         evidence_version = self._apply_self_eval_review(items, details, evidence)
-        write_types = None if has_admin_privilege(self.auth) else writable_index_types(
-            await roles_for_department(self.auth, self.db, target_dept.id, period.id, "self_evaluation")
-        )
+        write_types = role_ctx["write_types"]
         groups: dict[str, list[SelfEvalOutSchema]] = {}
         for item in items:
             masked = mask_hidden_fields(item, levels, SELF_EVAL_FIELDS)
@@ -855,11 +1052,25 @@ class ReviewService:
             dept_id=target_dept.id,
             dept_name=target_dept.name,
             period_code=period.period_code,
+            record_id=record.id if record is not None else None,
             overall_status=overall_status,
+            contract_no=(contract.uuid or f"HT-{contract.id}") if contract is not None else "",
+            contract_status=self._self_eval_status_label(overall_status),
+            party_b_name=(contract.party_b_name or contract.owner_name) if contract is not None else "",
+            emt_name=contract.emt_name if contract is not None else "",
+            finance_uploaded=bool(record and record.finance_uploaded),
+            hrbp_uploaded=bool(record and record.hrbp_uploaded),
+            assistant_uploaded=bool(record and record.assistant_uploaded),
+            can_save=role_ctx["can_save"] and editable_status,
+            can_submit=role_ctx["can_submit"] and editable_status,
+            role_codes=sorted(role_ctx["codes"]),
+            is_admin=bool(role_ctx["is_admin"]),
+            upload_types=list(role_ctx["upload_types"]) if editable_status else [],
             index_write_types=sorted(write_types) if write_types is not None else None,
-            can_submit=await self._can_submit_self_eval(target_dept.id, period.id),
-            evaluation_launched=await self._evaluation_launched(target_dept.id, period.id),
+            visible_types=sorted(visible_types) if visible_types is not None else None,
+            evaluation_launched=contract is not None and contract.evaluation_launched_at is not None,
             evidence_contract_version=evidence_version,
+            progress=progress,
             groups=[SelfEvalGroupSchema(category=category, items=group_items) for category, group_items in groups.items()],
         )
 
@@ -895,6 +1106,13 @@ class ReviewService:
         period = await self._get_period(data.period_code)
         assert period is not None
         codes = await self._assert_self_eval_write(data.dept_id, period.id)
+        contract = await self._signed_contract(data.dept_id, period.id)
+        record = await self._self_eval_record(period.id, data.dept_id, create=True)
+        overall_status = self._self_eval_record_status(contract, record)
+        if overall_status not in {"self_evaluating", "rejected"}:
+            raise CustomException(msg=f"当前状态为「{self._self_eval_status_label(overall_status)}」，不可编辑", code=RET.CONFLICT.code)
+        if record is not None and record.status == "locked":
+            record.status = "self_evaluating"
         target_auth = await department_authorization(
             self.auth, self.db, data.dept_id, period.id, "self_evaluation"
         )
@@ -927,6 +1145,7 @@ class ReviewService:
             raise CustomException(msg=f"指标不存在或不属于该部门：{'、'.join(str(m) for m in missing)}", code=RET.NOT_FOUND.code)
 
         saved = 0
+        changed_types: set[str] = set()
         for item in data.items:
             target = target_by_id.get(item.contract_target_id) if item.contract_target_id else None
             if target is None:
@@ -990,6 +1209,15 @@ class ReviewService:
                 row.attachments = attachment_payload
             row.updated_id = self._user_id
             saved += 1
+            if changed:
+                changed_types.add(target.index_type or "")
+        if record is not None and changed_types:
+            if INDEX_TYPE_FINANCE in changed_types:
+                record.finance_uploaded = False
+            if changed_types & set(TEAM_INDEX_TYPES):
+                record.hrbp_uploaded = False
+            if changed_types & {"业务指标", "战略指标"}:
+                record.assistant_uploaded = False
         await self.db.flush()
         if saved:
             await self._audit(
@@ -1007,6 +1235,65 @@ class ReviewService:
         """保存自评草稿。"""
         return {"saved_count": await self._save_self_eval(data)}
 
+    async def upload_self_eval(self, data: SelfEvalUploadSchema) -> dict[str, int]:
+        """上传：保存当前填报并按角色标记财务/人力BP/辅助编辑维度已上传。"""
+        period = await self._get_period(data.period_code)
+        assert period is not None
+        codes = await self._assert_self_eval_write(data.dept_id, period.id)
+        record = await self._self_eval_record(period.id, data.dept_id, create=True)
+        overall_status = self._self_eval_record_status(await self._signed_contract(data.dept_id, period.id), record)
+        if overall_status not in {"self_evaluating", "rejected"}:
+            raise CustomException(msg=f"当前状态为「{self._self_eval_status_label(overall_status)}」，不可上传", code=RET.CONFLICT.code)
+        allowed = {
+            "finance": ROLE_FINANCE,
+            "hrbp": ROLE_HRBP,
+            "assistant": ROLE_EDITOR,
+        }[data.upload_type]
+        if allowed not in codes:
+            raise CustomException(msg="当前身份不能执行该上传", code=RET.FORBIDDEN.code)
+        await self._save_self_eval(data)
+        dept, _profile = await self._get_business_dept(data.dept_id)
+        types = self._self_eval_item_types(data.upload_type)
+        rows = [
+            row
+            for row in (
+                await self.db.execute(
+                    select(SelfEvalModel).where(
+                        SelfEvalModel.period_id == period.id,
+                        SelfEvalModel.dept_id == dept.id,
+                        SelfEvalModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                )
+            ).scalars().all()
+            if (row.index_category or "") in types
+        ]
+        if not rows:
+            raise CustomException(msg="本部门没有对应类型的指标", code=RET.PARAMERR.code)
+        missing = [
+            row.index_name
+            for row in rows
+            if not (row.actual_value or "").strip() or (not (row.completion_description or "").strip() and not (row.attachments or []))
+        ]
+        if missing:
+            raise CustomException(msg=f"请先完成对应指标的实际完成情况与佐证材料：{'、'.join(missing)}", code=RET.PARAMERR.code)
+        if record is not None:
+            setattr(record, f"{data.upload_type}_uploaded", True)
+            record.updated_id = self._user_id
+            if record.status == "locked":
+                record.status = "self_evaluating"
+        await self.db.flush()
+        label = {"finance": "财务指标", "hrbp": "团队管理指标", "assistant": "业务/战略指标"}[data.upload_type]
+        await self._audit(
+            AUDIT_TYPE_SUBMIT,
+            AUDIT_MODULE_REVIEW,
+            "self_eval",
+            dept.id,
+            f"{dept.name}-{period.period_code} {label}上传",
+            f"上传 {len(rows)} 条{label}",
+            after_data={"upload_type": data.upload_type, "uploaded_count": len(rows)},
+        )
+        return {"uploaded_count": len(rows)}
+
     async def submit_self_eval(self, data) -> dict[str, int]:
         """提交自评：校验完成情况说明非空，状态置 submitted。"""
         period = await self._get_period(data.period_code)
@@ -1015,8 +1302,6 @@ class ReviewService:
         await self._save_self_eval(data)
         dept, _profile = await self._get_business_dept(data.dept_id)
 
-        target_ids = {item.contract_target_id for item in data.items if item.contract_target_id}
-        names = {item.index_name for item in data.items if item.index_name}
         rows = [
             row
             for row in (
@@ -1028,24 +1313,42 @@ class ReviewService:
                     )
                 )
             ).scalars().all()
-            if (row.contract_target_id in target_ids) or (not row.contract_target_id and row.index_name in names)
+            if row.status in SELF_EVAL_EDITABLE_STATUSES
         ]
         if not rows:
             raise CustomException(msg="未找到可提交的自评记录", code=RET.NOT_FOUND.code)
-        if any(not (row.completion_description or "").strip() for row in rows):
-            raise CustomException(msg="所有指标都必须填写完成情况说明", code=RET.PARAMERR.code)
+        missing_completion = [
+            row.index_name
+            for row in rows
+            if not (row.actual_value or "").strip() or (not (row.completion_description or "").strip() and not (row.attachments or []))
+        ]
+        if missing_completion:
+            raise CustomException(
+                msg=f"请先填写全部指标的实际完成情况与佐证材料：{'、'.join(missing_completion)}",
+                code=RET.PARAMERR.code,
+            )
+        record = await self._self_eval_record(period.id, dept.id)
+        row_types = {row.index_category or "" for row in rows}
+        if INDEX_TYPE_FINANCE in row_types and not (record and record.finance_uploaded):
+            raise CustomException(msg="财务指标尚未上传，不能提交初审", code=RET.PARAMERR.code)
+        if row_types & set(TEAM_INDEX_TYPES) and not (record and record.hrbp_uploaded):
+            raise CustomException(msg="团队管理指标尚未上传，不能提交初审", code=RET.PARAMERR.code)
 
         now = datetime.now(UTC)
         submitted = 0
         for row in rows:
-            if row.status not in SELF_EVAL_EDITABLE_STATUSES:
-                continue
             row.status = "submitted"
             row.submitted_at = now
             row.submit_count += 1
             row.reject_reason = None
             row.updated_id = self._user_id
             submitted += 1
+        if record is not None:
+            record.status = "submitted"
+            record.submitted_by = self._user_id
+            record.submitted_at = now
+            record.reject_reason = None
+            record.updated_id = self._user_id
         await self.db.flush()
         # 整批全部提交才发起初审流程：对照图 3.1.2「乙方提交审批 → 总裁办运营初审」
         if submitted:
@@ -1060,6 +1363,8 @@ class ReviewService:
                 )
             ).first()
             if remaining is None:
+                # 初审记录与自评同事务生成；驳回重提会重置初审打分为待初审。
+                await self._sync_audit_record(period, dept.id, rows, reset_scores=True)
                 # 驳回后的重提沿用同一实例开新一轮；首次提交才创建实例。
                 await ensure_review_instance(
                     self.db,
@@ -1383,7 +1688,9 @@ class ReviewService:
                     self_weighted_score=quantize(calculate_normalized_total(pairs)),
                     initial_weighted_score=quantize(calculate_normalized_total(initial_pairs)),
                     no_team_score=quantize(calculate_no_team_total(no_team_pairs)),
-                    final_score=quantize(score_row.final_score if score_row is not None else calculate_normalized_total(initial_pairs)),
+                    final_score=quantize(
+                        score_row.calibrated_score if score_row is not None and score_row.calibrated_score is not None else (score_row.final_score if score_row is not None else calculate_normalized_total(initial_pairs))
+                    ),
                     score_review=score_review,
                     presentation=presentation,
                 )
@@ -1397,229 +1704,341 @@ class ReviewService:
 
     # ==================== 2. 指标初评 ====================
 
-    async def list_initial_review(self, period_code: str | None) -> list[InitialReviewGroupSchema]:
-        """待初审列表：只取 status=submitted 的自评，按部门聚合。"""
-        period = await self._get_period(period_code, required=False)
-        if period is None:
-            return []
-        stmt = select(SelfEvalModel).where(
-            SelfEvalModel.period_id == period.id,
-            SelfEvalModel.status == "submitted",
-            SelfEvalModel.is_deleted.is_(False),
-        )
-        scope = await self._scope_dept_ids(period_id=period.id)
-        if scope is not None:
-            stmt = stmt.where(SelfEvalModel.dept_id.in_(scope))
-        rows = (await self.db.execute(stmt.order_by(SelfEvalModel.dept_id.asc(), SelfEvalModel.sort_order.asc()))).scalars().all()
-        if not rows:
-            return []
+    async def _sync_audit_record(self, period: PeriodModel, dept_id: int, rows: list[SelfEvalModel] | None = None, *, reset_scores: bool = False) -> ScoreReviewModel:
+        """把自评行同步为初审记录（指标明细快照 + 初审基础分）。
 
-        dept_ids = sorted({row.dept_id for row in rows})
-        dept_map = {
-            dept.id: dept.name for dept in (await self.db.execute(select(DeptModel).where(DeptModel.id.in_(dept_ids)))).scalars().all()
-        }
-        # 已存在的得分评审指标明细用于回显初审打分
-        score_rows = (
+        `biz_score_review` 同时承载初审与校准：旧 `status/review_stage` 继续供待办/P8，
+        新页面读写 `audit_status/calibration_status`。初审通过前保持 `audit_status=pending`。
+        """
+        record = (
             await self.db.execute(
                 select(ScoreReviewModel).where(
                     ScoreReviewModel.period_id == period.id,
-                    ScoreReviewModel.dept_id.in_(dept_ids),
-                    ScoreReviewModel.is_deleted.is_(False),
+                    ScoreReviewModel.dept_id == dept_id,
+                    ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        if rows is None:
+            rows = (
+                await self.db.execute(
+                    select(SelfEvalModel)
+                    .where(
+                        SelfEvalModel.period_id == period.id,
+                        SelfEvalModel.dept_id == dept_id,
+                        SelfEvalModel.is_deleted.is_(False),  # noqa: E712
+                        SelfEvalModel.status.in_(("submitted", "approved", "rejected")),
+                    )
+                    .order_by(SelfEvalModel.sort_order.asc(), SelfEvalModel.id.asc())
+                )
+            ).scalars().all()
+        targets = {target.id: target for target in await self._contract_targets(dept_id, period.id)}
+        existing: dict[int | str, ScoreIndicatorDetailSchema] = {}
+        if record is not None:
+            for detail in _parse_indicator_details(record.indicator_details):
+                if detail.target_id:
+                    existing[detail.target_id] = detail
+                elif detail.name:
+                    existing[detail.name] = detail
+        details: list[ScoreIndicatorDetailSchema] = []
+        for row in rows:
+            target = targets.get(row.contract_target_id) if row.contract_target_id else None
+            prev = existing.get(row.contract_target_id) if row.contract_target_id else None
+            if prev is None:
+                prev = existing.get(row.index_name)
+            base_score = ZERO if reset_scores or prev is None else prev.base_score
+            detail = ScoreIndicatorDetailSchema(
+                target_id=row.contract_target_id,
+                index_code=((target.index_snapshot or {}).get("code") if target is not None else None) or (row.index_library_uuid or ""),
+                name=row.index_name,
+                type=row.index_category or (target.index_type if target is not None else ""),
+                attribute=(target.attribute if target is not None else ""),
+                annual_target=(target.annual_target if target is not None and target.annual_target else row.annual_target) or "",
+                actual_value=row.actual_value or "",
+                self_comment=row.completion_description or "",
+                attachments=[SelfEvalAttachmentSchema(**item) for item in (row.attachments or [])],
+                weight=row.weight or ZERO,
+                cap_score=row.cap_score,
+                base_score=base_score,
+                adjust_score=ZERO,
+                adjust_reason="",
+                initial_comment="" if reset_scores or prev is None else prev.initial_comment,
+                calculated_score=quantize(base_score if (target is not None and target.attribute != ATTRIBUTE_WEIGHT) else base_score * (row.weight or ZERO) / HUNDRED),
+            )
+            details.append(detail)
+        if record is None:
+            dept, _profile = await self._get_business_dept(dept_id)
+            record = ScoreReviewModel(
+                self_eval_id=rows[0].id if rows else None,
+                period_id=period.id,
+                dept_id=dept_id,
+                dept_name=dept.name,
+                status="pending_emt",
+                review_stage="emt",
+                audit_status="pending",
+                calibration_status="pending_calibration",
+                indicator_details=[],
+                created_id=self._user_id,
+                updated_id=self._user_id,
+            )
+            self.db.add(record)
+        record.indicator_details = [item.model_dump(mode="json") for item in details]
+        record.self_eval_id = rows[0].id if rows else record.self_eval_id
+        record.total_score = quantize(sum((item.calculated_score or ZERO) for item in details))
+        record.final_score = record.total_score
+        record.no_team_score = calculate_no_team_total((item.base_score, item.weight, item.type) for item in details)
+        if reset_scores or record.audit_status in (None, "", "pending", "rejected"):
+            record.audit_status = "pending"
+            record.status = "pending_emt"
+            record.review_stage = "emt"
+            record.adjustment_reason = None
+            record.audit_comment = ""
+            record.auditor_id = None
+            record.audited_at = None
+        await self.db.flush()
+        return record
+
+    async def _ensure_pending_audit_records(self, period: PeriodModel, scope: list[int] | None) -> None:
+        """历史/刚提交的自评可能还没有初审记录，列表前补建。"""
+        stmt = (
+            select(SelfEvalModel.dept_id)
+            .where(
+                SelfEvalModel.period_id == period.id,
+                SelfEvalModel.status == "submitted",
+                SelfEvalModel.is_deleted.is_(False),  # noqa: E712
+            )
+            .distinct()
+        )
+        if scope is not None:
+            stmt = stmt.where(SelfEvalModel.dept_id.in_(scope))
+        dept_ids = set((await self.db.execute(stmt)).scalars().all())
+        existing = set(
+            (
+                await self.db.execute(
+                    select(ScoreReviewModel.dept_id).where(
+                        ScoreReviewModel.period_id == period.id,
+                        ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                )
+            ).scalars().all()
+        )
+        for dept_id in dept_ids - existing:
+            await self._sync_audit_record(period, dept_id)
+
+    async def _audit_group(self, record: ScoreReviewModel, period: PeriodModel) -> InitialReviewGroupSchema:
+        contract = await self._signed_contract(record.dept_id, period.id)
+        auditor = await self.db.get(UserModel, record.auditor_id) if record.auditor_id else None
+        self_rows = (
+            await self.db.execute(
+                select(SelfEvalModel).where(
+                    SelfEvalModel.period_id == period.id,
+                    SelfEvalModel.dept_id == record.dept_id,
+                    SelfEvalModel.is_deleted.is_(False),  # noqa: E712
                 )
             )
         ).scalars().all()
-        detail_by_dept = {row.dept_id: {detail.name: detail for detail in _parse_indicator_details(row.indicator_details)} for row in score_rows}
-
-        grouped: dict[int, list[SelfEvalModel]] = {}
-        for row in rows:
-            grouped.setdefault(row.dept_id, []).append(row)
-
-        result: list[InitialReviewGroupSchema] = []
-        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SELF_EVALUATION)
-        score_levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
-        for dept_group_id, dept_rows in grouped.items():
-            details = detail_by_dept.get(dept_group_id, {})
-            items: list[InitialReviewItemSchema] = []
-            pairs: list[tuple[Decimal, Decimal]] = []
-            no_team_pairs: list[tuple[Decimal, Decimal, str | None]] = []
-            total_weight = ZERO
-            for row in dept_rows:
-                detail = details.get(row.index_name)
-                review_score = detail.base_score if detail else ZERO
-                items.append(
-                    InitialReviewItemSchema(
-                        self_eval_id=row.id,
-                        contract_target_id=row.contract_target_id,
-                        index_name=row.index_name,
-                        index_category=row.index_category,
-                        weight=row.weight,
-                        cap_score=row.cap_score,
-                        progress_grade=row.progress_grade,
-                        self_score=row.self_score,
-                        completion_description=row.completion_description,
-                        next_quarter_plan=row.next_quarter_plan,
-                        review_score=review_score,
-                        review_weighted_score=quantize(review_score * row.weight / HUNDRED),
-                        review_note=(detail.initial_comment or detail.adjust_reason) if detail else "",
-                    )
-                )
-                total_weight += row.weight
-                pairs.append((review_score, row.weight))
-                no_team_pairs.append((review_score, row.weight, row.index_category))
-            submit_times = [row.submitted_at for row in dept_rows if row.submitted_at]
-            result.append(
-                InitialReviewGroupSchema(
-                    dept_id=dept_group_id,
-                    dept_name=dept_map.get(dept_group_id, dept_rows[0].dept_name),
-                    period_code=period.period_code,
-                    submit_time=max(submit_times).isoformat() if submit_times else None,
-                    items=[
-                        mask_hidden_fields(
-                            mask_hidden_fields(item, levels, SELF_EVAL_FIELDS), score_levels,
-                            {"indexName": ("index_name",), "initialScore": ("review_score", "review_weighted_score"), "reviewComment": ("review_note",)},
-                        )
-                        for item in items
-                    ],
-                    weighted_score=quantize(calculate_normalized_total(pairs)),
-                    no_team_score=quantize(calculate_no_team_total(no_team_pairs)),
-                    total_weight=quantize(total_weight),
+        self_by_target = {row.contract_target_id: row for row in self_rows if row.contract_target_id}
+        self_by_name = {row.index_name: row for row in self_rows if row.contract_target_id is None}
+        items: list[InitialReviewItemSchema] = []
+        total_weight = ZERO
+        for detail in _parse_indicator_details(record.indicator_details):
+            row = self_by_target.get(detail.target_id) if detail.target_id else None
+            if row is None:
+                row = self_by_name.get(detail.name)
+            calculated = detail.calculated_score
+            if calculated is None:
+                calculated = quantize(detail.base_score * detail.weight / HUNDRED)
+            items.append(
+                InitialReviewItemSchema(
+                    self_eval_id=row.id if row is not None else None,
+                    contract_target_id=detail.target_id,
+                    index_code=detail.index_code,
+                    index_name=detail.name,
+                    index_category=detail.type,
+                    attribute=detail.attribute,
+                    annual_target=detail.annual_target,
+                    weight=detail.weight,
+                    cap_score=detail.cap_score,
+                    progress_grade=row.progress_grade if row is not None else "not_started",
+                    self_score=row.self_score if row is not None else ZERO,
+                    actual_value=detail.actual_value,
+                    completion_description=detail.self_comment,
+                    attachments=detail.attachments,
+                    next_quarter_plan=row.next_quarter_plan if row is not None else "",
+                    review_score=detail.base_score,
+                    review_weighted_score=calculated,
+                    review_note=detail.initial_comment,
                 )
             )
-        aggregate = {"initialScore": ("weighted_score", "no_team_score")}
-        return [
-            mask_hidden_fields(mask_hidden_fields(group, levels, SELF_EVAL_FIELDS), score_levels, aggregate)
-            for group in result
+            total_weight += detail.weight
+        submit_times = [row.submitted_at for row in self_rows if row.submitted_at]
+        return InitialReviewGroupSchema(
+            audit_id=record.id,
+            dept_id=record.dept_id,
+            dept_name=record.dept_name,
+            period_code=period.period_code,
+            audit_status=record.audit_status,
+            submit_time=max(submit_times).isoformat() if submit_times else None,
+            contract_no=(contract.uuid or f"HT-{contract.id}") if contract is not None else "",
+            party_b_name=(contract.party_b_name or contract.owner_name) if contract is not None else "",
+            emt_name=contract.emt_name if contract is not None else "",
+            auditor_name=(auditor.name or auditor.username) if auditor is not None else "",
+            audited_at=record.audited_at.isoformat() if record.audited_at else None,
+            audit_comment=record.audit_comment or "",
+            pushed_to_calibration_at=record.pushed_to_calibration_at.isoformat() if record.pushed_to_calibration_at else None,
+            items=items,
+            weighted_score=record.final_score,
+            no_team_score=record.no_team_score,
+            total_weight=quantize(total_weight),
+        )
+
+    async def list_initial_review(
+        self, period_code: str | None, status: str | None = None, keyword: str | None = None
+    ) -> list[InitialReviewGroupSchema]:
+        """初审列表：按部门返回待初审/已初审待提交/已驳回/已提交校准。"""
+        await self._ensure_roles(
+            frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_CEO, ROLE_COO}),
+            msg="无权限查看经营合约初审",
+        )
+        period = await self._get_period(period_code, required=False)
+        if period is None:
+            return []
+        scope = await self._scope_dept_ids(period_id=period.id)
+        await self._ensure_pending_audit_records(period, scope)
+        stmt = select(ScoreReviewModel).where(
+            ScoreReviewModel.period_id == period.id,
+            ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+        )
+        if scope is not None:
+            stmt = stmt.where(ScoreReviewModel.dept_id.in_(scope))
+        if status and status != "all":
+            stmt = stmt.where(ScoreReviewModel.audit_status == status)
+        if keyword:
+            stmt = stmt.where(ScoreReviewModel.dept_name.ilike(f"%{keyword.strip()}%"))
+        rows = (
+            await self.db.execute(stmt.order_by(ScoreReviewModel.dept_id.asc()))
+        ).scalars().all()
+        return [await self._audit_group(row, period) for row in rows]
+
+    async def initial_review_stats(self, period_code: str | None) -> InitialReviewStatsSchema:
+        await self._ensure_roles(
+            frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_CEO, ROLE_COO}),
+            msg="无权限查看经营合约初审",
+        )
+        period = await self._get_period(period_code, required=False)
+        if period is None:
+            return InitialReviewStatsSchema()
+        scope = await self._scope_dept_ids(period_id=period.id)
+        await self._ensure_pending_audit_records(period, scope)
+        stmt = select(ScoreReviewModel.audit_status, func.count()).where(
+            ScoreReviewModel.period_id == period.id,
+            ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+        )
+        if scope is not None:
+            stmt = stmt.where(ScoreReviewModel.dept_id.in_(scope))
+        counts = dict((await self.db.execute(stmt.group_by(ScoreReviewModel.audit_status))).all())
+        return InitialReviewStatsSchema(
+            pending=int(counts.get("pending", 0) or 0),
+            audit_passed_pending_submit=int(counts.get("audit_passed_pending_submit", 0) or 0),
+            rejected=int(counts.get("rejected", 0) or 0),
+        )
+
+    @staticmethod
+    def _apply_audit_scores(
+        record: ScoreReviewModel, scores: list, audit_comment: str
+    ) -> list[ScoreIndicatorDetailSchema]:
+        by_target = {item.contract_target_id: item for item in scores if item.contract_target_id}
+        by_name = {item.index_name: item for item in scores if not item.contract_target_id and item.index_name}
+        details = _parse_indicator_details(record.indicator_details)
+        missing = [
+            detail.name
+            for detail in details
+            if not (by_target.get(detail.target_id) or by_name.get(detail.name))
         ]
+        if missing:
+            raise CustomException(msg=f"请为全部指标填写初审得分：{'、'.join(missing)}", code=RET.PARAMERR.code)
+        known_ids = {detail.target_id for detail in details}
+        known_names = {detail.name for detail in details}
+        unknown = [
+            item.index_name or str(item.contract_target_id)
+            for item in scores
+            if (item.contract_target_id and item.contract_target_id not in known_ids)
+            or (not item.contract_target_id and item.index_name not in known_names)
+        ]
+        if unknown:
+            raise CustomException(msg=f"初审打分包含不属于该部门的指标：{'、'.join(unknown)}", code=RET.PARAMERR.code)
+        updated: list[ScoreIndicatorDetailSchema] = []
+        for detail in details:
+            score_item = by_target.get(detail.target_id) or by_name.get(detail.name)
+            assert score_item is not None
+            if detail.cap_score is not None and score_item.review_score > detail.cap_score:
+                raise CustomException(
+                    msg=f"指标「{detail.name}」初审得分 {score_item.review_score} 超过赋分上限 {detail.cap_score}",
+                    code=RET.PARAMERR.code,
+                )
+            updated.append(
+                detail.model_copy(
+                    update={
+                        "base_score": score_item.review_score,
+                        "initial_comment": score_item.review_note,
+                        "adjust_reason": score_item.review_note,
+                        "calculated_score": quantize(
+                            score_item.review_score
+                            if detail.attribute and detail.attribute != ATTRIBUTE_WEIGHT
+                            else score_item.review_score * detail.weight / HUNDRED
+                        ),
+                        "adjust_score": ZERO,
+                    }
+                )
+            )
+        record.indicator_details = [item.model_dump(mode="json") for item in updated]
+        record.total_score = quantize(sum((item.calculated_score or ZERO) for item in updated))
+        record.final_score = record.total_score
+        record.no_team_score = calculate_no_team_total((item.base_score, item.weight, item.type) for item in updated)
+        record.audit_comment = audit_comment
+        return updated
 
     async def approve_initial_review(self, data) -> dict[str, bool]:
-        """初审通过：自评置 approved，按单项分生成/更新得分评审记录。"""
-        await self._ensure_roles(
-            frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审通过", allow_superuser=False
-        )
+        """初审通过：单项打分固化，状态置「已初审待提交」。"""
+        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营/管理员可执行初审")
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
-        # P7.3 待修：dev 库曾把运营的 initialScore 配成 read，会在这里拒绝真实初审；
-        # 本层不绕过字段权限，先由配置/迁移统一修正，避免扩大授权。
         assert_editable_fields(levels, {"initialScore", "reviewComment"})
         period = await self._get_period(data.period_code)
         dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
-
         rows = (
             await self.db.execute(
                 select(SelfEvalModel).where(
                     SelfEvalModel.period_id == period.id,
                     SelfEvalModel.dept_id == dept.id,
                     SelfEvalModel.status == "submitted",
-                    SelfEvalModel.is_deleted.is_(False),
+                    SelfEvalModel.is_deleted.is_(False),  # noqa: E712
                 ).order_by(SelfEvalModel.sort_order.asc(), SelfEvalModel.id.asc())
             )
         ).scalars().all()
         if not rows:
             raise CustomException(msg="未找到待初审的自评记录", code=RET.NOT_FOUND.code)
-
-        score_by_target = {item.contract_target_id: item for item in data.scores if item.contract_target_id}
-        score_by_name = {item.index_name: item for item in data.scores if not item.contract_target_id and item.index_name}
-        # 方案 §4.7.1：初审人逐条填写单项得分，不允许用自评分静默顶替（判定口径以初审为准）。
-        missing = [
-            row.index_name
-            for row in rows
-            if not (score_by_target.get(row.contract_target_id) or score_by_name.get(row.index_name))
-        ]
-        if missing:
-            raise CustomException(msg=f"请为全部指标填写初审得分：{'、'.join(missing)}", code=RET.PARAMERR.code)
-        known_ids = {row.contract_target_id for row in rows}
-        known_names = {row.index_name for row in rows}
-        unknown = [
-            item.index_name or str(item.contract_target_id)
-            for item in data.scores
-            if (item.contract_target_id and item.contract_target_id not in known_ids)
-            or (not item.contract_target_id and item.index_name not in known_names)
-        ]
-        if unknown:
-            raise CustomException(msg=f"初审打分包含不属于该部门的指标：{'、'.join(unknown)}", code=RET.PARAMERR.code)
-        indicators: list[ScoreIndicatorDetailSchema] = []
-        for row in rows:
-            score_item = score_by_target.get(row.contract_target_id) or score_by_name.get(row.index_name)
-            assert score_item is not None
-            review_score = score_item.review_score
-            if row.cap_score is not None and review_score > row.cap_score:
-                raise CustomException(
-                    msg=f"指标「{row.index_name}」初审得分 {review_score} 超过赋分上限 {row.cap_score}",
-                    code=RET.PARAMERR.code,
-                )
-            indicators.append(
-                ScoreIndicatorDetailSchema(
-                    target_id=row.contract_target_id,
-                    name=row.index_name,
-                    type=row.index_category,
-                    weight=row.weight,
-                    cap_score=row.cap_score,
-                    base_score=review_score,
-                    adjust_score=ZERO,
-                    adjust_reason=score_item.review_note if score_item else "",
-                    initial_comment=score_item.review_note if score_item else "",
-                )
-            )
-        # 先完成评分校验再推进流程：校验失败不能留下无打分的在途初审实例。
-        # 公共流程授权与推进：初审通过后实例进入 EMT 校准节点（图 3.1.2）
-        await ensure_review_instance(
-            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
-        )
-        await act_review_initial(
-            self.db,
-            self.auth,
-            period_id=period.id,
-            dept_id=dept.id,
-            action=ACTION_APPROVE,
-            comment="初审通过",
-        )
+        record = await self._sync_audit_record(period, dept.id, rows)
+        if record.audit_status not in {"pending", "rejected"}:
+            raise CustomException(msg="当前初审记录不是待初审状态", code=RET.CONFLICT.code)
+        self._apply_audit_scores(record, data.scores, data.audit_comment)
+        now = datetime.now(UTC)
+        record.audit_status = "audit_passed_pending_submit"
+        record.auditor_id = self._user_id
+        record.audited_at = now
+        record.status = "pending_emt"
+        record.review_stage = "emt"
+        record.adjustment_reason = None
+        record.updated_id = self._user_id
+        # 流程实例仍按「自评全部 submitted」判断批次可初审，必须先推进流程再改行状态。
+        # 管理员兜底审批不占用业务角色的流程待办，直接推进业务状态。
+        if not has_admin_privilege(self.auth):
+            await ensure_review_instance(self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name)
+            await act_review_initial(self.db, self.auth, period_id=period.id, dept_id=dept.id, action=ACTION_APPROVE, comment="初审通过")
         for row in rows:
             row.status = "approved"
+            row.reject_reason = None
             row.updated_id = self._user_id
-        # 总分按权重归一（去掉无实际考核内容指标的权重后自动同比还原回 100%）
-        total_score = quantize(
-            calculate_normalized_total((detail.base_score, detail.weight) for detail in indicators)
-        )
-        no_team_score = quantize(
-            calculate_no_team_total((detail.base_score, detail.weight, detail.type) for detail in indicators)
-        )
-        final_score = total_score
-
-        existing = (
-            await self.db.execute(
-                select(ScoreReviewModel).where(
-                    ScoreReviewModel.period_id == period.id,
-                    ScoreReviewModel.dept_id == dept.id,
-                    ScoreReviewModel.is_deleted.is_(False),
-                )
-            )
-        ).scalars().first()
-        detail_payload = [item.model_dump(mode="json") for item in indicators]
-        if existing is None:
-            existing = ScoreReviewModel(
-                self_eval_id=rows[0].id,
-                period_id=period.id,
-                dept_id=dept.id,
-                dept_name=dept.name,
-                status="pending_emt",
-                review_stage="emt",
-                total_score=total_score,
-                no_team_score=no_team_score,
-                final_score=final_score,
-                indicator_details=detail_payload,
-                created_id=self._user_id,
-                updated_id=self._user_id,
-            )
-            self.db.add(existing)
-        else:
-            existing.self_eval_id = rows[0].id
-            existing.indicator_details = detail_payload
-            existing.total_score = total_score
-            existing.no_team_score = no_team_score
-            existing.final_score = final_score
-            existing.review_stage = "emt"
-            existing.status = "pending_emt"
-            existing.updated_id = self._user_id
         await self.db.flush()
         await self._audit(
             AUDIT_TYPE_APPROVE,
@@ -1627,26 +2046,49 @@ class ReviewService:
             "self_eval",
             dept.id,
             f"{dept.name}-{period.period_code} 初审通过",
-            f"初审通过，生成得分评审记录（初始分 {final_score}）",
-            before_data={"status": "submitted"},
+            f"初审通过，综合总分 {record.final_score}",
+            before_data={"audit_status": "pending"},
             after_data={
                 "status": "approved",
-                "score_review_id": existing.id,
-                "final_score": final_score,
-                # 初审打分快照：得分评审阶段的逐项校正以此为基础，审计可直接回溯初审依据。
+                "audit_status": "audit_passed_pending_submit",
+                "audit_total_score": str(record.final_score),
                 "scores": [
-                    {"name": detail.name, "base_score": str(detail.base_score), "note": detail.adjust_reason}
-                    for detail in indicators
+                    {"name": detail.name, "base_score": str(detail.base_score), "note": detail.initial_comment}
+                    for detail in _parse_indicator_details(record.indicator_details)
                 ],
             },
         )
         return {"success": True}
 
-    async def reject_initial_review(self, data) -> dict[str, int]:
-        """初审驳回：自评置 rejected 并记录驳回原因。"""
-        await self._ensure_roles(
-            frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营可执行初审驳回", allow_superuser=False
+    async def update_initial_review(self, data: InitialReviewModifySchema) -> dict[str, bool]:
+        """已初审待提交阶段修改单项得分与总意见。"""
+        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营/管理员可修改初审")
+        levels = await effective_field_permissions(self.db, self.auth, OBJECT_SCORE_REVIEW)
+        assert_editable_fields(levels, {"initialScore", "reviewComment"})
+        record = await self.db.get(ScoreReviewModel, data.audit_id)
+        if record is None or record.is_deleted:
+            raise CustomException(msg="初审记录不存在", code=RET.NOT_FOUND.code)
+        if record.audit_status != "audit_passed_pending_submit":
+            raise CustomException(msg="仅「已初审待提交」状态可修改", code=RET.CONFLICT.code)
+        self._apply_audit_scores(record, data.scores, data.audit_comment)
+        record.audited_at = datetime.now(UTC)
+        record.auditor_id = self._user_id
+        record.updated_id = self._user_id
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_UPDATE,
+            AUDIT_MODULE_REVIEW,
+            "score_review",
+            record.id,
+            f"{record.dept_name} 初审修改",
+            f"修改初审得分，综合总分 {record.final_score}",
+            after_data={"audit_total_score": str(record.final_score)},
         )
+        return {"success": True}
+
+    async def reject_initial_review(self, data) -> dict[str, int]:
+        """初审驳回：记录状态置 rejected，自评退回乙方修改。"""
+        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营/管理员可执行初审驳回")
         period = await self._get_period(data.period_code)
         dept, _profile = await self._get_business_dept(data.dept_id)
         assert period is not None
@@ -1656,27 +2098,33 @@ class ReviewService:
                     SelfEvalModel.period_id == period.id,
                     SelfEvalModel.dept_id == dept.id,
                     SelfEvalModel.status == "submitted",
-                    SelfEvalModel.is_deleted.is_(False),
+                    SelfEvalModel.is_deleted.is_(False),  # noqa: E712
                 )
             )
         ).scalars().all()
         if not rows:
             raise CustomException(msg="未找到待初审的自评记录", code=RET.NOT_FOUND.code)
-        await ensure_review_instance(
-            self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name
-        )
-        await act_review_initial(
-            self.db,
-            self.auth,
-            period_id=period.id,
-            dept_id=dept.id,
-            action=ACTION_REJECT,
-            comment=data.reason,
-        )
+        record = await self._sync_audit_record(period, dept.id, rows)
+        now = datetime.now(UTC)
+        record.audit_status = "rejected"
+        record.status = "rejected"
+        record.adjustment_reason = data.reason
+        record.audit_comment = data.reason
+        record.auditor_id = self._user_id
+        record.audited_at = now
+        record.updated_id = self._user_id
+        if not has_admin_privilege(self.auth):
+            await ensure_review_instance(self.db, self.auth, period_id=period.id, dept_id=dept.id, dept_name=dept.name)
+            await act_review_initial(self.db, self.auth, period_id=period.id, dept_id=dept.id, action=ACTION_REJECT, comment=data.reason)
         for row in rows:
             row.status = "rejected"
             row.reject_reason = data.reason
             row.updated_id = self._user_id
+        self_record = await self._self_eval_record(period.id, dept.id)
+        if self_record is not None:
+            self_record.status = "rejected"
+            self_record.reject_reason = data.reason
+            self_record.updated_id = self._user_id
         await self.db.flush()
         await self._audit(
             AUDIT_TYPE_REJECT,
@@ -1685,10 +2133,227 @@ class ReviewService:
             dept.id,
             f"{dept.name}-{period.period_code} 初审驳回",
             f"驳回 {len(rows)} 条自评，原因：{data.reason}",
-            before_data={"status": "submitted"},
-            after_data={"status": "rejected", "rejected_count": len(rows), "reason": data.reason},
+            before_data={"audit_status": "pending"},
+            after_data={"status": "rejected", "audit_status": "rejected", "rejected_count": len(rows), "reason": data.reason},
         )
         return {"rejected_count": len(rows)}
+
+    async def submit_initial_calibration(self, data: InitialReviewSubmitCalibrationSchema) -> dict[str, int]:
+        """单条/批量提交校准：仅「已初审待提交」可流转。"""
+        await self._ensure_roles(frozenset({ROLE_PRESIDENT_OFFICE_OPS}), msg="仅总裁办运营/管理员可提交校准")
+        period = await self._get_period(data.period_code)
+        assert period is not None
+        stmt = select(ScoreReviewModel).where(
+            ScoreReviewModel.period_id == period.id,
+            ScoreReviewModel.audit_status == "audit_passed_pending_submit",
+            ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+        )
+        if data.audit_ids:
+            stmt = stmt.where(ScoreReviewModel.id.in_(data.audit_ids))
+        rows = (await self.db.execute(stmt)).scalars().all()
+        if not rows:
+            raise CustomException(msg="没有可提交校准的初审记录", code=RET.NOT_FOUND.code)
+        now = datetime.now(UTC)
+        for row in rows:
+            row.audit_status = "submitted_calibration"
+            row.pushed_to_calibration_at = now
+            row.calibration_status = "pending_calibration"
+            row.updated_id = self._user_id
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_SUBMIT,
+            AUDIT_MODULE_REVIEW,
+            "score_review",
+            period.id,
+            f"{period.period_code} 初审提交校准",
+            f"提交 {len(rows)} 条初审记录至校准",
+            after_data={"audit_ids": [row.id for row in rows]},
+        )
+        return {"submitted_count": len(rows)}
+
+    # ==================== 3. 经营合约校准 ====================
+
+    async def _calibration_item(self, row: ScoreReviewModel, period: PeriodModel) -> CalibrationItemSchema:
+        contract = await self._signed_contract(row.dept_id, period.id)
+        calibrated_by = await self.db.get(UserModel, row.calibrated_by) if row.calibrated_by else None
+        indicators = [
+            CalibrationIndicatorSchema(
+                index_code=detail.index_code,
+                index_name=detail.name,
+                index_category=detail.type,
+                annual_target=detail.annual_target,
+                actual_value=detail.actual_value,
+                initial_item_score=detail.base_score,
+                calculated_score=detail.calculated_score
+                if detail.calculated_score is not None
+                else quantize(detail.base_score * detail.weight / HUNDRED),
+                initial_comment=detail.initial_comment,
+            )
+            for detail in _parse_indicator_details(row.indicator_details)
+        ]
+        return CalibrationItemSchema(
+            id=row.id,
+            audit_id=row.id,
+            dept_id=row.dept_id,
+            dept_name=row.dept_name,
+            period_code=period.period_code,
+            party_b_name=(contract.party_b_name or contract.owner_name) if contract is not None else "",
+            emt_name=contract.emt_name if contract is not None else "",
+            initial_score=row.final_score,
+            calibration_delta=row.calibration_delta,
+            calibration_note=row.calibration_note or "",
+            calibrated_score=row.calibrated_score,
+            calibration_status=row.calibration_status or "pending_calibration",
+            calibrated_by_name=(calibrated_by.name or calibrated_by.username) if calibrated_by is not None else "",
+            calibrated_at=row.calibrated_at.isoformat() if row.calibrated_at else None,
+            indicators=indicators,
+        )
+
+    async def list_calibrations(
+        self, period_code: str | None, status: str | None = None, keyword: str | None = None
+    ) -> list[CalibrationItemSchema]:
+        """校准工作台：已初审提交校准的部门（含已完成校准）。"""
+        await self._ensure_roles(
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO}), msg="无权限查看经营合约校准"
+        )
+        period = await self._get_period(period_code, required=False)
+        if period is None:
+            return []
+        scope = await self._scope_dept_ids(period_id=period.id)
+        stmt = select(ScoreReviewModel).where(
+            ScoreReviewModel.period_id == period.id,
+            ScoreReviewModel.audit_status == "submitted_calibration",
+            ScoreReviewModel.is_deleted.is_(False),  # noqa: E712
+        )
+        if scope is not None:
+            stmt = stmt.where(ScoreReviewModel.dept_id.in_(scope))
+        if status and status != "all":
+            stmt = stmt.where(ScoreReviewModel.calibration_status == status)
+        if keyword:
+            stmt = stmt.where(ScoreReviewModel.dept_name.ilike(f"%{keyword.strip()}%"))
+        rows = (
+            await self.db.execute(stmt.order_by(ScoreReviewModel.dept_id.asc()))
+        ).scalars().all()
+        return [await self._calibration_item(row, period) for row in rows]
+
+    async def _get_calibration_row(self, id: int) -> tuple[ScoreReviewModel, PeriodModel]:
+        row = await self.db.get(ScoreReviewModel, id)
+        if row is None or row.is_deleted:
+            raise CustomException(msg="校准记录不存在", code=RET.NOT_FOUND.code)
+        if row.audit_status != "submitted_calibration":
+            raise CustomException(msg="该记录尚未提交校准", code=RET.CONFLICT.code)
+        period = await self.db.get(PeriodModel, row.period_id)
+        if period is None:
+            raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
+        return row, period
+
+    async def update_calibration(self, id: int, data: CalibrationUpdateSchema) -> CalibrationItemSchema:
+        """保存校准调分与说明；保存后重新进入待校准，提交时才定稿。"""
+        await self._ensure_roles(frozenset({ROLE_EMT}), msg="无权限校准经营合约")
+        row, period = await self._get_calibration_row(id)
+        await self._assert_review_dept_scope(row.dept_id, period.id, "无权限校准该部门")
+        row.calibration_delta = data.calibration_delta
+        row.calibration_note = data.calibration_note
+        row.calibration_status = "pending_calibration"
+        row.status = "pending_emt"
+        row.review_stage = "emt"
+        row.calibrated_score = (
+            quantize(row.final_score + data.calibration_delta)
+            if data.calibration_delta is not None
+            else None
+        )
+        row.updated_id = self._user_id
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_UPDATE,
+            AUDIT_MODULE_REVIEW,
+            "score_review",
+            row.id,
+            f"{row.dept_name} 经营合约校准",
+            f"保存校准调分值 {data.calibration_delta}，校准后总分 {row.calibrated_score}",
+            after_data={
+                "calibration_delta": str(data.calibration_delta) if data.calibration_delta is not None else None,
+                "calibration_note": data.calibration_note,
+                "calibrated_score": str(row.calibrated_score) if row.calibrated_score is not None else None,
+            },
+        )
+        return await self._calibration_item(row, period)
+
+    async def submit_calibration(self, id: int) -> CalibrationItemSchema:
+        """提交校准：校准调分值必填，定稿后同步下游组织绩效汇总。"""
+        await self._ensure_roles(frozenset({ROLE_EMT}), msg="无权限提交校准")
+        row, period = await self._get_calibration_row(id)
+        await self._assert_review_dept_scope(row.dept_id, period.id, "无权限校准该部门")
+        if row.calibration_delta is None:
+            raise CustomException(msg="请先填写校准调分值（维持原分填 0）", code=RET.PARAMERR.code)
+        row.calibrated_score = quantize(row.final_score + row.calibration_delta)
+        row.calibration_status = "calibrated"
+        row.calibrated_by = self._user_id
+        row.calibrated_at = datetime.now(UTC)
+        row.status = "finalized"
+        row.review_stage = "finalized"
+        row.updated_id = self._user_id
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_APPROVE,
+            AUDIT_MODULE_REVIEW,
+            "score_review",
+            row.id,
+            f"{row.dept_name}-{period.period_code} 提交校准",
+            f"校准完成：初评 {row.final_score} + 调分 {row.calibration_delta} = {row.calibrated_score}",
+            after_data={
+                "calibration_status": "calibrated",
+                "initial_score": str(row.final_score),
+                "calibration_delta": str(row.calibration_delta),
+                "calibrated_score": str(row.calibrated_score),
+            },
+        )
+        return await self._calibration_item(row, period)
+
+    async def export_calibrations(
+        self, period_code: str | None, status: str | None = None, keyword: str | None = None
+    ) -> bytes:
+        """导出校准表（xlsx）。"""
+        await self._ensure_roles(
+            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO}), msg="无权限导出校准表"
+        )
+        items = await self.list_calibrations(period_code=period_code, status=status, keyword=keyword)
+        if not items:
+            raise CustomException(msg="当前条件下没有可导出的校准记录", code=RET.NOT_FOUND.code)
+        data = [
+            {
+                "dept_name": item.dept_name,
+                "period_code": item.period_code,
+                "party_b_name": item.party_b_name,
+                "emt_name": item.emt_name,
+                "initial_score": item.initial_score,
+                "calibration_delta": item.calibration_delta if item.calibration_delta is not None else "",
+                "calibration_note": item.calibration_note,
+                "calibrated_score": item.calibrated_score if item.calibrated_score is not None else "",
+                "status": "已完成校准" if item.calibration_status == "calibrated" else "待校准",
+            }
+            for item in items
+        ]
+        mapping = {
+            "dept_name": "部门",
+            "period_code": "周期",
+            "party_b_name": "签约乙方",
+            "emt_name": "分管EMT",
+            "initial_score": "初评得分",
+            "calibration_delta": "校准调分值",
+            "calibration_note": "说明",
+            "calibrated_score": "校准后总分",
+            "status": "校准状态",
+        }
+        await self._audit(
+            AUDIT_TYPE_EXPORT,
+            AUDIT_MODULE_REVIEW,
+            "score_review",
+            period_code,
+            f"{period_code} 校准表导出",
+            f"导出校准表 {len(items)} 条",
+        )
+        return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
 
     # ==================== 3. 得分评审 ====================
 
@@ -2108,74 +2773,143 @@ class ReviewService:
 
     # ==================== 4. 述职打分 ====================
 
-    async def list_presentation_scores(self, period_code: str | None, dept_id: int | None) -> list[PresentationScoreItemSchema]:
-        """述职打分列表；无全局范围的角色只看可管理（授权）部门。"""
-        await self._ensure_roles(
-            frozenset({ROLE_EMT, ROLE_COO, ROLE_CEO, ROLE_PRESIDENT_OFFICE_OPS, ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_DATA_PROVIDER}),
-            msg="无权限查看述职打分",
+    @staticmethod
+    def _presentation_out(row: PresentationScoreModel, period_code: str) -> PresentationScoreItemSchema:
+        """述职台账行：兼容历史评委打分行，原始分缺省时回落到去极值分。"""
+        def raw_or_trimmed(raw: Decimal, trimmed: Decimal) -> Decimal:
+            return raw if raw not in (None, ZERO) or trimmed == ZERO else trimmed
+
+        overall = row.overall_avg_score or row.final_score or ZERO
+        return PresentationScoreItemSchema(
+            id=row.id,
+            period_id=row.period_id,
+            period_code=period_code,
+            dept_id=row.dept_id,
+            dept_name=row.dept_name,
+            contract_org_id=row.contract_org_id or row.dept_id,
+            contract_org_name=row.contract_org_name or row.dept_name,
+            presenter_id=row.presenter_id,
+            presenter_name=row.presenter_name,
+            org_type=row.org_type,
+            goal_raw_score=raw_or_trimmed(row.goal_raw_score, row.goal_trimmed_score),
+            goal_trimmed_score=row.goal_trimmed_score,
+            team_raw_score=raw_or_trimmed(row.team_raw_score, row.team_trimmed_score),
+            team_trimmed_score=row.team_trimmed_score,
+            ai_raw_score=raw_or_trimmed(row.ai_raw_score, row.ai_trimmed_score),
+            ai_trimmed_score=row.ai_trimmed_score,
+            overall_avg_score=overall,
+            final_score=overall,
+            remark=row.remark or "",
+            overall_comment=row.overall_comment,
+            judge_scores=_parse_judge_scores(row.judge_scores),
+            status="recorded" if row.status in {"submitted", "recorded"} else row.status,
         )
+
+    async def _presentation_depts(
+        self, dept_id: int | None = None, org_type: str | None = None, keyword: str | None = None
+    ) -> list[tuple[DeptModel, DeptProfileModel | None]]:
+        depts = await self._business_depts()
+        if dept_id:
+            depts = [(dept, profile) for dept, profile in depts if dept.id == dept_id]
+        if org_type:
+            variants = set(_org_type_variants(org_type))
+            depts = [(dept, profile) for dept, profile in depts if (profile.dept_type if profile else "") in variants]
+        if keyword:
+            needle = keyword.strip()
+            depts = [
+                (dept, profile)
+                for dept, profile in depts
+                if needle in dept.name or needle in ((profile.head_name if profile else "") or "")
+            ]
+        return depts
+
+    async def list_presentation_scores(
+        self,
+        period_code: str | None,
+        dept_id: int | None = None,
+        org_type: str | None = None,
+        keyword: str | None = None,
+    ) -> list[PresentationScoreItemSchema]:
+        """述职台账：所有应述职组织都出一行，未录入的显示待补录。"""
+        await self._ensure_roles(frozenset({ROLE_CEO, ROLE_COO}), msg="无权限查看述职情况汇总")
         period = await self._get_period(period_code, required=False)
         if period is None:
             return []
-        stmt = (
-            select(PresentationScoreModel, PeriodModel.period_code)
-            .join(PeriodModel, PeriodModel.id == PresentationScoreModel.period_id)
-            .where(PresentationScoreModel.period_id == period.id, PresentationScoreModel.is_deleted.is_(False))
-        )
-        if dept_id:
-            stmt = stmt.where(PresentationScoreModel.dept_id == dept_id)
-        scope = await self._scope_dept_ids(period_id=period.id)
-        if scope is not None:
-            stmt = stmt.where(PresentationScoreModel.dept_id.in_(scope))
-        rows = (await self.db.execute(stmt.order_by(PresentationScoreModel.dept_id.asc()))).all()
-        return [self._presentation_out(row, period_code_value) for row, period_code_value in rows]
-
-    def _presentation_out(self, row: PresentationScoreModel, period_code: str) -> PresentationScoreItemSchema:
-        out = PresentationScoreItemSchema.model_validate(row)
-        out.period_code = period_code
-        out.judge_scores = _parse_judge_scores(row.judge_scores)
-        return out
-
-    async def save_presentation_score(self, data) -> PresentationScoreItemSchema:
-        """保存述职打分：按 dept + period upsert，去极值与综合分由后端计算。"""
-        await self._ensure_roles(PRESENTATION_SCORING_ROLES, msg="仅 EMT/COO/CEO/运营可进行述职打分")
-        period = await self._get_period(data.period_code)
-        dept, profile = await self._get_business_dept(data.dept_id)
-        assert period is not None
-        # 部门隔离：分管 EMT 只能给本人分管部门打分；COO/CEO/运营为全量范围。
-        await self._assert_review_dept_scope(dept.id, period.id, "无权限为该部门述职打分")
-        judge_names = [item.judge_name.strip() for item in data.judge_scores]
-        if any(not name for name in judge_names):
-            raise CustomException(msg="评委姓名不能为空", code=RET.PARAMERR.code)
-        if len(judge_names) != len(set(judge_names)):
-            raise CustomException(msg="评委不能重复", code=RET.DATAEXIST.code)
-        judge_ids = [item.judge_id for item in data.judge_scores if item.judge_id]
-        if len(judge_ids) != len(set(judge_ids)):
-            raise CustomException(msg="同一评委不能重复打分", code=RET.DATAEXIST.code)
-
-        goal = trimmed_average(item.score1 for item in data.judge_scores)
-        team = trimmed_average(item.score2 for item in data.judge_scores)
-        ai = trimmed_average(item.score3 for item in data.judge_scores)
-        final_score = quantize((goal + team + ai) / Decimal("3"))
-
-        existing = (
+        depts = await self._presentation_depts(dept_id=dept_id, org_type=org_type, keyword=keyword)
+        if not depts:
+            return []
+        dept_ids = [dept.id for dept, _profile in depts]
+        rows = (
             await self.db.execute(
                 select(PresentationScoreModel).where(
                     PresentationScoreModel.period_id == period.id,
-                    PresentationScoreModel.dept_id == dept.id,
-                    PresentationScoreModel.is_deleted.is_(False),
+                    PresentationScoreModel.dept_id.in_(dept_ids),
+                    PresentationScoreModel.is_deleted.is_(False),  # noqa: E712
                 )
             )
-        ).scalars().first()
-        before_data = (
-            {
-                "final_score": str(existing.final_score),
-                "judge_count": len(existing.judge_scores or []),
-                "status": existing.status,
-            }
-            if existing is not None
-            else None
+        ).scalars().all()
+        by_dept = {row.dept_id: row for row in rows}
+        result: list[PresentationScoreItemSchema] = []
+        for dept, profile in depts:
+            row = by_dept.get(dept.id)
+            if row is not None:
+                result.append(self._presentation_out(row, period.period_code))
+                continue
+            result.append(
+                PresentationScoreItemSchema(
+                    period_id=period.id,
+                    period_code=period.period_code,
+                    dept_id=dept.id,
+                    dept_name=dept.name,
+                    contract_org_id=dept.id,
+                    contract_org_name=dept.name,
+                    presenter_id=profile.head_id if profile else None,
+                    presenter_name=(profile.head_name if profile else "") or "",
+                    org_type=profile.dept_type if profile else "",
+                    status="pending",
+                )
+            )
+        return result
+
+    async def presentation_stats(self, period_code: str | None) -> PresentationStatsSchema:
+        """述职统计卡：应述职/已归集/整体平均分/待补录。"""
+        await self._ensure_roles(frozenset({ROLE_CEO, ROLE_COO}), msg="无权限查看述职情况汇总")
+        period = await self._get_period(period_code, required=False)
+        if period is None:
+            return PresentationStatsSchema()
+        depts = await self._presentation_depts()
+        total = len(depts)
+        rows = (
+            await self.db.execute(
+                select(PresentationScoreModel).where(
+                    PresentationScoreModel.period_id == period.id,
+                    PresentationScoreModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        recorded = [row for row in rows if row.status in {"submitted", "recorded"}]
+        average = (
+            quantize(sum((row.overall_avg_score or row.final_score or ZERO) for row in recorded) / Decimal(len(recorded)))
+            if recorded
+            else ZERO
         )
+        return PresentationStatsSchema(
+            total_orgs=total,
+            recorded=len(recorded),
+            average_score=average,
+            missing=max(total - len(recorded), 0),
+        )
+
+    async def _upsert_presentation(
+        self,
+        period: PeriodModel,
+        dept: DeptModel,
+        profile: DeptProfileModel | None,
+        data: PresentationSaveSchema,
+        *,
+        audit: bool = True,
+    ) -> tuple[PresentationScoreItemSchema, bool]:
+        """按周期+组织 upsert 述职得分；整体平均分由三项去极值分等权计算。"""
         judge_payload = [
             {
                 "judge_id": item.judge_id,
@@ -2187,61 +2921,427 @@ class ReviewService:
             }
             for item in data.judge_scores
         ]
+        if data.goal_raw_score is None and data.goal_trimmed_score is None and data.judge_scores:
+            goal_raw = quantize(sum((item.score1 for item in data.judge_scores), ZERO) / Decimal(len(data.judge_scores)))
+            team_raw = quantize(sum((item.score2 for item in data.judge_scores), ZERO) / Decimal(len(data.judge_scores)))
+            ai_raw = quantize(sum((item.score3 for item in data.judge_scores), ZERO) / Decimal(len(data.judge_scores)))
+            goal = trimmed_average(item.score1 for item in data.judge_scores)
+            team = trimmed_average(item.score2 for item in data.judge_scores)
+            ai = trimmed_average(item.score3 for item in data.judge_scores)
+        else:
+            goal_raw = data.goal_raw_score if data.goal_raw_score is not None else (data.goal_trimmed_score or ZERO)
+            team_raw = data.team_raw_score if data.team_raw_score is not None else (data.team_trimmed_score or ZERO)
+            ai_raw = data.ai_raw_score if data.ai_raw_score is not None else (data.ai_trimmed_score or ZERO)
+            goal = data.goal_trimmed_score if data.goal_trimmed_score is not None else goal_raw
+            team = data.team_trimmed_score if data.team_trimmed_score is not None else team_raw
+            ai = data.ai_trimmed_score if data.ai_trimmed_score is not None else ai_raw
+        overall = quantize((goal + team + ai) / Decimal("3"))
+        existing = (
+            await self.db.execute(
+                select(PresentationScoreModel).where(
+                    PresentationScoreModel.period_id == period.id,
+                    PresentationScoreModel.dept_id == dept.id,
+                    PresentationScoreModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        before_data = (
+            {"overall_avg_score": str(existing.overall_avg_score or existing.final_score), "status": existing.status}
+            if existing is not None
+            else None
+        )
         if existing is None:
             existing = PresentationScoreModel(
                 period_id=period.id,
                 dept_id=dept.id,
                 dept_name=dept.name,
+                contract_org_id=dept.id,
+                contract_org_name=dept.name,
                 presenter_id=profile.head_id if profile else None,
-                presenter_name=profile.head_name if profile else "",
+                presenter_name=data.presenter_name or ((profile.head_name if profile else "") or ""),
                 org_type=profile.dept_type if profile else "",
-                judge_scores=judge_payload,
-                goal_trimmed_score=quantize(goal),
-                team_trimmed_score=quantize(team),
-                ai_trimmed_score=quantize(ai),
-                final_score=final_score,
-                overall_comment=data.overall_comment,
-                status="submitted",
                 created_id=self._user_id,
                 updated_id=self._user_id,
             )
             self.db.add(existing)
+            created = True
         else:
-            existing.judge_scores = judge_payload
-            existing.goal_trimmed_score = quantize(goal)
-            existing.team_trimmed_score = quantize(team)
-            existing.ai_trimmed_score = quantize(ai)
-            existing.final_score = final_score
-            existing.overall_comment = data.overall_comment
-            existing.status = "submitted"
-            existing.updated_id = self._user_id
+            created = False
+        if data.presenter_name:
+            existing.presenter_name = data.presenter_name
+        existing.contract_org_id = dept.id
+        existing.contract_org_name = dept.name
+        existing.judge_scores = judge_payload or existing.judge_scores
+        existing.goal_raw_score = goal_raw
+        existing.team_raw_score = team_raw
+        existing.ai_raw_score = ai_raw
+        existing.goal_trimmed_score = goal
+        existing.team_trimmed_score = team
+        existing.ai_trimmed_score = ai
+        existing.overall_avg_score = overall
+        existing.final_score = overall
+        existing.remark = data.remark
+        existing.overall_comment = data.overall_comment or existing.overall_comment
+        existing.status = "recorded"
+        existing.updated_id = self._user_id
         await self.db.flush()
+        if audit:
+            await self._audit(
+                AUDIT_TYPE_UPDATE,
+                AUDIT_MODULE_REVIEW,
+                "presentation_score",
+                existing.id,
+                f"{dept.name}-{period.period_code} 述职得分",
+                f"保存述职得分，整体平均分 {overall}",
+                before_data=before_data,
+                after_data={
+                    "goal_raw_score": str(goal_raw),
+                    "goal_trimmed_score": str(goal),
+                    "team_raw_score": str(team_raw),
+                    "team_trimmed_score": str(team),
+                    "ai_raw_score": str(ai_raw),
+                    "ai_trimmed_score": str(ai),
+                    "overall_avg_score": str(overall),
+                },
+            )
+        return self._presentation_out(existing, period.period_code), created
+
+    async def save_presentation_score(self, data: PresentationSaveSchema) -> PresentationScoreItemSchema:
+        """录入/编辑述职得分：仅系统管理员，整体平均分由后端计算。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可录入述职得分", code=RET.FORBIDDEN.code)
+        period = await self._get_period(data.period_code)
+        dept, profile = await self._get_business_dept(data.dept_id)
+        assert period is not None
+        result, _created = await self._upsert_presentation(period, dept, profile, data)
+        return result
+
+    async def delete_presentation_score(self, id: int) -> dict[str, bool]:
+        """删除述职得分（软删除，仅管理员）。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可删除述职得分", code=RET.FORBIDDEN.code)
+        row = await self.db.get(PresentationScoreModel, id)
+        if row is None or row.is_deleted:
+            raise CustomException(msg="述职得分记录不存在", code=RET.NOT_FOUND.code)
+        row.is_deleted = True
+        row.deleted_id = self._user_id
+        row.deleted_time = datetime.now(UTC)
+        row.updated_id = self._user_id
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_REJECT,
+            AUDIT_MODULE_REVIEW,
+            "presentation_score",
+            row.id,
+            f"{row.dept_name} 删除述职得分",
+            "删除述职得分记录",
+            before_data={"overall_avg_score": str(row.overall_avg_score or row.final_score)},
+        )
+        return {"success": True}
+
+    async def import_presentation_scores(self, contents: bytes, period_code: str) -> PresentationImportResultSchema:
+        """按《述职得分数据.csv》口径导入 Excel；按签约组织匹配部门。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可导入述职得分", code=RET.FORBIDDEN.code)
+        period = await self._get_period(period_code)
+        assert period is not None
+        if contents[:4] == b"PK\x03\x04":
+            rows = await ExcelUtil.aread_excel_to_dicts(contents)
+        else:
+            text = contents.decode("utf-8-sig")
+            rows = list(csv.DictReader(io.StringIO(text)))
+        depts = {dept.name: (dept, profile) for dept, profile in await self._business_depts()}
+        created = updated = 0
+        skipped: list[str] = []
+
+        def number(source: dict, key: str) -> Decimal | None:
+            value = source.get(key)
+            if value in (None, ""):
+                return None
+            try:
+                return quantize(Decimal(str(value)))
+            except Exception:
+                return None
+
+        for index, row in enumerate(rows, start=2):
+            org_name = str(row.get("签约组织") or row.get("部门") or "").strip()
+            if not org_name or org_name not in depts:
+                skipped.append(f"第{index}行：签约组织未匹配（{org_name or '空'}）")
+                continue
+            dept, profile = depts[org_name]
+
+            data = PresentationSaveSchema(
+                dept_id=dept.id,
+                period_code=period.period_code,
+                presenter_name=str(row.get("述职人") or "").strip(),
+                goal_raw_score=number(row, "目标达成分"),
+                team_raw_score=number(row, "组织与团队建设分"),
+                ai_raw_score=number(row, "AI建设分"),
+                goal_trimmed_score=number(row, "目标达成分(去极值)") or number(row, "目标达成分（去极值）"),
+                team_trimmed_score=number(row, "组织与团队建设分(去极值)") or number(row, "组织与团队建设分（去极值）"),
+                ai_trimmed_score=number(row, "AI建设分(去极值)") or number(row, "AI建设分（去极值）"),
+                remark=str(row.get("备注") or "").strip(),
+            )
+            _result, was_created = await self._upsert_presentation(period, dept, profile, data, audit=False)
+            if was_created:
+                created += 1
+            else:
+                updated += 1
         await self._audit(
             AUDIT_TYPE_UPDATE,
             AUDIT_MODULE_REVIEW,
             "presentation_score",
-            existing.id,
-            f"{dept.name}-{period.period_code} 述职打分",
-            f"保存述职打分，{len(data.judge_scores)} 位评委，综合得分 {final_score}",
-            before_data=before_data,
-            after_data={
-                "final_score": final_score,
-                "goal_trimmed_score": goal,
-                "team_trimmed_score": team,
-                "ai_trimmed_score": ai,
-                "judge_count": len(data.judge_scores),
-            },
+            period.id,
+            f"{period.period_code} 述职得分导入",
+            f"导入述职得分：新增 {created}，覆盖 {updated}",
+            after_data={"created": created, "updated": updated, "skipped": skipped},
         )
-        return self._presentation_out(existing, period.period_code)
+        return PresentationImportResultSchema(created=created, updated=updated, skipped=skipped)
+
+    async def export_presentation_scores(
+        self,
+        period_code: str | None,
+        dept_id: int | None = None,
+        org_type: str | None = None,
+        keyword: str | None = None,
+    ) -> bytes:
+        """导出述职台账（xlsx，12 列）。"""
+        items = await self.list_presentation_scores(
+            period_code=period_code, dept_id=dept_id, org_type=org_type, keyword=keyword
+        )
+        if not items:
+            raise CustomException(msg="当前条件下没有可导出的述职记录", code=RET.NOT_FOUND.code)
+        data = [
+            {
+                "presenter_name": item.presenter_name,
+                "dept_name": item.dept_name,
+                "contract_org_name": item.contract_org_name,
+                "goal_raw_score": item.goal_raw_score,
+                "goal_trimmed_score": item.goal_trimmed_score,
+                "team_raw_score": item.team_raw_score,
+                "team_trimmed_score": item.team_trimmed_score,
+                "ai_raw_score": item.ai_raw_score,
+                "ai_trimmed_score": item.ai_trimmed_score,
+                "overall_avg_score": item.overall_avg_score,
+                "remark": item.remark,
+                "status": "已归集" if item.status == "recorded" else "待补录",
+            }
+            for item in items
+        ]
+        mapping = {
+            "presenter_name": "述职人",
+            "dept_name": "部门",
+            "contract_org_name": "签约组织",
+            "goal_raw_score": "目标达成分",
+            "goal_trimmed_score": "目标达成分(去极值)",
+            "team_raw_score": "组织与团队建设分",
+            "team_trimmed_score": "组织与团队建设分(去极值)",
+            "ai_raw_score": "AI建设分",
+            "ai_trimmed_score": "AI建设分(去极值)",
+            "overall_avg_score": "整体平均分",
+            "remark": "备注",
+            "status": "状态",
+        }
+        await self._audit(
+            AUDIT_TYPE_EXPORT,
+            AUDIT_MODULE_REVIEW,
+            "presentation_score",
+            period_code,
+            f"{period_code} 述职台账导出",
+            f"导出述职台账 {len(items)} 条",
+        )
+        return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
 
     # ==================== 5. 跨部门互评 ====================
 
     async def cross_review_template(self) -> list[CrossReviewDimensionSchema]:
         """互评维度模板（全公司同一套）。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
         return list(CROSS_REVIEW_DIMENSIONS)
+
+    async def get_cross_review_config(self, period_code: str | None = None) -> CrossReviewConfigOutSchema:
+        """读取管理员配置；无配置时返回默认关闭态与默认矩阵。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
+        period = await self._cross_config_period(period_code)
+        depts = await self._business_depts()
+        dept_ids = [dept.id for dept, _profile in depts]
+        row = None
+        if period is not None:
+            row = (
+                await self.db.execute(
+                    select(CrossReviewConfigModel).where(
+                        CrossReviewConfigModel.period_id == period.id,
+                        CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                )
+            ).scalars().first()
+        dimensions = self._cross_config_dimensions(row)
+        matrix = self._cross_config_matrix(row, dept_ids)
+        return CrossReviewConfigOutSchema(
+            period_code=period.period_code if period is not None else "",
+            enabled=bool(row.enabled) if row is not None else False,
+            peer_weight=int(row.peer_weight) if row is not None else 0,
+            anonymous=bool(row.anonymous) if row is not None else True,
+            trim_extremes=bool(row.trim_extremes) if row is not None else True,
+            dimensions=dimensions,
+            matrix=matrix,
+            depts=[
+                CrossReviewConfigDeptSchema(
+                    id=dept.id,
+                    name=dept.name,
+                    head_name=profile.head_name if profile is not None else "",
+                )
+                for dept, profile in depts
+            ],
+        )
+
+    async def save_cross_review_config(self, data: CrossReviewConfigUpdateSchema) -> CrossReviewConfigOutSchema:
+        """保存管理员配置；权重/维度/矩阵均按当前部门与周期校验。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
+        period = await self._cross_config_period(data.period_code)
+        if period is None:
+            raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
+        depts = await self._business_depts()
+        dept_ids = [dept.id for dept, _profile in depts]
+        dimensions = data.dimensions or list(CROSS_REVIEW_DIMENSIONS)
+        dimension_total = sum(int(item.weight) for item in dimensions)
+        if dimension_total != 100:
+            raise CustomException(msg=f"评分维度权重合计须为 100%（当前 {dimension_total}%）", code=RET.PARAMERR.code)
+        if data.enabled and data.peer_weight <= 0:
+            raise CustomException(msg="开启演练时请填写大于 0 的计入权重", code=RET.PARAMERR.code)
+        matrix = self._normalize_cross_matrix(data.matrix, dept_ids)
+        row = (
+            await self.db.execute(
+                select(CrossReviewConfigModel).where(
+                    CrossReviewConfigModel.period_id == period.id,
+                    CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        before = None
+        if row is None:
+            row = CrossReviewConfigModel(period_id=period.id, created_id=self._user_id, updated_id=self._user_id)
+            self.db.add(row)
+        else:
+            before = {
+                "enabled": row.enabled,
+                "peer_weight": row.peer_weight,
+                "anonymous": row.anonymous,
+                "trim_extremes": row.trim_extremes,
+                "dimensions": row.dimensions,
+                "matrix": row.matrix,
+            }
+            row.updated_id = self._user_id
+        row.enabled = data.enabled
+        row.peer_weight = data.peer_weight if data.enabled else 0
+        row.anonymous = data.anonymous
+        row.trim_extremes = data.trim_extremes
+        row.dimensions = [item.model_dump() for item in dimensions]
+        row.matrix = [item.model_dump() for item in matrix]
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_UPDATE if before is not None else AUDIT_TYPE_CREATE,
+            AUDIT_MODULE_REVIEW,
+            "cross_review_config",
+            row.id,
+            f"{period.period_code} 跨部门互评配置",
+            f"保存跨部门互评配置（{'开启演练' if data.enabled else '默认关闭'}，权重 {row.peer_weight}%）",
+            before_data=before,
+            after_data={
+                "enabled": row.enabled,
+                "peer_weight": row.peer_weight,
+                "anonymous": row.anonymous,
+                "trim_extremes": row.trim_extremes,
+                "dimension_count": len(dimensions),
+                "relation_count": sum(len(item.target_ids) for item in matrix),
+            },
+        )
+        return await self.get_cross_review_config(period.period_code)
+
+    async def _cross_config_period(self, period_code: str | None) -> PeriodModel | None:
+        """配置页周期：指定编码优先，否则取当前启用周期。"""
+        if period_code:
+            return await self._get_period(period_code)
+        return (
+            await self.db.execute(
+                select(PeriodModel)
+                .where(PeriodModel.is_deleted.is_(False), PeriodModel.status == 0)
+                .order_by(PeriodModel.is_current.desc(), PeriodModel.period_code.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    @staticmethod
+    def _cross_config_dimensions(row: CrossReviewConfigModel | None) -> list[CrossReviewDimensionSchema]:
+        if row is None or not row.dimensions:
+            return list(CROSS_REVIEW_DIMENSIONS)
+        result: list[CrossReviewDimensionSchema] = []
+        for item in row.dimensions:
+            if not isinstance(item, dict):
+                continue
+            try:
+                result.append(CrossReviewDimensionSchema.model_validate(item))
+            except Exception:  # noqa: BLE001 - 历史配置损坏时回退默认模板
+                continue
+        return result or list(CROSS_REVIEW_DIMENSIONS)
+
+    def _cross_config_matrix(
+        self, row: CrossReviewConfigModel | None, dept_ids: list[int]
+    ) -> list[CrossReviewMatrixRowSchema]:
+        if row is None or not row.matrix:
+            return self._default_cross_matrix(dept_ids)
+        return self._normalize_cross_matrix(
+            [CrossReviewMatrixRowSchema.model_validate(item) for item in row.matrix if isinstance(item, dict)],
+            dept_ids,
+        )
+
+    @staticmethod
+    def _normalize_cross_matrix(
+        matrix: list[CrossReviewMatrixRowSchema], dept_ids: list[int]
+    ) -> list[CrossReviewMatrixRowSchema]:
+        """只保留当前部门、去重、禁止自评，并补齐未配置的评价部门。"""
+        valid = set(dept_ids)
+        saved = {
+            item.rater_id: [target for target in dict.fromkeys(item.target_ids) if target in valid and target != item.rater_id]
+            for item in matrix
+            if item.rater_id in valid
+        }
+        return [
+            CrossReviewMatrixRowSchema(rater_id=dept_id, target_ids=saved.get(dept_id, []))
+            for dept_id in dept_ids
+        ]
+
+    @staticmethod
+    def _default_cross_matrix(dept_ids: list[int]) -> list[CrossReviewMatrixRowSchema]:
+        """默认关系矩阵：5 个部门按 1210 原型示例，其他数量按环形补位。"""
+        total = len(dept_ids)
+        if total == 0:
+            return []
+        if total == 5:
+            pairs = {0: [1, 3], 1: [0, 2], 2: [1, 4], 3: [0, 4], 4: [2, 3]}
+            return [
+                CrossReviewMatrixRowSchema(rater_id=dept_ids[i], target_ids=[dept_ids[j] for j in pairs[i]])
+                for i in range(total)
+            ]
+        result: list[CrossReviewMatrixRowSchema] = []
+        for index, dept_id in enumerate(dept_ids):
+            offsets = [1, 3] if total >= 5 else list(range(1, total))
+            targets = [dept_ids[(index + offset) % total] for offset in offsets]
+            result.append(
+                CrossReviewMatrixRowSchema(
+                    rater_id=dept_id,
+                    target_ids=list(dict.fromkeys(target for target in targets if target != dept_id)),
+                )
+            )
+        return result
 
     async def list_cross_review_depts(self, period_code: str | None, dept_type: str | None, keyword: str | None) -> list[CrossReviewDeptSchema]:
         """按部门类型 Tab 返回可互评部门卡片，并标记当前用户是否已评价。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
         period = await self._get_period(period_code, required=False)
         if period is None:
             return []
@@ -2281,6 +3381,8 @@ class ReviewService:
 
     async def list_cross_review_submissions(self, period_code: str | None) -> list[CrossReviewSubmissionSchema]:
         """当前用户本周期提交记录（旧测试账号提交且未迁移用户的记录不返回）。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
         period = await self._get_period(period_code, required=False)
         if period is None or not self._user_id:
             return []
@@ -2308,6 +3410,8 @@ class ReviewService:
 
     async def submit_cross_review(self, data) -> dict[str, Any]:
         """提交互评：同一评价人对同一部门同一周期只能提交一次。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
         if ROLE_EDITOR in await self._role_codes():
             raise CustomException(msg="辅助编辑者不可提交跨部门互评", code=RET.FORBIDDEN.code)
         period = await self._get_period(data.period_code)
@@ -2431,7 +3535,10 @@ class SummaryService:
         stmt = select(PerfSummaryModel).where(PerfSummaryModel.period_id == period_id, PerfSummaryModel.is_deleted.is_(False))
         dept_type = getattr(search, "dept_type", None)
         if dept_type:
-            stmt = stmt.where(PerfSummaryModel.org_type == dept_type)
+            stmt = stmt.where(PerfSummaryModel.org_type.in_(_org_type_variants(dept_type)))
+        emt_name = (getattr(search, "emt_name", None) or "").strip()
+        if emt_name:
+            stmt = stmt.where(PerfSummaryModel.emt_name.ilike(f"%{emt_name}%"))
         keyword = (getattr(search, "keyword", None) or "").strip()
         if keyword:
             pattern = f"%{keyword}%"
@@ -2444,7 +3551,9 @@ class SummaryService:
                 stmt = stmt.where(PerfSummaryModel.status.in_(statuses))
         pbc_grade = getattr(search, "pbc_grade", None)
         if pbc_grade:
-            stmt = stmt.where(PerfSummaryModel.pbc_grade == pbc_grade)
+            stmt = stmt.where(
+                func.coalesce(PerfSummaryModel.pbc_adjust, PerfSummaryModel.pbc_proposed, PerfSummaryModel.pbc_grade) == pbc_grade
+            )
         if getattr(search, "only_evaluated", False):
             stmt = stmt.where(PerfSummaryModel.status.in_(EVALUATED_SUMMARY_STATUSES))
         return stmt
@@ -2864,6 +3973,7 @@ class SummaryService:
                 "head_name": profile.head_name,
                 "org_type": profile.dept_type,
                 "org_score_range": self._org_score_range(profile.dept_type),
+                "emt_name": calc["contract_row"].emt_name if calc.get("contract_row") is not None else "",
                 "contract_id": contract_id,
                 "contract_uuid": contract_uuid,
                 "score_review_id": evaluation_row.score_review.id if evaluation_row.score_review else None,
@@ -2873,6 +3983,11 @@ class SummaryService:
                     **evaluation_row.model_dump(mode="json"),
                 },
                 "contract_final_score": quantize(calc["contract"]),
+                "contract_score_note": (
+                    f"权重合计 {quantize(evaluation_row.total_weight)}%，已按 100% 同比还原"
+                    if evaluation_row.total_weight and evaluation_row.total_weight != HUNDRED
+                    else ""
+                ),
                 "no_team_score": quantize(calc["no_team"]),
                 "goal_score": quantize(calc["goal"]),
                 "team_score": quantize(calc["team"]),
@@ -2895,10 +4010,13 @@ class SummaryService:
             }
             if existing is None:
                 existing = PerfSummaryModel(period_id=period.id, dept_id=dept.id, created_id=self._user_id, **values)
+                existing.pbc_proposed = calc.get("pbc")
                 self.db.add(existing)
             else:
                 for field, value in values.items():
                     setattr(existing, field, value)
+                if existing.pbc_proposed is None:
+                    existing.pbc_proposed = calc.get("pbc")
             # COO 校准分值之后的字段（②~⑤、最终得分）统一走同一套派生函数，避免两处口径漂移
             self._derive_row(existing, rule, calc.get("group_avg"))
         for calc in pending:
@@ -2911,6 +4029,7 @@ class SummaryService:
                     setattr(existing, field, ZERO)
                 for field in ("performance_leveling", "accelerated_score", "emt_calibrated_score", "coo_total_score", "coo_final_score", "coo_final_adjusted", "coo_capped_score", "org_calibrated_score", "org_direct_score", "final_score", "rank", "pbc_grade", "initial_rank", "no_team_rank", "goal_rank", "team_rank", "ai_rank", "overall_avg_rank"):
                     setattr(existing, field, None)
+                existing.coo_capped = False
                 # 稳定关联同步清空：未/待评价时不能继续指向上一轮的评价结果
                 for field in ("contract_id", "contract_uuid", "score_review_id", "presentation_score_id", "evaluation_snapshot"):
                     setattr(existing, field, None)
@@ -2968,12 +4087,14 @@ class SummaryService:
             row.emt_calibrated_score = None
             row.coo_total_score = None
             row.coo_capped_score = None
+            row.coo_capped = False
             row.final_score = None
             return
         row.accelerated_score = quantize(leveling * factor, Q4)
         row.emt_calibrated_score = row.emt_adjust
         total = row.accelerated_score + row.emt_adjust + row.team_adjust + row.ai_adjust
         cap = self._by_org_rule(rule.cap_json, row.org_type) if rule is not None else None
+        row.coo_capped = cap is not None and total > cap
         capped = min(total, cap) if cap is not None else total
         row.coo_total_score = quantize(capped, Q4)
         row.coo_capped_score = quantize(capped, Q4)
@@ -3022,6 +4143,34 @@ class SummaryService:
         if row.status == "archived":
             raise CustomException(msg="已存档记录不可校准", code=RET.PARAMERR.code)
         rule = await self._load_rule(row.period_id)
+        codes = await self._role_codes()
+        is_admin = has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes
+        is_coo = ROLE_COO in codes
+        is_ceo = ROLE_CEO in codes
+        if not is_admin:
+            if is_coo and not is_ceo:
+                forbidden = (
+                    row.emt_adjust != data.emt_adjust
+                    or row.ceo_adjust != data.ceo_adjust
+                    or (data.pbc_adjust is not None and (row.pbc_adjust or "") != data.pbc_adjust)
+                    or (data.coo_final_adjusted is not None and row.coo_final_adjusted != data.coo_final_adjusted)
+                    or (data.org_calibrated_score is not None and row.org_calibrated_score != data.org_calibrated_score)
+                    or (row.special_note or "") != data.special_note
+                )
+                if forbidden:
+                    raise CustomException(msg="COO 仅可调整团队建设加减分、AI建设加减分与PBC拟定", code=RET.FORBIDDEN.code)
+            elif is_ceo and not is_coo:
+                forbidden = (
+                    row.emt_adjust != data.emt_adjust
+                    or row.team_adjust != data.team_adjust
+                    or row.ai_adjust != data.ai_adjust
+                    or (data.pbc_proposed is not None and (row.pbc_proposed or "") != data.pbc_proposed)
+                    or (data.coo_final_adjusted is not None and row.coo_final_adjusted != data.coo_final_adjusted)
+                    or (data.org_calibrated_score is not None and row.org_calibrated_score != data.org_calibrated_score)
+                    or (row.special_note or "") != data.special_note
+                )
+                if forbidden:
+                    raise CustomException(msg="CEO 仅可调整⑤CEO加减分与PBC最终结果", code=RET.FORBIDDEN.code)
 
         records = {
             "emtAdjust": {"value": str(data.emt_adjust), "reason": data.emt_adjust_reason},
@@ -3039,12 +4188,16 @@ class SummaryService:
                 else None
             ),
             "specialNote": data.special_note,
+            "pbcProposed": data.pbc_proposed,
+            "pbcAdjust": data.pbc_adjust,
         }
         before = {
             "emt_adjust": row.emt_adjust,
             "team_adjust": row.team_adjust,
             "ai_adjust": row.ai_adjust,
             "ceo_adjust": row.ceo_adjust,
+            "pbc_proposed": row.pbc_proposed,
+            "pbc_adjust": row.pbc_adjust,
             "coo_final_adjusted": row.coo_final_adjusted,
             "org_calibrated_score": row.org_calibrated_score,
             "final_score": row.final_score,
@@ -3054,6 +4207,8 @@ class SummaryService:
             or row.team_adjust != data.team_adjust
             or row.ai_adjust != data.ai_adjust
             or row.ceo_adjust != data.ceo_adjust
+            or (data.pbc_proposed is not None and row.pbc_proposed != data.pbc_proposed)
+            or (data.pbc_adjust is not None and row.pbc_adjust != data.pbc_adjust)
             or (data.coo_final_adjusted is not None and row.coo_final_adjusted != data.coo_final_adjusted)
             or (data.org_calibrated_score is not None and row.org_calibrated_score != data.org_calibrated_score)
             or (row.special_note or "") != data.special_note
@@ -3062,6 +4217,11 @@ class SummaryService:
         row.team_adjust = data.team_adjust
         row.ai_adjust = data.ai_adjust
         row.ceo_adjust = data.ceo_adjust
+        if data.pbc_proposed is not None:
+            row.pbc_proposed = data.pbc_proposed
+        if data.pbc_adjust is not None:
+            row.pbc_adjust = data.pbc_adjust
+            row.pbc_grade = data.pbc_adjust
         if data.coo_final_adjusted is not None:
             row.coo_final_adjusted = data.coo_final_adjusted
         if data.org_calibrated_score is not None:
@@ -3132,6 +4292,7 @@ class SummaryService:
             row.status = "ceo_reviewed" if row.ceo_reviewed_at is not None else "coo_reviewed"
             row.coo_reviewer_id = self._user_id
             row.coo_reviewed_at = now
+            row.coo_sign_comment = remark
             row.updated_id = self._user_id
         await self.db.flush()
         await self._audit(
@@ -3142,6 +4303,10 @@ class SummaryService:
             f"COO 核定 {period.period_code} 绩效汇总：{len(rows)} 条",
             after_data={"coo_reviewed_count": len(rows), "remark": remark},
         )
+        if rows and all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
+            from app.modules.perf.performance.service import PerformanceService
+
+            await PerformanceService(self.auth, self.db).archive(period.period_code, auto=True)
         return rows
 
     async def coo_review(self, period_code: str, remark: str = "") -> dict[str, int]:
@@ -3192,6 +4357,7 @@ class SummaryService:
             row.status = "ceo_reviewed"
             row.ceo_reviewer_id = self._user_id
             row.ceo_reviewed_at = now
+            row.ceo_sign_comment = data.remark
             row.updated_id = self._user_id
         await self.db.flush()
         await self._audit(
@@ -3202,6 +4368,10 @@ class SummaryService:
             f"CEO 核定 {period.period_code} 绩效汇总：{len(rows)} 条",
             after_data={"ceo_reviewed_count": len(rows), "remark": data.remark},
         )
+        if rows and all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
+            from app.modules.perf.performance.service import PerformanceService
+
+            await PerformanceService(self.auth, self.db).archive(period.period_code, auto=True)
         return rows
 
     async def ceo_review(self, data: SummaryCeoReviewSchema) -> dict[str, int]:
@@ -3209,9 +4379,84 @@ class SummaryService:
         rows = await self.mark_ceo_reviewed(data)
         return {"ceo_reviewed_count": len(rows)}
 
-    async def mark_archived(self, period_code: str) -> list[PerfSummaryModel]:
+    async def export_summary(self, search) -> bytes:
+        """导出组织绩效汇总宽表（25 列，xlsx）。"""
+        await self._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限导出绩效汇总")
+        period = await self._get_period(search.period_code)
+        rows = await self._summary_rows(period.id, search)
+        if not rows:
+            raise CustomException(msg="当前条件下没有可导出的绩效汇总", code=RET.NOT_FOUND.code)
+        data = [
+            {
+                "dept_name": row.dept_name,
+                "head_name": row.head_name,
+                "org_type": row.org_type,
+                "org_score_range": row.org_score_range,
+                "emt_name": row.emt_name,
+                "overall_avg_score": row.overall_avg_score,
+                "contract_note": "",
+                "contract_final_score": row.contract_final_score,
+                "initial_rank": row.initial_rank,
+                "no_team_score": row.no_team_score,
+                "no_team_rank": row.no_team_rank,
+                "special_note": row.special_note or "",
+                "performance_leveling": row.performance_leveling if row.performance_leveling is not None else "",
+                "accelerated_score": row.accelerated_score if row.accelerated_score is not None else "",
+                "emt_calibrated_score": row.emt_calibrated_score if row.emt_calibrated_score is not None else "",
+                "team_adjust": row.team_adjust,
+                "ai_adjust": row.ai_adjust,
+                "coo_total_score": row.coo_total_score if row.coo_total_score is not None else "",
+                "coo_final_score": row.coo_final_score if row.coo_final_score is not None else "",
+                "org_calibrated_score": row.org_calibrated_score if row.org_calibrated_score is not None else "",
+                "org_direct_score": row.org_direct_score if row.org_direct_score is not None else "",
+                "ceo_adjust": row.ceo_adjust,
+                "final_score": row.final_score if row.final_score is not None else "",
+                "pbc_proposed": row.pbc_proposed or row.pbc_grade or "",
+                "pbc_adjust": row.pbc_adjust or "",
+            }
+            for row in rows
+        ]
+        mapping = {
+            "dept_name": "部门",
+            "head_name": "部门负责人",
+            "org_type": "组织类型",
+            "org_score_range": "组织绩效赋分区间",
+            "emt_name": "分管EMT",
+            "overall_avg_score": "述职整体平均分",
+            "contract_note": "经营合约得分",
+            "contract_final_score": "经营合约初评最终分数",
+            "initial_rank": "初评排序",
+            "no_team_score": "去掉团队指标得分",
+            "no_team_rank": "去掉团队排序",
+            "special_note": "特殊校准说明",
+            "performance_leveling": "绩效拉平",
+            "accelerated_score": "①绩效加速后",
+            "emt_calibrated_score": "②EMT校准分数",
+            "team_adjust": "③团队建设加减分",
+            "ai_adjust": "④AI建设加减分",
+            "coo_total_score": "COO校准分值",
+            "coo_final_score": "COO校准绩效最终得分",
+            "org_calibrated_score": "组织绩效（经营体单独校准）",
+            "org_direct_score": "组织绩效（直接结果）",
+            "ceo_adjust": "⑤CEO加减分",
+            "final_score": "最终组织绩效得分",
+            "pbc_proposed": "PBC结果（拟定）",
+            "pbc_adjust": "PBC调整（最终结果）",
+        }
+        await self._audit(
+            AUDIT_TYPE_EXPORT,
+            AUDIT_MODULE_SUMMARY,
+            "period",
+            period.id,
+            f"{period.period_code} 绩效汇总导出",
+            f"导出绩效汇总 {len(rows)} 条",
+        )
+        return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
+
+    async def mark_archived(self, period_code: str, *, auto: bool = False) -> list[PerfSummaryModel]:
         """整周期存档：COO 与 CEO 都核定后才可存档，之后不可校准/重算（结果不可逆）。"""
-        await self._ensure_roles(SUMMARY_ARCHIVE_ROLES, msg="无权限存档绩效汇总")
+        if not auto:
+            await self._ensure_roles(SUMMARY_ARCHIVE_ROLES, msg="无权限存档绩效汇总")
         period = await self._get_period(period_code)
         rows = (
             await self.db.execute(

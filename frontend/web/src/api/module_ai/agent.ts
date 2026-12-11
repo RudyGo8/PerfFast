@@ -105,9 +105,23 @@ export interface AgentBudget {
 
 export interface AgentTrace {
   model?: string;
+  model_route?: string;
+  model_fallback_reason?: string;
+  model_calls?: {
+    config_id: number | null;
+    model: string;
+    purpose: string;
+    route_reason: string;
+    source: string;
+    duration_ms: number;
+    total_tokens: number | null;
+    status: "ok" | "error";
+    error?: string;
+    fallback_reason?: string;
+  }[];
   prompt_code?: string;
   duration_ms?: number;
-  token_usage?: { model?: string; total_tokens?: number };
+  token_usage?: { model?: string; total_tokens?: number; measured_calls?: number };
   budget?: AgentBudget;
   budget_usage?: Record<string, number>;
   /** 服务端统一判定的执行等级：L0 确定性快路径、L1 单智能体、L2 跨域、L3 复杂/持久任务。 */

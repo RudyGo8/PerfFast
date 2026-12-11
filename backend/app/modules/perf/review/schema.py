@@ -50,6 +50,7 @@ class ReviewDeptOptionSchema(BaseModel):
     id: int = Field(description="部门ID")
     name: str = Field(description="部门名称")
     dept_type: str = Field(default="", description="部门类型")
+    head_name: str = Field(default="", description="部门负责人/述职人")
 
 
 class SelfEvalQueryParam(BaseModel):
@@ -113,16 +114,18 @@ class SelfEvalOutSchema(BaseSchema):
     dept_name: str = Field(default="", description="部门名称")
     contract_target_id: int | None = Field(default=None, description="合约指标明细ID（稳定定位键）")
     index_library_uuid: str | None = Field(default=None, description="指标库条目UUID快照（P6 证据匹配键）")
+    index_code: str = Field(default="", description="指标编号")
     index_name: str = Field(description="指标名称")
     index_category: str = Field(default="", description="指标类别")
+    attribute: str = Field(default="", description="指标属性（权重指标/底限型指标/红黑榜）")
     annual_target: str = Field(default="", description="年度目标值")
     weight: Decimal = Field(default=Decimal("0"), description="权重（百分数）")
     cap_score: Decimal | None = Field(default=None, description="赋分上限")
     sort_order: int = Field(default=0, description="排序")
-    actual_value: str = Field(default="", description="实际完成值")
+    actual_value: str = Field(default="", description="实际完成情况")
     progress_grade: str = Field(default="not_started", description="进度档位")
     self_score: Decimal = Field(default=Decimal("0"), description="档位换算分")
-    completion_description: str = Field(default="", description="完成情况说明")
+    completion_description: str = Field(default="", description="佐证材料与自评说明")
     attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="附件引用")
     supporting_materials: str = Field(default="", description="旧支撑材料文本")
 
@@ -153,24 +156,57 @@ class SelfEvalGroupSchema(BaseModel):
     items: list[SelfEvalOutSchema] = Field(default_factory=list, description="该类别下的指标")
 
 
+class SelfEvalProgressSchema(BaseModel):
+    """三方并行填报进度（不暴露被行级过滤的指标明细）。"""
+
+    finance_total: int = Field(default=0, description="财务指标总数")
+    finance_completed: int = Field(default=0, description="财务指标已完成数")
+    team_total: int = Field(default=0, description="团队管理指标总数")
+    team_completed: int = Field(default=0, description="团队管理指标已完成数")
+    business_total: int = Field(default=0, description="业务/战略指标总数")
+    business_completed: int = Field(default=0, description="业务/战略指标已完成数")
+
+
 class SelfEvalListOutSchema(BaseModel):
     """自评列表整体响应：`dept_id` 与分组列表。"""
 
     dept_id: int | None = Field(default=None, description="实际返回的部门ID")
     dept_name: str = Field(default="", description="部门名称")
     period_code: str = Field(default="", description="周期编码")
-    overall_status: str = Field(default="draft", description="整表状态（取最高档）")
+    record_id: int | None = Field(default=None, description="自评主记录ID")
+    overall_status: str = Field(default="locked", description="整体状态（locked/self_evaluating/submitted/rejected/archived）")
+    contract_no: str = Field(default="", description="合约编号")
+    contract_status: str = Field(default="", description="合约状态标签")
+    party_b_name: str = Field(default="", description="签约乙方（部门负责人）")
+    emt_name: str = Field(default="", description="分管 EMT")
+    finance_uploaded: bool = Field(default=False, description="财务指标已上传")
+    hrbp_uploaded: bool = Field(default=False, description="团队管理指标已上传")
+    assistant_uploaded: bool = Field(default=False, description="业务/战略指标已上传")
+    can_save: bool = Field(default=False, description="当前身份是否可保存草稿")
+    can_submit: bool = Field(default=False, description="当前身份是否可提交初审（仅被考核人/乙方）")
+    role_codes: list[str] = Field(default_factory=list, description="当前用户在本科室的评价角色编码")
+    is_admin: bool = Field(default=False, description="是否系统管理员")
+    upload_types: list[str] = Field(default_factory=list, description="当前身份可上传的维度（finance/hrbp/assistant）")
     index_write_types: list[str] | None = Field(
         default=None, description="当前身份可写的指标类型；None 表示不限（被考核人/编制人/运营/管理员）"
     )
-    can_submit: bool = Field(default=False, description="当前身份是否可提交/发起评审（仅被考核人本人、运营或管理员）")
+    visible_types: list[str] | None = Field(
+        default=None, description="当前身份可见的指标类型；None 表示不限（财务/人力BP 强制行级过滤）"
+    )
     evaluation_launched: bool = Field(
         default=False, description="该部门本期是否已发起考核；未发起时完成情况录入只读"
     )
     evidence_contract_version: str = Field(
         default="data-collection-evidence/v1", description="P6 证据包契约版本"
     )
+    progress: SelfEvalProgressSchema = Field(default_factory=SelfEvalProgressSchema, description="三方并行填报进度")
     groups: list[SelfEvalGroupSchema] = Field(default_factory=list, description="按类别分组")
+
+
+class SelfEvalUploadSchema(SelfEvalBatchSaveSchema):
+    """上传入参：先保存当前填报，再按角色标记对应维度已上传。"""
+
+    upload_type: Literal["finance", "hrbp", "assistant"] = Field(..., description="上传维度")
 
 
 class SelfEvalHistorySchema(BaseModel):
@@ -208,6 +244,7 @@ class InitialReviewApproveSchema(BaseModel):
     dept_id: int = Field(..., ge=1, description="部门ID")
     period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
     scores: list[InitialReviewScoreItemSchema] = Field(..., min_length=1, description="初审打分；至少一项")
+    audit_comment: str = Field(default="", max_length=5000, description="总初审意见")
 
 
 class InitialReviewRejectSchema(BaseModel):
@@ -221,46 +258,146 @@ class InitialReviewRejectSchema(BaseModel):
 class InitialReviewItemSchema(BaseModel):
     """初审明细行：自评快照 + 初审打分。"""
 
-    self_eval_id: int = Field(description="自评记录ID")
+    self_eval_id: int | None = Field(default=None, description="自评记录ID")
     contract_target_id: int | None = Field(default=None, description="合约指标明细ID")
+    index_code: str = Field(default="", description="指标编号")
     index_name: str = Field(description="指标名称")
     index_category: str = Field(default="", description="指标类别")
+    attribute: str = Field(default="", description="指标属性")
+    annual_target: str = Field(default="", description="签约目标值")
     weight: Decimal = Field(default=Decimal("0"), description="权重")
     cap_score: Decimal | None = Field(default=None, description="赋分上限")
     progress_grade: str = Field(default="not_started", description="自评进度档位")
     self_score: Decimal = Field(default=Decimal("0"), description="自评档位换算分")
-    completion_description: str = Field(default="", description="完成情况说明")
+    actual_value: str = Field(default="", description="自评完成情况")
+    completion_description: str = Field(default="", description="佐证材料与自评说明")
+    attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="佐证附件")
     next_quarter_plan: str = Field(default="", description="下季度改进计划")
-    review_score: Decimal = Field(default=Decimal("0"), description="初审单项分（未打分为 0）")
-    review_weighted_score: Decimal = Field(default=Decimal("0"), description="初审加权得分 = 单项分×权重/100")
-    review_note: str = Field(default="", description="初审备注")
+    review_score: Decimal = Field(default=Decimal("0"), description="单项初审得分（未打分为 0）")
+    review_weighted_score: Decimal = Field(default=Decimal("0"), description="自动计算得分")
+    review_note: str = Field(default="", description="初审情况说明")
 
 
 class InitialReviewGroupSchema(BaseModel):
     """初审按部门聚合。"""
 
+    audit_id: int | None = Field(default=None, description="初审记录ID")
     dept_id: int = Field(description="部门ID")
     dept_name: str = Field(default="", description="部门名称")
     period_code: str = Field(description="周期编码")
+    audit_status: str = Field(default="pending", description="初审状态")
     submit_time: str | None = Field(default=None, description="最晚提交时间")
+    contract_no: str = Field(default="", description="合约编号")
+    party_b_name: str = Field(default="", description="签约乙方")
+    emt_name: str = Field(default="", description="分管 EMT")
+    auditor_name: str = Field(default="", description="初审人")
+    audited_at: str | None = Field(default=None, description="初审完成时间")
+    audit_comment: str = Field(default="", description="总初审意见")
+    pushed_to_calibration_at: str | None = Field(default=None, description="提交校准时间")
     items: list[InitialReviewItemSchema] = Field(default_factory=list, description="明细")
-    weighted_score: Decimal = Field(default=Decimal("0"), description="总分（按权重 100 归一）")
-    no_team_score: Decimal = Field(default=Decimal("0"), description="不含团队管理指标得分（剔除后同比还原权重）")
+    weighted_score: Decimal = Field(default=Decimal("0"), description="初审综合总分")
+    no_team_score: Decimal = Field(default=Decimal("0"), description="不含团队管理指标得分")
     total_weight: Decimal = Field(default=Decimal("0"), description="权重合计（校验是否 100%）")
+
+
+class InitialReviewQueryParam(BaseModel):
+    """初审列表查询条件。"""
+
+    period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    status: str | None = Field(default=None, max_length=30, description="初审状态；为空=全部")
+    keyword: str | None = Field(default=None, max_length=100, description="部门关键词")
+
+
+class InitialReviewStatsSchema(BaseModel):
+    """初审统计卡。"""
+
+    pending: int = Field(default=0, description="待初审")
+    audit_passed_pending_submit: int = Field(default=0, description="已初审待提交")
+    rejected: int = Field(default=0, description="已驳回待修改")
+
+
+class InitialReviewModifySchema(BaseModel):
+    """已初审待提交阶段的修改入参。"""
+
+    audit_id: int = Field(..., ge=1, description="初审记录ID")
+    scores: list[InitialReviewScoreItemSchema] = Field(..., min_length=1, description="初审打分")
+    audit_comment: str = Field(default="", max_length=5000, description="总初审意见")
+
+
+class InitialReviewSubmitCalibrationSchema(BaseModel):
+    """提交校准入参；不传 audit_ids 时批量推送当前周期全部已初审待提交记录。"""
+
+    period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    audit_ids: list[int] = Field(default_factory=list, description="初审记录ID列表")
+
+
+class CalibrationIndicatorSchema(BaseModel):
+    """校准右侧指标明细（只读）。"""
+
+    index_code: str = Field(default="", description="指标编号")
+    index_name: str = Field(default="", description="指标名称")
+    index_category: str = Field(default="", description="指标类型")
+    annual_target: str = Field(default="", description="目标值")
+    actual_value: str = Field(default="", description="自评完成情况")
+    initial_item_score: Decimal = Field(default=Decimal("0"), description="初评单项得分")
+    calculated_score: Decimal = Field(default=Decimal("0"), description="自动计算得分")
+    initial_comment: str = Field(default="", description="初审说明")
+
+
+class CalibrationItemSchema(BaseModel):
+    """经营合约校准行。"""
+
+    id: int = Field(description="校准/初审记录ID")
+    audit_id: int = Field(description="初审记录ID")
+    dept_id: int = Field(description="部门ID")
+    dept_name: str = Field(default="", description="部门名称")
+    period_code: str = Field(default="", description="周期编码")
+    party_b_name: str = Field(default="", description="签约乙方")
+    emt_name: str = Field(default="", description="分管 EMT")
+    initial_score: Decimal = Field(default=Decimal("0"), description="初评得分")
+    calibration_delta: Decimal | None = Field(default=None, description="校准调分值")
+    calibration_note: str = Field(default="", description="校准说明")
+    calibrated_score: Decimal | None = Field(default=None, description="校准后总分")
+    calibration_status: str = Field(default="pending_calibration", description="校准状态")
+    calibrated_by_name: str = Field(default="", description="校准人")
+    calibrated_at: DateTimeStr | None = Field(default=None, description="校准时间")
+    indicators: list[CalibrationIndicatorSchema] = Field(default_factory=list, description="指标明细")
+
+
+class CalibrationQueryParam(BaseModel):
+    """校准列表查询条件。"""
+
+    period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    status: str | None = Field(default=None, max_length=30, description="校准状态；为空=全部")
+    keyword: str | None = Field(default=None, max_length=100, description="部门/乙方关键词")
+
+
+class CalibrationUpdateSchema(BaseModel):
+    """校准调分与说明。"""
+
+    calibration_delta: Decimal | None = Field(default=None, description="校准调分值；提交时必填")
+    calibration_note: str = Field(default="", max_length=2000, description="校准说明（选填）")
 
 
 class ScoreIndicatorDetailSchema(BaseModel):
     """得分评审指标快照。"""
 
     target_id: int | None = Field(default=None, description="合约指标明细ID（稳定标识）")
+    index_code: str = Field(default="", max_length=100, description="指标编号快照")
     name: str = Field(default="", max_length=500, description="指标名称")
     type: str = Field(default="", max_length=100, description="指标类型")
+    attribute: str = Field(default="", max_length=30, description="指标属性")
+    annual_target: str = Field(default="", max_length=500, description="签约目标值")
+    actual_value: str = Field(default="", max_length=5000, description="自评实际完成情况")
+    self_comment: str = Field(default="", max_length=5000, description="佐证材料与自评说明")
+    attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="佐证附件")
     weight: Decimal = Field(default=Decimal("0"), ge=0, le=100, description="权重（百分数）")
     cap_score: Decimal | None = Field(default=None, description="赋分上限")
-    base_score: Decimal = Field(default=Decimal("0"), description="基础分")
+    base_score: Decimal = Field(default=Decimal("0"), description="单项初审得分（百分制）")
     adjust_score: Decimal = Field(default=Decimal("0"), description="细项校正分")
     adjust_reason: str = Field(default="", max_length=2000, description="校正原因")
-    initial_comment: str = Field(default="", max_length=2000, description="初审评价意见（与校正原因分开留存）")
+    initial_comment: str = Field(default="", max_length=2000, description="初审情况说明")
+    calculated_score: Decimal | None = Field(default=None, description="自动计算得分")
 
 
 class ScoreAdjustPairSchema(BaseModel):
@@ -338,38 +475,72 @@ class PresentationJudgeScoreSchema(BaseModel):
 
 
 class PresentationSaveSchema(BaseModel):
-    """述职打分保存入参（按 dept + period upsert）。"""
+    """述职得分录入（管理员）。原始分/去极值分可直接录入，也可沿用评委打分计算。"""
 
-    dept_id: int = Field(..., ge=1, description="部门ID")
+    dept_id: int = Field(..., ge=1, description="部门/签约组织ID")
     period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
-    judge_scores: list[PresentationJudgeScoreSchema] = Field(..., min_length=1, description="评委打分；至少一位")
-    overall_comment: str = Field(default="", max_length=5000, description="总体评价")
+    presenter_name: str = Field(default="", max_length=100, description="述职人姓名（缺省取部门负责人）")
+    goal_raw_score: Decimal | None = Field(default=None, ge=0, le=150, description="目标达成分（原始）")
+    team_raw_score: Decimal | None = Field(default=None, ge=0, le=150, description="组织与团队建设分（原始）")
+    ai_raw_score: Decimal | None = Field(default=None, ge=0, le=150, description="AI建设分（原始）")
+    goal_trimmed_score: Decimal | None = Field(default=None, ge=0, le=150, description="目标达成分（去极值）")
+    team_trimmed_score: Decimal | None = Field(default=None, ge=0, le=150, description="组织与团队建设分（去极值）")
+    ai_trimmed_score: Decimal | None = Field(default=None, ge=0, le=150, description="AI建设分（去极值）")
+    remark: str = Field(default="", max_length=5000, description="备注")
+    judge_scores: list[PresentationJudgeScoreSchema] = Field(default_factory=list, description="评委打分（兼容旧录入）")
+    overall_comment: str = Field(default="", max_length=5000, description="总体评价（兼容旧字段）")
 
 
 class PresentationQueryParam(BaseModel):
-    """述职打分查询条件。"""
+    """述职得分查询条件。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
-    dept_id: int | None = Field(default=None, ge=1, description="部门ID")
+    dept_id: int | None = Field(default=None, ge=1, description="部门/签约组织ID")
+    org_type: str | None = Field(default=None, max_length=50, description="组织类型")
+    keyword: str | None = Field(default=None, max_length=100, description="述职人/部门关键词")
 
 
 class PresentationScoreItemSchema(BaseSchema):
-    """述职打分响应。"""
+    """述职得分台账行。"""
 
     period_id: int = Field(description="周期ID")
     period_code: str = Field(default="", description="周期编码")
-    dept_id: int = Field(description="部门ID")
+    dept_id: int = Field(description="部门/签约组织ID")
     dept_name: str = Field(default="", description="部门名称")
+    contract_org_id: int | None = Field(default=None, description="签约组织ID")
+    contract_org_name: str = Field(default="", description="签约组织名称")
     presenter_id: int | None = Field(default=None, description="述职人ID")
     presenter_name: str = Field(default="", description="述职人姓名")
     org_type: str = Field(default="", description="组织类型")
-    judge_scores: list[PresentationJudgeScoreSchema] = Field(default_factory=list, description="评委打分")
-    goal_trimmed_score: Decimal = Field(default=Decimal("0"), description="目标达成去极值分")
-    team_trimmed_score: Decimal = Field(default=Decimal("0"), description="团队建设去极值分")
-    ai_trimmed_score: Decimal = Field(default=Decimal("0"), description="AI 建设去极值分")
-    final_score: Decimal = Field(default=Decimal("0"), description="综合得分")
-    overall_comment: str | None = Field(default=None, description="总体评价")
-    status: str = Field(default="draft", description="状态")
+    goal_raw_score: Decimal = Field(default=Decimal("0"), description="目标达成分（原始）")
+    goal_trimmed_score: Decimal = Field(default=Decimal("0"), description="目标达成分（去极值）")
+    team_raw_score: Decimal = Field(default=Decimal("0"), description="组织与团队建设分（原始）")
+    team_trimmed_score: Decimal = Field(default=Decimal("0"), description="组织与团队建设分（去极值）")
+    ai_raw_score: Decimal = Field(default=Decimal("0"), description="AI建设分（原始）")
+    ai_trimmed_score: Decimal = Field(default=Decimal("0"), description="AI建设分（去极值）")
+    overall_avg_score: Decimal = Field(default=Decimal("0"), description="整体平均分")
+    final_score: Decimal = Field(default=Decimal("0"), description="综合得分（兼容旧字段）")
+    remark: str = Field(default="", description="备注")
+    overall_comment: str | None = Field(default=None, description="总体评价（兼容旧字段）")
+    judge_scores: list[PresentationJudgeScoreSchema] = Field(default_factory=list, description="评委打分（历史）")
+    status: str = Field(default="pending", description="状态（pending/recorded）")
+
+
+class PresentationStatsSchema(BaseModel):
+    """述职统计卡。"""
+
+    total_orgs: int = Field(default=0, description="应述职组织数")
+    recorded: int = Field(default=0, description="已归集述职得分")
+    average_score: Decimal = Field(default=Decimal("0"), description="全公司整体平均分")
+    missing: int = Field(default=0, description="待补录组织")
+
+
+class PresentationImportResultSchema(BaseModel):
+    """述职 Excel 导入结果。"""
+
+    created: int = Field(default=0, description="新增条数")
+    updated: int = Field(default=0, description="覆盖更新条数")
+    skipped: list[str] = Field(default_factory=list, description="未匹配或跳过的行")
 
 
 class CrossDimensionScoreSchema(BaseModel):
@@ -432,11 +603,52 @@ class CrossReviewSubmissionSchema(BaseSchema):
     reviewed_time: str | None = Field(default=None, description="提交时间")
 
 
+class CrossReviewMatrixRowSchema(BaseModel):
+    """互评关系矩阵一行：评价部门可评价的被评部门。"""
+
+    rater_id: int = Field(description="评价部门ID")
+    target_ids: list[int] = Field(default_factory=list, description="被评部门ID列表")
+
+
+class CrossReviewConfigDeptSchema(BaseModel):
+    """互评配置页可选部门。"""
+
+    id: int = Field(description="部门ID")
+    name: str = Field(description="部门名称")
+    head_name: str = Field(default="", description="部门负责人")
+
+
+class CrossReviewConfigOutSchema(BaseModel):
+    """跨部门互评管理员配置。"""
+
+    period_code: str = Field(default="", description="考核周期编码")
+    enabled: bool = Field(default=False, description="是否开启演练")
+    peer_weight: int = Field(default=0, description="计入组织绩效汇总权重（%）")
+    anonymous: bool = Field(default=True, description="匿名评议保护")
+    trim_extremes: bool = Field(default=True, description="去极值均分算法")
+    dimensions: list[CrossReviewDimensionSchema] = Field(default_factory=list, description="评分维度模板")
+    matrix: list[CrossReviewMatrixRowSchema] = Field(default_factory=list, description="互评关系矩阵")
+    depts: list[CrossReviewConfigDeptSchema] = Field(default_factory=list, description="可选评价部门")
+
+
+class CrossReviewConfigUpdateSchema(BaseModel):
+    """跨部门互评配置保存入参。"""
+
+    period_code: str | None = Field(default=None, max_length=20, description="考核周期编码；为空取当前周期")
+    enabled: bool = Field(default=False, description="是否开启演练")
+    peer_weight: int = Field(default=0, ge=0, le=30, description="计入组织绩效汇总权重（%）")
+    anonymous: bool = Field(default=True, description="匿名评议保护")
+    trim_extremes: bool = Field(default=True, description="去极值均分算法")
+    dimensions: list[CrossReviewDimensionSchema] = Field(default_factory=list, description="评分维度模板")
+    matrix: list[CrossReviewMatrixRowSchema] = Field(default_factory=list, description="互评关系矩阵")
+
+
 class SummaryQueryParam(BaseModel):
     """绩效汇总查询条件（列表与统计共用，保证筛选联动同口径）。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_type: str | None = Field(default=None, max_length=50, description="组织类型")
+    emt_name: str | None = Field(default=None, max_length=100, description="分管EMT")
     keyword: str | None = Field(default=None, max_length=100, description="部门/负责人关键词")
     status: str | None = Field(default=None, max_length=200, description="状态，逗号分隔多个")
     pbc_grade: str | None = Field(default=None, max_length=20, description="PBC 结果")
@@ -455,11 +667,13 @@ class SummaryItemSchema(BaseSchema):
     head_name: str = Field(default="", description="被考核人姓名")
     org_type: str = Field(default="", description="组织类型")
     org_score_range: str = Field(default="", description="组织绩效赋分区间")
+    emt_name: str = Field(default="", description="分管EMT")
     contract_id: int | None = Field(default=None, description="合约ID（计算时点）")
     contract_uuid: str | None = Field(default=None, description="合约UUID快照")
     score_review_id: int | None = Field(default=None, description="得分评审ID（计算时点）")
     presentation_score_id: int | None = Field(default=None, description="述职打分ID（计算时点）")
     contract_final_score: Decimal = Field(default=Decimal("0"), description="合约初评最终分")
+    contract_score_note: str = Field(default="", description="经营合约得分权重还原备注")
     initial_rank: int | None = Field(default=None, description="初评排序")
     no_team_score: Decimal = Field(default=Decimal("0"), description="去掉团队指标得分")
     no_team_rank: int | None = Field(default=None, description="去掉团队指标排序")
@@ -478,11 +692,13 @@ class SummaryItemSchema(BaseSchema):
     coo_final_score: Decimal | None = Field(default=None, description="COO 校准绩效最终得分")
     coo_final_adjusted: Decimal | None = Field(default=None, description="COO 校准最终得分（含 AI 红黑榜调整）")
     coo_capped_score: Decimal | None = Field(default=None, description="COO 校准封顶后系数")
+    coo_capped: bool = Field(default=False, description="COO 校准是否触发赋分区间封顶/保底")
     org_calibrated_score: Decimal | None = Field(default=None, description="组织绩效（经营体单独校准）")
     org_direct_score: Decimal | None = Field(default=None, description="组织绩效（直接结果）")
     ceo_adjust: Decimal = Field(default=Decimal("0"), description="⑤CEO 加减分")
     final_score: Decimal | None = Field(default=None, description="最终组织绩效得分（系数口径）")
     pbc_grade: str | None = Field(default=None, description="PBC 结果")
+    pbc_proposed: str | None = Field(default=None, description="PBC 结果（拟定）")
     pbc_adjust: str | None = Field(default=None, description="PBC 调整")
     rank: int | None = Field(default=None, description="组内排名")
     goal_rank: int | None = Field(default=None, description="目标达成排序")
@@ -495,6 +711,8 @@ class SummaryItemSchema(BaseSchema):
     ceo_reviewed_at: DateTimeStr | None = Field(default=None, description="CEO 核定时间")
     adjustment_records: dict | None = Field(default=None, description="四组调整值与原因快照")
     special_note: str | None = Field(default=None, description="特殊校准说明")
+    coo_sign_comment: str | None = Field(default=None, description="COO 签批意见")
+    ceo_sign_comment: str | None = Field(default=None, description="CEO 签批意见")
     status: str = Field(
         default="calculating",
         description="状态（calculating/coo_reviewed/ceo_reviewed/calibrated/archived/pending_evaluation/not_evaluated）",
@@ -552,6 +770,8 @@ class SummaryCalibrateSchema(BaseModel):
     ceo_adjust_reason: str = Field(default="", max_length=2000, description="CEO 加减分原因")
     # 汇总表「COO 校准最终得分（含 AI 红黑榜调整）」「组织绩效（经营体单独校准）」为人工口径；
     # 留 None 表示沿用自动派生值，显式传值才覆盖（0 也是合法人工值）。
+    pbc_proposed: str | None = Field(default=None, description="PBC 结果（拟定，COO 可调）")
+    pbc_adjust: str | None = Field(default=None, description="PBC 调整（最终结果，CEO 可调）")
     coo_final_adjusted: Decimal | None = Field(default=None, description="COO 校准最终得分（人工覆盖）")
     coo_final_adjust_reason: str = Field(default="", max_length=2000, description="COO 最终得分人工口径原因")
     org_calibrated_score: Decimal | None = Field(default=None, description="组织绩效（经营体单独校准）")

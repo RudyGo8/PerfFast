@@ -41,5 +41,26 @@ export function useReviewOptions() {
     return depts.value.find((item) => item.id === deptId)?.name ?? `#${deptId}`;
   }
 
-  return { periods, depts, loading, loaded, loadOptions, defaultPeriodCode, deptName };
+  /** 完整周期名（带编码），用于宽度充足的上下文栏/工具栏。 */
+  function periodLabel(item: PerfReviewPeriodOption): string {
+    return `${item.name || item.period_code} (${item.period_code})`;
+  }
+
+  /** 紧凑周期名（26H2 · 下半年），用于左侧窄筛选栏。 */
+  function periodShortLabel(item: PerfReviewPeriodOption): string {
+    const shortName = item.name.replace(/^\d{4}年/, "") || item.name;
+    return `${item.period_code} · ${shortName}`;
+  }
+
+  return {
+    periods,
+    depts,
+    loading,
+    loaded,
+    loadOptions,
+    defaultPeriodCode,
+    deptName,
+    periodLabel,
+    periodShortLabel,
+  };
 }

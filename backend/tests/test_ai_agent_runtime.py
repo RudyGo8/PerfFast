@@ -368,13 +368,15 @@ def test_stream_endpoint_returns_sse(test_client, auth_headers, monkeypatch):
             )
             return _Structured(parsed, include_raw=kwargs.get("include_raw", False))
 
-    async def fake_model(db):
-        return _RouteModel(chunks=["答", "案"]), "fake-model"
+    async def fake_models(db):
+        from app.modules.ai.harness.middleware import ModelTarget
+
+        return {"default": ModelTarget("fake-model", "fake", None, "", lambda: _RouteModel(chunks=["答", "案"]), 30, "global_default")}
 
     async def fake_prompt(db):
         return "测试提示词", ""
 
-    monkeypatch.setattr("app.modules.ai.agent.service.load_chat_model", fake_model)
+    monkeypatch.setattr("app.modules.ai.agent.service.load_chat_models", fake_models)
     monkeypatch.setattr("app.modules.ai.agent.service.load_system_prompt", fake_prompt)
     monkeypatch.setattr("app.modules.ai.agent.runner.tool_gateway", _gateway())
 

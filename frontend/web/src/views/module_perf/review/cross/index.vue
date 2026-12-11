@@ -1,228 +1,153 @@
 <!--
-  跨部门互评（P4）：按部门类型 Tab 分组 + 模板化评审表单。
-  部门以紧凑任务列表展示（部门 / 类型 / 负责人 / 评价状态 / 操作），互评维度在全页只说明一次；
-  顶部展示已评价进度，我的提交记录默认折叠。维度模板与部门数据均由后端返回，等级四档。
+  跨部门互评（P7 预留模块，1210 原型管理员配置态）：
+  - 本期默认关闭，权重 0%，下游组织绩效汇总忽略；
+  - 仅系统管理员可见配置态，其余角色菜单隐藏，直访显示 403；
+  - 配置权重、匿名/去极值规则、评分维度模板与上下游部门互评关系矩阵。
 -->
 <template>
-  <div class="fa-full-height">
-    <FaSearchBar
-      :items="searchItems"
-      :span="4"
-      :show-search="false"
-      :show-reset="false"
-      class="shrink-0"
-    >
-      <template #period>
-        <ElSelect
-          v-model="periodCode"
-          class="w-full"
-          :placeholder="t('module_perf.crossReview.filterPeriod')"
-          :loading="optionsLoading"
-        >
-          <ElOption
-            v-for="item in periods"
-            :key="item.period_code"
-            :label="item.name || item.period_code"
-            :value="item.period_code"
-          />
-        </ElSelect>
-      </template>
-      <template #keyword>
-        <ElInput
-          v-model="keyword"
-          class="w-full"
-          clearable
-          :placeholder="t('module_perf.crossReview.searchPlaceholder')"
-        />
-      </template>
-      <template #actions>
-        <ElTooltip :content="t('module_perf.crossReview.desc')" placement="top">
-          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.crossReview.title')" />
-        </ElTooltip>
-        <ElButton :icon="Refresh" :loading="loading" @click="loadAll">{{
-          t("module_perf.pageState.refresh")
-        }}</ElButton>
-      </template>
-    </FaSearchBar>
+  <div class="cross-page">
+    <div v-if="!isAdmin" class="blocked-box">
+      <h2>{{ t("module_perf.crossReview.forbiddenTitle") }}</h2>
+      <p>{{ t("module_perf.crossReview.forbiddenHint") }}</p>
+      <p class="blocked-sub">{{ t("module_perf.crossReview.forbiddenSub") }}</p>
+    </div>
 
-    <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
-      <!-- 卡片头：标题 + 互评维度（全页只展示一次）+ 已评价进度 -->
-      <div
-        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--el-border-color-lighter) px-4 py-2.5"
-      >
-        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <b class="text-sm">{{ t("module_perf.crossReview.title") }}</b>
-          <span v-if="dimensionLine" class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.crossReview.dimensions") }}：{{ dimensionLine }}
-          </span>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <span class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.crossReview.reviewed") }} {{ reviewedCount }} / {{ depts.length }}
-          </span>
-          <ElProgress
-            :percentage="reviewPercent"
-            :show-text="false"
-            :stroke-width="6"
-            style="width: 120px"
-          />
-        </div>
-      </div>
-
-      <ElTabs v-model="activeType" class="fa-tabs-fill min-h-0 flex-1 px-4">
-        <ElTabPane
-          v-for="tab in DEPT_TYPE_TABS"
-          :key="tab.value"
-          :label="tab.label"
-          :name="tab.value"
-        >
-          <!-- 只渲染当前 Tab 的表格：此前 4 个面板各挂一张完整表格，DOM 与渲染开销翻 4 倍 -->
-          <div v-if="activeType === tab.value" class="flex min-h-0 flex-1 flex-col pb-3">
-            <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-2">
-              <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
-              <ElButton size="small" type="primary" plain class="mt-2" @click="loadAll">
-                {{ t("module_perf.pageState.retry") }}
-              </ElButton>
-            </ElAlert>
-
-            <FaTable
-              :loading="loading"
-              row-key="dept_id"
-              :data="filteredDepts"
-              :columns="columns"
-              :empty-text="t('module_perf.crossReview.empty')"
-            >
-              <template #status="{ row }">
-                <ElTag size="small" :type="row.reviewed ? 'success' : 'info'" effect="plain">
-                  {{
-                    row.reviewed
-                      ? t("module_perf.crossReview.reviewed")
-                      : t("module_perf.crossReview.pending")
-                  }}
-                </ElTag>
-              </template>
-              <template #operation="{ row }">
-                <ElButton
-                  v-if="!row.reviewed"
-                  v-hasPerm="'module_perf:review:cross'"
-                  link
-                  type="primary"
-                  @click="openReview(row)"
-                >
-                  {{ t("module_perf.crossReview.fill") }}
-                </ElButton>
-                <span v-else class="text-xs text-(--el-text-color-secondary)">—</span>
-              </template>
-            </FaTable>
-          </div>
-        </ElTabPane>
-      </ElTabs>
-    </ElCard>
-
-    <!-- 我的提交记录：默认折叠，展开后按维度展示已提交等级 -->
-    <ElCard class="fa-card-xs mt-3 shrink-0" :body-style="{ padding: '0 16px' }">
-      <ElCollapse v-model="openSubmissions" class="borderless-collapse">
-        <ElCollapseItem name="submissions">
-          <template #title>
-            <span class="flex items-center gap-2">
-              <b class="text-sm font-medium">
-                {{ t("module_perf.crossReview.submissionTitle") }}
-              </b>
-              <ElTag size="small" type="info">{{ submissions.length }}</ElTag>
-            </span>
-          </template>
-          <ElEmpty
-            v-if="submissions.length === 0"
-            :image-size="60"
-            :description="t('module_perf.crossReview.emptySubmissions')"
-          />
-          <ElTable v-else :data="submissions" size="small" max-height="320">
-            <ElTableColumn
-              prop="dept_name"
-              :label="t('module_perf.crossReview.col.dept')"
-              min-width="160"
-            />
-            <ElTableColumn :label="t('module_perf.crossReview.col.reviewedAt')" width="180">
-              <template #default="{ row }">{{ formatDateTime(row.reviewed_time) }}</template>
-            </ElTableColumn>
-            <ElTableColumn
-              v-for="dim in template"
-              :key="dim.code"
-              :label="dim.name"
-              width="110"
-              align="center"
-            >
-              <template #default="{ row }">
-                <ElTag size="small" :type="gradeTagType(levelOf(row, dim.code))" effect="plain">
-                  {{ gradeLabel(levelOf(row, dim.code)) }}
-                </ElTag>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn
-              :label="t('module_perf.crossReview.col.remark')"
-              min-width="200"
-              show-overflow-tooltip
-            >
-              <template #default="{ row }">{{ row.remark || "—" }}</template>
-            </ElTableColumn>
-          </ElTable>
-        </ElCollapseItem>
-      </ElCollapse>
-    </ElCard>
-
-    <FaDialog
-      v-model="dialogVisible"
-      :title="
-        activeDept
-          ? `${activeDept.dept_name} · ${t('module_perf.crossReview.formTitle')}`
-          : t('module_perf.crossReview.formTitle')
-      "
-      width="620px"
-    >
-      <div class="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.crossReview.formHint") }}
-        </div>
-        <div
-          v-for="dim in template"
-          :key="dim.code"
-          class="flex items-center gap-3 rounded-md border border-(--el-border-color-lighter) p-3"
-        >
-          <div class="flex-1">
-            <div class="text-sm font-medium">{{ dim.name }}</div>
-            <div class="mt-0.5 text-xs text-(--el-text-color-secondary)">{{ dim.description }}</div>
-          </div>
-          <ElSelect v-model="grades[dim.code]" style="width: 128px">
-            <ElOption
-              v-for="opt in GRADE_OPTIONS"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </ElSelect>
-        </div>
+    <div v-else v-loading="loading" class="cross-container">
+      <div class="page-header">
         <div>
-          <div class="mb-1 text-sm">{{ t("module_perf.crossReview.col.remark") }}</div>
-          <ElInput
-            v-model="remark"
-            type="textarea"
-            :rows="3"
-            :placeholder="t('module_perf.crossReview.remarkPlaceholder')"
-          />
+          <h1>{{ t("module_perf.crossReview.pageTitle") }}</h1>
+          <p>{{ t("module_perf.crossReview.pageDesc") }}</p>
         </div>
-      </div>
-      <template #footer>
-        <ElButton @click="dialogVisible = false">{{ t("common.cancel") }}</ElButton>
-        <ElButton
-          v-hasPerm="'module_perf:review:cross'"
-          type="primary"
-          :loading="submitting"
-          @click="handleSubmit"
-        >
-          {{ t("module_perf.crossReview.submit") }}
+        <ElButton type="primary" :loading="saving" @click="handleSave">
+          {{ t("module_perf.crossReview.save") }}
         </ElButton>
+      </div>
+
+      <ElAlert v-if="error" type="error" :closable="false" show-icon class="mb-3">
+        <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
+        <div class="flex flex-wrap items-center gap-2">
+          <span>{{ t("module_perf.pageState.errorDesc") }}</span>
+          <ElButton size="small" type="primary" plain @click="loadConfig">
+            {{ t("module_perf.pageState.retry") }}
+          </ElButton>
+        </div>
+      </ElAlert>
+
+      <template v-else>
+        <div class="status-banner" :class="enabled ? 'on' : 'off'">
+          <div>
+            <strong>{{
+              enabled
+                ? t("module_perf.crossReview.moduleOn")
+                : t("module_perf.crossReview.moduleOff")
+            }}</strong>
+            <div class="banner-sub">
+              {{
+                enabled
+                  ? t("module_perf.crossReview.moduleOnHint", { weight: peerWeight })
+                  : t("module_perf.crossReview.moduleOffHint")
+              }}
+            </div>
+          </div>
+          <ElButton @click="toggleModule">
+            {{
+              enabled
+                ? t("module_perf.crossReview.toggleOff")
+                : t("module_perf.crossReview.toggleOn")
+            }}
+          </ElButton>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <h2>{{ t("module_perf.crossReview.weightTitle") }}</h2>
+            <div class="form-row">
+              <div>
+                <strong>{{ t("module_perf.crossReview.weightLabel") }}</strong>
+                <div class="desc">{{ t("module_perf.crossReview.weightDesc") }}</div>
+              </div>
+              <div class="weight-input">
+                <ElInputNumber
+                  v-model="peerWeight"
+                  :min="0"
+                  :max="30"
+                  :precision="0"
+                  :disabled="!enabled"
+                  controls-position="right"
+                />
+                <span>%</span>
+              </div>
+            </div>
+            <div class="form-row">
+              <div>
+                <strong>{{ t("module_perf.crossReview.anonymousTitle") }}</strong>
+                <div class="desc">{{ t("module_perf.crossReview.anonymousDesc") }}</div>
+              </div>
+              <ElCheckbox v-model="anonymous" />
+            </div>
+            <div class="form-row">
+              <div>
+                <strong>{{ t("module_perf.crossReview.trimTitle") }}</strong>
+                <div class="desc">{{ t("module_perf.crossReview.trimDesc") }}</div>
+              </div>
+              <ElCheckbox v-model="trimExtremes" />
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>
+              <span>{{ t("module_perf.crossReview.dimensionsTitle") }}</span>
+              <span class="muted">{{
+                t("module_perf.crossReview.dimensionsTotal", { total: dimensionTotal })
+              }}</span>
+            </h2>
+            <div v-for="dimension in dimensions" :key="dimension.code" class="form-row">
+              <div>
+                <strong>{{ dimension.name }}</strong>
+                <div class="desc">{{ dimension.description }}</div>
+              </div>
+              <span class="dimension-weight">{{ dimension.weight }}%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel matrix-panel">
+          <h2>
+            <span>{{ t("module_perf.crossReview.matrixTitle") }}</span>
+            <span class="muted">{{ t("module_perf.crossReview.matrixHint") }}</span>
+          </h2>
+          <div class="table-wrap">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th>{{ t("module_perf.crossReview.matrixRater") }}</th>
+                  <th v-for="dept in depts" :key="dept.id">{{ dept.name }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="dept in depts" :key="dept.id">
+                  <td class="dept-col">{{ dept.name }}</td>
+                  <td
+                    v-for="target in depts"
+                    :key="target.id"
+                    :class="{ 'self-cell': dept.id === target.id }"
+                  >
+                    <span v-if="dept.id === target.id">{{
+                      t("module_perf.crossReview.selfCell")
+                    }}</span>
+                    <ElCheckbox
+                      v-else
+                      :model-value="isChecked(dept.id, target.id)"
+                      @change="toggleTarget(dept.id, target.id)"
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </template>
-    </FaDialog>
+    </div>
   </div>
 </template>
 
@@ -232,283 +157,317 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { QuestionFilled, Refresh } from "@element-plus/icons-vue";
-import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
+import { useUserStore } from "@stores";
 import PerfReviewAPI, {
-  type CrossReviewLevel,
-  type PerfCrossReviewDept,
+  type PerfCrossReviewConfig,
   type PerfCrossReviewDimension,
-  type PerfCrossReviewSubmission,
+  type PerfCrossReviewMatrixRow,
 } from "@/api/module_perf/review";
-import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
-import FaTable from "@/components/tables/fa-table/index.vue";
-import type { ColumnOption } from "@/types/component";
-import FaDialog from "@/components/modal/fa-dialog/index.vue";
-import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
-import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
-/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
-const searchItems = computed<SearchFormItem[]>(() => [
-  { key: "period", label: "" },
-  { key: "keyword", label: "" },
-]);
+const userStore = useUserStore();
+const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
 
-const DEPT_TYPE_TABS = [
-  { value: "all", label: t("module_perf.crossReview.tab.all") },
-  { value: "经营体", label: t("module_perf.crossReview.tab.business") },
-  { value: "一级部门", label: t("module_perf.crossReview.tab.firstLevel") },
-  { value: "特殊二级部门", label: t("module_perf.crossReview.tab.specialSecond") },
-];
-
-const GRADE_OPTIONS: Array<{ value: CrossReviewLevel; label: string }> = [
-  { value: "excellent", label: t("module_perf.crossReview.level.excellent") },
-  { value: "good", label: t("module_perf.crossReview.level.good") },
-  { value: "qualified", label: t("module_perf.crossReview.level.qualified") },
-  { value: "needs_improvement", label: t("module_perf.crossReview.level.needsImprovement") },
-];
-const GRADE_LABELS = new Map(GRADE_OPTIONS.map((item) => [item.value, item.label]));
-
-const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
-const periodCode = ref("");
-const keyword = ref("");
-const activeType = ref("all");
-const template = ref<PerfCrossReviewDimension[]>([]);
-const depts = ref<PerfCrossReviewDept[]>([]);
-const submissions = ref<PerfCrossReviewSubmission[]>([]);
 const loading = ref(false);
+const saving = ref(false);
 const error = ref(false);
-/** 模板在周期内不变，只在首次进入或手动刷新时拉取 */
-let templateLoaded = false;
-/** 初始化期间 periodCode 的赋值不应触发重复加载 */
-let initialized = false;
+const periodCode = ref("");
+const enabled = ref(false);
+const peerWeight = ref(0);
+const anonymous = ref(true);
+const trimExtremes = ref(true);
+const dimensions = ref<PerfCrossReviewDimension[]>([]);
+const depts = ref<PerfCrossReviewConfig["depts"]>([]);
+const matrix = ref<PerfCrossReviewMatrixRow[]>([]);
 
-/** 我的提交记录默认折叠 */
-const openSubmissions = ref<string[]>([]);
-
-const dialogVisible = ref(false);
-const activeDept = ref<PerfCrossReviewDept>();
-const grades = reactive<Record<string, CrossReviewLevel>>({});
-const remark = ref("");
-const submitting = ref(false);
-
-const filteredDepts = computed(() => {
-  const type = activeType.value;
-  if (type === "all") return depts.value;
-  return depts.value.filter((dept) => dept.dept_type === type);
-});
-const reviewedCount = computed(() => depts.value.filter((dept) => dept.reviewed).length);
-const reviewPercent = computed(() =>
-  depts.value.length ? Math.round((reviewedCount.value / depts.value.length) * 100) : 0
-);
-/** 互评维度全页只说明一次，避免每行重复 */
-const dimensionLine = computed(() =>
-  template.value.map((dim) => `${dim.name} ${dim.weight}%`).join(" · ")
+const dimensionTotal = computed(() =>
+  dimensions.value.reduce((sum, item) => sum + Number(item.weight || 0), 0)
 );
 
-const columns = computed<ColumnOption[]>(() => [
-  {
-    prop: "dept_name",
-    label: t("module_perf.crossReview.col.deptName"),
-    minWidth: 200,
-    showOverflowTooltip: true,
-    formatter: (row: PerfCrossReviewDept) => row.dept_name || "—",
-  },
-  {
-    prop: "dept_type",
-    label: t("module_perf.crossReview.col.deptType"),
-    width: 130,
-    formatter: (row: PerfCrossReviewDept) => row.dept_type || "—",
-  },
-  {
-    prop: "head_name",
-    label: t("module_perf.crossReview.col.head"),
-    minWidth: 140,
-    formatter: (row: PerfCrossReviewDept) => row.head_name || "—",
-  },
-  {
-    prop: "status",
-    label: t("module_perf.crossReview.col.status"),
-    width: 120,
-    useSlot: true,
-  },
-  {
-    prop: "reviewed_time",
-    label: t("module_perf.crossReview.col.reviewedAt"),
-    width: 170,
-    formatter: (row: PerfCrossReviewDept) =>
-      row.reviewed ? formatDateTime(row.reviewed_time) : "—",
-  },
-  {
-    prop: "operation",
-    label: t("module_perf.crossReview.col.operation"),
-    width: 110,
-    align: "center" as const,
-    useSlot: true,
-  },
-]);
-
-function formatDateTime(value?: string | null) {
-  return value ? formatToDateTime(value) : "—";
+function applyConfig(data: PerfCrossReviewConfig) {
+  periodCode.value = data.period_code;
+  enabled.value = Boolean(data.enabled);
+  peerWeight.value = Number(data.peer_weight ?? 0);
+  anonymous.value = Boolean(data.anonymous);
+  trimExtremes.value = Boolean(data.trim_extremes);
+  dimensions.value = data.dimensions ?? [];
+  depts.value = data.depts ?? [];
+  matrix.value = (data.matrix ?? []).map((row) => ({
+    rater_id: row.rater_id,
+    target_ids: [...(row.target_ids ?? [])],
+  }));
 }
 
-function gradeLabel(level?: string) {
-  return GRADE_LABELS.get(level as CrossReviewLevel) ?? level ?? "—";
+function rowOf(raterId: number) {
+  let row = matrix.value.find((item) => item.rater_id === raterId);
+  if (!row) {
+    row = { rater_id: raterId, target_ids: [] };
+    matrix.value.push(row);
+  }
+  return row;
 }
 
-function gradeTagType(level?: string) {
-  return level === "excellent"
-    ? "success"
-    : level === "good"
-      ? "primary"
-      : level === "needs_improvement"
-        ? "danger"
-        : "info";
+function isChecked(raterId: number, targetId: number) {
+  return rowOf(raterId).target_ids.includes(targetId);
 }
 
-function levelOf(row: PerfCrossReviewSubmission, code: string) {
-  return row.dimension_scores?.find((item) => item.code === code)?.level;
+function toggleTarget(raterId: number, targetId: number) {
+  const row = rowOf(raterId);
+  const index = row.target_ids.indexOf(targetId);
+  if (index >= 0) row.target_ids.splice(index, 1);
+  else row.target_ids.push(targetId);
 }
 
-/** 请求序号：快速切换周期/关键词时，只允许最新一轮响应落到页面 */
-let requestSeq = 0;
-
-async function loadTemplate(force = false) {
-  if (templateLoaded && !force) return;
-  const res = await PerfReviewAPI.listCrossReviewTemplate();
-  template.value = res.data.data ?? [];
-  templateLoaded = true;
+function toggleModule() {
+  enabled.value = !enabled.value;
+  if (enabled.value && peerWeight.value <= 0) peerWeight.value = 10;
+  if (!enabled.value) peerWeight.value = 0;
 }
 
-/** 部门列表随周期/关键词变化；模板与提交记录不依赖关键词。 */
-async function loadDepts(seq: number) {
-  const res = await PerfReviewAPI.listCrossReviewDept({
-    period_code: periodCode.value,
-    keyword: keyword.value || undefined,
-  });
-  if (seq === requestSeq) depts.value = res.data.data ?? [];
-}
-
-async function loadSubmissions(seq: number) {
-  const res = await PerfReviewAPI.listCrossReviewSubmission({
-    period_code: periodCode.value,
-  });
-  if (seq === requestSeq) submissions.value = res.data.data ?? [];
-}
-
-/** 关键词只过滤部门列表，模板与提交记录保持不动 */
-async function searchDepts() {
-  if (!periodCode.value) return;
-  const seq = ++requestSeq;
+async function loadConfig() {
+  if (!isAdmin.value) return;
   loading.value = true;
   error.value = false;
   try {
-    await loadDepts(seq);
+    const res = await PerfReviewAPI.getCrossReviewConfig();
+    applyConfig(res.data.data);
   } catch {
-    if (seq === requestSeq) error.value = true;
+    error.value = true;
   } finally {
-    if (seq === requestSeq) loading.value = false;
+    loading.value = false;
   }
 }
 
-async function loadPeriodScoped() {
-  if (!periodCode.value) return;
-  const seq = ++requestSeq;
-  loading.value = true;
-  error.value = false;
-  try {
-    await Promise.all([loadDepts(seq), loadSubmissions(seq)]);
-  } catch {
-    if (seq === requestSeq) error.value = true;
-  } finally {
-    if (seq === requestSeq) loading.value = false;
+async function handleSave() {
+  if (saving.value) return;
+  if (enabled.value && peerWeight.value <= 0) {
+    ElMessage.warning(t("module_perf.crossReview.weightRequired"));
+    return;
   }
-}
-
-/** 刷新按钮：模板、部门、提交记录全部重新拉取。 */
-async function loadAll() {
-  if (!periodCode.value) return;
-  const seq = ++requestSeq;
-  loading.value = true;
-  error.value = false;
+  saving.value = true;
   try {
-    await Promise.all([loadTemplate(true), loadDepts(seq), loadSubmissions(seq)]);
-  } catch {
-    if (seq === requestSeq) error.value = true;
-  } finally {
-    if (seq === requestSeq) loading.value = false;
-  }
-}
-
-function openReview(dept: PerfCrossReviewDept) {
-  activeDept.value = dept;
-  template.value.forEach((dim) => {
-    grades[dim.code] = "good";
-  });
-  remark.value = "";
-  dialogVisible.value = true;
-}
-
-async function handleSubmit() {
-  if (!activeDept.value || submitting.value) return;
-  submitting.value = true;
-  try {
-    await PerfReviewAPI.submitCrossReview({
-      period_code: periodCode.value,
-      dept_id: activeDept.value.dept_id,
-      dimension_scores: template.value.map((dim) => ({
-        code: dim.code,
-        level: grades[dim.code] ?? "good",
-      })),
-      remark: remark.value,
+    const res = await PerfReviewAPI.saveCrossReviewConfig({
+      period_code: periodCode.value || undefined,
+      enabled: enabled.value,
+      peer_weight: Number(peerWeight.value ?? 0),
+      anonymous: anonymous.value,
+      trim_extremes: trimExtremes.value,
+      dimensions: dimensions.value,
+      matrix: matrix.value,
     });
-    ElMessage.success(t("module_perf.crossReview.submitSuccess"));
-    dialogVisible.value = false;
-    await loadPeriodScoped();
+    applyConfig(res.data.data);
+    ElMessage.success(
+      t("module_perf.crossReview.saveSuccess", { period: res.data.data.period_code })
+    );
+  } catch {
+    ElMessage.error(t("module_perf.crossReview.saveFailed"));
   } finally {
-    submitting.value = false;
+    saving.value = false;
   }
 }
 
-onMounted(async () => {
-  await loadOptions();
-  periodCode.value = defaultPeriodCode();
-  // 初始化赋值触发的 watcher 在微任务里执行，先让它跑完（此时守卫仍关闭）
-  await nextTick();
-  initialized = true;
-  await loadAll();
-});
-
-watch(periodCode, () => {
-  if (initialized) void loadPeriodScoped();
-});
-let keywordTimer: ReturnType<typeof setTimeout> | undefined;
-watch(keyword, () => {
-  if (!initialized) return;
-  if (keywordTimer) clearTimeout(keywordTimer);
-  keywordTimer = setTimeout(() => void searchDepts(), 300);
-});
+onMounted(loadConfig);
 </script>
 
 <style scoped>
-/* 折叠面板贴在卡片里：去掉 ElCollapse 自带的上下分隔线，保持与卡片一致的密度 */
-.borderless-collapse :deep(.el-collapse) {
-  border-top: none;
+.cross-page {
+  min-height: 100%;
+  padding: 16px 20px 36px;
+  font-size: 13.5px;
+  color: var(--el-text-color-primary, #303133);
+  background: var(--el-bg-color-page, #f5f7fa);
+}
+
+.cross-container {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.page-header p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.status-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+}
+
+.status-banner.off {
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+}
+
+.status-banner.on {
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+}
+
+.banner-sub {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.panel {
+  padding: 18px 20px;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.panel h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.muted {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.form-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.form-row:last-child {
   border-bottom: none;
 }
 
-.borderless-collapse :deep(.el-collapse-item__header) {
-  height: 42px;
-  font-size: var(--font-size-data);
-  background: transparent;
+.form-row .desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
 }
 
-.borderless-collapse :deep(.el-collapse-item__wrap) {
-  background: transparent;
+.weight-input {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 
-.borderless-collapse :deep(.el-collapse-item__content) {
-  padding-bottom: 12px;
+.weight-input :deep(.el-input-number) {
+  width: 104px;
+}
+
+.dimension-weight {
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.matrix-panel {
+  margin-bottom: 16px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.matrix-table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+}
+
+.matrix-table th,
+.matrix-table td {
+  padding: 10px;
+  text-align: center;
+  white-space: nowrap;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+}
+
+.matrix-table th {
+  font-weight: 600;
+  color: var(--el-text-color-secondary, #606266);
+  background: #f8fafc;
+}
+
+.matrix-table .dept-col {
+  font-weight: 600;
+  text-align: left;
+  background: #f8fafc;
+}
+
+.matrix-table .self-cell {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  background: #f1f5f9;
+}
+
+.blocked-box {
+  max-width: 600px;
+  padding: 64px 24px;
+  margin: 48px auto;
+  text-align: center;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 10px;
+}
+
+.blocked-box h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: #dc2626;
+}
+
+.blocked-box p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.blocked-box .blocked-sub {
+  margin-top: 10px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+@media (width <= 900px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -8,6 +8,7 @@ Runner 只负责「执行一轮」：加载模型与提示词、构造可信上�
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from functools import partial
 from time import perf_counter
 from uuid import uuid4
 
@@ -21,7 +22,7 @@ from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内置 RAG 工具
 from app.modules.ai.agent.crud import AgentMessageCRUD
-from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.agent.model_runtime import chat_route, load_chat_models, load_system_prompt
 from app.modules.ai.agent.rules import build_intent_router
 from app.modules.ai.harness.contracts import (
     Principal,
@@ -70,6 +71,7 @@ class AgentRunner:
         *,
         model=None,
         model_name: str = "",
+        models: dict | None = None,
         gateway=None,
         intent_router: IntentRouter | None = None,
         system_prompt: str | None = None,
@@ -82,6 +84,7 @@ class AgentRunner:
         self.db = db
         self.model = model
         self.model_name = model_name
+        self.models = models
         self.gateway = gateway or tool_gateway
         self.intent_router = intent_router or build_intent_router()
         self.system_prompt = system_prompt
@@ -91,9 +94,9 @@ class AgentRunner:
         self.agents = agents
 
     async def _resolve(self) -> None:
-        if self.model is None:
-            self.model, self.model_name = await load_chat_model(self.db)
-        elif not self.model_name:
+        if self.model is None and self.models is None:
+            self.models = await load_chat_models(self.db)
+        elif self.model is not None and not self.model_name:
             self.model_name = str(getattr(self.model, "model_name", "") or "custom")
         if self.system_prompt is None:
             self.system_prompt, self.prompt_code = await load_system_prompt(self.db)
@@ -163,6 +166,7 @@ class AgentRunner:
                 system_prompt=self.system_prompt,
                 agents=self.agents,
                 memory_provider=self.memory,
+                model_router=partial(chat_route, self.models, self.model),
             )
             answer = result.get("answer", "")
         except CustomException as exc:
@@ -190,13 +194,19 @@ class AgentRunner:
     def _trace(self, result: dict, context: RunContext, events: list[dict], started: float, error: str | None) -> dict:
         """可对外展示的执行事实：模型、用量、耗时、步骤、证据结论与异常。"""
         runtime_trace = dict(result.get("trace") or {})
-        used = context.budget.snapshot()
+        calls = context.budget.model_calls
+        latest = next((call for call in reversed(calls) if call["status"] == "ok"), calls[-1] if calls else {})
+        model = latest.get("model", "")
+        measured = [call["total_tokens"] for call in calls if call["total_tokens"] is not None]
         trace = {
             **runtime_trace,
-            "model": self.model_name or "custom",
+            "model": model,
+            "model_calls": list(calls),
+            "model_fallback_reason": context.budget.model_fallback_reason,
+            "execution_level": runtime_trace.get("execution_level") or context.execution_level,
             "prompt_code": self.prompt_code,
             "duration_ms": int((perf_counter() - started) * 1000),
-            "token_usage": {"model": self.model_name or "custom", "total_tokens": int(used.get("tokens", 0))},
+            "token_usage": {"model": model, "total_tokens": sum(measured), "measured_calls": len(measured)},
             # 上限与已用一起下发：前端能在高级详情里展示真实预算约束，不用猜测。
             "budget": budget_configuration(context.budget),
             "steps": [event for event in events if event.get("type") in {"step", "tool"}],

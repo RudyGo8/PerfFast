@@ -57,11 +57,12 @@ async def upload_document_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission([UPLOAD]))],
     file: Annotated[UploadFile, File(description="PDF/DOCX/XLSX/Markdown/TXT 制度文档")],
     meta: Annotated[str, Form(description="制度元数据 JSON（版本、生效时间、适用范围等）")] = "{}",
+    publish_new: Annotated[bool, Form(description="默认将新登记文档设为现行")] = False,
 ) -> JSONResponse:
     # 只应用调用方显式给出的字段：复用已入库内容时不能把缺省值当成修改。
     payload = KnowledgeDocumentIn.model_validate_json(meta or "{}").model_dump(exclude_unset=True)
     access = KnowledgeAccess.from_auth(auth)
-    document = await prepare_upload(access, file, payload)
+    document = await prepare_upload(access, file, payload, publish_new=publish_new)
     document_id = document["document_id"]
     if not _can_inline(document["file_size"]):
         task = await enqueue_index(_principal(auth), document_id)

@@ -28,6 +28,7 @@ from app.modules.perf.review.schema import (
     InitialReviewApproveSchema,
     InitialReviewRejectSchema,
     SelfEvalBatchSaveSchema,
+    SelfEvalUploadSchema,
 )
 from app.modules.perf.review.service import ReviewService
 from app.modules.system.dept.model import DeptModel
@@ -285,6 +286,18 @@ async def test_review_scores_history_reject_and_result_contract(db, auths) -> No
         ],
     )
     await head.save_self_eval(data=payload)
+    await ReviewService(auths["finance"], db).upload_self_eval(
+        data=SelfEvalUploadSchema(
+            period_code="TEST-H2", dept_id=ids["dept_id"], upload_type="finance",
+            items=[_item(103, actual_value="98%", progress_grade="completed")],
+        )
+    )
+    await ReviewService(auths["hrbp"], db).upload_self_eval(
+        data=SelfEvalUploadSchema(
+            period_code="TEST-H2", dept_id=ids["dept_id"], upload_type="hrbp",
+            items=[_item(102, actual_value="2 次培训", progress_grade="steady_progress")],
+        )
+    )
     await head.submit_self_eval(data=payload)
 
     ops = ReviewService(auths["ops"], db)

@@ -21,7 +21,7 @@ from app.core.exceptions import CustomException
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.period.model import PeriodModel
-from app.modules.perf.review.model import SelfEvalModel
+from app.modules.perf.review.model import SelfEvalModel, SelfEvalRecordModel
 from app.modules.perf.review.schema import (
     InitialReviewApproveSchema,
     SelfEvalBatchSaveSchema,
@@ -58,13 +58,36 @@ def ops_auth():
     )
 
 
+@pytest.fixture
+def head_auth():
+    """提交自评由被考核人/乙方办理（1210 评审：运营/管理员只能保存草稿）。"""
+    return AuthSchema(
+        user=CoreUserSchema(id=2),
+        identity={"kind": "dept", "role_code": "dept_head", "dept_id": 11},
+    )
+
+
+async def _mark_uploaded(db) -> None:
+    record = (await db.execute(select(SelfEvalRecordModel))).scalars().first()
+    assert record is not None
+    record.finance_uploaded = True
+    record.hrbp_uploaded = True
+    await db.flush()
+
+
 async def _seed(db) -> dict[str, int]:
     db.add(PeriodModel(id=1, period_code="TEST-H2", name="2026年下半年", is_current=True))
-    db.add(UserModel(id=1, username="ops", name="运营", password="unused"))
-    db.add(RoleModel(id=1, name="总裁办运营", code="president_office_ops", duty_code="president_office_ops"))
-    db.add(UserRolesModel(user_id=1, role_id=1))
+    db.add_all([
+        UserModel(id=1, username="ops", name="运营", password="unused"),
+        UserModel(id=2, username="head", name="被考核人", password="unused"),
+    ])
+    db.add_all([
+        RoleModel(id=1, name="总裁办运营", code="president_office_ops", duty_code="president_office_ops"),
+        RoleModel(id=2, name="被考核人", code="dept_head", duty_code="dept_head"),
+    ])
+    db.add_all([UserRolesModel(user_id=1, role_id=1), UserRolesModel(user_id=2, role_id=2)])
     db.add(DeptModel(id=11, name="室内BU", code="D001", status=0))
-    db.add(DeptProfileModel(dept_id=11, dept_type="经营体", head_id=1))
+    db.add(DeptProfileModel(dept_id=11, dept_type="经营体", head_id=2))
     db.add(
         ContractModel(
             id=1,
@@ -129,29 +152,31 @@ async def test_self_eval_is_located_by_stable_target_id(db, ops_auth) -> None:
     assert rows[0].cap_score == Decimal("120.00")
 
 
-async def test_initial_review_computes_total_and_no_team_score(db, ops_auth) -> None:
+async def test_initial_review_computes_total_and_no_team_score(db, ops_auth, head_auth) -> None:
     ids = await _seed(db)
     service = ReviewService(ops_auth, db)
+    head = ReviewService(head_auth, db)
 
-    await service.save_self_eval(
+    await head.save_self_eval(
         data=SelfEvalBatchSaveSchema(
             period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[
-                {"contract_target_id": 101, "progress_grade": "completed", "completion_description": "完成"},
-                {"contract_target_id": 102, "progress_grade": "steady_progress", "completion_description": "完成"},
-                {"contract_target_id": 103, "progress_grade": "final_stage", "completion_description": "完成"},
+                {"contract_target_id": 101, "actual_value": "完成", "progress_grade": "completed", "completion_description": "完成"},
+                {"contract_target_id": 102, "actual_value": "完成", "progress_grade": "steady_progress", "completion_description": "完成"},
+                {"contract_target_id": 103, "actual_value": "完成", "progress_grade": "final_stage", "completion_description": "完成"},
             ],
         )
     )
-    await service.submit_self_eval(
+    await _mark_uploaded(db)
+    await head.submit_self_eval(
         data=SelfEvalBatchSaveSchema(
             period_code="TEST-H2",
             dept_id=ids["dept_id"],
             items=[
-                {"contract_target_id": 101, "progress_grade": "completed", "completion_description": "完成"},
-                {"contract_target_id": 102, "progress_grade": "steady_progress", "completion_description": "完成"},
-                {"contract_target_id": 103, "progress_grade": "final_stage", "completion_description": "完成"},
+                {"contract_target_id": 101, "actual_value": "完成", "progress_grade": "completed", "completion_description": "完成"},
+                {"contract_target_id": 102, "actual_value": "完成", "progress_grade": "steady_progress", "completion_description": "完成"},
+                {"contract_target_id": 103, "actual_value": "完成", "progress_grade": "final_stage", "completion_description": "完成"},
             ],
         )
     )
@@ -189,21 +214,23 @@ class _Search:
     keyword = None
 
 
-async def test_initial_review_rejects_score_above_cap(db, ops_auth) -> None:
+async def test_initial_review_rejects_score_above_cap(db, ops_auth, head_auth) -> None:
     ids = await _seed(db)
     service = ReviewService(ops_auth, db)
-    await service.save_self_eval(
+    head = ReviewService(head_auth, db)
+    await head.save_self_eval(
         data=SelfEvalBatchSaveSchema(
             period_code="TEST-H2",
             dept_id=ids["dept_id"],
-            items=[{"contract_target_id": 102, "progress_grade": "completed", "completion_description": "完成"}],
+            items=[{"contract_target_id": 102, "actual_value": "完成", "progress_grade": "completed", "completion_description": "完成"}],
         )
     )
-    await service.submit_self_eval(
+    await _mark_uploaded(db)
+    await head.submit_self_eval(
         data=SelfEvalBatchSaveSchema(
             period_code="TEST-H2",
             dept_id=ids["dept_id"],
-            items=[{"contract_target_id": 102, "progress_grade": "completed", "completion_description": "完成"}],
+            items=[{"contract_target_id": 102, "actual_value": "完成", "progress_grade": "completed", "completion_description": "完成"}],
         )
     )
     with pytest.raises(CustomException):

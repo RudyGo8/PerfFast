@@ -1402,26 +1402,18 @@ function listQuery() {
   };
 }
 
-/** 顶部统计：复用列表接口的 total，不新增后端聚合接口 */
+/** 顶部统计：后端一次聚合查询返回各状态数量，与各列表接口同口径 */
 async function loadStats(): Promise<void> {
-  const base = { ...listQuery(), page_no: 1, page_size: 1 };
   try {
-    const [todo, emt, ops, coo, all, rejected, ready] = await Promise.all([
-      PerfContractAPI.pendingApproval({ ...base, todo: true }),
-      PerfContractAPI.pendingApproval({ ...base, approval_status: "pending_emt" }),
-      PerfContractAPI.pendingApproval({ ...base, approval_status: "pending_review" }),
-      PerfContractAPI.pendingApproval({ ...base, approval_status: "pending_coo" }),
-      PerfContractAPI.listContract({ ...base, approval_status: REVIEWED_STATUSES }),
-      PerfContractAPI.listContract({ ...base, approval_status: "rejected" }),
-      canUseCooBuffer.value ? PerfContractAPI.cooBuffer(base) : Promise.resolve(null),
-    ]);
-    stats.todo = todo.data.data?.total ?? 0;
-    stats.emt = emt.data.data?.total ?? 0;
-    stats.ops = ops.data.data?.total ?? 0;
-    stats.coo = coo.data.data?.total ?? 0;
-    stats.all = all.data.data?.total ?? 0;
-    stats.rejected = rejected.data.data?.total ?? 0;
-    stats.ready = ready?.data.data?.total ?? 0;
+    const res = await PerfContractAPI.approvalStats(listQuery());
+    const data = res.data.data;
+    stats.todo = data?.todo ?? 0;
+    stats.emt = data?.pending_emt ?? 0;
+    stats.ops = data?.pending_review ?? 0;
+    stats.coo = data?.pending_coo ?? 0;
+    stats.all = data?.reviewed ?? 0;
+    stats.rejected = data?.rejected ?? 0;
+    stats.ready = data?.coo_buffer ?? 0;
   } catch {
     // 统计失败不阻塞列表，保留上一次数值
   }

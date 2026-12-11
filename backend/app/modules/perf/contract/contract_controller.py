@@ -18,6 +18,7 @@ from app.modules.perf.inbox.constants import PERM_INBOX_QUERY
 from app.modules.perf.inbox.service import InboxService
 
 from .contract_schema import (
+    ContractApprovalStatsOutSchema,
     ContractApproveSchema,
     ContractArchiveOutSchema,
     ContractArchiveSchema,
@@ -201,6 +202,16 @@ async def get_contract_stats_controller(
 ) -> JSONResponse:
     result = await ContractService(auth, db).stats(search=search)
     return SuccessResponse(data=result, msg="查询合约统计成功")
+
+
+@ContractRouter.get("/approval-stats", summary="查询审批页统计卡片", response_model=ResponseSchema[ContractApprovalStatsOutSchema])
+async def get_contract_approval_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:contract:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[ContractQueryParam, Query(description="合约查询条件")],
+) -> JSONResponse:
+    result = await ContractService(auth, db).approval_stats(search=search)
+    return SuccessResponse(data=result, msg="查询合约审批统计成功")
 
 
 @ContractRouter.get("/options", summary="查询目标制定页选项", response_model=ResponseSchema[ContractOptionsOutSchema])

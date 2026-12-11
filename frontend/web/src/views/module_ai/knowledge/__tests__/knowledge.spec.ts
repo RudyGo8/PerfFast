@@ -1,97 +1,114 @@
 import ElementPlus from "element-plus";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reactive } from "vue";
+import { createI18n } from "vue-i18n";
 
+import zh from "@/locales/langs/zh.json";
 import Knowledge from "../index.vue";
 
-const { listDocuments, batchUpload, getChunks, deleteDocument } = vi.hoisted(() => ({
+const { listDocuments, upload, getClauses } = vi.hoisted(() => ({
   listDocuments: vi.fn(),
-  batchUpload: vi.fn(),
-  getChunks: vi.fn(),
-  deleteDocument: vi.fn(),
+  upload: vi.fn(),
+  getClauses: vi.fn(),
 }));
 
-vi.mock("@/api/module_ai/document", () => ({
-  SopDocumentAPI: {
+vi.mock("@/components/forms/fa-form/index.vue", () => ({ default: { name: "FaForm" } }));
+vi.mock("@/components/modal/fa-dialog/index.vue", () => ({ default: { name: "FaDialog" } }));
+vi.mock("@/components/tables/fa-table/index.vue", () => ({ default: { name: "FaTable" } }));
+
+vi.mock("@/api/module_ai/knowledge", () => ({
+  KnowledgeAPI: {
     list: listDocuments,
-    batchUpload,
-    getChunks,
-    delete: deleteDocument,
+    upload,
+    clauses: getClauses,
   },
 }));
 
-describe("S&OP knowledge page", () => {
+const documents = [
+  { document_id: "policy-id", filename: "policy.pdf", file_type: "pdf", clause_count: 4 },
+  { document_id: "forecast-id", filename: "forecast.xlsx", file_type: "xlsx", clause_count: 12 },
+];
+
+function mountPage() {
+  return mount(Knowledge, {
+    global: {
+      plugins: [ElementPlus, createI18n({ legacy: false, locale: "zh", messages: { zh } })],
+      directives: { hasPerm: () => undefined },
+      stubs: {
+        FaForm: true,
+        FaDialog: true,
+        FaTable: {
+          props: ["data", "emptyText"],
+          template: `<div>
+            <template v-for="row in data" :key="row.document_id">
+              <slot name="filename" :row="row" />
+              <slot name="file_type" :row="row" />
+              <slot name="operation" :row="row" />
+            </template>
+            <span v-if="!data.length">{{ emptyText }}</span>
+          </div>`,
+        },
+      },
+    },
+  });
+}
+
+describe("Knowledge management", () => {
   beforeEach(() => {
-    listDocuments.mockResolvedValue({
-      data: {
-        data: {
-          documents: [
-            { filename: "policy.pdf", file_type: "pdf", chunk_count: 4 },
-            { filename: "forecast.xlsx", file_type: "xlsx", chunk_count: 12 },
-          ],
-        },
-      },
+    vi.stubGlobal("reactive", reactive);
+    vi.clearAllMocks();
+    listDocuments.mockResolvedValue({ data: { data: { documents } } });
+    getClauses.mockResolvedValue({
+      data: { data: { items: [{ clause_id: "c1", seq: 1, text: "Preview text" }], total: 1 } },
     });
-    getChunks.mockResolvedValue({
-      data: {
-        data: {
-          filename: "policy.pdf",
-          chunks: [
-            {
-              chunk_id: "c1",
-              chunk_idx: 0,
-              text_preview: "Preview text",
-              file_type: "pdf",
-              page_number: 1,
-              chunk_level: 0,
-            },
-          ],
-        },
-      },
-    });
-    batchUpload.mockResolvedValue({
-      data: { data: { total: 1, succeeded: 1, failed: 0, results: [], message: "ok" } },
-    });
-    deleteDocument.mockResolvedValue({
-      data: { data: { filename: "policy.pdf", chunks_deleted: 4, message: "ok" } },
-    });
+    upload.mockResolvedValue({ data: { data: { task_id: "", status: "indexed" } } });
   });
 
-  it("renders metrics, file type badges, batch upload, and refresh", async () => {
-    const wrapper = mount(Knowledge, { global: { plugins: [ElementPlus] } });
+  it("lists documents and opens their previews by document ID", async () => {
+    const wrapper = mountPage();
     await flushPromises();
 
     expect(wrapper.text()).toContain("文档数量");
     expect(wrapper.text()).toContain("切片总数");
-    expect(wrapper.text()).toContain("索引状态");
     expect(wrapper.text()).toContain("批量上传");
-    expect(wrapper.text()).toContain("刷新");
     expect(wrapper.text()).toContain("policy.pdf");
     expect(wrapper.text()).toContain("forecast.xlsx");
     expect(wrapper.text()).toContain("PDF");
     expect(wrapper.text()).toContain("XLSX");
-  });
 
-  it("opens chunk drawer and shows chunk previews", async () => {
-    const wrapper = mount(Knowledge, { global: { plugins: [ElementPlus] } });
-    await flushPromises();
-
-    const previewButton = wrapper
-      .findAll("button")
-      .find((button) => button.text().includes("查看分块"));
-    expect(previewButton).toBeDefined();
+    const previewButton = wrapper.findAll("button").find((button) => button.text() === "查看分块");
     await previewButton!.trigger("click");
     await flushPromises();
 
-    expect(getChunks).toHaveBeenCalledWith("policy.pdf");
+    expect(getClauses).toHaveBeenCalledWith("policy-id", 1, 20);
     expect(wrapper.text()).toContain("Preview text");
+    wrapper.unmount();
   });
 
-  it("shows backend error text when document list fails", async () => {
-    listDocuments.mockRejectedValueOnce({ response: { data: { detail: "向量库连接失败" } } });
-    const wrapper = mount(Knowledge, { global: { plugins: [ElementPlus] } });
+  it("uploads all selected documents and refreshes the list even if one fails", async () => {
+    upload.mockRejectedValueOnce(new Error("Invalid file"));
+    const wrapper = mountPage();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("向量库连接失败");
+    const files = [new File(["bad"], "bad.pdf"), new File(["valid"], "policy.txt")];
+    const input = wrapper.get("input[type=file]");
+    Object.defineProperty(input.element, "files", { value: files });
+    await input.trigger("change");
+    await flushPromises();
+
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenLastCalledWith(files[1], {}, { publishNew: true });
+    expect(listDocuments).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("shows the error when the document list fails", async () => {
+    listDocuments.mockRejectedValueOnce(new Error("文档加载失败"));
+    const wrapper = mountPage();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("文档加载失败");
+    wrapper.unmount();
   });
 });

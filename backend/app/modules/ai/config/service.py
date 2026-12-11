@@ -7,16 +7,26 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select, text, update
+import asyncio
+from datetime import UTC, datetime, timedelta
+from math import ceil
+from time import perf_counter
+
+from langchain_core.messages import HumanMessage
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, PageResultSchema
+from app.core.database import release_db_session
 from app.core.exceptions import CustomException
+from app.modules.ai.agent.model import AiAgentMessageModel
+from app.modules.ai.agent.model_runtime import build_chat_client, model_connection
+from app.modules.ai.harness.middleware import model_error_reason
 from app.utils.crypto_util import CryptoUtil
 
 from .crud import AiModelConfigCRUD, AiPromptTemplateCRUD
-from .model import AiModelConfigModel, AiPromptTemplateModel
+from .model import AiModelBindingModel, AiModelConfigModel, AiPromptTemplateModel
 from .schema import (
     AiModelConfigCreateSchema,
     AiModelConfigOutSchema,
@@ -26,6 +36,10 @@ from .schema import (
     AiPromptTemplateOutSchema,
     AiPromptTemplateQueryParam,
     AiPromptTemplateUpdateSchema,
+    ModelBindingOut,
+    ModelProbeOut,
+    ModelPurpose,
+    ModelUsageOut,
 )
 
 API_KEY_CONFIGURED = "已配置"
@@ -158,14 +172,109 @@ class AiModelConfigService:
         row = await self.crud.update(id, values)
         if data.is_default is True:
             await self._switch_default(row)
+        if row.status != 0:
+            await self.db.execute(delete(AiModelBindingModel).where(AiModelBindingModel.model_id == id))
+        elif await self.db.scalar(select(AiModelBindingModel.purpose).where(
+            AiModelBindingModel.model_id == id, AiModelBindingModel.purpose == "embedding",
+        )):
+            model_connection(row, "embedding")
         return self._out(row)
 
     async def delete(self, ids: list[int]) -> None:
         if not ids:
             return
         await self._lock_default_changes()
+        await self.db.execute(delete(AiModelBindingModel).where(AiModelBindingModel.model_id.in_(ids)))
         await self.crud.set(ids, is_default=False)
         await self.crud.delete(ids)
+
+    async def bindings(self) -> list[ModelBindingOut]:
+        rows = (await self.db.execute(
+            select(AiModelBindingModel.purpose, AiModelConfigModel.id, AiModelConfigModel.name, AiModelConfigModel.model_name)
+            .join(AiModelConfigModel, AiModelConfigModel.id == AiModelBindingModel.model_id)
+            .where(AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False))
+            .order_by(AiModelBindingModel.purpose)
+        )).all()
+        return [ModelBindingOut(purpose=purpose, model_id=id, name=name, model_name=model) for purpose, id, name, model in rows]
+
+    async def bind(self, id: int, purposes: set[ModelPurpose]) -> list[ModelBindingOut]:
+        await self._lock_default_changes()
+        row = await self.crud.get(id=id)
+        if row is None:
+            raise CustomException(msg="模型配置不存在", code=RET.NOT_FOUND.code)
+        if purposes and row.status != 0:
+            raise CustomException(msg="停用的配置不能绑定用途", code=RET.PARAMERR.code)
+        for purpose in purposes:
+            if not model_connection(row, purpose).api_key:
+                raise CustomException(msg="请为该模型配置 API Key", code=RET.PARAMERR.code)
+        await self.db.execute(delete(AiModelBindingModel).where(or_(
+            AiModelBindingModel.model_id == id, AiModelBindingModel.purpose.in_(purposes),
+        )))
+        self.db.add_all(AiModelBindingModel(purpose=purpose, model_id=id) for purpose in purposes)
+        await self.db.flush()
+        return await self.bindings()
+
+    async def probe(self, id: int, purpose: ModelPurpose) -> ModelProbeOut:
+        row = await self.crud.get(id=id)
+        if row is None:
+            raise CustomException(msg="模型配置不存在", code=RET.NOT_FOUND.code)
+        name = row.model_name
+        await release_db_session(self.db)
+        started = perf_counter()
+        reason = ""
+        try:
+            async with asyncio.timeout(12):
+                if purpose == "embedding":
+                    from app.modules.ai.rag.embedding import embed_texts
+
+                    await embed_texts(["Connectivity check"], connection=model_connection(row, purpose))
+                else:
+                    model = build_chat_client(row, purpose, timeout=12)
+                    content = "Reply OK."
+                    if purpose == "vision":
+                        content = [
+                            {"type": "text", "text": "Confirm you received the image. Reply OK."},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64,"
+                                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}},
+                        ]
+                    result = await model.ainvoke([HumanMessage(content=content)])
+                    if not str(result.text).strip():
+                        reason = "empty_response"
+        except Exception as exc:
+            reason = model_error_reason(exc)[0]
+        return ModelProbeOut(ok=not reason, model_name=name, duration_ms=round((perf_counter() - started) * 1000), reason=reason)
+
+    async def usage(self, days: int) -> list[ModelUsageOut]:
+        # 复用已落库的会话 Trace，仅流式读取调用字段，不读对话正文或证据。
+        rows = await self.db.stream_scalars(
+            select(AiAgentMessageModel.extra["trace"]["model_calls"])
+            .where(
+                AiAgentMessageModel.role == "assistant", AiAgentMessageModel.is_deleted.is_(False),
+                AiAgentMessageModel.created_time >= datetime.now(UTC) - timedelta(days=days),
+            ).execution_options(yield_per=500)
+        )
+        groups: dict[tuple, dict] = {}
+        async for calls in rows:
+            for entry in calls or []:
+                key = (entry["config_id"], entry["model"], entry["purpose"])
+                group = groups.setdefault(key, {"durations": [], "successes": 0, "fallbacks": 0, "tokens": 0, "measured": 0})
+                group["durations"].append(entry["duration_ms"])
+                group["successes"] += entry["status"] == "ok"
+                group["fallbacks"] += bool(entry["fallback_reason"])
+                if entry["total_tokens"] is not None:
+                    group["tokens"] += entry["total_tokens"]
+                    group["measured"] += 1
+        result = []
+        for (id, model, purpose), group in groups.items():
+            durations = sorted(group["durations"])
+            count = len(durations)
+            result.append(ModelUsageOut(
+                model_id=id, model=model, purpose=purpose, calls=count,
+                successes=group["successes"], fallbacks=group["fallbacks"],
+                p50_ms=durations[ceil(count * 0.50) - 1], p95_ms=durations[ceil(count * 0.95) - 1],
+                total_tokens=group["tokens"], measured_tokens=group["measured"],
+            ))
+        return sorted(result, key=lambda item: (-item.calls, item.model, item.purpose))
 
     async def set_default(self, id: int) -> AiModelConfigOutSchema:
         await self._lock_default_changes()

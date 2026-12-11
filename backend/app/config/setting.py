@@ -96,7 +96,9 @@ class Settings(BaseSettings):
     POOL_PRE_PING: bool = True  # 是否开启连接预检
     # Redis 连接池与会话/参数缓存共用，按并发请求数估算；与数据库池解耦，
     # 避免为了让 20 并发请求拿到 Redis 连接而被迫放大数据库连接数。
-    REDIS_POOL_SIZE: int = 30  # Redis 连接池大小
+    # 异步池占满即报错（不等待）：认证每请求 2~4 次短操作，一个用户加载页面会并行发出多个请求，
+    # 20 并发用户 × 8 并行请求的峰值为 160，故取 200（实测 30 时并发 20 会有约 9% 请求因取不到连接而失败）。
+    REDIS_POOL_SIZE: int = 200  # Redis 连接池大小
     AUTOCOMMIT: bool = False  # 是否自动提交（映射 SQLAlchemy sessionmaker(autocommit=...)）
     AUTOFLUSH: bool = False  # 是否自动刷新（映射 SQLAlchemy sessionmaker(autoflush=...)）
     AUTOFETCH: bool | None = None  # AUTOFLUSH 别名（优先级高于 AUTOFLUSH，兼容旧环境变量名）
@@ -277,6 +279,7 @@ class Settings(BaseSettings):
     AI_HARNESS_MAX_STEPS: int = 24  # 单任务步骤上限
     AI_HARNESS_MAX_TOKENS: int = 64000  # 单任务 Token 上限
     AI_HARNESS_TIMEOUT_SECONDS: float = 180  # 单任务总时长上限（秒）
+    AI_MODEL_ATTEMPT_TIMEOUT_SECONDS: float = 45  # 单次模型尝试超时，备用模型仍受任务剩余时间约束
     AI_HARNESS_OUTPUT_TOKENS: int = 2048  # 单次模型输出上限
     AI_HARNESS_CONTEXT_TOKENS: int = 32000  # 上下文预算上限
     AI_HARNESS_TOOL_TIMEOUT_SECONDS: float = 30  # 单次工具调用超时

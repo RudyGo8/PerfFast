@@ -7,7 +7,7 @@ const SUMMARY_PATH = "/perf/summary";
 /** 评价域后端已就绪（自评/初审/得分评审/述职/互评/绩效汇总）。 */
 export const PERF_REVIEW_API_READY: boolean = true;
 
-/** 自评单状态 */
+/** 自评单状态（指标行内部状态） */
 export type SelfEvalStatus =
   | "draft"
   | "submitted"
@@ -15,6 +15,14 @@ export type SelfEvalStatus =
   | "rejected"
   | "approved"
   | "finalized";
+
+/** 自评主记录状态（1210 评审口径） */
+export type SelfEvalRecordStatus =
+  | "locked"
+  | "self_evaluating"
+  | "submitted"
+  | "rejected"
+  | "archived";
 
 /** 进度评价 7 档（阈值与换算分在后端，前端只展示） */
 export type ProgressGrade =
@@ -27,7 +35,7 @@ export type ProgressGrade =
   | "exceeded";
 
 /** PBC 分档 */
-export type PbcGrade = "A" | "B+" | "B" | "C";
+export type PbcGrade = "S" | "A" | "B+" | "B" | "C" | "-";
 
 /** 得分评审阶段 */
 export type ScoreReviewStage = "emt" | "coo" | "finalized";
@@ -49,6 +57,7 @@ export interface PerfReviewDeptOption {
   id: number;
   name: string;
   dept_type: string;
+  head_name?: string;
 }
 
 export interface PerfReviewOptions {
@@ -101,8 +110,12 @@ export interface PerfSelfEvalItem extends BaseType {
   contract_target_id?: number | null;
   /** 指标库条目 UUID（P6 证据匹配键） */
   index_library_uuid?: string | null;
+  /** 指标编号 */
+  index_code?: string;
   index_name?: string;
   index_category?: string;
+  /** 指标属性（权重指标/底限型指标/红黑榜） */
+  attribute?: string;
   annual_target?: string;
   weight?: number;
   cap_score?: number | null;
@@ -133,16 +146,46 @@ export interface PerfSelfEvalGroup {
   items: PerfSelfEvalItem[];
 }
 
+/** 三方并行填报进度（后端按全量指标统计，财务/BP 只返回计数不暴露明细） */
+export interface PerfSelfEvalProgress {
+  finance_total: number;
+  finance_completed: number;
+  team_total: number;
+  team_completed: number;
+  business_total: number;
+  business_completed: number;
+}
+
 /** 自评列表整体响应（按指标类别分组） */
 export interface PerfSelfEvalList {
   dept_id?: number | null;
   dept_name?: string;
   period_code?: string;
-  overall_status?: SelfEvalStatus;
+  record_id?: number | null;
+  /** 自评主记录状态（1210 评审口径） */
+  overall_status?: SelfEvalRecordStatus;
+  contract_no?: string;
+  contract_status?: string;
+  party_b_name?: string;
+  emt_name?: string;
+  finance_uploaded?: boolean;
+  hrbp_uploaded?: boolean;
+  assistant_uploaded?: boolean;
+  can_save?: boolean;
+  /** 仅被考核人/乙方可提交初审 */
+  can_submit?: boolean;
+  /** 当前用户在本科室的评价角色编码 */
+  role_codes?: string[];
+  /** 是否系统管理员 */
+  is_admin?: boolean;
+  /** 三方并行填报进度 */
+  progress?: PerfSelfEvalProgress;
+  /** 当前身份可上传的维度 */
+  upload_types?: Array<"finance" | "hrbp" | "assistant">;
   /** 当前身份可写的指标类型；null/undefined 表示不限 */
   index_write_types?: string[] | null;
-  /** 仅被考核人本人/运营/管理员可提交与发起评审 */
-  can_submit?: boolean;
+  /** 当前身份可见的指标类型；null/undefined 表示不限 */
+  visible_types?: string[] | null;
   /** 该部门本期是否已发起考核；false 时完成情况录入整表只读 */
   evaluation_launched?: boolean;
   evidence_contract_version?: string;
@@ -171,33 +214,64 @@ export interface PerfSelfEvalPayload {
   items: PerfSelfEvalSaveItem[];
 }
 
+export interface PerfSelfEvalUploadPayload extends PerfSelfEvalPayload {
+  upload_type: "finance" | "hrbp" | "assistant";
+}
+
 export interface PerfInitialReviewItem {
-  self_eval_id: number;
+  self_eval_id?: number | null;
   contract_target_id?: number | null;
+  index_code: string;
   index_name: string;
   index_category: string;
+  attribute: string;
+  annual_target: string;
   weight: number;
   cap_score?: number | null;
   progress_grade: ProgressGrade;
   self_score: number;
+  actual_value: string;
   completion_description: string;
+  attachments?: PerfSelfEvalAttachment[];
   next_quarter_plan: string;
   review_score: number;
   review_weighted_score?: number;
   review_note: string;
 }
 
+/** 初审状态（1210 评审口径） */
+export type InitialReviewStatus =
+  | "pending"
+  | "audit_passed_pending_submit"
+  | "submitted_calibration"
+  | "rejected";
+
 /** 初审按部门聚合 */
 export interface PerfInitialReviewGroup {
+  audit_id?: number | null;
   dept_id: number;
   dept_name: string;
   period_code: string;
+  audit_status: InitialReviewStatus;
   submit_time?: string | null;
+  contract_no: string;
+  party_b_name: string;
+  emt_name: string;
+  auditor_name: string;
+  audited_at?: string | null;
+  audit_comment: string;
+  pushed_to_calibration_at?: string | null;
   items: PerfInitialReviewItem[];
-  /** 总分 = Σ(初审单项分×权重)/Σ权重（权重被去掉后同比还原回 100%） */
+  /** 初审综合总分 */
   weighted_score: number;
   no_team_score?: number;
   total_weight?: number;
+}
+
+export interface PerfInitialReviewStats {
+  pending: number;
+  audit_passed_pending_submit: number;
+  rejected: number;
 }
 
 export interface PerfInitialReviewPayload {
@@ -209,6 +283,7 @@ export interface PerfInitialReviewPayload {
     review_score: number;
     review_note: string;
   }>;
+  audit_comment?: string;
 }
 
 /** 得分评审指标明细 */
@@ -257,6 +332,48 @@ export interface PerfScoreReviewItem extends BaseType {
   indicator_details?: PerfScoreReviewIndicator[];
 }
 
+/** 校准右侧指标明细 */
+export interface PerfCalibrationIndicator {
+  index_code: string;
+  index_name: string;
+  index_category: string;
+  annual_target: string;
+  actual_value: string;
+  initial_item_score: number;
+  calculated_score: number;
+  initial_comment: string;
+}
+
+/** 经营合约校准行 */
+export interface PerfCalibrationItem extends BaseType {
+  id: number;
+  audit_id: number;
+  dept_id: number;
+  dept_name: string;
+  period_code: string;
+  party_b_name: string;
+  emt_name: string;
+  initial_score: number;
+  calibration_delta?: number | null;
+  calibration_note: string;
+  calibrated_score?: number | null;
+  calibration_status: "pending_calibration" | "calibrated";
+  calibrated_by_name: string;
+  calibrated_at?: string | null;
+  indicators: PerfCalibrationIndicator[];
+}
+
+export interface PerfCalibrationQuery {
+  period_code?: string;
+  status?: string;
+  keyword?: string;
+}
+
+export interface PerfCalibrationUpdate {
+  calibration_delta?: number | null;
+  calibration_note: string;
+}
+
 export interface PerfScoreReviewQuery extends PageQuery {
   period_code?: string;
   dept_id?: number;
@@ -287,14 +404,21 @@ export interface PerfPresentationScoreItem extends BaseType {
   period_code?: string;
   dept_id?: number;
   dept_name?: string;
+  contract_org_id?: number | null;
+  contract_org_name?: string;
   presenter_id?: number | null;
   presenter_name?: string;
   org_type?: string;
+  goal_raw_score?: number;
+  team_raw_score?: number;
+  ai_raw_score?: number;
   judge_scores?: PerfPresentationJudgeScore[];
   goal_trimmed_score?: number;
   team_trimmed_score?: number;
   ai_trimmed_score?: number;
+  overall_avg_score?: number;
   final_score?: number;
+  remark?: string;
   overall_comment?: string | null;
   status?: string;
 }
@@ -302,13 +426,36 @@ export interface PerfPresentationScoreItem extends BaseType {
 export interface PerfPresentationScoreQuery {
   period_code?: string;
   dept_id?: number;
+  org_type?: string;
+  keyword?: string;
 }
 
 export interface PerfPresentationScorePayload {
   dept_id: number;
   period_code: string;
-  judge_scores: PerfPresentationJudgeScore[];
+  presenter_name?: string;
+  goal_raw_score?: number | null;
+  team_raw_score?: number | null;
+  ai_raw_score?: number | null;
+  goal_trimmed_score?: number | null;
+  team_trimmed_score?: number | null;
+  ai_trimmed_score?: number | null;
+  remark?: string;
+  judge_scores?: PerfPresentationJudgeScore[];
   overall_comment?: string;
+}
+
+export interface PerfPresentationStats {
+  total_orgs: number;
+  recorded: number;
+  average_score: number;
+  missing: number;
+}
+
+export interface PerfPresentationImportResult {
+  created: number;
+  updated: number;
+  skipped: string[];
 }
 
 /** 互评维度模板（全公司同一套，维度名由后端返回） */
@@ -355,6 +502,39 @@ export interface PerfCrossReviewPayload {
   remark?: string;
 }
 
+/** 跨部门互评管理员配置（预留模块） */
+export interface PerfCrossReviewConfigDept {
+  id: number;
+  name: string;
+  head_name: string;
+}
+
+export interface PerfCrossReviewMatrixRow {
+  rater_id: number;
+  target_ids: number[];
+}
+
+export interface PerfCrossReviewConfig {
+  period_code: string;
+  enabled: boolean;
+  peer_weight: number;
+  anonymous: boolean;
+  trim_extremes: boolean;
+  dimensions: PerfCrossReviewDimension[];
+  matrix: PerfCrossReviewMatrixRow[];
+  depts: PerfCrossReviewConfigDept[];
+}
+
+export interface PerfCrossReviewConfigPayload {
+  period_code?: string;
+  enabled: boolean;
+  peer_weight: number;
+  anonymous: boolean;
+  trim_extremes: boolean;
+  dimensions: PerfCrossReviewDimension[];
+  matrix: PerfCrossReviewMatrixRow[];
+}
+
 /** 绩效汇总行：0-100 分与 1.0~1.15 系数两种尺度并存，禁止混算 */
 export interface PerfSummaryItem extends BaseType {
   period_id?: number;
@@ -365,11 +545,13 @@ export interface PerfSummaryItem extends BaseType {
   head_name?: string;
   org_type?: string;
   org_score_range?: string;
+  emt_name?: string;
   contract_id?: number | null;
   contract_uuid?: string | null;
   score_review_id?: number | null;
   presentation_score_id?: number | null;
   contract_final_score?: number;
+  contract_score_note?: string;
   initial_rank?: number | null;
   no_team_score?: number;
   no_team_rank?: number | null;
@@ -388,12 +570,16 @@ export interface PerfSummaryItem extends BaseType {
   coo_final_score?: number | null;
   coo_final_adjusted?: number | null;
   coo_capped_score?: number | null;
+  coo_capped?: boolean;
   org_calibrated_score?: number | null;
   org_direct_score?: number | null;
   ceo_adjust?: number;
   final_score?: number | null;
   pbc_grade?: PbcGrade | null;
+  pbc_proposed?: PbcGrade | null;
   pbc_adjust?: PbcGrade | null;
+  coo_sign_comment?: string | null;
+  ceo_sign_comment?: string | null;
   rank?: number | null;
   goal_rank?: number | null;
   team_rank?: number | null;
@@ -418,6 +604,7 @@ export interface PerfSummaryItem extends BaseType {
 export interface PerfSummaryQuery extends PageQuery {
   period_code?: string;
   dept_type?: string;
+  emt_name?: string;
   keyword?: string;
   status?: string;
   pbc_grade?: string;
@@ -499,6 +686,8 @@ export interface PerfSummaryCalibratePayload {
   org_calibrated_score?: number | null;
   org_calibrated_reason?: string;
   special_note: string;
+  pbc_proposed?: PbcGrade | null;
+  pbc_adjust?: PbcGrade | null;
 }
 
 const PerfReviewAPI = {
@@ -542,6 +731,14 @@ const PerfReviewAPI = {
     });
   },
 
+  uploadSelfEvaluation(body: PerfSelfEvalUploadPayload) {
+    return request<ApiResponse<{ uploaded_count: number }>>({
+      url: `${API_PATH}/self-evaluation/upload`,
+      method: "post",
+      data: body,
+    });
+  },
+
   launchReview(body: PerfSelfEvalPayload) {
     return request<ApiResponse<{ submitted_count: number }>>({
       url: `${API_PATH}/self-evaluation/launch-review`,
@@ -550,11 +747,38 @@ const PerfReviewAPI = {
     });
   },
 
-  listInitialReview(query: { period_code?: string }) {
+  listInitialReview(query: { period_code?: string; status?: string; keyword?: string }) {
     return request<ApiResponse<PerfInitialReviewGroup[]>>({
       url: `${API_PATH}/initial-review/list`,
       method: "get",
       params: query,
+    });
+  },
+
+  statsInitialReview(query: { period_code?: string }) {
+    return request<ApiResponse<PerfInitialReviewStats>>({
+      url: `${API_PATH}/initial-review/stats`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  updateInitialReview(
+    auditId: number,
+    body: Omit<PerfInitialReviewPayload, "dept_id" | "period_code">
+  ) {
+    return request<ApiResponse<{ success: boolean }>>({
+      url: `${API_PATH}/initial-review/${auditId}`,
+      method: "patch",
+      data: { ...body, audit_id: auditId },
+    });
+  },
+
+  submitInitialCalibration(body: { period_code: string; audit_ids?: number[] }) {
+    return request<ApiResponse<{ submitted_count: number }>>({
+      url: `${API_PATH}/initial-review/submit-calibration`,
+      method: "post",
+      data: body,
     });
   },
 
@@ -571,6 +795,38 @@ const PerfReviewAPI = {
       url: `${API_PATH}/initial-review/reject`,
       method: "post",
       data: body,
+    });
+  },
+
+  listCalibrations(query: PerfCalibrationQuery) {
+    return request<ApiResponse<PerfCalibrationItem[]>>({
+      url: `${API_PATH}/calibration/list`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  updateCalibration(id: number, body: PerfCalibrationUpdate) {
+    return request<ApiResponse<PerfCalibrationItem>>({
+      url: `${API_PATH}/calibration/${id}`,
+      method: "patch",
+      data: body,
+    });
+  },
+
+  submitCalibration(id: number) {
+    return request<ApiResponse<PerfCalibrationItem>>({
+      url: `${API_PATH}/calibration/${id}/submit`,
+      method: "post",
+    });
+  },
+
+  exportCalibrations(query: PerfCalibrationQuery) {
+    return request<Blob>({
+      url: `${API_PATH}/calibration/export`,
+      method: "get",
+      params: query,
+      responseType: "blob",
     });
   },
 
@@ -635,10 +891,62 @@ const PerfReviewAPI = {
     });
   },
 
+  statsPresentationScore(query: { period_code?: string }) {
+    return request<ApiResponse<PerfPresentationStats>>({
+      url: `${API_PATH}/presentation-score/stats`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  deletePresentationScore(id: number) {
+    return request<ApiResponse<{ success: boolean }>>({
+      url: `${API_PATH}/presentation-score/${id}`,
+      method: "delete",
+    });
+  },
+
+  importPresentationScore(periodCode: string, file: File) {
+    const formData = new FormData();
+    formData.append("period_code", periodCode);
+    formData.append("file", file);
+    return request<ApiResponse<PerfPresentationImportResult>>({
+      url: `${API_PATH}/presentation-score/import`,
+      method: "post",
+      data: formData,
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+
+  exportPresentationScore(query: PerfPresentationScoreQuery) {
+    return request<Blob>({
+      url: `${API_PATH}/presentation-score/export`,
+      method: "get",
+      params: query,
+      responseType: "blob",
+    });
+  },
+
   listCrossReviewTemplate() {
     return request<ApiResponse<PerfCrossReviewDimension[]>>({
       url: `${API_PATH}/cross-review/template`,
       method: "get",
+    });
+  },
+
+  getCrossReviewConfig(periodCode?: string) {
+    return request<ApiResponse<PerfCrossReviewConfig>>({
+      url: `${API_PATH}/cross-review/config`,
+      method: "get",
+      params: { period_code: periodCode || undefined },
+    });
+  },
+
+  saveCrossReviewConfig(body: PerfCrossReviewConfigPayload) {
+    return request<ApiResponse<PerfCrossReviewConfig>>({
+      url: `${API_PATH}/cross-review/config`,
+      method: "put",
+      data: body,
     });
   },
 
@@ -727,6 +1035,15 @@ const PerfReviewAPI = {
       url: `${SUMMARY_PATH}/${id}/calibrate`,
       method: "patch",
       data: body,
+    });
+  },
+
+  exportSummary(query: PerfSummaryQuery) {
+    return request<Blob>({
+      url: `${SUMMARY_PATH}/export`,
+      method: "get",
+      params: query,
+      responseType: "blob",
     });
   },
 

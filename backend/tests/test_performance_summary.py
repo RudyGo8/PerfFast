@@ -283,15 +283,16 @@ async def test_parallel_confirmation_archive_and_history(db):
     assert row.coo_reviewed_at is None
 
     coo_result = await PerformanceService(coo_auth, db).coo_review("26H1", remark="COO 后核定")
-    assert coo_result.version == 2
+    # 双方签批完成即自动归档并生成 V3 快照（1210 文档口径）
+    assert coo_result.version == 3
     assert row.coo_reviewed_at is not None
-    assert row.status == "ceo_reviewed"
-
-    archive_result = await PerformanceService(ceo_auth, db).archive("26H1")
-    assert archive_result.version == 3
     assert row.status == "archived"
     assert row.archived_at is not None
     assert row.snapshot_version == 3
+
+    archive_result = await PerformanceService(ceo_auth, db).archive("26H1")
+    assert archive_result.version is None
+    assert archive_result.count == 0
 
     history = await PerformanceService(ceo_auth, db).history("26H1")
     assert [item.version for item in history.versions] == [3, 2, 1]
@@ -316,9 +317,10 @@ async def test_parallel_confirmation_archive_and_history(db):
 async def test_score_chain_matches_rule_and_calibration(db):
     """评分链口径：综合得分 → 拉平 → 加速 → 加减分 → 封顶 → 最终得分，与规则逐项对齐。"""
     await _seed(db)
-    ops_user = _role_user(db, user_id=20, role_code="president_office_ops", duty_code="president_office_ops")
-    await db.flush()
-    ops_auth = AuthSchema(user=CoreUserSchema(id=ops_user.id, name="运营"))
+    admin_auth = AuthSchema(
+        user=CoreUserSchema(id=20, name="管理员", is_superuser=True),
+        is_admin=True,
+    )
     await SummaryService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), db).recalculate("26H1")
 
     row = (await db.execute(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 11))).scalars().one()
@@ -331,7 +333,7 @@ async def test_score_chain_matches_rule_and_calibration(db):
     assert row.coo_final_score == Decimal("90.00")  # delta_from_contract：合约分不变
 
     # 校准：EMT 加 0.05 必须带原因，重算后 final 同步
-    calibrated = await SummaryService(ops_auth, db).calibrate(
+    calibrated = await SummaryService(admin_auth, db).calibrate(
         row.id,
         SummaryCalibrateSchema(emt_adjust=Decimal("0.05"), emt_adjust_reason="验收校准", special_note="口径验收"),
     )

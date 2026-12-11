@@ -294,6 +294,17 @@ export interface PerfContractStats {
   rejected: number;
 }
 
+/** 审批页顶部统计：各状态数量一次返回；coo_buffer 仅对有审批权限者给出 */
+export interface PerfContractApprovalStats {
+  todo: number;
+  pending_emt: number;
+  pending_review: number;
+  pending_coo: number;
+  reviewed: number;
+  rejected: number;
+  coo_buffer: number | null;
+}
+
 /** 战略承接可选指标（二级策略） */
 export interface PerfContractStrategyOption {
   id: number;
@@ -512,6 +523,14 @@ const PerfContractAPI = {
   statsContract(query: PerfContractFilter = {}) {
     return request<ApiResponse<PerfContractStats>>({
       url: `${API_PATH}/stats`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  approvalStats(query: PerfContractFilter = {}) {
+    return request<ApiResponse<PerfContractApprovalStats>>({
+      url: `${API_PATH}/approval-stats`,
       method: "get",
       params: query,
     });

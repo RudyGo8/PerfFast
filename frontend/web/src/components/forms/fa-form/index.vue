@@ -200,7 +200,7 @@
  * @see SearchFormItem 接口定义
  */
 import { useI18n } from "vue-i18n";
-import { type Component } from "vue";
+import { defineAsyncComponent, type Component } from "vue";
 import FaDatePicker from "@/components/forms/fa-search-bar/FaDatePicker.vue";
 import {
   ElCascader,
@@ -230,7 +230,10 @@ import {
 } from "../composables/useFormBase";
 import FaFileUpload from "@/components/forms/fa-file-upload/index.vue";
 import FaUpload from "@/components/actions/fa-upload/index.vue";
-import FaWangEditor from "@/components/forms/fa-wang-editor/index.vue";
+/** 富文本编辑器内核近 1MB：只有渲染 editor 类型表单项时才加载，不随通用表单进入首屏 */
+const FaWangEditor = defineAsyncComponent(
+  () => import("@/components/forms/fa-wang-editor/index.vue")
+);
 
 defineOptions({ name: "FaForm" });
 

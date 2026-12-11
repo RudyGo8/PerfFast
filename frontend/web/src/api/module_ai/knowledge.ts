@@ -124,10 +124,11 @@ export const KnowledgeAPI = {
   },
 
   /** 上传并入库；大文件返回 task_id，需轮询任务进度 */
-  upload(file: File, meta: KnowledgeDocumentMeta) {
+  upload(file: File, meta: KnowledgeDocumentMeta, { publishNew = false } = {}) {
     const form = new FormData();
     form.append("file", file);
     form.append("meta", JSON.stringify(meta));
+    if (publishNew) form.append("publish_new", "true");
     return request<ApiResponse<KnowledgeUploadResult>>({
       url: `${API_PATH}/documents`,
       method: "post",

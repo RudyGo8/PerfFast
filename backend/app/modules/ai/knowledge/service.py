@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.setting import settings
@@ -73,13 +73,22 @@ class KnowledgeService:
     # ── 查询 ──
 
     async def list_documents(self, *, category: str = "", status: str = "", keyword: str = "") -> list[dict]:
-        statement = select(KnowledgeDocumentModel).where(KnowledgeDocumentModel.is_deleted.is_(False))
+        statement = select(KnowledgeDocumentModel).where(
+            KnowledgeDocumentModel.is_deleted.is_(False),
+            KnowledgeDocumentModel.tenant_id == settings.KNOWLEDGE_TENANT_ID,
+        )
         if category:
             statement = statement.where(KnowledgeDocumentModel.category == category)
         if status:
             statement = statement.where(KnowledgeDocumentModel.status == status)
         if keyword:
-            statement = statement.where(KnowledgeDocumentModel.title.like(f"%{keyword}%"))
+            statement = statement.where(
+                or_(
+                    KnowledgeDocumentModel.title.icontains(keyword, autoescape=True),
+                    KnowledgeDocumentModel.filename.icontains(keyword, autoescape=True),
+                    KnowledgeDocumentModel.doc_no.icontains(keyword, autoescape=True),
+                )
+            )
         rows = list(
             (await self.db.scalars(statement.order_by(KnowledgeDocumentModel.updated_time.desc()).limit(200))).all()
         )
@@ -167,7 +176,7 @@ class KnowledgeService:
         if row.status == STATUS_EFFECTIVE and payload.get("is_current") is None:
             row.is_current = True
 
-    async def register(self, payload: dict, *, storage: dict[str, Any]) -> KnowledgeDocumentModel:
+    async def register(self, payload: dict, *, storage: dict[str, Any], publish_new: bool = False) -> KnowledgeDocumentModel:
         """登记文档（不解析）；相同内容已登记且当前身份可管理时复用，不重复占算力。"""
         existing = await self._by_hash(storage["file_hash"])
         if existing is not None:
@@ -183,6 +192,8 @@ class KnowledgeService:
             if existing.status == STATUS_EFFECTIVE:
                 await self._supersede_previous(existing)
             return existing
+        if publish_new and "status" not in payload:
+            payload = {**payload, "status": STATUS_EFFECTIVE}
         row = KnowledgeDocumentModel(
             document_id=str(uuid4()),
             tenant_id=settings.KNOWLEDGE_TENANT_ID,
@@ -498,10 +509,10 @@ async def _index_vectors(document_id: str, clauses: list, *, sensitivity: str) -
     return {"vector_indexed": True, "degraded": ""}
 
 
-async def prepare_upload(access: KnowledgeAccess, file, payload: dict) -> dict[str, Any]:
+async def prepare_upload(access: KnowledgeAccess, file, payload: dict, *, publish_new: bool = False) -> dict[str, Any]:
     """保存原始文件并登记文档；解析入库由调用方决定同步执行还是交给持久任务。"""
     storage = await save_upload(file, subdir="knowledge", max_mb=settings.KNOWLEDGE_DOC_MAX_MB)
     async with async_db_session() as db, db.begin():
-        row = await KnowledgeService(access, db).register(payload, storage=storage)
+        row = await KnowledgeService(access, db).register(payload, storage=storage, publish_new=publish_new)
         result = KnowledgeService._dump(row)
     return {**result, "file_size": storage["file_size"]}

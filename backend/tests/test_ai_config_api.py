@@ -1,9 +1,10 @@
 """AI 通用配置接口用例：模型配置与 Prompt 模板（SQLite TestClient）。"""
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 
-def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, str], monkeypatch) -> None:
     created = test_client.post(
         "/ai/model/create",
         headers=auth_headers,
@@ -35,10 +36,27 @@ def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, 
     defaulted = test_client.patch(f"/ai/model/default/{data['id']}", headers=auth_headers)
     assert defaulted.status_code == 200 and defaulted.json()["data"]["is_default"] is True, defaulted.text
 
+    assert test_client.get("/ai/model/bindings").status_code in {401, 403}
+    bound = test_client.put(f"/ai/model/bindings/{data['id']}", headers=auth_headers, json={"purposes": ["fast", "fallback"]})
+    assert bound.status_code == 200
+    assert {item["purpose"] for item in bound.json()["data"]} == {"fast", "fallback"}
+    assert "sk-api-test" not in bound.text
+
+    class ProbeModel:
+        async def ainvoke(self, messages):
+            return AIMessage(content="OK")
+
+    monkeypatch.setattr("app.modules.ai.config.service.build_chat_client", lambda *_args, **_kw: ProbeModel())
+    probe = test_client.post(f"/ai/model/probe/{data['id']}", headers=auth_headers)
+    assert probe.status_code == 200 and probe.json()["data"]["ok"] is True
+    assert "sk-api-test" not in probe.text
+    assert test_client.get("/ai/model/usage", headers=auth_headers).json()["data"] == []
+
     deleted = test_client.request(
         "DELETE", "/ai/model/delete", headers=auth_headers, json=[data["id"]]
     )
     assert deleted.status_code == 200, deleted.text
+    assert test_client.get("/ai/model/bindings", headers=auth_headers).json()["data"] == []
     assert (
         test_client.get("/ai/model/list", headers=auth_headers, params={"page_no": 1, "page_size": 10})
         .json()["data"]["total"]

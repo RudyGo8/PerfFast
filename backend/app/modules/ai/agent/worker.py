@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from functools import partial
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy import select
@@ -16,7 +17,7 @@ from app.core.logger import logger
 from app.modules.ai.agent.crud import utcnow
 from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
-from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.agent.model_runtime import chat_route, load_chat_models, load_system_prompt
 from app.modules.ai.agent.rules import build_intent_router
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import tool_gateway
@@ -56,7 +57,7 @@ def _task_auth(ctx) -> AuthSchema:
 async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
     """Harness worker 注入的 runner：加载模型/提示词并执行计划工作流。"""
     async with async_db_session() as db:
-        model, _ = await load_chat_model(db)
+        models = await load_chat_models(db)
         system_prompt, _ = await load_system_prompt(db)
         session = await db.scalar(
             select(AiAgentSessionModel).where(
@@ -96,7 +97,7 @@ async def run_agent_task(task, ctx, checkpointer, generation) -> dict:
     try:
         result = await run_planned_agent(
             task.prompt,
-            model=model,
+            model_router=partial(chat_route, models, None),
             gateway=tool_gateway,
             scope=dict(task.resolved_scope or {}),
             history=history,

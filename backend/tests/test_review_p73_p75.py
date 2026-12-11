@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.base_model import MappedBase
-from app.core.base_schema import AuthSchema
+from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.model import AuditLogModel
 from app.modules.perf.inbox.constants import KIND_TODO
@@ -19,12 +19,15 @@ from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.org.model import UserRoleDeptModel
 from app.modules.perf.review.model import ScoreReviewModel, SelfEvalModel
 from app.modules.perf.review.schema import (
+    CalibrationUpdateSchema,
     InitialReviewApproveSchema,
+    InitialReviewSubmitCalibrationSchema,
     PresentationSaveSchema,
     ScoreAdjustPairSchema,
     ScoreIndicatorDetailSchema,
     ScoreReviewUpdateSchema,
     SelfEvalBatchSaveSchema,
+    SelfEvalUploadSchema,
 )
 from app.modules.perf.review.service import ReviewService, _parse_indicator_details
 from app.modules.system.role.model import RoleModel
@@ -101,6 +104,18 @@ async def _submitted(db, auths) -> dict[str, int]:
     head = ReviewService(auths["head"], db)
     payload = SelfEvalBatchSaveSchema(period_code="TEST-H2", dept_id=ids["dept_id"], items=ITEMS)
     await head.save_self_eval(data=payload)
+    await ReviewService(auths["finance"], db).upload_self_eval(
+        data=SelfEvalUploadSchema(
+            period_code="TEST-H2", dept_id=ids["dept_id"], upload_type="finance",
+            items=[_item(103, actual_value="98%", progress_grade="completed")],
+        )
+    )
+    await ReviewService(auths["hrbp"], db).upload_self_eval(
+        data=SelfEvalUploadSchema(
+            period_code="TEST-H2", dept_id=ids["dept_id"], upload_type="hrbp",
+            items=[_item(102, actual_value="2 次培训", progress_grade="steady_progress")],
+        )
+    )
     await head.submit_self_eval(data=payload)
     return ids
 
@@ -170,6 +185,62 @@ async def test_initial_review_requires_every_indicator_and_known_targets(db, aut
         )
     ).scalars().one()
     assert [entry["name"] for entry in audit.after_data["scores"]] == ["项目综合评价", "团队建设", "费用控制率"]
+
+
+async def test_initial_review_approved_to_calibration(db, auths) -> None:
+    row = await _initial_approved(db, auths)
+    ops = ReviewService(auths["ops"], db)
+
+    passed = await ops.list_initial_review(period_code="TEST-H2", status="audit_passed_pending_submit")
+    assert len(passed) == 1
+    assert passed[0].audit_id == row.id
+    assert passed[0].weighted_score == Decimal("90.00")
+    stats = await ops.initial_review_stats(period_code="TEST-H2")
+    assert stats.audit_passed_pending_submit == 1
+
+    result = await ops.submit_initial_calibration(
+        InitialReviewSubmitCalibrationSchema(period_code="TEST-H2", audit_ids=[row.id])
+    )
+    assert result["submitted_count"] == 1
+    await db.refresh(row)
+    assert row.audit_status == "submitted_calibration"
+    assert row.calibration_status == "pending_calibration"
+
+
+async def test_calibration_updates_total_and_result_contract(db, auths) -> None:
+    row = await _initial_approved(db, auths)
+    ops = ReviewService(auths["ops"], db)
+    await ops.submit_initial_calibration(
+        InitialReviewSubmitCalibrationSchema(period_code="TEST-H2", audit_ids=[row.id])
+    )
+    emt = ReviewService(_auth(6, "分管EMT", "emt"), db)
+    rows = await emt.list_calibrations(period_code="TEST-H2")
+    assert len(rows) == 1 and rows[0].calibration_status == "pending_calibration"
+    saved = await emt.update_calibration(
+        row.id, CalibrationUpdateSchema(calibration_delta=Decimal("2.5"), calibration_note="横向平衡")
+    )
+    assert saved.calibrated_score == Decimal("92.50")
+    finalized = await emt.submit_calibration(row.id)
+    assert finalized.calibration_status == "calibrated"
+    await db.refresh(row)
+    assert row.status == "finalized"
+    result = await ops.evaluation_result(period_code="TEST-H2", dept_id=row.dept_id)
+    assert result.depts[0].final_score == Decimal("92.50")
+
+
+async def test_initial_review_admin_can_approve(db, auths) -> None:
+    ids = await _submitted(db, auths)
+    admin = ReviewService(
+        AuthSchema(is_admin=True, user=CoreUserSchema(id=99, name="管理员", is_superuser=True)),
+        db,
+    )
+    await admin.approve_initial_review(
+        data=InitialReviewApproveSchema(
+            period_code="TEST-H2", dept_id=ids["dept_id"], scores=SCORES
+        )
+    )
+    rows = await admin.list_initial_review(period_code="TEST-H2", status="audit_passed_pending_submit")
+    assert len(rows) == 1
 
 
 async def test_score_review_guards_initial_scores_and_requires_reasons(db, auths) -> None:
@@ -255,43 +326,63 @@ async def test_score_review_reject_restores_self_eval_and_traces_reason(db, auth
     assert reject.reason == "完成情况说明需补充验收材料"
 
 
-async def test_presentation_judges_are_unique_and_dept_scoped(db, auths) -> None:
+async def test_presentation_scores_admin_only(db, auths) -> None:
     ids = await _seed(db)
     await _seed_reviewers(db)
-    emt = ReviewService(_auth(6, "分管EMT", "emt"), db)
-    judges = [
-        {"judge_name": "评委甲", "score1": Decimal("90"), "score2": Decimal("80"), "score3": Decimal("70")},
-        {"judge_name": "评委甲", "score1": Decimal("80"), "score2": Decimal("80"), "score3": Decimal("80")},
-    ]
-    with pytest.raises(CustomException) as duplicated:
-        await emt.save_presentation_score(
-            data=PresentationSaveSchema(period_code="TEST-H2", dept_id=ids["dept_id"], judge_scores=judges)
-        )
-    assert "评委不能重复" in duplicated.value.msg
-
-    saved = await emt.save_presentation_score(
+    admin = ReviewService(
+        AuthSchema(
+            is_admin=True,
+            user=CoreUserSchema(id=9, name="管理员", is_superuser=True),
+            identity=None,
+        ),
+        db,
+    )
+    saved = await admin.save_presentation_score(
         data=PresentationSaveSchema(
             period_code="TEST-H2",
             dept_id=ids["dept_id"],
-            judge_scores=[judges[0], {**judges[1], "judge_name": "评委乙"}],
-            overall_comment="整体达成",
+            goal_raw_score=Decimal("90"),
+            team_raw_score=Decimal("80"),
+            ai_raw_score=Decimal("70"),
+            goal_trimmed_score=Decimal("85"),
+            team_trimmed_score=Decimal("80"),
+            ai_trimmed_score=Decimal("75"),
+            remark="首次归集",
         )
     )
-    assert saved.final_score == Decimal("80.00")  # (85 + 80 + 75) / 3
+    assert saved.overall_avg_score == Decimal("80.00")
+    ledger = await admin.list_presentation_scores(period_code="TEST-H2")
+    assert any(item.status == "recorded" and item.overall_avg_score == Decimal("80.00") for item in ledger)
+    stats = await admin.presentation_stats(period_code="TEST-H2")
+    assert stats.total_orgs >= 1 and stats.recorded == 1
+
     with pytest.raises(CustomException):
-        await ReviewService(_auth(8, "其他EMT", "emt"), db).save_presentation_score(
-            data=PresentationSaveSchema(period_code="TEST-H2", dept_id=ids["dept_id"], judge_scores=[judges[0]])
+        await ReviewService(_auth(6, "分管EMT", "emt"), db).save_presentation_score(
+            data=PresentationSaveSchema(
+                period_code="TEST-H2",
+                dept_id=ids["dept_id"],
+                goal_trimmed_score=Decimal("90"),
+                team_trimmed_score=Decimal("90"),
+                ai_trimmed_score=Decimal("90"),
+            )
         )
-    await emt.save_presentation_score(
-        data=PresentationSaveSchema(period_code="TEST-H2", dept_id=ids["dept_id"], judge_scores=[{"judge_name": "评委丙", "score1": Decimal("90"), "score2": Decimal("90"), "score3": Decimal("90")}])
+
+    await admin.save_presentation_score(
+        data=PresentationSaveSchema(
+            period_code="TEST-H2",
+            dept_id=ids["dept_id"],
+            goal_trimmed_score=Decimal("90"),
+            team_trimmed_score=Decimal("90"),
+            ai_trimmed_score=Decimal("90"),
+        )
     )
     audits = (
         await db.execute(
             select(AuditLogModel).where(AuditLogModel.target_type == "presentation_score")
         )
     ).scalars().all()
-    assert audits[-1].before_data["final_score"] == "80.00"
-    assert audits[-1].after_data["final_score"] == "90.00"
+    assert audits[-1].before_data["overall_avg_score"] == "80.00"
+    assert audits[-1].after_data["overall_avg_score"] == "90.00"
 
 
 async def test_inbox_projects_initial_review_todo_for_ops(db, auths) -> None:

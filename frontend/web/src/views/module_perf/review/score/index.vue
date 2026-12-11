@@ -1,806 +1,693 @@
 <!--
-  得分评审（P4）：左列表 + 右详情：指标细项校正 + EMT/团队/AI/CEO 四类总体调整，最终分由后端直出。
-  基础加权分口径：Σ((基础分+细项校正) × 权重) / 100，权重合计为 0 返回 0（妙搭 calculateWeightedScore）。
+  经营合约校准（P7.3，1210 评审口径）：
+  - 左侧部门级校准主表 10 列，校准调分值/说明行内编辑；
+  - 右侧常驻完整合约指标与初评明细 + 初评/调分/校准后三格；
+  - 分管 EMT / 管理员可提交校准，CEO/COO 只读；状态：待校准/已完成校准。
 -->
 <template>
-  <div class="fa-full-height">
-    <FaSearchBar
-      :items="searchItems"
-      :span="4"
-      :show-search="false"
-      :show-reset="false"
-      class="shrink-0"
-    >
-      <template #period>
-        <ElSelect
-          v-model="periodCode"
-          class="w-full"
-          :placeholder="t('module_perf.scoreReview.filterPeriod')"
-          :loading="optionsLoading"
-        >
+  <div class="score-page">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <ElSelect v-model="periodCode" class="toolbar-select" :loading="optionsLoading">
           <ElOption
             v-for="item in periods"
             :key="item.period_code"
-            :label="item.name || item.period_code"
+            :label="periodShortLabel(item)"
             :value="item.period_code"
           />
         </ElSelect>
-      </template>
-      <template #stage>
-        <ElSelect
-          v-model="stageFilter"
-          class="w-full"
-          :placeholder="t('module_perf.scoreReview.filterStage')"
-        >
+        <ElSelect v-model="statusFilter" class="toolbar-select">
           <ElOption
-            v-for="item in STAGE_OPTIONS"
-            :key="item.value"
-            :label="t(item.labelKey)"
-            :value="item.value"
+            v-for="option in statusOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
           />
         </ElSelect>
-      </template>
-      <template #keyword>
         <ElInput
           v-model="keyword"
-          class="w-full"
           clearable
+          class="toolbar-search"
           :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
+          @keyup.enter="loadList"
+          @clear="loadList"
         />
-      </template>
-      <template #actions>
-        <ElTooltip :content="t('module_perf.scoreReview.desc')" placement="top">
-          <ElButton link :icon="QuestionFilled" :aria-label="t('module_perf.scoreReview.title')" />
-        </ElTooltip>
-        <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
-          t("module_perf.pageState.refresh")
-        }}</ElButton>
-      </template>
-    </FaSearchBar>
-
-    <ElSplitter class="mt-3 min-h-0 flex-1">
-      <ElSplitterPanel size="340px" :min="280" :max="480">
-        <ElCard class="fa-table-card mt-0 h-full">
-          <template #header>
-            <div class="flex items-center justify-between gap-2">
-              <b>{{ t("module_perf.scoreReview.listTitle") }}</b>
-              <ElTag size="small" type="info">{{ list.length }}</ElTag>
-            </div>
-          </template>
-          <ElScrollbar v-loading="loading" class="min-h-0 flex-1 px-3 pb-3">
-            <ElAlert v-if="error" type="error" :closable="false" show-icon>
-              <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
-              <ElButton size="small" type="primary" plain class="mt-2" @click="fetchList">{{
-                t("module_perf.pageState.retry")
-              }}</ElButton>
-            </ElAlert>
-            <ElEmpty
-              v-else-if="!loading && list.length === 0"
-              :image-size="80"
-              :description="t('module_perf.scoreReview.emptyList')"
-            />
-            <div v-else class="flex flex-col gap-2 py-2">
-              <button
-                v-for="item in list"
-                :key="item.id"
-                type="button"
-                class="w-full rounded-md border px-3 py-2 text-left transition-colors"
-                :class="
-                  activeId === item.id
-                    ? 'border-[var(--el-color-primary)] bg-(--el-color-primary-light-9)'
-                    : 'border-(--el-border-color-lighter) hover:bg-(--el-fill-color-light)'
-                "
-                @click="selectItem(item)"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-sm font-medium">{{ item.dept_name }}</span>
-                  <ElTag size="small" :type="stageTagType(item.status)" effect="plain">{{
-                    t(STATUS_KEYS[item.status ?? "pending_emt"])
-                  }}</ElTag>
-                </div>
-                <div
-                  class="mt-1 flex items-center justify-between text-xs text-(--el-text-color-secondary)"
-                >
-                  <span>{{ item.period_code }}</span>
-                  <span
-                    >{{ t("module_perf.scoreReview.finalScore") }}
-                    <b class="text-(--el-color-primary)">{{
-                      formatScore(item.final_score)
-                    }}</b></span
-                  >
-                </div>
-              </button>
-            </div>
-          </ElScrollbar>
-        </ElCard>
-      </ElSplitterPanel>
-
-      <ElSplitterPanel :min="700">
-        <ElCard class="fa-table-card mt-0 h-full">
-          <template #header>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <b>{{
-                detail
-                  ? `${detail.dept_name} · ${t("module_perf.scoreReview.detailTitle")}`
-                  : t("module_perf.scoreReview.detailTitle")
-              }}</b>
-              <div class="flex items-center gap-2">
-                <ElButton
-                  v-if="detail"
-                  v-hasPerm="'module_perf:review:query'"
-                  :icon="DataAnalysis"
-                  plain
-                  @click="briefVisible = true"
-                >
-                  {{ t("module_perf.evaluationAi.briefOpen") }}
-                </ElButton>
-                <ElButton v-if="detail" :icon="Clock" plain @click="openHistory">
-                  {{ t("module_perf.scoreReview.historyTitle") }}
-                </ElButton>
-                <ElButton
-                  v-if="canReject"
-                  v-hasPerm="'module_perf:review:reject'"
-                  plain
-                  type="danger"
-                  @click="rejectVisible = true"
-                >
-                  {{ t("module_perf.scoreReview.reject") }}
-                </ElButton>
-                <ElButton
-                  v-if="canSave"
-                  v-hasPerm="'module_perf:review:edit'"
-                  plain
-                  type="primary"
-                  :loading="saving"
-                  @click="handleSave"
-                >
-                  {{ t("module_perf.scoreReview.save") }}
-                </ElButton>
-                <ElButton
-                  v-if="canApprove"
-                  v-hasPerm="'module_perf:review:approve'"
-                  type="primary"
-                  :loading="approving"
-                  @click="handleApprove"
-                >
-                  {{ t("module_perf.scoreReview.approve") }}
-                </ElButton>
-              </div>
-            </div>
-          </template>
-
-          <ElScrollbar v-if="detail" class="min-h-0 flex-1 px-3 pb-3">
-            <div
-              class="mb-3 grid grid-cols-2 gap-3 rounded-md bg-(--el-fill-color-light) px-3 py-2 text-xs md:grid-cols-4"
-            >
-              <span>{{ t("module_perf.scoreReview.detailDept") }}：{{ detail.dept_name }}</span>
-              <span>{{ t("module_perf.scoreReview.detailPeriod") }}：{{ detail.period_code }}</span>
-              <span
-                >{{ t("module_perf.scoreReview.detailStage") }}：{{
-                  t(STAGE_KEYS[detail.review_stage ?? "emt"] ?? "")
-                }}</span
-              >
-              <span
-                >{{ t("module_perf.scoreReview.detailStatus") }}：{{
-                  t(STATUS_KEYS[detail.status ?? "pending_emt"])
-                }}</span
-              >
-            </div>
-
-            <div v-if="detail.adjustment_reason" class="mb-3">
-              <ElAlert
-                type="error"
-                :closable="false"
-                show-icon
-                :title="t('module_perf.scoreReview.rejectReason')"
-              >
-                {{ detail.adjustment_reason }}
-              </ElAlert>
-            </div>
-
-            <div class="mb-4">
-              <h4 class="mb-2 text-sm font-medium">
-                {{ t("module_perf.scoreReview.indicatorTitle") }}
-              </h4>
-              <ElTable :data="indicators">
-                <ElTableColumn
-                  prop="name"
-                  v-if="fieldVisible('indexName')"
-                  :label="t('module_perf.scoreReview.col.indicator')"
-                  min-width="170"
-                />
-                <ElTableColumn
-                  prop="type"
-                  :label="t('module_perf.scoreReview.col.type')"
-                  width="100"
-                />
-                <ElTableColumn
-                  :label="t('module_perf.scoreReview.col.weight')"
-                  width="80"
-                  align="center"
-                >
-                  <template #default="{ row }">{{ formatScore(row.weight) }}%</template>
-                </ElTableColumn>
-                <ElTableColumn
-                  v-if="fieldVisible('initialScore')"
-                  :label="t('module_perf.scoreReview.col.baseScore')"
-                  width="90"
-                  align="center"
-                >
-                  <template #default="{ row }">{{ formatScore(row.base_score) }}</template>
-                </ElTableColumn>
-                <ElTableColumn
-                  v-if="fieldVisible('finalScore')"
-                  :label="t('module_perf.scoreReview.col.adjustScore')"
-                  width="130"
-                >
-                  <template #default="{ row }">
-                    <ElInputNumber
-                      v-model="row.adjust_score"
-                      :min="-100"
-                      :max="100"
-                      :step="1"
-                      :precision="2"
-                      size="small"
-                      controls-position="right"
-                      :disabled="!canEditIndicator"
-                      class="w-full"
-                    />
-                  </template>
-                </ElTableColumn>
-                <ElTableColumn
-                  v-if="fieldVisible('reviewComment')"
-                  :label="t('module_perf.scoreReview.col.adjustReason')"
-                  min-width="200"
-                >
-                  <template #default="{ row }">
-                    <ElInput
-                      v-model="row.adjust_reason"
-                      type="textarea"
-                      :rows="1"
-                      :disabled="!canEditIndicator"
-                      :placeholder="t('module_perf.scoreReview.col.adjustReason')"
-                    />
-                  </template>
-                </ElTableColumn>
-                <ElTableColumn
-                  v-if="fieldVisible('finalScore')"
-                  :label="t('module_perf.scoreReview.col.adjustedScore')"
-                  width="120"
-                  align="center"
-                >
-                  <template #default="{ row }">{{
-                    formatScore(Number(row.base_score ?? 0) + Number(row.adjust_score ?? 0))
-                  }}</template>
-                </ElTableColumn>
-              </ElTable>
-            </div>
-
-            <div class="mb-4">
-              <h4 class="mb-2 text-sm font-medium">
-                {{ t("module_perf.scoreReview.adjustTitle") }}
-              </h4>
-              <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div
-                  v-for="card in ADJUST_CARDS"
-                  :key="card.key"
-                  class="rounded-md border border-(--el-border-color-lighter) bg-white p-3"
-                >
-                  <div class="mb-2 text-sm font-medium">{{ t(card.labelKey) }}</div>
-                  <div class="flex items-center gap-2">
-                    <ElInputNumber
-                      v-model="adjustForm[card.key].value"
-                      :step="0.5"
-                      :precision="2"
-                      size="small"
-                      controls-position="right"
-                      :disabled="!card.editable()"
-                      style="width: 128px"
-                    />
-                    <ElInput
-                      v-model="adjustForm[card.key].reason"
-                      size="small"
-                      :disabled="!card.editable()"
-                      :placeholder="t('module_perf.scoreReview.adjustReasonPlaceholder')"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div
-              class="rounded-md border border-(--el-border-color-lighter) bg-(--el-fill-color-lighter) p-4"
-            >
-              <div class="flex items-center justify-between">
-                <div>
-                  <div class="text-xs text-(--el-text-color-secondary)">
-                    {{ t("module_perf.scoreReview.detailFinal") }}
-                  </div>
-                  <div class="mt-1 text-3xl font-bold text-(--el-color-primary)">
-                    {{ formatScore(finalScore) }}
-                  </div>
-                </div>
-                <div class="text-right text-xs text-(--el-text-color-secondary)">
-                  <div>
-                    {{ t("module_perf.scoreReview.emtReviewer") }}：{{
-                      detail.emt_reviewer_name || "—"
-                    }}
-                  </div>
-                  <div class="mt-1">
-                    {{ t("module_perf.scoreReview.cooReviewer") }}：{{
-                      detail.coo_reviewer_name || "—"
-                    }}
-                  </div>
-                </div>
-              </div>
-              <div class="mt-3 space-y-1 rounded-md bg-white p-3 text-xs">
-                <div>
-                  {{ t("module_perf.scoreReview.formulaBase") }}：{{
-                    formatScore(baseOnlyWeighted)
-                  }}
-                </div>
-                <div>
-                  {{ t("module_perf.scoreReview.formulaIndicator") }}：{{
-                    signed(indicatorAdjustTotal)
-                  }}
-                </div>
-                <div>
-                  {{ t("module_perf.scoreReview.formulaEmt") }}：{{ signed(adjustForm.emt.value) }}
-                </div>
-                <div>
-                  {{ t("module_perf.scoreReview.formulaTeam") }}：{{
-                    signed(adjustForm.team.value)
-                  }}
-                </div>
-                <div>
-                  {{ t("module_perf.scoreReview.formulaAi") }}：{{ signed(adjustForm.ai.value) }}
-                </div>
-                <div>
-                  {{ t("module_perf.scoreReview.formulaCeo") }}：{{ signed(adjustForm.ceo.value) }}
-                </div>
-                <div
-                  class="border-t border-dashed border-(--el-border-color) pt-1 font-semibold text-(--el-color-primary)"
-                >
-                  {{ t("module_perf.scoreReview.formulaFinal") }}：{{ formatScore(finalScore) }}
-                </div>
-              </div>
-            </div>
-          </ElScrollbar>
-
-          <ElEmpty
-            v-else
-            :image-size="80"
-            :description="t('module_perf.scoreReview.emptyDetail')"
-          />
-        </ElCard>
-      </ElSplitterPanel>
-    </ElSplitter>
-
-    <PerfEvaluationBrief
-      v-model="briefVisible"
-      :period-code="periodCode"
-      :dept-id="detail?.dept_id"
-    />
-
-    <ElDialog v-model="rejectVisible" :title="t('module_perf.scoreReview.reject')" width="480px">
-      <ElInput
-        v-model="rejectReason"
-        type="textarea"
-        :rows="4"
-        :placeholder="t('module_perf.scoreReview.rejectPlaceholder')"
-      />
-      <template #footer>
-        <ElButton @click="rejectVisible = false">{{ t("common.cancel") }}</ElButton>
-        <ElButton
-          type="danger"
-          :loading="rejecting"
-          :disabled="!rejectReason.trim()"
-          @click="handleReject"
-          >{{ t("module_perf.scoreReview.confirmReject") }}</ElButton
-        >
-      </template>
-    </ElDialog>
-
-    <FaDrawer
-      v-model="historyVisible"
-      :title="t('module_perf.scoreReview.historyTitle')"
-      size="480px"
-      @close="historyVisible = false"
-    >
-      <div v-loading="historyLoading" class="pb-4">
-        <ElEmpty
-          v-if="!historyLoading && !historyRows.length"
-          :image-size="60"
-          :description="t('module_perf.scoreReview.historyEmpty')"
-        />
-        <ElTimeline v-else>
-          <ElTimelineItem
-            v-for="(item, index) in historyRows"
-            :key="`${item.operated_time}-${index}`"
-            :timestamp="item.operated_time"
-            placement="top"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <ElTag size="small" :type="historyTagType(item.action)">{{
-                item.action_label
-              }}</ElTag>
-              <span class="text-sm">{{ item.operator_name || "—" }}</span>
-            </div>
-            <div class="mt-1 text-sm text-(--el-text-color-regular)">{{ item.summary }}</div>
-            <div v-if="item.reason" class="mt-1 text-sm text-(--el-color-danger)">
-              {{ t("module_perf.scoreReview.rejectReason") }}：{{ item.reason }}
-            </div>
-          </ElTimelineItem>
-        </ElTimeline>
       </div>
-    </FaDrawer>
+      <ElButton plain :icon="Download" :loading="exporting" @click="handleExport">
+        {{ t("module_perf.scoreReview.export") }}
+      </ElButton>
+    </div>
+
+    <div class="split-layout">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-head-title">
+            <span>{{ t("module_perf.scoreReview.listTitle") }}</span>
+            <span class="tag tag-gray">{{
+              t("module_perf.scoreReview.countTag", { count: list.length })
+            }}</span>
+          </div>
+          <span class="muted">{{
+            canWrite
+              ? t("module_perf.scoreReview.roleHintEdit")
+              : t("module_perf.scoreReview.roleHintReadonly")
+          }}</span>
+        </div>
+        <div v-loading="loading" class="table-wrap">
+          <ElAlert v-if="error" type="error" :closable="false" show-icon class="m-3">
+            <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
+            <ElButton size="small" type="primary" plain class="mt-2" @click="loadList">
+              {{ t("module_perf.pageState.retry") }}
+            </ElButton>
+          </ElAlert>
+          <div v-else-if="!loading && list.length === 0" class="empty-cell">
+            {{ t("module_perf.scoreReview.emptyList") }}
+          </div>
+          <table v-else>
+            <thead>
+              <tr>
+                <th>{{ t("module_perf.scoreReview.col.dept") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.period") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.partyB") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.emt") }}</th>
+                <th class="num">{{ t("module_perf.scoreReview.col.initialScore") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.delta") }}<span class="required">*</span></th>
+                <th>{{ t("module_perf.scoreReview.col.note") }}</th>
+                <th class="num">{{ t("module_perf.scoreReview.col.calibratedScore") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.status") }}</th>
+                <th>{{ t("module_perf.scoreReview.col.action") }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in list"
+                :key="row.id"
+                :class="{ 'row-active': row.id === activeId }"
+                @click="selectItem(row)"
+              >
+                <td>
+                  <strong>{{ row.dept_name }}</strong>
+                </td>
+                <td>{{ row.period_code }}</td>
+                <td>{{ row.party_b_name || "—" }}</td>
+                <td>{{ row.emt_name || "—" }}</td>
+                <td class="num">
+                  <strong>{{ formatScore(row.initial_score) }}</strong>
+                </td>
+                <td>
+                  <ElInputNumber
+                    v-if="canWrite"
+                    v-model="row.calibration_delta"
+                    :step="0.5"
+                    :precision="1"
+                    :controls="false"
+                    size="small"
+                    class="delta-input"
+                    :class="{ missing: row.calibration_delta == null }"
+                    :placeholder="t('module_perf.scoreReview.deltaPlaceholder')"
+                    @click.stop
+                  />
+                  <strong v-else :class="deltaClass(row.calibration_delta)">
+                    {{ deltaText(row.calibration_delta) }}
+                  </strong>
+                </td>
+                <td>
+                  <ElInput
+                    v-if="canWrite"
+                    v-model="row.calibration_note"
+                    size="small"
+                    class="note-input"
+                    :placeholder="t('module_perf.scoreReview.notePlaceholder')"
+                    @click.stop
+                  />
+                  <span v-else class="muted">{{ row.calibration_note || "—" }}</span>
+                </td>
+                <td class="num">
+                  <strong class="final-score">{{ formatScore(calibratedScore(row)) }}</strong>
+                </td>
+                <td>
+                  <span
+                    class="tag"
+                    :class="row.calibration_status === 'calibrated' ? 'tag-done' : 'tag-wait'"
+                  >
+                    {{ statusLabel(row.calibration_status) }}
+                  </span>
+                </td>
+                <td>
+                  <div class="ops-cell" @click.stop>
+                    <ElButton size="small" @click="selectItem(row)">
+                      {{ t("module_perf.scoreReview.viewContract") }}
+                    </ElButton>
+                    <ElButton
+                      v-if="canWrite"
+                      size="small"
+                      type="primary"
+                      @click="handleSubmit(row)"
+                    >
+                      {{ t("module_perf.scoreReview.submit") }}
+                    </ElButton>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div v-if="activeItem" class="panel detail-pane">
+        <div class="panel-head">
+          <div class="panel-head-title">
+            <span>{{ activeItem.dept_name }} · {{ t("module_perf.scoreReview.detailTitle") }}</span>
+            <span
+              class="tag"
+              :class="activeItem.calibration_status === 'calibrated' ? 'tag-done' : 'tag-wait'"
+            >
+              {{ statusLabel(activeItem.calibration_status) }}
+            </span>
+          </div>
+          <span class="muted">{{ activeItem.period_code }}</span>
+        </div>
+        <div class="detail-body">
+          <div class="detail-meta">
+            <span
+              >{{ t("module_perf.scoreReview.col.partyB") }}：<strong>{{
+                activeItem.party_b_name || "—"
+              }}</strong></span
+            >
+            <span
+              >{{ t("module_perf.scoreReview.col.emt") }}：<strong>{{
+                activeItem.emt_name || "—"
+              }}</strong></span
+            >
+            <span
+              >{{ t("module_perf.scoreReview.indicatorCount") }}：<strong
+                >{{ activeItem.indicators.length }} 项</strong
+              ></span
+            >
+          </div>
+
+          <div class="score-strip">
+            <div class="score-box">
+              <div class="k">{{ t("module_perf.scoreReview.col.initialScore") }}</div>
+              <div class="v">{{ formatScore(activeItem.initial_score) }}</div>
+            </div>
+            <div class="score-box">
+              <div class="k">{{ t("module_perf.scoreReview.col.delta") }}</div>
+              <div class="v delta">{{ deltaText(activeItem.calibration_delta) }}</div>
+            </div>
+            <div class="score-box">
+              <div class="k">{{ t("module_perf.scoreReview.col.calibratedScore") }}</div>
+              <div class="v final">{{ formatScore(calibratedScore(activeItem)) }}</div>
+            </div>
+          </div>
+
+          <div class="detail-section-title">{{ t("module_perf.scoreReview.indicatorTitle") }}</div>
+          <div class="detail-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{{ t("module_perf.scoreReview.detailCol.code") }}</th>
+                  <th>{{ t("module_perf.scoreReview.detailCol.name") }}</th>
+                  <th>{{ t("module_perf.scoreReview.detailCol.type") }}</th>
+                  <th>{{ t("module_perf.scoreReview.detailCol.target") }}</th>
+                  <th>{{ t("module_perf.scoreReview.detailCol.actual") }}</th>
+                  <th class="num">{{ t("module_perf.scoreReview.detailCol.initialItem") }}</th>
+                  <th class="num">{{ t("module_perf.scoreReview.detailCol.calculated") }}</th>
+                  <th>{{ t("module_perf.scoreReview.detailCol.comment") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in activeItem.indicators" :key="item.index_code ?? item.index_name">
+                  <td>
+                    <strong>{{ item.index_code || "—" }}</strong>
+                  </td>
+                  <td>{{ item.index_name }}</td>
+                  <td>
+                    <span class="tag" :class="typeTagClass(item.index_category)">{{
+                      item.index_category || "—"
+                    }}</span>
+                  </td>
+                  <td>{{ item.annual_target || "—" }}</td>
+                  <td>
+                    <strong>{{ item.actual_value || "—" }}</strong>
+                  </td>
+                  <td class="num">{{ formatScore(item.initial_item_score) }}</td>
+                  <td class="num">
+                    <strong class="final-score">{{ formatScore(item.calculated_score) }}</strong>
+                  </td>
+                  <td class="muted">{{ item.initial_comment || "—" }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!activeItem.indicators.length" class="empty-cell">
+              {{ t("module_perf.scoreReview.noIndicators") }}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-else class="panel detail-pane empty-detail">
+        {{ t("module_perf.scoreReview.emptyDetail") }}
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
-const { loadFieldPermissions, fieldVisible, fieldEditable } =
-  usePerfFieldPermissions("score_review");
-
 defineOptions({
   name: "ModulePerfScoreReview",
   inheritAttrs: false,
 });
 
-import { Clock, DataAnalysis, QuestionFilled, Refresh } from "@element-plus/icons-vue";
+import { Download } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
+import download from "@/utils/download";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
-  type PerfScoreAdjustPair,
-  type PerfScoreReviewIndicator,
-  type PerfScoreReviewItem,
-  type PerfSelfEvalHistory,
-  type ScoreReviewStatus,
+  type PerfCalibrationItem,
+  type PerfCalibrationQuery,
 } from "@/api/module_perf/review";
-import FaDrawer from "@/components/modal/fa-drawer/index.vue";
-import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
-import PerfEvaluationBrief from "../components/evaluation-brief.vue";
-import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
 const userStore = useUserStore();
-/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
-const searchItems = computed<SearchFormItem[]>(() => [
-  { key: "period", label: "" },
-  { key: "stage", label: "" },
-  { key: "keyword", label: "" },
+
+const statusOptions = computed(() => [
+  { value: "all", label: t("module_perf.scoreReview.filterStatusAll") },
+  { value: "pending_calibration", label: t("module_perf.scoreReview.status.pending") },
+  { value: "calibrated", label: t("module_perf.scoreReview.status.calibrated") },
 ]);
 
-const STATUS_KEYS: Record<ScoreReviewStatus, string> = {
-  pending_emt: "module_perf.scoreReview.stage.pending_emt",
-  pending_coo: "module_perf.scoreReview.stage.pending_coo",
-  finalized: "module_perf.scoreReview.stage.finalized",
-  rejected: "module_perf.scoreReview.stage.rejected",
-};
-
-const STAGE_KEYS: Record<string, string> = {
-  emt: "module_perf.scoreReview.emtStage",
-  coo: "module_perf.scoreReview.cooStage",
-  finalized: "module_perf.scoreReview.finalizedStage",
-};
-
-const STAGE_OPTIONS = [
-  { value: "", labelKey: "module_perf.scoreReview.stageAll" },
-  { value: "pending_emt", labelKey: "module_perf.scoreReview.stage.pending_emt" },
-  { value: "pending_coo", labelKey: "module_perf.scoreReview.stage.pending_coo" },
-  { value: "finalized", labelKey: "module_perf.scoreReview.stage.finalized" },
-  { value: "rejected", labelKey: "module_perf.scoreReview.stage.rejected" },
-];
-
-const { periods, loading: optionsLoading, loadOptions, defaultPeriodCode } = useReviewOptions();
+const {
+  periods,
+  loading: optionsLoading,
+  loadOptions,
+  defaultPeriodCode,
+  periodShortLabel,
+} = useReviewOptions();
 const periodCode = ref("");
-/** 初始化期间下拉默认值的赋值不应触发二次加载 */
-let initialized = false;
-const stageFilter = ref("");
+const statusFilter = ref("all");
 const keyword = ref("");
-const list = ref<PerfScoreReviewItem[]>([]);
+const initialized = ref(false);
+const list = ref<PerfCalibrationItem[]>([]);
 const activeId = ref<number>();
 const loading = ref(false);
 const error = ref(false);
-
-const detail = ref<PerfScoreReviewItem>();
-const indicators = ref<PerfScoreReviewIndicator[]>([]);
-const adjustForm = reactive<Record<"emt" | "team" | "ai" | "ceo", PerfScoreAdjustPair>>({
-  emt: { value: 0, reason: "" },
-  team: { value: 0, reason: "" },
-  ai: { value: 0, reason: "" },
-  ceo: { value: 0, reason: "" },
-});
-const saving = ref(false);
-const approving = ref(false);
-const rejecting = ref(false);
-const rejectVisible = ref(false);
-const rejectReason = ref("");
-const historyVisible = ref(false);
-const historyLoading = ref(false);
-const historyRows = ref<PerfSelfEvalHistory[]>([]);
-const briefVisible = ref(false);
+const exporting = ref(false);
 
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
 );
 const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
-const canWriteFields = computed(() =>
-  ["indexName", "initialScore", "finalScore", "reviewComment"].every(fieldEditable)
-);
-const isEmt = computed(() => roleCodes.value.includes("emt"));
-const isCoo = computed(() => roleCodes.value.includes("coo"));
-
-const isStageOwner = computed(() =>
-  detail.value?.review_stage === "emt"
-    ? isAdmin.value || isEmt.value
-    : detail.value?.review_stage === "coo"
-      ? isAdmin.value || isCoo.value
-      : false
-);
-// 方案 §4.7.2：EMT 与 COO 两轮都可做分数校正，逐项校正沿用同一写权限。
-const canEditIndicator = computed(() => canWriteFields.value && isStageOwner.value);
-const canEditEmtTeamAi = computed(
-  () =>
-    canWriteFields.value && detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)
-);
-const canEditCeo = computed(
-  () =>
-    canWriteFields.value && detail.value?.review_stage === "coo" && (isAdmin.value || isCoo.value)
-);
-const canSave = computed(
-  () => canEditIndicator.value || canEditEmtTeamAi.value || canEditCeo.value
-);
-const canApprove = computed(
-  () =>
-    (detail.value?.review_stage === "emt" && (isAdmin.value || isEmt.value)) ||
-    (detail.value?.review_stage === "coo" && (isAdmin.value || isCoo.value))
-);
-const canReject = computed(() => canApprove.value);
-
-const ADJUST_CARDS = [
-  {
-    key: "emt" as const,
-    labelKey: "module_perf.scoreReview.adjust.emt",
-    editable: () => canEditEmtTeamAi.value,
-  },
-  {
-    key: "team" as const,
-    labelKey: "module_perf.scoreReview.adjust.team",
-    editable: () => canEditEmtTeamAi.value,
-  },
-  {
-    key: "ai" as const,
-    labelKey: "module_perf.scoreReview.adjust.ai",
-    editable: () => canEditEmtTeamAi.value,
-  },
-  {
-    key: "ceo" as const,
-    labelKey: "module_perf.scoreReview.adjust.ceo",
-    editable: () => canEditCeo.value,
-  },
-];
-
-const baseOnlyWeighted = computed(() =>
-  Number(
-    (
-      indicators.value.reduce(
-        (sum, item) => sum + Number(item.base_score ?? 0) * Number(item.weight ?? 0),
-        0
-      ) / 100
-    ).toFixed(2)
-  )
-);
-const indicatorAdjustTotal = computed(() =>
-  Number(
-    (
-      indicators.value.reduce(
-        (sum, item) => sum + Number(item.adjust_score ?? 0) * Number(item.weight ?? 0),
-        0
-      ) / 100
-    ).toFixed(2)
-  )
-);
-const baseWeighted = computed(() =>
-  Number((baseOnlyWeighted.value + indicatorAdjustTotal.value).toFixed(2))
-);
-const finalScore = computed(() =>
-  Number(
-    (
-      baseWeighted.value +
-      adjustForm.emt.value +
-      adjustForm.team.value +
-      adjustForm.ai.value +
-      adjustForm.ceo.value
-    ).toFixed(2)
-  )
-);
+const canWrite = computed(() => isAdmin.value || roleCodes.value.includes("emt"));
+const activeItem = computed(() => list.value.find((item) => item.id === activeId.value));
 
 function formatScore(value?: number | string | null) {
   const num = Number(value ?? 0);
-  return Number.isFinite(num) ? num.toFixed(2) : "0.00";
+  return Number.isFinite(num) ? num.toFixed(1) : "0.0";
 }
 
-function signed(value: number) {
-  return `${value >= 0 ? "+" : ""}${formatScore(value)}`;
+function deltaText(value?: number | string | null) {
+  if (value == null || value === "") return t("module_perf.scoreReview.deltaPending");
+  const num = Number(value);
+  if (!Number.isFinite(num)) return t("module_perf.scoreReview.deltaPending");
+  return `${num > 0 ? "+" : ""}${num.toFixed(1)}`;
 }
 
-function stageTagType(status?: string) {
-  return status === "finalized"
-    ? "success"
-    : status === "rejected"
-      ? "danger"
-      : status === "pending_coo"
-        ? "warning"
-        : "primary";
+function deltaClass(value?: number | string | null) {
+  const num = Number(value ?? 0);
+  if (!Number.isFinite(num) || num === 0) return "delta-zero";
+  return num > 0 ? "delta-positive" : "delta-negative";
 }
 
-/** 方案 §4.7.2：逐项校正与四项总体调整只要非 0 就必须填写依据（后端同样校验）。 */
-function validateReasons() {
-  const missingItem = indicators.value.find(
-    (item) => Number(item.adjust_score ?? 0) !== 0 && !String(item.adjust_reason ?? "").trim()
-  );
-  if (missingItem) {
-    ElMessage.warning(
-      t("module_perf.scoreReview.reasonRequired", { name: missingItem.name ?? "" })
-    );
-    return false;
+function calibratedScore(item: PerfCalibrationItem) {
+  if (item.calibration_delta != null) {
+    return Number(item.initial_score ?? 0) + Number(item.calibration_delta);
   }
-  const missingTotal = ADJUST_CARDS.find(
-    (card) => Number(adjustForm[card.key].value ?? 0) !== 0 && !adjustForm[card.key].reason.trim()
-  );
-  if (missingTotal) {
-    ElMessage.warning(
-      t("module_perf.scoreReview.totalReasonRequired", { label: t(missingTotal.labelKey) })
-    );
-    return false;
-  }
-  return true;
+  return item.calibrated_score ?? 0;
 }
 
-function historyTagType(action: string) {
-  return (
-    (
-      {
-        adjust: "primary",
-        approve: "success",
-        reject: "danger",
-      } as Record<string, "primary" | "success" | "danger">
-    )[action] ?? "info"
-  );
+function statusLabel(status: string) {
+  return t(`module_perf.scoreReview.status.${status}`);
 }
 
-async function openHistory() {
-  if (!detail.value?.id) return;
-  historyVisible.value = true;
-  historyLoading.value = true;
-  try {
-    const res = await PerfReviewAPI.historyScoreReview(detail.value.id);
-    historyRows.value = res.data.data ?? [];
-  } finally {
-    historyLoading.value = false;
-  }
+function typeTagClass(category?: string) {
+  if (category === "战略指标") return "tag-strategy";
+  if (category === "财务指标") return "tag-finance";
+  if (category === "团队管理指标" || category === "团队管理与个人成长指标") return "tag-team";
+  if (category === "业务指标") return "tag-business";
+  return "tag-gray";
 }
 
-function fillDetail(item: PerfScoreReviewItem) {
-  detail.value = item;
-  indicators.value = (item.indicator_details ?? []).map((row) => ({ ...row }));
-  adjustForm.emt = { ...(item.emt_adjust ?? { value: 0, reason: "" }) };
-  adjustForm.team = { ...(item.team_adjust ?? { value: 0, reason: "" }) };
-  adjustForm.ai = { ...(item.ai_adjust ?? { value: 0, reason: "" }) };
-  adjustForm.ceo = { ...(item.ceo_adjust ?? { value: 0, reason: "" }) };
+function selectItem(row: PerfCalibrationItem) {
+  activeId.value = row.id;
 }
 
-/** 请求序号：快速切换周期/阶段/关键词时，列表与详情都只认最新一轮 */
-let listSeq = 0;
-let detailSeq = 0;
-
-async function fetchList() {
+async function loadList() {
   if (!periodCode.value) return;
-  const seq = ++listSeq;
   loading.value = true;
   error.value = false;
   try {
-    const res = await PerfReviewAPI.listScoreReview({
-      page_no: 1,
-      page_size: 100,
+    const query: PerfCalibrationQuery = {
       period_code: periodCode.value,
-      stage: stageFilter.value || undefined,
+      status: statusFilter.value === "all" ? undefined : statusFilter.value,
       keyword: keyword.value || undefined,
-    });
-    if (seq !== listSeq) return;
-    list.value = res.data.data?.items ?? [];
+    };
+    const res = await PerfReviewAPI.listCalibrations(query);
+    list.value = res.data.data ?? [];
     if (!list.value.some((item) => item.id === activeId.value)) {
       activeId.value = list.value[0]?.id;
-      if (activeId.value) await selectItem(list.value[0]!);
-      else detail.value = undefined;
     }
   } catch {
-    if (seq === listSeq) error.value = true;
+    error.value = true;
   } finally {
-    if (seq === listSeq) loading.value = false;
+    loading.value = false;
   }
 }
 
-async function selectItem(item: PerfScoreReviewItem) {
-  if (!item.id) return;
-  const seq = ++detailSeq;
-  activeId.value = item.id;
-  const res = await PerfReviewAPI.detailScoreReview(item.id);
-  if (seq === detailSeq) fillDetail(res.data.data);
-}
-
-async function handleSave() {
-  if (!detail.value?.id || saving.value) return;
-  if (!validateReasons()) return;
-  saving.value = true;
-  try {
-    const res = await PerfReviewAPI.saveScoreReview(detail.value.id, {
-      indicator_details: indicators.value,
-      emt_adjust: adjustForm.emt,
-      team_adjust: adjustForm.team,
-      ai_adjust: adjustForm.ai,
-      ceo_adjust: adjustForm.ceo,
-    });
-    fillDetail(res.data.data);
-    ElMessage.success(t("module_perf.scoreReview.saveSuccess"));
-    await fetchList();
-  } finally {
-    saving.value = false;
+async function handleSubmit(row: PerfCalibrationItem) {
+  if (!canWrite.value) return;
+  if (row.calibration_delta == null) {
+    ElMessage.warning(t("module_perf.scoreReview.deltaRequired"));
+    return;
   }
-}
-
-async function handleApprove() {
-  if (!detail.value?.id || approving.value) return;
   try {
-    await confirmAction(
-      t("module_perf.scoreReview.approveConfirm", { dept: detail.value.dept_name ?? "" })
-    );
+    await confirmAction(t("module_perf.scoreReview.submitConfirm", { dept: row.dept_name }));
   } catch {
     return;
   }
-  approving.value = true;
-  try {
-    const res = await PerfReviewAPI.approveScoreReview(detail.value.id);
-    fillDetail(res.data.data);
-    ElMessage.success(t("module_perf.scoreReview.approveSuccess"));
-    await fetchList();
-  } finally {
-    approving.value = false;
-  }
+  await PerfReviewAPI.updateCalibration(row.id, {
+    calibration_delta: row.calibration_delta,
+    calibration_note: row.calibration_note ?? "",
+  });
+  await PerfReviewAPI.submitCalibration(row.id);
+  ElMessage.success(t("module_perf.scoreReview.submitSuccess"));
+  await loadList();
 }
 
-async function handleReject() {
-  if (!detail.value?.id || rejecting.value || !rejectReason.value.trim()) return;
-  rejecting.value = true;
+async function handleExport() {
+  if (exporting.value) return;
+  exporting.value = true;
   try {
-    const res = await PerfReviewAPI.rejectScoreReview(detail.value.id, rejectReason.value.trim());
-    fillDetail(res.data.data);
-    ElMessage.success(t("module_perf.scoreReview.rejectSuccess"));
-    rejectVisible.value = false;
-    rejectReason.value = "";
-    await fetchList();
+    const res = await PerfReviewAPI.exportCalibrations({
+      period_code: periodCode.value,
+      status: statusFilter.value === "all" ? undefined : statusFilter.value,
+      keyword: keyword.value || undefined,
+    });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+    download.saveAs(new Blob([res.data]), `经营合约校准表_${stamp}.xlsx`);
+    ElMessage.success(t("module_perf.scoreReview.exportSuccess"));
+  } catch {
+    ElMessage.error(t("module_perf.scoreReview.exportFailed"));
   } finally {
-    rejecting.value = false;
+    exporting.value = false;
   }
 }
 
 onMounted(async () => {
-  await loadFieldPermissions();
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   await nextTick();
-  initialized = true;
-  await fetchList();
+  initialized.value = true;
+  await loadList();
 });
 
-watch([periodCode, stageFilter], () => {
-  if (initialized) void fetchList();
+const debouncedLoad = useDebounceFn(loadList, 300);
+
+watch([periodCode, statusFilter], () => {
+  if (initialized.value) void loadList();
 });
-let keywordTimer: ReturnType<typeof setTimeout> | undefined;
+
 watch(keyword, () => {
-  if (keywordTimer) clearTimeout(keywordTimer);
-  keywordTimer = setTimeout(() => void fetchList(), 300);
+  if (initialized.value) void debouncedLoad();
 });
 </script>
+
+<style scoped>
+.score-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  font-size: 13.5px;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.toolbar-select {
+  width: 180px;
+}
+
+.toolbar-search {
+  width: 220px;
+}
+
+.split-layout {
+  display: grid;
+  grid-template-columns: minmax(760px, 1.35fr) minmax(440px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.panel {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+}
+
+.panel-head-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.muted {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+}
+
+th {
+  padding: 10px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary, #606266);
+  text-align: left;
+  white-space: nowrap;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+}
+
+td {
+  padding: 9px 10px;
+  vertical-align: middle;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+tbody tr {
+  cursor: pointer;
+}
+
+tbody tr:hover td {
+  background: #f8fafc;
+}
+
+tbody tr.row-active td {
+  background: #eff6ff;
+}
+
+.num {
+  text-align: right;
+}
+
+.required {
+  color: #dc2626;
+}
+
+.delta-input {
+  width: 96px;
+}
+
+.delta-input.missing :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #dc2626 inset;
+}
+
+.note-input {
+  min-width: 130px;
+}
+
+.final-score {
+  font-size: 14px;
+  color: #2563eb;
+}
+
+.delta-positive {
+  color: #16a34a;
+}
+
+.delta-negative {
+  color: #dc2626;
+}
+
+.delta-zero {
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.ops-cell {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.empty-cell,
+.empty-detail {
+  padding: 36px 16px;
+  color: var(--el-text-color-secondary, #909399);
+  text-align: center;
+}
+
+.detail-body {
+  padding: 14px;
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.score-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.score-box {
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 6px;
+}
+
+.score-box .k {
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.score-box .v {
+  margin-top: 3px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.score-box .v.delta {
+  color: #d97706;
+}
+
+.score-box .v.final {
+  color: #2563eb;
+}
+
+.detail-section-title {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.detail-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 6px;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.tag-strategy {
+  color: #7c3aed;
+  background: #f3e8ff;
+}
+
+.tag-finance {
+  color: #d97706;
+  background: #fef3c7;
+}
+
+.tag-business {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.tag-team {
+  color: #0f766e;
+  background: #ccfbf1;
+}
+
+.tag-done {
+  color: #16a34a;
+  background: #dcfce7;
+}
+
+.tag-wait {
+  color: #d97706;
+  background: #fef3c7;
+}
+
+.tag-gray {
+  color: #64748b;
+  background: #f1f5f9;
+}
+
+@media (width <= 1280px) {
+  .split-layout {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

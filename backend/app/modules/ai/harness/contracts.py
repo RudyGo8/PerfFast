@@ -87,6 +87,8 @@ class Budget:
     _lock: Lock = field(default_factory=Lock, repr=False)
     _reservations: dict = field(default_factory=dict, repr=False)
     _started: float = field(default_factory=monotonic, repr=False)
+    model_calls: list[dict] = field(default_factory=list, repr=False)
+    model_fallback_reason: str = ""
 
     def consume(self, kind: str, amount: int = 1):
         if amount < 0:
@@ -148,6 +150,7 @@ class RunContext:
     evidence_book: object | None = None
     # 是否逐片输出正文（SSE 场景）；关闭时只返回完整答案。
     stream_answer: bool = False
+    execution_level: str = ""
     persist_budget: Callable[[], Awaitable[bool]] | None = None
     emit: Callable[[dict], Awaitable[None]] | None = None
     # 专业智能体的执行上下文：同一 Agent 的所有步骤共用一份，工具白名单按声明收窄。

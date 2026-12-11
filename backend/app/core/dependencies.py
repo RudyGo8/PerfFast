@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import Depends, Request
 from redis.asyncio.client import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -92,7 +93,12 @@ async def _authenticate(
         raise CustomException(msg="认证已失效", code=RET.UNAUTHORIZED.code)
 
     session_key = f"{RedisInitKeyConfig.USER_SESSION.key}:{session_id}"
-    raw = await RedisCURD(redis).get(session_key)
+    try:
+        raw = await redis.get(session_key)
+    except RedisError as exc:
+        # Redis 不可用不等于会话失效：返回 503，前端不会因此清会话、跳登录
+        logger.error(f"读取会话失败: {exc!s}")
+        raise CustomException(msg="认证服务繁忙，请稍后重试", code=RET.SERVICE_UNAVAILABLE.code) from exc
     if not raw:
         raise CustomException(msg="认证已失效", code=RET.UNAUTHORIZED.code)
     user_info = json.loads(raw)

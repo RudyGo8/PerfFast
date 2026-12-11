@@ -118,6 +118,7 @@ from app.modules.system.user.model import UserModel, UserRolesModel
 from .contract_schema import (
     OPINION_FIELDS,
     ContractApprovalOutSchema,
+    ContractApprovalStatsOutSchema,
     ContractApprovalTargetEditSchema,
     ContractApproveSchema,
     ContractArchiveOutSchema,
@@ -181,6 +182,8 @@ from .workflow_adapter import ContractWorkflowAdapter  # noqa: F401  (注册 biz
 EDITABLE_STATUSES = frozenset({STATUS_DRAFT, STATUS_REJECTED})
 PENDING_STATUSES = (STATUS_PENDING_REVIEW, STATUS_PENDING_EMT, STATUS_PENDING_COO, STATUS_PENDING_CEO)
 IN_APPROVAL_STATUSES = frozenset(PENDING_STATUSES)
+# 审批页「全部」页签：已进入审批流程的 6 个状态（含驳回），与前端 REVIEWED_STATUSES 同口径
+REVIEWED_STATUSES = (*PENDING_STATUSES, STATUS_CEO_APPROVED, STATUS_REJECTED)
 
 # 当前状态 → 应处理的审批节点
 STATUS_NODE: dict[str, str] = {
@@ -549,6 +552,54 @@ class ContractService:
             approved=int(approved or 0),
             signed=int(signed or 0),
             rejected=int(rejected or 0),
+        )
+
+    async def approval_stats(self, search: ContractQueryParam) -> ContractApprovalStatsOutSchema:
+        """审批页顶部统计：一次聚合查询算出各状态数量，与各列表接口同口径。
+
+        各统计项只是在同一组基础筛选（周期 / 部门 / 签约方 / 关键词 + 周期数据范围）上
+        叠加状态、COO 缓冲池与「待我处理」条件，用条件聚合一次取回，
+        避免前端为 7 个数字各发一次 `page_size=1` 的列表请求。
+        """
+        base = search.model_copy(
+            update={
+                "approval_status": None,
+                "sign_status": None,
+                "todo": False,
+                "legacy_only": False,
+                "incomplete_only": False,
+            }
+        )
+        conditions = await self._build_conditions(base)
+        conditions.append(await self._period_scope_condition(await self._search_period_id(search)))
+        in_buffer = ContractModel.id.in_(self._coo_submit_contract_ids())
+        out_buffer = ContractModel.id.not_in(self._coo_submit_contract_ids())
+        pending = ContractModel.approval_status.in_(PENDING_STATUSES)
+        todo_ids = sorted(await self._approval_todo_ids(select(ContractModel.id).where(*conditions, pending)))
+
+        def counted(*extra: Any):
+            return func.sum(case((and_(*extra), 1), else_=0))
+
+        can_buffer = has_admin_privilege(self.auth) or "module_perf:contract:approve" in self.auth.permissions
+        columns = [
+            counted(pending, out_buffer, ContractModel.id.in_(todo_ids)),
+            counted(ContractModel.approval_status == STATUS_PENDING_EMT, out_buffer),
+            counted(ContractModel.approval_status == STATUS_PENDING_REVIEW, out_buffer),
+            counted(ContractModel.approval_status == STATUS_PENDING_COO, out_buffer),
+            counted(ContractModel.approval_status.in_(REVIEWED_STATUSES)),
+            counted(ContractModel.approval_status == STATUS_REJECTED),
+        ]
+        if can_buffer:
+            columns.append(counted(ContractModel.approval_status == STATUS_PENDING_REVIEW, in_buffer))
+        row = (await self.db.execute(select(*columns).where(*conditions))).one()
+        return ContractApprovalStatsOutSchema(
+            todo=int(row[0] or 0),
+            pending_emt=int(row[1] or 0),
+            pending_review=int(row[2] or 0),
+            pending_coo=int(row[3] or 0),
+            reviewed=int(row[4] or 0),
+            rejected=int(row[5] or 0),
+            coo_buffer=int(row[6] or 0) if can_buffer else None,
         )
 
     async def detail(self, id: int) -> ContractDetailOutSchema:

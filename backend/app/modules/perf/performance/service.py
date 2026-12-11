@@ -769,9 +769,9 @@ class PerformanceService:
         version = await self._write_snapshots(rows[0].period_id, rows, kind=SNAPSHOT_CEO, note=data.remark)
         return PerformanceConfirmResultSchema(period_code=data.period_code, count=len(rows), version=version)
 
-    async def archive(self, period_code: str) -> PerformanceConfirmResultSchema:
+    async def archive(self, period_code: str, *, auto: bool = False) -> PerformanceConfirmResultSchema:
         """归档：COO/CEO 双方核定后落归档快照，之后任何入口只读。"""
-        rows = await self.summary.mark_archived(period_code)
+        rows = await self.summary.mark_archived(period_code, auto=auto)
         version = await self._write_snapshots(rows[0].period_id, rows, kind=SNAPSHOT_ARCHIVED, note="归档") if rows else None
         return PerformanceConfirmResultSchema(period_code=period_code, count=len(rows), version=version)
 

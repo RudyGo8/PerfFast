@@ -13,6 +13,8 @@
 每个问题输出一行 JSON，末尾打印汇总表；会话随临时库一起丢弃。
 """
 
+# ruff: noqa: E402 -- 临时库配置必须早于应用模块导入
+
 from __future__ import annotations
 
 import argparse
@@ -21,6 +23,7 @@ import json
 import os
 import sys
 import tempfile
+from math import ceil
 from pathlib import Path
 from time import perf_counter
 
@@ -46,11 +49,13 @@ from app.core.database import async_db_session, async_engine
 from app.core.logger import logger
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 from app.modules.ai.agent.model_runtime import DEFAULT_SYSTEM_PROMPT
+from app.modules.ai.agent.rules import build_intent_router
 from app.modules.ai.agent.runner import AgentRunner
 from app.modules.ai.agent.schema import AgentSessionCreateSchema
 from app.modules.ai.agent.service import AgentChatService, AgentSessionService
 from app.modules.ai.config.model import AiModelConfigModel, AiPromptTemplateModel
 from app.modules.ai.harness.agents import AgentRegistry
+from app.modules.ai.harness.intent import IntentDecision
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry, ToolSpec
 from app.modules.perf.ai_tools import register_perf_tools
@@ -68,6 +73,8 @@ DEFAULT_CASES: list[dict] = [
     {"name": "simple_contract", "turns": ["26H2 有多少份经营合约？"]},
     {"name": "general", "turns": ["你好，你能帮我做什么？"]},
     {"name": "clarify", "turns": ["帮我查一下合约"]},
+    {"name": "rule_evidence", "turns": ["基准规则：列出 26H2 的绩效汇总证据"]},
+    {"name": "cross_domain", "turns": ["26H2 有多少份经营合约和多少个指标？"]},
     {"name": "complex_parallel", "turns": ["帮我看看 26H2 的合约数量、指标数量和绩效汇总得分"]},
     {"name": "knowledge", "turns": ["知识库里有哪些制度文档？"]},
     {"name": "todo_rule", "turns": ["我的待办有哪些？"]},
@@ -184,13 +191,16 @@ class _Structured:
         self.schema = schema
 
     async def ainvoke(self, messages, **kwargs):
+        await asyncio.sleep(self.model.delay)
         return {"parsed": self.model.structured(self.schema, messages), "raw": None, "parsing_error": None}
 
 
 class ScriptedModel:
     """按问题关键词给出固定意图、计划与回答；用于不依赖外部模型的链路验证。"""
 
-    model_name = "scripted"
+    def __init__(self, name="scripted", delay=0):
+        self.model_name = name
+        self.delay = delay
 
     def bind(self, **kwargs):
         return self
@@ -199,9 +209,11 @@ class ScriptedModel:
         return _Structured(self, schema)
 
     async def ainvoke(self, messages, **kwargs):
+        await asyncio.sleep(self.delay)
         return AIMessage(content=self._answer(messages))
 
     async def astream(self, messages, **kwargs):
+        await asyncio.sleep(self.delay)
         text = self._answer(messages)
         for index in range(0, len(text), 6):
             part = text[index : index + 6]
@@ -286,16 +298,34 @@ def build_auth(role: str) -> AuthSchema:
     )
 
 
-def build_runner(auth: AuthSchema, *, model: str, agents: str = "team") -> AgentRunner:
+def build_runner(auth: AuthSchema, *, model: str, agents: str = "team", fast_ms: float | None = None, main_ms: float = 0) -> AgentRunner:
     register_perf_tools()
     gateway = _stub_gateway()
-    kwargs: dict = {"gateway": gateway, "allowed_tools": set(gateway.registry.names())}
+    intent_router = build_intent_router()
+    intent_router.add_rule(
+        "bench_rule_evidence",
+        lambda text, _history, _context: text.startswith("基准规则："),
+        lambda _text, _history, _context: IntentDecision(
+            intent="execute", tools=["perf_query_summary"], parameters={"period_code": "26H2"},
+        ),
+    )
+    kwargs: dict = {"gateway": gateway, "allowed_tools": set(gateway.registry.names()), "intent_router": intent_router}
     if agents == "single":
         # 对照实验：清空智能体归属，所有工具回落到 Manager 直接执行（等价 P5.2 行为）。
         kwargs.update(agents=AgentRegistry())
     if model == "fake":
-        # 注入模型时同时给出系统提示词：流式服务不再加载数据库配置。
-        kwargs.update(model=ScriptedModel(), model_name="scripted", system_prompt=DEFAULT_SYSTEM_PROMPT)
+        kwargs["system_prompt"] = DEFAULT_SYSTEM_PROMPT
+        main = ScriptedModel("scripted-main", main_ms / 1000)
+        if fast_ms is None:
+            kwargs.update(model=main, model_name=main.model_name)
+        else:
+            from app.modules.ai.harness.middleware import ModelTarget
+
+            fast = ScriptedModel("scripted-fast", fast_ms / 1000)
+            kwargs["models"] = {
+                "fast": ModelTarget(fast.model_name, "fake", None, "", lambda: fast, 30, "binding"),
+                "main": ModelTarget(main.model_name, "fake", None, "", lambda: main, 30, "binding"),
+            }
     return AgentRunner(auth, None, **kwargs)
 
 
@@ -309,6 +339,12 @@ async def init_store() -> None:
             AiPromptTemplateModel.__table__,
         ):
             await conn.run_sync(table.create, checkfirst=True)
+        # 同一脚本可在升级前的代码上采集基线。
+        from app.modules.ai.config import model as config_models
+
+        binding_model = getattr(config_models, "AiModelBindingModel", None)
+        if binding_model is not None:
+            await conn.run_sync(binding_model.__table__.create, checkfirst=True)
 
 
 async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, question: str) -> dict:
@@ -353,12 +389,19 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
         )
     streamed = "".join(content_parts)
     trace = done.get("trace") or {}
+    outcome = trace.get("outcome") or trace.get("intent", {}).get("intent")
     return {
         "question": question,
         "first_event_ms": round(first_event or 0),
         "first_content_ms": round(first_content) if first_content is not None else None,
         "total_ms": round(total),
         "event_counts": counts,
+        "success": (
+            bool(done) and not done.get("error") and not counts.get("error")
+            and outcome in {"completed", "general", "clarify"} and bool(streamed) and streamed == (persisted or "")
+        ),
+        "execution_level": trace.get("execution_level"),
+        "models": [call.get("model") for call in trace.get("model_calls", [])],
         "event_order": order,
         "content_events": counts.get("content", 0),
         "artifacts": artifacts,
@@ -374,7 +417,7 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
         "tasks": [[item.get("title") or item.get("agent"), item.get("status"), len(item.get("step_ids") or [])] for item in trace.get("tasks") or []],
         "agent_events": len(agent_runs),
         "failed_steps": [[item.get("tool"), item.get("error_type")] for item in trace.get("steps", []) if item.get("status") == "failed"],
-        "outcome": trace.get("outcome") or trace.get("intent", {}).get("intent"),
+        "outcome": outcome,
         "verification": trace.get("verification_status"),
         "error": done.get("error"),
     }
@@ -387,29 +430,52 @@ async def main() -> None:
     parser.add_argument("--model", choices=("real", "fake"), default="real", help="真实外部模型或本地脚本化模型")
     parser.add_argument("--cases", default="", help="只跑指定用例，逗号分隔")
     parser.add_argument("--agents", choices=("team", "single"), default="team", help="多智能体委派或单 Agent 对照")
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--main-ms", type=float, default=0, help="脚本化主模型每次调用的固定延迟")
+    parser.add_argument("--fast-ms", type=float, help="配置脚本化 Fast 模型，省略时使用单模型基线")
+    parser.add_argument("--fast-model", help="真实 Fast 模型标识，使用当前测试环境提供方，在临时库创建绑定")
+    parser.add_argument("--fast-thinking-protocol", default="auto", help="真实 Fast 模型的思考协议")
     args = parser.parse_args()
+    if args.repeat < 1 or args.main_ms < 0 or (args.fast_ms is not None and args.fast_ms < 0):
+        parser.error("重复次数必须为正数，模型延迟不得为负")
+    if (args.fast_ms is not None or args.main_ms) and args.model != "fake":
+        parser.error("固定延迟只适用于 --model fake")
 
     logger.remove()
     logger.add(sys.stderr, level="WARNING")
     await init_store()
+    if args.fast_model:
+        if args.model != "real":
+            parser.error("--fast-model 需要 --model real")
+        from app.modules.ai.config.model import AiModelBindingModel
+
+        async with async_db_session() as db, db.begin():
+            fast = AiModelConfigModel(
+                name="benchmark-fast", model_name=args.fast_model,
+                params={"thinking_protocol": args.fast_thinking_protocol},
+            )
+            db.add(fast)
+            await db.flush()
+            db.add(AiModelBindingModel(purpose="fast", model_id=fast.id))
     selected = {name for name in args.cases.split(",") if name}
     cases = [case for case in DEFAULT_CASES if not selected or case["name"] in selected]
     auth = build_auth(args.role)
-    runner = build_runner(auth, model=args.model, agents=args.agents)
+    runner = build_runner(auth, model=args.model, agents=args.agents, fast_ms=args.fast_ms, main_ms=args.main_ms)
     results: list[dict] = []
-    async with async_db_session() as db:
-        service = AgentSessionService(auth, db)
-        created = [
-            await service.create(AgentSessionCreateSchema(title=f"[bench:{args.tag}] {case['name']}", page_context=PAGE_CONTEXT))
-            for case in cases
-        ]
-        await db.commit()
-    for case, session in zip(cases, created, strict=True):
-        for index, question in enumerate(case["turns"], start=1):
-            record = await run_turn(auth, runner, session.session_id, question)
-            record = {"tag": args.tag, "case": case["name"], "turn": index, "role": args.role, "model": args.model, "agents_mode": args.agents, **record}
-            results.append(record)
-            print(json.dumps(record, ensure_ascii=False), flush=True)
+    for sample in range(1, args.repeat + 1):
+        async with async_db_session() as db:
+            service = AgentSessionService(auth, db)
+            created = [
+                await service.create(AgentSessionCreateSchema(title=f"[bench:{args.tag}] {case['name']}", page_context=PAGE_CONTEXT))
+                for case in cases
+            ]
+            await db.commit()
+        for case, session in zip(cases, created, strict=True):
+            for index, question in enumerate(case["turns"], start=1):
+                record = await run_turn(auth, runner, session.session_id, question)
+                record = {"tag": args.tag, "sample": sample, "case": case["name"], "turn": index, "role": args.role, **record}
+                results.append(record)
+                print(json.dumps(record, ensure_ascii=False), flush=True)
 
     print(f"\n=== {args.tag} / {args.role} / model={args.model} / agents={args.agents} ===", flush=True)
     print(f"{'case':<18}{'turn':<5}{'first_evt':<11}{'first_tok':<11}{'total':<9}{'models':<8}{'tools':<7}{'content':<9}{'same':<6}{'agents':<7}", flush=True)
@@ -420,6 +486,19 @@ async def main() -> None:
             f"{item['content_events']:<9}{str(item['stream_equals_persisted']):<6}{len(item['agents']):<7}",
             flush=True,
         )
+    def percentiles(key: str) -> list[int | None]:
+        values = sorted(item[key] for item in results if item[key] is not None)
+        return [values[ceil(len(values) * quantile) - 1] if values else None for quantile in (0.50, 0.95)]
+
+    summary = {
+        "samples": len(results),
+        "first_event_p50_p95_ms": percentiles("first_event_ms"),
+        "first_content_p50_p95_ms": percentiles("first_content_ms"),
+        "total_p50_p95_ms": percentiles("total_ms"),
+        "model_calls": sum(item["model_calls"] or 0 for item in results),
+        "successes": sum(item["success"] for item in results),
+    }
+    print(json.dumps({"tag": args.tag, "summary": summary}, ensure_ascii=False), flush=True)
     print(f"llm={settings.OPENAI_MODEL.strip()} harness={settings.AI_HARNESS_ENABLE} vector={settings.VECTOR_STORE_ENABLE}", flush=True)
 
 

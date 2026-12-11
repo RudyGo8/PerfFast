@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.config.setting import settings
 
@@ -33,12 +36,12 @@ def _upload_root(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _upload(client: TestClient, headers: dict[str, str], meta: dict, filename: str = "policy.md") -> dict:
+def _upload(client: TestClient, headers: dict[str, str], meta: dict, filename: str = "policy.md", *, publish_new: bool = False) -> dict:
     response = client.post(
         "/ai/knowledge/documents",
         headers=headers,
         files={"file": (filename, POLICY.encode("utf-8"), "text/markdown")},
-        data={"meta": json.dumps(meta, ensure_ascii=False)},
+        data={"meta": json.dumps(meta, ensure_ascii=False), "publish_new": str(publish_new)},
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]
@@ -116,6 +119,61 @@ def test_upload_rejects_magic_mismatch(test_client: TestClient, auth_headers: di
     assert response.status_code != 200 or response.json()["code"] != 200
 
 
+def test_pdf_upload_indexes_search_and_preview(test_client: TestClient, auth_headers: dict[str, str]):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        }
+    )
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 72 720 Td (Quarterly planning policy) Tj ET")
+    page[NameObject("/Contents")] = content
+    pdf = BytesIO()
+    writer.write(pdf)
+
+    uploaded = test_client.post(
+        "/ai/knowledge/documents",
+        headers=auth_headers,
+        files={"file": ("policy.pdf", pdf.getvalue(), "application/pdf")},
+        data={"publish_new": "true"},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    document = uploaded.json()["data"]
+    assert document["status"] == "indexed" and document["clauses"] == 1
+
+    clauses = test_client.get(f"/ai/knowledge/documents/{document['document_id']}/clauses", headers=auth_headers)
+    clause = clauses.json()["data"]["items"][0]
+    assert clause["page_number"] == 1 and clause["text"] == "Quarterly planning policy"
+
+    found = test_client.post("/ai/knowledge/search", headers=auth_headers, json={"query": "quarterly planning"})
+    assert found.json()["data"]["hits"][0]["document_id"] == document["document_id"]
+
+
 def test_knowledge_requires_auth(test_client: TestClient):
     response = test_client.get("/ai/knowledge/documents")
     assert response.status_code in {401, 403}
+
+
+def test_batch_upload_publishes_only_new_documents(test_client: TestClient, auth_headers: dict[str, str]):
+    uploaded = _upload(test_client, auth_headers, {"title": "组织绩效管理制度"}, publish_new=True)
+    path = f"/ai/knowledge/documents/{uploaded['document_id']}"
+    listed = test_client.get("/ai/knowledge/documents", headers=auth_headers, params={"keyword": "POLICY.MD"})
+    documents = listed.json()["data"]["documents"]
+    assert [row["document_id"] for row in documents] == [uploaded["document_id"]]
+    assert documents[0]["status"] == "effective"
+    assert documents[0]["is_current"]
+
+    updated = test_client.put(path, headers=auth_headers, json={"status": "expired"})
+    assert updated.status_code == 200
+    reuploaded = _upload(test_client, auth_headers, {}, publish_new=True)
+    assert reuploaded["document_id"] == uploaded["document_id"]
+    assert test_client.get(path, headers=auth_headers).json()["data"]["status"] == "expired"

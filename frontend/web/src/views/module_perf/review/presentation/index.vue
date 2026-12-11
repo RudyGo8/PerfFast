@@ -1,328 +1,414 @@
 <!--
-  述职打分（P4）：评委按目标达成 / 团队建设 / AI 建设三维度打分，去极值后综合。
-  去极值口径逐字复刻妙搭 trimmedAverage：≤2 位评委取算术平均；≥3 位去掉一个最高分和
-  一个最低分后取平均（注意不是原页面 calcTrimmed 的"永远去极值"——那会把 2 位评委算成 0）。
+  述职情况汇总（P7.4，1210 评审口径）：
+  - 4 张统计卡 + 12 列述职得分台账（原始分 + 去极值分 + 整体平均分）；
+  - 系统管理员录入/编辑/删除/Excel 导入，CEO/COO 只读并导出台账；
+  - 整体平均分 = 三项去极值分等权平均，后端自动计算。
 -->
 <template>
-  <div class="fa-full-height">
-    <FaSearchBar
-      :items="searchItems"
-      :span="4"
-      :show-search="false"
-      :show-reset="false"
-      class="shrink-0"
-    >
-      <template #period>
+  <div class="presentation-page">
+    <div class="page-header">
+      <div>
+        <h1>
+          {{ t("module_perf.presentationScore.title") }}
+          <span class="role-pill" :class="isAdmin ? 'admin' : 'readonly'">
+            {{
+              isAdmin
+                ? t("module_perf.presentationScore.rolePillAdmin")
+                : t("module_perf.presentationScore.rolePillReadonly")
+            }}
+          </span>
+        </h1>
+        <p>{{ t("module_perf.presentationScore.desc") }}</p>
+      </div>
+      <div class="header-actions">
+        <template v-if="isAdmin">
+          <ElButton :icon="Upload" @click="importVisible = true">
+            {{ t("module_perf.presentationScore.import") }}
+          </ElButton>
+          <ElButton type="primary" :icon="Plus" @click="openCreate">
+            {{ t("module_perf.presentationScore.create") }}
+          </ElButton>
+          <ElButton :icon="Download" :loading="exporting" @click="handleExport">
+            {{ t("module_perf.presentationScore.export") }}
+          </ElButton>
+        </template>
+        <ElButton v-else :icon="Download" :loading="exporting" @click="handleExport">
+          {{ t("module_perf.presentationScore.exportReadonly") }}
+        </ElButton>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div v-for="card in statCards" :key="card.key" class="stat-card">
+        <div class="label">{{ card.title }}</div>
+        <div class="value" :style="{ color: card.color }">{{ card.value }}</div>
+        <div class="sub">{{ card.description }}</div>
+      </div>
+    </div>
+
+    <div class="filter-card">
+      <div class="filter-bar">
         <ElSelect
           v-model="periodCode"
-          class="w-full"
-          :placeholder="t('module_perf.presentationScore.filterPeriod')"
+          class="filter-select period-select"
           :loading="optionsLoading"
         >
           <ElOption
             v-for="item in periods"
             :key="item.period_code"
-            :label="item.name || item.period_code"
+            :label="periodLabel(item)"
             :value="item.period_code"
           />
         </ElSelect>
-      </template>
-      <template #dept>
         <ElSelect
-          v-model="deptFilter"
-          class="w-full"
+          v-model="orgType"
+          class="filter-select"
           clearable
-          :placeholder="t('module_perf.presentationScore.filterDept')"
+          :placeholder="t('module_perf.presentationScore.filterOrgType')"
         >
-          <ElOption v-for="item in depts" :key="item.id" :label="item.name" :value="item.id" />
+          <ElOption
+            v-for="type in orgTypes"
+            :key="type.value"
+            :label="type.label"
+            :value="type.value"
+          />
         </ElSelect>
-      </template>
-      <template #actions>
-        <ElTooltip :content="t('module_perf.presentationScore.desc')" placement="top">
-          <ElButton
-            link
-            :icon="QuestionFilled"
-            :aria-label="t('module_perf.presentationScore.title')"
-          />
-        </ElTooltip>
-        <ElButton :icon="Refresh" :loading="loading" @click="fetchList">{{
-          t("module_perf.pageState.refresh")
-        }}</ElButton>
-        <ElButton v-hasPerm="'module_perf:review:present'" type="primary" @click="openCreate">{{
-          t("module_perf.presentationScore.create")
-        }}</ElButton>
-      </template>
-    </FaSearchBar>
-
-    <ElCard class="fa-table-card">
-      <template #header>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <b>{{ t("module_perf.presentationScore.listTitle") }}</b>
-          <span class="text-xs text-(--el-text-color-secondary)">{{
-            t("module_perf.presentationScore.listHint")
-          }}</span>
-        </div>
-      </template>
-      <ElScrollbar v-loading="loading" class="min-h-0 flex-1 px-3 pb-3">
-        <ElAlert v-if="error" type="error" :closable="false" show-icon>
-          <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
-          <ElButton size="small" type="primary" plain class="mt-2" @click="fetchList">{{
-            t("module_perf.pageState.retry")
-          }}</ElButton>
-        </ElAlert>
-        <ElEmpty
-          v-else-if="!loading && list.length === 0"
-          :image-size="80"
-          :description="t('module_perf.presentationScore.empty')"
+        <ElSelect
+          v-model="deptId"
+          class="filter-select wide"
+          clearable
+          :placeholder="t('module_perf.presentationScore.filterOrg')"
+        >
+          <ElOption v-for="dept in depts" :key="dept.id" :label="dept.name" :value="dept.id" />
+        </ElSelect>
+        <ElInput
+          v-model="keyword"
+          clearable
+          class="filter-search"
+          :placeholder="t('module_perf.presentationScore.searchPlaceholder')"
+          @keyup.enter="loadAll"
+          @clear="loadAll"
         />
-        <ElTable v-else :data="list">
-          <ElTableColumn
-            prop="dept_name"
-            :label="t('module_perf.presentationScore.col.dept')"
-            min-width="160"
-          />
-          <ElTableColumn
-            prop="presenter_name"
-            :label="t('module_perf.presentationScore.col.presenter')"
-            width="110"
-          />
-          <ElTableColumn
-            prop="org_type"
-            :label="t('module_perf.presentationScore.col.orgType')"
-            width="110"
-          />
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.goal')"
-            width="150"
-            align="center"
-          >
-            <template #default="{ row }">{{ formatScore(row.goal_trimmed_score) }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.team')"
-            width="150"
-            align="center"
-          >
-            <template #default="{ row }">{{ formatScore(row.team_trimmed_score) }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.ai')"
-            width="150"
-            align="center"
-          >
-            <template #default="{ row }">{{ formatScore(row.ai_trimmed_score) }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.final')"
-            width="120"
-            align="center"
-          >
-            <template #default="{ row }"
-              ><b class="text-(--el-color-primary)">{{ formatScore(row.final_score) }}</b></template
-            >
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.comment')"
-            min-width="200"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">{{ row.overall_comment || "—" }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.action')"
-            width="140"
-            fixed="right"
-            align="center"
-          >
-            <template #default="{ row }">
-              <ElButton link type="primary" @click="openScore(row, true)">{{
-                t("module_perf.presentationScore.view")
-              }}</ElButton>
-              <ElButton
-                v-hasPerm="'module_perf:review:present'"
-                link
-                type="primary"
-                @click="openScore(row, false)"
-              >
-                {{ t("module_perf.presentationScore.score") }}
-              </ElButton>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </ElScrollbar>
-    </ElCard>
-
-    <FaDialog v-model="dialogVisible" :title="dialogTitle" width="1000px" top="6vh">
-      <div class="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
-        <div v-if="createMode" class="flex items-center gap-2">
-          <span class="text-sm">{{ t("module_perf.presentationScore.selectDept") }}</span>
-          <ElSelect
-            v-model="createDeptId"
-            style="width: 256px"
-            :placeholder="t('module_perf.presentationScore.selectDept')"
-          >
-            <ElOption
-              v-for="item in depts"
-              :key="item.id"
-              :label="`${item.name}（${item.dept_type}）`"
-              :value="item.id"
-            />
-          </ElSelect>
-        </div>
-
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium">{{
-            t("module_perf.presentationScore.judgeTitle")
-          }}</span>
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-(--el-text-color-secondary)">{{
-              t("module_perf.presentationScore.judgeHint")
-            }}</span>
-            <ElButton size="small" plain :disabled="readonly" @click="addJudge">{{
-              t("module_perf.presentationScore.addJudge")
-            }}</ElButton>
-          </div>
-        </div>
-
-        <ElTable :data="judgeScores">
-          <ElTableColumn :label="t('module_perf.presentationScore.col.judge')" width="180">
-            <template #default="{ row }">
-              <ElInput
-                v-model="row.judge_name"
-                size="small"
-                :disabled="readonly"
-                :placeholder="t('module_perf.presentationScore.judgeName')"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.presentationScore.col.goalScore')" width="130">
-            <template #default="{ row }">
-              <ElInputNumber
-                v-model="row.score1"
-                :min="0"
-                :max="150"
-                :step="1"
-                :precision="1"
-                size="small"
-                controls-position="right"
-                :disabled="readonly"
-                class="w-full"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.presentationScore.col.teamScore')" width="130">
-            <template #default="{ row }">
-              <ElInputNumber
-                v-model="row.score2"
-                :min="0"
-                :max="150"
-                :step="1"
-                :precision="1"
-                size="small"
-                controls-position="right"
-                :disabled="readonly"
-                class="w-full"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.presentationScore.col.aiScore')" width="130">
-            <template #default="{ row }">
-              <ElInputNumber
-                v-model="row.score3"
-                :min="0"
-                :max="150"
-                :step="1"
-                :precision="1"
-                size="small"
-                controls-position="right"
-                :disabled="readonly"
-                class="w-full"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.presentationScore.col.remark')" min-width="180">
-            <template #default="{ row }"
-              ><ElInput v-model="row.comment" size="small" :disabled="readonly"
-            /></template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('module_perf.presentationScore.col.action')"
-            width="80"
-            align="center"
-          >
-            <template #default="{ $index }">
-              <ElButton
-                link
-                type="danger"
-                :disabled="readonly || judgeScores.length <= 1"
-                @click="removeJudge($index)"
-              >
-                {{ t("module_perf.presentationScore.removeJudge") }}
-              </ElButton>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-
-        <div
-          class="rounded-md border border-(--el-border-color-lighter) bg-(--el-fill-color-lighter) p-3"
-        >
-          <div class="mb-2 flex items-center justify-between">
-            <span class="text-sm font-medium">{{
-              t("module_perf.presentationScore.trimmedTitle")
-            }}</span>
-            <span class="text-xs text-(--el-text-color-secondary)">{{
-              t("module_perf.presentationScore.trimmedRule")
-            }}</span>
-          </div>
-          <div
-            v-for="dim in TRIM_DIMENSIONS"
-            :key="dim.key"
-            class="mt-1 flex flex-wrap items-center gap-2 text-xs"
-          >
-            <span class="w-32 shrink-0">{{ t(dim.labelKey) }}：</span>
-            <span class="font-mono">{{ scoreFormula(dim.key) }}</span>
-            <span class="font-semibold text-(--el-color-primary)"
-              >{{ formatScore(trimmedResult[dim.key])
-              }}{{ t("module_perf.presentationScore.point") }}</span
-            >
-          </div>
-          <div
-            class="mt-2 flex items-end justify-between border-t border-dashed border-(--el-border-color) pt-2"
-          >
-            <span class="text-sm">{{ t("module_perf.presentationScore.finalFormula") }}</span>
-            <span class="text-2xl font-bold text-(--el-color-primary)">{{
-              formatScore(finalScore)
-            }}</span>
-          </div>
-        </div>
-
-        <div>
-          <div class="mb-1 text-sm font-medium">
-            {{ t("module_perf.presentationScore.col.comment") }}
-          </div>
-          <ElInput
-            v-model="overallComment"
-            type="textarea"
-            :rows="3"
-            :disabled="readonly"
-            :placeholder="t('module_perf.presentationScore.commentPlaceholder')"
-          />
-        </div>
+        <span class="sync-tip">{{ t("module_perf.presentationScore.syncTip") }}</span>
       </div>
+    </div>
+
+    <div class="table-card">
+      <div v-loading="loading" class="table-wrap">
+        <ElAlert v-if="error" type="error" :closable="false" show-icon class="m-3">
+          <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
+          <ElButton size="small" type="primary" plain class="mt-2" @click="loadAll">
+            {{ t("module_perf.pageState.retry") }}
+          </ElButton>
+        </ElAlert>
+        <div v-else-if="!loading && list.length === 0" class="empty-cell">
+          {{ t("module_perf.presentationScore.empty") }}
+        </div>
+        <table v-else>
+          <thead>
+            <tr>
+              <th>{{ t("module_perf.presentationScore.col.presenter") }}</th>
+              <th>{{ t("module_perf.presentationScore.col.dept") }}</th>
+              <th>{{ t("module_perf.presentationScore.col.org") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.goalRaw") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.goalTrimmed") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.teamRaw") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.teamTrimmed") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.aiRaw") }}</th>
+              <th class="num">{{ t("module_perf.presentationScore.col.aiTrimmed") }}</th>
+              <th class="num avg-col">{{ t("module_perf.presentationScore.col.overall") }}</th>
+              <th>{{ t("module_perf.presentationScore.col.remark") }}</th>
+              <th>{{ t("module_perf.presentationScore.col.action") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="row in list"
+              :key="row.id ?? `dept-${row.dept_id}`"
+              :class="{ 'pending-row': row.status === 'pending' }"
+            >
+              <td>
+                <strong>{{ row.presenter_name || "—" }}</strong>
+              </td>
+              <td>{{ row.dept_name || "—" }}</td>
+              <td>
+                <span class="org-chip">{{ row.contract_org_name || row.dept_name || "—" }}</span>
+              </td>
+              <td class="num raw">{{ scoreCell(row, "goal_raw_score") }}</td>
+              <td class="num trimmed">{{ scoreCell(row, "goal_trimmed_score") }}</td>
+              <td class="num raw">{{ scoreCell(row, "team_raw_score") }}</td>
+              <td class="num trimmed">{{ scoreCell(row, "team_trimmed_score") }}</td>
+              <td class="num raw">{{ scoreCell(row, "ai_raw_score") }}</td>
+              <td class="num trimmed">{{ scoreCell(row, "ai_trimmed_score") }}</td>
+              <td class="num avg-col">
+                <span v-if="row.status === 'pending'" class="tag tag-wait">{{
+                  t("module_perf.presentationScore.pending")
+                }}</span>
+                <strong v-else>{{ scoreCell(row, "overall_avg_score") }}</strong>
+              </td>
+              <td class="remark-col">{{ row.remark || "—" }}</td>
+              <td class="ops-cell">
+                <template v-if="isAdmin">
+                  <ElButton link type="primary" size="small" @click="openEdit(row)">
+                    {{
+                      row.status === "recorded"
+                        ? t("module_perf.presentationScore.edit")
+                        : t("module_perf.presentationScore.entry")
+                    }}
+                  </ElButton>
+                  <ElButton
+                    v-if="row.status === 'recorded' && row.id"
+                    link
+                    type="danger"
+                    size="small"
+                    @click="handleDelete(row)"
+                  >
+                    {{ t("module_perf.presentationScore.delete") }}
+                  </ElButton>
+                </template>
+                <ElButton v-else link type="primary" size="small" @click="openDetail(row)">
+                  {{ t("module_perf.presentationScore.view") }}
+                </ElButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-footer">
+        <span>{{ t("module_perf.presentationScore.tableFooter", { count: list.length }) }}</span>
+        <span>{{ t("module_perf.presentationScore.permissionHint") }}</span>
+      </div>
+    </div>
+
+    <FaDialog v-model="formVisible" :title="formTitle" width="760px" @close="formVisible = false">
+      <ElForm label-width="150px" class="pr-2">
+        <div class="form-grid">
+          <ElFormItem :label="t('module_perf.presentationScore.form.presenter')" required>
+            <ElInput
+              v-model="form.presenter_name"
+              :placeholder="t('module_perf.presentationScore.form.presenterPlaceholder')"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.form.org')" required>
+            <ElSelect
+              v-model="form.dept_id"
+              class="w-full"
+              :disabled="!!form.id"
+              :placeholder="t('module_perf.presentationScore.form.orgPlaceholder')"
+              @change="handleDeptChange"
+            >
+              <ElOption
+                v-for="dept in depts"
+                :key="dept.id"
+                :label="`${dept.name}（${dept.dept_type}）`"
+                :value="dept.id"
+              />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.form.orgType')">
+            <ElInput :model-value="selectedOrgType" disabled />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.form.dept')">
+            <ElInput :model-value="selectedDeptName" disabled />
+          </ElFormItem>
+        </div>
+
+        <ElDivider content-position="left">{{
+          t("module_perf.presentationScore.form.scoreTitle")
+        }}</ElDivider>
+        <div class="form-grid score-grid">
+          <ElFormItem :label="t('module_perf.presentationScore.col.goalRaw')">
+            <ElInputNumber
+              v-model="form.goal_raw_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.col.goalTrimmed')">
+            <ElInputNumber
+              v-model="form.goal_trimmed_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.col.teamRaw')">
+            <ElInputNumber
+              v-model="form.team_raw_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.col.teamTrimmed')">
+            <ElInputNumber
+              v-model="form.team_trimmed_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.col.aiRaw')">
+            <ElInputNumber
+              v-model="form.ai_raw_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('module_perf.presentationScore.col.aiTrimmed')">
+            <ElInputNumber
+              v-model="form.ai_trimmed_score"
+              :min="0"
+              :max="100"
+              :step="0.01"
+              :precision="2"
+              class="w-full"
+            />
+          </ElFormItem>
+        </div>
+
+        <div class="auto-avg-box">
+          <div>
+            <div class="auto-avg-title">
+              {{ t("module_perf.presentationScore.form.overallTitle") }}
+            </div>
+            <div class="formula">{{ t("module_perf.presentationScore.detail.formula") }}</div>
+          </div>
+          <div class="auto-avg-value">{{ formatScore(overallPreview) }}</div>
+        </div>
+
+        <ElFormItem :label="t('module_perf.presentationScore.col.remark')" class="mt-3">
+          <ElInput
+            v-model="form.remark"
+            type="textarea"
+            :rows="2"
+            :placeholder="t('module_perf.presentationScore.form.remarkPlaceholder')"
+          />
+        </ElFormItem>
+      </ElForm>
       <template #footer>
-        <ElButton @click="dialogVisible = false">{{
-          readonly ? t("common.close") : t("common.cancel")
-        }}</ElButton>
-        <ElButton
-          v-if="!readonly"
-          v-hasPerm="'module_perf:review:present'"
-          type="primary"
-          :loading="saving"
-          @click="handleSave"
-        >
+        <ElButton @click="formVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="saving" @click="handleSave">
           {{ t("module_perf.presentationScore.save") }}
         </ElButton>
       </template>
+    </FaDialog>
+
+    <FaDialog
+      v-model="importVisible"
+      :title="t('module_perf.presentationScore.import')"
+      width="560px"
+      @close="importVisible = false"
+    >
+      <div class="flex flex-col gap-3">
+        <ElAlert
+          type="info"
+          :closable="false"
+          show-icon
+          :title="t('module_perf.presentationScore.importHint')"
+        />
+        <div class="flex justify-end">
+          <ElButton link type="primary" :icon="Download" @click="handleDownloadTemplate">
+            {{ t("module_perf.presentationScore.downloadTemplate") }}
+          </ElButton>
+        </div>
+        <ElUpload
+          drag
+          :auto-upload="false"
+          :limit="1"
+          accept=".xlsx,.csv"
+          :on-change="handleImportFile"
+          :on-remove="() => (importFile = null)"
+        >
+          <ElIcon class="el-icon--upload"><UploadFilled /></ElIcon>
+          <div class="el-upload__text">{{ t("module_perf.presentationScore.importDrop") }}</div>
+        </ElUpload>
+        <div v-if="importResult" class="text-sm">
+          {{
+            t("module_perf.presentationScore.importResult", {
+              created: importResult.created,
+              updated: importResult.updated,
+              skipped: importResult.skipped.length,
+            })
+          }}
+        </div>
+      </div>
+      <template #footer>
+        <ElButton @click="importVisible = false">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="importing" :disabled="!importFile" @click="handleImport">
+          {{ t("module_perf.presentationScore.importConfirm") }}
+        </ElButton>
+      </template>
+    </FaDialog>
+
+    <FaDialog
+      v-model="detailVisible"
+      :title="t('module_perf.presentationScore.detailTitle')"
+      width="620px"
+      @close="detailVisible = false"
+    >
+      <div v-if="detailItem" class="flex flex-col gap-3">
+        <ElDescriptions :column="2" border size="small">
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.col.presenter')">{{
+            detailItem.presenter_name || "—"
+          }}</ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.col.dept')">{{
+            detailItem.dept_name || "—"
+          }}</ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.col.org')">{{
+            detailItem.contract_org_name || "—"
+          }}</ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.col.overall')">
+            <b>{{ formatScore(detailItem.overall_avg_score) }}</b>
+          </ElDescriptionsItem>
+        </ElDescriptions>
+        <ElTable :data="detailRows(detailItem)" size="small" border>
+          <ElTableColumn
+            prop="dimension"
+            :label="t('module_perf.presentationScore.detail.dimension')"
+            min-width="140"
+          />
+          <ElTableColumn
+            prop="raw"
+            :label="t('module_perf.presentationScore.detail.raw')"
+            width="100"
+            align="right"
+          />
+          <ElTableColumn
+            prop="trimmed"
+            :label="t('module_perf.presentationScore.detail.trimmed')"
+            width="110"
+            align="right"
+          />
+        </ElTable>
+        <div class="text-xs text-(--el-text-color-secondary)">
+          {{ t("module_perf.presentationScore.detail.formula") }}
+        </div>
+        <ElDescriptions :column="1" border size="small">
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.col.remark')">{{
+            detailItem.remark || "—"
+          }}</ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.presentationScore.detail.sync')">
+            {{
+              detailItem.status === "recorded"
+                ? t("module_perf.presentationScore.detail.synced")
+                : t("module_perf.presentationScore.detail.pending")
+            }}
+          </ElDescriptionsItem>
+        </ElDescriptions>
+      </div>
     </FaDialog>
   </div>
 </template>
@@ -333,214 +419,350 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { QuestionFilled, Refresh } from "@element-plus/icons-vue";
+import { Download, Plus, Upload, UploadFilled } from "@element-plus/icons-vue";
+import type { UploadFile } from "element-plus";
 import { ElMessage } from "element-plus";
+import download from "@/utils/download";
+import * as XLSX from "xlsx";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
-  type PerfPresentationJudgeScore,
+  type PerfPresentationImportResult,
   type PerfPresentationScoreItem,
+  type PerfPresentationScorePayload,
+  type PerfPresentationStats,
 } from "@/api/module_perf/review";
-import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
-import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
+import { orgTypeLabel } from "../org-type";
 import { useReviewOptions } from "../useReviewOptions";
 
 const { t } = useI18n();
 const userStore = useUserStore();
-/** 筛选项只提供栅格所占宽度，控件本体由具名插槽渲染，沿用页面既有筛选状态。 */
-const searchItems = computed<SearchFormItem[]>(() => [
-  { key: "period", label: "" },
-  { key: "dept", label: "" },
-]);
 
-const TRIM_DIMENSIONS = [
-  { key: "goal" as const, labelKey: "module_perf.presentationScore.col.goalScore" },
-  { key: "team" as const, labelKey: "module_perf.presentationScore.col.teamScore" },
-  { key: "ai" as const, labelKey: "module_perf.presentationScore.col.aiScore" },
-];
-
+const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
 const {
   periods,
   depts,
   loading: optionsLoading,
   loadOptions,
   defaultPeriodCode,
+  periodLabel,
 } = useReviewOptions();
 const periodCode = ref("");
-/** 初始化期间下拉默认值的赋值不应触发二次加载 */
-let initialized = false;
-const deptFilter = ref<number>();
+const orgType = ref("");
+const deptId = ref<number>();
+const keyword = ref("");
+const initialized = ref(false);
 const list = ref<PerfPresentationScoreItem[]>([]);
+const stats = ref<PerfPresentationStats>({
+  total_orgs: 0,
+  recorded: 0,
+  average_score: 0,
+  missing: 0,
+});
 const loading = ref(false);
 const error = ref(false);
-
-const dialogVisible = ref(false);
-const createMode = ref(false);
-const createDeptId = ref<number>();
-const currentItem = ref<PerfPresentationScoreItem>();
-const judgeScores = ref<PerfPresentationJudgeScore[]>([]);
-const overallComment = ref("");
-const readonly = ref(false);
+const exporting = ref(false);
 const saving = ref(false);
+const importing = ref(false);
+const formVisible = ref(false);
+const detailVisible = ref(false);
+const importVisible = ref(false);
+const detailItem = ref<PerfPresentationScoreItem>();
+const importFile = ref<File | null>(null);
+const importResult = ref<PerfPresentationImportResult>();
 
-const roleCodes = computed(() =>
-  (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
-);
-const canScore = computed(
-  () =>
-    Boolean(userStore.basicInfo.admin_privilege) ||
-    ["emt", "coo", "ceo", "president_office_ops"].some((code) => roleCodes.value.includes(code))
-);
-
-const dialogTitle = computed(() => {
-  if (createMode.value) return t("module_perf.presentationScore.create");
-  return `${currentItem.value?.dept_name ?? ""} · ${t("module_perf.presentationScore.title")}`;
+const form = reactive<{
+  id?: number;
+  dept_id?: number;
+  presenter_name: string;
+  goal_raw_score?: number;
+  team_raw_score?: number;
+  ai_raw_score?: number;
+  goal_trimmed_score?: number;
+  team_trimmed_score?: number;
+  ai_trimmed_score?: number;
+  remark: string;
+}>({
+  presenter_name: "",
+  remark: "",
 });
 
-const trimmedResult = computed(() => ({
-  goal: trimmedAverage(judgeScores.value.map((item) => Number(item.score1 ?? 0))),
-  team: trimmedAverage(judgeScores.value.map((item) => Number(item.score2 ?? 0))),
-  ai: trimmedAverage(judgeScores.value.map((item) => Number(item.score3 ?? 0))),
-}));
-
-const finalScore = computed(() => {
-  const values = [trimmedResult.value.goal, trimmedResult.value.team, trimmedResult.value.ai];
-  return Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
+const orgTypes = computed(() =>
+  [...new Set(depts.value.map((dept) => dept.dept_type).filter(Boolean))].map((value) => ({
+    value,
+    label: orgTypeLabel(value),
+  }))
+);
+const recordRate = computed(() =>
+  stats.value.total_orgs > 0
+    ? ((stats.value.recorded / stats.value.total_orgs) * 100).toFixed(1)
+    : "0.0"
+);
+const formTitle = computed(() =>
+  form.id
+    ? t("module_perf.presentationScore.editTitle")
+    : t("module_perf.presentationScore.createTitle")
+);
+const selectedDept = computed(() => depts.value.find((dept) => dept.id === form.dept_id));
+const selectedDeptName = computed(() => selectedDept.value?.name ?? "—");
+const selectedOrgType = computed(() => selectedDept.value?.dept_type ?? "—");
+const overallPreview = computed(() => {
+  const total =
+    Number(form.goal_trimmed_score ?? 0) +
+    Number(form.team_trimmed_score ?? 0) +
+    Number(form.ai_trimmed_score ?? 0);
+  return total / 3;
 });
-
-/** 去极值：空→0；≤2 取算术平均；≥3 去掉一个最高分和一个最低分后平均 */
-function trimmedAverage(scores: number[]) {
-  const values = scores.filter((score) => Number.isFinite(score));
-  if (values.length === 0) return 0;
-  if (values.length <= 2)
-    return Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
-  const sorted = [...values].sort((a, b) => a - b);
-  const trimmed = sorted.slice(1, -1);
-  return Number((trimmed.reduce((sum, value) => sum + value, 0) / trimmed.length).toFixed(2));
-}
-
-function scoreFormula(key: "goal" | "team" | "ai") {
-  const field = key === "goal" ? "score1" : key === "team" ? "score2" : "score3";
-  const values = judgeScores.value.map((item) => Number(item[field] ?? 0));
-  if (values.length === 0) return "—";
-  if (values.length <= 2) return `(${values.join(" + ")}) ÷ ${values.length}`;
-  const sorted = [...values].sort((a, b) => a - b);
-  const max = sorted[sorted.length - 1] ?? 0;
-  const min = sorted[0] ?? 0;
-  const sum = values.reduce((acc, value) => acc + value, 0);
-  return `(${values.join(" + ")}) − max(${max}) − min(${min}) = ${sum - max - min} → ÷ ${values.length - 2}`;
-}
+const statCards = computed(() => [
+  {
+    key: "total",
+    title: t("module_perf.presentationScore.statTotal"),
+    value: stats.value.total_orgs,
+    description: t("module_perf.presentationScore.statTotalHint"),
+    color: "",
+  },
+  {
+    key: "recorded",
+    title: t("module_perf.presentationScore.statRecorded"),
+    value: stats.value.recorded,
+    description: t("module_perf.presentationScore.statRecordedRate", { rate: recordRate.value }),
+    color: "#16a34a",
+  },
+  {
+    key: "average",
+    title: t("module_perf.presentationScore.statAverage"),
+    value: formatScore(stats.value.average_score),
+    description: t("module_perf.presentationScore.statAverageHint"),
+    color: "#2563eb",
+  },
+  {
+    key: "missing",
+    title: t("module_perf.presentationScore.statMissing"),
+    value: stats.value.missing,
+    description:
+      stats.value.missing > 0
+        ? t("module_perf.presentationScore.statMissingPending")
+        : t("module_perf.presentationScore.statMissingDone"),
+    color: stats.value.missing > 0 ? "#d97706" : "#16a34a",
+  },
+]);
 
 function formatScore(value?: number | string | null) {
   const num = Number(value ?? 0);
   return Number.isFinite(num) ? num.toFixed(2) : "0.00";
 }
 
-function defaultJudges(): PerfPresentationJudgeScore[] {
-  return Array.from({ length: 3 }, (_, index) => ({
-    judge_name: `评委${index + 1}`,
-    score1: 0,
-    score2: 0,
-    score3: 0,
-    comment: "",
-  }));
+function scoreCell(row: PerfPresentationScoreItem, key: keyof PerfPresentationScoreItem) {
+  if (row.status === "pending") return "—";
+  const value = row[key] as number | undefined;
+  return value == null ? "—" : formatScore(value);
 }
 
-function openScore(item: PerfPresentationScoreItem, viewOnly: boolean) {
-  createMode.value = false;
-  currentItem.value = item;
-  judgeScores.value = item.judge_scores?.length
-    ? item.judge_scores.map((judge) => ({ ...judge }))
-    : defaultJudges();
-  overallComment.value = item.overall_comment ?? "";
-  readonly.value = viewOnly || !canScore.value;
-  dialogVisible.value = true;
+function detailRows(item: PerfPresentationScoreItem) {
+  return [
+    {
+      dimension: t("module_perf.presentationScore.detail.goal"),
+      raw: formatScore(item.goal_raw_score),
+      trimmed: formatScore(item.goal_trimmed_score),
+    },
+    {
+      dimension: t("module_perf.presentationScore.detail.team"),
+      raw: formatScore(item.team_raw_score),
+      trimmed: formatScore(item.team_trimmed_score),
+    },
+    {
+      dimension: t("module_perf.presentationScore.detail.ai"),
+      raw: formatScore(item.ai_raw_score),
+      trimmed: formatScore(item.ai_trimmed_score),
+    },
+    {
+      dimension: t("module_perf.presentationScore.detail.overall"),
+      raw: "—",
+      trimmed: formatScore(item.overall_avg_score),
+    },
+  ];
+}
+
+function resetForm() {
+  Object.assign(form, {
+    id: undefined,
+    dept_id: undefined,
+    presenter_name: "",
+    goal_raw_score: undefined,
+    team_raw_score: undefined,
+    ai_raw_score: undefined,
+    goal_trimmed_score: undefined,
+    team_trimmed_score: undefined,
+    ai_trimmed_score: undefined,
+    remark: "",
+  });
+  importResult.value = undefined;
+  importFile.value = null;
 }
 
 function openCreate() {
-  if (!canScore.value) {
-    ElMessage.warning(t("module_perf.presentationScore.noPermission"));
-    return;
-  }
-  createMode.value = true;
-  currentItem.value = undefined;
-  createDeptId.value = depts.value[0]?.id;
-  judgeScores.value = defaultJudges();
-  overallComment.value = "";
-  readonly.value = false;
-  dialogVisible.value = true;
+  resetForm();
+  formVisible.value = true;
 }
 
-function addJudge() {
-  judgeScores.value.push({
-    judge_name: `评委${judgeScores.value.length + 1}`,
-    score1: 0,
-    score2: 0,
-    score3: 0,
-    comment: "",
-  });
+function openEdit(row: PerfPresentationScoreItem) {
+  resetForm();
+  form.id = row.id;
+  form.dept_id = row.dept_id;
+  form.presenter_name = row.presenter_name ?? "";
+  form.goal_raw_score = row.goal_raw_score;
+  form.team_raw_score = row.team_raw_score;
+  form.ai_raw_score = row.ai_raw_score;
+  form.goal_trimmed_score = row.goal_trimmed_score;
+  form.team_trimmed_score = row.team_trimmed_score;
+  form.ai_trimmed_score = row.ai_trimmed_score;
+  form.remark = row.remark ?? "";
+  formVisible.value = true;
 }
 
-function removeJudge(index: number) {
-  if (judgeScores.value.length <= 1) return;
-  judgeScores.value.splice(index, 1);
+function handleDeptChange(deptId: number) {
+  const dept = depts.value.find((item) => item.id === deptId);
+  if (dept?.head_name) form.presenter_name = dept.head_name;
 }
 
-/** 请求序号：快速切换周期/部门时，只允许最新一轮响应落到页面 */
-let loadSeq = 0;
+function openDetail(row: PerfPresentationScoreItem) {
+  detailItem.value = row;
+  detailVisible.value = true;
+}
 
-async function fetchList() {
+function handleImportFile(file: UploadFile) {
+  importFile.value = file.raw ?? null;
+}
+
+function handleDownloadTemplate() {
+  const rows = [
+    [
+      "述职人",
+      "部门",
+      "签约组织",
+      "目标达成分",
+      "目标达成分(去极值)",
+      "组织与团队建设分",
+      "组织与团队建设分(去极值)",
+      "AI建设分",
+      "AI建设分(去极值)",
+      "备注",
+    ],
+  ];
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "述职得分");
+  XLSX.writeFile(book, "述职得分导入模板.xlsx");
+}
+
+async function loadList() {
   if (!periodCode.value) return;
-  const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
     const res = await PerfReviewAPI.listPresentationScore({
       period_code: periodCode.value,
-      dept_id: deptFilter.value,
+      dept_id: deptId.value,
+      org_type: orgType.value || undefined,
+      keyword: keyword.value || undefined,
     });
-    if (seq !== loadSeq) return;
     list.value = res.data.data ?? [];
   } catch {
-    if (seq === loadSeq) error.value = true;
+    error.value = true;
   } finally {
-    if (seq === loadSeq) loading.value = false;
+    loading.value = false;
   }
 }
 
+async function loadStats() {
+  if (!periodCode.value) return;
+  try {
+    const res = await PerfReviewAPI.statsPresentationScore({ period_code: periodCode.value });
+    stats.value = res.data.data ?? { total_orgs: 0, recorded: 0, average_score: 0, missing: 0 };
+  } finally {
+    // stats loading shares the table spinner
+  }
+}
+
+async function loadAll() {
+  await Promise.all([loadList(), loadStats()]);
+}
+
 async function handleSave() {
-  if (saving.value) return;
-  const deptId = createMode.value ? createDeptId.value : currentItem.value?.dept_id;
-  if (!deptId) {
-    ElMessage.warning(t("module_perf.presentationScore.selectDept"));
-    return;
-  }
-  if (judgeScores.value.length === 0) {
-    ElMessage.warning(t("module_perf.presentationScore.judgeRequired"));
-    return;
-  }
-  const judgeNames = judgeScores.value.map((item) => item.judge_name.trim());
-  if (judgeNames.some((name) => !name)) {
-    ElMessage.warning(t("module_perf.presentationScore.judgeNameRequired"));
-    return;
-  }
-  if (new Set(judgeNames).size !== judgeNames.length) {
-    ElMessage.warning(t("module_perf.presentationScore.judgeDuplicate"));
+  if (saving.value || !form.dept_id) return;
+  if (!form.presenter_name.trim()) {
+    ElMessage.warning(t("module_perf.presentationScore.presenterRequired"));
     return;
   }
   saving.value = true;
   try {
-    await PerfReviewAPI.savePresentationScore({
-      dept_id: deptId,
+    const payload: PerfPresentationScorePayload = {
+      dept_id: form.dept_id,
       period_code: periodCode.value,
-      judge_scores: judgeScores.value,
-      overall_comment: overallComment.value,
-    });
+      presenter_name: form.presenter_name,
+      goal_raw_score: form.goal_raw_score ?? null,
+      team_raw_score: form.team_raw_score ?? null,
+      ai_raw_score: form.ai_raw_score ?? null,
+      goal_trimmed_score: form.goal_trimmed_score ?? null,
+      team_trimmed_score: form.team_trimmed_score ?? null,
+      ai_trimmed_score: form.ai_trimmed_score ?? null,
+      remark: form.remark,
+    };
+    await PerfReviewAPI.savePresentationScore(payload);
     ElMessage.success(t("module_perf.presentationScore.saveSuccess"));
-    dialogVisible.value = false;
-    await fetchList();
+    formVisible.value = false;
+    await loadAll();
   } finally {
     saving.value = false;
+  }
+}
+
+async function handleDelete(row: PerfPresentationScoreItem) {
+  if (!row.id) return;
+  try {
+    await confirmAction(
+      t("module_perf.presentationScore.deleteConfirm", {
+        name: row.presenter_name || row.dept_name,
+      })
+    );
+  } catch {
+    return;
+  }
+  await PerfReviewAPI.deletePresentationScore(row.id);
+  ElMessage.success(t("module_perf.presentationScore.deleteSuccess"));
+  await loadAll();
+}
+
+async function handleImport() {
+  if (!importFile.value || importing.value) return;
+  importing.value = true;
+  try {
+    const res = await PerfReviewAPI.importPresentationScore(periodCode.value, importFile.value);
+    importResult.value = res.data.data;
+    ElMessage.success(t("module_perf.presentationScore.importSuccess"));
+    await loadAll();
+  } finally {
+    importing.value = false;
+  }
+}
+
+async function handleExport() {
+  if (exporting.value) return;
+  exporting.value = true;
+  try {
+    const res = await PerfReviewAPI.exportPresentationScore({
+      period_code: periodCode.value,
+      dept_id: deptId.value,
+      org_type: orgType.value || undefined,
+      keyword: keyword.value || undefined,
+    });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+    download.saveAs(new Blob([res.data]), `述职情况汇总_${stamp}.xlsx`);
+    ElMessage.success(t("module_perf.presentationScore.exportSuccess"));
+  } catch {
+    ElMessage.error(t("module_perf.presentationScore.exportFailed"));
+  } finally {
+    exporting.value = false;
   }
 }
 
@@ -548,11 +770,307 @@ onMounted(async () => {
   await loadOptions();
   periodCode.value = defaultPeriodCode();
   await nextTick();
-  initialized = true;
-  await fetchList();
+  initialized.value = true;
+  await loadAll();
 });
 
-watch([periodCode, deptFilter], () => {
-  if (initialized) void fetchList();
+const debouncedLoad = useDebounceFn(loadAll, 300);
+
+watch([periodCode, orgType, deptId], () => {
+  if (initialized.value) void loadAll();
+});
+
+watch(keyword, () => {
+  if (initialized.value) void debouncedLoad();
 });
 </script>
+
+<style scoped>
+.presentation-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  padding-bottom: 24px;
+  font-size: 13.5px;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.page-header h1 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.page-header p {
+  max-width: 1100px;
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.role-pill {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 999px;
+}
+
+.role-pill.admin {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.role-pill.readonly {
+  color: #64748b;
+  background: #f1f5f9;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.stat-card {
+  padding: 12px 18px;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.stat-card .label {
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary, #606266);
+}
+
+.stat-card .value {
+  margin-top: 2px;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.stat-card .sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.filter-card {
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.filter-select {
+  width: 170px;
+}
+
+.period-select {
+  width: 210px;
+}
+
+.filter-select.wide {
+  width: 220px;
+}
+
+.filter-search {
+  width: 220px;
+}
+
+.sync-tip {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.table-card {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--el-border-color, #e4e7ed);
+  border-radius: 8px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+}
+
+th {
+  padding: 10px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary, #606266);
+  text-align: left;
+  white-space: nowrap;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+}
+
+td {
+  padding: 10px;
+  vertical-align: middle;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+tbody tr:hover td {
+  background: #f8fafc;
+}
+
+tbody tr.pending-row td {
+  background: #fffbeb;
+}
+
+.num {
+  text-align: right;
+}
+
+.raw {
+  color: #64748b;
+}
+
+.trimmed {
+  color: #2563eb;
+}
+
+.avg-col strong {
+  font-size: 14px;
+  color: #2563eb;
+}
+
+.org-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  font-size: 12px;
+  color: #475569;
+  white-space: nowrap;
+  background: #f1f5f9;
+  border-radius: 4px;
+}
+
+.remark-col {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #606266);
+  white-space: nowrap;
+}
+
+.ops-cell {
+  white-space: nowrap;
+}
+
+.empty-cell {
+  padding: 36px 16px;
+  color: var(--el-text-color-secondary, #909399);
+  text-align: center;
+}
+
+.table-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  background: #f8fafc;
+  border-top: 1px solid var(--el-border-color, #e4e7ed);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+}
+
+.score-grid {
+  margin-top: -6px;
+}
+
+.auto-avg-box {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  margin: 4px 0 14px;
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+}
+
+.auto-avg-title {
+  font-weight: 600;
+}
+
+.formula {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #3b82f6;
+}
+
+.auto-avg-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+}
+
+.tag-wait {
+  color: #d97706;
+  background: #fef3c7;
+}
+
+@media (width <= 1200px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sync-tip {
+    margin-left: 0;
+  }
+}
+</style>

@@ -19,7 +19,7 @@ from app.core.exceptions import CustomException
 from app.modules.ai.agent.crud import AgentMessageCRUD, AgentSessionCRUD, utcnow
 from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
-from app.modules.ai.agent.model_runtime import load_chat_model, load_system_prompt
+from app.modules.ai.agent.model_runtime import load_chat_models, load_system_prompt
 from app.modules.ai.agent.runner import AgentRunner, assert_session_identity, identity_key
 from app.modules.ai.agent.schema import (
     AgentMessageOutSchema,
@@ -254,16 +254,15 @@ class AgentChatService:
                 # 受理事件必须在任何模型配置读取与模型调用之前下发。
                 yield f'data: {json.dumps({"type": "accepted", "session_id": session_id}, ensure_ascii=False)}\n\n'
                 runner = self.runner
-                if runner.model is None:
+                if runner.model is None and runner.models is None:
                     # 模型与提示词装载放到受理之后，首事件不受配置查询拖累。
                     async with async_db_session() as db:
-                        model, model_name = await load_chat_model(db)
+                        models = await load_chat_models(db)
                         system_prompt, prompt_code = await load_system_prompt(db)
                     runner = AgentRunner(
                         self.auth,
                         None,
-                        model=model,
-                        model_name=model_name,
+                        models=models,
                         gateway=runner.gateway,
                         intent_router=runner.intent_router,
                         system_prompt=system_prompt,

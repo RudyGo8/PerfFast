@@ -496,6 +496,18 @@ class ContractStatsOutSchema(BaseModel):
     rejected: int = 0
 
 
+class ContractApprovalStatsOutSchema(BaseModel):
+    """审批页顶部统计：各状态数量一次返回；`coo_buffer` 仅对有审批权限者给出。"""
+
+    todo: int = 0
+    pending_emt: int = 0
+    pending_review: int = 0
+    pending_coo: int = 0
+    reviewed: int = 0
+    rejected: int = 0
+    coo_buffer: int | None = None
+
+
 class ContractQueryParam(BaseModel):
     """合约列表查询条件。"""
 

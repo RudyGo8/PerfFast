@@ -94,6 +94,26 @@
         <span class="agent-trace__key">模型</span>
         <span>{{ trace.model }}</span>
       </div>
+      <div v-if="trace?.model_route" class="agent-trace__row">
+        <span class="agent-trace__key">{{ $t("modelRouting.route") }}</span>
+        <span>{{ $t(`modelRouting.reasons.${trace.model_route}`) }}</span>
+      </div>
+      <div v-for="(call, index) in trace?.model_calls" :key="index" class="agent-trace__row">
+        <span class="agent-trace__key">{{ $t(`modelRouting.purposes.${call.purpose}`) }}</span>
+        <span>
+          {{ call.model }} · {{ $t(`modelRouting.reasons.${call.route_reason}`) }} ·
+          {{ $t(`modelRouting.sources.${call.source}`) }} · {{ call.duration_ms }} ms ·
+          {{
+            call.total_tokens === null
+              ? $t("modelRouting.tokensUnknown")
+              : `${call.total_tokens} Token`
+          }}
+          <template v-if="call.error"> · {{ call.error }}</template>
+          <template v-if="call.fallback_reason">
+            · {{ $t("modelRouting.fallbackReason", { reason: call.fallback_reason }) }}
+          </template>
+        </span>
+      </div>
       <div v-if="modelCalls || toolCalls" class="agent-trace__row">
         <span class="agent-trace__key">调用</span>
         <span>模型 {{ modelCalls }} 次 · 工具 {{ toolCalls }} 次</span>

@@ -6,7 +6,7 @@
         v-model:columns="columnChecks"
         layout="refresh,size,fullscreen,columns"
         :loading="loading"
-        @refresh="refreshData"
+        @refresh="refreshModels"
       >
         <template #left>
           <div class="flex flex-wrap items-center gap-2">
@@ -18,6 +18,7 @@
             >
               新增模型
             </ElButton>
+            <ElButton @click="showUsage">{{ t("modelRouting.usage") }}</ElButton>
             <ElInput
               v-model="keyword"
               style="width: 240px"
@@ -73,6 +74,41 @@
         max-height="70vh"
       />
     </FaDialog>
+    <FaDialog
+      v-model="bindingDialog.visible"
+      :title="bindingDialog.title"
+      width="500px"
+      :form-mode="bindingDialog.type"
+      :confirm-loading="savingBindings"
+      @cancel="closeBindings"
+      @confirm="saveBindings"
+    >
+      <FaForm
+        v-model="bindingForm"
+        :items="bindingItems"
+        :show-reset="false"
+        :show-submit="false"
+      />
+      <p class="px-4 text-sm">{{ t("modelRouting.bindingHelp") }}</p>
+    </FaDialog>
+
+    <FaDialog v-model="usageVisible" :title="t('modelRouting.usage')" width="860px">
+      <ElSelect v-model="usageDays" class="mb-3 w-44" @change="loadUsage">
+        <ElOption
+          v-for="days in [1, 7, 30]"
+          :key="days"
+          :label="t('modelRouting.lastDays', { days })"
+          :value="days"
+        />
+      </ElSelect>
+      <FaTable
+        :loading="usageLoading"
+        :data="usage"
+        :columns="usageColumns"
+        :empty-text="t('modelRouting.noUsage')"
+        max-height="55vh"
+      />
+    </FaDialog>
   </div>
 </template>
 
@@ -81,18 +117,145 @@ import { Plus } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 
 import AiConfigAPI, {
+  type AiModelBinding,
   type AiModelConfigForm,
   type AiModelConfigItem,
+  type AiModelPurpose,
+  type AiModelUsage,
 } from "@/api/module_ai/config";
 import { useCrudForm } from "@/hooks/core/useCrudForm";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
+import type { ColumnOption } from "@/types/component";
 
 defineOptions({
   name: "AiModel",
   inheritAttrs: false,
 });
+
+const { t } = useI18n();
+const PURPOSES: AiModelPurpose[] = ["fast", "main", "fallback", "embedding", "vision"];
+const purposeLabels = computed(() =>
+  PURPOSES.map((value) => ({ value, label: t(`modelRouting.purposes.${value}`) }))
+);
+const bindings = ref<AiModelBinding[]>([]);
+const {
+  dialogVisible: bindingDialog,
+  openDialog: openBindingDialog,
+  closeDialog: closeBindings,
+} = useCrudDialog();
+const bindingForm = ref<{ purposes: AiModelPurpose[] }>({ purposes: [] });
+const bindingModelId = ref<number>();
+const savingBindings = ref(false);
+const probing = ref(new Set<number>());
+const usageVisible = ref(false);
+const usageLoading = ref(false);
+const usageDays = ref(7);
+const usage = ref<AiModelUsage[]>([]);
+
+const bindingItems = computed<FormItem[]>(() => [
+  {
+    key: "purposes",
+    label: t("modelRouting.bindings"),
+    type: "select",
+    props: {
+      multiple: true,
+      options: purposeLabels.value.map((item) => {
+        const owner = bindings.value.find((entry) => entry.purpose === item.value);
+        return {
+          ...item,
+          label:
+            owner && owner.model_id !== bindingModelId.value
+              ? `${item.label} · ${owner.name}`
+              : item.label,
+        };
+      }),
+    },
+  },
+]);
+
+const usageColumns = computed<ColumnOption<AiModelUsage>[]>(() => [
+  { prop: "model", label: t("modelRouting.model"), minWidth: 145 },
+  {
+    prop: "purpose",
+    label: t("modelRouting.bindings"),
+    width: 105,
+    formatter: (row) => t(`modelRouting.purposes.${row.purpose}`),
+  },
+  { prop: "calls", label: t("modelRouting.calls"), width: 75 },
+  { prop: "successes", label: t("modelRouting.successes"), width: 75 },
+  { prop: "fallbacks", label: t("modelRouting.fallbacks"), width: 85 },
+  { prop: "p50_ms", label: "P50 (ms)", width: 90 },
+  { prop: "p95_ms", label: "P95 (ms)", width: 90 },
+  {
+    prop: "total_tokens",
+    label: "Token",
+    width: 110,
+    formatter: (row) => (row.measured_tokens ? row.total_tokens : "—"),
+  },
+]);
+
+async function loadBindings() {
+  bindings.value = (await AiConfigAPI.listModelBindings()).data.data;
+}
+
+async function editBindings(row: AiModelConfigItem) {
+  await loadBindings();
+  bindingModelId.value = row.id;
+  bindingForm.value = {
+    purposes: bindings.value.filter((item) => item.model_id === row.id).map((item) => item.purpose),
+  };
+  openBindingDialog("update", `${t("modelRouting.bindings")} · ${row.name}`);
+}
+
+async function saveBindings() {
+  if (!bindingModelId.value) return;
+  savingBindings.value = true;
+  try {
+    bindings.value = (
+      await AiConfigAPI.setModelBindings(bindingModelId.value, bindingForm.value.purposes)
+    ).data.data;
+    closeBindings();
+  } finally {
+    savingBindings.value = false;
+  }
+}
+
+async function probe(row: AiModelConfigItem) {
+  if (!row.id || probing.value.has(row.id)) return;
+  const id = row.id;
+  probing.value.add(id);
+  try {
+    const roles = bindings.value.filter((item) => item.model_id === id).map((item) => item.purpose);
+    const purpose = roles.includes("embedding")
+      ? "embedding"
+      : roles.includes("vision")
+        ? "vision"
+        : "main";
+    const { data } = await AiConfigAPI.probeModel(id, purpose);
+    if (data.data.ok) ElMessage.success(t("modelRouting.probeOk", data.data));
+    else ElMessage.error(t("modelRouting.probeFailed", data.data));
+  } finally {
+    probing.value.delete(id);
+  }
+}
+
+async function loadUsage() {
+  const days = usageDays.value;
+  usageLoading.value = true;
+  try {
+    const { data } = await AiConfigAPI.modelUsage(days);
+    if (usageDays.value === days) usage.value = data.data;
+  } finally {
+    if (usageDays.value === days) usageLoading.value = false;
+  }
+}
+
+function showUsage() {
+  usageVisible.value = true;
+  void loadUsage();
+}
 
 const PROVIDER_OPTIONS = [
   { label: "OpenAI", value: "openai" },
@@ -201,6 +364,39 @@ const formItems = computed<FormItem[]>(() => [
     props: { options: STATUS_OPTIONS, class: "w-full!" },
   },
   {
+    label: t("modelRouting.thinkingMode"),
+    key: "params.thinking_mode",
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: t("modelRouting.thinkingOff"),
+      options: [
+        { value: "off", label: t("modelRouting.thinkingOff") },
+        { value: "on", label: t("modelRouting.thinkingOn") },
+      ],
+    },
+  },
+  {
+    label: t("modelRouting.thinkingProtocol"),
+    key: "params.thinking_protocol",
+    type: "select",
+    span: 12,
+    props: {
+      placeholder: t("modelRouting.auto"),
+      options: (formData.value.provider === "anthropic"
+        ? ["auto", "adaptive"]
+        : ["auto", "enable_thinking", "deepseek", "reasoning_effort", "none"]
+      ).map((value) => ({ value, label: t(`modelRouting.protocols.${value}`) })),
+    },
+  },
+  {
+    label: t("modelRouting.timeout"),
+    key: "params.timeout_seconds",
+    type: "number",
+    span: 12,
+    props: { min: 1, max: 180, placeholder: t("modelRouting.globalTimeout") },
+  },
+  {
     label: "备注",
     key: "remark",
     type: "input",
@@ -275,6 +471,17 @@ const {
       },
       { prop: "model_name", label: "模型标识", minWidth: 160, showOverflowTooltip: true },
       {
+        prop: "purposes",
+        label: t("modelRouting.bindings"),
+        minWidth: 165,
+        showOverflowTooltip: true,
+        formatter: (row: AiModelConfigItem) =>
+          bindings.value
+            .filter((item) => item.model_id === row.id)
+            .map((item) => t(`modelRouting.purposes.${item.purpose}`))
+            .join(" / ") || "—",
+      },
+      {
         prop: "base_url",
         label: "接口地址",
         minWidth: 180,
@@ -332,7 +539,10 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     titles: { create: "新增模型配置", update: "修改模型配置", detail: "模型配置详情" },
     detailFormData: detailFormData as never,
     onCreateSuccess: refreshCreate,
-    onUpdateSuccess: refreshUpdate,
+    onUpdateSuccess: async () => {
+      await refreshUpdate();
+      await loadBindings();
+    },
   });
 
 async function handleAdd() {
@@ -358,10 +568,17 @@ async function handleDelete(row: AiModelConfigItem) {
     await AiConfigAPI.deleteModels([row.id]);
     ElMessage.success("删除成功");
     await refreshRemove();
+    await loadBindings();
   } catch {
     // 用户取消
   }
 }
+
+function refreshModels() {
+  return Promise.all([refreshData(), loadBindings()]);
+}
+
+onMounted(loadBindings);
 
 function formatRowActions(row: AiModelConfigItem) {
   const actions: TableOperationAction[] = [
@@ -381,6 +598,24 @@ function formatRowActions(row: AiModelConfigItem) {
       run: () => {
         if (row.id) void handleOpenDialog("update", row.id);
       },
+    },
+    {
+      key: "bind",
+      label: t("modelRouting.bindings"),
+      artType: "more",
+      icon: "ri:link",
+      perm: "module_ai:model:config",
+      disabled: row.status !== 0,
+      run: () => void editBindings(row),
+    },
+    {
+      key: "probe",
+      label: t("modelRouting.probe"),
+      artType: "more",
+      icon: "ri:pulse-line",
+      perm: "module_ai:model:config",
+      disabled: row.status !== 0 || (row.id !== undefined && probing.value.has(row.id)),
+      run: () => void probe(row),
     },
     {
       key: "default",

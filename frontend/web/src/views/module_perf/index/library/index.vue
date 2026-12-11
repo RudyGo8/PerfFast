@@ -70,7 +70,7 @@
             <ElButton
               v-hasPerm="'module_perf:index:query'"
               :icon="FirstAidKit"
-              @click="batchVisible = true"
+              @click="openBatch()"
             >
               {{ t("module_perf.index.ai.batchButton") }}
             </ElButton>
@@ -131,14 +131,26 @@
       </ElCard>
     </template>
 
-    <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
+    <!-- 弹窗与抽屉首次打开时才挂载并加载，不进入首屏分包 -->
+    <PerfIndexChangeDialog
+      v-if="editorMounted"
+      ref="editorRef"
+      @saved="handleSaved"
+      @view-index="openAdvisorDetail"
+    />
     <PerfIndexDetailDrawer
+      v-if="detailMounted"
       v-model="detailVisible"
       :item="detailItem"
       @view-index="openAdvisorDetail"
     />
-    <PerfIndexHealthBatchDialog v-model="batchVisible" />
-    <PerfIndexWasteDialog v-model="wasteVisible" :item="wasteItem" @submitted="refreshData" />
+    <PerfIndexHealthBatchDialog v-if="batchMounted" v-model="batchVisible" />
+    <PerfIndexWasteDialog
+      v-if="wasteMounted"
+      v-model="wasteVisible"
+      :item="wasteItem"
+      @submitted="refreshData"
+    />
   </div>
 </template>
 
@@ -150,10 +162,19 @@ defineOptions({
 
 import { useElementSize } from "@vueuse/core";
 import PerfIndexAPI, { type PerfIndexAttribute, type PerfIndexItem } from "@/api/module_perf/index";
-import PerfIndexChangeDialog from "../components/index-change-dialog.vue";
-import PerfIndexDetailDrawer from "../components/index-detail-drawer.vue";
-import PerfIndexHealthBatchDialog from "../components/index-health-batch-dialog.vue";
-import PerfIndexWasteDialog from "../components/index-waste-dialog.vue";
+/** 弹窗与抽屉按需加载：首次打开时才挂载，不随列表首屏加载 */
+const PerfIndexChangeDialog = defineAsyncComponent(
+  () => import("../components/index-change-dialog.vue")
+);
+const PerfIndexDetailDrawer = defineAsyncComponent(
+  () => import("../components/index-detail-drawer.vue")
+);
+const PerfIndexHealthBatchDialog = defineAsyncComponent(
+  () => import("../components/index-health-batch-dialog.vue")
+);
+const PerfIndexWasteDialog = defineAsyncComponent(
+  () => import("../components/index-waste-dialog.vue")
+);
 import { useIndexFieldLabels } from "../components/index-labels";
 import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
@@ -165,6 +186,7 @@ import FaPagination from "@/components/tables/fa-pagination/index.vue";
 import { checkPerm } from "@/utils/checkPerm";
 import download from "@/utils/download";
 import { type TableError } from "@utils";
+import { measureTextWidth, tableMeasureFont } from "@/utils/table/textMeasure";
 import { Download, FirstAidKit, Plus } from "@element-plus/icons-vue";
 import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag, ElTooltip } from "element-plus";
 import { h } from "vue";
@@ -419,10 +441,18 @@ function handlePageChange({ page, limit }: { page: number; limit: number }) {
 const detailVisible = ref(false);
 const detailItem = ref<PerfIndexItem | null>(null);
 const batchVisible = ref(false);
+const detailMounted = ref(false);
+const batchMounted = ref(false);
 
 function openDetail(row: PerfIndexItem) {
   detailItem.value = row;
+  detailMounted.value = true;
   detailVisible.value = true;
+}
+
+function openBatch() {
+  batchMounted.value = true;
+  batchVisible.value = true;
 }
 
 /** AI 查重结果里的“查看原指标”：按 ID 取详情后复用现有抽屉。 */
@@ -450,7 +480,10 @@ async function handleExport() {
 }
 
 // ── 新增 / 变更 / 废弃：与「指标管理」共用同一套申请与审批流 ──
-const editorRef = ref<InstanceType<typeof PerfIndexChangeDialog> | null>(null);
+const editorMounted = ref(false);
+const editorRef = ref<{ openEdit: (row: PerfIndexItem) => unknown } | null>(null);
+const pendingEditRow = ref<PerfIndexItem | null>(null);
+const wasteMounted = ref(false);
 const wasteVisible = ref(false);
 const wasteItem = ref<PerfIndexItem | null>(null);
 
@@ -461,12 +494,26 @@ function goCreate() {
 
 async function openEdit(row: PerfIndexItem) {
   if (row.status === 1) return;
-  await editorRef.value?.openEdit(row);
+  if (!editorRef.value) {
+    // 首次打开或仍在加载：先挂载，组件就绪后由下方监听打开
+    pendingEditRow.value = row;
+    editorMounted.value = true;
+    return;
+  }
+  await editorRef.value.openEdit(row);
 }
+
+watch(editorRef, (editor) => {
+  if (!editor || !pendingEditRow.value) return;
+  const row = pendingEditRow.value;
+  pendingEditRow.value = null;
+  void editor.openEdit(row);
+});
 
 function handleWaste(row: PerfIndexItem) {
   if (row.status === 1) return;
   wasteItem.value = row;
+  wasteMounted.value = true;
   wasteVisible.value = true;
 }
 
@@ -761,19 +808,6 @@ const COLUMN_MIN_WIDTH: Record<string, number> = {
   definition: 240,
 };
 
-let measureContext: CanvasRenderingContext2D | null = null;
-function measureTextWidth(text: string, weight: number): number {
-  if (!text) return 0;
-  measureContext ??= document.createElement("canvas").getContext("2d");
-  if (!measureContext) return 0;
-  const fontSize =
-    getComputedStyle(document.documentElement).getPropertyValue("--font-size-data").trim() ||
-    "13px";
-  const fontFamily = getComputedStyle(document.body).fontFamily || "sans-serif";
-  measureContext.font = `${weight} ${fontSize} ${fontFamily}`;
-  return measureContext.measureText(text).width;
-}
-
 /** 列在单元格里实际展示的文本，与各 cellRenderer 保持一致 */
 function columnCellText(row: PerfIndexItem, key: string): string {
   switch (key) {
@@ -817,11 +851,12 @@ const columnNeeds = computed<Record<string, number>>(() => {
       needs[key] = Math.min(max, Number(column.width) || max);
       continue;
     }
-    let widest = measureTextWidth(String(column.title ?? ""), 600);
+    let widest = measureTextWidth(String(column.title ?? ""), tableMeasureFont(600));
+    const bodyFont = tableMeasureFont(400);
     for (const row of data.value.slice(0, 50)) {
-      widest = Math.max(widest, measureTextWidth(columnCellText(row, key), 400));
+      widest = Math.max(widest, measureTextWidth(columnCellText(row, key), bodyFont));
     }
-    const extra = CELL_H_PADDING + (TAG_COLUMN_KEYS.has(key) ? TAG_H_PADDING : 0) + 2;
+    const extra = CELL_H_PADDING + (TAG_COLUMN_KEYS.has(key) ? TAG_H_PADDING : 0) + 8;
     const floor = Number(column.width) || 60;
     needs[key] = Math.min(max, Math.max(floor, Math.ceil(widest + extra)));
   }

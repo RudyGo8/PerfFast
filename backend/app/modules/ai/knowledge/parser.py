@@ -6,7 +6,7 @@
 解析器优先级：
 - XLSX：openpyxl（核心依赖）；
 - DOCX：标准库 zip + XML（无额外依赖，保留段落顺序与表格行列）；
-- PDF：pypdf / Docling（可选依赖）。扫描件需要 OCR，未启用时如实提示，不伪造文本；
+- PDF：默认使用 pypdf，Docling 可选。扫描件需要 OCR，未启用时如实提示，不伪造文本；
 - Markdown / 纯文本：直接按标题与条款标记切分。
 
 安全边界：扩展名与文件头双重校验、大小上限、ZIP 解压炸弹上限、文件名清洗、
@@ -361,7 +361,7 @@ def _parse_pdf(
         from pypdf import PdfReader
     except ImportError as exc:
         raise DocumentError(
-            msg="未安装 PDF 解析依赖（pypdf）；可安装 docling 可选依赖或仅上传 DOCX/XLSX/Markdown"
+            msg="后端缺少 PDF 解析依赖（pypdf），请同步项目依赖后重建索引"
         ) from exc
     try:
         reader = PdfReader(str(path))
@@ -537,49 +537,34 @@ def _ocr_text(path: Path) -> str:
         raise DocumentError(msg="本地 OCR 执行失败，请检查 tesseract 安装") from exc
 
 
-def _vision_text(path: Path) -> str:
-    """调用 OpenAI 兼容的视觉模型；属于外部数据传输，必须显式开启。"""
+def _vision_text(path: Path, model=None) -> str:
+    """图片只在显式开启视觉解析后发送给所配置的模型。"""
     import base64
 
-    import httpx
+    from langchain_core.messages import HumanMessage
 
-    base_url = (settings.OPENAI_BASE_URL or "").rstrip("/")
-    api_key = settings.OPENAI_API_KEY
-    if not base_url or not api_key:
-        raise DocumentError(msg="未配置视觉模型服务（OPENAI_BASE_URL / OPENAI_API_KEY）")
+    from app.modules.ai.agent.model_runtime import build_chat_client
+
+    model = model or build_chat_client(None, "vision", timeout=settings.KNOWLEDGE_VISION_TIMEOUT_SECONDS)
     mime = _IMAGE_MIME.get(path.suffix.lower(), "image/png")
     encoded = base64.b64encode(path.read_bytes()).decode()
-    payload = {
-        "model": settings.KNOWLEDGE_VISION_MODEL or settings.OPENAI_MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": VISION_PROMPT},
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
-                ],
-            }
-        ],
-    }
-    with httpx.Client(timeout=settings.KNOWLEDGE_VISION_TIMEOUT_SECONDS) as client:
-        response = client.post(
-            f"{base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json=payload,
-        )
-    if response.status_code >= 400:
-        raise DocumentError(msg=f"视觉模型返回 {response.status_code}，图片未解析")
-    content = (response.json().get("choices") or [{}])[0].get("message", {}).get("content")
-    return str(content or "").strip()
+    try:
+        result = model.invoke([HumanMessage(content=[
+            {"type": "text", "text": VISION_PROMPT},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+        ])])
+    except Exception as exc:
+        raise DocumentError(msg="视觉模型调用失败，图片未解析") from exc
+    return str(result.text).strip()
 
 
-def _parse_image(path: Path) -> tuple[list[ParsedSection], list[ParsedTable], list[str]]:
+def _parse_image(path: Path, vision_model=None) -> tuple[list[ParsedSection], list[ParsedTable], list[str]]:
     """图片 → 文本；两条路径都不可用时明确说明限制，不编造图片内容。"""
     warnings: list[str] = []
     method = ""
     text = ""
     if settings.KNOWLEDGE_VISION_ENABLE:
-        text, method = _vision_text(path), "vision"
+        text, method = _vision_text(path, vision_model), "vision"
     elif settings.KNOWLEDGE_OCR_ENABLE:
         text, method = _ocr_text(path), "ocr"
     else:
@@ -608,7 +593,7 @@ def injection_warnings(text: str) -> list[str]:
     return [f"文档包含疑似指令文本（{sample}）；已按普通业务文本处理，不会执行或发送给模型"]
 
 
-def parse_document(path: str, *, max_pages: int = 200, parser: str = "light") -> ParsedDocument:
+def parse_document(path: str, *, max_pages: int = 200, parser: str = "light", vision_model=None) -> ParsedDocument:
     """解析上传目录内的单个文件；不支持的类型与损坏结构都以业务错误返回。"""
     started = perf_counter()
     resolved = assert_upload_path(path)
@@ -624,7 +609,7 @@ def parse_document(path: str, *, max_pages: int = 200, parser: str = "light") ->
     elif file_type == "xlsx":
         sections, tables, warnings = _parse_xlsx(resolved)
     elif file_type == "image":
-        sections, tables, warnings = _parse_image(resolved)
+        sections, tables, warnings = _parse_image(resolved, vision_model)
     else:
         sections, tables, warnings = _parse_text(resolved, markdown=file_type == "md")
     document = ParsedDocument(
@@ -643,9 +628,15 @@ async def parse_document_async(
 ) -> ParsedDocument:
     """线程池解析 + 超时控制；超时按业务错误返回，不无条件占住请求或 worker。"""
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(parse_document, path, max_pages=max_pages, parser=parser),
-            timeout=max(0.1, timeout),
-        )
+        async with asyncio.timeout(max(0.1, timeout)):
+            vision_model = None
+            if settings.KNOWLEDGE_VISION_ENABLE and SUPPORTED_TYPES.get(Path(path).suffix.lower()) == "image":
+                from app.core.database import async_db_session
+                from app.modules.ai.agent.model_runtime import load_chat_model
+
+                async with async_db_session() as db:
+                    vision_model, _ = await load_chat_model(db, "vision", timeout=settings.KNOWLEDGE_VISION_TIMEOUT_SECONDS)
+            options = {"vision_model": vision_model} if vision_model is not None else {}
+            return await asyncio.to_thread(parse_document, path, max_pages=max_pages, parser=parser, **options)
     except TimeoutError as exc:
         raise DocumentError(msg=f"文档解析超过 {timeout:.0f} 秒，请缩小文件或稍后重试") from exc

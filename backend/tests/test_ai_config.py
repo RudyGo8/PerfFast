@@ -6,9 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
+from app.config.setting import settings
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
+from app.modules.ai.agent.model import AiAgentMessageModel
+from app.modules.ai.agent.model_runtime import chat_route, embedding_defaults, load_chat_model, load_chat_models
 from app.modules.ai.config.model import AiModelConfigModel
 from app.modules.ai.config.schema import (
     AiModelConfigCreateSchema,
@@ -91,6 +94,56 @@ async def test_model_config_page_filters(db, auth):
     assert [item.name for item in by_provider.items] == ["Claude 备"]
     by_keyword = await service.page(search=AiModelConfigQueryParam(keyword="gpt"))
     assert [item.name for item in by_keyword.items] == ["GPT 主"]
+
+
+async def test_model_bindings_resolve_defaults_and_protect_embedding_space(db, auth, monkeypatch):
+    monkeypatch.setattr(settings, "RAG_EMBEDDING_BASE_URL", "https://embedding.invalid/v1")
+    monkeypatch.setattr(settings, "RAG_EMBEDDING_API_KEY", "emb-secret")
+    service = AiModelConfigService(auth, db)
+    main = await service.create(AiModelConfigCreateSchema(name="main", model_name="provider-main", api_key="main-key", is_default=True))
+    fast = await service.create(AiModelConfigCreateSchema(name="fast", model_name="provider-fast", api_key="fast-key"))
+    vectors = await service.create(AiModelConfigCreateSchema(
+        name="vectors", model_name=embedding_defaults().name, base_url=embedding_defaults().base_url,
+    ))
+    with pytest.raises(CustomException, match="现有嵌入模型"):
+        await service.bind(fast.id, {"embedding"})
+    await service.bind(fast.id, {"fast", "vision"})
+    await service.bind(vectors.id, {"embedding"})
+    await service.bind(main.id, {"main", "vision"})
+    selected = chat_route(await load_chat_models(db), None, "fast", "test")
+    assert selected.primary.name == "provider-fast" and selected.primary.source == "binding"
+    assert (await load_chat_model(db, "vision"))[1] == "provider-main"
+    assert {row.purpose: row.model_id for row in await service.bindings()} == {
+        "embedding": vectors.id, "fast": fast.id, "main": main.id, "vision": main.id,
+    }
+    await service.update(fast.id, AiModelConfigUpdateSchema(status=1))
+    selected = chat_route(await load_chat_models(db), None, "fast", "test")
+    assert selected.primary.name == "provider-main" and selected.primary.source == "global_default"
+    assert (await load_chat_model(db, "fast"))[1] == "provider-main"
+    await service.delete([main.id])
+    assert [item.purpose for item in await service.bindings()] == ["embedding"]
+
+
+async def test_model_usage_groups_recorded_attempts_without_guessing_tokens(db, auth):
+    calls = [
+        {
+            "config_id": 5, "model": "fast", "purpose": "fast", "duration_ms": 12, "status": "ok",
+            "total_tokens": 7, "fallback_reason": "",
+        },
+        {
+            "config_id": 5, "model": "fast", "purpose": "fast", "duration_ms": 40, "status": "error",
+            "total_tokens": None, "fallback_reason": "",
+        },
+        {
+            "config_id": 6, "model": "standby", "purpose": "fast", "duration_ms": 55, "status": "ok",
+            "total_tokens": 8, "fallback_reason": "http_429",
+        },
+    ]
+    db.add(AiAgentMessageModel(session_id="example", owner_id=1, role="assistant", extra={"trace": {"model_calls": calls}}))
+    await db.flush()
+    first, second = await AiModelConfigService(auth, db).usage(7)
+    assert (first.calls, first.successes, first.p50_ms, first.p95_ms, first.total_tokens, first.measured_tokens) == (2, 1, 12, 40, 7, 1)
+    assert second.fallbacks == 1
 
 
 async def test_prompt_template_crud_and_unique_code(db, auth):

@@ -6,12 +6,20 @@
 
 import asyncio
 import json
-from time import monotonic
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import cached_property
+from time import monotonic, perf_counter
 
+import httpx
+from anthropic import APIConnectionError as AnthropicConnectionError
+from anthropic import APITimeoutError as AnthropicTimeoutError
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from openai import APIConnectionError, APITimeoutError
 
 from app.config.setting import settings
 from app.modules.ai.harness.context import prepare_messages
@@ -48,21 +56,116 @@ def _settle(budget, reservation, tokens: int | None) -> None:
     budget.settle_tokens(reservation, tokens)
 
 
-async def _structured_with_auto(model, messages, schema, output_tokens: int, timeout: float):
-    """在 `tool_choice=auto` 下再请求一次结构化结果。
+@dataclass(frozen=True)
+class ModelTarget:
+    name: str
+    provider: str
+    config_id: int | None
+    endpoint: str
+    build: Callable
+    timeout_seconds: float
+    source: str
+    max_output_tokens: int | None = None
 
-    部分 OpenAI 兼容模型（如当前 DashScope 上的 glm-5.3）在被强制指向复杂 schema 时
-    返回空响应；auto 模式下会正常发起同名工具调用。返回值只认与 schema 同名的工具。
-    这次重试同样是外部模型调用：受任务剩余超时约束，并计入模型调用次数。
-    """
-    tool = convert_to_openai_tool(schema)
-    bound = model.bind(tools=[tool], tool_choice="auto", max_tokens=output_tokens) if hasattr(model, "bind") else model
-    async with asyncio.timeout(timeout):
-        message = await bound.ainvoke(messages, **({} if hasattr(bound, "bind") else {"max_tokens": output_tokens}))
-    for call in getattr(message, "tool_calls", None) or []:
-        if call.get("name") == tool["function"]["name"]:
-            return schema.model_validate(call.get("args") or {}), message
-    return None, message
+    @cached_property
+    def client(self):
+        return self.build()
+
+    @property
+    def identity(self) -> tuple[str, str, str]:
+        return self.provider, self.endpoint, self.name
+
+
+@dataclass(frozen=True)
+class ModelRoute:
+    primary: ModelTarget
+    purpose: str
+    reason: str
+    fallback: ModelTarget | None = None
+
+
+def model_error_reason(error: BaseException) -> tuple[str, bool]:
+    if isinstance(error, (TimeoutError, httpx.TimeoutException, APITimeoutError, AnthropicTimeoutError)):
+        return "timeout", True
+    status = getattr(error, "status_code", None)
+    if status is None and isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+    if isinstance(status, int):
+        return f"http_{status}", status in {408, 429, 500, 502, 503, 504}
+    if isinstance(error, (APIConnectionError, AnthropicConnectionError, httpx.NetworkError)):
+        return "connection", True
+    return type(error).__name__, False
+
+
+def _target(model):
+    run = current_run.get()
+    reason = run.budget.model_fallback_reason if run else ""
+    if isinstance(model, ModelRoute):
+        return (model.fallback, reason) if reason and model.fallback is not None else (model.primary, "")
+    return None, ""
+
+
+def _switch_model(model, error) -> bool:
+    run = current_run.get()
+    if (
+        not isinstance(model, ModelRoute)
+        or model.fallback is None
+        or model.fallback.identity == model.primary.identity
+        or run is None
+        or run.budget.model_fallback_reason
+    ):
+        return False
+    reason, recoverable = model_error_reason(error)
+    if recoverable:
+        run.budget.model_fallback_reason = reason
+    return recoverable
+
+
+def _call_options(messages, output_tokens, timeout_seconds, context_tokens, tools=None):
+    output = settings.AI_HARNESS_OUTPUT_TOKENS if output_tokens is None else output_tokens
+    timeout = settings.AI_HARNESS_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    capacity = settings.AI_HARNESS_CONTEXT_TOKENS if context_tokens is None else context_tokens
+    messages = list(messages)
+    if count_tokens_approximately(messages, tools=tools) > capacity:
+        raise BudgetExceeded("辅助模型输入超过上下文预算")
+    return messages, output, timeout
+
+
+@asynccontextmanager
+async def _model_attempt(route, messages, output, timeout, *, tools=None):
+    target, fallback_reason = _target(route)
+    if target:
+        timeout = min(timeout, target.timeout_seconds)
+        if target.max_output_tokens is not None:
+            output = min(output, target.max_output_tokens)
+    run = current_run.get()
+    if run is not None and run.execution_level == "L0":
+        raise BudgetExceeded("L0 不允许调用模型")
+    budget, reservation, timeout = _reserve(messages, output, timeout, tools=tools)
+    await persist_reserved_budget()
+    call = {
+        "config_id": target.config_id if target else None,
+        "model": target.name if target else str(getattr(route, "model_name", "") or "custom"),
+        "provider": target.provider if target else "",
+        "purpose": route.purpose if target else "main",
+        "route_reason": route.reason if target else "direct",
+        "source": target.source if target else "direct",
+        "fallback_reason": fallback_reason,
+        "total_tokens": None,
+        "status": "ok",
+    }
+    started = perf_counter()
+    try:
+        async with asyncio.timeout(timeout):
+            yield (target.client if target else route), call, output
+    except BaseException as exc:
+        call.update(status="error", error=model_error_reason(exc)[0])
+        raise
+    finally:
+        call["duration_ms"] = round((perf_counter() - started) * 1000, 2)
+        if budget is not None:
+            budget.model_calls.append(call)
+        _settle(budget, reservation, call["total_tokens"])
 
 
 async def budgeted_call(
@@ -74,45 +177,41 @@ async def budgeted_call(
     timeout_seconds: float | None = None,
     context_tokens: int | None = None,
 ):
-    """辅助调用（规划/摘要/分类）；与主模型、子任务共用 current_run 预算。"""
-    output_tokens = settings.AI_HARNESS_OUTPUT_TOKENS if output_tokens is None else output_tokens
-    timeout_seconds = settings.AI_HARNESS_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
-    context_tokens = settings.AI_HARNESS_CONTEXT_TOKENS if context_tokens is None else context_tokens
-    messages = list(messages)
+    """每次请求独立扣减调用次数、Token 和剩余时间；可恢复异常只切换一次备用模型。"""
     tools = [convert_to_openai_tool(schema)] if schema is not None else None
-    if count_tokens_approximately(messages, tools=tools) > context_tokens:
-        raise BudgetExceeded("辅助模型输入超过上下文预算")
-    budget, reservation, timeout = _reserve(messages, output_tokens, timeout_seconds, tools=tools)
-    await persist_reserved_budget()
-    configured = model.bind(max_tokens=output_tokens) if hasattr(model, "bind") else model
-    if schema is not None:
-        configured = model.with_structured_output(schema, method="function_calling", include_raw=True, max_tokens=output_tokens)
-    async with asyncio.timeout(timeout):
-        result = await configured.ainvoke(messages, **({} if hasattr(configured, "bind") else {"max_tokens": output_tokens}))
-    if schema is not None:
-        first = _usage_tokens(result.get("raw"))
-        if result.get("parsing_error"):
-            _settle(budget, reservation, first)
-            raise result["parsing_error"]
-        if result.get("parsed") is not None:
-            _settle(budget, reservation, first)
-            return result["parsed"]
-        # 兜底：强制工具调用返回空时改用 auto 重试；两次用量合并结算一次。
-        fallback_timeout = timeout
-        if budget is not None:
-            budget.consume("models")
-            fallback_timeout = budget.max_seconds - (monotonic() - budget._started)
-            if fallback_timeout <= 0:
-                raise BudgetExceeded("任务执行时间已耗尽")
-        parsed, raw = await _structured_with_auto(model, messages, schema, output_tokens, fallback_timeout)
-        second = _usage_tokens(raw)
-        total = None if first is None and second is None else (first or 0) + (second or 0)
-        _settle(budget, reservation, total)
-        if parsed is None:
-            raise ValueError("结构化模型未返回有效结果")
-        return parsed
-    _settle(budget, reservation, _usage_tokens(result))
-    return result
+    messages, output, timeout = _call_options(messages, output_tokens, timeout_seconds, context_tokens, tools)
+    use_auto = False
+    while True:
+        try:
+            async with _model_attempt(model, messages, output, timeout, tools=tools) as (client, call, limit):
+                if schema is None:
+                    configured = client.bind(max_tokens=limit) if hasattr(client, "bind") else client
+                elif use_auto:
+                    configured = client.bind(tools=tools, tool_choice="auto", max_tokens=limit) if hasattr(client, "bind") else client
+                else:
+                    if call["provider"] == "anthropic":
+                        client = client.model_copy(update={"max_tokens": limit})
+                    configured = client.with_structured_output(schema, method="function_calling", include_raw=True, max_tokens=limit)
+                result = await configured.ainvoke(messages, **({} if hasattr(configured, "bind") else {"max_tokens": limit}))
+                if schema is None:
+                    call["total_tokens"] = _usage_tokens(result)
+                    return result
+                if use_auto:
+                    call["total_tokens"] = _usage_tokens(result)
+                    for tool_call in getattr(result, "tool_calls", None) or []:
+                        if tool_call.get("name") == tools[0]["function"]["name"]:
+                            return schema.model_validate(tool_call.get("args") or {})
+                    raise ValueError("结构化模型未返回有效结果")
+                call["total_tokens"] = _usage_tokens(result.get("raw"))
+                if result.get("parsing_error"):
+                    raise result["parsing_error"]
+                if result.get("parsed") is not None:
+                    return result["parsed"]
+                call.update(status="error", error="empty_structured_output")
+                use_auto = True
+        except Exception as exc:
+            if not _switch_model(model, exc):
+                raise
 
 
 async def budgeted_stream(
@@ -123,24 +222,24 @@ async def budgeted_stream(
     timeout_seconds: float | None = None,
     context_tokens: int | None = None,
 ):
-    """流式调用模型：与主模型共用预算，Token 按最后一个分片的真实用量结算。"""
-    output_tokens = settings.AI_HARNESS_OUTPUT_TOKENS if output_tokens is None else output_tokens
-    timeout_seconds = settings.AI_HARNESS_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
-    context_tokens = settings.AI_HARNESS_CONTEXT_TOKENS if context_tokens is None else context_tokens
-    messages = list(messages)
-    if count_tokens_approximately(messages) > context_tokens:
-        raise BudgetExceeded("辅助模型输入超过上下文预算")
-    budget, reservation, timeout = _reserve(messages, output_tokens, timeout_seconds)
-    await persist_reserved_budget()
-    configured = model.bind(max_tokens=output_tokens) if hasattr(model, "bind") else model
-    last = None
-    try:
-        async with asyncio.timeout(timeout):
-            async for chunk in configured.astream(messages):
-                last = chunk
-                yield chunk
-    finally:
-        _settle(budget, reservation, _usage_tokens(last))
+    """首段正文之前可切换一次；一旦已输出正文，保留原流的错误处理。"""
+    messages, output, timeout = _call_options(messages, output_tokens, timeout_seconds, context_tokens)
+    emitted = False
+    while True:
+        try:
+            async with _model_attempt(model, messages, output, timeout) as (client, call, limit):
+                configured = client.bind(max_tokens=limit) if hasattr(client, "bind") else client
+                async for chunk in configured.astream(messages):
+                    usage = _usage_tokens(chunk)
+                    if usage is not None:
+                        call["total_tokens"] = usage
+                    if getattr(chunk, "text", getattr(chunk, "content", "")):
+                        emitted = True
+                    yield chunk
+            return
+        except Exception as exc:
+            if emitted or not _switch_model(model, exc):
+                raise
 
 
 def _project_tool(message, max_tokens):
@@ -198,5 +297,5 @@ class HarnessMiddleware(AgentMiddleware):
         async with asyncio.timeout(timeout):
             response = await handler(request.override(messages=messages, model_settings=model_settings))
         if response.result:
-            _settle(budget, reservation, response.result[-1])
+            _settle(budget, reservation, _usage_tokens(response.result[-1]))
         return response

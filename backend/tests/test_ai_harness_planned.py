@@ -770,7 +770,7 @@ def test_memory_block_is_injected_and_traced(monkeypatch):
         assert question == "查 A1 的数据"
         return pack
 
-    # detail 不产出证据事实，回答必须走模型编排，才能验证记忆块进入系统提示词。
+    # 显式规划使本轮走 L1，验证回答模型收到用户消息中的记忆块。
     router = IntentRouter().add_rule(
         "exec", lambda text, history, context: True, lambda text, history, context: IntentDecision(intent="execute", tools=["detail"])
     )
@@ -784,6 +784,7 @@ def test_memory_block_is_injected_and_traced(monkeypatch):
                 model=_CaptureModel(),
                 gateway=ToolGateway(registry),
                 intent_router=router,
+                plan_provider=lambda *_: Plan(steps=[Step(step_id="s1", tool="detail")]),
                 memory_provider=provider,
             )
         )

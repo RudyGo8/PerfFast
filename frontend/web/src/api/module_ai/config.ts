@@ -1,9 +1,28 @@
-import { request } from "@utils";
+import { request, type ExtendedRequestConfig } from "@utils";
 
 const MODEL_PATH = "/ai/model";
 const PROMPT_PATH = "/ai/prompt";
 
 export type AiModelProvider = "openai" | "anthropic" | "custom" | "local";
+export type AiModelPurpose = "fast" | "main" | "fallback" | "embedding" | "vision";
+export interface AiModelBinding {
+  purpose: AiModelPurpose;
+  model_id: number;
+  name: string;
+  model_name: string;
+}
+export interface AiModelUsage {
+  model_id: number | null;
+  model: string;
+  purpose: AiModelPurpose;
+  calls: number;
+  successes: number;
+  fallbacks: number;
+  p50_ms: number;
+  p95_ms: number;
+  total_tokens: number;
+  measured_tokens: number;
+}
 export type AiPromptScene = "chat" | "rag" | "agent" | "custom";
 
 /** 模型配置（响应不含密钥明文，只给是否已配置） */
@@ -78,6 +97,33 @@ export interface AiPromptTemplateQuery {
 }
 
 const AiConfigAPI = {
+  listModelBindings() {
+    return request<ApiResponse<AiModelBinding[]>>({ url: `${MODEL_PATH}/bindings`, method: "get" });
+  },
+  setModelBindings(id: number, purposes: AiModelPurpose[]) {
+    return request<ApiResponse<AiModelBinding[]>>({
+      url: `${MODEL_PATH}/bindings/${id}`,
+      method: "put",
+      data: { purposes },
+    });
+  },
+  probeModel(id: number, purpose: AiModelPurpose) {
+    return request<
+      ApiResponse<{ ok: boolean; model_name: string; duration_ms: number; reason: string }>
+    >({
+      url: `${MODEL_PATH}/probe/${id}`,
+      method: "post",
+      params: { purpose },
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+  modelUsage(days: number) {
+    return request<ApiResponse<AiModelUsage[]>>({
+      url: `${MODEL_PATH}/usage`,
+      method: "get",
+      params: { days },
+    });
+  },
   listModels(query: AiModelConfigQuery) {
     return request<ApiResponse<PageResult<AiModelConfigItem>>>({
       url: `${MODEL_PATH}/list`,

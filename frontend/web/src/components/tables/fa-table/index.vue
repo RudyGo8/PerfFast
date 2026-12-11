@@ -144,6 +144,7 @@ import { useWindowSize } from "@vueuse/core";
 import { VueDraggable } from "vue-draggable-plus";
 import { Filter } from "@element-plus/icons-vue";
 import { MOBILE_BREAKPOINT } from "@utils/constants/definitions";
+import { measureTextWidth, tableMeasureFont } from "@/utils/table/textMeasure";
 import type { ColumnOption } from "@/types/component";
 
 defineOptions({ name: "FaTable" });
@@ -438,29 +439,6 @@ const TAG_H_ALLOWANCE = 14;
 const ICON_ALLOWANCE = 18;
 const MIN_COLUMN_WIDTH = 80;
 
-let measureContext: CanvasRenderingContext2D | null = null;
-const measureFonts = new Map<number, string>();
-
-/** 表格实际字体（Data 档 + 品牌字体栈），与单元格计算样式同源，按字重缓存 */
-function tableMeasureFont(weight: number): string {
-  const cached = measureFonts.get(weight);
-  if (cached) return cached;
-  const rootStyle = getComputedStyle(document.documentElement);
-  const fontSize = rootStyle.getPropertyValue("--table-font-size").trim() || "13px";
-  const fontFamily = getComputedStyle(document.body).fontFamily || "sans-serif";
-  const font = `${weight} ${fontSize} ${fontFamily}`;
-  measureFonts.set(weight, font);
-  return font;
-}
-
-function measureTextWidth(text: string, weight: number): number {
-  if (!text) return 0;
-  measureContext ??= document.createElement("canvas").getContext("2d");
-  if (!measureContext) return 0;
-  measureContext.font = tableMeasureFont(weight);
-  return measureContext.measureText(text).width;
-}
-
 /** 单元格展示文本：状态列取标签文案，formatter 返回字符串时以它为准，VNode/插槽退回原始值 */
 function columnCellText(column: ColumnOption, row: Record<string, any>): string | null {
   const raw = column.prop ? readCellValue(row, column.prop) : null;
@@ -487,16 +465,18 @@ const isOperationColumn = (column: ColumnOption) =>
 
 /** 列的内容需求：表头 + 首屏文本 + 图标/标签内边距，封顶 AUTO_WIDTH_MAX */
 function measureColumnNeed(column: ColumnOption, rows: Record<string, any>[]): number {
-  let widest = typeof column.label === "string" ? measureTextWidth(column.label, 600) : 0;
+  let widest =
+    typeof column.label === "string" ? measureTextWidth(column.label, tableMeasureFont(600)) : 0;
+  const bodyFont = tableMeasureFont(400);
   for (const row of rows.slice(0, 50)) {
     const text = columnCellText(column, row);
-    if (text) widest = Math.max(widest, measureTextWidth(text, 400));
+    if (text) widest = Math.max(widest, measureTextWidth(text, bodyFont));
   }
   const iconAllowance = column.sortable || column.filters ? ICON_ALLOWANCE : 0;
   const tagAllowance = column.status ? TAG_H_ALLOWANCE : 0;
   return Math.min(
     AUTO_WIDTH_MAX,
-    Math.ceil(widest) + CELL_H_PADDING + iconAllowance + tagAllowance + 2
+    Math.ceil(widest) + CELL_H_PADDING + iconAllowance + tagAllowance + 8
   );
 }
 

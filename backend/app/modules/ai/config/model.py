@@ -5,10 +5,10 @@
 - `ai_prompt_template`：可复用 Prompt 模板，按场景归类。
 """
 
-from sqlalchemy import Boolean, CheckConstraint, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.base_model import JSONType, ModelMixin, UserMixin
+from app.core.base_model import JSONType, MappedBase, ModelMixin, UserMixin
 
 # 提供方白名单；新增提供方需同步前端下拉与调用方适配
 MODEL_PROVIDERS: tuple[str, ...] = ("openai", "anthropic", "custom", "local")
@@ -44,6 +44,18 @@ class AiModelConfigModel(ModelMixin, UserMixin):
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="是否默认模型（全局唯一）")
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="状态（0启用 1停用）")
     remark: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="备注")
+
+
+class AiModelBindingModel(MappedBase):
+    """每种用途绑定一个模型配置，同一个配置可负责多种用途。"""
+
+    __tablename__ = "ai_model_binding"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('fast', 'main', 'fallback', 'embedding', 'vision')", name="ck_ai_model_binding_purpose"),
+    )
+
+    purpose: Mapped[str] = mapped_column(String(16), primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("ai_model_config.id", ondelete="CASCADE"), nullable=False, index=True)
 
 
 class AiPromptTemplateModel(ModelMixin, UserMixin):
