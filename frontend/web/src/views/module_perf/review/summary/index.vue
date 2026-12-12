@@ -5,7 +5,7 @@
   - 双方签批后自动归档，归档后全表只读。
 -->
 <template>
-  <div class="summary-page">
+  <div class="review-page summary-page">
     <div class="page-header">
       <div>
         <h1>
@@ -14,12 +14,17 @@
         </h1>
         <p>{{ t("module_perf.perfSummary.pageDesc") }}</p>
       </div>
-      <ElButton :icon="Download" :loading="exporting" @click="handleExport">
+      <ElButton
+        :icon="Download"
+        :loading="exporting"
+        :disabled="loading || !list.length"
+        @click="handleExport"
+      >
         {{ t("module_perf.perfSummary.export") }}
       </ElButton>
     </div>
 
-    <div class="signoff-bar">
+    <FaCard class="signoff-bar">
       <div class="signoff-flow">
         <div class="sign-node" :class="{ done: cooSigned }">
           <div class="sign-dot">{{ cooSigned ? "✓" : "1" }}</div>
@@ -67,7 +72,7 @@
         <ElButton
           v-if="showCooSign"
           type="primary"
-          :loading="signing === 'coo'"
+          :loading="submitting && signing === 'coo'"
           @click="openSign('coo')"
         >
           {{ t("module_perf.perfSummary.cooSign") }}
@@ -75,27 +80,27 @@
         <ElButton
           v-if="showCeoSign"
           type="primary"
-          :loading="signing === 'ceo'"
+          :loading="submitting && signing === 'ceo'"
           @click="openSign('ceo')"
         >
           {{ t("module_perf.perfSummary.ceoSign") }}
         </ElButton>
       </div>
-    </div>
+    </FaCard>
 
     <div class="stats-grid">
-      <div class="stat-card">
-        <div class="label">{{ t("module_perf.perfSummary.cardTotal") }}</div>
-        <div class="value">{{ list.length }}</div>
-        <div class="sub">{{ totalHint }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="label">{{ t("module_perf.perfSummary.cardAverage") }}</div>
-        <div class="value purple">{{ averageFinal }}</div>
-        <div class="sub">{{ t("module_perf.perfSummary.cardAverageHintShort") }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="label">{{ t("module_perf.perfSummary.cardPbc") }}</div>
+      <FaCard class="stat-card">
+        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardTotal") }}</div>
+        <div class="fa-stat-value">{{ list.length }}</div>
+        <div class="fa-stat-caption">{{ totalHint }}</div>
+      </FaCard>
+      <FaCard class="stat-card">
+        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardAverage") }}</div>
+        <div class="fa-stat-value purple">{{ averageFinal }}</div>
+        <div class="fa-stat-caption">{{ t("module_perf.perfSummary.cardAverageHintShort") }}</div>
+      </FaCard>
+      <FaCard class="stat-card">
+        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardPbc") }}</div>
         <div class="pbc-dist">
           <span
             v-for="item in pbcCounts"
@@ -106,24 +111,24 @@
             {{ item.grade }}: {{ item.count }}
           </span>
         </div>
-        <div class="sub">{{ t("module_perf.perfSummary.cardPbcHintShort") }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="label">{{ t("module_perf.perfSummary.cardSignFull") }}</div>
-        <div class="value" :class="{ green: archived }">
+        <div class="fa-stat-caption">{{ t("module_perf.perfSummary.cardPbcHintShort") }}</div>
+      </FaCard>
+      <FaCard class="stat-card">
+        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardSignFull") }}</div>
+        <div class="fa-stat-value" :class="{ green: archived }">
           {{ (cooSigned ? 1 : 0) + (ceoSigned ? 1 : 0) }} / 2
         </div>
-        <div class="sub">
+        <div class="fa-stat-caption">
           {{
             archived
               ? t("module_perf.perfSummary.archiveDoneShort")
               : t("module_perf.perfSummary.cardSignHintShort")
           }}
         </div>
-      </div>
+      </FaCard>
     </div>
 
-    <div class="filter-card">
+    <FaCard compact class="filter-card">
       <div class="filter-bar">
         <ElSelect
           v-model="periodCode"
@@ -185,9 +190,9 @@
           <span><i class="legend-dot pbc" />{{ t("module_perf.perfSummary.legendPbc") }}</span>
         </div>
       </div>
-    </div>
+    </FaCard>
 
-    <div class="wide-table-card">
+    <FaCard class="wide-table-card">
       <div v-loading="loading" class="wide-table-wrap">
         <ElAlert v-if="error" type="error" :closable="false" show-icon class="m-3">
           <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
@@ -253,18 +258,20 @@
               </td>
               <td>{{ row.org_score_range || "—" }}</td>
               <td>{{ row.emt_name || "—" }}</td>
-              <td class="num overall-avg">{{ formatScore(row.overall_avg_score) }}</td>
+              <td class="num overall-avg">
+                {{ row.evaluated ? formatScore(row.overall_avg_score) : "—" }}
+              </td>
               <td>
                 <div class="note-cell" :title="row.contract_score_note || ''">
-                  {{ formatScore(row.contract_final_score) }}
+                  {{ row.evaluated ? formatScore(row.contract_final_score) : "—" }}
                   <div v-if="row.contract_score_note" class="cell-note">
                     {{ row.contract_score_note }}
                   </div>
                 </div>
               </td>
-              <td class="num">{{ formatScore(row.contract_final_score) }}</td>
+              <td class="num">{{ row.evaluated ? formatScore(row.contract_final_score) : "—" }}</td>
               <td class="num">{{ row.initial_rank ?? "—" }}</td>
-              <td class="num">{{ formatScore(row.no_team_score) }}</td>
+              <td class="num">{{ row.evaluated ? formatScore(row.no_team_score) : "—" }}</td>
               <td class="num">{{ row.no_team_rank ?? "—" }}</td>
               <td>
                 <div class="note-cell" :title="row.special_note || ''">
@@ -277,7 +284,7 @@
 
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="canEditCoo && !row.archived"
+                  v-if="canEditCoo && row.evaluated && !row.archived"
                   v-model="row.team_adjust"
                   :step="0.01"
                   :precision="2"
@@ -286,11 +293,11 @@
                   class="cell-input"
                   @change="saveRow(row)"
                 />
-                <span v-else>{{ formatScore(row.team_adjust) }}</span>
+                <span v-else>{{ row.evaluated ? formatScore(row.team_adjust) : "—" }}</span>
               </td>
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="canEditCoo && !row.archived"
+                  v-if="canEditCoo && row.evaluated && !row.archived"
                   v-model="row.ai_adjust"
                   :step="0.01"
                   :precision="2"
@@ -299,7 +306,7 @@
                   class="cell-input"
                   @change="saveRow(row)"
                 />
-                <span v-else>{{ formatScore(row.ai_adjust) }}</span>
+                <span v-else>{{ row.evaluated ? formatScore(row.ai_adjust) : "—" }}</span>
               </td>
               <td class="num col-coo calc-strong calc-coo">
                 {{ coef(row.coo_total_score) }}
@@ -307,10 +314,12 @@
                   t("module_perf.perfSummary.capped")
                 }}</span>
               </td>
-              <td class="num col-coo">{{ formatScore(row.coo_final_score) }}</td>
+              <td class="num col-coo">
+                {{ row.evaluated ? formatScore(row.coo_final_score) : "—" }}
+              </td>
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="isAdmin && !row.archived"
+                  v-if="isAdmin && row.evaluated && !row.archived"
                   v-model="row.org_calibrated_score"
                   :step="0.01"
                   :precision="4"
@@ -327,7 +336,7 @@
 
               <td class="num col-ceo">
                 <ElInputNumber
-                  v-if="canEditCeo && !row.archived"
+                  v-if="canEditCeo && row.evaluated && !row.archived"
                   v-model="row.ceo_adjust"
                   :step="0.01"
                   :precision="2"
@@ -336,13 +345,13 @@
                   class="cell-input ceo-input"
                   @change="saveRow(row)"
                 />
-                <span v-else>{{ formatScore(row.ceo_adjust) }}</span>
+                <span v-else>{{ row.evaluated ? formatScore(row.ceo_adjust) : "—" }}</span>
               </td>
               <td class="num col-ceo calc-strong calc-ceo">{{ coef(row.final_score) }}</td>
 
               <td class="col-pbc">
                 <ElSelect
-                  v-if="canEditCoo && !row.archived"
+                  v-if="canEditCoo && row.evaluated && !row.archived"
                   v-model="row.pbc_proposed"
                   size="small"
                   class="cell-select"
@@ -361,7 +370,7 @@
               </td>
               <td class="col-pbc">
                 <ElSelect
-                  v-if="canEditCeo && !row.archived"
+                  v-if="canEditCeo && row.evaluated && !row.archived"
                   v-model="row.pbc_adjust"
                   size="small"
                   class="cell-select"
@@ -386,9 +395,9 @@
         <span>{{ t("module_perf.perfSummary.tableFooter", { count: list.length }) }}</span>
         <span>{{ t("module_perf.perfSummary.tableFooterHint") }}</span>
       </div>
-    </div>
+    </FaCard>
 
-    <ElDialog v-model="signVisible" :title="signTitle" width="480px">
+    <FaDialog v-model="signVisible" :title="signTitle" width="480px">
       <p class="sign-desc">{{ signDesc }}</p>
       <ElInput
         v-model="signRemark"
@@ -398,15 +407,18 @@
       />
       <template #footer>
         <ElButton @click="signVisible = false">{{ t("common.cancel") }}</ElButton>
-        <ElButton type="primary" :loading="!!signing" @click="handleSign">
+        <ElButton type="primary" :loading="submitting" @click="handleSign">
           {{ t("module_perf.perfSummary.confirmSign") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import "../review-layout.scss";
+import FaCard from "@/components/cards/fa-card/index.vue";
+
 defineOptions({
   name: "ModulePerfPerfSummary",
   inheritAttrs: false,
@@ -414,6 +426,7 @@ defineOptions({
 
 import { Download } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
+import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import download from "@/utils/download";
 import { useUserStore } from "@stores";
 import PerfReviewAPI, {
@@ -459,26 +472,34 @@ const list = ref<PerfSummaryItem[]>([]);
 const loading = ref(false);
 const error = ref(false);
 const exporting = ref(false);
+const submitting = ref(false);
 const signing = ref<"coo" | "ceo" | "">("");
 const signVisible = ref(false);
 const signRemark = ref("");
 const savingIds = ref(new Set<number>());
 
-const archived = computed(() => list.value.length > 0 && list.value.every((row) => row.archived));
+const signRows = ref<PerfSummaryItem[]>([]);
+const archived = computed(
+  () => signRows.value.length > 0 && signRows.value.every((row) => row.archived)
+);
 const cooSigned = computed(
-  () => list.value.length > 0 && list.value.every((row) => row.coo_confirmed)
+  () => signRows.value.length > 0 && signRows.value.every((row) => row.coo_confirmed)
 );
 const ceoSigned = computed(
-  () => list.value.length > 0 && list.value.every((row) => row.ceo_confirmed)
+  () => signRows.value.length > 0 && signRows.value.every((row) => row.ceo_confirmed)
 );
-const cooTime = computed(() => list.value.find((row) => row.coo_reviewed_at)?.coo_reviewed_at);
-const ceoTime = computed(() => list.value.find((row) => row.ceo_reviewed_at)?.ceo_reviewed_at);
-const showCooSign = computed(
-  () => !archived.value && !cooSigned.value && (isCoo.value || isAdmin.value)
+const cooTime = computed(() => signRows.value.find((row) => row.coo_reviewed_at)?.coo_reviewed_at);
+const ceoTime = computed(() => signRows.value.find((row) => row.ceo_reviewed_at)?.ceo_reviewed_at);
+const canSign = computed(
+  () =>
+    signRows.value.length > 0 &&
+    !archived.value &&
+    !loading.value &&
+    !error.value &&
+    !savingIds.value.size
 );
-const showCeoSign = computed(
-  () => !archived.value && !ceoSigned.value && (isCeo.value || isAdmin.value)
-);
+const showCooSign = computed(() => canSign.value && !cooSigned.value && isCoo.value);
+const showCeoSign = computed(() => canSign.value && !ceoSigned.value && isCeo.value);
 const emtOptions = computed(
   () => [...new Set(list.value.map((row) => row.emt_name).filter(Boolean))] as string[]
 );
@@ -487,14 +508,14 @@ const totalHint = computed(() => {
   return t("module_perf.perfSummary.cardTotalBreakdown", { bu, non: list.value.length - bu });
 });
 const cooNodeText = computed(() => {
-  const reviewer = list.value.find((row) => row.coo_reviewer_name)?.coo_reviewer_name;
+  const reviewer = signRows.value.find((row) => row.coo_reviewer_name)?.coo_reviewer_name;
   const name = reviewer || (isCoo.value ? userStore.basicInfo.name : "");
   return name
     ? `${t("module_perf.perfSummary.cooSignNode")} · ${name}`
     : t("module_perf.perfSummary.cooSignNode");
 });
 const ceoNodeText = computed(() => {
-  const reviewer = list.value.find((row) => row.ceo_reviewer_name)?.ceo_reviewer_name;
+  const reviewer = signRows.value.find((row) => row.ceo_reviewer_name)?.ceo_reviewer_name;
   const name = reviewer || (isCeo.value ? userStore.basicInfo.name : "");
   return name
     ? `${t("module_perf.perfSummary.ceoSignNode")} · ${name}`
@@ -502,7 +523,8 @@ const ceoNodeText = computed(() => {
 });
 const averageFinal = computed(() => {
   const values = list.value
-    .map((row) => Number(row.final_score ?? 0))
+    .filter((row) => row.evaluated && row.final_score != null)
+    .map((row) => Number(row.final_score))
     .filter((value) => Number.isFinite(value));
   return values.length ? (values.reduce((a, b) => a + b, 0) / values.length).toFixed(3) : "--";
 });
@@ -533,8 +555,9 @@ const signDesc = computed(() =>
 );
 
 function formatScore(value?: number | string | null) {
-  const num = Number(value ?? 0);
-  return Number.isFinite(num) ? num.toFixed(2) : "0.00";
+  if (value == null) return "—";
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(2) : "—";
 }
 
 function coef(value?: number | string | null) {
@@ -569,8 +592,29 @@ async function loadList() {
   loading.value = true;
   error.value = false;
   try {
-    const res = await PerfReviewAPI.listSummary(buildSearch());
-    list.value = res.data.data?.items ?? [];
+    const query = buildSearch();
+    const res = await PerfReviewAPI.listSummary(query);
+    const items = res.data.data?.items ?? [];
+    // 签批针对整周期，筛选表格不能改变签批状态。
+    const filtered = query.dept_type || query.emt_name || query.pbc_grade || query.keyword;
+    let rows = items;
+    if (filtered || res.data.data?.has_next) {
+      rows = [];
+      let page = 1;
+      while (true) {
+        const batch = await PerfReviewAPI.listSummary({
+          period_code: query.period_code,
+          page_no: page++,
+          page_size: 100,
+          only_evaluated: true,
+        });
+        rows.push(...(batch.data.data?.items ?? []));
+        if (!batch.data.data?.has_next || !batch.data.data.items.length) break;
+      }
+    }
+    if (query.period_code !== periodCode.value) return;
+    list.value = items;
+    signRows.value = rows.filter((row) => row.evaluated);
   } catch {
     error.value = true;
   } finally {
@@ -604,6 +648,7 @@ async function saveRow(row: PerfSummaryItem) {
       pbc_adjust: row.pbc_adjust ?? null,
     });
     ElMessage.success(t("module_perf.perfSummary.saveSuccess"));
+    await loadList();
   } finally {
     savingIds.value.delete(row.id);
   }
@@ -616,7 +661,8 @@ function openSign(type: "coo" | "ceo") {
 }
 
 async function handleSign() {
-  if (!signing.value) return;
+  if (!signing.value || submitting.value || !canSign.value) return;
+  submitting.value = true;
   const type = signing.value;
   try {
     if (type === "coo") await PerfReviewAPI.cooReviewSummary(periodCode.value, signRemark.value);
@@ -624,11 +670,11 @@ async function handleSign() {
     ElMessage.success(t("module_perf.perfSummary.signSuccess"));
     signVisible.value = false;
     await loadList();
-    if (list.value.length && list.value.every((row) => row.coo_confirmed && row.ceo_confirmed)) {
+    if (!error.value && archived.value) {
       ElMessage.success(t("module_perf.perfSummary.autoArchiveSuccess"));
     }
   } finally {
-    signing.value = "";
+    submitting.value = false;
   }
 }
 
@@ -640,6 +686,8 @@ async function handleExport() {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
     download.saveAs(new Blob([res.data]), `组织绩效汇总_${stamp}.xlsx`);
     ElMessage.success(t("module_perf.perfSummary.exportSuccess"));
+  } catch {
+    // 下载失败由 HTTP 拦截器显示具体错误，避免再次触发 Vue 全局异常。
   } finally {
     exporting.value = false;
   }
@@ -665,16 +713,6 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.summary-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  padding-bottom: 24px;
-  font-size: 13.5px;
-  color: var(--el-text-color-primary, #303133);
-}
-
 .page-header {
   display: flex;
   flex-wrap: wrap;
@@ -727,10 +765,6 @@ watch(keyword, () => {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .signoff-flow {
@@ -810,45 +844,12 @@ watch(keyword, () => {
   gap: 8px;
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.stat-card {
-  padding: 12px 14px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-}
-
-.stat-card .label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--el-text-color-secondary, #606266);
-  white-space: nowrap;
-}
-
-.stat-card .value {
-  margin-top: 2px;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.stat-card .value.purple {
+.stat-card .fa-stat-value.purple {
   color: #7c3aed;
 }
 
-.stat-card .value.green {
+.stat-card .fa-stat-value.green {
   color: #16a34a;
-}
-
-.stat-card .sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary, #909399);
 }
 
 .pbc-dist {
@@ -889,20 +890,6 @@ watch(keyword, () => {
 .pbc-c {
   color: #dc2626;
   background: #fee2e2;
-}
-
-.filter-card {
-  padding: 10px 14px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-}
-
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
 }
 
 .filter-select {
@@ -952,9 +939,6 @@ watch(keyword, () => {
 
 .wide-table-card {
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .wide-table-wrap {
@@ -1158,10 +1142,6 @@ tbody tr:hover .sticky-2 {
 
   .signoff-flow {
     flex-wrap: wrap;
-  }
-
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .legend-bar {

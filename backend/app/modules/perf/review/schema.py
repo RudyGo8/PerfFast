@@ -28,7 +28,6 @@ ReviewProgressGrade = Literal[
 SELF_EVAL_EDITABLE_STATUSES: frozenset[str] = frozenset({"draft", "rejected"})
 
 # 互评四档
-CrossReviewLevel = Literal["excellent", "good", "qualified", "needs_improvement"]
 
 
 class ReviewPeriodOptionSchema(BaseModel):
@@ -57,7 +56,7 @@ class SelfEvalQueryParam(BaseModel):
     """自评查询条件。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
-    dept_id: int | None = Field(default=None, ge=1, description="部门ID；为空取当前用户可访问的第一个部门")
+    dept_id: int | None = Field(default=None, ge=1, description="部门ID；为空优先取已发起考核的可访问部门")
 
 
 class SelfEvalAttachmentSchema(BaseModel):
@@ -544,11 +543,10 @@ class PresentationImportResultSchema(BaseModel):
 
 
 class CrossDimensionScoreSchema(BaseModel):
-    """互评维度评分。"""
+    """互评维度评分（百分制）。"""
 
-    code: str = Field(default="", max_length=50, description="维度编码")
-    name: str = Field(default="", max_length=100, description="维度名称快照")
-    level: CrossReviewLevel = Field(default="qualified", description="等级")
+    code: str = Field(..., min_length=1, max_length=50, description="维度编码")
+    score: float = Field(..., ge=0, le=100, description="维度得分（0-100）")
 
 
 class CrossReviewDimensionSchema(BaseModel):
@@ -557,50 +555,99 @@ class CrossReviewDimensionSchema(BaseModel):
     code: str = Field(description="维度编码")
     name: str = Field(description="维度名称")
     description: str = Field(default="", description="维度说明")
-    weight: int = Field(default=0, description="维度权重（百分数，仅展示）")
-
-
-class CrossReviewDeptSchema(BaseModel):
-    """互评部门卡片。"""
-
-    dept_id: int = Field(description="部门ID")
-    dept_name: str = Field(description="部门名称")
-    dept_type: str = Field(default="", description="部门类型")
-    head_name: str = Field(default="", description="部门负责人")
-    reviewed: bool = Field(default=False, description="当前用户本周期是否已评价")
-    reviewed_time: str | None = Field(default=None, description="提交时间")
-
-
-class CrossReviewQueryParam(BaseModel):
-    """互评部门/模板/提交查询条件。"""
-
-    period_code: str | None = Field(default=None, max_length=20, description="周期编码")
-    dept_type: str | None = Field(default=None, max_length=50, description="部门类型")
-    keyword: str | None = Field(default=None, max_length=100, description="部门名称关键词")
+    weight: int = Field(default=0, ge=0, le=100, description="维度权重（百分数）")
 
 
 class CrossReviewSubmitSchema(BaseModel):
     """提交互评入参。"""
 
     period_code: str = Field(..., min_length=1, max_length=20, description="周期编码")
+    rater_id: int = Field(..., ge=1, description="评价部门ID")
     dept_id: int = Field(..., ge=1, description="被评部门ID")
     dimension_scores: list[CrossDimensionScoreSchema] = Field(..., min_length=1, description="维度评分")
     remark: str = Field(default="", max_length=5000, description="整体评价备注")
 
 
-class CrossReviewSubmissionSchema(BaseSchema):
-    """我的互评提交记录。"""
+class CrossReviewTargetSchema(BaseModel):
+    """我的互评任务里的被评部门。"""
 
-    period_id: int = Field(description="周期ID")
-    period_code: str = Field(default="", description="周期编码")
-    dept_id: int | None = Field(default=None, description="被评部门ID")
-    dept_name: str = Field(default="", description="被评部门名称")
-    template_name: str | None = Field(default=None, description="旧模板名称")
-    reviewer_id: int | None = Field(default=None, description="评价人ID")
-    reviewer_name: str = Field(default="", description="评价人姓名")
-    dimension_scores: list[CrossDimensionScoreSchema] = Field(default_factory=list, description="维度评分")
-    remark: str | None = Field(default=None, description="整体评价备注")
-    reviewed_time: str | None = Field(default=None, description="提交时间")
+    dept_id: int = Field(description="被评部门ID")
+    dept_name: str = Field(description="被评部门名称")
+    dept_type: str = Field(default="", description="组织类型")
+    head_name: str = Field(default="", description="部门负责人")
+    submitted: bool = Field(default=False, description="我是否已提交")
+    submitted_at: str | None = Field(default=None, description="提交时间")
+    score: float | None = Field(default=None, description="我给出的加权总分")
+    remark: str = Field(default="", description="我的评价备注")
+    dimension_scores: list[CrossDimensionScoreSchema] = Field(default_factory=list, description="我的维度评分")
+
+
+class CrossReviewTaskSchema(BaseModel):
+    """我作为评价部门的互评任务。"""
+
+    rater_id: int = Field(description="评价部门ID")
+    rater_name: str = Field(description="评价部门名称")
+    targets: list[CrossReviewTargetSchema] = Field(default_factory=list, description="被评部门")
+
+
+class CrossReviewResultDimensionSchema(BaseModel):
+    """被评部门的维度均分。"""
+
+    code: str = Field(description="维度编码")
+    name: str = Field(description="维度名称")
+    weight: int = Field(default=0, description="维度权重（百分数）")
+    score: float | None = Field(default=None, description="维度均分")
+
+
+class CrossReviewResultDetailSchema(BaseModel):
+    """单条评价明细（匿名保护时不返回给被评部门）。"""
+
+    rater_dept_name: str = Field(default="", description="评价部门")
+    reviewer_name: str = Field(default="", description="评价人")
+    score: float = Field(description="加权总分")
+    remark: str = Field(default="", description="评价备注")
+    submitted_at: str = Field(default="", description="提交时间")
+
+
+class CrossReviewResultSchema(BaseModel):
+    """被评部门的互评结果。"""
+
+    dept_id: int = Field(description="被评部门ID")
+    dept_name: str = Field(description="被评部门名称")
+    dept_type: str = Field(default="", description="组织类型")
+    head_name: str = Field(default="", description="部门负责人")
+    expected_count: int = Field(default=0, description="应评价方数（互评关系）")
+    submitted_count: int = Field(default=0, description="已提交评价数")
+    unscored_count: int = Field(default=0, description="未计入得分的历史等级评价数")
+    score: float | None = Field(default=None, description="综合得分")
+    trimmed: bool = Field(default=False, description="是否已按去极值算法计分")
+    dimension_scores: list[CrossReviewResultDimensionSchema] = Field(default_factory=list, description="维度均分")
+    details: list[CrossReviewResultDetailSchema] | None = Field(default=None, description="评价明细；无权查看时为空")
+
+
+class CrossReviewStatsSchema(BaseModel):
+    """互评统计（按当前身份可见范围）。"""
+
+    relations: int = Field(default=0, description="互评关系数")
+    rater_count: int = Field(default=0, description="评价部门数")
+    target_count: int = Field(default=0, description="被评部门数")
+    expected: int = Field(default=0, description="应提交评价数")
+    submitted: int = Field(default=0, description="已提交评价数")
+
+
+class CrossReviewWorkspaceSchema(BaseModel):
+    """跨部门互评业务视角：我的任务、可见结果与统计。"""
+
+    period_code: str = Field(default="", description="考核周期编码")
+    enabled: bool = Field(default=False, description="本期是否开启互评")
+    peer_weight: int = Field(default=0, description="计入组织绩效汇总权重（%）")
+    anonymous: bool = Field(default=True, description="匿名评议保护")
+    trim_extremes: bool = Field(default=True, description="去极值均分算法")
+    can_configure: bool = Field(default=False, description="当前身份是否可配置")
+    dimensions: list[CrossReviewDimensionSchema] = Field(default_factory=list, description="评分维度模板")
+    stats: CrossReviewStatsSchema = Field(default_factory=CrossReviewStatsSchema, description="统计")
+    tasks: list[CrossReviewTaskSchema] = Field(default_factory=list, description="我的互评任务")
+    results: list[CrossReviewResultSchema] = Field(default_factory=list, description="我可见的互评结果")
 
 
 class CrossReviewMatrixRowSchema(BaseModel):
@@ -615,6 +662,7 @@ class CrossReviewConfigDeptSchema(BaseModel):
 
     id: int = Field(description="部门ID")
     name: str = Field(description="部门名称")
+    dept_type: str = Field(default="", description="组织类型")
     head_name: str = Field(default="", description="部门负责人")
 
 
@@ -622,8 +670,9 @@ class CrossReviewConfigOutSchema(BaseModel):
     """跨部门互评管理员配置。"""
 
     period_code: str = Field(default="", description="考核周期编码")
-    enabled: bool = Field(default=False, description="是否开启演练")
-    peer_weight: int = Field(default=0, description="计入组织绩效汇总权重（%）")
+    configured: bool = Field(default=False, description="该周期是否已保存过配置")
+    enabled: bool = Field(default=False, description="本期是否开启互评")
+    peer_weight: int = Field(default=0, ge=0, le=30, description="计入组织绩效汇总权重（%），关闭时固定为 0")
     anonymous: bool = Field(default=True, description="匿名评议保护")
     trim_extremes: bool = Field(default=True, description="去极值均分算法")
     dimensions: list[CrossReviewDimensionSchema] = Field(default_factory=list, description="评分维度模板")
@@ -635,8 +684,8 @@ class CrossReviewConfigUpdateSchema(BaseModel):
     """跨部门互评配置保存入参。"""
 
     period_code: str | None = Field(default=None, max_length=20, description="考核周期编码；为空取当前周期")
-    enabled: bool = Field(default=False, description="是否开启演练")
-    peer_weight: int = Field(default=0, ge=0, le=30, description="计入组织绩效汇总权重（%）")
+    enabled: bool = Field(default=False, description="本期是否开启互评")
+    peer_weight: int = Field(default=0, ge=0, le=30, description="计入组织绩效汇总权重（%），关闭时固定为 0")
     anonymous: bool = Field(default=True, description="匿名评议保护")
     trim_extremes: bool = Field(default=True, description="去极值均分算法")
     dimensions: list[CrossReviewDimensionSchema] = Field(default_factory=list, description="评分维度模板")

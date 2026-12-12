@@ -27,6 +27,8 @@ from app.modules.perf.performance.service import (
 )
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.review.model import (
+    CrossReviewConfigModel,
+    CrossReviewModel,
     PerfSummaryModel,
     PerfSummaryRuleModel,
     PresentationScoreModel,
@@ -342,6 +344,52 @@ async def test_score_chain_matches_rule_and_calibration(db):
     assert calibrated.coo_confirmed is False and calibrated.ceo_confirmed is False
 
 
+async def test_recalculate_includes_cross_review_weight(db, super_auth):
+    """互评开启后，互评综合得分按权重计入综合得分；没有互评结果的部门按其余权重还原到 100%。"""
+    await _seed(db)
+    rule = (await db.execute(select(PerfSummaryRuleModel))).scalars().one()
+    rule.contract_weight = Decimal("50")  # 60 → 50，与互评 10% 合计 100
+    dimensions = [
+        {"code": "delivery_timeliness", "name": "需求响应时效", "weight": 25},
+        {"code": "delivery_quality", "name": "交付成果质量", "weight": 35},
+        {"code": "collaboration_smoothness", "name": "跨部门协作主动性", "weight": 20},
+        {"code": "cooperation", "name": "流程规范与透明度", "weight": 20},
+    ]
+    db.add(
+        CrossReviewConfigModel(
+            period_id=1,
+            enabled=True,
+            peer_weight=10,
+            anonymous=True,
+            trim_extremes=True,
+            dimensions=dimensions,
+            matrix=[{"rater_id": 12, "target_ids": [11]}],
+        )
+    )
+    db.add(
+        CrossReviewModel(
+            period_id=1,
+            dept_id=11,
+            dept_name="部门D001",
+            rater_dept_id=12,
+            rater_dept_name="部门D002",
+            reviewer_id=1,
+            reviewer_name="负责人",
+            dimension_scores=[{**item, "score": 100} for item in dimensions],
+        )
+    )
+    await db.flush()
+
+    await SummaryService(super_auth, db).recalculate("26H1")
+
+    row11 = (await db.execute(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 11))).scalars().one()
+    row12 = (await db.execute(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 12))).scalars().one()
+    # 90*50% + 80*20% + 85*10% + 75*10% + 互评 100*10% = 87
+    assert row11.comprehensive_score == Decimal("87.00")
+    # 部门 12 没有互评结果：分母扣掉互评权重，70*90%/90% = 70
+    assert row12.comprehensive_score == Decimal("70.00")
+
+
 async def test_period_overview_lists_progress_and_versions(db):
     """历史周期查询：一次返回汇总进度与最近冻结版本。"""
     await _seed(db)
@@ -360,3 +408,74 @@ async def test_period_overview_lists_progress_and_versions(db):
     assert by_code["26H1"].latest_version == 1
     assert by_code["26H2"].total_count == 0
     assert by_code["26H2"].latest_version is None
+
+
+async def test_live_summary_updates_and_scoped_archive(db, super_auth):
+    """单部门完成评价，未签约占位行不影响双签；归档快照应为最新版本。"""
+    from app.core.exceptions import CustomException
+    from app.modules.perf.org.model import FieldPermissionModel
+    from app.modules.perf.review.schema import CalibrationUpdateSchema, PresentationSaveSchema
+    from app.modules.perf.review.service import ReviewService
+
+    await _seed(db)
+    for uid, role in [(10, "coo"), (11, "ceo")]:
+        _role_user(db, user_id=uid, role_code=role, duty_code=role)
+        db.add(FieldPermissionModel(
+            object_code="perf_summary", field_code="finalScore", target_type="role",
+            target_value=role, permission_level="read",
+        ))
+    await db.flush()
+    score = await db.get(ScoreReviewModel, 1)
+    score.audit_status = "submitted_calibration"
+    (await db.get(ScoreReviewModel, 2)).is_deleted = True
+    review = ReviewService(super_auth, db)
+    await review.update_calibration(1, CalibrationUpdateSchema(calibration_delta=2, calibration_note="调分"))
+    await review.submit_calibration(1)
+    row = await db.scalar(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 11))
+    assert row.contract_final_score == Decimal("92")
+    await review.save_presentation_score(PresentationSaveSchema(
+        period_code="26H1", dept_id=11, goal_trimmed_score=90, team_trimmed_score=80, ai_trimmed_score=85,
+    ))
+    assert row.overall_avg_score == Decimal("85")
+    coo = SummaryService(AuthSchema(user=CoreUserSchema(id=10, name="COO")), db)
+    ceo = SummaryService(AuthSchema(user=CoreUserSchema(id=11, name="CEO")), db)
+    await coo.calibrate(row.id, SummaryCalibrateSchema(pbc_proposed="A"))
+    with pytest.raises(CustomException):
+        await coo.calibrate(row.id, SummaryCalibrateSchema(pbc_adjust="S"))
+    await ceo.calibrate(row.id, SummaryCalibrateSchema(pbc_adjust="A"))
+    await coo.coo_review("26H1")
+    await ceo.ceo_review(SummaryCeoReviewSchema(period_code="26H1"))
+    assert row.status == "archived" and row.snapshot_version == 3
+    assert (await db.scalar(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 12))).status == "not_evaluated"
+    history = await PerformanceService(super_auth, db).history("26H1")
+    assert [v.kind for v in history.versions] == ["archived", "ceo_reviewed", "coo_reviewed"]
+
+
+async def test_signed_department_without_evaluation_blocks_archive(db, super_auth):
+    from app.core.exceptions import CustomException
+
+    await _seed(db)
+    await db.flush()
+    (await db.get(ScoreReviewModel, 1)).is_deleted = True
+    await SummaryService(super_auth, db).recalculate("26H1")
+    with pytest.raises(CustomException, match="部门D001"):
+        await PerformanceService(super_auth, db).archive("26H1")
+
+
+async def test_summary_export_writes_period_audit(db, super_auth):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from app.modules.perf.audit.model import AuditLogModel
+    from app.modules.perf.review.schema import SummaryQueryParam
+
+    await _seed(db)
+    service = SummaryService(super_auth, db)
+    await service.recalculate("26H1")
+    content = await service.export_summary(SummaryQueryParam(period_code="26H1"))
+    sheet = load_workbook(BytesIO(content)).active
+    assert sheet.max_column == 25
+    assert sheet.max_row == 3
+    audit = await db.scalar(select(AuditLogModel).where(AuditLogModel.target_name == "26H1 绩效汇总导出"))
+    assert audit.target_type == "period" and audit.target_id == "1"

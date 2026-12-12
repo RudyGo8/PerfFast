@@ -165,11 +165,13 @@ class SelfEvalRecordModel(ModelMixin, UserMixin):
 
 
 class CrossReviewModel(ModelMixin, UserMixin):
-    """跨部门互评。
+    """跨部门互评：评价部门负责人对被评部门的一套维度评分（百分制）。
 
-    旧表一条记录 = 一个评价人对一个部门（`template_id` 实为部门 ID）的一套四维等级。
-    新表把被评部门显式化为 `dept_id`；旧模板 `tpl_process_it` 无法匹配考核部门时 `dept_id` 为空，
-    仅保留 `template_name` 快照，不伪造部门。
+    `rater_dept_id` 是互评关系矩阵里的评价部门（行），`dept_id` 是被评部门（列）；
+    同一评价人对同一被评部门同一周期只能提交一次。
+    旧表一条记录 = 一个评价人对一个部门（`template_id` 实为部门 ID）的一套四维等级；
+    旧模板 `tpl_process_it` 无法匹配考核部门时 `dept_id` 为空，仅保留 `template_name` 快照。
+    历史等级记录没有百分制得分，不计入综合得分。
     """
 
     __tablename__: str = "biz_cross_review"
@@ -194,6 +196,15 @@ class CrossReviewModel(ModelMixin, UserMixin):
         comment="被评部门ID（旧模板无法匹配时为空）",
     )
     dept_name: Mapped[str] = mapped_column(String(200), nullable=False, default="", comment="被评部门名称快照")
+    rater_dept_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("sys_dept.id", ondelete="SET NULL", onupdate="CASCADE"),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="评价部门ID（历史记录为空）",
+    )
+    rater_dept_name: Mapped[str] = mapped_column(String(200), nullable=False, default="", comment="评价部门名称快照")
     template_name: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="旧模板名称快照")
     reviewer_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -208,16 +219,16 @@ class CrossReviewModel(ModelMixin, UserMixin):
         JSONType,
         default=None,
         nullable=True,
-        comment="维度评分快照 [{dimensionId, dimensionName, grade}]",
+        comment="维度评分快照 [{dimensionId, dimensionName, score}]；历史记录为 grade",
     )
     comment: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="整体评价备注")
     legacy_uuid: Mapped[str | None] = mapped_column(String(64), default=None, nullable=True, unique=True, comment="旧库主键（仅追溯）")
 
 
 class CrossReviewConfigModel(ModelMixin, UserMixin):
-    """跨部门互评管理员配置（按周期一条）。
+    """跨部门互评配置（按周期一条，仅系统管理员可读写）。
 
-    本期为预留模块：默认关闭、权重 0%，仅系统管理员可读写配置。
+    未保存过即视为该周期未开启；开启后互评关系矩阵里的评价部门才会收到任务。
     """
 
     __tablename__: str = "biz_cross_review_config"
@@ -233,8 +244,8 @@ class CrossReviewConfigModel(ModelMixin, UserMixin):
         index=True,
         comment="考核周期ID",
     )
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="是否开启演练")
-    peer_weight: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="计入组织绩效汇总权重（%）")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="本期是否开启互评")
+    peer_weight: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="计入组织绩效汇总权重（%），关闭时固定为 0")
     anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, comment="匿名评议保护")
     trim_extremes: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, comment="去极值均分算法")
     dimensions: Mapped[list | None] = mapped_column(

@@ -5168,7 +5168,7 @@
         "type": 2,
         "icon": "ri:user-shared-line",
         "order": 1,
-        "permission": "module_perf:review:cross-config",
+        "permission": "module_perf:review:cross",
         "route_name": "ModulePerfCrossReview",
         "route_path": "cross",
         "component_path": "module_perf/review/cross/index",

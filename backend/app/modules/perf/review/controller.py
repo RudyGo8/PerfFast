@@ -23,11 +23,8 @@ from .schema import (
     CalibrationUpdateSchema,
     CrossReviewConfigOutSchema,
     CrossReviewConfigUpdateSchema,
-    CrossReviewDeptSchema,
-    CrossReviewDimensionSchema,
-    CrossReviewQueryParam,
-    CrossReviewSubmissionSchema,
     CrossReviewSubmitSchema,
+    CrossReviewWorkspaceSchema,
     EvaluationResultSchema,
     InitialReviewApproveSchema,
     InitialReviewGroupSchema,
@@ -89,7 +86,7 @@ async def get_self_evaluation_controller(
     db: Annotated[AsyncSession, Depends(db_getter)],
     search: Annotated[SelfEvalQueryParam, Query(description="查询条件")],
 ) -> JSONResponse:
-    """按指标类别分组返回自评；`dept_id` 为空时取可访问的第一个部门。"""
+    """按指标类别分组返回自评；`dept_id` 为空时优先取已发起考核的可访问部门。"""
     result = await ReviewService(auth, db).list_self_eval(period_code=search.period_code, dept_id=search.dept_id)
     return SuccessResponse(data=result, msg="查询指标自评成功")
 
@@ -455,35 +452,14 @@ async def save_cross_review_config_controller(
     return SuccessResponse(data=result, msg="保存跨部门互评配置成功")
 
 
-@ReviewRouter.get("/cross-review/template", summary="查询互评维度模板", response_model=ResponseSchema[list[CrossReviewDimensionSchema]])
-async def get_cross_review_template_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
+@ReviewRouter.get("/cross-review/workspace", summary="查询跨部门互评任务与结果", response_model=ResponseSchema[CrossReviewWorkspaceSchema])
+async def get_cross_review_workspace_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:cross"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str | None, Query(max_length=20, description="周期编码")] = None,
 ) -> JSONResponse:
-    result = await ReviewService(auth, db).cross_review_template()
-    return SuccessResponse(data=result, msg="查询互评模板成功")
-
-
-@ReviewRouter.get("/cross-review/dept", summary="查询互评部门卡片", response_model=ResponseSchema[list[CrossReviewDeptSchema]])
-async def get_cross_review_dept_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
-    db: Annotated[AsyncSession, Depends(db_getter)],
-    search: Annotated[CrossReviewQueryParam, Query(description="查询条件")],
-) -> JSONResponse:
-    result = await ReviewService(auth, db).list_cross_review_depts(
-        period_code=search.period_code, dept_type=search.dept_type, keyword=search.keyword
-    )
-    return SuccessResponse(data=result, msg="查询互评部门成功")
-
-
-@ReviewRouter.get("/cross-review/submission", summary="查询我的互评提交", response_model=ResponseSchema[list[CrossReviewSubmissionSchema]])
-async def get_cross_review_submission_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:query"]))],
-    db: Annotated[AsyncSession, Depends(db_getter)],
-    search: Annotated[CrossReviewQueryParam, Query(description="查询条件")],
-) -> JSONResponse:
-    result = await ReviewService(auth, db).list_cross_review_submissions(period_code=search.period_code)
-    return SuccessResponse(data=result, msg="查询互评提交成功")
+    result = await ReviewService(auth, db).get_cross_review_workspace(period_code=period_code)
+    return SuccessResponse(data=result, msg="查询跨部门互评任务与结果成功")
 
 
 @ReviewRouter.post("/cross-review/submit", summary="提交跨部门互评", response_model=ResponseSchema[dict])

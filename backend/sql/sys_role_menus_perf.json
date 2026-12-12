@@ -218,10 +218,6 @@
   },
   {
    "role_code": "data_provider",
-   "permission": "module_perf:review:cross"
-  },
-  {
-   "role_code": "data_provider",
    "permission": "module_perf:review:query"
   },
   {
@@ -406,10 +402,6 @@
   },
   {
    "role_code": "emt",
-   "permission": "module_perf:review:cross"
-  },
-  {
-   "role_code": "emt",
    "permission": "module_perf:review:edit"
   },
   {
@@ -563,10 +555,6 @@
   {
    "role_code": "president_office_ops",
    "permission": "module_perf:review:calibrate"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:cross"
   },
   {
    "role_code": "president_office_ops",

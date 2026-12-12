@@ -5,8 +5,8 @@
   - 保存草稿与上传分离，被考核人/乙方核对后提交初审。
 -->
 <template>
-  <div class="self-page">
-    <div class="context-bar">
+  <div class="review-page self-page">
+    <FaCard compact class="context-bar">
       <div class="context-left">
         <label>{{ t("module_perf.selfEvaluation.filterPeriod") }}：</label>
         <ElSelect
@@ -47,25 +47,25 @@
           {{ t("module_perf.selfEvaluation.referenceData") }}
         </ElButton>
       </div>
-    </div>
+    </FaCard>
 
     <div v-if="banner" class="banner" :class="`banner-${banner.tone}`">
       <span>{{ banner.text }}</span>
       <span v-if="banner.extra">{{ banner.extra }}</span>
     </div>
 
-    <div class="stats-grid">
-      <div v-for="card in progressCards" :key="card.key" class="stat-card">
-        <div class="label">
+    <div class="stats-grid progress-grid">
+      <FaCard v-for="card in progressCards" :key="card.key" class="stat-card">
+        <div class="fa-stat-label">
           <span>{{ card.title }}</span>
           <span class="tag" :class="card.tagClass">{{ card.status }}</span>
         </div>
-        <div class="value">{{ card.done }} / {{ card.total }} 项</div>
-        <div class="sub">{{ card.sub }}</div>
-      </div>
+        <div class="fa-stat-value">{{ card.done }} / {{ card.total }} 项</div>
+        <div class="fa-stat-caption">{{ card.sub }}</div>
+      </FaCard>
     </div>
 
-    <div v-loading="loading" class="table-card">
+    <FaCard v-loading="loading" class="table-card">
       <ElAlert v-if="error" type="error" :closable="false" show-icon>
         <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -127,11 +127,11 @@
                     class="actual-input"
                     :placeholder="t('module_perf.selfEvaluation.actualPlaceholder')"
                   />
-                  <span class="unit">{{ unitOf(row.annual_target) }}</span>
+                  <span class="unit">{{ actualUnit(row) }}</span>
                 </div>
                 <div v-else class="actual-cell readonly">
                   <span class="actual-value">{{ row.actual_value || "—" }}</span>
-                  <span class="unit">{{ unitOf(row.annual_target) }}</span>
+                  <span class="unit">{{ actualUnit(row) }}</span>
                 </div>
               </td>
               <td>
@@ -164,9 +164,9 @@
           </tbody>
         </table>
       </div>
-    </div>
+    </FaCard>
 
-    <div v-if="roleView !== 'readonly'" class="footer-bar">
+    <FaCard v-if="roleView !== 'readonly'" class="footer-bar">
       <div class="footer-hint">{{ footerHint }}</div>
       <div class="footer-actions">
         <ElButton v-if="canActState && data?.can_save" :loading="saving" @click="handleSave">
@@ -206,7 +206,7 @@
           {{ t("module_perf.selfEvaluation.submit") }}
         </ElButton>
       </div>
-    </div>
+    </FaCard>
 
     <FaDrawer v-model="proofVisible" :title="proofTitle" size="520px" @close="proofVisible = false">
       <div v-if="selectedRow" class="proof-drawer">
@@ -219,7 +219,7 @@
           <input
             :value="
               selectedRow.actual_value
-                ? `${selectedRow.actual_value} ${unitOf(selectedRow.annual_target)}`
+                ? [selectedRow.actual_value, actualUnit(selectedRow)].filter(Boolean).join(' ')
                 : '待录入'
             "
             disabled
@@ -345,6 +345,9 @@
 </template>
 
 <script setup lang="ts">
+import "../review-layout.scss";
+import FaCard from "@/components/cards/fa-card/index.vue";
+
 import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
 const { loadFieldPermissions, fieldEditable } = usePerfFieldPermissions("self_evaluation");
 
@@ -557,6 +560,7 @@ const banner = computed<{ tone: string; text: string; extra?: string } | null>((
       extra: t("module_perf.selfEvaluation.rejectedExtra"),
     };
   }
+  if (recordStatus.value === "submitted" || recordStatus.value === "archived") return null;
   const content: Record<RoleView, string> = {
     admin: t("module_perf.selfEvaluation.banner.admin"),
     partyB: "",
@@ -675,9 +679,10 @@ function formatNumber(value?: number | string | null) {
   return Number.isFinite(num) ? String(Number(num.toFixed(2))) : "0";
 }
 
-function unitOf(target?: string) {
-  const match = (target ?? "").trim().match(/([^\d\s,.]+)$/);
-  return match?.[1] ?? "";
+function actualUnit(row: PerfSelfEvalItem) {
+  const value = row.actual_value?.trim();
+  if (value && !/^[+-]?[\d,]+(?:\.\d+)?$/.test(value)) return "";
+  return row.annual_target?.trim().match(/\d\s*([^\d\s,.]+)$/)?.[1] ?? "";
 }
 
 function typeTagClass(category?: string) {
@@ -757,14 +762,14 @@ function buildPayload(): PerfSelfEvalPayload {
 let loadSeq = 0;
 
 async function loadData() {
-  if (!PERF_REVIEW_API_READY || !periodCode.value || !deptId.value) return;
+  if (!PERF_REVIEW_API_READY || !periodCode.value) return;
   const seq = ++loadSeq;
   loading.value = true;
   error.value = false;
   try {
     const res = await PerfReviewAPI.listSelfEvaluation({
       period_code: periodCode.value,
-      dept_id: Number(deptId.value),
+      dept_id: deptId.value,
     });
     if (seq !== loadSeq) return;
     data.value = res.data.data;
@@ -856,10 +861,11 @@ onMounted(async () => {
   const queryPeriod = periods.value.find((item) => item.id === queryPeriodId);
   const queryDept = depts.value.find((item) => item.id === queryDeptId);
   periodCode.value = queryPeriod?.period_code ?? defaultPeriodCode();
-  deptId.value = queryDept?.id ?? depts.value[0]?.id;
+  deptId.value = queryDept?.id;
+  await loadData();
+  deptId.value ??= data.value?.dept_id ?? depts.value[0]?.id;
   await nextTick();
   initialized = true;
-  await loadData();
 });
 
 watch([periodCode, deptId], () => {
@@ -868,26 +874,12 @@ watch([periodCode, deptId], () => {
 </script>
 
 <style scoped>
-.self-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  padding-bottom: 16px;
-  font-size: 13.5px;
-  color: var(--el-text-color-primary, #303133);
-}
-
 .context-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .context-left,
@@ -946,46 +938,9 @@ watch([periodCode, deptId], () => {
   border: 1px solid #bfdbfe;
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-}
-
-.stat-card {
-  padding: 14px 18px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-}
-
-.stat-card .label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  color: var(--el-text-color-secondary, #606266);
-}
-
-.stat-card .value {
-  margin-top: 8px;
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.stat-card .sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary, #909399);
-}
-
 .table-card {
   min-height: 160px;
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .table-wrap {
@@ -1096,11 +1051,6 @@ tr.row-locked td {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 20px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(15 23 42 / 8%);
 }
 
 .footer-hint {
@@ -1213,10 +1163,6 @@ tr.row-locked td {
 }
 
 @media (width <= 1100px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-
   .context-select,
   .dept-select {
     width: 100%;
@@ -1225,5 +1171,18 @@ tr.row-locked td {
   .context-left {
     width: 100%;
   }
+}
+
+.progress-grid {
+  flex: 0 0 auto;
+  align-content: start;
+  block-size: fit-content;
+}
+
+.stat-card .fa-stat-label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
 }
 </style>

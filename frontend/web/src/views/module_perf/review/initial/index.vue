@@ -5,20 +5,20 @@
   - 待初审：驳回 / 初审通过·暂存待提交；已初审待提交：修改 / 单条提交校准。
 -->
 <template>
-  <div class="initial-page">
+  <div class="review-page initial-page">
     <div class="top-summary-row">
       <div v-loading="statsLoading" class="stats-grid">
-        <div
+        <FaStatsCard
           v-for="card in statCards"
           :key="card.key"
-          class="stat-card"
-          :class="{ 'active-filter': statusFilter === card.key }"
-          @click="quickFilterStatus(card.key)"
-        >
-          <div class="label">{{ card.title }}</div>
-          <div class="value" :style="{ color: card.color }">{{ card.value }}</div>
-          <div class="sub">{{ card.description }}</div>
-        </div>
+          :title="card.title"
+          :description="card.description"
+          :value="card.value"
+          :style="{ '--review-value': card.color }"
+          clickable
+          :aria-pressed="statusFilter === card.key"
+          @activate="quickFilterStatus(card.key)"
+        />
       </div>
       <div v-if="canBatch" class="top-action-box">
         <ElButton type="primary" :loading="batched" @click="handleBatchCalibration">
@@ -28,7 +28,7 @@
     </div>
 
     <div class="split-layout">
-      <div class="left-pane">
+      <FaCard class="left-pane">
         <div class="left-filters">
           <div class="left-filters-row">
             <ElSelect v-model="periodCode" :loading="optionsLoading" class="w-full">
@@ -120,9 +120,9 @@
             </div>
           </template>
         </div>
-      </div>
+      </FaCard>
 
-      <div v-if="activeGroup" class="right-pane">
+      <FaCard v-if="activeGroup" class="right-pane">
         <div class="right-head">
           <div>
             <div class="right-head-title">
@@ -391,14 +391,14 @@
             </div>
           </div>
         </div>
-      </div>
+      </FaCard>
 
-      <div v-else class="right-pane empty-detail">
+      <FaCard v-else class="right-pane empty-detail">
         {{ t("module_perf.initialReview.emptyDetail") }}
-      </div>
+      </FaCard>
     </div>
 
-    <ElDialog v-model="rejectVisible" :title="t('module_perf.initialReview.reject')" width="480px">
+    <FaDialog v-model="rejectVisible" :title="t('module_perf.initialReview.reject')" width="480px">
       <ElInput
         v-model="rejectReason"
         type="textarea"
@@ -415,7 +415,7 @@
           >{{ t("module_perf.initialReview.confirmReject") }}</ElButton
         >
       </template>
-    </ElDialog>
+    </FaDialog>
 
     <FaDrawer
       v-model="proofVisible"
@@ -498,6 +498,11 @@
 </template>
 
 <script setup lang="ts">
+import "../review-layout.scss";
+import FaCard from "@/components/cards/fa-card/index.vue";
+import FaStatsCard from "@/components/cards/fa-stats-card/index.vue";
+import FaDialog from "@/components/modal/fa-dialog/index.vue";
+
 import { usePerfFieldPermissions } from "@/api/module_perf/field_perm";
 const { loadFieldPermissions, fieldEditable } = usePerfFieldPermissions("score_review");
 
@@ -927,62 +932,10 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.initial-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  font-size: 13.5px;
-  color: var(--el-text-color-primary, #303133);
-}
-
 .top-summary-row {
   display: flex;
-  gap: 14px;
+  gap: var(--fa-card-gap);
   align-items: stretch;
-}
-
-.stats-grid {
-  display: grid;
-  flex: 1;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-.stat-card {
-  padding: 12px 18px;
-  cursor: pointer;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-  transition: all 0.15s;
-}
-
-.stat-card:hover {
-  border-color: #2563eb;
-  transform: translateY(-1px);
-}
-
-.stat-card.active-filter {
-  background: #f8fbff;
-  border: 1.5px solid #2563eb;
-}
-
-.stat-card .label {
-  font-size: 12.5px;
-  color: var(--el-text-color-secondary, #606266);
-}
-
-.stat-card .value {
-  margin-top: 2px;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.stat-card .sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary, #909399);
 }
 
 .top-action-box {
@@ -993,8 +946,8 @@ watch(keyword, () => {
 
 .split-layout {
   display: grid;
-  grid-template-columns: 340px minmax(820px, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(280px, 30%) minmax(0, 1fr);
+  gap: var(--fa-card-gap);
   align-items: start;
 }
 
@@ -1005,9 +958,6 @@ watch(keyword, () => {
   flex-direction: column;
   max-height: calc(100vh - 190px);
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .left-filters {
@@ -1109,15 +1059,12 @@ watch(keyword, () => {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .right-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--fa-card-gap);
   align-items: flex-start;
   justify-content: space-between;
   padding: 14px 18px;
@@ -1327,7 +1274,7 @@ tfoot td {
 .decision-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--fa-card-gap);
   justify-content: space-between;
   padding: 12px 18px;
   background: #fff;
@@ -1444,9 +1391,14 @@ tfoot td {
   background: #f1f5f9;
 }
 
-@media (width <= 1280px) {
+@container (width < 940px) {
   .split-layout {
-    grid-template-columns: 300px minmax(720px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .left-pane {
+    position: static;
+    max-height: 380px;
   }
 }
 </style>

@@ -43,9 +43,6 @@ export type ScoreReviewStage = "emt" | "coo" | "finalized";
 /** 得分评审状态 */
 export type ScoreReviewStatus = "pending_emt" | "pending_coo" | "finalized" | "rejected";
 
-/** 互评等级 */
-export type CrossReviewLevel = "excellent" | "good" | "qualified" | "needs_improvement";
-
 export interface PerfReviewPeriodOption {
   id: number;
   period_code: string;
@@ -458,7 +455,7 @@ export interface PerfPresentationImportResult {
   skipped: string[];
 }
 
-/** 互评维度模板（全公司同一套，维度名由后端返回） */
+/** 互评维度模板 */
 export interface PerfCrossReviewDimension {
   code: string;
   name: string;
@@ -466,57 +463,31 @@ export interface PerfCrossReviewDimension {
   weight: number;
 }
 
-/** 互评部门卡片：reviewed 决定是否还停在待评价 */
-export interface PerfCrossReviewDept {
-  dept_id: number;
-  dept_name: string;
-  dept_type: string;
-  head_name: string;
-  reviewed: boolean;
-  reviewed_time?: string | null;
+export interface PerfCrossReviewDimensionScore {
+  code: string;
+  score: number;
 }
 
-export interface PerfCrossReviewSubmission extends BaseType {
-  period_id?: number;
-  period_code?: string;
-  dept_id?: number | null;
-  dept_name?: string;
-  template_name?: string | null;
-  reviewer_id?: number | null;
-  reviewer_name?: string;
-  dimension_scores?: Array<{ code: string; name: string; level: CrossReviewLevel }>;
-  remark?: string | null;
-  reviewed_time?: string | null;
-}
-
-export interface PerfCrossReviewQuery {
-  period_code?: string;
-  dept_type?: string;
-  keyword?: string;
-}
-
-export interface PerfCrossReviewPayload {
-  period_code: string;
-  dept_id: number;
-  dimension_scores: Array<{ code: string; level: CrossReviewLevel }>;
-  remark?: string;
-}
-
-/** 跨部门互评管理员配置（预留模块） */
-export interface PerfCrossReviewConfigDept {
-  id: number;
-  name: string;
-  head_name: string;
-}
-
+/** 互评关系矩阵一行：评价部门 → 被评部门 */
 export interface PerfCrossReviewMatrixRow {
   rater_id: number;
   target_ids: number[];
 }
 
+export interface PerfCrossReviewConfigDept {
+  id: number;
+  name: string;
+  dept_type: string;
+  head_name: string;
+}
+
+/** 跨部门互评配置（按周期） */
 export interface PerfCrossReviewConfig {
   period_code: string;
+  /** 该周期是否已保存过配置 */
+  configured: boolean;
   enabled: boolean;
+  /** 计入组织绩效汇总权重（%），关闭时固定为 0 */
   peer_weight: number;
   anonymous: boolean;
   trim_extremes: boolean;
@@ -533,6 +504,88 @@ export interface PerfCrossReviewConfigPayload {
   trim_extremes: boolean;
   dimensions: PerfCrossReviewDimension[];
   matrix: PerfCrossReviewMatrixRow[];
+}
+
+/** 我的互评任务里的被评部门 */
+export interface PerfCrossReviewTarget {
+  dept_id: number;
+  dept_name: string;
+  dept_type: string;
+  head_name: string;
+  submitted: boolean;
+  submitted_at?: string | null;
+  score?: number | null;
+  remark: string;
+  dimension_scores: PerfCrossReviewDimensionScore[];
+}
+
+export interface PerfCrossReviewTask {
+  rater_id: number;
+  rater_name: string;
+  targets: PerfCrossReviewTarget[];
+}
+
+export interface PerfCrossReviewResultDimension {
+  code: string;
+  name: string;
+  weight: number;
+  score?: number | null;
+}
+
+export interface PerfCrossReviewResultDetail {
+  rater_dept_name: string;
+  reviewer_name: string;
+  score: number;
+  remark: string;
+  submitted_at: string;
+}
+
+/** 被评部门的互评结果 */
+export interface PerfCrossReviewResult {
+  dept_id: number;
+  dept_name: string;
+  dept_type: string;
+  head_name: string;
+  expected_count: number;
+  submitted_count: number;
+  /** 未计入得分的历史等级评价数 */
+  unscored_count: number;
+  score?: number | null;
+  trimmed: boolean;
+  dimension_scores: PerfCrossReviewResultDimension[];
+  /** 匿名保护或无权查看时为空 */
+  details?: PerfCrossReviewResultDetail[] | null;
+}
+
+export interface PerfCrossReviewStats {
+  relations: number;
+  rater_count: number;
+  target_count: number;
+  expected: number;
+  submitted: number;
+}
+
+/** 跨部门互评业务视角：我的任务、可见结果与统计 */
+export interface PerfCrossReviewWorkspace {
+  period_code: string;
+  enabled: boolean;
+  /** 计入组织绩效汇总权重（%），关闭时固定为 0 */
+  peer_weight: number;
+  anonymous: boolean;
+  trim_extremes: boolean;
+  can_configure: boolean;
+  dimensions: PerfCrossReviewDimension[];
+  stats: PerfCrossReviewStats;
+  tasks: PerfCrossReviewTask[];
+  results: PerfCrossReviewResult[];
+}
+
+export interface PerfCrossReviewPayload {
+  period_code: string;
+  rater_id: number;
+  dept_id: number;
+  dimension_scores: PerfCrossReviewDimensionScore[];
+  remark?: string;
 }
 
 /** 绩效汇总行：0-100 分与 1.0~1.15 系数两种尺度并存，禁止混算 */
@@ -927,13 +980,6 @@ const PerfReviewAPI = {
     });
   },
 
-  listCrossReviewTemplate() {
-    return request<ApiResponse<PerfCrossReviewDimension[]>>({
-      url: `${API_PATH}/cross-review/template`,
-      method: "get",
-    });
-  },
-
   getCrossReviewConfig(periodCode?: string) {
     return request<ApiResponse<PerfCrossReviewConfig>>({
       url: `${API_PATH}/cross-review/config`,
@@ -950,24 +996,16 @@ const PerfReviewAPI = {
     });
   },
 
-  listCrossReviewDept(query: PerfCrossReviewQuery) {
-    return request<ApiResponse<PerfCrossReviewDept[]>>({
-      url: `${API_PATH}/cross-review/dept`,
+  getCrossReviewWorkspace(periodCode?: string) {
+    return request<ApiResponse<PerfCrossReviewWorkspace>>({
+      url: `${API_PATH}/cross-review/workspace`,
       method: "get",
-      params: query,
-    });
-  },
-
-  listCrossReviewSubmission(query: PerfCrossReviewQuery) {
-    return request<ApiResponse<PerfCrossReviewSubmission[]>>({
-      url: `${API_PATH}/cross-review/submission`,
-      method: "get",
-      params: query,
+      params: { period_code: periodCode || undefined },
     });
   },
 
   submitCrossReview(body: PerfCrossReviewPayload) {
-    return request<ApiResponse<{ success: boolean; id: number }>>({
+    return request<ApiResponse<{ success: boolean; id: number; score: number }>>({
       url: `${API_PATH}/cross-review/submit`,
       method: "post",
       data: body,

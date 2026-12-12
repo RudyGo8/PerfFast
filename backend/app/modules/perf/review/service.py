@@ -67,6 +67,7 @@ from app.modules.perf.org.scope import (
     period_accessible,
     period_dept_scope_filter,
     resolve_scope_dept_ids,
+    role_dept_grants,
     roles_for_department,
     writable_index_types,
 )
@@ -95,10 +96,16 @@ from .schema import (
     CrossReviewConfigDeptSchema,
     CrossReviewConfigOutSchema,
     CrossReviewConfigUpdateSchema,
-    CrossReviewDeptSchema,
     CrossReviewDimensionSchema,
     CrossReviewMatrixRowSchema,
-    CrossReviewSubmissionSchema,
+    CrossReviewResultDetailSchema,
+    CrossReviewResultDimensionSchema,
+    CrossReviewResultSchema,
+    CrossReviewStatsSchema,
+    CrossReviewSubmitSchema,
+    CrossReviewTargetSchema,
+    CrossReviewTaskSchema,
+    CrossReviewWorkspaceSchema,
     EvaluationContractVersionSchema,
     EvaluationDeptResultSchema,
     EvaluationPresentationSchema,
@@ -226,8 +233,10 @@ SUMMARY_CALC_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO})
 SUMMARY_ARCHIVE_ROLES: frozenset[str] = frozenset({ROLE_CEO})
 # 有真实计分结果的汇总状态：calculating 已按规则算出系数（待核定），rule_missing 只有原始分不算
 EVALUATED_SUMMARY_STATUSES: frozenset[str] = frozenset({"calculating", "coo_reviewed", "ceo_reviewed", "calibrated", "archived"})
+# 跨部门互评：可查看全部结果的角色；评价部门（被考核人/乙方）只看自己的任务与本部门结果
+CROSS_REVIEW_VIEW_ALL_ROLES: frozenset[str] = frozenset({ROLE_COO, ROLE_CEO})
 
-# 跨部门互评四维模板（妙搭 summary.service.ts:1373-1378，逐字复刻）
+# 跨部门互评默认维度模板（1210 原型，权重合计 100%）
 ORG_TYPE_ALIASES = {
     "非经营体-有战略指标": "有战略指标-非经营体",
     "非经营体-无战略指标": "无战略指标-非经营体",
@@ -268,7 +277,6 @@ CROSS_REVIEW_DIMENSIONS: tuple[CrossReviewDimensionSchema, ...] = (
         weight=20,
     ),
 )
-CROSS_DIMENSION_MAP = {item.code: item for item in CROSS_REVIEW_DIMENSIONS}
 
 # 绩效汇总维度（雷达图）
 SUMMARY_RADAR_DIMENSIONS: tuple[tuple[str, str], ...] = (
@@ -451,26 +459,70 @@ def _parse_judge_scores(raw: Any) -> list[PresentationJudgeScoreSchema]:
     return result
 
 
-def _parse_dimension_scores(raw: Any) -> list[CrossDimensionScoreSchema]:
-    """解析互评维度评分 JSONB；兼容 `dimensionId/dimensionName/grade` 旧结构。"""
+def _cross_scores(raw: Any) -> dict[str, float]:
+    """解析维度评分 JSONB，只取百分制得分；历史等级记录返回空。"""
     if not isinstance(raw, list):
-        return []
-    result: list[CrossDimensionScoreSchema] = []
+        return {}
+    scores: dict[str, float] = {}
     for item in raw:
         if not isinstance(item, dict):
             continue
         code = str(item.get("code") or item.get("dimensionId") or "")
-        if not code:
-            continue
-        level = str(item.get("level") or item.get("grade") or "qualified")
-        result.append(
-            CrossDimensionScoreSchema(
-                code=code,
-                name=str(item.get("name") or item.get("dimensionName") or CROSS_DIMENSION_MAP.get(code, CrossReviewDimensionSchema(code=code, name=code)).name),
-                level=level if level in {"excellent", "good", "qualified", "needs_improvement"} else "qualified",
-            )
-        )
-    return result
+        score = item.get("score")
+        if code and isinstance(score, (int, float)) and not isinstance(score, bool):
+            scores[code] = float(score)
+    return scores
+
+
+def _cross_weighted_total(scores: dict[str, float], dimensions: list[CrossReviewDimensionSchema]) -> float | None:
+    """按维度权重求加权总分；任一维度缺分则不计入。"""
+    if not dimensions or any(item.code not in scores for item in dimensions):
+        return None
+    return sum(scores[item.code] * item.weight for item in dimensions) / 100
+
+
+def _cross_aggregate(
+    scores_list: list[dict[str, float]], dimensions: list[CrossReviewDimensionSchema], trim_extremes: bool
+) -> tuple[float | None, dict[str, float], bool]:
+    """评价方均分；评价方 ≥ 5 且开启去极值时，去掉总分最高与最低的评价方后取算术平均。"""
+    scored = [scores for scores in scores_list if _cross_weighted_total(scores, dimensions) is not None]
+    if not scored:
+        return None, {}, False
+    applied = trim_extremes and len(scored) >= 5
+    if applied:
+        scored = sorted(scored, key=lambda scores: _cross_weighted_total(scores, dimensions) or 0)[1:-1]
+    averages = {
+        item.code: sum(scores[item.code] for scores in scored) / len(scored)
+        for item in dimensions
+    }
+    total = sum(averages[item.code] * item.weight for item in dimensions) / 100
+    return round(total, 2), {code: round(value, 2) for code, value in averages.items()}, applied
+
+
+SUMMARY_RULE_WEIGHT_FIELDS = ("contract_weight", "goal_weight", "team_weight", "ai_weight")
+
+
+async def _load_summary_rule(db: AsyncSession, period_id: int) -> PerfSummaryRuleModel | None:
+    """取本周期汇总规则；缺失时回落全局默认规则（`period_id` 为空）。"""
+    stmt = select(PerfSummaryRuleModel).where(
+        PerfSummaryRuleModel.period_id == period_id,
+        PerfSummaryRuleModel.is_deleted.is_(False),  # noqa: E712
+    )
+    rule = (await db.execute(stmt)).scalars().first()
+    if rule is not None:
+        return rule
+    stmt = select(PerfSummaryRuleModel).where(
+        PerfSummaryRuleModel.period_id.is_(None),
+        PerfSummaryRuleModel.is_deleted.is_(False),  # noqa: E712
+    )
+    return (await db.execute(stmt)).scalars().first()
+
+
+def _summary_rule_weight_total(rule: PerfSummaryRuleModel | None) -> Decimal:
+    """规则里合约与述职三项权重之和。"""
+    if rule is None:
+        return ZERO
+    return sum((to_decimal(getattr(rule, name, None)) for name in SUMMARY_RULE_WEIGHT_FIELDS), ZERO)
 
 
 class ReviewService:
@@ -913,7 +965,7 @@ class ReviewService:
         return contract_version
 
     async def list_self_eval(self, period_code: str | None, dept_id: int | None) -> SelfEvalListOutSchema:
-        """自评列表（按指标类别分组）。未指定部门时取当前用户可访问的第一个部门。
+        """自评列表（按指标类别分组）。未指定部门时优先选择已发起考核的可访问部门。
 
         已保存的自评行优先；合约里存在但尚未保存的指标以 `status='draft'` 占位返回。
         """
@@ -932,6 +984,18 @@ class ReviewService:
         if not depts:
             return SelfEvalListOutSchema()
         target_dept = depts[0][0]
+        if dept_id is None and len(depts) > 1:
+            launched = set(await self.db.scalars(
+                select(ContractModel.dept_id).where(
+                    ContractModel.period_id == period.id,
+                    ContractModel.dept_id.in_([dept.id for dept, _ in depts]),
+                    ContractModel.sign_status == "both_signed",
+                    ContractModel.evaluation_launched_at.is_not(None),
+                    ContractModel.archived_at.is_(None),
+                    ContractModel.is_deleted.is_(False),
+                )
+            ))
+            target_dept = next((dept for dept, _ in depts if dept.id in launched), target_dept)
 
         stmt = (
             select(SelfEvalModel)
@@ -1473,6 +1537,12 @@ class ReviewService:
             depts = [(dept, profile) for dept, profile in depts if dept.id == dept_id]
             if not depts:
                 raise CustomException(msg="无权查看该部门的评价结果", code=RET.FORBIDDEN.code)
+        return await self._build_evaluation_result(period, depts)
+
+    async def _build_evaluation_result(
+        self, period: PeriodModel, depts: list[tuple[DeptModel, DeptProfileModel | None]]
+    ) -> EvaluationResultSchema:
+        """对已确定范围的部门组装结果。外部查询先裁剪部门，内部排名需要全周期数据。"""
         if not depts:
             return EvaluationResultSchema(
                 contract_version=EVALUATION_RESULT_CONTRACT_VERSION,
@@ -2308,6 +2378,7 @@ class ReviewService:
                 "calibrated_score": str(row.calibrated_score),
             },
         )
+        await SummaryService(self.auth, self.db)._recalculate_period(period)
         return await self._calibration_item(row, period)
 
     async def export_calibrations(
@@ -3014,6 +3085,7 @@ class ReviewService:
         dept, profile = await self._get_business_dept(data.dept_id)
         assert period is not None
         result, _created = await self._upsert_presentation(period, dept, profile, data)
+        await SummaryService(self.auth, self.db)._recalculate_period(period)
         return result
 
     async def delete_presentation_score(self, id: int) -> dict[str, bool]:
@@ -3037,6 +3109,8 @@ class ReviewService:
             "删除述职得分记录",
             before_data={"overall_avg_score": str(row.overall_avg_score or row.final_score)},
         )
+        period = await self.db.get(PeriodModel, row.period_id)
+        await SummaryService(self.auth, self.db)._recalculate_period(period)
         return {"success": True}
 
     async def import_presentation_scores(self, contents: bytes, period_code: str) -> PresentationImportResultSchema:
@@ -3096,6 +3170,8 @@ class ReviewService:
             f"导入述职得分：新增 {created}，覆盖 {updated}",
             after_data={"created": created, "updated": updated, "skipped": skipped},
         )
+        if created or updated:
+            await SummaryService(self.auth, self.db)._recalculate_period(period)
         return PresentationImportResultSchema(created=created, updated=updated, skipped=skipped)
 
     async def export_presentation_scores(
@@ -3154,78 +3230,61 @@ class ReviewService:
 
     # ==================== 5. 跨部门互评 ====================
 
-    async def cross_review_template(self) -> list[CrossReviewDimensionSchema]:
-        """互评维度模板（全公司同一套）。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
-        return list(CROSS_REVIEW_DIMENSIONS)
-
     async def get_cross_review_config(self, period_code: str | None = None) -> CrossReviewConfigOutSchema:
-        """读取管理员配置；无配置时返回默认关闭态与默认矩阵。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
+        """管理员读取配置；该周期未保存过时返回未开启与空矩阵。"""
+        self._assert_cross_admin()
         period = await self._cross_config_period(period_code)
         depts = await self._business_depts()
-        dept_ids = [dept.id for dept, _profile in depts]
-        row = None
-        if period is not None:
-            row = (
-                await self.db.execute(
-                    select(CrossReviewConfigModel).where(
-                        CrossReviewConfigModel.period_id == period.id,
-                        CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
-                    )
-                )
-            ).scalars().first()
-        dimensions = self._cross_config_dimensions(row)
-        matrix = self._cross_config_matrix(row, dept_ids)
-        return CrossReviewConfigOutSchema(
-            period_code=period.period_code if period is not None else "",
-            enabled=bool(row.enabled) if row is not None else False,
-            peer_weight=int(row.peer_weight) if row is not None else 0,
-            anonymous=bool(row.anonymous) if row is not None else True,
-            trim_extremes=bool(row.trim_extremes) if row is not None else True,
-            dimensions=dimensions,
-            matrix=matrix,
-            depts=[
-                CrossReviewConfigDeptSchema(
-                    id=dept.id,
-                    name=dept.name,
-                    head_name=profile.head_name if profile is not None else "",
-                )
-                for dept, profile in depts
-            ],
-        )
+        row = await self._cross_config_row(period.id) if period is not None else None
+        return self._cross_config_out(period, row, depts)
 
     async def save_cross_review_config(self, data: CrossReviewConfigUpdateSchema) -> CrossReviewConfigOutSchema:
-        """保存管理员配置；权重/维度/矩阵均按当前部门与周期校验。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
+        """保存配置；开启前必须已有互评关系，已有提交后不能增删评分维度。"""
+        self._assert_cross_admin()
         period = await self._cross_config_period(data.period_code)
         if period is None:
             raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
         depts = await self._business_depts()
         dept_ids = [dept.id for dept, _profile in depts]
         dimensions = data.dimensions or list(CROSS_REVIEW_DIMENSIONS)
+        if len({item.code for item in dimensions}) != len(dimensions):
+            raise CustomException(msg="评分维度编码不能重复", code=RET.PARAMERR.code)
         dimension_total = sum(int(item.weight) for item in dimensions)
         if dimension_total != 100:
             raise CustomException(msg=f"评分维度权重合计须为 100%（当前 {dimension_total}%）", code=RET.PARAMERR.code)
-        if data.enabled and data.peer_weight <= 0:
-            raise CustomException(msg="开启演练时请填写大于 0 的计入权重", code=RET.PARAMERR.code)
         matrix = self._normalize_cross_matrix(data.matrix, dept_ids)
-        row = (
-            await self.db.execute(
-                select(CrossReviewConfigModel).where(
-                    CrossReviewConfigModel.period_id == period.id,
-                    CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
+        if data.enabled:
+            if not any(item.target_ids for item in matrix):
+                raise CustomException(msg="开启前请至少配置一条互评关系", code=RET.PARAMERR.code)
+            if data.peer_weight <= 0:
+                raise CustomException(msg="开启时请填写大于 0 的计入「组织绩效汇总」权重", code=RET.PARAMERR.code)
+            other = _summary_rule_weight_total(await _load_summary_rule(self.db, period.id))
+            if other <= 0:
+                raise CustomException(
+                    msg="请先在「组织绩效汇总」配置本周期的合约与述职权重，再开启互评（与互评权重合计须为 100%）",
+                    code=RET.PARAMERR.code,
                 )
-            )
-        ).scalars().first()
+            if other + data.peer_weight != HUNDRED:
+                raise CustomException(
+                    msg=f"互评权重与合约/述职权重合计须为 100%（当前合约与述职 {quantize(other)}% + 互评 {data.peer_weight}%）",
+                    code=RET.PARAMERR.code,
+                )
+
+        row = await self._cross_config_row(period.id)
         before = None
         if row is None:
             row = CrossReviewConfigModel(period_id=period.id, created_id=self._user_id, updated_id=self._user_id)
             self.db.add(row)
         else:
+            if {item.code for item in dimensions} != {item.code for item in self._cross_config_dimensions(row)}:
+                has_submission = await self.db.scalar(
+                    select(CrossReviewModel.id).where(
+                        CrossReviewModel.period_id == period.id,
+                        CrossReviewModel.is_deleted.is_(False),  # noqa: E712
+                    ).limit(1)
+                )
+                if has_submission is not None:
+                    raise CustomException(msg="本期已有互评提交，不能增删评分维度（可调整权重与名称）", code=RET.PARAMERR.code)
             before = {
                 "enabled": row.enabled,
                 "peer_weight": row.peer_weight,
@@ -3242,13 +3301,14 @@ class ReviewService:
         row.dimensions = [item.model_dump() for item in dimensions]
         row.matrix = [item.model_dump() for item in matrix]
         await self.db.flush()
+        relation_count = sum(len(item.target_ids) for item in matrix)
         await self._audit(
             AUDIT_TYPE_UPDATE if before is not None else AUDIT_TYPE_CREATE,
             AUDIT_MODULE_REVIEW,
             "cross_review_config",
             row.id,
             f"{period.period_code} 跨部门互评配置",
-            f"保存跨部门互评配置（{'开启演练' if data.enabled else '默认关闭'}，权重 {row.peer_weight}%）",
+            f"保存跨部门互评配置（{'开启' if data.enabled else '关闭'}，权重 {row.peer_weight}%，互评关系 {relation_count} 条）",
             before_data=before,
             after_data={
                 "enabled": row.enabled,
@@ -3256,13 +3316,290 @@ class ReviewService:
                 "anonymous": row.anonymous,
                 "trim_extremes": row.trim_extremes,
                 "dimension_count": len(dimensions),
-                "relation_count": sum(len(item.target_ids) for item in matrix),
+                "relation_count": relation_count,
             },
         )
-        return await self.get_cross_review_config(period.period_code)
+        return self._cross_config_out(period, row, depts)
+
+    async def get_cross_review_workspace(self, period_code: str | None = None) -> CrossReviewWorkspaceSchema:
+        """业务视角：我的互评任务、我可见的结果与统计。"""
+        admin = has_admin_privilege(self.auth)
+        codes = await self._role_codes()
+        view_all = admin or bool(codes & CROSS_REVIEW_VIEW_ALL_ROLES)
+        if not view_all and ROLE_DEPT_HEAD not in codes:
+            raise CustomException(msg="当前身份无权访问跨部门互评", code=RET.FORBIDDEN.code)
+        period = await self._cross_config_period(period_code)
+        if period is None:
+            return CrossReviewWorkspaceSchema(can_configure=admin)
+
+        row = await self._cross_config_row(period.id)
+        depts = {dept.id: (dept, profile) for dept, profile in await self._business_depts()}
+        dimensions = self._cross_config_dimensions(row)
+        matrix = {
+            item.rater_id: item.target_ids
+            for item in self._normalize_cross_matrix(self._cross_saved_matrix(row), list(depts))
+            if item.target_ids
+        }
+        enabled = bool(row and row.enabled)
+        anonymous = bool(row.anonymous) if row is not None else True
+        trim_extremes = bool(row.trim_extremes) if row is not None else True
+        my_depts = await self._my_head_dept_ids(period.id)
+        all_targets = {target for targets in matrix.values() for target in targets}
+        if view_all:
+            scope = matrix
+            visible_targets = all_targets
+        else:
+            scope = {rater: targets for rater, targets in matrix.items() if rater in my_depts}
+            visible_targets = {target for target in all_targets if target in my_depts}
+        my_raters = (my_depts & set(scope)) if enabled else set()
+        needed = visible_targets | {target for rater in my_raters for target in scope[rater]}
+        rows = (
+            (
+                await self.db.execute(
+                    select(CrossReviewModel)
+                    .where(
+                        CrossReviewModel.period_id == period.id,
+                        CrossReviewModel.dept_id.in_(needed),
+                        CrossReviewModel.is_deleted.is_(False),  # noqa: E712
+                    )
+                    .order_by(CrossReviewModel.created_time.asc())
+                )
+            ).scalars().all()
+            if needed
+            else []
+        )
+        by_target: dict[int, list[CrossReviewModel]] = {}
+        for item in rows:
+            by_target.setdefault(item.dept_id, []).append(item)
+        my_rows = {item.dept_id: item for item in rows if item.reviewer_id == self._user_id}
+
+        tasks = [
+            CrossReviewTaskSchema(
+                rater_id=rater_id,
+                rater_name=depts[rater_id][0].name,
+                targets=[
+                    self._cross_target(depts[target_id], my_rows.get(target_id), dimensions)
+                    for target_id in scope[rater_id]
+                ],
+            )
+            for rater_id in sorted(my_raters)
+        ]
+        show_details = view_all or not anonymous
+        results: list[CrossReviewResultSchema] = []
+        for target_id in sorted(visible_targets):
+            dept, profile = depts[target_id]
+            target_rows = by_target.get(target_id, [])
+            scored = [
+                (item, scores)
+                for item in target_rows
+                if (scores := _cross_scores(item.dimension_scores)) and _cross_weighted_total(scores, dimensions) is not None
+            ]
+            total, averages, trimmed = _cross_aggregate([scores for _item, scores in scored], dimensions, trim_extremes)
+            results.append(
+                CrossReviewResultSchema(
+                    dept_id=target_id,
+                    dept_name=dept.name,
+                    dept_type=profile.dept_type if profile is not None else "",
+                    head_name=profile.head_name if profile is not None else "",
+                    expected_count=sum(1 for targets in matrix.values() if target_id in targets),
+                    submitted_count=len(target_rows),
+                    unscored_count=len(target_rows) - len(scored),
+                    score=total,
+                    trimmed=trimmed,
+                    dimension_scores=[
+                        CrossReviewResultDimensionSchema(code=item.code, name=item.name, weight=item.weight, score=averages.get(item.code))
+                        for item in dimensions
+                    ],
+                    details=(
+                        [
+                            CrossReviewResultDetailSchema(
+                                rater_dept_name=item.rater_dept_name,
+                                reviewer_name=item.reviewer_name,
+                                score=round(_cross_weighted_total(scores, dimensions) or 0, 2),
+                                remark=item.comment or "",
+                                submitted_at=item.created_time.isoformat(),
+                            )
+                            for item, scores in scored
+                        ]
+                        if show_details
+                        else None
+                    ),
+                )
+            )
+        relations = sum(len(targets) for targets in scope.values())
+        submitted = sum(
+            1
+            for item in rows
+            if item.rater_dept_id in scope or (view_all and item.rater_dept_id is None and item.dept_id in visible_targets)
+        )
+        return CrossReviewWorkspaceSchema(
+            period_code=period.period_code,
+            enabled=enabled,
+            peer_weight=int(row.peer_weight) if row is not None else 0,
+            anonymous=anonymous,
+            trim_extremes=trim_extremes,
+            can_configure=admin,
+            dimensions=dimensions,
+            stats=CrossReviewStatsSchema(
+                relations=relations,
+                rater_count=len(scope),
+                target_count=len({target for targets in scope.values() for target in targets}),
+                expected=relations,
+                submitted=submitted,
+            ),
+            tasks=tasks,
+            results=results,
+        )
+
+    async def submit_cross_review(self, data: CrossReviewSubmitSchema) -> dict[str, Any]:
+        """评价部门负责人提交互评；同一被评部门每周期只能提交一次。"""
+        period = await self._get_period(data.period_code)
+        assert period is not None
+        row = await self._cross_config_row(period.id)
+        if row is None or not row.enabled:
+            raise CustomException(msg="本期未开启跨部门互评", code=RET.FORBIDDEN.code)
+        depts = {dept.id: dept for dept, _profile in await self._business_depts()}
+        matrix = {
+            item.rater_id: item.target_ids
+            for item in self._normalize_cross_matrix(self._cross_saved_matrix(row), list(depts))
+        }
+        if data.dept_id not in matrix.get(data.rater_id, []):
+            raise CustomException(msg="该部门不在本期互评关系中", code=RET.FORBIDDEN.code)
+        if data.rater_id not in await self._my_head_dept_ids(period.id):
+            raise CustomException(msg="仅评价部门负责人可提交互评", code=RET.FORBIDDEN.code)
+        if not self._user_id:
+            raise CustomException(msg="请先登录", code=RET.FORBIDDEN.code)
+
+        dimensions = self._cross_config_dimensions(row)
+        scores = {item.code: float(item.score) for item in data.dimension_scores}
+        unknown = sorted(set(scores) - {item.code for item in dimensions})
+        if unknown:
+            raise CustomException(msg=f"未知的互评维度：{'、'.join(unknown)}", code=RET.PARAMERR.code)
+        missing = [item.name for item in dimensions if item.code not in scores]
+        if missing:
+            raise CustomException(msg=f"以下维度未评分：{'、'.join(missing)}", code=RET.PARAMERR.code)
+
+        existing = (
+            await self.db.execute(
+                select(CrossReviewModel.id).where(
+                    CrossReviewModel.period_id == period.id,
+                    CrossReviewModel.dept_id == data.dept_id,
+                    CrossReviewModel.reviewer_id == self._user_id,
+                    CrossReviewModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        if existing is not None:
+            raise CustomException(msg="您已对该部门提交过本周期的评价，不可重复提交", code=RET.DATAEXIST.code)
+
+        dept = depts[data.dept_id]
+        rater = depts[data.rater_id]
+        payload = [
+            {"dimensionId": item.code, "dimensionName": item.name, "score": scores[item.code]}
+            for item in dimensions
+        ]
+        record = CrossReviewModel(
+            period_id=period.id,
+            dept_id=dept.id,
+            dept_name=dept.name,
+            rater_dept_id=rater.id,
+            rater_dept_name=rater.name,
+            reviewer_id=self._user_id,
+            reviewer_name=self._user_name,
+            dimension_scores=payload,
+            comment=data.remark,
+            created_id=self._user_id,
+            updated_id=self._user_id,
+        )
+        self.db.add(record)
+        await self.db.flush()
+        await self._audit(
+            AUDIT_TYPE_CREATE,
+            AUDIT_MODULE_REVIEW,
+            "cross_review",
+            record.id,
+            f"{rater.name}→{dept.name} {period.period_code} 跨部门互评",
+            f"提交跨部门互评：{rater.name} 评价 {dept.name}",
+            after_data={"rater_dept_id": rater.id, "dept_id": dept.id, "dimension_count": len(payload)},
+        )
+        if row.peer_weight:
+            await SummaryService(self.auth, self.db)._recalculate_period(period)
+        return {"success": True, "id": record.id, "score": round(_cross_weighted_total(scores, dimensions) or 0, 2)}
+
+    async def cross_review_summary_input(self, period_code: str) -> tuple[int, dict[int, float]]:
+        """组织绩效汇总的互评输入：互评权重与被评部门综合得分；未开启时权重为 0。"""
+        period = await self._cross_config_period(period_code)
+        row = await self._cross_config_row(period.id) if period is not None else None
+        if row is None or not row.enabled or row.peer_weight <= 0:
+            return 0, {}
+        dimensions = self._cross_config_dimensions(row)
+        rows = (
+            await self.db.execute(
+                select(CrossReviewModel).where(
+                    CrossReviewModel.period_id == period.id,
+                    CrossReviewModel.dept_id.is_not(None),
+                    CrossReviewModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        grouped: dict[int, list[dict[str, float]]] = {}
+        for item in rows:
+            grouped.setdefault(item.dept_id, []).append(_cross_scores(item.dimension_scores))
+        scores: dict[int, float] = {}
+        for dept_id, scores_list in grouped.items():
+            total, _averages, _trimmed = _cross_aggregate(scores_list, dimensions, bool(row.trim_extremes))
+            if total is not None:
+                scores[dept_id] = total
+        return int(row.peer_weight), scores
+
+    async def cross_review_enabled_weights(self, period_id: int | None) -> list[tuple[str, int]]:
+        """已开启互评、且生效汇总规则为指定规则的周期及其互评权重（供规则保存时校验合计 100%）。"""
+        rows = (
+            await self.db.execute(
+                select(CrossReviewConfigModel, PeriodModel)
+                .join(PeriodModel, PeriodModel.id == CrossReviewConfigModel.period_id)
+                .where(
+                    CrossReviewConfigModel.enabled.is_(True),
+                    CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
+                    PeriodModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+        ).all()
+        result: list[tuple[str, int]] = []
+        for config, period in rows:
+            if period_id is not None:
+                if period.id == period_id:
+                    result.append((period.period_code, int(config.peer_weight)))
+                continue
+            own_rule = await self.db.scalar(
+                select(PerfSummaryRuleModel.id).where(
+                    PerfSummaryRuleModel.period_id == period.id,
+                    PerfSummaryRuleModel.is_deleted.is_(False),  # noqa: E712
+                )
+            )
+            if own_rule is None:
+                result.append((period.period_code, int(config.peer_weight)))
+        return result
+
+    def _assert_cross_admin(self) -> None:
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可配置跨部门互评", code=RET.FORBIDDEN.code)
+
+    async def _my_head_dept_ids(self, period_id: int) -> set[int]:
+        """当前身份可代表的评价部门（被考核人/乙方负责的部门）。"""
+        if not self._user_id:
+            return set()
+        grants = await role_dept_grants(self.auth, self.db, ROLE_DEPT_HEAD, None, period_id)
+        identity = self.auth.identity
+        if identity is None:
+            return grants
+        if identity.get("kind") == "dept" and identity.get("role_code") == ROLE_DEPT_HEAD:
+            dept_id = identity.get("dept_id")
+            return {dept_id} if dept_id in grants else set()
+        return set()
 
     async def _cross_config_period(self, period_code: str | None) -> PeriodModel | None:
-        """配置页周期：指定编码优先，否则取当前启用周期。"""
+        """配置与任务周期：指定编码优先，否则取当前启用周期。"""
         if period_code:
             return await self._get_period(period_code)
         return (
@@ -3271,6 +3608,16 @@ class ReviewService:
                 .where(PeriodModel.is_deleted.is_(False), PeriodModel.status == 0)
                 .order_by(PeriodModel.is_current.desc(), PeriodModel.period_code.desc())
                 .limit(1)
+            )
+        ).scalars().first()
+
+    async def _cross_config_row(self, period_id: int) -> CrossReviewConfigModel | None:
+        return (
+            await self.db.execute(
+                select(CrossReviewConfigModel).where(
+                    CrossReviewConfigModel.period_id == period_id,
+                    CrossReviewConfigModel.is_deleted.is_(False),  # noqa: E712
+                )
             )
         ).scalars().first()
 
@@ -3288,15 +3635,23 @@ class ReviewService:
                 continue
         return result or list(CROSS_REVIEW_DIMENSIONS)
 
-    def _cross_config_matrix(
-        self, row: CrossReviewConfigModel | None, dept_ids: list[int]
-    ) -> list[CrossReviewMatrixRowSchema]:
-        if row is None or not row.matrix:
-            return self._default_cross_matrix(dept_ids)
-        return self._normalize_cross_matrix(
-            [CrossReviewMatrixRowSchema.model_validate(item) for item in row.matrix if isinstance(item, dict)],
-            dept_ids,
-        )
+    @staticmethod
+    def _cross_saved_matrix(row: CrossReviewConfigModel | None) -> list[CrossReviewMatrixRowSchema]:
+        """读取已保存的矩阵；未保存过或结构损坏时返回空（不再生成默认关系）。"""
+        if row is None or not isinstance(row.matrix, list):
+            return []
+        result: list[CrossReviewMatrixRowSchema] = []
+        for item in row.matrix:
+            if not isinstance(item, dict) or not isinstance(item.get("rater_id"), int):
+                continue
+            targets = item.get("target_ids")
+            result.append(
+                CrossReviewMatrixRowSchema(
+                    rater_id=item["rater_id"],
+                    target_ids=[target for target in targets if isinstance(target, int)] if isinstance(targets, list) else [],
+                )
+            )
+        return result
 
     @staticmethod
     def _normalize_cross_matrix(
@@ -3314,159 +3669,54 @@ class ReviewService:
             for dept_id in dept_ids
         ]
 
+    def _cross_config_out(
+        self, period: PeriodModel | None, row: CrossReviewConfigModel | None, depts: list[tuple[DeptModel, DeptProfileModel | None]]
+    ) -> CrossReviewConfigOutSchema:
+        return CrossReviewConfigOutSchema(
+            period_code=period.period_code if period is not None else "",
+            configured=row is not None,
+            enabled=bool(row.enabled) if row is not None else False,
+            peer_weight=int(row.peer_weight) if row is not None else 0,
+            anonymous=bool(row.anonymous) if row is not None else True,
+            trim_extremes=bool(row.trim_extremes) if row is not None else True,
+            dimensions=self._cross_config_dimensions(row),
+            matrix=self._normalize_cross_matrix(self._cross_saved_matrix(row), [dept.id for dept, _profile in depts]),
+            depts=[
+                CrossReviewConfigDeptSchema(
+                    id=dept.id,
+                    name=dept.name,
+                    dept_type=profile.dept_type if profile is not None else "",
+                    head_name=profile.head_name if profile is not None else "",
+                )
+                for dept, profile in depts
+            ],
+        )
+
     @staticmethod
-    def _default_cross_matrix(dept_ids: list[int]) -> list[CrossReviewMatrixRowSchema]:
-        """默认关系矩阵：5 个部门按 1210 原型示例，其他数量按环形补位。"""
-        total = len(dept_ids)
-        if total == 0:
-            return []
-        if total == 5:
-            pairs = {0: [1, 3], 1: [0, 2], 2: [1, 4], 3: [0, 4], 4: [2, 3]}
-            return [
-                CrossReviewMatrixRowSchema(rater_id=dept_ids[i], target_ids=[dept_ids[j] for j in pairs[i]])
-                for i in range(total)
-            ]
-        result: list[CrossReviewMatrixRowSchema] = []
-        for index, dept_id in enumerate(dept_ids):
-            offsets = [1, 3] if total >= 5 else list(range(1, total))
-            targets = [dept_ids[(index + offset) % total] for offset in offsets]
-            result.append(
-                CrossReviewMatrixRowSchema(
-                    rater_id=dept_id,
-                    target_ids=list(dict.fromkeys(target for target in targets if target != dept_id)),
-                )
-            )
-        return result
-
-    async def list_cross_review_depts(self, period_code: str | None, dept_type: str | None, keyword: str | None) -> list[CrossReviewDeptSchema]:
-        """按部门类型 Tab 返回可互评部门卡片，并标记当前用户是否已评价。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
-        period = await self._get_period(period_code, required=False)
-        if period is None:
-            return []
-        depts = await self._business_depts()
-        if dept_type:
-            depts = [(dept, profile) for dept, profile in depts if (profile.dept_type if profile else "") == dept_type]
-        if keyword:
-            depts = [(dept, profile) for dept, profile in depts if keyword in dept.name]
-        reviewed = await self._my_cross_review_map(period.id)
-        return [
-            CrossReviewDeptSchema(
-                dept_id=dept.id,
-                dept_name=dept.name,
-                dept_type=profile.dept_type if profile else "",
-                head_name=profile.head_name if profile else "",
-                reviewed=dept.id in reviewed,
-                reviewed_time=reviewed.get(dept.id),
-            )
-            for dept, profile in depts
-        ]
-
-    async def _my_cross_review_map(self, period_id: int) -> dict[int, str]:
-        """当前用户本周期已提交的部门 → 提交时间。"""
-        if not self._user_id:
-            return {}
-        rows = (
-            await self.db.execute(
-                select(CrossReviewModel).where(
-                    CrossReviewModel.period_id == period_id,
-                    CrossReviewModel.reviewer_id == self._user_id,
-                    CrossReviewModel.dept_id.is_not(None),
-                    CrossReviewModel.is_deleted.is_(False),
-                )
-            )
-        ).scalars().all()
-        return {row.dept_id: row.created_time.isoformat() for row in rows if row.dept_id}
-
-    async def list_cross_review_submissions(self, period_code: str | None) -> list[CrossReviewSubmissionSchema]:
-        """当前用户本周期提交记录（旧测试账号提交且未迁移用户的记录不返回）。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
-        period = await self._get_period(period_code, required=False)
-        if period is None or not self._user_id:
-            return []
-        rows = (
-            await self.db.execute(
-                select(CrossReviewModel, PeriodModel.period_code)
-                .join(PeriodModel, PeriodModel.id == CrossReviewModel.period_id)
-                .where(
-                    CrossReviewModel.period_id == period.id,
-                    CrossReviewModel.reviewer_id == self._user_id,
-                    CrossReviewModel.is_deleted.is_(False),
-                )
-                .order_by(CrossReviewModel.created_time.desc())
-            )
-        ).all()
-        result: list[CrossReviewSubmissionSchema] = []
-        for row, code in rows:
-            item = CrossReviewSubmissionSchema.model_validate(row)
-            item.period_code = code
-            item.dimension_scores = _parse_dimension_scores(row.dimension_scores)
-            item.remark = row.comment
-            item.reviewed_time = row.created_time.isoformat()
-            result.append(item)
-        return result
-
-    async def submit_cross_review(self, data) -> dict[str, Any]:
-        """提交互评：同一评价人对同一部门同一周期只能提交一次。"""
-        if not has_admin_privilege(self.auth):
-            raise CustomException(msg="跨部门互评为预留模块，仅系统管理员可配置", code=RET.FORBIDDEN.code)
-        if ROLE_EDITOR in await self._role_codes():
-            raise CustomException(msg="辅助编辑者不可提交跨部门互评", code=RET.FORBIDDEN.code)
-        period = await self._get_period(data.period_code)
-        dept, _profile = await self._get_business_dept(data.dept_id)
-        assert period is not None
-        if not self._user_id:
-            raise CustomException(msg="请先登录", code=RET.FORBIDDEN.code)
-
-        existing = (
-            await self.db.execute(
-                select(CrossReviewModel.id).where(
-                    CrossReviewModel.period_id == period.id,
-                    CrossReviewModel.dept_id == dept.id,
-                    CrossReviewModel.reviewer_id == self._user_id,
-                    CrossReviewModel.is_deleted.is_(False),
-                )
-            )
-        ).scalars().first()
-        if existing is not None:
-            raise CustomException(msg="您已对该部门提交过本周期的评价，不可重复提交", code=RET.DATAEXIST.code)
-
-        unknown = [item.code for item in data.dimension_scores if item.code not in CROSS_DIMENSION_MAP]
-        if unknown:
-            raise CustomException(msg=f"未知的互评维度：{'、'.join(unknown)}", code=RET.PARAMERR.code)
-        payload = [
-            {
-                "dimensionId": item.code,
-                "dimensionName": CROSS_DIMENSION_MAP[item.code].name,
-                "grade": item.level,
-            }
-            for item in data.dimension_scores
-        ]
-        row = CrossReviewModel(
-            period_id=period.id,
-            dept_id=dept.id,
-            dept_name=dept.name,
-            reviewer_id=self._user_id,
-            reviewer_name=self._user_name,
-            dimension_scores=payload,
-            comment=data.remark,
-            created_id=self._user_id,
-            updated_id=self._user_id,
+    def _cross_target(
+        dept: tuple[DeptModel, DeptProfileModel | None],
+        row: CrossReviewModel | None,
+        dimensions: list[CrossReviewDimensionSchema],
+    ) -> CrossReviewTargetSchema:
+        """任务里的被评部门：附带我已提交的评分。"""
+        entity, profile = dept
+        scores = _cross_scores(row.dimension_scores) if row is not None else {}
+        total = _cross_weighted_total(scores, dimensions) if row is not None else None
+        return CrossReviewTargetSchema(
+            dept_id=entity.id,
+            dept_name=entity.name,
+            dept_type=profile.dept_type if profile is not None else "",
+            head_name=profile.head_name if profile is not None else "",
+            submitted=row is not None,
+            submitted_at=row.created_time.isoformat() if row is not None else None,
+            score=round(total, 2) if total is not None else None,
+            remark=(row.comment or "") if row is not None else "",
+            dimension_scores=[
+                CrossDimensionScoreSchema(code=item.code, score=scores[item.code])
+                for item in dimensions
+                if item.code in scores
+            ],
         )
-        self.db.add(row)
-        await self.db.flush()
-        await self._audit(
-            AUDIT_TYPE_CREATE,
-            AUDIT_MODULE_REVIEW,
-            "cross_review",
-            row.id,
-            f"{dept.name}-{period.period_code} 跨部门互评",
-            f"提交跨部门互评：{dept.name}",
-            after_data={"dept_id": dept.id, "dimension_count": len(payload)},
-        )
-        return {"success": True, "id": row.id}
 
 
 class SummaryService:
@@ -3673,19 +3923,7 @@ class SummaryService:
     # ==================== 计算规则（口径未确认，全部读配置，不写死） ====================
 
     async def _load_rule(self, period_id: int) -> PerfSummaryRuleModel | None:
-        """取本周期规则；缺失时回落全局默认规则（`period_id` 为空）。"""
-        stmt = select(PerfSummaryRuleModel).where(
-            PerfSummaryRuleModel.period_id == period_id,
-            PerfSummaryRuleModel.is_deleted.is_(False),
-        )
-        rule = (await self.db.execute(stmt)).scalars().first()
-        if rule is not None:
-            return rule
-        stmt = select(PerfSummaryRuleModel).where(
-            PerfSummaryRuleModel.period_id.is_(None),
-            PerfSummaryRuleModel.is_deleted.is_(False),
-        )
-        return (await self.db.execute(stmt)).scalars().first()
+        return await _load_summary_rule(self.db, period_id)
 
     @staticmethod
     def _by_org_rule(mapping: Any, org_type: str) -> Decimal | None:
@@ -3771,6 +4009,13 @@ class SummaryService:
         stmt = select(PerfSummaryRuleModel).where(PerfSummaryRuleModel.is_deleted.is_(False))
         stmt = stmt.where(PerfSummaryRuleModel.period_id == data.period_id) if data.period_id is not None else stmt.where(PerfSummaryRuleModel.period_id.is_(None))
         rule = (await self.db.execute(stmt)).scalars().first()
+        total = data.contract_weight + data.goal_weight + data.team_weight + data.ai_weight
+        for code, peer_weight in await ReviewService(self.auth, self.db).cross_review_enabled_weights(data.period_id):
+            if total + peer_weight != HUNDRED:
+                raise CustomException(
+                    msg=f"{code} 已开启跨部门互评：合约/述职权重与互评权重 {peer_weight}% 合计须为 100%（当前 {quantize(total)}% + {peer_weight}%）",
+                    code=RET.PARAMERR.code,
+                )
         values = {
             "contract_weight": data.contract_weight,
             "goal_weight": data.goal_weight,
@@ -3822,6 +4067,14 @@ class SummaryService:
         """按规则配置重算整周期；已存档记录保持冻结，规则未配置时不臆造派生系数。"""
         await self._ensure_roles(SUMMARY_CALC_ROLES, msg="无权限重新计算绩效汇总")
         period = await self._get_period(period_code)
+        return await self._recalculate_period(period)
+
+    async def _lock_period(self, period_id: int) -> None:
+        await self.db.execute(select(PeriodModel.id).where(PeriodModel.id == period_id).with_for_update())
+
+    async def _recalculate_period(self, period: PeriodModel) -> dict[str, Any]:
+        """上游已鉴权写入与手动重算共用，计算结果不向上游调用者返回。"""
+        await self._lock_period(period.id)
         rule = await self._load_rule(period.id)
         dept_stmt = (
             select(DeptModel, DeptProfileModel)
@@ -3843,10 +4096,14 @@ class SummaryService:
             )
         ).scalars().all()
         existing_by_dept = {row.dept_id: row for row in existing_rows}
+        # 排名和拉平依赖整组数据，重算后不能沿用旧签批。
+        for row in existing_rows:
+            if row.status not in {"archived", "calibrated"} and (row.coo_reviewed_at or row.ceo_reviewed_at):
+                self._clear_signatures(row)
 
         # P7 评价结果唯一消费入口 `contract-evaluation/v1`：自评/初审/校准/述职一次批量取回，
         # 汇总不再直接读评价表，P7 内部结构变化不影响 P8。
-        evaluation_result = await ReviewService(self.auth, self.db).evaluation_result(period_code=period.period_code)
+        evaluation_result = await ReviewService(self.auth, self.db)._build_evaluation_result(period, depts)
         evaluation_by_dept = {item.dept_id: item for item in evaluation_result.depts}
         # 合约按（周期, 部门）唯一；只用于名称/UUID 等展示快照，评分与指标明细走评价契约
         contract_rows = (
@@ -3913,12 +4170,21 @@ class SummaryService:
             if rule is not None
             else None
         )
+        # 跨部门互评开启后，互评综合得分按配置权重计入综合得分；关闭时权重为 0，等于忽略本项
+        peer_weight, peer_scores = await ReviewService(self.auth, self.db).cross_review_summary_input(period.period_code)
         groups: dict[str, list[dict[str, Any]]] = {}
         for calc in calcs:
             contract, goal, team, ai = calc["contract"], calc["goal"], calc["team"], calc["ai"]
-            calc["comprehensive"] = quantize(
-                (contract * weights[0] + goal * weights[1] + team * weights[2] + ai * weights[3]) / HUNDRED
-            ) if weights else ZERO
+            if not weights:
+                calc["comprehensive"] = ZERO
+                groups.setdefault(calc["profile"].dept_type or "未分类", []).append(calc)
+                continue
+            numerator = contract * weights[0] + goal * weights[1] + team * weights[2] + ai * weights[3]
+            peer = peer_scores.get(calc["dept"].id)
+            # 没有互评结果的部门不按 0 分计入：分母扣掉互评权重，按其余权重还原到 100%
+            if peer is not None:
+                numerator += to_decimal(peer) * peer_weight
+            calc["comprehensive"] = quantize(numerator / (HUNDRED if peer is not None else HUNDRED - peer_weight))
             groups.setdefault(calc["profile"].dept_type or "未分类", []).append(calc)
 
         for org_type, group in groups.items():
@@ -4114,7 +4380,7 @@ class SummaryService:
                     select(PerfSummaryModel).where(
                         PerfSummaryModel.period_id == period_id,
                         PerfSummaryModel.org_type == org_type,
-                        PerfSummaryModel.status != "archived",
+                        PerfSummaryModel.status.in_(EVALUATED_SUMMARY_STATUSES - {"archived", "calibrated"}),
                         PerfSummaryModel.is_deleted.is_(False),
                     )
                 )
@@ -4134,12 +4400,24 @@ class SummaryService:
             if row.pbc_adjust:
                 row.pbc_grade = row.pbc_adjust
 
+    @staticmethod
+    def _clear_signatures(row: PerfSummaryModel) -> None:
+        row.coo_reviewer_id = row.ceo_reviewer_id = None
+        row.coo_reviewed_at = row.ceo_reviewed_at = None
+        row.coo_sign_comment = row.ceo_sign_comment = None
+
     async def calibrate(self, id: int, data) -> SummaryItemSchema:
         """单行校准：EMT/团队/AI/CEO 加减分与特殊说明，按规则重算本行并刷新同组排名/PBC。"""
         await self._ensure_roles(SUMMARY_CALC_ROLES, msg="无权限校准绩效汇总")
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
-        assert_editable_fields(levels, {"finalScore", "specialNote"})
         row, period_code = await self._get_summary_row(id)
+        await self._lock_period(row.period_id)
+        await self.db.refresh(row)
+        if row.status not in EVALUATED_SUMMARY_STATUSES:
+            raise CustomException(msg="未完成评价，不能校准", code=RET.PARAMERR.code)
+        # finalScore 是系统派生的只读结果。输入项由下方角色白名单限制。
+        if (row.special_note or "") != data.special_note:
+            assert_editable_fields(levels, {"specialNote"})
         if row.status == "archived":
             raise CustomException(msg="已存档记录不可校准", code=RET.PARAMERR.code)
         rule = await self._load_rule(row.period_id)
@@ -4148,6 +4426,8 @@ class SummaryService:
         is_coo = ROLE_COO in codes
         is_ceo = ROLE_CEO in codes
         if not is_admin:
+            if is_coo == is_ceo:
+                raise CustomException(msg="请选择 COO 或 CEO 身份后再调整", code=RET.FORBIDDEN.code)
             if is_coo and not is_ceo:
                 forbidden = (
                     row.emt_adjust != data.emt_adjust
@@ -4231,10 +4511,7 @@ class SummaryService:
         row.updated_id = self._user_id
         # 结果发生变化后原核定失效：COO/CEO 需基于新结果重新确认，避免用旧确认掩盖新数值
         if changed and (row.coo_reviewed_at or row.ceo_reviewed_at):
-            row.coo_reviewer_id = None
-            row.coo_reviewed_at = None
-            row.ceo_reviewer_id = None
-            row.ceo_reviewed_at = None
+            self._clear_signatures(row)
             row.status = "calculating" if rule is not None else "rule_missing"
 
         group_rows = await self._group_rows(row.period_id, row.org_type)
@@ -4267,6 +4544,7 @@ class SummaryService:
             frozenset({ROLE_COO}), msg="无权限执行 COO 核定", allow_superuser=False
         )
         period = await self._get_period(period_code)
+        await self._lock_period(period.id)
         rule = await self._load_rule(period.id)
         if rule is None:
             raise CustomException(msg="绩效计算规则未配置，无法执行 COO 核定", code=RET.PARAMERR.code)
@@ -4303,16 +4581,14 @@ class SummaryService:
             f"COO 核定 {period.period_code} 绩效汇总：{len(rows)} 条",
             after_data={"coo_reviewed_count": len(rows), "remark": remark},
         )
-        if rows and all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
-            from app.modules.perf.performance.service import PerformanceService
-
-            await PerformanceService(self.auth, self.db).archive(period.period_code, auto=True)
         return rows
 
     async def coo_review(self, period_code: str, remark: str = "") -> dict[str, int]:
         """COO 核定（兼容旧路由）。"""
-        rows = await self.mark_coo_reviewed(period_code, remark)
-        return {"coo_reviewed_count": len(rows)}
+        from app.modules.perf.performance.service import PerformanceService
+
+        result = await PerformanceService(self.auth, self.db).coo_review(period_code, remark)
+        return {"coo_reviewed_count": result.count}
 
     async def mark_ceo_reviewed(self, data: SummaryCeoReviewSchema) -> list[PerfSummaryModel]:
         """CEO 最终核定：逐行加减分与 PBC 调整，落最终组织绩效得分。
@@ -4323,8 +4599,10 @@ class SummaryService:
             frozenset({ROLE_CEO}), msg="无权限执行 CEO 核定", allow_superuser=False
         )
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
-        assert_editable_fields(levels, {"finalScore", "specialNote"})
+        if any(item.special_note for item in data.items):
+            assert_editable_fields(levels, {"specialNote"})
         period = await self._get_period(data.period_code)
+        await self._lock_period(period.id)
         rule = await self._load_rule(period.id)
         rows = [
             row
@@ -4368,16 +4646,14 @@ class SummaryService:
             f"CEO 核定 {period.period_code} 绩效汇总：{len(rows)} 条",
             after_data={"ceo_reviewed_count": len(rows), "remark": data.remark},
         )
-        if rows and all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
-            from app.modules.perf.performance.service import PerformanceService
-
-            await PerformanceService(self.auth, self.db).archive(period.period_code, auto=True)
         return rows
 
     async def ceo_review(self, data: SummaryCeoReviewSchema) -> dict[str, int]:
         """CEO 最终核定（兼容旧路由）。"""
-        rows = await self.mark_ceo_reviewed(data)
-        return {"ceo_reviewed_count": len(rows)}
+        from app.modules.perf.performance.service import PerformanceService
+
+        result = await PerformanceService(self.auth, self.db).ceo_review(data)
+        return {"ceo_reviewed_count": result.count}
 
     async def export_summary(self, search) -> bytes:
         """导出组织绩效汇总宽表（25 列，xlsx）。"""
@@ -4444,12 +4720,11 @@ class SummaryService:
             "pbc_adjust": "PBC调整（最终结果）",
         }
         await self._audit(
-            AUDIT_TYPE_EXPORT,
-            AUDIT_MODULE_SUMMARY,
-            "period",
-            period.id,
-            f"{period.period_code} 绩效汇总导出",
-            f"导出绩效汇总 {len(rows)} 条",
+            operation_type=AUDIT_TYPE_EXPORT,
+            target_type="period",
+            target_id=period.id,
+            target_name=f"{period.period_code} 绩效汇总导出",
+            change_summary=f"导出绩效汇总 {len(rows)} 条",
         )
         return await ExcelUtil.aexport_list2excel(list_data=data, mapping_dict=mapping)
 
@@ -4467,11 +4742,31 @@ class SummaryService:
                 )
             )
         ).scalars().all()
+        signed = set(await self.db.scalars(
+            select(ContractModel.dept_id).where(
+                ContractModel.period_id == period.id,
+                ContractModel.sign_status == "both_signed",
+                ContractModel.is_deleted.is_(False),
+            )
+        ))
+        # 已签约组织必须完成评价。保留历史有效结果，忽略未签约的空白占位行。
+        rows = [row for row in rows if row.dept_id in signed or row.status != "not_evaluated"]
+        archived_ids = set(await self.db.scalars(
+            select(PerfSummaryModel.dept_id).where(
+                PerfSummaryModel.period_id == period.id,
+                PerfSummaryModel.is_deleted.is_(False),
+                PerfSummaryModel.status == "archived",
+            )
+        ))
+        if signed - archived_ids - {row.dept_id for row in rows}:
+            raise CustomException(msg="仍有双签部门未生成绩效汇总，不能存档", code=RET.PARAMERR.code)
+        if not rows and not archived_ids:
+            raise CustomException(msg="当前周期没有可归档的绩效结果", code=RET.PARAMERR.code)
         unfinished = [
             row.dept_name
             for row in rows
             # 迁移进来的历史结果（calibrated）没有在线核定时间戳，保留原口径可归档
-            if row.status != "calibrated" and not (row.coo_reviewed_at and row.ceo_reviewed_at)
+            if row.status != "calibrated" and (row.status not in EVALUATED_SUMMARY_STATUSES or not (row.coo_reviewed_at and row.ceo_reviewed_at))
         ]
         if unfinished:
             raise CustomException(
@@ -4499,5 +4794,7 @@ class SummaryService:
 
     async def archive(self, period_code: str) -> dict[str, int]:
         """存档（兼容旧路由）。"""
-        rows = await self.mark_archived(period_code)
-        return {"archived_count": len(rows)}
+        from app.modules.perf.performance.service import PerformanceService
+
+        result = await PerformanceService(self.auth, self.db).archive(period_code)
+        return {"archived_count": result.count}

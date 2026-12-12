@@ -5,8 +5,8 @@
   - 分管 EMT / 管理员可提交校准，CEO/COO 只读；状态：待校准/已完成校准。
 -->
 <template>
-  <div class="score-page">
-    <div class="toolbar">
+  <div class="review-page score-page">
+    <FaCard compact class="toolbar">
       <div class="toolbar-left">
         <ElSelect v-model="periodCode" class="toolbar-select" :loading="optionsLoading">
           <ElOption
@@ -33,13 +33,19 @@
           @clear="loadList"
         />
       </div>
-      <ElButton plain :icon="Download" :loading="exporting" @click="handleExport">
+      <ElButton
+        plain
+        :icon="Download"
+        :loading="exporting"
+        :disabled="loading || !list.length"
+        @click="handleExport"
+      >
         {{ t("module_perf.scoreReview.export") }}
       </ElButton>
-    </div>
+    </FaCard>
 
     <div class="split-layout">
-      <div class="panel">
+      <FaCard class="panel">
         <div class="panel-head">
           <div class="panel-head-title">
             <span>{{ t("module_perf.scoreReview.listTitle") }}</span>
@@ -152,9 +158,9 @@
             </tbody>
           </table>
         </div>
-      </div>
+      </FaCard>
 
-      <div v-if="activeItem" class="panel detail-pane">
+      <FaCard v-if="activeItem" class="panel detail-pane">
         <div class="panel-head">
           <div class="panel-head-title">
             <span>{{ activeItem.dept_name }} · {{ t("module_perf.scoreReview.detailTitle") }}</span>
@@ -244,15 +250,18 @@
             </div>
           </div>
         </div>
-      </div>
-      <div v-else class="panel detail-pane empty-detail">
+      </FaCard>
+      <FaCard v-else class="panel detail-pane empty-detail">
         {{ t("module_perf.scoreReview.emptyDetail") }}
-      </div>
+      </FaCard>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import "../review-layout.scss";
+import FaCard from "@/components/cards/fa-card/index.vue";
+
 defineOptions({
   name: "ModulePerfScoreReview",
   inheritAttrs: false,
@@ -423,25 +432,12 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.score-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  font-size: 13.5px;
-  color: var(--el-text-color-primary, #303133);
-}
-
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .toolbar-left {
@@ -461,16 +457,13 @@ watch(keyword, () => {
 
 .split-layout {
   display: grid;
-  grid-template-columns: minmax(760px, 1.35fr) minmax(440px, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--fa-card-gap);
   align-items: start;
 }
 
 .panel {
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .panel-head {
@@ -685,7 +678,7 @@ tbody tr.row-active td {
   background: #f1f5f9;
 }
 
-@media (width <= 1280px) {
+@container (width < 1020px) {
   .split-layout {
     grid-template-columns: 1fr;
   }

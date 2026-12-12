@@ -761,12 +761,16 @@ class PerformanceService:
         """COO 核定 + 冻结快照（与 CEO 核定并行）。"""
         rows = await self.summary.mark_coo_reviewed(period_code, remark)
         version = await self._write_snapshots(rows[0].period_id, rows, kind=SNAPSHOT_COO, note=remark)
+        if all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
+            version = (await self.archive(period_code, auto=True)).version
         return PerformanceConfirmResultSchema(period_code=period_code, count=len(rows), version=version)
 
     async def ceo_review(self, data: SummaryCeoReviewSchema) -> PerformanceConfirmResultSchema:
         """CEO 最终核定 + 冻结快照（可先于 COO 完成）。"""
         rows = await self.summary.mark_ceo_reviewed(data)
         version = await self._write_snapshots(rows[0].period_id, rows, kind=SNAPSHOT_CEO, note=data.remark)
+        if all(row.coo_reviewed_at and row.ceo_reviewed_at for row in rows):
+            version = (await self.archive(data.period_code, auto=True)).version
         return PerformanceConfirmResultSchema(period_code=data.period_code, count=len(rows), version=version)
 
     async def archive(self, period_code: str, *, auto: bool = False) -> PerformanceConfirmResultSchema:

@@ -5,7 +5,7 @@
   - 整体平均分 = 三项去极值分等权平均，后端自动计算。
 -->
 <template>
-  <div class="presentation-page">
+  <div class="review-page presentation-page">
     <div class="page-header">
       <div>
         <h1>
@@ -28,25 +28,39 @@
           <ElButton type="primary" :icon="Plus" @click="openCreate">
             {{ t("module_perf.presentationScore.create") }}
           </ElButton>
-          <ElButton :icon="Download" :loading="exporting" @click="handleExport">
+          <ElButton
+            :icon="Download"
+            :loading="exporting"
+            :disabled="loading || !list.length"
+            @click="handleExport"
+          >
             {{ t("module_perf.presentationScore.export") }}
           </ElButton>
         </template>
-        <ElButton v-else :icon="Download" :loading="exporting" @click="handleExport">
+        <ElButton
+          v-else
+          :icon="Download"
+          :loading="exporting"
+          :disabled="loading || !list.length"
+          @click="handleExport"
+        >
           {{ t("module_perf.presentationScore.exportReadonly") }}
         </ElButton>
       </div>
     </div>
 
     <div class="stats-grid">
-      <div v-for="card in statCards" :key="card.key" class="stat-card">
-        <div class="label">{{ card.title }}</div>
-        <div class="value" :style="{ color: card.color }">{{ card.value }}</div>
-        <div class="sub">{{ card.description }}</div>
-      </div>
+      <FaStatsCard
+        v-for="card in statCards"
+        :key="card.key"
+        :title="card.title"
+        :description="card.description"
+        :value="card.value"
+        :style="{ '--review-value': card.color }"
+      />
     </div>
 
-    <div class="filter-card">
+    <FaCard compact class="filter-card">
       <div class="filter-bar">
         <ElSelect
           v-model="periodCode"
@@ -91,9 +105,9 @@
         />
         <span class="sync-tip">{{ t("module_perf.presentationScore.syncTip") }}</span>
       </div>
-    </div>
+    </FaCard>
 
-    <div class="table-card">
+    <FaCard class="table-card">
       <div v-loading="loading" class="table-wrap">
         <ElAlert v-if="error" type="error" :closable="false" show-icon class="m-3">
           <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
@@ -178,10 +192,15 @@
         <span>{{ t("module_perf.presentationScore.tableFooter", { count: list.length }) }}</span>
         <span>{{ t("module_perf.presentationScore.permissionHint") }}</span>
       </div>
-    </div>
+    </FaCard>
 
-    <FaDialog v-model="formVisible" :title="formTitle" width="760px" @close="formVisible = false">
-      <ElForm label-width="150px" class="pr-2">
+    <FaDialog
+      v-model="formVisible"
+      :title="formTitle"
+      width="min(800px, 94vw)"
+      @close="formVisible = false"
+    >
+      <ElForm label-position="top" class="presentation-form">
         <div class="form-grid">
           <ElFormItem :label="t('module_perf.presentationScore.form.presenter')" required>
             <ElInput
@@ -414,6 +433,10 @@
 </template>
 
 <script setup lang="ts">
+import "../review-layout.scss";
+import FaCard from "@/components/cards/fa-card/index.vue";
+import FaStatsCard from "@/components/cards/fa-stats-card/index.vue";
+
 defineOptions({
   name: "ModulePerfPresentationScore",
   inheritAttrs: false,
@@ -786,16 +809,6 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.presentation-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  padding-bottom: 24px;
-  font-size: 13.5px;
-  color: var(--el-text-color-primary, #303133);
-}
-
 .page-header {
   display: flex;
   flex-wrap: wrap;
@@ -843,50 +856,6 @@ watch(keyword, () => {
   gap: 8px;
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-
-.stat-card {
-  padding: 12px 18px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-}
-
-.stat-card .label {
-  font-size: 12.5px;
-  color: var(--el-text-color-secondary, #606266);
-}
-
-.stat-card .value {
-  margin-top: 2px;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.stat-card .sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary, #909399);
-}
-
-.filter-card {
-  padding: 10px 14px;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
-}
-
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
 .filter-select {
   width: 170px;
 }
@@ -911,9 +880,6 @@ watch(keyword, () => {
 
 .table-card {
   overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color, #e4e7ed);
-  border-radius: 8px;
 }
 
 .table-wrap {
@@ -1010,12 +976,32 @@ tbody tr.pending-row td {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 18px;
 }
 
-.score-grid {
-  margin-top: -6px;
+.presentation-form :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+
+.presentation-form :deep(.el-input-number) {
+  width: 100%;
+}
+
+.presentation-form :deep(.el-form-item__label) {
+  height: auto;
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
+
+@media (width <= 660px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auto-avg-box {
+    flex-wrap: wrap;
+  }
 }
 
 .auto-avg-box {
@@ -1061,14 +1047,6 @@ tbody tr.pending-row td {
 }
 
 @media (width <= 1200px) {
-  .stats-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-
   .sync-tip {
     margin-left: 0;
   }
