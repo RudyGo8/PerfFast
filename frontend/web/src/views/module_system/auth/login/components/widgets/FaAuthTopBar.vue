@@ -8,11 +8,11 @@
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="auth-top-bar__site-title">{{ siteTitle }}</h1>
-          <ElTooltip :content="displayVersion" placement="bottom">
+          <FaInfoTip :content="displayVersion" placement="bottom">
             <div class="logo-version-badge shrink-0 max-sm:hidden">
               <span class="logo-version-pill">{{ displayVersion }}</span>
             </div>
-          </ElTooltip>
+          </FaInfoTip>
         </div>
       </div>
     </div>
@@ -118,7 +118,7 @@
 import { LanguageEnum } from "@/enums/appEnum";
 import { storeToRefs } from "pinia";
 import { useI18n } from "vue-i18n";
-import { useSettingsStore, useUserStore, useConfigStore } from "@stores";
+import { useAppStore, useSettingsStore, useUserStore, useConfigStore } from "@stores";
 import { themeAnimation } from "@utils";
 import { languageOptions } from "@/locales";
 
@@ -164,6 +164,7 @@ function onPanelAlign(cmd: string) {
 
 const configStore = useConfigStore();
 const settingStore = useSettingsStore();
+const appStore = useAppStore();
 const userStore = useUserStore();
 const { isDark, systemThemeColor } = storeToRefs(settingStore);
 const { shouldShowThemeToggle, shouldShowLanguage } = useHeaderBar();
@@ -191,6 +192,7 @@ const changeLanguage = (lang: LanguageEnum) => {
   if (locale.value === lang) return;
   locale.value = lang;
   userStore.setLanguage(lang);
+  appStore.changeLanguage(lang);
 };
 
 const changeThemeColor = (color: string) => {

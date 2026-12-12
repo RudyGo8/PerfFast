@@ -17,7 +17,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -47,12 +47,12 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <!-- 详情弹窗 -->
     <FaDialog
       v-model="detailVisible"
-      title="流程详情"
+      :title="t('module_task.workflow.detail.flowTitle')"
       width="680px"
       dialog-class="crud-embed-dialog"
       modal-class="crud-embed-dialog"
@@ -61,7 +61,7 @@
       <FaDescriptions :column="2" :data="detailFormData" :items="flowDetailItems" max-height="70vh">
         <template #sources="{ row }">
           <div class="flex flex-col gap-1">
-            <ElTooltip
+            <FaInfoTip
               v-for="(s, idx) in (row as unknown as FlowTable)?.sources || []"
               :key="idx"
               :content="nodeTip(s.source_id)"
@@ -75,7 +75,7 @@
                 class="w-fit"
                 >{{ sourceName(s.source_id) }}</ElTag
               >
-            </ElTooltip>
+            </FaInfoTip>
           </div>
         </template>
         <template #task_type="{ row }">
@@ -88,14 +88,14 @@
               :key="idx"
               class="flex items-center gap-2 text-data"
             >
-              <ElTooltip :content="nodeTip(t.target_id)" placement="top" :show-after="200">
+              <FaInfoTip :content="nodeTip(t.target_id)" placement="top" :show-after="200">
                 <ElTag
                   size="small"
                   effect="plain"
                   :style="protocolTagStyle(sourceMap[t.target_id])"
                   >{{ sourceName(t.target_id) }}</ElTag
                 >
-              </ElTooltip>
+              </FaInfoTip>
               <span class="text-xs text-[#909399]">{{ t.target_path }}</span>
             </div>
           </div>
@@ -106,7 +106,7 @@
       </FaDescriptions>
       <template #footer>
         <div class="fa-dialog-footer" style="padding-right: var(--el-dialog-padding-primary)">
-          <ElButton type="primary" @click="detailVisible = false">关闭</ElButton>
+          <ElButton type="primary" @click="detailVisible = false">{{ t("common.close") }}</ElButton>
         </div>
       </template>
     </FaDialog>
@@ -121,12 +121,12 @@
     <!-- 执行流程：为每个启用连线的源节点选择源文件/目录 -->
     <FaDialog
       v-model="executeVisible"
-      :title="`执行流程 · ${executeRow?.name || ''}`"
+      :title="t('module_task.workflow.dialog.executeTitle', { name: executeRow?.name || '' })"
       width="620px"
       @cancel="executeVisible = false"
     >
       <div class="mb-3 text-data text-(--el-text-color-regular)">
-        为以下源节点选择源文件 / 目录（回显节点默认源目录，可修改或浏览选择）：
+        {{ t("module_task.workflow.dialog.executeTip") }}
       </div>
       <div class="flex flex-col gap-3">
         <div
@@ -140,17 +140,19 @@
           <ElInput
             v-model="s.path"
             size="small"
-            placeholder="源文件 / 目录，留空使用节点默认源目录"
+            :placeholder="t('module_task.workflow.dialog.sourcePathPlaceholder')"
           />
-          <ElButton size="small" @click="openExecuteBrowser(idx)">浏览</ElButton>
+          <ElButton size="small" @click="openExecuteBrowser(idx)">{{
+            t("module_task.workflow.action.browse")
+          }}</ElButton>
         </div>
       </div>
       <template #footer>
         <div class="fa-dialog-footer" style="padding-right: var(--el-dialog-padding-primary)">
-          <ElButton type="primary" :loading="executing" @click="handleExecuteConfirm"
-            >确认执行</ElButton
-          >
-          <ElButton @click="executeVisible = false">取消</ElButton>
+          <ElButton type="primary" :loading="executing" @click="handleExecuteConfirm">{{
+            t("module_task.workflow.action.confirmExecute")
+          }}</ElButton>
+          <ElButton @click="executeVisible = false">{{ t("common.cancel") }}</ElButton>
         </div>
       </template>
     </FaDialog>
@@ -158,7 +160,7 @@
     <!-- 执行时浏览某个源节点的目录 -->
     <FaFileBrowserDialog
       v-model:visible="executeBrowseVisible"
-      :title="`选择源文件 / 目录 · ${executeSourceName}`"
+      :title="t('module_task.workflow.dialog.selectSourceTitle', { name: executeSourceName })"
       :source-id="executeSourceId"
       :source-name="executeSourceName"
       :init-path="executeInitPath"
@@ -171,7 +173,8 @@
 </template>
 
 <script setup lang="ts">
-import { ElButton, ElTag, ElTooltip } from "element-plus";
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
+import { ElButton, ElTag } from "element-plus";
 import { useRouter } from "vue-router";
 import { resolveStatusColumns, renderTableOperationCell, type TableOperationAction } from "@utils";
 import FlowAPI, { type FlowTable } from "@/api/module_storage/workflow.ts";
@@ -183,6 +186,8 @@ import FaWorkflowDesignDrawer from "./components/FaWorkflowDesignDrawer.vue";
 import FaFileBrowserDialog from "./components/FaFileBrowserDialog.vue";
 import { protocolColor, protocolLabel } from "./components/protocol.ts";
 
+const { t } = useI18n();
+
 defineOptions({
   // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
   name: "WorkflowFlow",
@@ -190,13 +195,13 @@ defineOptions({
 });
 
 const TASK_TYPE_OPTIONS = [
-  { label: "多目标（并行）", value: "parallel" },
-  { label: "链式（逐跳）", value: "chain" },
+  { label: t("module_task.workflow.type.parallel"), value: "parallel" },
+  { label: t("module_task.workflow.type.chain"), value: "chain" },
 ] as const;
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_task.workflow.status.enabled"), value: 0 },
+  { label: t("module_task.workflow.status.disabled"), value: 1 },
 ] as const;
 
 function taskTypeLabel(value?: string): string {
@@ -210,7 +215,9 @@ function graphText(row?: FlowTable): string {
   const graph = row?.graph;
   const nodeCount = stats?.node_count ?? graph?.nodes?.length ?? 0;
   const edgeCount = stats?.edge_count ?? graph?.edges?.length ?? 0;
-  return nodeCount || edgeCount ? `${nodeCount} 节点 / ${edgeCount} 连线` : "—";
+  return nodeCount || edgeCount
+    ? t("module_task.workflow.graph.stats", { nodes: nodeCount, edges: edgeCount })
+    : "—";
 }
 
 // ── 节点选项 ─────────────────────────────────────────────────────────
@@ -231,7 +238,7 @@ function sourceAddress(node?: SourceTable): string {
   if (!node) return "";
   const p = (node.protocol || "").toLowerCase();
   if (["s3", "obs", "oss", "cos"].includes(p)) return node.endpoint || node.bucket || "";
-  if (p === "local") return node.path_prefix || "本地目录";
+  if (p === "local") return node.path_prefix || t("module_task.workflow.label.localDir");
   return node.port ? `${node.host}:${node.port}` : (node.host ?? "");
 }
 
@@ -294,30 +301,30 @@ const searchBarRules: Record<string, unknown> = {};
 
 const flowSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "流程名称",
+    label: t("module_task.workflow.label.flowName"),
     key: "name",
     type: "input",
-    placeholder: "请输入流程名称",
+    placeholder: t("module_task.workflow.form.flowNamePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "类型",
+    label: t("module_task.workflow.label.type"),
     key: "task_type",
     type: "select",
     props: {
-      placeholder: "请选择类型",
+      placeholder: t("module_task.workflow.search.typePlaceholder"),
       options: TASK_TYPE_OPTIONS,
       clearable: true,
     },
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_task.workflow.label.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_task.workflow.search.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -357,14 +364,14 @@ function buildFlowRowActions(
   return [
     {
       key: "detail",
-      label: "查看",
+      label: t("module_task.workflow.action.view"),
       artType: "view",
       perm: "module_task:storage:flow:query",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "设计",
+      label: t("module_task.workflow.action.design"),
       artType: "edit",
       icon: "ri:pen-nib-line",
       perm: "module_task:storage:flow:update",
@@ -372,7 +379,7 @@ function buildFlowRowActions(
     },
     {
       key: "execute",
-      label: "执行",
+      label: t("module_task.workflow.action.execute"),
       artType: "view",
       icon: "ri:play-line",
       iconColor: "var(--el-color-success)",
@@ -381,7 +388,7 @@ function buildFlowRowActions(
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_task:storage:flow:delete",
@@ -398,7 +405,7 @@ function formatFlowOperationCell(row: FlowTable, ctx: Parameters<typeof buildFlo
 
 async function deleteFlowRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除流程「${name}」吗？`);
+    await confirmDelete(t("module_task.workflow.msg.deleteFlowConfirm", { name }));
   } catch {
     return; // 用户取消
   }
@@ -422,7 +429,7 @@ async function executeFlowRow(row: FlowTable) {
     if (sid != null && !sourceIds.includes(sid)) sourceIds.push(sid);
   });
   if (sourceIds.length === 0) {
-    ElMessage.warning(`流程「${row.name}」没有启用的传输连线，无法执行`);
+    ElMessage.warning(t("module_task.workflow.msg.noEnabledEdge", { name: row.name }));
     return;
   }
   executeSources.value = sourceIds.map((sid) => {
@@ -479,12 +486,12 @@ async function handleExecuteConfirm() {
     const { data } = await FlowAPI.executeFlow(row.id, { source_paths });
     const count = (data.data || []).length;
     ElNotification({
-      title: "执行成功",
+      title: t("module_task.workflow.msg.executeSuccess"),
       type: "success",
       duration: 5000,
       position: "bottom-right",
       message: h("div", { class: "flex items-center gap-3" }, [
-        h("span", `已生成 ${count} 个传输任务`),
+        h("span", t("module_task.workflow.msg.tasksCreated", { count })),
         h(
           ElButton,
           {
@@ -493,7 +500,7 @@ async function handleExecuteConfirm() {
             text: true,
             onClick: () => void router.push("/task/storage/workflow/transfer"),
           },
-          () => "查看任务"
+          () => t("module_task.workflow.action.viewTasks")
         ),
       ]),
     });
@@ -531,19 +538,24 @@ const detailFormData = ref<FlowTable>({} as FlowTable);
 
 const flowDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "流程名称", prop: "name" },
-    { label: "源节点", prop: "sources", slot: "sources" },
-    { label: "类型", prop: "task_type", slot: "task_type" },
-    { label: "目标节点", prop: "targets", slot: "targets" },
-    { label: "流程图", prop: "graph", slot: "graph" },
+    { label: t("module_task.workflow.label.flowName"), prop: "name" },
+    { label: t("module_task.workflow.label.sourceNode"), prop: "sources", slot: "sources" },
+    { label: t("module_task.workflow.label.type"), prop: "task_type", slot: "task_type" },
+    { label: t("module_task.workflow.label.targetNode"), prop: "targets", slot: "targets" },
+    { label: t("module_task.workflow.label.flowGraph"), prop: "graph", slot: "graph" },
     {
-      label: "状态",
+      label: t("module_task.workflow.label.status"),
       prop: "status",
-      tag: { map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } } },
+      tag: {
+        map: {
+          0: { type: "success", text: t("module_task.workflow.status.enabled") },
+          1: { type: "danger", text: t("module_task.workflow.status.disabled") },
+        },
+      },
     },
-    { label: "备注", prop: "description" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_task.workflow.label.remark"), prop: "description" },
+    { label: t("module_task.workflow.label.createdTime"), prop: "created_time" },
+    { label: t("module_task.workflow.label.updatedTime"), prop: "updated_time" },
   ];
 
 async function openDetail(id: number) {
@@ -607,11 +619,16 @@ const {
     },
     columnsFactory: resolveStatusColumns<FlowTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "name", label: "流程名称", minWidth: 140, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index") },
+      {
+        prop: "name",
+        label: t("module_task.workflow.label.flowName"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
       {
         prop: "sources",
-        label: "源节点",
+        label: t("module_task.workflow.label.sourceNode"),
         minWidth: 180,
         formatter: (row: FlowTable) => {
           const sources = row.sources || [];
@@ -621,7 +638,7 @@ const {
           return h("span", { class: "flex flex-wrap items-center gap-1" }, [
             ...visible.map((s) =>
               h(
-                ElTooltip,
+                FaInfoTip,
                 {
                   key: s.source_id,
                   content: nodeTip(s.source_id),
@@ -634,7 +651,7 @@ const {
             ...(rest.length
               ? [
                   h(
-                    ElTooltip,
+                    FaInfoTip,
                     {
                       key: "__rest",
                       content: rest.map((s) => sourceName(s.source_id)).join("、"),
@@ -657,7 +674,7 @@ const {
       },
       {
         prop: "task_type",
-        label: "类型",
+        label: t("module_task.workflow.label.type"),
         width: 120,
         formatter: (row: FlowTable) =>
           h(
@@ -672,7 +689,7 @@ const {
       },
       {
         prop: "targets",
-        label: "目标节点",
+        label: t("module_task.workflow.label.targetNode"),
         minWidth: 220,
         formatter: (row: FlowTable) => {
           const targets = row.targets || [];
@@ -683,7 +700,7 @@ const {
             ...visible.map((t) =>
               h("div", { key: t.target_id, class: "flex items-center gap-1.5" }, [
                 h(
-                  ElTooltip,
+                  FaInfoTip,
                   { content: nodeTip(t.target_id), placement: "top", showAfter: 200 },
                   { default: () => protocolTag(sourceMap.value[t.target_id]) }
                 ),
@@ -702,7 +719,7 @@ const {
                   h(
                     "div",
                     { key: "__rest", class: "text-xs text-(--el-text-color-secondary)" },
-                    `+${rest.length} 个目标`
+                    t("module_task.workflow.msg.moreTargets", { count: rest.length })
                   ),
                 ]
               : []),
@@ -711,7 +728,7 @@ const {
       },
       {
         prop: "graph",
-        label: "传输关系",
+        label: t("module_task.workflow.label.transferRelation"),
         width: 110,
         formatter: (row: FlowTable) => {
           const stats = row.graph_stats;
@@ -720,35 +737,51 @@ const {
           const edgeCount = stats?.edge_count ?? graph?.edges?.length ?? 0;
           if (!nodeCount && !edgeCount) return "—";
           return h(
-            ElTooltip,
-            { content: `${nodeCount} 节点 · ${edgeCount} 连线`, placement: "top", showAfter: 200 },
+            FaInfoTip,
+            {
+              content: t("module_task.workflow.graph.statsTooltip", {
+                nodes: nodeCount,
+                edges: edgeCount,
+              }),
+              placement: "top",
+              showAfter: 200,
+            },
             {
               default: () =>
-                h("span", { class: "text-(--el-text-color-regular)" }, `${edgeCount} 条连线`),
+                h(
+                  "span",
+                  { class: "text-(--el-text-color-regular)" },
+                  t("module_task.workflow.graph.edgeCount", { count: edgeCount })
+                ),
             }
           );
         },
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_task.workflow.label.status"),
         width: 80,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_task.workflow.status.enabled") },
+          1: { type: "danger", text: t("module_task.workflow.status.disabled") },
         },
       },
-      { prop: "description", label: "备注", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "description",
+        label: t("module_task.workflow.label.remark"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_task.workflow.label.createdTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_task.workflow.label.actions"),
         width: 230,
         fixed: "right",
         align: "center",

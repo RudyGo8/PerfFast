@@ -17,15 +17,18 @@ from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
 
 from .strategy_schema import (
-    DashboardNodeLevel,
+    StrategyAlertThresholds,
+    StrategyCloneResultOut,
+    StrategyCloneSchema,
     StrategyContractOptionSchema,
     StrategyCreateSchema,
-    StrategyDashboardDetail,
     StrategyDashboardOptions,
     StrategyDashboardOut,
     StrategyDashboardQuery,
-    StrategyDashboardRow,
     StrategyDeptOptionSchema,
+    StrategyImportCheckOut,
+    StrategyImportResultOut,
+    StrategyImportSchema,
     StrategyL1CreateSchema,
     StrategyL1OutSchema,
     StrategyL1UpdateSchema,
@@ -38,11 +41,17 @@ from .strategy_schema import (
     StrategySupportOutSchema,
     StrategySupportQueryParam,
     StrategySupportSaveSchema,
+    StrategySyncPeriodOption,
+    StrategySyncPreviewOut,
+    StrategySyncResultOut,
+    StrategySyncSchema,
     StrategyTrackingHistorySchema,
     StrategyTrackingListQuery,
     StrategyTrackingOutSchema,
+    StrategyTrackingQueryParam,
     StrategyTrackingSaveResultSchema,
     StrategyTrackingSaveSchema,
+    StrategyTrackingStatsOut,
     StrategyTreeQueryParam,
     StrategyUpdateSchema,
     StrategyUserOptionSchema,
@@ -61,26 +70,22 @@ async def get_strategy_dashboard(
     return SuccessResponse(data=await StrategyService(auth, db).dashboard(search))
 
 
-@PerfStrategyRouter.get("/dashboard/children/{level}/{id}", summary="查询战略执行下级", response_model=ResponseSchema[list[StrategyDashboardRow]])
-async def get_strategy_dashboard_children(
+@PerfStrategyRouter.get("/alert-config", summary="查询仪表盘预警阈值", response_model=ResponseSchema[StrategyAlertThresholds])
+async def get_strategy_alert_config_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    search: Annotated[StrategyDashboardQuery, Query()],
-    level: DashboardNodeLevel,
-    id: Annotated[int, Path(ge=1)],
 ) -> JSONResponse:
-    return SuccessResponse(data=await StrategyService(auth, db).dashboard_children(search, level, id))
+    return SuccessResponse(data=await StrategyService(auth, db).alert_thresholds(), msg="查询预警阈值成功")
 
 
-@PerfStrategyRouter.get("/dashboard/detail/{level}/{id}", summary="查询战略执行详情", response_model=ResponseSchema[StrategyDashboardDetail])
-async def get_strategy_dashboard_detail(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+@PerfStrategyRouter.put("/alert-config", summary="保存仪表盘预警阈值", response_model=ResponseSchema[StrategyAlertThresholds])
+async def save_strategy_alert_config_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    search: Annotated[StrategyDashboardQuery, Query()],
-    level: DashboardNodeLevel,
-    id: Annotated[int, Path(ge=1)],
+    data: Annotated[StrategyAlertThresholds, Body(description="黄灯/红灯滞后阈值")],
 ) -> JSONResponse:
-    return SuccessResponse(data=await StrategyService(auth, db).dashboard_detail(search, level, id))
+    result = await StrategyService(auth, db).save_alert_thresholds(data)
+    return SuccessResponse(data=result, msg="预警阈值已保存")
 
 
 @PerfStrategyRouter.get("/map", summary="查询战略地图首屏（选项 + 完整树）", response_model=ResponseSchema[StrategyMapOut])
@@ -237,6 +242,18 @@ async def get_tracking_periods_controller(
     return SuccessResponse(data=result, msg="查询跟踪周期成功")
 
 
+@PerfStrategyRouter.get(
+    "/tracking/stats", summary="查询季度监控统计卡", response_model=ResponseSchema[StrategyTrackingStatsOut],
+)
+async def get_tracking_stats_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    search: Annotated[StrategyTrackingQueryParam, Query(description="季度监控筛选条件")],
+) -> JSONResponse:
+    result: StrategyTrackingStatsOut = await StrategyService(auth, db).tracking_stats(search)
+    return SuccessResponse(data=result, msg="查询季度监控统计成功")
+
+
 @PerfStrategyRouter.get("/tracking", summary="查询季度跟踪列表", response_model=ResponseSchema[PageResultSchema[StrategyTrackingOutSchema]])
 async def get_tracking_list_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
@@ -303,6 +320,69 @@ async def save_support_controller(
 ) -> JSONResponse:
     result: StrategySupportOutSchema = await StrategyService(auth, db).support_save(data=data)
     return SuccessResponse(data=result, msg="保存战略支撑度成功")
+
+
+# ============================ 年度生命周期：导入 / 克隆 / 同步经营合约 ============================
+# 权限门禁用 `strategy:maintain`，服务层再限定为系统管理员与战略管理角色（总裁办运营只读）。
+@PerfStrategyRouter.post("/import/check", summary="年度策略导入校验预览", response_model=ResponseSchema[StrategyImportCheckOut])
+async def check_strategy_import_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[StrategyImportSchema, Body(description="三表导入数据")],
+) -> JSONResponse:
+    result: StrategyImportCheckOut = await StrategyService(auth, db).import_check(data=data)
+    return SuccessResponse(data=result, msg="导入校验完成")
+
+
+@PerfStrategyRouter.post("/import", summary="一键导入年度策略", response_model=ResponseSchema[StrategyImportResultOut])
+async def import_strategy_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[StrategyImportSchema, Body(description="三表导入数据")],
+) -> JSONResponse:
+    result: StrategyImportResultOut = await StrategyService(auth, db).import_strategy(data=data)
+    return SuccessResponse(data=result, msg="导入年度策略成功")
+
+
+@PerfStrategyRouter.post("/clone-year", summary="复制上年初始化新年度", response_model=ResponseSchema[StrategyCloneResultOut])
+async def clone_strategy_year_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[StrategyCloneSchema, Body(description="源年度与目标年度")],
+) -> JSONResponse:
+    result: StrategyCloneResultOut = await StrategyService(auth, db).clone_year(data=data)
+    return SuccessResponse(data=result, msg="初始化新年度成功")
+
+
+@PerfStrategyRouter.get("/sync-contracts/periods", summary="查询可同步的半年度合约周期", response_model=ResponseSchema[list[StrategySyncPeriodOption]])
+async def list_strategy_sync_periods_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    year: Annotated[int, Query(ge=1000, le=9999, description="战略年度")],
+) -> JSONResponse:
+    result = await StrategyService(auth, db).sync_periods(year)
+    return SuccessResponse(data=result, msg="查询可同步周期成功")
+
+
+@PerfStrategyRouter.get("/sync-contracts/preview", summary="同步战略指标至经营合约预览", response_model=ResponseSchema[StrategySyncPreviewOut])
+async def preview_strategy_sync_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    year: Annotated[int, Query(ge=1000, le=9999, description="战略年度")],
+    period_code: Annotated[str, Query(min_length=1, max_length=20, description="目标经营合约周期编码（如 26H1）")],
+) -> JSONResponse:
+    result: StrategySyncPreviewOut = await StrategyService(auth, db).sync_preview(year, period_code)
+    return SuccessResponse(data=result, msg="同步预览成功")
+
+
+@PerfStrategyRouter.post("/sync-contracts", summary="同步战略指标至经营合约", response_model=ResponseSchema[StrategySyncResultOut])
+async def sync_strategy_contracts_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[StrategySyncSchema, Body(description="战略年度与目标合约周期")],
+) -> JSONResponse:
+    result: StrategySyncResultOut = await StrategyService(auth, db).sync_contracts(data=data)
+    return SuccessResponse(data=result, msg="同步战略指标成功")
 
 
 # ============================ 战略主题维护 ============================

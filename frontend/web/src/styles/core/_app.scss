@@ -90,6 +90,7 @@
   margin-top: 12px;
   border-radius: calc(var(--custom-radius) / 2 + 2px) !important;
 
+  &.fa-card-surface,
   > .el-card__body {
     display: flex;
     flex: 1 1 auto;

@@ -56,6 +56,9 @@ class TodoItemSchema(BaseModel):
     dept_name: str = Field(default="", description="责任部门名称")
     status_label: str = Field(default="", description="当前流程状态名称")
     submitted_at: DateTimeStr | None = Field(default=None, description="提交时间")
+    category: Literal["approval", "other"] = Field(
+        default="other", description="待办分类：approval=审批引擎待我审批，other=业务表投影的其他待办"
+    )
 
 
 class TodoListSchema(BaseModel):
@@ -98,6 +101,8 @@ class WorkbenchAdminSchema(BaseModel):
     score_status: list[CountByNameSchema] | None = None
     pending_contract_approvals: int | None = None
     overdue_schedule: int | None = None
+    evaluation_total: int | None = None
+    evaluation_effective: int | None = None
 
 
 class WorkbenchPersonalSchema(BaseModel):

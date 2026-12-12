@@ -6,23 +6,73 @@
 -->
 <template>
   <div class="review-page summary-page">
-    <div class="page-header">
-      <div>
-        <h1>
-          {{ t("module_perf.perfSummary.title") }}
-          <span class="role-pill" :class="rolePillClass">{{ rolePillText }}</span>
-        </h1>
-        <p>{{ t("module_perf.perfSummary.pageDesc") }}</p>
-      </div>
-      <ElButton
-        :icon="Download"
-        :loading="exporting"
-        :disabled="loading || !list.length"
-        @click="handleExport"
-      >
-        {{ t("module_perf.perfSummary.export") }}
-      </ElButton>
-    </div>
+    <FaSearchBar class="shrink-0" :items="searchItems" :show-search="false" :show-reset="false">
+      <template #period_code>
+        <ElSelect v-model="periodCode" :loading="optionsLoading">
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="periodLabel(item)"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #org_type>
+        <ElSelect
+          v-model="orgType"
+          clearable
+          :placeholder="t('module_perf.perfSummary.filterDeptType')"
+        >
+          <ElOption
+            v-for="item in orgTypeOptions()"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #emt_name>
+        <ElSelect v-model="emtName" clearable :placeholder="t('module_perf.perfSummary.filterEmt')">
+          <ElOption v-for="name in emtOptions" :key="name" :label="name" :value="name" />
+        </ElSelect>
+      </template>
+      <template #pbc_filter>
+        <ElSelect v-model="pbcFilter" :placeholder="t('module_perf.perfSummary.filterPbc')">
+          <ElOption
+            v-for="item in pbcFilterOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          clearable
+          :placeholder="t('module_perf.perfSummary.searchPlaceholder')"
+          @keyup.enter="loadAll"
+          @clear="loadAll"
+        />
+      </template>
+      <template #actions>
+        <ElButton
+          :icon="Download"
+          :loading="exporting"
+          :disabled="loading || !list.length"
+          @click="handleExport"
+        >
+          {{ t("module_perf.perfSummary.export") }}
+        </ElButton>
+
+        <div class="legend-bar">
+          <span><i class="legend-dot base" />{{ t("module_perf.perfSummary.legendBase") }}</span>
+          <span><i class="legend-dot coo" />{{ t("module_perf.perfSummary.legendCoo") }}</span>
+          <span><i class="legend-dot ceo" />{{ t("module_perf.perfSummary.legendCeo") }}</span>
+          <span><i class="legend-dot pbc" />{{ t("module_perf.perfSummary.legendPbc") }}</span>
+        </div>
+      </template>
+    </FaSearchBar>
 
     <FaCard class="signoff-bar">
       <div class="signoff-flow">
@@ -69,6 +119,7 @@
         </div>
       </div>
       <div class="signoff-actions">
+        <span class="role-pill" :class="rolePillClass">{{ rolePillText }}</span>
         <ElButton
           v-if="showCooSign"
           type="primary"
@@ -89,108 +140,49 @@
     </FaCard>
 
     <div class="stats-grid">
-      <FaCard class="stat-card">
-        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardTotal") }}</div>
-        <div class="fa-stat-value">{{ list.length }}</div>
-        <div class="fa-stat-caption">{{ totalHint }}</div>
-      </FaCard>
-      <FaCard class="stat-card">
-        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardAverage") }}</div>
-        <div class="fa-stat-value purple">{{ averageFinal }}</div>
-        <div class="fa-stat-caption">{{ t("module_perf.perfSummary.cardAverageHintShort") }}</div>
-      </FaCard>
-      <FaCard class="stat-card">
-        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardPbc") }}</div>
-        <div class="pbc-dist">
-          <span
-            v-for="item in pbcCounts"
-            :key="item.grade"
-            class="pbc-chip"
-            :class="`pbc-${pbcClass(item.grade)}`"
-          >
-            {{ item.grade }}: {{ item.count }}
-          </span>
-        </div>
-        <div class="fa-stat-caption">{{ t("module_perf.perfSummary.cardPbcHintShort") }}</div>
-      </FaCard>
-      <FaCard class="stat-card">
-        <div class="fa-stat-label">{{ t("module_perf.perfSummary.cardSignFull") }}</div>
-        <div class="fa-stat-value" :class="{ green: archived }">
-          {{ (cooSigned ? 1 : 0) + (ceoSigned ? 1 : 0) }} / 2
-        </div>
-        <div class="fa-stat-caption">
-          {{
-            archived
-              ? t("module_perf.perfSummary.archiveDoneShort")
-              : t("module_perf.perfSummary.cardSignHintShort")
-          }}
-        </div>
-      </FaCard>
+      <FaStatsCard
+        compact
+        :title="t('module_perf.perfSummary.cardTotal')"
+        :value="list.length"
+        :description="totalHint"
+      />
+      <FaStatsCard
+        compact
+        :title="t('module_perf.perfSummary.cardAverage')"
+        :value="averageFinal"
+        :description="t('module_perf.perfSummary.cardAverageHintShort')"
+        tone="emphasis"
+      />
+      <FaStatsCard
+        compact
+        :title="t('module_perf.perfSummary.cardPbc')"
+        :description="t('module_perf.perfSummary.cardPbcHintShort')"
+      >
+        <template #value>
+          <div class="pbc-dist">
+            <span
+              v-for="item in pbcCounts"
+              :key="item.grade"
+              class="pbc-chip"
+              :class="`pbc-${pbcClass(item.grade)}`"
+            >
+              {{ item.grade }}: {{ item.count }}
+            </span>
+          </div>
+        </template>
+      </FaStatsCard>
+      <FaStatsCard
+        compact
+        :title="t('module_perf.perfSummary.cardSignFull')"
+        :value="`${(cooSigned ? 1 : 0) + (ceoSigned ? 1 : 0)} / 2`"
+        :description="
+          archived
+            ? t('module_perf.perfSummary.archiveDoneShort')
+            : t('module_perf.perfSummary.cardSignHintShort')
+        "
+        :tone="archived ? 'success' : undefined"
+      />
     </div>
-
-    <FaCard compact class="filter-card">
-      <div class="filter-bar">
-        <ElSelect
-          v-model="periodCode"
-          class="filter-select period-select"
-          :loading="optionsLoading"
-        >
-          <ElOption
-            v-for="item in periods"
-            :key="item.period_code"
-            :label="periodLabel(item)"
-            :value="item.period_code"
-          />
-        </ElSelect>
-        <ElSelect
-          v-model="orgType"
-          class="filter-select"
-          clearable
-          :placeholder="t('module_perf.perfSummary.filterDeptType')"
-        >
-          <ElOption
-            v-for="item in ORG_TYPE_OPTIONS"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </ElSelect>
-        <ElSelect
-          v-model="emtName"
-          class="filter-select"
-          clearable
-          :placeholder="t('module_perf.perfSummary.filterEmt')"
-        >
-          <ElOption v-for="name in emtOptions" :key="name" :label="name" :value="name" />
-        </ElSelect>
-        <ElSelect
-          v-model="pbcFilter"
-          class="filter-select"
-          :placeholder="t('module_perf.perfSummary.filterPbc')"
-        >
-          <ElOption
-            v-for="item in pbcFilterOptions"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </ElSelect>
-        <ElInput
-          v-model="keyword"
-          clearable
-          class="filter-search"
-          :placeholder="t('module_perf.perfSummary.searchPlaceholder')"
-          @keyup.enter="loadAll"
-          @clear="loadAll"
-        />
-        <div class="legend-bar">
-          <span><i class="legend-dot base" />{{ t("module_perf.perfSummary.legendBase") }}</span>
-          <span><i class="legend-dot coo" />{{ t("module_perf.perfSummary.legendCoo") }}</span>
-          <span><i class="legend-dot ceo" />{{ t("module_perf.perfSummary.legendCeo") }}</span>
-          <span><i class="legend-dot pbc" />{{ t("module_perf.perfSummary.legendPbc") }}</span>
-        </div>
-      </div>
-    </FaCard>
 
     <FaCard class="wide-table-card">
       <div v-loading="loading" class="wide-table-wrap">
@@ -203,7 +195,7 @@
         <div v-else-if="!loading && list.length === 0" class="empty-cell">
           {{ t("module_perf.perfSummary.empty") }}
         </div>
-        <table v-else class="summary-table">
+        <FaMatrixTable v-else grid class="summary-table">
           <thead>
             <tr class="group-row">
               <th class="grp-base sticky-1" colspan="2">
@@ -389,7 +381,7 @@
               </td>
             </tr>
           </tbody>
-        </table>
+        </FaMatrixTable>
       </div>
       <div class="table-footer">
         <span>{{ t("module_perf.perfSummary.tableFooter", { count: list.length }) }}</span>
@@ -433,8 +425,9 @@ import PerfReviewAPI, {
   type PerfSummaryItem,
   type PerfSummaryQuery,
 } from "@/api/module_perf/review";
-import { ORG_TYPE_OPTIONS, orgTypeLabel } from "../org-type";
+import { orgTypeLabel, orgTypeOptions } from "../org-type";
 import { useReviewOptions } from "../useReviewOptions";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -467,6 +460,13 @@ const orgType = ref("");
 const emtName = ref("");
 const pbcFilter = ref("");
 const keyword = ref("");
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period_code", label: t("module_perf.perfSummary.filterPeriod") },
+  { key: "org_type", label: t("module_perf.perfSummary.col.deptType") },
+  { key: "emt_name", label: t("module_perf.perfSummary.col.emt") },
+  { key: "pbc_filter", label: t("module_perf.perfSummary.col.pbcFinal") },
+  { key: "keyword", label: t("module_perf.perfSummary.keywordLabel") },
+]);
 const initialized = ref(false);
 const list = ref<PerfSummaryItem[]>([]);
 const loading = ref(false);
@@ -685,7 +685,7 @@ async function handleExport() {
   try {
     const res = await PerfReviewAPI.exportSummary(buildSearch());
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-    download.saveAs(new Blob([res.data]), `组织绩效汇总_${stamp}.xlsx`);
+    download.saveAs(new Blob([res.data]), t("module_perf.perfSummary.exportFileName", { stamp }));
     ElMessage.success(t("module_perf.perfSummary.exportSuccess"));
   } catch {
     // 下载失败由 HTTP 拦截器显示具体错误，避免再次触发 Vue 全局异常。
@@ -714,33 +714,9 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
-.page-header h1 {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.page-header p {
-  max-width: 1150px;
-  margin: 2px 0 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary, #909399);
-}
-
 .role-pill {
   padding: 2px 8px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   border-radius: 999px;
 }
@@ -791,12 +767,6 @@ watch(keyword, () => {
   overflow: hidden;
 }
 
-.sign-meta .status {
-  font-size: 10.5px;
-  line-height: 1.35;
-  white-space: normal;
-}
-
 .sign-node.done,
 .sign-node.archived {
   opacity: 1;
@@ -825,13 +795,15 @@ watch(keyword, () => {
 }
 
 .sign-meta .name {
-  font-size: 13px;
+  font-size: var(--font-size-data);
   font-weight: 600;
 }
 
 .sign-meta .status {
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
+  line-height: 1.35;
   color: var(--el-text-color-secondary, #909399);
+  white-space: normal;
 }
 
 .sign-sep {
@@ -843,14 +815,7 @@ watch(keyword, () => {
   display: flex;
   flex-shrink: 0;
   gap: 8px;
-}
-
-.stat-card .fa-stat-value.purple {
-  color: var(--review-purple);
-}
-
-.stat-card .fa-stat-value.green {
-  color: var(--review-green);
+  align-items: center;
 }
 
 .pbc-dist {
@@ -863,7 +828,7 @@ watch(keyword, () => {
 .pbc-chip {
   display: inline-block;
   padding: 1px 7px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
   border-radius: 4px;
 }
@@ -893,24 +858,11 @@ watch(keyword, () => {
   background: var(--review-red-bg);
 }
 
-.filter-select {
-  width: 170px;
-}
-
-.period-select {
-  width: 210px;
-}
-
-.filter-search {
-  width: 220px;
-}
-
 .legend-bar {
   display: flex;
   gap: 12px;
   align-items: center;
-  margin-left: auto;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -947,27 +899,7 @@ watch(keyword, () => {
 }
 
 .summary-table {
-  width: 100%;
   min-width: 2800px;
-  font-size: 12.5px;
-  border-spacing: 0;
-  border-collapse: separate;
-}
-
-.summary-table th,
-.summary-table td {
-  padding: 8px 9px;
-  vertical-align: middle;
-  white-space: nowrap;
-  border-right: 1px solid var(--el-border-color-lighter);
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-.summary-table thead th {
-  font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  text-align: left;
-  background: var(--review-header);
 }
 
 .summary-table th.num,
@@ -976,7 +908,7 @@ watch(keyword, () => {
 }
 
 .group-row th {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   text-align: center;
 }
 
@@ -1018,10 +950,6 @@ thead .sticky-2 {
   z-index: 5;
 }
 
-tbody tr:hover td {
-  background: var(--review-header);
-}
-
 tbody tr:hover .sticky-1,
 tbody tr:hover .sticky-2 {
   background: var(--review-header);
@@ -1037,7 +965,7 @@ tbody tr:hover .sticky-2 {
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 10.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -1050,7 +978,7 @@ tbody tr:hover .sticky-2 {
 .type-badge {
   display: inline-block;
   padding: 1px 6px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
   background: var(--review-muted);
   border-radius: 4px;
@@ -1089,7 +1017,7 @@ tbody tr:hover .sticky-2 {
   display: inline-block;
   padding: 0 4px;
   margin-left: 3px;
-  font-size: 10px;
+  font-size: var(--font-size-caption);
   color: var(--review-red);
   background: var(--review-red-bg);
   border-radius: 3px;
@@ -1124,7 +1052,7 @@ tbody tr:hover .sticky-2 {
   gap: 12px;
   justify-content: space-between;
   padding: 9px 14px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
   background: var(--review-header);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
@@ -1132,7 +1060,7 @@ tbody tr:hover .sticky-2 {
 
 .sign-desc {
   margin: 0 0 10px;
-  font-size: 12.5px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-secondary, #606266);
 }
 

@@ -14,12 +14,10 @@
 -->
 <template>
   <div class="fa-full-height">
-    <FaStatGroup v-if="!taskId" class="shrink-0" :items="approvalStats" @select="handleStatClick" />
-
     <!-- 四维 Tab + 周期/关键字筛选 -->
-    <ElCard v-if="!taskId" class="fa-card-xs mt-3 shrink-0" shadow="hover">
+    <FaCard v-if="!taskId" class="mt-0 shrink-0">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="approval-tabs flex flex-wrap items-center gap-1.5">
           <ElButton
             v-for="tab in tabs"
             :key="tab.key"
@@ -35,38 +33,47 @@
             </ElTag>
           </ElButton>
         </div>
-        <!-- 宽屏保持一行：可换行容器会收缩成最宽控件的宽度，导致三个控件各占一行 -->
-        <div class="flex flex-wrap items-center gap-2 lg:flex-nowrap">
-          <ElSelect
-            v-model="searchForm.period_id"
-            style="width: 11rem"
-            size="small"
-            clearable
-            :placeholder="t('module_perf.contractApproval.filterPeriod')"
-            @change="handleFilter"
-          >
-            <ElOption
-              v-for="item in periodOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
+        <FaSearchBar
+          bare
+          class="min-w-0"
+          :items="searchItems"
+          :show-reset="false"
+          :disabled-search="listLoading"
+          @search="handleFilter"
+        >
+          <template #period_id>
+            <ElSelect
+              v-model="searchForm.period_id"
+              clearable
+              :placeholder="t('module_perf.contractApproval.filterPeriod')"
+              @change="handleFilter"
+            >
+              <ElOption
+                v-for="item in periodOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </ElSelect>
+          </template>
+          <template #keyword>
+            <ElInput
+              v-model="searchForm.keyword"
+              clearable
+              :placeholder="t('module_perf.contractApproval.filterKeyword')"
+              @clear="handleFilter"
             />
-          </ElSelect>
-          <ElInput
-            v-model="searchForm.keyword"
-            style="width: 14rem"
-            size="small"
-            clearable
-            :placeholder="t('module_perf.contractApproval.filterKeyword')"
-            @keyup.enter="handleFilter"
-            @clear="handleFilter"
-          />
-          <ElButton size="small" type="primary" plain :loading="listLoading" @click="handleFilter">
-            {{ t("module_perf.contractApproval.tabs.search") }}
-          </ElButton>
-        </div>
+          </template>
+        </FaSearchBar>
       </div>
-    </ElCard>
+    </FaCard>
+
+    <FaStatGroup
+      v-if="!taskId"
+      class="mt-3 shrink-0"
+      :items="approvalStats"
+      @select="handleStatClick"
+    />
 
     <!-- 已初审待提交 COO：多选后一键批量提交 -->
     <div
@@ -89,7 +96,7 @@
 
     <ElRow :gutter="12" class="approval-panes mt-3 flex-1">
       <ElCol v-if="!taskId" :xs="24" :lg="7" class="h-full min-h-0">
-        <ElCard class="fa-table-card mt-0 h-full">
+        <FaCard class="fa-table-card mt-0 h-full">
           <template #header>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <b>{{ t("module_perf.contractApproval.listTitle") }}</b>
@@ -196,11 +203,11 @@
               @current-change="loadList()"
             />
           </div>
-        </ElCard>
+        </FaCard>
       </ElCol>
 
       <ElCol :xs="24" :lg="taskId ? 24 : 17" class="h-full min-h-0">
-        <ElCard v-loading="detailLoading" class="fa-table-card mt-0 h-full">
+        <FaCard v-loading="detailLoading" class="fa-table-card mt-0 h-full">
           <template #header>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <b>
@@ -289,7 +296,7 @@
 
               <!-- 上一节点变更摘要 + AI 质量初审辅助 -->
               <div class="mt-3 grid gap-3 lg:grid-cols-2">
-                <ElCard class="fa-card-xs mt-0" shadow="never">
+                <FaCard class="mt-0">
                   <div class="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
                     <span>{{ t("module_perf.contractApproval.diffTitle") }}</span>
                     <span class="text-xs text-(--el-text-color-secondary)">
@@ -358,9 +365,9 @@
                   <div v-else class="text-xs text-(--el-text-color-secondary)">
                     {{ t("module_perf.contractApproval.diffNoRecord") }}
                   </div>
-                </ElCard>
+                </FaCard>
 
-                <ElCard class="fa-card-xs mt-0" shadow="never">
+                <FaCard class="mt-0">
                   <div class="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
                     <span>{{ t("module_perf.contractApproval.aiTitle") }}</span>
                     <span
@@ -396,7 +403,7 @@
                     :contract-id="detail.id"
                     @use-as-opinion="applyBriefOpinion"
                   />
-                </ElCard>
+                </FaCard>
               </div>
 
               <!-- 四类指标分组表 -->
@@ -574,7 +581,11 @@
                 >
                   <template #weight="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
                   <template #cap_score="{ row }">
-                    {{ row.cap_score ? `${row.cap_score}分` : "100分" }}
+                    {{
+                      row.cap_score
+                        ? t("module_perf.contractTarget.scoreValue", { score: row.cap_score })
+                        : t("module_perf.contractApproval.capScoreDefault")
+                    }}
                   </template>
                   <template #weight_delta="{ row }">
                     <ElInput
@@ -707,7 +718,7 @@
               />
             </div>
           </ElScrollbar>
-        </ElCard>
+        </FaCard>
       </ElCol>
     </ElRow>
 
@@ -723,6 +734,7 @@
 <script setup lang="ts">
 import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import type { CardTone } from "@/components/cards/card.types";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 defineOptions({
   name: "ModulePerfContractApproval",
   inheritAttrs: false,
@@ -808,6 +820,10 @@ interface ApprovalSearchForm {
 const periods = ref<PerfContractPeriodOption[]>([]);
 const activeTab = ref<ApprovalTab>("todo");
 const searchForm = ref<ApprovalSearchForm>({});
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period_id", label: t("module_perf.contractApproval.filterPeriod") },
+  { key: "keyword", label: t("module_perf.contractApproval.filterKeywordLabel") },
+]);
 const contracts = ref<PerfContractItem[]>([]);
 const total = ref(0);
 const pageNo = ref(1);
@@ -1681,6 +1697,18 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* Tab 按钮在深浅主题都要有明确边界：未选中用浅填充底 + 主文本色，避免深色下与卡片底色融在一起；
+   选中态固定白字，不依赖 EP 的 --el-color-white（深色主题下可能被换色）。 */
+.approval-tabs :deep(.el-button--default) {
+  --el-button-bg-color: var(--el-fill-color-light);
+  --el-button-border-color: var(--el-border-color);
+  --el-button-text-color: var(--el-text-color-primary);
+}
+
+.approval-tabs :deep(.el-button--primary) {
+  --el-button-text-color: #fff;
+}
+
 .approval-panes {
   min-height: var(--fa-list-min-height);
 }

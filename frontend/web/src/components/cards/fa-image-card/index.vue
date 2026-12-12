@@ -18,7 +18,7 @@
           class="absolute right-3.5 bottom-3.5 py-1 px-2 text-xs bg-g-200 rounded"
           v-if="props.readTime"
         >
-          {{ props.readTime }} 阅读
+          {{ props.readTime }} {{ t("shared.misc.read") }}
         </div>
       </div>
 
@@ -48,6 +48,8 @@
 
 <script setup lang="ts">
 import { Picture, View, ChatLineRound } from "@element-plus/icons-vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "FaImageCard" });
 

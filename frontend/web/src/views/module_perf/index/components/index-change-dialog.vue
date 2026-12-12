@@ -44,7 +44,16 @@
           {{ labels.versionChangeHint }}
         </span>
       </div>
-      <ElTable v-if="changeDiffRows.length" :data="changeDiffRows" size="small" border class="mt-2">
+      <FaTable
+        disable-row-drag
+        empty-height="auto"
+        height="auto"
+        v-if="changeDiffRows.length"
+        :data="changeDiffRows"
+        size="small"
+        border
+        class="mt-2"
+      >
         <ElTableColumn prop="field" :label="labels.versionField" width="150" />
         <ElTableColumn prop="before" :label="labels.versionBefore" min-width="200">
           <template #default="{ row }">
@@ -56,20 +65,20 @@
             <span class="whitespace-pre-wrap">{{ row.after }}</span>
           </template>
         </ElTableColumn>
-      </ElTable>
+      </FaTable>
       <p v-else class="index-version-preview__empty">{{ labels.versionNoDiff }}</p>
     </section>
 
     <section v-if="dialog.type === 'create'" class="index-ai-assist">
       <div class="index-ai-assist__head">
-        <strong class="inline-flex items-center gap-1">
-          <FaSvgIcon icon="ri:sparkling-line" aria-hidden="true" />
+        <strong class="index-ai-assist__title">
           {{ t("module_perf.index.ai.createAssistTitle") }}
+          <FaInfoTip :content="t('module_perf.index.ai.createAssistHint')" />
         </strong>
-        <span class="index-ai-assist__hint">{{ t("module_perf.index.ai.createAssistHint") }}</span>
       </div>
       <div class="index-ai-assist__body">
         <div class="index-ai-assist__input">
+          <span class="index-ai-assist__avatar"><AgentAvatar scene="embedded" /></span>
           <ElInput
             v-model="aiDescription"
             :aria-label="t('module_perf.index.ai.createAssistTitle')"
@@ -94,7 +103,12 @@
           {{ duplicateError }}
         </ElAlert>
 
-        <div v-if="aiHasContent" class="index-ai-tabs" role="tablist" aria-label="AI 结果">
+        <div
+          v-if="aiHasContent"
+          class="index-ai-tabs"
+          role="tablist"
+          :aria-label="t('module_perf.index.ai.aiResultAria')"
+        >
           <button
             type="button"
             role="tab"
@@ -102,7 +116,7 @@
             :class="{ 'is-active': aiTab === 'generation' }"
             @click="aiTab = 'generation'"
           >
-            生成结果
+            {{ t("module_perf.index.ai.tabGeneration") }}
           </button>
           <button
             type="button"
@@ -111,7 +125,7 @@
             :class="{ 'is-active': aiTab === 'similar' }"
             @click="aiTab = 'similar'"
           >
-            相似指标
+            {{ t("module_perf.index.ai.tabSimilar") }}
             <span v-if="duplicateResult?.similar?.length" class="index-ai-tabs__count">
               {{ duplicateResult.similar.length }}
             </span>
@@ -121,7 +135,11 @@
         <div v-show="aiTab === 'generation' && aiHasContent" class="index-ai-pane">
           <div v-if="aiResult" class="index-ai-assist__result">
             <span>
-              依据：{{ aiResult.basis_name || "指标库无直接匹配" }}
+              {{
+                t("module_perf.index.ai.basis", {
+                  name: aiResult.basis_name || t("module_perf.index.ai.noDirectMatch"),
+                })
+              }}
               <template v-if="aiResult.reason"> · {{ aiResult.reason }}</template>
             </span>
             <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
@@ -142,9 +160,9 @@
               <li v-for="row in aiFieldRows" :key="row.key" class="index-ai-adopt__item">
                 <div class="index-ai-adopt__head">
                   <strong>{{ row.label }}</strong>
-                  <ElTag v-if="row.adopted" size="small" type="success" effect="plain"
-                    >已采纳</ElTag
-                  >
+                  <ElTag v-if="row.adopted" size="small" type="success" effect="plain">{{
+                    t("module_perf.index.ai.adopted")
+                  }}</ElTag>
                   <ElTag v-else-if="row.edited" size="small" type="info" effect="plain">
                     {{ t("module_perf.index.ai.adoptKeepEdited") }}
                   </ElTag>
@@ -181,7 +199,7 @@
             </ul>
             <p class="index-ai-adopt__hint">{{ t("module_perf.index.ai.adoptHint") }}</p>
           </template>
-          <p v-else class="index-ai-empty">使用上方输入生成指标草稿。</p>
+          <p v-else class="index-ai-empty">{{ t("module_perf.index.ai.draftEmptyHint") }}</p>
           <ElAlert
             v-if="aiResult?.warnings?.length"
             type="warning"
@@ -194,11 +212,15 @@
         </div>
 
         <div v-show="aiTab === 'similar' && aiHasContent" class="index-ai-pane">
-          <div v-if="duplicateLoading" class="index-ai-empty">正在检索指标库并计算语义相似度…</div>
+          <div v-if="duplicateLoading" class="index-ai-empty">
+            {{ t("module_perf.index.ai.searching") }}
+          </div>
           <template v-else-if="duplicateResult">
             <p class="index-ai-similar__summary">
               <template v-if="duplicateResult.similar.length">
-                为你找到 {{ duplicateResult.similar.length }} 个相似指标，建议优先参考或复用：
+                {{
+                  t("module_perf.index.ai.similarFound", { count: duplicateResult.similar.length })
+                }}
               </template>
               <span class="index-ai-similar__meta">
                 {{ duplicateSourceLabel }} · {{ (duplicateResult.elapsed_ms / 1000).toFixed(1) }}s
@@ -214,16 +236,18 @@
               {{ duplicateResult.warnings.join("；") }}
             </ElAlert>
             <div v-if="duplicateResult.has_risk" class="index-ai-risk">
-              <span>存在重复风险，提交前需确认是复用已有指标还是继续新增。</span>
+              <span>{{ t("module_perf.index.ai.riskHint") }}</span>
               <ElButton
                 v-if="!aiDuplicateAccepted"
                 type="warning"
                 size="small"
                 @click="confirmContinue"
               >
-                确认继续新增
+                {{ t("module_perf.index.ai.confirmContinue") }}
               </ElButton>
-              <ElTag v-else type="success" size="small" effect="plain">已确认继续新增</ElTag>
+              <ElTag v-else type="success" size="small" effect="plain">{{
+                t("module_perf.index.ai.confirmedContinue")
+              }}</ElTag>
             </div>
             <ul v-if="duplicateResult.similar.length" class="index-ai-similar">
               <li
@@ -245,16 +269,18 @@
                     {{ similarityLevelLabel(item) }}
                   </ElTag>
                 </div>
-                <p class="index-ai-similar__definition">{{ item.definition || "暂无定义" }}</p>
+                <p class="index-ai-similar__definition">
+                  {{ item.definition || t("module_perf.index.ai.noDefinition") }}
+                </p>
                 <p v-if="item.difference" class="index-ai-similar__difference">
-                  口径差异：{{ item.difference }}
+                  {{ t("module_perf.index.ai.difference", { text: item.difference }) }}
                 </p>
                 <p v-if="item.suggestion" class="index-ai-similar__suggestion">
-                  建议：{{ item.suggestion }}
+                  {{ t("module_perf.index.ai.suggestion", { text: item.suggestion }) }}
                 </p>
                 <div class="index-ai-similar__actions">
                   <ElButton link type="primary" size="small" @click="viewSimilar(item)">
-                    查看原指标
+                    {{ t("module_perf.index.ai.viewOriginal") }}
                   </ElButton>
                   <ElButton
                     v-if="canChangeExisting"
@@ -263,12 +289,12 @@
                     size="small"
                     @click="changeSimilar(item)"
                   >
-                    发起变更申请
+                    {{ t("module_perf.index.ai.requestChange") }}
                   </ElButton>
                 </div>
               </li>
             </ul>
-            <p v-else class="index-ai-empty">未发现同名或语义相似指标。</p>
+            <p v-else class="index-ai-empty">{{ t("module_perf.index.ai.noSimilar") }}</p>
           </template>
           <p v-else class="index-ai-empty">
             {{ t("module_perf.index.ai.createDuplicateHint") }}
@@ -353,9 +379,11 @@ import IndexAIAPI, {
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
-import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTableColumn } from "element-plus";
 import { MagicStick } from "@element-plus/icons-vue";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
@@ -632,9 +660,9 @@ function resetAiAdoption() {
 
 const duplicateSourceLabel = computed(() => {
   const source = duplicateResult.value?.source;
-  if (source === "vector") return "向量检索";
-  if (source === "keyword") return "关键词降级";
-  return "精确查重";
+  if (source === "vector") return t("module_perf.index.ai.sourceVector");
+  if (source === "keyword") return t("module_perf.index.ai.sourceKeyword");
+  return t("module_perf.index.ai.sourceExact");
 });
 
 const formRules = computed(() => ({
@@ -839,17 +867,17 @@ function duplicateInputSignature(): string {
 }
 
 function similarityLabel(item: IndexAiSimilarItem): string {
-  if (item.match_type === "exact") return "100% 匹配";
-  if (item.similarity == null) return "关键词匹配";
-  return `${Math.round(item.similarity * 100)}% 匹配`;
+  if (item.match_type === "exact") return t("module_perf.index.ai.matchExact");
+  if (item.similarity == null) return t("module_perf.index.ai.matchKeyword");
+  return t("module_perf.index.ai.matchPercent", { value: Math.round(item.similarity * 100) });
 }
 
 function similarityLevelLabel(item: IndexAiSimilarItem): string {
-  if (item.match_type === "exact") return "完全重复";
-  if (item.level === "high") return "高度相似";
-  if (item.level === "medium") return "可能相关";
-  if (item.level === "keyword") return "关键词命中";
-  return "弱相关";
+  if (item.match_type === "exact") return t("module_perf.index.ai.levelExact");
+  if (item.level === "high") return t("module_perf.index.ai.levelHigh");
+  if (item.level === "medium") return t("module_perf.index.ai.levelMedium");
+  if (item.level === "keyword") return t("module_perf.index.ai.levelKeyword");
+  return t("module_perf.index.ai.levelWeak");
 }
 
 function similarityTagType(item: IndexAiSimilarItem): "warning" | "info" {
@@ -859,7 +887,7 @@ function similarityTagType(item: IndexAiSimilarItem): "warning" | "info" {
 async function checkDuplicates(auto = false): Promise<boolean> {
   const name = formData.value.name?.trim() || "";
   if (!name) {
-    if (!auto) ElMessage.warning("请先填写指标名称");
+    if (!auto) ElMessage.warning(t("module_perf.index.ai.nameRequired"));
     return false;
   }
   if (duplicateLoading.value) return false;
@@ -876,14 +904,14 @@ async function checkDuplicates(auto = false): Promise<boolean> {
     // 请求期间表单又被修改时，旧结果作废，绝不用过期结果覆盖最新内容。
     if (signature !== duplicateInputSignature()) return false;
     const result = response.data?.data;
-    if (!result) throw new Error("AI 查重未返回结果");
+    if (!result) throw new Error(t("module_perf.index.ai.noResult"));
     duplicateResult.value = result;
     duplicateSignature.value = signature;
     aiDuplicateAccepted.value = false;
     if (!auto || result.similar.length) aiTab.value = "similar";
     return true;
   } catch (exc: any) {
-    duplicateError.value = exc?.message || "AI 查重失败，请稍后重试";
+    duplicateError.value = exc?.message || t("module_perf.index.ai.checkFailed");
     return false;
   } finally {
     duplicateLoading.value = false;
@@ -899,7 +927,7 @@ const scheduleDuplicateCheck = useDebounceFn(() => {
 
 function confirmContinue() {
   aiDuplicateAccepted.value = true;
-  ElMessage.success("已确认继续新增；提交时仍会执行精确查重与审批校验");
+  ElMessage.success(t("module_perf.index.ai.continueConfirmed"));
 }
 
 function viewSimilar(item: IndexAiSimilarItem) {
@@ -946,15 +974,15 @@ async function generateDraft() {
       dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
     });
     const result = response.data?.data;
-    if (!result) throw new Error("AI 未返回草稿");
+    if (!result) throw new Error(t("module_perf.index.ai.noDraft"));
     // 生成只产生建议：不直接改写表单，失败也不影响已填内容。
     aiResult.value = result;
     aiAdopted.value = {};
     aiTab.value = "generation";
-    ElMessage.success("已生成字段建议，可逐项采纳或全部采纳");
+    ElMessage.success(t("module_perf.index.ai.draftGenerated"));
     if (formData.value.name?.trim()) void checkDuplicates(true);
   } catch (exc: any) {
-    aiError.value = exc?.message || "AI 生成失败，请稍后重试";
+    aiError.value = exc?.message || t("module_perf.index.ai.generateFailed");
   } finally {
     aiLoading.value = false;
   }
@@ -1006,9 +1034,13 @@ async function handleFormSubmit() {
   if (duplicateResult.value?.has_risk && !aiDuplicateAccepted.value) {
     try {
       await ElMessageBox.confirm(
-        "AI 查重发现高度相似指标。请优先复用或对已有指标发起变更；如确需新增，请确认后继续。",
-        "指标查重提醒",
-        { confirmButtonText: "仍然继续", cancelButtonText: "返回核对", type: "warning" }
+        t("module_perf.index.ai.riskConfirm"),
+        t("module_perf.index.ai.riskTitle"),
+        {
+          confirmButtonText: t("module_perf.index.ai.stillContinue"),
+          cancelButtonText: t("module_perf.index.ai.backToCheck"),
+          type: "warning",
+        }
       );
       aiDuplicateAccepted.value = true;
     } catch {
@@ -1280,14 +1312,23 @@ defineExpose({ openCreate, openEdit });
   font-size: var(--font-size-body);
 }
 
-.index-ai-assist__hint {
-  font-size: var(--font-size-caption);
+.index-ai-assist__title {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
 }
 
 .index-ai-assist__input {
   display: flex;
   gap: 8px;
   align-items: stretch;
+}
+
+.index-ai-assist__avatar {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
 }
 
 .index-ai-assist__input :deep(.el-button) {

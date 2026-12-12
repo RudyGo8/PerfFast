@@ -1,4 +1,4 @@
-import dagre from "dagre";
+import { $t } from "@/locales";
 import type {
   PerfStrategyDeptRef,
   PerfStrategyL1,
@@ -9,24 +9,16 @@ import type {
   PerfTrackingBrief,
 } from "@/api/module_perf/strategy";
 
-/**
- * 战略地图图模型：三级树 → 可见节点/边 → dagre 分层坐标。
- *
- * 布局参数借鉴 G6 compact-box / ECharts tree 的固定节点尺寸 + 同层间距思路：
- * 节点宽高由层级常量决定，布局不依赖 DOM 测量，展开/收起时只重算可见子树。
- */
+/** 四层战略树的可见节点、连线与画布布局。 */
+export function companyName(): string {
+  return $t("module_perf.strategy.map.companyName");
+}
 
-export const COMPANY_NAME = "青岛迈金智能科技股份有限公司";
-
-/**
- * 固定节点尺寸：同层统一宽高，跨层只保留高度差，保证横向分层严格对齐。
- * 高度已覆盖 2 行标题 + 状态行 + 进度条，避免长标题把节点撑开。
- */
 export const MAP_NODE_SIZES = {
-  company: { width: 240, height: 104 },
-  strategy: { width: 240, height: 104 },
-  level1: { width: 240, height: 104 },
-  level2: { width: 240, height: 96 },
+  company: { width: 245, height: 84 },
+  strategy: { width: 245, height: 68 },
+  level1: { width: 255, height: 64 },
+  level2: { width: 260, height: 50 },
 } as const;
 
 export type MapLevel = keyof typeof MAP_NODE_SIZES;
@@ -86,6 +78,8 @@ export interface MapFilters {
   keyword: string;
   risk: MapState | "all";
   progress: PerfStrategyProgressGrade | "all";
+  /** 承接部门：按二级策略的承接部门匹配，命中后只高亮祖先路径 */
+  dept?: string;
 }
 
 export interface MapMatchResult {
@@ -140,18 +134,8 @@ export function expandableIds(tree: PerfStrategyNode[]): Set<string> {
   return ids;
 }
 
-/** 首屏展开首个已填报季度跟踪的战略及其首个已填报一级策略，避免落在测试/空数据分支。 */
-export function defaultExpandedIds(tree: PerfStrategyNode[]): Set<string> {
-  const ids = new Set<string>();
-  if (!tree.length) return ids;
-  const theme =
-    tree.find((item) => (item.children ?? []).some((l1) => l1.latest_tracking)) ?? tree[0];
-  if (!theme) return ids;
-  ids.add(`strategy-${theme.id}`);
-  const l1 = (theme.children ?? []).find((item) => item.latest_tracking) ?? theme.children?.[0];
-  if (l1) ids.add(`level1-${l1.id}`);
-  return ids;
-}
+/** 原型首屏展开全部分支，画布只渲染视口内的节点。 */
+export const defaultExpandedIds = expandableIds;
 
 /** 战略节点风险取已填报下级中的最高严重度；全部未填报时不伪造「正常」。 */
 export function strategyState(theme: PerfStrategyNode): MapState {
@@ -168,7 +152,7 @@ function companyNode(count: number): MapGraphNode {
       id: "company",
       level: "company",
       record: null,
-      name: COMPANY_NAME,
+      name: companyName(),
       state: null,
       reported: false,
       ownerName: "",
@@ -237,11 +221,12 @@ function baseNode(
   };
 }
 
-/**
- * 只构建展开状态允许的节点。展开集合由页面维护：
- * 初始展开首个有跟踪数据的战略及其首个已填报一级策略，其余按需展开。
- */
-export function buildMapGraph(tree: PerfStrategyNode[], expanded: Set<string>): MapGraph {
+/** 只构建可见分支，季度与全年视图按各自的内容计算高度。 */
+export function buildMapGraph(
+  tree: PerfStrategyNode[],
+  expanded: Set<string>,
+  annual = false
+): MapGraph {
   const nodes: MapGraphNode[] = [];
   const edges: MapGraphEdge[] = [];
   if (!tree.length) {
@@ -310,6 +295,12 @@ export function buildMapGraph(tree: PerfStrategyNode[], expanded: Set<string>): 
     });
   });
 
+  for (const { data } of nodes) {
+    if (data.level === "company") continue;
+    const lines = Math.max(1, Math.ceil(data.name.length / 15));
+    const base = annual ? 50 : MAP_NODE_SIZES[data.level].height;
+    data.height = base + lines * (data.level === "level2" ? 16 : 17);
+  }
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const childrenMap = new Map<string, string[]>();
   edges.forEach((edge) => {
@@ -320,72 +311,54 @@ export function buildMapGraph(tree: PerfStrategyNode[], expanded: Set<string>): 
   return { nodes, edges, nodeMap, childrenMap };
 }
 
-/** 用 dagre 做 LR 分层；固定节点尺寸，返回值是左上角坐标。 */
+/** 保持接口顺序，父节点中心对齐整个可见子树。手动拖动只覆盖对应节点。 */
 export function layoutMapGraph(
   graph: MapGraph,
   overrides: Record<string, { x: number; y: number }> = {}
 ): Record<string, { x: number; y: number }> {
-  if (!graph.nodes.length) return {};
-  const layout = new dagre.graphlib.Graph();
-  layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({
-    rankdir: "LR",
-    nodesep: 16,
-    ranksep: 96,
-    edgesep: 12,
-    marginx: 24,
-    marginy: 24,
-  });
-  graph.nodes.forEach((node) => {
-    layout.setNode(node.id, { width: node.data.width, height: node.data.height });
-  });
-  graph.edges.forEach((edge) => layout.setEdge(edge.source, edge.target));
-  dagre.layout(layout);
-
   const positions: Record<string, { x: number; y: number }> = {};
-  graph.nodes.forEach((node) => {
-    const override = overrides[node.id];
-    if (override) {
-      positions[node.id] = override;
-      return;
+  const gap = 18;
+  function place(id: string, x: number, top: number): number {
+    const { width, height } = graph.nodeMap.get(id)!.data;
+    let childrenHeight = 0;
+    for (const child of graph.childrenMap.get(id) ?? []) {
+      if (childrenHeight) childrenHeight += gap;
+      childrenHeight += place(child, x + width + 105, top + childrenHeight);
     }
-    const point = layout.node(node.id);
-    positions[node.id] = {
-      x: Math.round(point.x - node.data.width / 2),
-      y: Math.round(point.y - node.data.height / 2),
-    };
-  });
-
-  // dagre 默认把根节点垂直居中在整列战略之间；地图从顶部开始阅读，
-  // 因此把公司节点与首个战略节点顶部对齐，保留一次「公司 → 战略」的扇形承接。
-  const company = graph.nodeMap.get("company");
-  const companyPosition = positions["company"];
-  if (company && companyPosition && !overrides["company"]) {
-    const firstStrategy = graph.nodes.find((node) => node.data.level === "strategy");
-    const firstPosition = firstStrategy ? positions[firstStrategy.id] : undefined;
-    if (firstStrategy && firstPosition) {
-      positions["company"] = {
-        x: companyPosition.x,
-        y: firstPosition.y + Math.round((firstStrategy.data.height - company.data.height) / 2),
-      };
+    const span = Math.max(height, childrenHeight);
+    positions[id] = overrides[id] ?? { x, y: top + (span - height) / 2 };
+    return span;
+  }
+  if (graph.nodeMap.has("company")) {
+    const span = place("company", 0, 0);
+    // 超长树的几何中心可能落在两棵子树之间。仅校正根节点，避免首屏整列空白。
+    if (!overrides.company && span > 1200) {
+      const center = span / 2;
+      const themes = graph.childrenMap.get("company") ?? [];
+      const centers = themes.map((id) => positions[id]!.y + graph.nodeMap.get(id)!.data.height / 2);
+      const nearest = centers.sort((a, b) => Math.abs(a - center) - Math.abs(b - center))[0];
+      if (nearest !== undefined && Math.abs(nearest - center) > 155) {
+        positions.company!.y =
+          nearest - Math.sign(nearest - center) * 100 - MAP_NODE_SIZES.company.height / 2;
+      }
     }
   }
   return positions;
 }
 
-function nodeHaystack(data: Pick<MapNodeData, "name" | "ownerName" | "deptName">): string {
-  return `${data.name} ${data.ownerName} ${data.deptName}`.toLowerCase();
-}
-
 /**
- * 筛选命中集合。风险/进度筛选只对「有真实跟踪数据」的战略与一级策略生效；
- * 二级策略没有跟踪字段，只有关键词命中，或命中其所属风险分支时才高亮。
+ * 筛选命中集合（1211 口径）：
+ * - 承接部门只匹配二级策略，命中后高亮其一级策略与战略主题祖先；
+ * - 风险/进度只匹配一级策略，主题只作为祖先高亮，不参与命中；
+ * - 关键词可命中任意层级，命中后高亮完整祖先路径；
+ * - 多条件为 AND：二级策略要同时满足所属一级策略的风险/进度条件。
  */
 export function matchMapTree(tree: PerfStrategyNode[], filters: MapFilters): MapMatchResult {
   const matched = new Set<string>();
   const ancestors = new Set<string>();
   const keyword = filters.keyword.trim().toLowerCase();
-  const active = !!keyword || filters.risk !== "all" || filters.progress !== "all";
+  const dept = (filters.dept ?? "").trim();
+  const active = !!keyword || filters.risk !== "all" || filters.progress !== "all" || !!dept;
   if (!active) return { matched, ancestors, active };
 
   const hit = (text: string) => !keyword || text.toLowerCase().includes(keyword);
@@ -393,6 +366,14 @@ export function matchMapTree(tree: PerfStrategyNode[], filters: MapFilters): Map
     filters.risk === "all" || (state !== null && state === filters.risk);
   const progressHit = (grade: PerfStrategyProgressGrade | null) =>
     filters.progress === "all" || (grade !== null && grade === filters.progress);
+  const deptHit = (l2: PerfStrategyL2) =>
+    !dept ||
+    [
+      l2.dept_name ?? "",
+      ...(l2.depts ?? []).filter((item) => item.relation === "host").map((item) => item.dept_name),
+    ]
+      .join(" ")
+      .includes(dept);
   const mark = (id: string, parents: string[]) => {
     matched.add(id);
     parents.forEach((parent) => ancestors.add(parent));
@@ -401,20 +382,8 @@ export function matchMapTree(tree: PerfStrategyNode[], filters: MapFilters): Map
   tree.forEach((theme) => {
     const strategyId = `strategy-${theme.id}`;
     const l1s = theme.children ?? [];
-    const reported = l1s.some((l1) => l1.latest_tracking);
-    const state = strategyState(theme);
-    const grade = reported ? theme.progress_grade : null;
-    if (
-      hit(
-        nodeHaystack({
-          name: theme.name,
-          ownerName: theme.leader_name || "",
-          deptName: "",
-        })
-      ) &&
-      riskHit(state) &&
-      progressHit(grade)
-    ) {
+    // 主题只由关键词命中；部门/风险/进度都不改判主题，避免把不同风险的一级策略一起点亮。
+    if (!dept && keyword && hit(`${theme.name} ${theme.leader_name ?? ""}`)) {
       mark(strategyId, ["company"]);
     }
 
@@ -423,27 +392,29 @@ export function matchMapTree(tree: PerfStrategyNode[], filters: MapFilters): Map
       const l1StateValue = l1State(l1);
       const l1Grade = l1.latest_tracking ? l1.progress_grade : null;
       const l2s = l1.children ?? [];
+      const branchOk = riskHit(l1StateValue) && progressHit(l1Grade);
       const l1DeptText = l2s
-        .flatMap((l2) => [l2.dept_name ?? "", ...(l2.depts ?? []).map((dept) => dept.dept_name)])
+        .flatMap((l2) => [l2.dept_name ?? "", ...(l2.depts ?? []).map((item) => item.dept_name)])
         .join(" ");
-      const l1Hit =
+      // 部门筛选生效时，一级策略只作为祖先被点亮，不单独命中。
+      if (
+        !dept &&
+        branchOk &&
         hit(
           `${l1.name} ${l1.owner_name ?? ""} ${l1.leader_name ?? ""} ${l1.measurement_dimension ?? ""} ${l1DeptText}`
-        ) &&
-        riskHit(l1StateValue) &&
-        progressHit(l1Grade);
-      if (l1Hit) mark(l1Id, [strategyId, "company"]);
+        )
+      ) {
+        mark(l1Id, [strategyId, "company"]);
+      }
 
-      // 二级策略没有跟踪字段：风险/进度按所属一级策略分支过滤，本身不产生状态。
-      // 没有关键词时只命中一级策略，二级策略由分支高亮覆盖，避免虚增命中数。
-      if (!keyword) return;
-      const branchOk = riskHit(l1StateValue) && progressHit(l1Grade);
-      if (!branchOk) return;
+      // 没有部门与关键词时只命中一级策略，二级策略由分支高亮覆盖，避免虚增命中数。
+      if (!dept && !keyword) return;
       l2s.forEach((l2) => {
+        if (!branchOk || !deptHit(l2)) return;
         const l2Id = `level2-${l2.id}`;
-        const depts = l2.depts ?? [];
-        const text = `${l2.name} ${l2.dept_name ?? ""} ${depts.map((dept) => dept.dept_name).join(" ")} ${l2.measurement_dimension ?? ""}`;
-        if (hit(text)) mark(l2Id, [l1Id, strategyId, "company"]);
+        const text = `${l2.name} ${l2.dept_name ?? ""} ${(l2.depts ?? []).map((item) => item.dept_name).join(" ")} ${l2.measurement_dimension ?? ""}`;
+        if (!hit(text)) return;
+        mark(l2Id, [l1Id, strategyId, "company"]);
       });
     });
   });

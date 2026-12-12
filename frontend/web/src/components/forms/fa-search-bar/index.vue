@@ -2,32 +2,33 @@
 <!-- 支持常用表单组件、自定义组件、插槽、校验、隐藏表单项 -->
 <!-- 写法同 ElementPlus 官方文档组件，把属性写在 props 里面就可以了 -->
 <template>
-  <section class="fa-search-bar fa-card-xs" :class="{ 'is-expanded': isExpanded }">
+  <section
+    class="fa-search-bar"
+    :class="{ 'fa-card-xs': !bare, 'is-bare': bare, 'is-expanded': isExpanded }"
+  >
     <ElForm
       ref="formRef"
       :model="modelValue"
       :label-position="labelPosition"
       class="search-form"
-      :class="{ 'search-form--fixed': !showExpand }"
       @submit.prevent
       @keyup.enter.exact="handleSearch"
-      v-bind="{ ...$attrs }"
+      v-bind="{ ...$attrs, class: undefined, style: undefined }"
     >
-      <ElRow :gutter="gutter" class="search-fields">
-        <ElCol
+      <div class="search-fields">
+        <div
           v-for="item in visibleFormItems"
           :key="item.key"
           class="search-field"
-          :style="{ '--search-field-weight': item.span ?? span, '--search-field-flex': fieldFlex }"
-          :xs="getColSpan(item.span, 'xs')"
-          :sm="getColSpan(item.span, 'sm')"
-          :md="getColSpan(item.span, 'md')"
-          :lg="getColSpan(item.span, 'lg')"
-          :xl="getColSpan(item.span, 'xl')"
+          :class="{ 'is-wide': isWideField(item) }"
         >
           <ElFormItem
             :prop="item.key"
-            :label-width="item.label ? item.labelWidth || labelWidth : undefined"
+            :label-width="
+              item.label
+                ? item.labelWidth || (labelWidth === 'auto' ? 'max-content' : labelWidth)
+                : '0px'
+            "
           >
             <template #label v-if="item.label">
               <component v-if="typeof item.label !== 'string'" :is="item.label" />
@@ -110,13 +111,14 @@
               </slot>
             </template>
           </ElFormItem>
-        </ElCol>
-      </ElRow>
+        </div>
+        <slot name="extra" />
+      </div>
       <div
         v-if="showSearch || showReset || shouldShowExpandToggle || $slots.actions"
         class="action-column"
       >
-        <div class="action-buttons-wrapper" :style="actionButtonsStyle">
+        <div class="action-buttons-wrapper">
           <div class="form-buttons">
             <!-- 页面级操作（刷新、导出等），排在筛选条件右侧 -->
             <slot name="actions" />
@@ -199,7 +201,6 @@ import {
   sanitizeOutputValue as sanitizeOutputValueShared,
   getProps as getPropsShared,
   getSlots as getSlotsShared,
-  getColSpan as getColSpanShared,
   useSanitizeOutputOptions,
   type SanitizeOutputOptions,
 } from "../composables/useFormBase";
@@ -208,7 +209,7 @@ defineOptions({ name: "FaSearchBar" });
 
 // Ctrl+Enter 快捷键触发搜索
 onKeyStroke("Enter", (e: KeyboardEvent) => {
-  if (e.ctrlKey || e.metaKey) {
+  if (props.showSearch && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
     handleSearch();
   }
@@ -237,7 +238,6 @@ const componentMap = {
 
 const { width } = useWindowSize();
 const { t } = useI18n();
-const isMobile = computed(() => width.value < 500); // 表单窄布局阈值
 /** H5 压缩模式：收起时只显示 1 个搜索项 */
 const h5Compact = computed(() => width.value < 768);
 const maxItemsPerRow = computed(() => (h5Compact.value ? 1 : Math.floor(24 / props.span) - 1));
@@ -262,6 +262,8 @@ export interface SearchFormItem {
   expandOnly?: boolean;
   /** 表单项占据的列宽，基于24格栅格系统 */
   span?: number;
+  /** 宽控件（如日期区间、分段器）：按 --fa-filter-control-width-wide 展示 */
+  wide?: boolean;
   /** 选项数据，用于 select、checkbox-group、radio-group 等 */
   options?: Record<string, any>;
   /** 传递给表单项组件的属性 */
@@ -279,8 +281,8 @@ interface Props {
   items: SearchFormItem[];
   /** 每列的宽度（基于 24 格布局） */
   span?: number;
-  /** 表单控件间隙 */
-  gutter?: number;
+  /** 无卡片外壳：嵌入已有卡片时使用，只保留筛选栏内部布局 */
+  bare?: boolean;
   /** 展开/收起 */
   isExpand?: boolean;
   /** 默认是否展开（仅在 showExpand 为 true 且 isExpand 为 false 时生效） */
@@ -291,10 +293,6 @@ interface Props {
   labelWidth?: string | number;
   /** 是否需要展示，收起 */
   showExpand?: boolean;
-  /** 按钮靠左对齐限制（表单项小于等于该值时） */
-  buttonLeftLimit?: number;
-  /** 固定模式（showExpand=false）下字段的 flex 简写；默认按 span 等分整行，末行控件会被拉满 */
-  fieldFlex?: string;
   /** 是否显示重置按钮 */
   showReset?: boolean;
   /** 是否显示搜索按钮 */
@@ -313,13 +311,12 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   items: () => [],
   span: 6,
-  gutter: 12,
+  bare: false,
   isExpand: false,
   labelPosition: "right",
-  labelWidth: "70px",
+  labelWidth: "auto",
   showExpand: true,
   defaultExpanded: false,
-  buttonLeftLimit: 0,
   showReset: true,
   showSearch: true,
   disabledSearch: false,
@@ -352,10 +349,13 @@ initialModelValue.value = cloneModelValueShared(modelValue.value);
 const sanitizeOutputOptions = useSanitizeOutputOptions(props.sanitizeOutput);
 
 // 模板引用的函数（从公共 composable 重新导出，使模板可访问）
-const getColSpan = (itemSpan: number | undefined, breakpoint: any) =>
-  getColSpanShared(itemSpan, span.value, breakpoint);
 const getProps = getPropsShared;
 const getSlots = getSlotsShared;
+
+/** 日期区间类控件按宽控件展示，其余按字段类型统一宽度 */
+const WIDE_FIELD_TYPES = ["daterange", "datetimerange", "monthrange"];
+const isWideField = (item: SearchFormItem) =>
+  item.wide === true || WIDE_FIELD_TYPES.includes(item.type ?? "");
 
 /**
  * 是否展开状态
@@ -450,17 +450,6 @@ const expandToggleText = computed(() => {
 });
 
 /**
- * 操作按钮样式
- */
-const actionButtonsStyle = computed(() => ({
-  "justify-content": isMobile.value
-    ? "flex-end"
-    : props.items.filter((item) => !item.hidden).length <= props.buttonLeftLimit
-      ? "flex-start"
-      : "flex-end",
-}));
-
-/**
  * 切换展开/收起状态
  */
 const toggleExpand = () => {
@@ -504,61 +493,151 @@ defineExpose({
 });
 
 // 解构 props 以便在模板中直接使用
-const { span, gutter, labelPosition, labelWidth } = toRefs(props);
+const { labelPosition, labelWidth } = toRefs(props);
 </script>
 
 <style lang="scss" scoped>
+// 筛选栏尺寸全部取自 Design Token（_box-mode.scss 的 --fa-filter-*），
+// 业务页面不要再单独写死字号、间距与控件高度。
 .fa-search-bar {
-  padding: 15px 20px 0;
+  --el-component-custom-height: var(--fa-filter-control-height);
+  --el-component-size: var(--fa-filter-control-height);
+  --el-component-size-small: var(--fa-filter-control-height);
+  --el-form-label-font-size: var(--font-size-body);
+  --fa-form-label-height: var(--fa-filter-control-height);
+
+  flex-shrink: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--fa-filter-padding-y) var(--fa-filter-padding-x);
+  font-size: var(--font-size-body);
+
+  // 嵌入已有卡片（tab 栏、统计条等）时去掉卡片外壳，避免卡片套卡片
+  &.is-bare {
+    padding: 0;
+    background: transparent;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
 
   .search-form {
     display: flex;
-    column-gap: 12px;
-    align-items: flex-end;
-  }
-
-  .search-fields {
-    flex: 1;
+    flex-wrap: wrap;
+    gap: var(--fa-filter-row-gap) var(--fa-filter-field-gap);
+    align-items: center;
     min-inline-size: 0;
   }
 
-  .search-form--fixed .search-field {
-    flex: var(--search-field-flex, var(--search-field-weight) 1 11rem);
+  // 字段与操作共享换行空间，最后一行有余量时操作靠右。
+  .search-fields {
+    display: contents;
+  }
+
+  .search-field {
+    --control-width: var(--fa-filter-control-width);
+
+    min-inline-size: 0;
+    max-inline-size: 100%;
+
+    &.is-wide {
+      --control-width: var(--fa-filter-control-width-wide);
+    }
+  }
+
+  :deep(.el-form-item) {
+    flex-wrap: nowrap;
+    margin: 0;
+  }
+
+  :deep(.el-form-item__label) {
+    flex-shrink: 0;
+    padding-inline-end: var(--fa-filter-label-gap);
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
+    color: var(--el-text-color-regular);
+    white-space: nowrap;
+  }
+
+  :deep(.el-form-item__content) {
+    flex: 0 1 auto;
+    inline-size: var(--control-width);
+    min-inline-size: 0;
+    line-height: var(--fa-filter-control-height);
+  }
+
+  :deep(.el-form-item__content:has(> .el-checkbox)) {
+    inline-size: auto;
+  }
+
+  :deep(.custom-date-picker) {
+    display: flex;
+  }
+
+  :deep(.custom-date-picker),
+  :deep(.el-date-editor),
+  :deep(.el-input-number),
+  .search-field :deep(.el-segmented) {
+    inline-size: 100%;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
 
-  :deep(.el-form-item) {
-    margin-bottom: 12px;
+  :deep(.el-input__wrapper),
+  :deep(.el-select__wrapper),
+  :deep(.el-checkbox),
+  :deep(.el-segmented) {
+    min-height: var(--fa-filter-control-height);
+  }
+
+  :deep(.el-form-item__content),
+  :deep(.el-input__inner),
+  :deep(.el-range-input),
+  :deep(.el-range-separator),
+  :deep(.el-select__wrapper),
+  :deep(.el-select__selected-item),
+  :deep(.el-select__input),
+  :deep(.el-checkbox__label),
+  :deep(.el-radio-button__inner),
+  :deep(.el-segmented__item),
+  :deep(.el-button) {
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-regular);
   }
 
   .action-column {
-    flex: 0 0 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    margin-inline-start: auto;
 
-    .action-buttons-wrapper {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: flex-end;
-      margin-bottom: 12px;
-    }
-
+    .action-buttons-wrapper,
     .form-buttons {
       display: flex;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: var(--fa-filter-row-gap) var(--fa-filter-action-gap);
+      align-items: center;
+      justify-content: flex-end;
+      min-inline-size: 0;
+    }
+
+    :deep(.el-button + .el-button) {
+      margin-inline-start: 0;
+    }
+
+    :deep(.el-button:not(.is-link)) {
+      height: var(--fa-filter-control-height) !important;
     }
 
     .filter-toggle {
       display: flex;
       align-items: center;
-      margin-left: 10px;
-      line-height: 32px;
+      line-height: var(--fa-filter-control-height);
       color: var(--theme-color);
       cursor: pointer;
       transition: color 0.2s ease;
 
       &:hover {
-        color: var(--ElColor-primary);
+        color: var(--el-color-primary);
       }
 
       span {
@@ -569,39 +648,9 @@ const { span, gutter, labelPosition, labelWidth } = toRefs(props);
       .icon-wrapper {
         display: flex;
         align-items: center;
-        margin-left: 4px;
+        margin-inline-start: 4px;
         font-size: var(--font-size-body);
         transition: transform 0.2s ease;
-      }
-    }
-  }
-}
-
-// 响应式优化
-@media (width <= 768px) {
-  .fa-search-bar {
-    padding: 16px 16px 0;
-
-    .search-form {
-      flex-direction: column;
-      align-items: stretch;
-    }
-
-    .action-column {
-      .action-buttons-wrapper {
-        flex-direction: row;
-        gap: 8px;
-        align-items: center;
-        justify-content: center;
-
-        .form-buttons {
-          justify-content: center;
-        }
-
-        .filter-toggle {
-          justify-content: center;
-          margin-left: 0;
-        }
       }
     }
   }

@@ -7,24 +7,18 @@
     </header>
 
     <div class="workbench-donuts">
-      <WorkbenchDonut
-        :title="t('workbench.contractStatus')"
+      <FaChartCard
+        v-for="chart in distributions"
+        :key="chart.title"
+        compact
+        :title="chart.title"
         :description="period"
-        :items="contractDonut"
-        :empty-text="distributionEmpty(stats.contract_status)"
-      />
-      <WorkbenchDonut
-        :title="t('workbench.targetTypes')"
-        :description="period"
-        :items="targetTypeDonut"
-        :empty-text="distributionEmpty(stats.target_types)"
-      />
-      <WorkbenchDonut
-        :title="t('workbench.reviewStatus')"
-        :description="period"
-        :items="reviewDonut"
-        :empty-text="distributionEmpty(stats.score_status)"
-      />
+        :empty="!chart.data.length"
+        :empty-text="chart.emptyText"
+        min-height="260px"
+      >
+        <FaRingChart :data="chart.data" />
+      </FaChartCard>
     </div>
 
     <div class="workbench-panels">
@@ -86,7 +80,6 @@ import { useI18n } from "vue-i18n";
 import { getCssVar } from "@utils";
 import type { WorkbenchAdminStats, WorkbenchCount } from "@/api/module_perf/dashboard";
 import { percentage } from "../workbench";
-import WorkbenchDonut from "./WorkbenchDonut.vue";
 
 const props = defineProps<{ stats: WorkbenchAdminStats; period: string }>();
 const { t, te } = useI18n();
@@ -144,7 +137,7 @@ function toDonut(
     .map((row) => ({
       name: label(row),
       value: row.value,
-      color: colorOf(row) ?? fallbackColor(unknown++),
+      itemStyle: { color: colorOf(row) ?? fallbackColor(unknown++) },
     }));
 }
 
@@ -172,6 +165,24 @@ const reviewDonut = computed(() =>
     (row) => REVIEW_STATUS_COLORS[row.name]
   )
 );
+
+const distributions = computed(() => [
+  {
+    title: t("workbench.contractStatus"),
+    data: contractDonut.value,
+    emptyText: distributionEmpty(props.stats.contract_status),
+  },
+  {
+    title: t("workbench.targetTypes"),
+    data: targetTypeDonut.value,
+    emptyText: distributionEmpty(props.stats.target_types),
+  },
+  {
+    title: t("workbench.reviewStatus"),
+    data: reviewDonut.value,
+    emptyText: distributionEmpty(props.stats.score_status),
+  },
+]);
 
 function distributionEmpty(data?: unknown[] | null) {
   return t(data == null ? "workbench.sourceUnavailable" : "workbench.noData");

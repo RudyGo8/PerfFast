@@ -88,8 +88,9 @@
             <slot v-if="$slots.default" />
             <template #empty>
               <div v-if="loading"></div>
-              <span v-else-if="compactEmpty">{{ emptyText }}</span>
-              <ElEmpty v-else :description="emptyText" :image-size="80" />
+              <slot v-else-if="$slots.empty" name="empty" />
+              <span v-else-if="compactEmpty">{{ emptyText ?? t("cards.empty") }}</span>
+              <ElEmpty v-else :description="emptyText ?? t('cards.empty')" :image-size="80" />
             </template>
           </ElTable>
         </VueDraggable>
@@ -155,6 +156,7 @@ defineSlots<{
   [slotName: string]: (props: Record<string, any>) => any;
 }>();
 
+const { t } = useI18n();
 const { width } = useWindowSize();
 const isMobile = computed(() => width.value < MOBILE_BREAKPOINT);
 // H5 ↔ 桌面切换时强制重建 ElTable，使列宽 / formatter 重新计算
@@ -230,7 +232,6 @@ const props = withDefaults(defineProps<Props>(), {
   border: undefined,
   size: undefined,
   emptyHeight: "100%",
-  emptyText: "暂无数据",
   showTableHeader: true,
   disableRowDrag: false,
 });

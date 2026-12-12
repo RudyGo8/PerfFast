@@ -16,9 +16,17 @@
     disable-row-drag
   >
     <template #weight="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-    <template #cap_score="{ row }">{{ row.cap_score ? `${row.cap_score}分` : "—" }}</template>
+    <template #cap_score="{ row }">
+      {{
+        row.cap_score ? t("module_perf.contractTarget.scoreValue", { score: row.cap_score }) : "—"
+      }}
+    </template>
     <template #excess_score="{ row }">
-      {{ row.excess_score ? `${row.excess_score}分` : "—" }}
+      {{
+        row.excess_score
+          ? t("module_perf.contractTarget.scoreValue", { score: row.excess_score })
+          : "—"
+      }}
     </template>
     <template v-for="opinion in opinionColumns" :key="opinion.field" #[opinion.field]="{ row }">
       <span class="text-xs whitespace-normal">{{ row[opinion.field] || "—" }}</span>

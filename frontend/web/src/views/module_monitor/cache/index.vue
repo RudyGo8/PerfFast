@@ -2,50 +2,58 @@
   <div class="fa-full-height">
     <ElTabs v-model="activeTab" class="fa-tabs-fill">
       <!-- 监控信息 Tab -->
-      <ElTabPane label="监控信息" name="0">
+      <ElTabPane :label="t('module_monitor.cache.tabMonitor')" name="0">
         <div class="flex flex-col gap-4 h-full min-h-0">
           <ElRow :gutter="16">
             <ElCol :span="24">
-              <FaCard title="Redis监控信息">
+              <FaCard :title="t('module_monitor.cache.redisInfo')">
                 <ElDescriptions :column="descColumns" border>
-                  <ElDescriptionsItem label="Redis版本">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.redisVersion')">
                     {{ cache.info?.redis_version || "-" }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="运行模式">
-                    {{ cache.info?.redis_mode === "standalone" ? "单机" : "集群" }}
+                  <ElDescriptionsItem :label="t('module_monitor.cache.runMode')">
+                    {{
+                      cache.info?.redis_mode === "standalone"
+                        ? t("module_monitor.cache.modeStandalone")
+                        : t("module_monitor.cache.modeCluster")
+                    }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="端口">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.port')">
                     {{ cache.info?.tcp_port || "-" }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="客户端数">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.clients')">
                     {{ cache.info?.connected_clients || 0 }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="运行时间(天)">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.uptimeDays')">
                     {{ cache.info?.uptime_in_days || 0 }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="使用内存">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.usedMemory')">
                     {{ cache.info?.used_memory_human || "-" }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="使用CPU">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.usedCpu')">
                     {{
                       cache.info?.used_cpu_user_children
                         ? parseFloat(cache.info.used_cpu_user_children).toFixed(2)
                         : "-"
                     }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="内存配置">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.maxMemory')">
                     {{ cache.info?.maxmemory_human || "-" }}
                   </ElDescriptionsItem>
                   <ElDescriptionsItem label="AOF">
-                    {{ cache.info?.aof_enabled === "0" ? "关闭" : "开启" }}
+                    {{
+                      cache.info?.aof_enabled === "0"
+                        ? t("module_monitor.cache.aofDisabled")
+                        : t("module_monitor.cache.aofEnabled")
+                    }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="RDB状态">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.rdbStatus')">
                     {{ cache.info?.rdb_last_bgsave_status || "-" }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="Key数量">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.keyCount')">
                     {{ cache.db_size || 0 }}
                   </ElDescriptionsItem>
-                  <ElDescriptionsItem label="网络IO">
+                  <ElDescriptionsItem :label="t('module_monitor.cache.networkIo')">
                     {{ cache.info?.instantaneous_input_kbps || 0 }}kps/
                     {{ cache.info?.instantaneous_output_kbps || 0 }}kps
                   </ElDescriptionsItem>
@@ -57,24 +65,24 @@
           <ElRow :gutter="16" class="flex-1 min-h-0">
             <ElCol :xs="24" :sm="12" class="mb-5">
               <FaChartCard
-                title="命令统计"
+                :title="t('module_monitor.cache.commandStats')"
                 :loading="monitorLoading"
                 :error="monitorError"
                 :empty="!cache.command_stats?.length"
                 min-height="300px"
               >
-                <FaECharts :options="commandOptions" height="300px" inherit-theme />
+                <FaRingChart :data="commandData" height="300px" />
               </FaChartCard>
             </ElCol>
             <ElCol :xs="24" :sm="12" class="mb-5">
               <FaChartCard
-                title="内存信息"
+                :title="t('module_monitor.cache.memoryInfo')"
                 :loading="monitorLoading"
                 :error="monitorError"
                 :empty="!cache.info?.used_memory_human"
                 min-height="300px"
               >
-                <FaECharts :options="memoryOptions" height="300px" inherit-theme />
+                <FaEcharts :options="memoryOptions" height="300px" inherit-theme />
               </FaChartCard>
             </ElCol>
           </ElRow>
@@ -82,20 +90,19 @@
       </ElTabPane>
 
       <!-- 缓存管理 Tab -->
-      <ElTabPane label="缓存管理" name="1">
+      <ElTabPane :label="t('module_monitor.cache.tabManage')" name="1">
         <div class="grid grid-cols-3 gap-4 h-150">
           <!-- 缓存列表 -->
-          <ElCard
-            :loading="loading"
-            shadow="hover"
-            class="fa-card flex flex-col min-h-0"
+          <FaCard
+            v-loading="loading"
+            class="flex flex-col min-h-0"
             body-class="flex flex-col flex-1 min-h-0 overflow-hidden"
           >
             <template #header>
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:list-unordered" class="text-lg" />
-                  <h3>缓存列表</h3>
+                  <h3>{{ t("module_monitor.cache.listTitle") }}</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:query']"
@@ -107,11 +114,22 @@
               </div>
             </template>
             <ElScrollbar class="flex-1 min-h-0">
-              <ElTable :loading="loading" :data="cacheNames" row-key="cache_name">
+              <FaTable
+                disable-row-drag
+                empty-height="auto"
+                height="auto"
+                :loading="loading"
+                :data="cacheNames"
+                row-key="cache_name"
+              >
                 <template #empty>
-                  <ElEmpty :image-size="80" description="暂无数据" />
+                  <ElEmpty :image-size="80" :description="t('cards.empty')" />
                 </template>
-                <ElTableColumn prop="cache_name" label="缓存名称" show-overflow-tooltip>
+                <ElTableColumn
+                  prop="cache_name"
+                  :label="t('module_monitor.cache.name')"
+                  show-overflow-tooltip
+                >
                   <template #default="{ row }">
                     <ElButton
                       v-hasPerm="['module_monitor:cache:query']"
@@ -123,11 +141,21 @@
                     </ElButton>
                   </template>
                 </ElTableColumn>
-                <ElTableColumn prop="remark" label="备注" width="200" show-overflow-tooltip />
-                <ElTableColumn label="操作" width="100" align="center" fixed="right">
+                <ElTableColumn
+                  prop="remark"
+                  :label="t('module_monitor.cache.remark')"
+                  width="200"
+                  show-overflow-tooltip
+                />
+                <ElTableColumn
+                  :label="t('module_monitor.cache.actions')"
+                  width="100"
+                  align="center"
+                  fixed="right"
+                >
                   <template #default="{ row }">
                     <ElPopconfirm
-                      :title="`确认删除缓存 ${row.cache_name} 吗？`"
+                      :title="t('module_monitor.cache.deleteNameConfirm', { name: row.cache_name })"
                       placement="top"
                       @confirm="handleClearCacheName(row as CacheInfo)"
                     >
@@ -143,22 +171,21 @@
                     </ElPopconfirm>
                   </template>
                 </ElTableColumn>
-              </ElTable>
+              </FaTable>
             </ElScrollbar>
-          </ElCard>
+          </FaCard>
 
           <!-- 键名列表 -->
-          <ElCard
-            :loading="loading"
-            shadow="hover"
-            class="fa-card flex flex-col min-h-0"
+          <FaCard
+            v-loading="loading"
+            class="flex flex-col min-h-0"
             body-class="flex flex-col flex-1 min-h-0 overflow-hidden"
           >
             <template #header>
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:key-2-line" class="text-lg" />
-                  <h3>键名列表</h3>
+                  <h3>{{ t("module_monitor.cache.keyListTitle") }}</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:query']"
@@ -170,15 +197,22 @@
               </div>
             </template>
             <ElScrollbar class="flex-1 min-h-0">
-              <ElTable
+              <FaTable
+                disable-row-drag
+                empty-height="auto"
+                height="auto"
                 :loading="subLoading"
                 :data="cacheKeys.map((key) => ({ cacheKey: key }))"
                 row-key="cacheKey"
               >
                 <template #empty>
-                  <ElEmpty :image-size="80" description="暂无数据" />
+                  <ElEmpty :image-size="80" :description="t('cards.empty')" />
                 </template>
-                <ElTableColumn prop="cacheKey" label="缓存键名" show-overflow-tooltip>
+                <ElTableColumn
+                  prop="cacheKey"
+                  :label="t('module_monitor.cache.key')"
+                  show-overflow-tooltip
+                >
                   <template #default="{ row }">
                     <ElButton
                       v-hasPerm="['module_monitor:cache:detail']"
@@ -190,10 +224,15 @@
                     </ElButton>
                   </template>
                 </ElTableColumn>
-                <ElTableColumn label="操作" width="100" fixed="right" align="center">
+                <ElTableColumn
+                  :label="t('module_monitor.cache.actions')"
+                  width="100"
+                  fixed="right"
+                  align="center"
+                >
                   <template #default="{ row }">
                     <ElPopconfirm
-                      :title="`确认删除键 ${row.cacheKey} 吗？`"
+                      :title="t('module_monitor.cache.deleteKeyConfirm', { name: row.cacheKey })"
                       placement="top"
                       @confirm="handleClearCacheKey(row.cacheKey as string)"
                     >
@@ -209,22 +248,21 @@
                     </ElPopconfirm>
                   </template>
                 </ElTableColumn>
-              </ElTable>
+              </FaTable>
             </ElScrollbar>
-          </ElCard>
+          </FaCard>
 
           <!-- 缓存内容 -->
-          <ElCard
-            :loading="loading"
-            shadow="hover"
-            class="fa-card flex flex-col min-h-0"
+          <FaCard
+            v-loading="loading"
+            class="flex flex-col min-h-0"
             body-class="flex flex-col flex-1 min-h-0 overflow-hidden"
           >
             <template #header>
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <FaSvgIcon icon="ri:file-text-line" class="text-lg" />
-                  <h3>缓存内容</h3>
+                  <h3>{{ t("module_monitor.cache.content") }}</h3>
                 </div>
                 <ElButton
                   v-hasPerm="['module_monitor:cache:delete']"
@@ -233,30 +271,38 @@
                   :icon="Delete"
                   @click="handleClearCacheAll"
                 >
-                  清理全部
+                  {{ t("module_monitor.cache.clearAll") }}
                 </ElButton>
               </div>
             </template>
             <ElScrollbar class="flex-1 min-h-0">
               <ElForm :model="cacheForm" label-suffix=":" label-position="top">
-                <ElFormItem label="缓存名称">
-                  <ElInput v-model="cacheForm.cache_name" readonly placeholder="缓存名称" />
+                <ElFormItem :label="t('module_monitor.cache.name')">
+                  <ElInput
+                    v-model="cacheForm.cache_name"
+                    readonly
+                    :placeholder="t('module_monitor.cache.name')"
+                  />
                 </ElFormItem>
-                <ElFormItem label="缓存键名">
-                  <ElInput v-model="cacheForm.cache_key" readonly placeholder="缓存键名" />
+                <ElFormItem :label="t('module_monitor.cache.key')">
+                  <ElInput
+                    v-model="cacheForm.cache_key"
+                    readonly
+                    :placeholder="t('module_monitor.cache.key')"
+                  />
                 </ElFormItem>
-                <ElFormItem label="缓存内容" class="cache-value-item">
+                <ElFormItem :label="t('module_monitor.cache.content')" class="cache-value-item">
                   <ElInput
                     v-model="cacheForm.cache_value"
                     type="textarea"
                     readonly
-                    placeholder="缓存内容"
+                    :placeholder="t('module_monitor.cache.content')"
                     :rows="10"
                   />
                 </ElFormItem>
               </ElForm>
             </ElScrollbar>
-          </ElCard>
+          </FaCard>
         </div>
       </ElTabPane>
     </ElTabs>
@@ -277,6 +323,8 @@ import { useWindowSize } from "@vueuse/core";
 
 // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
 defineOptions({ name: "MonitorCache" });
+
+const { t } = useI18n();
 
 const activeTab = ref("0");
 
@@ -324,7 +372,7 @@ const handleClearCacheName = async (row: CacheInfo) => {
   try {
     await CacheAPI.deleteCacheName(row.cache_name);
     getCacheNameList();
-    ElMessage.success("缓存已清理");
+    ElMessage.success(t("module_monitor.cache.cleared"));
   } catch (error: unknown) {
     if (import.meta.env.DEV) console.error("清理缓存名称出错:", error);
   }
@@ -350,10 +398,10 @@ async function handleClearCacheKey(cacheKey: string) {
   try {
     await CacheAPI.deleteCacheKey(cacheKey);
     getCacheKeyList();
-    ElMessage.success("缓存键已清理");
+    ElMessage.success(t("module_monitor.cache.keyCleared"));
   } catch (error: unknown) {
     if (import.meta.env.DEV) console.error("清理缓存键名出错:", error);
-    ElMessage.error("清理缓存键失败，请稍后重试");
+    ElMessage.error(t("module_monitor.cache.clearKeyFailed"));
   }
 }
 
@@ -371,7 +419,7 @@ async function handleCacheValue(cacheKey: string) {
     };
   } catch (error: unknown) {
     if (import.meta.env.DEV) console.error("获取缓存内容失败:", error);
-    ElMessage.error("获取缓存内容失败，请稍后重试");
+    ElMessage.error(t("module_monitor.cache.getValueFailed"));
   } finally {
     loading.value = false;
   }
@@ -379,18 +427,22 @@ async function handleCacheValue(cacheKey: string) {
 
 const handleClearCacheAll = async () => {
   try {
-    await ElMessageBox.confirm("确定要清理全部缓存吗？", "危险！", {
-      confirmButtonText: "确定",
-      cancelButtonText: "取消",
-      type: "warning",
-    });
+    await ElMessageBox.confirm(
+      t("module_monitor.cache.clearAllConfirm"),
+      t("module_monitor.cache.danger"),
+      {
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
+        type: "warning",
+      }
+    );
     await CacheAPI.deleteCacheAll();
     getCacheNameList();
-    ElMessage.success("全部缓存已清理");
+    ElMessage.success(t("module_monitor.cache.allCleared"));
   } catch (error: unknown) {
     if (error !== "cancel") {
       if (import.meta.env.DEV) console.error("清理全部缓存失败:", error);
-      ElMessage.error("清理全部缓存失败，请稍后重试");
+      ElMessage.error(t("module_monitor.cache.clearAllFailed"));
     }
   }
 };
@@ -404,30 +456,15 @@ const getInfo = async () => {
   } catch (error: unknown) {
     monitorError.value = true;
     if (import.meta.env.DEV) console.error("获取缓存监控数据失败:", error);
-    ElMessage.error("获取缓存监控数据失败");
+    ElMessage.error(t("module_monitor.cache.monitorFailed"));
   } finally {
     monitorLoading.value = false;
   }
 };
 
-const commandOptions = computed<EChartsOption>(() => ({
-  tooltip: { trigger: "item", formatter: "{a} <br/>{b} : {c} ({d}%)" },
-  series: [
-    {
-      name: "命令",
-      type: "pie",
-      roseType: "radius",
-      radius: ["20%", "70%"],
-      center: ["50%", "50%"],
-      data: cache.value.command_stats.map((item) => ({ ...item, value: Number(item.value) })),
-      animationEasing: "cubicInOut",
-      animationDuration: 1000,
-      label: {
-        fontSize: 14,
-      },
-    },
-  ],
-}));
+const commandData = computed(() =>
+  cache.value.command_stats.map(({ name, value }) => ({ name, value: Number(value) }))
+);
 
 const memoryOptions = computed<EChartsOption>(() => {
   const usedMemory = cache.value.info?.used_memory_human || "0";
@@ -435,13 +472,13 @@ const memoryOptions = computed<EChartsOption>(() => {
     tooltip: { formatter: `{b} <br/>{a} : ${usedMemory}` },
     series: [
       {
-        name: "峰值",
+        name: t("module_monitor.cache.chartPeak"),
         type: "gauge",
         min: 0,
         max: 1000,
         radius: "70%",
         detail: { formatter: usedMemory, fontSize: 16 },
-        data: [{ value: parseFloat(usedMemory) || 0, name: "内存消耗" }],
+        data: [{ value: parseFloat(usedMemory) || 0, name: t("module_monitor.cache.chartMemory") }],
         axisLabel: {
           fontSize: 12,
         },

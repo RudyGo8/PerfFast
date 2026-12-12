@@ -18,6 +18,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t } from "@/locales";
 
 type DatePickerType =
   | "year"
@@ -32,6 +33,8 @@ type DatePickerType =
 
 defineOptions({ name: "FaDatePicker" });
 
+const { t } = useI18n();
+
 interface Props {
   modelValue?: any;
   type?: DatePickerType;
@@ -43,9 +46,9 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   type: "datetimerange",
-  rangeSeparator: "至",
-  startPlaceholder: "开始日期",
-  endPlaceholder: "结束日期",
+  rangeSeparator: $t("shared.forms.rangeTo"),
+  startPlaceholder: $t("shared.forms.startDate"),
+  endPlaceholder: $t("shared.forms.endDate"),
 });
 
 interface Emits {
@@ -86,7 +89,7 @@ const pickerType = computed(() => props.type);
 /** 快捷选项（仅范围选择器展示） */
 const shortcuts = [
   {
-    text: "近一天",
+    text: t("shared.forms.shortcutLastDay"),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -95,7 +98,7 @@ const shortcuts = [
     },
   },
   {
-    text: "近三天",
+    text: t("shared.forms.shortcutLast3Days"),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -104,7 +107,7 @@ const shortcuts = [
     },
   },
   {
-    text: "近一周",
+    text: t("shared.forms.shortcutLastWeek"),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -113,7 +116,7 @@ const shortcuts = [
     },
   },
   {
-    text: "近一个月",
+    text: t("shared.forms.shortcutLastMonth"),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -122,7 +125,7 @@ const shortcuts = [
     },
   },
   {
-    text: "近三个月",
+    text: t("shared.forms.shortcutLast3Months"),
     value: () => {
       const end = new Date();
       const start = new Date();

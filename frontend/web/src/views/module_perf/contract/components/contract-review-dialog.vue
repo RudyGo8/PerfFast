@@ -66,7 +66,7 @@
         <ElButton @click="emit('update:modelValue', false)">
           {{ t("module_perf.contractAi.backToEdit") }}
         </ElButton>
-        <ElTooltip
+        <FaInfoTip
           v-if="allowProceed"
           :disabled="!blockingItems.length"
           :content="t('module_perf.contractAi.blockingDisable')"
@@ -80,7 +80,7 @@
               {{ t("module_perf.contractAi.proceedSubmit") }}
             </ElButton>
           </span>
-        </ElTooltip>
+        </FaInfoTip>
       </div>
     </template>
   </FaDialog>

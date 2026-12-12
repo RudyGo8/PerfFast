@@ -3,7 +3,7 @@
     <!-- 导出弹窗 -->
     <FaDialog
       v-model="exportsModalVisible"
-      title="导出数据"
+      :title="t('shared.modal.exportTitle')"
       width="600px"
       dialog-class="crud-embed-dialog"
       modal-class="crud-embed-dialog"
@@ -18,38 +18,46 @@
           :model="exportsFormData"
           :rules="exportsFormRules"
         >
-          <ElFormItem label="文件名" prop="filename">
-            <ElInput v-model="exportsFormData.filename" placeholder="请输入文件名" clearable />
+          <ElFormItem :label="t('shared.modal.filename')" prop="filename">
+            <ElInput
+              v-model="exportsFormData.filename"
+              :placeholder="t('shared.modal.filenamePlaceholder')"
+              clearable
+            />
           </ElFormItem>
-          <ElFormItem label="工作表名" prop="sheetname">
-            <ElInput v-model="exportsFormData.sheetname" placeholder="请输入工作表名" clearable />
+          <ElFormItem :label="t('shared.modal.sheetname')" prop="sheetname">
+            <ElInput
+              v-model="exportsFormData.sheetname"
+              :placeholder="t('shared.modal.sheetnamePlaceholder')"
+              clearable
+            />
           </ElFormItem>
-          <ElFormItem label="数据源" prop="origin">
+          <ElFormItem :label="t('shared.modal.dataSource')" prop="origin">
             <ElSelect v-model="exportsFormData.origin">
               <ElOption
-                label="当前数据 (当前页的数据)"
+                :label="t('shared.modal.originCurrent')"
                 :value="ExportsOriginEnum.CURRENT"
                 :disabled="!pageData?.length"
               />
               <ElOption
-                label="选中数据 (所有选中的数据)"
+                :label="t('shared.modal.originSelected')"
                 :value="ExportsOriginEnum.SELECTED"
                 :disabled="!selectionData?.length"
               />
               <ElOption
-                label="全量数据 (所有分页的数据)"
+                :label="t('shared.modal.originRemote')"
                 :value="ExportsOriginEnum.REMOTE"
                 :disabled="!remoteExportEnabled"
               />
             </ElSelect>
           </ElFormItem>
-          <ElFormItem label="导出格式" prop="format">
+          <ElFormItem :label="t('shared.modal.exportFormat')" prop="format">
             <ElRadioGroup v-model="exportsFormData.format">
               <ElRadio value="xlsx">Excel (.xlsx)</ElRadio>
               <ElRadio value="csv">CSV (.csv)</ElRadio>
             </ElRadioGroup>
           </ElFormItem>
-          <ElFormItem label="字段" prop="fields">
+          <ElFormItem :label="t('shared.modal.fields')" prop="fields">
             <ElCheckboxGroup v-model="exportsFormData.fields">
               <template v-for="col in cols" :key="col.prop">
                 <ElCheckbox v-if="col.prop" :value="col.prop" :label="col.label" />
@@ -61,10 +69,10 @@
       <!-- 弹窗底部操作按钮 -->
       <template #footer>
         <div :style="'padding-right: var(--el-dialog-padding-primary)'">
-          <ElButton type="primary" :loading="loadingRef" @click="handleExportsSubmit"
-            >确 定</ElButton
-          >
-          <ElButton @click="handleCloseExportsModal">取 消</ElButton>
+          <ElButton type="primary" :loading="loadingRef" @click="handleExportsSubmit">{{
+            t("shared.modal.confirm")
+          }}</ElButton>
+          <ElButton @click="handleCloseExportsModal">{{ t("shared.modal.cancel") }}</ElButton>
         </div>
       </template>
     </FaDialog>
@@ -81,6 +89,8 @@ import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { nextTick, reactive, computed } from "vue";
 
 defineOptions({ name: "FaExportDialog", inheritAttrs: false });
+
+const { t } = useI18n();
 
 function saveBlobDownload(blob: Blob, rawName: string, format: string = "xlsx") {
   const ext = format === "csv" ? ".csv" : ".xlsx";
@@ -146,8 +156,8 @@ const exportsFormData = reactive({
   format: "xlsx" as "xlsx" | "csv",
 });
 const exportsFormRules: FormRules = {
-  fields: [{ required: true, message: "请选择字段" }],
-  origin: [{ required: true, message: "请选择数据源" }],
+  fields: [{ required: true, message: t("shared.modal.msg.selectFields") }],
+  origin: [{ required: true, message: t("shared.modal.msg.selectDataSource") }],
 };
 
 // 表格列（浅克隆避免在 computed 中修改原始 props 对象）
@@ -230,7 +240,7 @@ async function workbookToCsv(
 
 // 导出
 async function handleExports(): Promise<{ count: number }> {
-  ElMessage.info("正在导出数据，请稍候...");
+  ElMessage.info(t("shared.modal.msg.exporting"));
   const filename = exportsFormData.filename
     ? exportsFormData.filename
     : props.contentConfig.permPrefix || "export";
@@ -253,7 +263,7 @@ async function handleExports(): Promise<{ count: number }> {
     if (props.contentConfig.exportsBlobAction) {
       const blob = await props.contentConfig.exportsBlobAction(lastFormData);
       saveBlobDownload(blob, filename as string, exportsFormData.format);
-      ElMessage.success("导出成功！");
+      ElMessage.success(t("shared.modal.msg.exportSuccess"));
       return { count: 0 };
     }
     if (props.contentConfig.exportsAction) {
@@ -269,7 +279,7 @@ async function handleExports(): Promise<{ count: number }> {
         saveXlsx(buffer, filename as string);
       }
     } else {
-      throw new Error("未配置导出接口操作");
+      throw new Error(t("shared.modal.msg.exportApiMissing"));
     }
   } else if (exportsFormData.origin === ExportsOriginEnum.SELECTED) {
     const rows = props.selectionData ?? [];
@@ -295,7 +305,7 @@ async function handleExports(): Promise<{ count: number }> {
     }
   }
 
-  ElMessage.success(`导出成功！共导出 ${exportCount} 条数据`);
+  ElMessage.success(t("shared.modal.msg.exportSuccessCount", { count: exportCount }));
   return { count: exportCount };
 }
 
@@ -310,7 +320,7 @@ const handleExportsSubmit = useThrottleFn(async () => {
   } catch (error: unknown) {
     // 校验失败或导出过程异常
     if (error instanceof Error) {
-      ElMessage.error(error.message || "导出失败，请稍后重试");
+      ElMessage.error(error.message || t("shared.modal.msg.exportFailed"));
     }
   } finally {
     loadingRef.value = false;
@@ -337,7 +347,7 @@ function saveXlsx(fileData: ArrayBuffer, fileName: string) {
     window.URL.revokeObjectURL(downloadUrl);
   } catch (error) {
     console.error("保存文件失败:", error);
-    ElMessage.error("导出文件保存失败，请重试");
+    ElMessage.error(t("shared.modal.msg.exportSaveFailed"));
   }
 }
 

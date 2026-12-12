@@ -25,6 +25,7 @@ import FaButtonMore from "@/components/forms/fa-button-more/index.vue";
 import FaButtonTable from "@/components/forms/fa-button-table/index.vue";
 import type { ColumnOption } from "@/types/component";
 import { ButtonMoreItem } from "@/components/forms/fa-button-more/types";
+import { $t } from "@/locales";
 
 // --- 全局分页字段名（与 PageQuery 对齐） ---
 
@@ -454,7 +455,10 @@ export const createErrorHandler = (
   onError?: (error: TableError) => void,
   enableLog: boolean = false
 ) => {
-  return (error: any, defaultMessage: string = "操作失败"): TableError => {
+  return (
+    error: any,
+    defaultMessage: string = $t("shared.utils.table.operationFailed")
+  ): TableError => {
     const tableError: TableError = {
       code: error?.code || "UNKNOWN_ERROR",
       message: error?.message || defaultMessage,

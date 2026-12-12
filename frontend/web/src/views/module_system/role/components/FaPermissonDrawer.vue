@@ -2,13 +2,20 @@
 <template>
   <FaDrawer
     v-model="drawerVisible"
-    :title="'【' + props.roleName + '】权限分配'"
+    :title="t('module_system.role.permDialog.title', { name: props.roleName })"
     :size="drawerSize"
     destroy-on-close
     @close="handleCancel"
   >
-    <ElAlert v-if="loadFailed" title="角色权限加载失败" type="error" :closable="false">
-      <ElButton link type="primary" :disabled="loading" @click="init">重试</ElButton>
+    <ElAlert
+      v-if="loadFailed"
+      :title="t('module_system.role.permDialog.loadFailed')"
+      type="error"
+      :closable="false"
+    >
+      <ElButton link type="primary" :disabled="loading" @click="init">{{
+        t("common.retry")
+      }}</ElButton>
     </ElAlert>
     <div v-else class="drawer-perm-content flex flex-col flex-1 overflow-hidden">
       <ElContainer class="h-full min-h-0 flex-1">
@@ -17,15 +24,13 @@
           <div class="flex gap-2.5">
             <div class="w-2.5 bg-(--el-color-primary)"></div>
             <div>
-              <span class="text-lg font-semibold">菜单授权</span>
-              <ElTooltip placement="right">
-                <template #content>
-                  <span>勾选菜单和对应的功能按钮权限</span>
-                </template>
-                <ElIcon class="ml-1 inline-block cursor-pointer">
-                  <QuestionFilled />
-                </ElIcon>
-              </ElTooltip>
+              <span class="text-lg font-semibold">{{
+                t("module_system.role.permDialog.menuAuth")
+              }}</span>
+              <FaInfoTip
+                placement="right"
+                :content="t('module_system.role.permDialog.menuAuthTip')"
+              />
             </div>
           </div>
           <div class="mt-3 flex-1 min-h-0">
@@ -42,14 +47,14 @@
 
     <template #footer>
       <div class="dialog-footer">
-        <ElButton @click="handleCancel">取 消</ElButton>
+        <ElButton @click="handleCancel">{{ t("module_system.role.permDialog.cancel") }}</ElButton>
         <ElButton
           type="primary"
           :loading="loading"
           :disabled="!ready"
           @click.stop="handleDrawerSave"
         >
-          确定
+          {{ t("common.confirm") }}
         </ElButton>
       </div>
     </template>
@@ -57,13 +62,14 @@
 </template>
 
 <script setup lang="ts">
-import { QuestionFilled } from "@element-plus/icons-vue";
 import RoleAPI, { type permissionDataType } from "@/api/module_system/role";
 import MenuAPI, { type MenuTable } from "@/api/module_system/menu";
 import { DeviceEnum } from "@/enums/settings/device.enum";
 import { useUserStore, useAppStore } from "@stores";
 import type FaMenuTreeTable from "@/components/navigation/fa-menu-tree-table/index.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+
+const { t } = useI18n();
 
 const props = defineProps<{
   roleName: string;

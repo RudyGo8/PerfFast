@@ -6,12 +6,20 @@
 -->
 <template>
   <div class="review-page self-page">
-    <FaCard compact class="context-bar">
-      <div class="context-left">
-        <label>{{ t("module_perf.selfEvaluation.filterPeriod") }}：</label>
+    <FaSearchBar
+      class="context-bar"
+      :items="[
+        { key: 'period', label: t('module_perf.selfEvaluation.filterPeriod') },
+        { key: 'dept', label: t('module_perf.selfEvaluation.filterDept') },
+      ]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #period>
         <ElSelect
           v-model="periodCode"
-          class="context-select period-select"
+          class="context-select"
           :loading="optionsLoading"
           :placeholder="t('module_perf.selfEvaluation.filterPeriod')"
         >
@@ -22,10 +30,11 @@
             :value="item.period_code"
           />
         </ElSelect>
-        <label>{{ t("module_perf.selfEvaluation.filterDept") }}：</label>
+      </template>
+      <template #dept>
         <ElSelect
           v-model="deptId"
-          class="context-select dept-select"
+          class="context-select"
           :loading="optionsLoading"
           :placeholder="t('module_perf.selfEvaluation.filterDept')"
         >
@@ -36,33 +45,40 @@
             :value="item.id"
           />
         </ElSelect>
+      </template>
+      <template #extra>
         <span v-if="data" class="context-meta">
           {{ t("module_perf.selfEvaluation.partyB") }}：{{ data.party_b_name || "—" }} ·
           {{ t("module_perf.selfEvaluation.emt") }}：{{ data.emt_name || "—" }}
         </span>
-      </div>
-      <div class="context-right">
+      </template>
+      <template #actions>
         <span class="tag" :class="statusTagClass">{{ statusLabel }}</span>
         <ElButton v-if="roleView !== 'readonly'" @click="referenceVisible = true">
           {{ t("module_perf.selfEvaluation.referenceData") }}
         </ElButton>
-      </div>
-    </FaCard>
-
+      </template>
+    </FaSearchBar>
     <div v-if="banner" class="banner" :class="`banner-${banner.tone}`">
       <span>{{ banner.text }}</span>
       <span v-if="banner.extra">{{ banner.extra }}</span>
     </div>
 
     <div class="stats-grid progress-grid">
-      <FaCard v-for="card in progressCards" :key="card.key" class="stat-card">
-        <div class="fa-stat-label">
-          <span>{{ card.title }}</span>
-          <span class="tag" :class="card.tagClass">{{ card.status }}</span>
-        </div>
-        <div class="fa-stat-value">{{ card.done }} / {{ card.total }} 项</div>
-        <div class="fa-stat-caption">{{ card.sub }}</div>
-      </FaCard>
+      <FaStatsCard
+        v-for="card in progressCards"
+        :key="card.key"
+        layout="kpi"
+        compact
+        :title="card.title"
+        :value="
+          t('module_perf.selfEvaluation.progressCount', { done: card.done, total: card.total })
+        "
+        :description="card.sub"
+        :tone="card.tone"
+        :icon="card.icon"
+        :trend="{ label: card.status, tone: card.tone }"
+      />
     </div>
 
     <FaCard v-loading="loading" class="table-card">
@@ -81,7 +97,7 @@
       </div>
 
       <div v-else class="table-wrap">
-        <table>
+        <FaMatrixTable>
           <thead>
             <tr>
               <th>{{ t("module_perf.selfEvaluation.col.code") }}</th>
@@ -162,7 +178,7 @@
               </td>
             </tr>
           </tbody>
-        </table>
+        </FaMatrixTable>
       </div>
     </FaCard>
 
@@ -224,7 +240,7 @@
             :value="
               selectedRow.actual_value
                 ? [selectedRow.actual_value, actualUnit(selectedRow)].filter(Boolean).join(' ')
-                : '待录入'
+                : t('module_perf.selfEvaluation.actualPending')
             "
             disabled
           />
@@ -479,11 +495,12 @@ const progressCards = computed(() => [
       data.value?.finance_uploaded,
       "finance"
     ),
-    tagClass: cardTagClass(
+    tone: cardTone(
       progress.value.finance_completed,
       progress.value.finance_total,
       data.value?.finance_uploaded
     ),
+    icon: "ri:money-cny-circle-line",
     sub: t("module_perf.selfEvaluation.financeOwner"),
     type: "finance" as UploadType,
   },
@@ -498,11 +515,12 @@ const progressCards = computed(() => [
       data.value?.hrbp_uploaded,
       "hrbp"
     ),
-    tagClass: cardTagClass(
+    tone: cardTone(
       progress.value.team_completed,
       progress.value.team_total,
       data.value?.hrbp_uploaded
     ),
+    icon: "ri:team-line",
     sub: t("module_perf.selfEvaluation.teamOwner"),
     type: "hrbp" as UploadType,
   },
@@ -517,12 +535,13 @@ const progressCards = computed(() => [
       data.value?.assistant_uploaded,
       "assistant"
     ),
-    tagClass: cardTagClass(
+    tone: cardTone(
       progress.value.business_completed,
       progress.value.business_total,
       data.value?.assistant_uploaded,
       true
     ),
+    icon: "ri:bar-chart-grouped-line",
     sub: t("module_perf.selfEvaluation.businessOwner"),
     type: "assistant" as UploadType,
   },
@@ -641,16 +660,17 @@ function cardStatus(done: number, total: number, uploaded: boolean | undefined, 
     : t("module_perf.selfEvaluation.cardStatus.filledPendingUpload");
 }
 
-function cardTagClass(
+/** 卡片强调色与状态文字同源：无指标=灰、未完成=警示、已完成=成功（辅助编辑无需上传）。 */
+function cardTone(
   done: number,
   total: number,
   uploaded: boolean | undefined,
   assistant = false
-) {
-  if (total === 0) return "tag-gray";
-  if (done < total) return "tag-warn";
-  if (uploaded) return "tag-ok";
-  return assistant ? "tag-ok" : "tag-warn";
+): "info" | "success" | "warning" {
+  if (total === 0) return "info";
+  if (done < total) return "warning";
+  if (uploaded || assistant) return "success";
+  return "warning";
 }
 
 function rowWritable(item: PerfSelfEvalItem): boolean {
@@ -879,38 +899,8 @@ watch([periodCode, deptId], () => {
 </script>
 
 <style scoped>
-.context-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.context-left,
-.context-right {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.context-left label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--el-text-color-secondary, #606266);
-}
-
-.context-select {
-  width: 210px;
-}
-
-.dept-select {
-  width: 230px;
-}
-
 .context-meta {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -921,7 +911,7 @@ watch([periodCode, deptId], () => {
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   border-radius: 8px;
 }
 
@@ -952,38 +942,12 @@ watch([periodCode, deptId], () => {
   overflow-x: auto;
 }
 
-table {
-  width: 100%;
-  font-size: 13px;
-  border-collapse: collapse;
-}
-
-th {
-  padding: 11px 10px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  text-align: left;
-  white-space: nowrap;
-  background: var(--review-header);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
-}
-
-td {
-  padding: 12px 10px;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-tbody tr:hover td {
-  background: var(--review-header);
-}
-
 tr.row-locked td {
   background: var(--review-header);
 }
 
 .cap-cell {
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
   white-space: nowrap;
 }
@@ -1003,7 +967,7 @@ tr.row-locked td {
 }
 
 .unit {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
   white-space: nowrap;
 }
@@ -1015,7 +979,7 @@ tr.row-locked td {
 .proof-comment {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular, #606266);
   white-space: nowrap;
 }
@@ -1032,7 +996,7 @@ tr.row-locked td {
 }
 
 .attachment-count {
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--review-blue);
   white-space: nowrap;
 }
@@ -1048,14 +1012,14 @@ tr.row-locked td {
 }
 
 .footer-hint {
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-secondary, #606266);
 }
 
 .tag {
   display: inline-block;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   white-space: nowrap;
   border-radius: 4px;
@@ -1108,7 +1072,7 @@ tr.row-locked td {
 .proof-drawer label {
   display: block;
   margin-bottom: 5px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   font-weight: 500;
   color: var(--el-text-color-secondary, #606266);
 }
@@ -1118,7 +1082,7 @@ tr.row-locked td {
   width: 100%;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   border: 1px solid var(--el-border-color, #e4e7ed);
   border-radius: 6px;
 }
@@ -1139,38 +1103,20 @@ tr.row-locked td {
   gap: 6px;
   align-items: center;
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   background: var(--review-header);
   border: 1px solid var(--el-border-color, #e4e7ed);
   border-radius: 6px;
 }
 
 .proof-empty {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--review-amber);
-}
-
-@media (width <= 1100px) {
-  .context-select,
-  .dept-select {
-    width: 100%;
-  }
-
-  .context-left {
-    width: 100%;
-  }
 }
 
 .progress-grid {
   flex: 0 0 auto;
   align-content: start;
   block-size: fit-content;
-}
-
-.stat-card .fa-stat-label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
 }
 </style>

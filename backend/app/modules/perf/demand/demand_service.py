@@ -31,12 +31,14 @@ from app.modules.perf.constants import (
     AUDIT_MODULE_DEMAND,
     AUDIT_TYPE_APPROVE,
     AUDIT_TYPE_CREATE,
+    AUDIT_TYPE_DELETE,
     AUDIT_TYPE_REJECT,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
     DEMAND_COMPLETED,
     DEMAND_OVERDUE,
     DEMAND_PENDING_TAKEOVER,
+    DEMAND_SOURCE_OPS,
     DEMAND_STATUS_TRANSITIONS,
     DEMAND_UPDATING,
     FULL_SCOPE_ROLES,
@@ -76,8 +78,10 @@ from .demand_schema import (
     DemandIndexRefSchema,
     DemandProgressDeptSchema,
     DemandProgressSchema,
+    DwTableCreateSchema,
+    DwTableOutSchema,
 )
-from .model import DataDemandDeptModel, DataDemandIndexModel, DataDemandModel
+from .model import DataDemandDeptModel, DataDemandIndexModel, DataDemandModel, DwTableCatalogModel
 
 TARGET_TYPE_DATA_DEMAND = "data_demand"
 
@@ -104,6 +108,7 @@ DEMAND_FIELDS = {
 # 历史记录字段中文名（只展示业务字段；部门内部备注属于承接方内部信息，不进历史）
 HISTORY_FIELD_LABELS = {
     "period_id": "考核周期",
+    "source_type": "数据来源类型",
     "demand_content": "数据需求",
     "demand_description": "需求说明",
     "category": "需求分类",
@@ -132,6 +137,7 @@ HISTORY_OPERATION_LABELS = {
     AUDIT_TYPE_SUBMIT: "提交",
     AUDIT_TYPE_APPROVE: "通过",
     AUDIT_TYPE_REJECT: "驳回",
+    AUDIT_TYPE_DELETE: "删除",
 }
 
 STATUS_LABELS = {
@@ -202,16 +208,16 @@ class DataDemandService:
             items=[mask_hidden_fields(self._row_to_out(row), levels, DEMAND_FIELDS) for row in rows],
         )
 
-    async def progress(self, period_code: str | None) -> DemandProgressSchema:
-        """进度概览：口径与列表一致（同一数据范围 + 同一派生逾期规则）。"""
-        period = await self._resolve_period(period_code)
-        stmt = select(
+    async def progress(self, search: DataDemandQueryParam) -> DemandProgressSchema:
+        """进度概览：口径与列表一致（同一筛选条件、数据范围与派生逾期规则）。"""
+        period = await self._resolve_period(search.period_code)
+        stmt = await self._base_stmt(search=search)
+        stmt = stmt.with_only_columns(
             DataDemandModel.status,
             DataDemandModel.provider_dept_id,
             DataDemandModel.provider_dept_name,
             DataDemandModel.deadline,
-        ).where(DataDemandModel.period_id == period.id, DataDemandModel.is_deleted.is_(False))
-        stmt = await self._apply_scope(stmt)
+        ).where(DataDemandModel.period_id == period.id)
         rows = (await self.db.execute(stmt)).all()
 
         counts = {
@@ -222,9 +228,11 @@ class DataDemandService:
         }
         by_dept: dict[int | None, DemandProgressDeptSchema] = {}
         total = 0
+        overdue_total = 0
         for status, dept_id, dept_name, deadline in rows:
             total += 1
             overdue = status == DEMAND_OVERDUE or _is_overdue(deadline, status)
+            overdue_total += 1 if overdue else 0
             if status in counts:
                 counts[status] += 1
             group = by_dept.get(dept_id)
@@ -236,10 +244,6 @@ class DataDemandService:
                 group.completed += 1
             if overdue:
                 group.overdue += 1
-        overdue_total = sum(
-            1 for status, _dept_id, _dept_name, deadline in rows
-            if status == DEMAND_OVERDUE or _is_overdue(deadline, status)
-        )
         completed = counts[DEMAND_COMPLETED]
         return DemandProgressSchema(
             period_id=period.id,
@@ -397,13 +401,25 @@ class DataDemandService:
         await self._ensure_period(period_id=data.period_id)
         if not await period_accessible(self.auth, self.db, data.period_id):
             raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
-        provider_dept_name = await self._resolve_dept_name(dept_id=data.provider_dept_id)
-        owner_name = await self._resolve_owner_name(owner_id=data.owner_id)
+        user_id = self.auth.user.id
+        status = data.status or DEMAND_PENDING_TAKEOVER
+        provider_dept_id = data.provider_dept_id
+        owner_id = data.owner_id
+        remark = data.remark
+        if data.source_type == DEMAND_SOURCE_OPS:
+            # 运营直传：跳过派单，承接部门/负责人默认取运营本人，直接归档为「已完成」
+            if not (data.attachments or data.data_links):
+                raise CustomException(msg="请至少上传附件或填写在线文档链接", code=RET.PARAMERR.code)
+            provider_dept_id = provider_dept_id or self.auth.user.dept_id
+            owner_id = owner_id or user_id
+            status = DEMAND_COMPLETED
+            remark = remark or "运营直接归档"
+
+        provider_dept_name = await self._resolve_dept_name(dept_id=provider_dept_id)
+        owner_name = await self._resolve_owner_name(owner_id=owner_id)
         applied_depts = await self._resolve_applied_depts(dept_ids=data.applied_dept_ids)
         supporting_indexes = await self._resolve_index_refs(data.supporting_indexes, require_active=True)
 
-        user_id = self.auth.user.id
-        status = data.status or DEMAND_PENDING_TAKEOVER
         # 新建即完成必须与状态流转同一口径：没有填报内容就没有可引用的证据，
         # 否则绕过 `change_status` 的校验直接造出一条「已完成但无数据」的记录。
         if status == DEMAND_COMPLETED and not (
@@ -415,19 +431,21 @@ class DataDemandService:
             )
         row = DataDemandModel(
             period_id=data.period_id,
+            source_type=data.source_type,
             demand_content=data.demand_content,
             demand_description=data.demand_description,
             category=data.category,
             data_source=data.data_source,
             supporting_indexes=supporting_indexes,
             applied_depts=applied_depts,
-            provider_dept_id=data.provider_dept_id,
+            provider_dept_id=provider_dept_id,
             provider_dept_name=provider_dept_name,
-            owner_id=data.owner_id,
+            owner_id=owner_id,
             owner_name=owner_name,
             deadline=data.deadline,
+            submitted_at=datetime.now(UTC) if status == DEMAND_COMPLETED else None,
             status=status,
-            remark=data.remark,
+            remark=remark,
             update_note=data.update_note,
             attachments=[item.model_dump() for item in data.attachments],
             data_links=[item.model_dump() for item in data.data_links],
@@ -637,6 +655,74 @@ class DataDemandService:
         )
         return await self._to_out(id=id)
 
+    async def delete(self, id: int) -> None:
+        """删除单据（运营修正误建；逻辑删除并留痕）。"""
+        row = await self._get_or_404(id=id)
+        if not await self._is_ops():
+            raise CustomException(msg="仅总裁办运营可删除数据单据", code=RET.FORBIDDEN.code)
+        if not await period_accessible(self.auth, self.db, row.period_id):
+            raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
+        before = self._snapshot(row)
+        row.is_deleted = True
+        row.deleted_time = datetime.now(UTC)
+        row.deleted_id = self.auth.user.id
+        await self.db.flush()
+        await record_audit_log(
+            self.db,
+            operator_id=self.auth.user.id,
+            operator_name=self.auth.user.name or "",
+            operation_module=AUDIT_MODULE_DEMAND,
+            operation_type=AUDIT_TYPE_DELETE,
+            target_type=TARGET_TYPE_DATA_DEMAND,
+            target_id=row.id,
+            target_name=row.demand_content,
+            change_summary=f"删除数据单据：{row.demand_content}",
+            before_data=before,
+        )
+
+    # ── 数仓表目录 ────────────────────────────────────────────────────
+
+    async def dw_tables(self) -> list[DwTableOutSchema]:
+        """数仓表目录（供「数仓数据对接」勾选）。"""
+        rows = (
+            await self.db.scalars(
+                select(DwTableCatalogModel)
+                .where(DwTableCatalogModel.is_deleted.is_(False))
+                .order_by(DwTableCatalogModel.id)
+            )
+        ).all()
+        return [DwTableOutSchema.model_validate(row) for row in rows]
+
+    async def dw_table_create(self, data: DwTableCreateSchema) -> DwTableOutSchema:
+        """新增数仓表目录条目（运营维护）。"""
+        await self._assert_ops()
+        exists = await self.db.scalar(select(DwTableCatalogModel.id).where(DwTableCatalogModel.name == data.name))
+        if exists is not None:
+            raise CustomException(msg=f"数仓表名已存在：{data.name}", code=RET.DATAEXIST.code)
+        row = DwTableCatalogModel(
+            name=data.name,
+            domain=data.domain,
+            description=data.description,
+            created_id=self.auth.user.id,
+            updated_id=self.auth.user.id,
+        )
+        self.db.add(row)
+        await self.db.flush()
+        return DwTableOutSchema.model_validate(row)
+
+    async def dw_table_delete(self, id: int) -> None:
+        """移除数仓表目录条目（逻辑删除）。"""
+        await self._assert_ops()
+        row = await self.db.scalar(
+            select(DwTableCatalogModel).where(DwTableCatalogModel.id == id, DwTableCatalogModel.is_deleted.is_(False))
+        )
+        if row is None:
+            raise CustomException(msg="数仓表目录条目不存在", code=RET.NOT_FOUND.code)
+        row.is_deleted = True
+        row.deleted_time = datetime.now(UTC)
+        row.deleted_id = self.auth.user.id
+        await self.db.flush()
+
     # ── 内部方法 ──────────────────────────────────────────────────────
 
     async def _base_stmt(self, search: DataDemandQueryParam | None) -> Any:
@@ -650,6 +736,8 @@ class DataDemandService:
         if search is not None:
             if search.period_code:
                 stmt = stmt.where(PeriodModel.period_code == search.period_code)
+            if search.source_type:
+                stmt = stmt.where(DataDemandModel.source_type == search.source_type)
             if search.category:
                 stmt = stmt.where(DataDemandModel.category == search.category)
             if search.status and levels.get("status") != "hidden":
@@ -675,6 +763,8 @@ class DataDemandService:
                     column.ilike(like) for code, column in (
                         ("demandName", DataDemandModel.demand_content),
                         ("demandDesc", DataDemandModel.demand_description),
+                        ("owner", DataDemandModel.owner_name),
+                        ("provideDept", DataDemandModel.provider_dept_name),
                     ) if levels.get(code) != "hidden"
                 ]
                 stmt = stmt.where(or_(DataDemandModel.id < 0, *filters))
@@ -830,6 +920,11 @@ class DataDemandService:
         """当前用户是否持有全量数据范围角色（运营/COO/CEO/财务）。"""
         role_codes = await get_user_role_codes(self.auth, self.db)
         return bool(role_codes & FULL_SCOPE_ROLES)
+
+    async def _assert_ops(self) -> None:
+        """运营/管理员专属动作（数仓目录维护）。"""
+        if not await self._is_ops():
+            raise CustomException(msg="仅总裁办运营可维护数仓表目录", code=RET.FORBIDDEN.code)
 
     async def _is_ops(self) -> bool:
         """运营/管理员：数据需求的分配与反馈动作。
@@ -1016,6 +1111,7 @@ class DataDemandService:
         """行级快照（审计 before/after 用），只取业务字段，不含 ORM 内部状态。"""
         return {
             "period_id": row.period_id,
+            "source_type": row.source_type,
             "demand_content": row.demand_content,
             "demand_description": row.demand_description,
             "category": row.category,

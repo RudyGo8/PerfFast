@@ -14,7 +14,7 @@
       @pointerleave="resetEyes"
       @blur="resetEyes"
     >
-      <AgentAvatar class="agent-ai-float" :complete="completed" />
+      <AgentAvatar class="agent-ai-float" scene="floating" :complete="completed" />
       <span class="agent-ai-tip" aria-hidden="true">{{ launcherLabel }}</span>
     </button>
     <AsyncWindow
@@ -232,8 +232,8 @@ watch(
   right: 16px;
   z-index: 1800;
   box-sizing: border-box;
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   padding: 0;
   cursor: pointer;
   background: transparent;
@@ -331,7 +331,7 @@ watch(
 
 .agent-ai-load-error {
   position: fixed;
-  top: calc(max(96px, calc(38% - 100px)) + 34px);
+  top: calc(max(96px, calc(38% - 100px)) + 42px);
   right: 16px;
   z-index: 1800;
   max-width: 240px;
@@ -357,7 +357,7 @@ watch(
   }
 
   .agent-ai-load-error {
-    top: calc(max(96px, calc(38% - 100px)) + 28px);
+    top: calc(max(96px, calc(38% - 100px)) + 36px);
     right: 10px;
   }
 }

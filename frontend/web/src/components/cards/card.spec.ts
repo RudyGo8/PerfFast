@@ -1,9 +1,13 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import FaStatsCard from "./fa-stats-card/index.vue";
 import FaStatGroup from "./fa-stat-group/index.vue";
 import FaDistributionCard from "./fa-distribution-card/index.vue";
 import FaChartCard from "./fa-chart-card/index.vue";
+
+vi.mock("@/components/base/fa-svg-icon/index.vue", () => ({
+  default: { name: "FaSvgIcon", template: "<i />" },
+}));
 
 const global = {
   mocks: { $t: (key: string) => key },
@@ -23,6 +27,33 @@ describe("card primitives", () => {
     expect(card.get(".fa-stat-value").text()).toBe("99999999999999.25%");
     await card.get("button").trigger("click");
     expect(card.emitted("activate")).toHaveLength(1);
+  });
+
+  it("keeps a metric tip separate from the always-visible caption", () => {
+    const card = mount(FaStatsCard, {
+      props: { title: "Progress", tip: "Current period", description: "3 of 5" },
+      global: {
+        ...global,
+        stubs: { ...global.stubs, ElTooltip: { template: "<slot />" } },
+      },
+    });
+    expect(card.get(".fa-info-tip").attributes("aria-label")).toBe("Current period");
+    expect(card.get(".fa-stats-caption").text()).toBe("3 of 5");
+  });
+
+  it("keeps zero values and selection in chart legends", async () => {
+    const group = mount(FaStatGroup, {
+      props: {
+        legend: true,
+        items: [{ key: "pending", label: "Pending", color: "#123456", value: 0, active: false }],
+      },
+      global,
+    });
+    const button = group.get("button");
+    expect(button.attributes("style")).toContain("#123456");
+    expect(button.text()).toContain("0");
+    await button.trigger("click");
+    expect(group.emitted("select")).toEqual([["pending"]]);
   });
 
   it("emits the selected filter key and exposes the pressed state", async () => {
@@ -84,6 +115,28 @@ describe("card primitives", () => {
     expect(kpi.get(".fa-stat-value").classes()).not.toContain("is-empty");
     await kpi.setProps({ value: null });
     expect(kpi.get(".fa-stat-value").classes()).toContain("is-empty");
+  });
+
+  it("keeps the classic look opt-in for home and workbench", () => {
+    const hero = mount(FaStatsCard, {
+      props: {
+        title: "Visits",
+        value: 1,
+        layout: "hero",
+        tone: "primary",
+        classic: true,
+        halo: false,
+      },
+      global,
+    });
+    expect(hero.classes()).toEqual(expect.arrayContaining(["is-classic", "fa-card-tone-primary"]));
+    expect(hero.classes()).not.toContain("has-halo");
+
+    const kpi = mount(FaStatsCard, {
+      props: { title: "Open", value: 1, layout: "kpi", tone: "warning", classic: true },
+      global,
+    });
+    expect(kpi.classes()).toContain("has-halo");
   });
 
   it("gives loading and errors precedence over mounting the chart", async () => {

@@ -38,6 +38,10 @@ function mountPage() {
       stubs: {
         FaForm: true,
         FaDialog: true,
+        // 筛选栏在应用里由 auto-import 注册；单测里用轻量 stub 渲染具名插槽。
+        FaSearchBar: {
+          template: `<form><slot /><slot name="actions" /></form>`,
+        },
         FaTable: {
           props: ["data", "emptyText"],
           template: `<div>

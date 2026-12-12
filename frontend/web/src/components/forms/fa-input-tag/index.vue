@@ -15,6 +15,8 @@
 </template>
 
 <script setup lang="ts">
+import { $t } from "@/locales";
+
 defineOptions({ name: "FaInputTag" });
 
 interface Props {
@@ -28,7 +30,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: () => [],
-  placeholder: "请输入标签",
+  placeholder: $t("shared.forms.tagPlaceholder"),
   clearable: true,
   disabled: false,
   size: "default",

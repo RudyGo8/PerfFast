@@ -3,169 +3,174 @@
     <ElRow :gutter="16">
       <!-- CPU 使用情况 -->
       <ElCol :xs="24" :sm="12" class="mb-5">
-        <ElCard shadow="hover">
+        <FaCard>
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:cpu-line" class="text-lg" />
-              <h3>CPU使用情况</h3>
+              <h3>{{ t("module_monitor.server.cpuUsage") }}</h3>
             </div>
           </template>
           <div class="flex items-center flex-col gap-4">
             <div class="flex items-center gap-6 max-md:flex-col max-md:gap-3">
-              <ElProgress
-                type="circle"
-                :percentage="server.cpu?.used || 0"
-                :status="
-                  (server.cpu?.used || 0) > 80
-                    ? 'exception'
-                    : (server.cpu?.used || 0) > 60
-                      ? 'warning'
-                      : 'success'
-                "
-              >
-                <span class="text-sm">{{ (server.cpu?.used || 0).toFixed(1) }}%</span>
-              </ElProgress>
+              <div class="w-36 shrink-0">
+                <FaRingChart
+                  v-bind="cpuUsage"
+                  height="144px"
+                  :show-legend="false"
+                  :radius="['68%', '88%']"
+                  :border-radius="3"
+                />
+              </div>
               <ElDescriptions :column="2" size="small" border>
-                <ElDescriptionsItem label="核心数">
+                <ElDescriptionsItem :label="t('module_monitor.server.cpuCores')">
                   {{ server.cpu?.cpu_num || 0 }}
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="已用核心">
+                <ElDescriptionsItem :label="t('module_monitor.server.cpuUsedCores')">
                   {{ Math.floor(((server.cpu?.used || 0) * (server.cpu?.cpu_num || 0)) / 100) }}
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="用户使用率">
+                <ElDescriptionsItem :label="t('module_monitor.server.cpuUserRate')">
                   {{ (server.cpu?.used || 0).toFixed(1) }}%
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="系统使用率">
+                <ElDescriptionsItem :label="t('module_monitor.server.cpuSysRate')">
                   {{ (server.cpu?.sys || 0).toFixed(1) }}%
                 </ElDescriptionsItem>
               </ElDescriptions>
             </div>
           </div>
-        </ElCard>
+        </FaCard>
       </ElCol>
 
       <!-- 内存使用情况 -->
       <ElCol :xs="24" :sm="12" class="mb-5">
-        <ElCard shadow="hover">
+        <FaCard>
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:ram-line" class="text-lg" />
-              <h3>内存使用情况</h3>
+              <h3>{{ t("module_monitor.server.memUsage") }}</h3>
             </div>
           </template>
           <div class="flex items-center flex-col gap-4">
             <div class="flex items-center gap-6 max-md:flex-col max-md:gap-3">
-              <ElProgress
-                type="circle"
-                :percentage="server.mem?.usage || 0"
-                :status="
-                  (server.mem?.usage || 0) > 80
-                    ? 'exception'
-                    : (server.mem?.usage || 0) > 60
-                      ? 'warning'
-                      : 'success'
-                "
-              >
-                <span class="text-sm">{{ (server.mem?.usage || 0).toFixed(1) }}%</span>
-              </ElProgress>
+              <div class="w-36 shrink-0">
+                <FaRingChart
+                  v-bind="memUsage"
+                  height="144px"
+                  :show-legend="false"
+                  :radius="['68%', '88%']"
+                  :border-radius="3"
+                />
+              </div>
               <ElDescriptions :column="2" size="small" border>
-                <ElDescriptionsItem label="总内存">
+                <ElDescriptionsItem :label="t('module_monitor.server.memTotal')">
                   {{ server.mem?.total }}
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="已用内存">
+                <ElDescriptionsItem :label="t('module_monitor.server.memUsed')">
                   {{ server.mem?.used }}
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="空闲内存">
+                <ElDescriptionsItem :label="t('module_monitor.server.memFree')">
                   {{ server.mem?.free }}
                 </ElDescriptionsItem>
-                <ElDescriptionsItem label="Python内存">
+                <ElDescriptionsItem :label="t('module_monitor.server.memPython')">
                   {{ server.py?.memory_usage ? server.py.memory_usage.toFixed(1) + "%" : "-" }}
                 </ElDescriptionsItem>
               </ElDescriptions>
             </div>
           </div>
-        </ElCard>
+        </FaCard>
       </ElCol>
     </ElRow>
 
     <ElRow :gutter="16">
       <!-- 服务器基本信息 -->
       <ElCol :xs="24" :sm="12" class="mb-5">
-        <ElCard shadow="hover">
+        <FaCard>
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:server-line" class="text-lg" />
-              <h3>服务器基本信息</h3>
+              <h3>{{ t("module_monitor.server.sysInfo") }}</h3>
             </div>
           </template>
           <ElDescriptions :column="1" size="small" border>
-            <ElDescriptionsItem label="服务器名称">
+            <ElDescriptionsItem :label="t('module_monitor.server.sysName')">
               {{ server.sys?.computer_name || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="操作系统">
+            <ElDescriptionsItem :label="t('module_monitor.server.sysOs')">
               {{ server.sys?.os_name || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="服务器IP">
+            <ElDescriptionsItem :label="t('module_monitor.server.sysIp')">
               {{ server.sys?.computer_ip || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="系统架构">
+            <ElDescriptionsItem :label="t('module_monitor.server.sysArch')">
               {{ server.sys?.os_arch || "-" }}
             </ElDescriptionsItem>
           </ElDescriptions>
-        </ElCard>
+        </FaCard>
       </ElCol>
 
       <!-- Python运行环境 -->
       <ElCol :xs="24" :sm="12" class="mb-5">
-        <ElCard shadow="hover">
+        <FaCard>
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:code-s-slash-line" class="text-lg" />
-              <h3>Python运行环境</h3>
+              <h3>{{ t("module_monitor.server.pyEnv") }}</h3>
             </div>
           </template>
           <ElDescriptions :column="2" size="small" border>
-            <ElDescriptionsItem label="Python名称">
+            <ElDescriptionsItem :label="t('module_monitor.server.pyName')">
               {{ server.py?.name || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="Python版本">
+            <ElDescriptionsItem :label="t('module_monitor.server.pyVersion')">
               {{ server.py?.version || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="启动时间">
+            <ElDescriptionsItem :label="t('module_monitor.server.pyStartTime')">
               {{ server.py?.start_time || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="运行时长">
+            <ElDescriptionsItem :label="t('module_monitor.server.pyRunTime')">
               {{ server.py?.run_time || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="安装路径" :span="2">
+            <ElDescriptionsItem :label="t('module_monitor.server.pyHome')" :span="2">
               {{ server.py?.home || "-" }}
             </ElDescriptionsItem>
-            <ElDescriptionsItem label="项目路径" :span="2">
+            <ElDescriptionsItem :label="t('module_monitor.server.projectPath')" :span="2">
               {{ server.sys?.user_dir || "-" }}
             </ElDescriptionsItem>
           </ElDescriptions>
-        </ElCard>
+        </FaCard>
       </ElCol>
     </ElRow>
 
     <!-- 磁盘使用情况 -->
     <ElRow :gutter="16">
       <ElCol :span="24" class="mb-5">
-        <ElCard shadow="hover">
+        <FaCard>
           <template #header>
             <div class="flex items-center gap-2">
               <FaSvgIcon icon="ri:hard-drive-2-line" class="text-lg" />
-              <h3>磁盘使用情况</h3>
+              <h3>{{ t("module_monitor.server.diskUsage") }}</h3>
             </div>
           </template>
-          <ElTable :data="server.disks" stripe>
+          <FaTable disable-row-drag empty-height="auto" height="auto" :data="server.disks" stripe>
             <template #empty>
-              <ElEmpty :image-size="80" description="暂无数据" />
+              <ElEmpty :image-size="80" :description="t('cards.empty')" />
             </template>
-            <ElTableColumn label="盘符路径" prop="dir_name" show-overflow-tooltip />
-            <ElTableColumn label="文件系统" prop="sys_type_name" align="center" width="100" />
-            <ElTableColumn label="盘符名称" prop="type_name" show-overflow-tooltip />
-            <ElTableColumn label="使用率" align="center" width="200">
+            <ElTableColumn
+              :label="t('module_monitor.server.diskPath')"
+              prop="dir_name"
+              show-overflow-tooltip
+            />
+            <ElTableColumn
+              :label="t('module_monitor.server.diskFs')"
+              prop="sys_type_name"
+              align="center"
+              width="100"
+            />
+            <ElTableColumn
+              :label="t('module_monitor.server.diskName')"
+              prop="type_name"
+              show-overflow-tooltip
+            />
+            <ElTableColumn :label="t('module_monitor.server.diskRate')" align="center" width="200">
               <template #default="{ row }">
                 <ElProgress
                   :percentage="Number(row.usage)"
@@ -175,21 +180,39 @@
                 />
               </template>
             </ElTableColumn>
-            <ElTableColumn label="总大小" prop="total" align="right" width="100" />
-            <ElTableColumn label="已用" prop="used" align="right" width="100" />
-            <ElTableColumn label="可用" prop="free" align="right" width="100" />
-          </ElTable>
-        </ElCard>
+            <ElTableColumn
+              :label="t('module_monitor.server.diskTotal')"
+              prop="total"
+              align="right"
+              width="100"
+            />
+            <ElTableColumn
+              :label="t('module_monitor.server.diskUsed')"
+              prop="used"
+              align="right"
+              width="100"
+            />
+            <ElTableColumn
+              :label="t('module_monitor.server.diskFree')"
+              prop="free"
+              align="right"
+              width="100"
+            />
+          </FaTable>
+        </FaCard>
       </ElCol>
     </ElRow>
   </div>
 </template>
 
 <script lang="ts" setup>
+import { getCssVar } from "@utils";
 import ServerAPI, { type ServerInfo } from "@/api/module_monitor/server";
 
 // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
 defineOptions({ name: "MonitorServer" });
+
+const { t } = useI18n();
 
 const server = ref<ServerInfo>({
   cpu: { cpu_num: 0, used: 0, sys: 0, free: 0 },
@@ -208,6 +231,26 @@ const server = ref<ServerInfo>({
   },
   disks: [],
 });
+
+function usageRing(label: string, value = 0) {
+  const used = Math.min(100, Math.max(0, value));
+  const tone = used > 80 ? "danger" : used > 60 ? "warning" : "success";
+  return {
+    centerText: used.toFixed(1) + "%",
+    colors: [getCssVar("--el-color-" + tone).trim(), getCssVar("--el-fill-color").trim()],
+    data: [
+      { name: label, value: used },
+      { name: t("module_monitor.server.diskFree"), value: Number((100 - used).toFixed(2)) },
+    ],
+  };
+}
+
+const cpuUsage = computed(() =>
+  usageRing(t("module_monitor.server.cpuUserRate"), server.value.cpu?.used)
+);
+const memUsage = computed(() =>
+  usageRing(t("module_monitor.server.memUsed"), server.value.mem?.usage)
+);
 
 async function fetchServerInfo() {
   try {

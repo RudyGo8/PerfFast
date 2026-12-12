@@ -200,8 +200,9 @@ async def test_strategy_contract_history_and_scope(pg):
         tree = await manager.tree(StrategyTreeQueryParam(year=2098, quarter="q2"))
         saved = next(node for node in tree if node.id == root.id)
         assert saved.progress_percent == 43 and saved.children[0].risk_status == "warning"
-        dashboard = await manager.dashboard_detail(StrategyDashboardQuery(year=2098, quarter="q2"), "l1", l1.id)
-        assert (dashboard.progress_percent, dashboard.quarterly_actual) == (43, "复核")
+        dashboard = await manager.dashboard(StrategyDashboardQuery(year=2098, quarter="q2"))
+        row = next(item for item in dashboard.rows if item.id == l1.id)
+        assert (row.percent, row.actual) == (43, "复核")
         assert not any(node.id == root.id for node in await manager.tree(StrategyTreeQueryParam(year=2097)))
         await db.rollback()
 

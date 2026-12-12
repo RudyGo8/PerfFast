@@ -7,9 +7,13 @@
     :inline="true"
     class="interval-tab-form"
   >
-    <ElFormItem label="秒" prop="second" class="form-item">
-      <ElSelect v-model="crontabValueObj.second" placeholder="秒" clearable>
-        <ElOption label="每秒" value="*">*</ElOption>
+    <ElFormItem :label="t('shared.navigation.interval.second')" prop="second" class="form-item">
+      <ElSelect
+        v-model="crontabValueObj.second"
+        :placeholder="t('shared.navigation.interval.second')"
+        clearable
+      >
+        <ElOption :label="t('shared.navigation.interval.everySecond')" value="*">*</ElOption>
         <ElOption
           v-for="second in seconds"
           :key="second"
@@ -20,31 +24,47 @@
         </ElOption>
       </ElSelect>
     </ElFormItem>
-    <ElFormItem label="分" prop="min" class="form-item">
-      <ElSelect v-model="crontabValueObj.min" placeholder="分" clearable>
-        <ElOption label="每分" value="*">*</ElOption>
+    <ElFormItem :label="t('shared.navigation.interval.minute')" prop="min" class="form-item">
+      <ElSelect
+        v-model="crontabValueObj.min"
+        :placeholder="t('shared.navigation.interval.minute')"
+        clearable
+      >
+        <ElOption :label="t('shared.navigation.interval.everyMinute')" value="*">*</ElOption>
         <ElOption v-for="min in minutes" :key="min" :label="min" :value="min.toString()">
           {{ min }}
         </ElOption>
       </ElSelect>
     </ElFormItem>
-    <ElFormItem label="时" prop="hour" class="form-item">
-      <ElSelect v-model="crontabValueObj.hour" placeholder="时" clearable>
-        <ElOption label="每时" value="*">*</ElOption>
+    <ElFormItem :label="t('shared.navigation.interval.hour')" prop="hour" class="form-item">
+      <ElSelect
+        v-model="crontabValueObj.hour"
+        :placeholder="t('shared.navigation.interval.hour')"
+        clearable
+      >
+        <ElOption :label="t('shared.navigation.interval.everyHour')" value="*">*</ElOption>
         <ElOption v-for="hour in hours" :key="hour" :label="hour" :value="hour.toString()">
           {{ hour }}
         </ElOption>
       </ElSelect>
     </ElFormItem>
-    <ElFormItem label="天" prop="day" class="form-item">
-      <ElSelect v-model="crontabValueObj.day" placeholder="天" clearable>
-        <ElOption label="每天" value="*">*</ElOption>
+    <ElFormItem :label="t('shared.navigation.interval.day')" prop="day" class="form-item">
+      <ElSelect
+        v-model="crontabValueObj.day"
+        :placeholder="t('shared.navigation.interval.day')"
+        clearable
+      >
+        <ElOption :label="t('shared.navigation.interval.everyDay')" value="*">*</ElOption>
         <ElOption v-for="day in days" :key="day" :label="day" :value="day">{{ day }}</ElOption>
       </ElSelect>
     </ElFormItem>
-    <ElFormItem label="周" prop="week" class="form-item">
-      <ElSelect v-model="crontabValueObj.week" placeholder="周" clearable>
-        <ElOption label="每周" value="*">*</ElOption>
+    <ElFormItem :label="t('shared.navigation.interval.week')" prop="week" class="form-item">
+      <ElSelect
+        v-model="crontabValueObj.week"
+        :placeholder="t('shared.navigation.interval.week')"
+        clearable
+      >
+        <ElOption :label="t('shared.navigation.interval.everyWeek')" value="*">*</ElOption>
         <ElOption
           v-for="week in weekOptions"
           :key="week.value"
@@ -57,14 +77,18 @@
     </ElFormItem>
 
     <div class="form-actions">
-      <ElButton @click="emit('cancel')">取消</ElButton>
-      <ElButton type="primary" @click="handleConfirm">确认</ElButton>
+      <ElButton @click="emit('cancel')">{{ t("common.cancel") }}</ElButton>
+      <ElButton type="primary" @click="handleConfirm">{{
+        t("shared.navigation.interval.confirm")
+      }}</ElButton>
     </div>
   </ElForm>
 </template>
 
 <script lang="ts" setup>
 defineOptions({ name: "FaIntervalTab" });
+
+const { t } = useI18n();
 
 // 定义接口，增强类型安全
 interface CrontabValue {
@@ -118,13 +142,13 @@ const minutes = ref(Array.from({ length: MAX_MINUTES }, (_, i) => i));
 const hours = ref(Array.from({ length: MAX_HOURS }, (_, i) => i));
 const days = ref(Array.from({ length: MAX_DAYS }, (_, i) => i + 1));
 const weekOptions: WeekOption[] = [
-  { value: "1", label: "周一" },
-  { value: "2", label: "周二" },
-  { value: "3", label: "周三" },
-  { value: "4", label: "周四" },
-  { value: "5", label: "周五" },
-  { value: "6", label: "周六" },
-  { value: "7", label: "周日" },
+  { value: "1", label: t("shared.navigation.interval.weekMon") },
+  { value: "2", label: t("shared.navigation.interval.weekTue") },
+  { value: "3", label: t("shared.navigation.interval.weekWed") },
+  { value: "4", label: t("shared.navigation.interval.weekThu") },
+  { value: "5", label: t("shared.navigation.interval.weekFri") },
+  { value: "6", label: t("shared.navigation.interval.weekSat") },
+  { value: "7", label: t("shared.navigation.interval.weekSun") },
 ];
 
 // 初始化时设置cron值
@@ -139,7 +163,7 @@ const handleConfirm = () => {
   // 简单验证
   const obj = crontabValueObj.value;
   if (!obj.second || !obj.min || !obj.hour || !obj.day || !obj.week) {
-    ElMessage.warning("请完善所有时间选项");
+    ElMessage.warning(t("shared.navigation.interval.msgIncomplete"));
     return;
   }
 
@@ -152,7 +176,7 @@ const setCron = (cronStr: string) => {
   if (!cronStr) return;
   const parts = cronStr.split(" ");
   if (parts.length !== 5) {
-    ElMessage.warning("无效的cron表达式格式");
+    ElMessage.warning(t("shared.navigation.interval.msgInvalidCron"));
     return;
   }
 

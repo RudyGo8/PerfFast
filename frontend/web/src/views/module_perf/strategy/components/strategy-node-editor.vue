@@ -64,6 +64,7 @@ interface EditorParams {
 }
 
 interface EditorForm {
+  code?: string;
   name?: string;
   theme?: string;
   overview?: string;
@@ -219,6 +220,19 @@ const formItems = computed<FormItem[]>(() => {
       ],
     },
   };
+  const codeItem: FormItem = {
+    key: "code",
+    label: t("module_perf.strategy.management.code"),
+    type: "input",
+    span: 12,
+    props: {
+      maxlength: 50,
+      placeholder:
+        mode.value === "create"
+          ? t("module_perf.strategy.management.codeAuto")
+          : t("module_perf.strategy.manage.namePlaceholder"),
+    },
+  };
   const nameItem = (maxlength: number): FormItem => ({
     key: "name",
     label: labels.value.name,
@@ -233,6 +247,7 @@ const formItems = computed<FormItem[]>(() => {
   if (level.value === "strategy") {
     return [
       nameItem(200),
+      codeItem,
       {
         key: "year",
         label: t("module_perf.strategy.manage.year"),
@@ -266,7 +281,8 @@ const formItems = computed<FormItem[]>(() => {
   }
   if (level.value === "level1") {
     return [
-      { ...nameItem(500), span: 24 },
+      nameItem(500),
+      codeItem,
       {
         key: "measurement_dimension",
         label: t("module_perf.strategy.manage.dimension"),
@@ -308,7 +324,8 @@ const formItems = computed<FormItem[]>(() => {
     ];
   }
   return [
-    { ...nameItem(500), span: 24 },
+    nameItem(500),
+    codeItem,
     {
       key: "index_id",
       label: t("module_perf.strategy.manage.index"),
@@ -387,6 +404,7 @@ function buildForm(params: EditorParams): EditorForm {
   const row = (params.record ?? {}) as Record<string, any>;
   const depts = (row.depts ?? []) as { dept_id: number; relation: string }[];
   return {
+    code: row.code ?? undefined,
     name: row.name ?? undefined,
     theme: row.theme ?? undefined,
     overview: row.overview ?? undefined,

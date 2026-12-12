@@ -1983,14 +1983,18 @@ class ContractService:
         rows = existing_rows if existing_rows is not None else await self._targets(contract.id)
         existing_keys = {row.strategy_level2_id for row in rows if row.source == SOURCE_STRATEGY}
         dept = await self._get_dept(contract.dept_id)
+        # 临时序号从现有最小序号之下顺延：上一次补齐的战略行若尚未重新编号（仍是 -900001…），
+        # 固定从 -900001 起算会撞 (contract_id, seq) 唯一键。
+        seq = min([row.seq for row in rows], default=0)
         added = 0
         for strategy, level1_name in await self._strategy_rows(dept, contract.period_id):
             if str(strategy.id) in existing_keys or strategy.uuid in existing_keys:
                 continue
             added += 1
+            seq = min(seq, -900000) - 1
             row = ContractTargetModel(
                 contract_id=contract.id,
-                seq=-(900000 + added),
+                seq=seq,
                 source=SOURCE_STRATEGY,
                 strategy_name=level1_name or "",
                 index_name=strategy.name,

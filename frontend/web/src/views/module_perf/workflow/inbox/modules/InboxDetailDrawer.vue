@@ -21,7 +21,7 @@
       </div>
 
       <div v-if="detail.actions.length" class="mt-3 flex flex-wrap items-center gap-2">
-        <ElTooltip
+        <FaInfoTip
           v-for="action in detail.actions"
           :key="action.action"
           :content="action.reason || action.label"
@@ -36,7 +36,7 @@
               {{ action.label }}
             </ElButton>
           </span>
-        </ElTooltip>
+        </FaInfoTip>
       </div>
 
       <ElDescriptions class="mt-4" :column="2" border size="small">

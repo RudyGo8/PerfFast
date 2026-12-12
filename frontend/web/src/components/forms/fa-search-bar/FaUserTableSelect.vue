@@ -8,13 +8,13 @@
   >
     <template #status="scope">
       <template v-if="scope.row[scope.prop] === 0">
-        <ElTag type="success">启用</ElTag>
+        <ElTag type="success">{{ t("shared.forms.enabled") }}</ElTag>
       </template>
       <template v-else-if="scope.row[scope.prop] === 1">
-        <ElTag type="danger">停用</ElTag>
+        <ElTag type="danger">{{ t("shared.forms.disabled") }}</ElTag>
       </template>
       <template v-else>
-        <ElTag type="info">未知</ElTag>
+        <ElTag type="info">{{ t("shared.forms.unknown") }}</ElTag>
       </template>
     </template>
   </FaTableSelect>
@@ -26,6 +26,8 @@ import FaTableSelect from "@/components/tables/fa-table-select/index.vue";
 import UserAPI, { UserPageQuery } from "@/api/module_system/user";
 
 defineOptions({ name: "FaUserTableSelect" });
+
+const { t } = useI18n();
 
 interface Props {
   modelValue?: number;
@@ -44,26 +46,23 @@ const selectConfig: ISelectConfig = {
   pk: "id",
   /** 与 FaSearchBar 栅格内 ElInput 一致，占满表单项内容区 */
   width: "100%",
-  placeholder: "请选择用户",
+  placeholder: t("shared.forms.selectUser"),
   popover: {
     width: 720, // 弹出层宽度，提升可用性（约 720px）
   },
   formItems: [
     {
       type: "select",
-      label: "状态",
+      label: t("shared.forms.status"),
       prop: "status",
       initialValue: 0,
       attrs: {
-        placeholder: "全部",
+        placeholder: t("shared.forms.all"),
         clearable: true,
-        style: {
-          width: "140px",
-        },
       },
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("shared.forms.enabled"), value: 0 },
+        { label: t("shared.forms.disabled"), value: 1 },
       ],
     },
   ],
@@ -86,11 +85,11 @@ const selectConfig: ISelectConfig = {
   },
   tableColumns: [
     { type: "selection", width: 50, align: "center" },
-    { label: "编号", align: "center", prop: "id", width: 100 },
-    { label: "账号", align: "center", prop: "username" },
-    { label: "用户名", align: "center", prop: "name", width: 120 },
+    { label: t("shared.forms.id"), align: "center", prop: "id", width: 100 },
+    { label: t("shared.forms.account"), align: "center", prop: "username" },
+    { label: t("shared.forms.username"), align: "center", prop: "name", width: 120 },
     {
-      label: "状态",
+      label: t("shared.forms.status"),
       align: "center",
       prop: "status",
       templet: "custom",

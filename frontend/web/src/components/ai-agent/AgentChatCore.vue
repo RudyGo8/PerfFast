@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-chat">
+  <div class="agent-chat" :class="{ 'is-compact': compact }">
     <div
       ref="scroller"
       class="agent-chat__messages"
@@ -7,7 +7,7 @@
       aria-live="polite"
     >
       <div v-if="!store.messages.length" class="agent-chat__welcome">
-        <AgentAvatar class="agent-chat__welcome-avatar" />
+        <AgentAvatar class="agent-chat__welcome-avatar" scene="assistant" />
         <h2>我们从哪里开始？</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
         <div v-if="store.suggestions.length" class="agent-chat__suggestions">
@@ -77,10 +77,12 @@
         <ElInput
           v-model="draft"
           type="textarea"
-          :autosize="{ minRows: 2, maxRows: 6 }"
+          :autosize="compact ? { minRows: 1, maxRows: 4 } : { minRows: 2, maxRows: 6 }"
           resize="none"
           :disabled="store.busy"
-          placeholder="输入业务问题，例如：总结当前页面的关键信息、有哪些需要关注的风险…"
+          :placeholder="
+            placeholder || '输入业务问题，例如：总结当前页面的关键信息、有哪些需要关注的风险…'
+          "
           @keydown.enter.exact.prevent="submit"
         />
         <div class="agent-chat__composer-bar">
@@ -131,6 +133,17 @@ import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AgentChatCore" });
 
+const props = withDefaults(
+  defineProps<{
+    /** 嵌入抽屉等窄容器：收起欢迎区与提示文案，只保留一问一答和输入框 */
+    compact?: boolean;
+    placeholder?: string;
+    /** 随问题发送的业务上下文（周期、部门、范围等），仍以服务端权限为准 */
+    context?: Record<string, unknown>;
+  }>(),
+  { compact: false, placeholder: "", context: undefined }
+);
+
 const store = useAgentStore();
 const draft = ref("");
 const scroller = ref<HTMLElement>();
@@ -139,14 +152,16 @@ async function submit() {
   const text = draft.value.trim();
   if (!text || store.busy) return;
   draft.value = "";
-  await store.send(text);
+  await store.send(text, props.context);
 }
 
 /** 快捷提问与手动输入走同一条 SSE 链路，不额外增加模型调用。 */
 async function ask(prompt: string) {
   if (store.busy || !prompt) return;
-  await store.send(prompt);
+  await store.send(prompt, props.context);
 }
+
+defineExpose({ ask });
 
 function scrollToBottom() {
   void nextTick(() => {
@@ -161,14 +176,17 @@ watch(() => {
 }, scrollToBottom);
 
 // 页面切换或筛选变化后重新取当前身份可用的快捷提问；相同页面由 store 去重。
+// 紧凑模式没有欢迎区，不展示后端快捷提问，也不再额外发请求。
 watch(
   () => `${agentPageContext.path ?? ""}|${JSON.stringify(agentPageContext.filters ?? {})}`,
-  () => void store.loadSuggestions()
+  () => {
+    if (!props.compact) void store.loadSuggestions();
+  }
 );
 
 onMounted(() => {
   if (!store.sessions.length) void store.loadSessions();
-  void store.loadSuggestions();
+  if (!props.compact) void store.loadSuggestions();
   scrollToBottom();
 });
 </script>
@@ -441,5 +459,65 @@ onMounted(() => {
   font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
   text-align: center;
+}
+
+/* 紧凑模式：嵌入抽屉底部，无消息时只留输入框，有消息时在上方滚动展示问答。 */
+.agent-chat.is-compact .agent-chat__messages {
+  padding: 12px 20px 8px;
+}
+
+.agent-chat.is-compact .agent-chat__messages.is-empty {
+  display: none;
+}
+
+.agent-chat.is-compact .agent-chat__welcome {
+  display: none;
+}
+
+.agent-chat.is-compact .agent-chat__composer {
+  padding: 10px 20px 14px;
+}
+
+.agent-chat.is-compact .agent-chat__composer-box {
+  position: relative;
+  max-width: none;
+  padding: 6px 8px 6px 12px;
+  border-radius: 12px;
+}
+
+.agent-chat.is-compact .agent-chat__composer-box :deep(.el-textarea__inner) {
+  padding: 4px 44px 4px 2px;
+  line-height: 1.6;
+}
+
+/* 发送按钮贴到输入框右下角，抽屉底部保持单行高度 */
+.agent-chat.is-compact .agent-chat__composer-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  padding: 0;
+}
+
+.agent-chat.is-compact .agent-chat__composer-tip,
+.agent-chat.is-compact .agent-chat__hint {
+  display: none;
+}
+
+/* 抽屉里只保留图标按钮，输入框才能保持单行高度。 */
+.agent-chat.is-compact .agent-chat__btn {
+  padding: 8px;
+  border-radius: 999px;
+}
+
+.agent-chat.is-compact .agent-chat__btn span {
+  display: none;
+}
+
+.agent-chat.is-compact .agent-chat__btn--send.is-ready {
+  background: var(--insight-accent, var(--brand-orange-strong));
+}
+
+.agent-chat.is-compact .agent-chat__btn--send.is-ready:hover {
+  background: color-mix(in srgb, var(--insight-accent, var(--brand-orange-strong)) 82%, #000);
 }
 </style>

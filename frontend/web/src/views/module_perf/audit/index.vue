@@ -1,6 +1,6 @@
 <!-- 审计中心：业务级审计（操作人/模块/类型/结果 + 变更前后行级快照） -->
 <template>
-  <div class="fa-full-height">
+  <div class="fa-full-height ops-page">
     <FaSearchBar
       v-show="showSearchBar"
       ref="searchBarRef"
@@ -15,22 +15,19 @@
       @reset="handleReset"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
         :loading="loading"
         @refresh="refreshData"
       >
-        <template #left>
+        <template #right>
           <FaTableHeaderLeft
             :perm-export="['module_perf:audit:export']"
             :export-loading="exporting"
             @export="handleExport"
           />
-          <span class="ml-2 text-sm text-(--el-text-color-secondary)">
-            {{ t("module_perf.audit.desc") }}
-          </span>
         </template>
       </FaTableHeader>
 
@@ -58,11 +55,12 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 
 <script setup lang="ts">
+import "@/views/module_perf/operations.scss";
 defineOptions({
   name: "ModulePerfAudit",
   inheritAttrs: false,
@@ -193,7 +191,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     type: "daterange",
     span: 12,
     placeholder: t("module_perf.audit.timeRange"),
-    props: { type: "daterange", unlinkPanels: true },
+    props: { type: "daterange", unlinkPanels: true, style: { width: "100%" } },
   },
 ]);
 
@@ -382,7 +380,7 @@ async function handleExport() {
   try {
     const res = await PerfAuditAPI.exportAudit(buildQuery());
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-    download.saveAs(new Blob([res.data]), `业务审计日志_${stamp}.xlsx`);
+    download.saveAs(new Blob([res.data]), t("module_perf.audit.exportFileName", { stamp }));
     ElMessage.success(t("module_perf.audit.exportSuccess"));
   } catch {
     ElMessage.error(t("module_perf.audit.exportFailed"));

@@ -66,12 +66,16 @@ export interface PerfStrategyL2 extends Omit<BaseType, "index"> {
   index_id?: number | null;
   index?: PerfStrategyIndexRef | null;
   level1_id: number;
+  /** 二级策略编号（如 L2-26-01） */
+  code?: string | null;
   name: string;
   annual_target?: string | null;
   q1_target?: string | null;
   q2_target?: string | null;
   q3_target?: string | null;
   q4_target?: string | null;
+  /** 已同步的经营合约周期编码（如 ["26H1","26H2"]），按合约目标行实时统计 */
+  synced_periods?: string[];
   dept_id?: number | null;
   dept_name?: string | null;
   depts?: PerfStrategyDeptRef[];
@@ -85,6 +89,8 @@ export interface PerfStrategyL2 extends Omit<BaseType, "index"> {
 export interface PerfStrategyL1 extends BaseType {
   measurement_dimension?: string | null;
   strategy_id: number;
+  /** 一级策略编号（如 L1-26-01） */
+  code?: string | null;
   name: string;
   annual_target?: string | null;
   q1_target?: string | null;
@@ -115,6 +121,8 @@ export interface PerfStrategyL1 extends BaseType {
 /** 战略主题（树根） */
 export interface PerfStrategyNode extends BaseType {
   year?: number | null;
+  /** 战略编号（如 S-26-01） */
+  code?: string | null;
   name: string;
   theme?: string | null;
   overview?: string | null;
@@ -129,13 +137,6 @@ export interface PerfStrategyNode extends BaseType {
 }
 
 /** 统计卡片 */
-export interface PerfStrategyStats {
-  strategy_count: number;
-  level1_count: number;
-  level2_count: number;
-  owner_count: number;
-}
-
 export interface PerfStrategyTreeQuery {
   year?: number;
   period?: string;
@@ -179,6 +180,27 @@ export interface PerfStrategyTrackingQuery extends PageQuery {
   /** 省略时后端按仪表盘口径回落到本周期最近填报季度 */
   quarter?: PerfTrackingQuarter;
   dept_id?: number;
+  /** 一级策略ID（历史对比按单条策略查询） */
+  l1_id?: number;
+  /** 主将姓名模糊筛选 */
+  owner_name?: string;
+  /** 风险状态评价；not_reported 表示未填报 */
+  risk_status?: string;
+  /** 关键词：策略 / 所属战略 / 主将 / 达成情况 */
+  keyword?: string;
+}
+
+/** 季度监控统计卡：口径与列表一致（同周期、同筛选、同数据范围） */
+export interface PerfStrategyTrackingStats {
+  total: number;
+  recorded: number;
+  pending: number;
+  normal: number;
+  closed: number;
+  attention: number;
+  warning: number;
+  risk: number;
+  severe: number;
 }
 
 export interface PerfStrategyTrackingSaveItem {
@@ -306,6 +328,7 @@ export interface PerfStrategyContractOption {
 /** 战略主题新建/修改 */
 export interface PerfStrategySave {
   year?: number;
+  code?: string | null;
   name?: string;
   theme?: string | null;
   overview?: string | null;
@@ -318,6 +341,7 @@ export interface PerfStrategySave {
 export interface PerfStrategyL1Save {
   measurement_dimension?: string | null;
   strategy_id?: number;
+  code?: string | null;
   name?: string;
   annual_target?: string | null;
   q1_target?: string | null;
@@ -340,6 +364,7 @@ export interface PerfStrategyL1Save {
 export interface PerfStrategyL2Save {
   index_id?: number | null;
   level1_id?: number;
+  code?: string | null;
   name?: string;
   annual_target?: string | null;
   q1_target?: string | null;
@@ -353,54 +378,15 @@ export interface PerfStrategyL2Save {
   status?: "active" | "inactive";
 }
 
-export type StrategyDashboardState = PerfStrategyRiskStatus | "not_reported";
-export type StrategyDashboardFilterState = StrategyDashboardState | "at_risk" | "no_owner";
-export type StrategyDashboardNodeLevel = "theme" | "l1" | "l2";
-
-export interface StrategyDashboardQuery extends PerfStrategyTreeQuery {
-  state?: StrategyDashboardFilterState;
-  include_options?: boolean;
-}
-
-export interface StrategyDashboardRow {
-  id: number;
-  level: StrategyDashboardNodeLevel;
-  name: string;
-  owner_name: string | null;
-  dept_name: string | null;
-  child_count: number;
-  progress_percent: number | null;
-  state: StrategyDashboardState | null;
-  summary: string | null;
-}
-
-export interface StrategyDashboardDetail extends StrategyDashboardRow {
-  annual_target: string | null;
-  quarterly_target: string | null;
-  quarterly_actual: string | null;
-  risk_description: string | null;
-  milestone_note: string | null;
-  measurement_dimension: string | null;
-  progress_grade: PerfStrategyProgressGrade | null;
-}
-
 export interface StrategyDashboardOptions {
   periods: string[];
+  /** 当前维护年度；其余年度按历史归档展示 */
+  current_period?: string | null;
+  /** 当前考核周期所在年度；早于它的战略年度按历史归档只读 */
+  current_year?: number | null;
   strategy_owners: string[];
   level1_owners: string[];
   depts: string[];
-}
-
-export interface StrategyDashboard {
-  period: string | null;
-  quarter: PerfTrackingQuarter;
-  stats: PerfStrategyStats;
-  states: Partial<Record<StrategyDashboardState, number>>;
-  unassigned: number;
-  themes: { id: number; name: string; total: number; reported: number; completed: number }[];
-  trend: { quarter: PerfTrackingQuarter; reported: number; completed: number }[];
-  roots: StrategyDashboardRow[];
-  options: StrategyDashboardOptions | null;
 }
 
 export interface StrategyMapPayload {
@@ -410,39 +396,133 @@ export interface StrategyMapPayload {
   tree: PerfStrategyNode[];
 }
 
+/** ==================== 年度生命周期：一键导入 / 复制上年 / 同步经营合约 ==================== */
+
+export type StrategyImportSheet = "strategy" | "level1" | "level2";
+
+/** 导入模板「公司战略」页签的一行（row 为 Excel 行号，含表头） */
+export interface StrategyImportStrategyRow {
+  row: number;
+  code?: string | null;
+  name?: string | null;
+  leader_name?: string | null;
+  year?: number | null;
+  overview?: string | null;
+}
+
+/** 导入模板「一级策略」页签的一行 */
+export interface StrategyImportL1Row {
+  row: number;
+  code?: string | null;
+  name?: string | null;
+  strategy_code?: string | null;
+  owner_name?: string | null;
+  annual_target?: string | null;
+  q1_target?: string | null;
+  q2_target?: string | null;
+  q3_target?: string | null;
+  q4_target?: string | null;
+}
+
+/** 导入模板「二级策略」页签的一行 */
+export interface StrategyImportL2Row {
+  row: number;
+  code?: string | null;
+  indicator_code?: string | null;
+  name?: string | null;
+  level1_code?: string | null;
+  dept_names: string[];
+  annual_target?: string | null;
+  q1_target?: string | null;
+  q2_target?: string | null;
+  q3_target?: string | null;
+  q4_target?: string | null;
+}
+
+export interface StrategyImportPayload {
+  year: number;
+  strategies: StrategyImportStrategyRow[];
+  level1: StrategyImportL1Row[];
+  level2: StrategyImportL2Row[];
+}
+
+export interface StrategyImportRowResult {
+  sheet: StrategyImportSheet;
+  row: number;
+  code?: string | null;
+  name?: string | null;
+  action: "create" | "update" | "error";
+  message?: string | null;
+}
+
+export interface StrategyImportCheck {
+  year: number;
+  valid: boolean;
+  rows: StrategyImportRowResult[];
+}
+
+export interface StrategyImportCounts {
+  strategy: number;
+  level1: number;
+  level2: number;
+}
+
+export interface StrategyImportResult {
+  year: number;
+  created: StrategyImportCounts;
+  updated: StrategyImportCounts;
+}
+
+export interface StrategyCloneResult {
+  source_year: number;
+  target_year: number;
+  strategies: number;
+  level1: number;
+  level2: number;
+}
+
+export interface StrategySyncPeriodOption {
+  period_code: string;
+  name: string;
+  half: "H1" | "H2";
+}
+
+export interface StrategySyncItem {
+  strategy_l2_id: number;
+  code?: string | null;
+  indicator_code?: string | null;
+  name: string;
+  dept_id: number;
+  dept_name: string;
+  target_value?: string | null;
+  action: "create" | "update" | "skip" | "blocked";
+  message?: string | null;
+}
+
+export interface StrategySyncPreview {
+  year: number;
+  period_code: string;
+  half: "H1" | "H2";
+  rule: "q2_target" | "annual_target";
+  total: number;
+  dept_count: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  blocked: number;
+  items: StrategySyncItem[];
+}
+
+export interface StrategySyncResult {
+  year: number;
+  period_code: string;
+  half: "H1" | "H2";
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
 const PerfStrategyAPI = {
-  getDashboard(params: StrategyDashboardQuery) {
-    return request<ApiResponse<StrategyDashboard>>({
-      url: `${API_PATH}/dashboard`,
-      method: "get",
-      params,
-    });
-  },
-
-  getDashboardChildren(
-    level: StrategyDashboardNodeLevel,
-    id: number,
-    params: StrategyDashboardQuery
-  ) {
-    return request<ApiResponse<StrategyDashboardRow[]>>({
-      url: `${API_PATH}/dashboard/children/${level}/${id}`,
-      method: "get",
-      params,
-    });
-  },
-
-  getDashboardDetail(
-    level: StrategyDashboardNodeLevel,
-    id: number,
-    params: StrategyDashboardQuery
-  ) {
-    return request<ApiResponse<StrategyDashboardDetail>>({
-      url: `${API_PATH}/dashboard/detail/${level}/${id}`,
-      method: "get",
-      params,
-    });
-  },
-
   /** 战略三级树（仪表盘与地图共用）；传入 signal 时由调用方取消在途请求 */
   getTree(query: PerfStrategyTreeQuery = {}, signal?: AbortSignal) {
     return request<ApiResponse<PerfStrategyNode[]>>({
@@ -482,15 +562,6 @@ const PerfStrategyAPI = {
     });
   },
 
-  /** 统计卡片 */
-  getStats(year?: number) {
-    return request<ApiResponse<PerfStrategyStats>>({
-      url: `${API_PATH}/stats`,
-      method: "get",
-      params: { year },
-    });
-  },
-
   /** 跟踪表里真实出现过的周期 */
   getTrackingPeriods() {
     return request<ApiResponse<string[]>>({
@@ -503,6 +574,15 @@ const PerfStrategyAPI = {
   listTracking(query: PerfStrategyTrackingQuery) {
     return request<ApiResponse<PageResult<PerfStrategyTrackingItem>>>({
       url: `${API_PATH}/tracking`,
+      method: "get",
+      params: query,
+    });
+  },
+
+  /** 季度监控统计卡（全量口径，不受分页影响） */
+  getTrackingStats(query: Omit<PerfStrategyTrackingQuery, "page_no" | "page_size">) {
+    return request<ApiResponse<PerfStrategyTrackingStats>>({
+      url: `${API_PATH}/tracking/stats`,
       method: "get",
       params: query,
     });
@@ -624,6 +704,60 @@ const PerfStrategyAPI = {
     return request<ApiResponse<{ deleted: number }>>({
       url: `${API_PATH}/l2/${id}`,
       method: "delete",
+    });
+  },
+
+  /** 年度策略导入校验预览（不写库） */
+  checkImport(body: StrategyImportPayload) {
+    return request<ApiResponse<StrategyImportCheck>>({
+      url: `${API_PATH}/import/check`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 一键导入年度策略（按编号新增或更新，单事务写入三表） */
+  importStrategy(body: StrategyImportPayload) {
+    return request<ApiResponse<StrategyImportResult>>({
+      url: `${API_PATH}/import`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 复制上一年度三层战略树初始化新年度 */
+  cloneYear(body: { source_year: number; target_year: number }) {
+    return request<ApiResponse<StrategyCloneResult>>({
+      url: `${API_PATH}/clone-year`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  /** 年度内可同步的半年度合约周期 */
+  getSyncPeriods(year: number) {
+    return request<ApiResponse<StrategySyncPeriodOption[]>>({
+      url: `${API_PATH}/sync-contracts/periods`,
+      method: "get",
+      params: { year },
+    });
+  },
+
+  /** 同步战略指标至经营合约预览 */
+  previewSyncContracts(year: number, periodCode: string) {
+    return request<ApiResponse<StrategySyncPreview>>({
+      url: `${API_PATH}/sync-contracts/preview`,
+      method: "get",
+      params: { year, period_code: periodCode },
+    });
+  },
+
+  /** 同步战略指标至经营合约（幂等写入） */
+  syncContracts(body: { year: number; period_code: string }) {
+    return request<ApiResponse<StrategySyncResult>>({
+      url: `${API_PATH}/sync-contracts`,
+      method: "post",
+      data: body,
     });
   },
 

@@ -103,16 +103,43 @@
   --fa-card-radius: calc(var(--custom-radius) + 4px);
   --fa-card-gap: 12px;
   --fa-card-padding: 16px;
+
+  /* 列表筛选栏统一规范：控件 32px、标签与控件 8px、字段 16px、多行 12px、内边距 12px 16px。
+     控件宽度按字段类型取值（区间/宽控件用 *-wide）。业务页面只引用这些 Token。 */
+  --fa-filter-control-height: 32px;
+  --fa-filter-control-width: 220px;
+  --fa-filter-control-width-wide: 320px;
+  --fa-filter-action-gap: 8px;
+  --fa-filter-label-gap: 8px;
+  --fa-filter-field-gap: 16px;
+  --fa-filter-row-gap: 12px;
+  --fa-filter-padding-y: 12px;
+  --fa-filter-padding-x: 16px;
   --fa-stat-size: 28px;
   --fa-stat-min-height: 108px;
   --fa-stat-padding: 10px 14px;
   --fa-stat-compact-min-height: 76px;
   --fa-stat-tone: var(--brand-blue-ink);
 
-  /* 统计卡光圈：浅品牌蓝底 + 品牌蓝描边，统计卡与统计条统一使用 */
+  /* 经典外观（首页 / 工作台）统计卡光圈：浅品牌蓝底 + 品牌蓝描边 */
   --fa-card-halo-bg: color-mix(in srgb, var(--brand-blue-ink) 5%, var(--default-box-color));
   --fa-card-halo-bg-hover: color-mix(in srgb, var(--brand-blue-ink) 9%, var(--default-box-color));
   --fa-card-halo-border: color-mix(in srgb, var(--brand-blue-ink) 50%, transparent);
+
+  /* 统计卡配色变体，与 SopFast 工作台 KPI 固定配色一致：
+     图标、核心数值、底部信息条同色系，卡片主体保持白底浅灰边框。 */
+  --fa-accent-teal: #0d9488; /* 青绿 */
+  --fa-accent-blue: #3478f6; /* 科技蓝 */
+  --fa-accent-sky: #12a8ee; /* 天蓝 */
+  --fa-accent-amber: #f59a15; /* 琥珀橙 */
+  --fa-accent-purple: #4f46e5; /* 科技紫 */
+  --fa-accent-red: #dc2626; /* 风险红 */
+}
+
+/* 深色底上紫色与红色对比不足，换成 SopFast 深色主题的对应档位。 */
+html.dark {
+  --fa-accent-purple: #a5b4fc;
+  --fa-accent-red: #f87171;
 }
 
 .fa-card.fa-card-surface,
@@ -193,25 +220,25 @@
 }
 
 .fa-card-tone-primary {
-  --fa-stat-tone: var(--brand-blue-ink);
+  --fa-stat-tone: var(--fa-accent-blue);
 }
 
 .fa-card-tone-emphasis {
-  --fa-stat-tone: var(--brand-orange);
+  --fa-stat-tone: var(--fa-accent-purple);
 }
 
 .fa-card-tone-success {
-  --fa-stat-tone: var(--el-color-success);
+  --fa-stat-tone: var(--fa-accent-teal);
 }
 
 .fa-card-tone-warning {
-  --fa-stat-tone: var(--el-color-warning);
+  --fa-stat-tone: var(--fa-accent-amber);
 }
 
 .fa-card-tone-danger {
-  --fa-stat-tone: var(--el-color-danger);
+  --fa-stat-tone: var(--fa-accent-red);
 }
 
 .fa-card-tone-info {
-  --fa-stat-tone: var(--el-color-info);
+  --fa-stat-tone: var(--fa-accent-sky);
 }

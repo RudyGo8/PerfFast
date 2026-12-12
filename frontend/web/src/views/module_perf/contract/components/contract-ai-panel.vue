@@ -7,31 +7,45 @@
   - 默认收起，按需展开；权限以服务端返回为准，adopt 仅在前端做可用性提示。
 -->
 <template>
-  <ElDrawer
+  <FaDrawer
     :model-value="modelValue"
-    :title="t('module_perf.contractAi.title')"
     size="760px"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
     @closed="handleClosed"
   >
+    <template #header="{ titleId, titleClass }">
+      <div class="flex items-center gap-2">
+        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span :id="titleId" :class="titleClass">{{ t("module_perf.contractAi.title") }}</span>
+      </div>
+    </template>
     <div class="contract-ai">
       <ElTabs v-model="tab">
         <ElTabPane :label="t('module_perf.contractAi.tabRecommend')" name="recommend">
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <ElInput
-              v-model="keyword"
-              class="min-w-[220px] flex-1"
-              clearable
-              :placeholder="t('module_perf.contractAi.keywordPlaceholder')"
-              @keyup.enter="runRecommend"
-            />
-            <ElButton type="primary" :loading="loading === 'recommend'" @click="runRecommend">
-              {{ t("module_perf.contractAi.recommend") }}
-            </ElButton>
-          </div>
-
+          <FaSearchBar
+            bare
+            class="mb-3"
+            :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+            :show-search="false"
+            :show-reset="false"
+            :show-expand="false"
+          >
+            <template #keyword>
+              <ElInput
+                v-model="keyword"
+                clearable
+                :placeholder="t('module_perf.contractAi.keywordPlaceholder')"
+                @keyup.enter="runRecommend"
+              />
+            </template>
+            <template #actions>
+              <ElButton type="primary" :loading="loading === 'recommend'" @click="runRecommend">
+                {{ t("module_perf.contractAi.recommend") }}
+              </ElButton>
+            </template>
+          </FaSearchBar>
           <ElAlert
             v-if="recommend?.warnings?.length"
             class="mb-3"
@@ -73,7 +87,12 @@
             :image-size="60"
             :description="t('module_perf.contractAi.noRecommend')"
           />
-          <div v-for="item in recommend?.items ?? []" :key="item.index_id" class="ai-card">
+          <FaCard
+            compact
+            v-for="item in recommend?.items ?? []"
+            :key="item.index_id"
+            class="mb-(--fa-card-gap)"
+          >
             <div class="flex flex-wrap items-center gap-2">
               <b class="text-sm">{{ item.name }}</b>
               <ElTag v-if="item.code" size="small" type="info">{{ item.code }}</ElTag>
@@ -90,7 +109,7 @@
                 >
                   {{ t("module_perf.contractAi.adopted") }}
                 </ElButton>
-                <ElTooltip
+                <FaInfoTip
                   v-else-if="!typeAllowed(item.index_type)"
                   :content="t('module_perf.contractAi.typeNotAllowed', { type: item.index_type })"
                 >
@@ -99,7 +118,7 @@
                       {{ t("module_perf.contractAi.adopt") }}
                     </ElButton>
                   </span>
-                </ElTooltip>
+                </FaInfoTip>
                 <ElButton
                   v-else
                   size="small"
@@ -168,7 +187,7 @@
                 }}
               </span>
             </div>
-          </div>
+          </FaCard>
           <div v-if="recommend && recommend.items.length" class="mt-3 flex justify-end">
             <ElButton type="primary" :disabled="!canApply" @click="adoptAll">
               {{ t("module_perf.contractAi.adoptAll") }}
@@ -222,7 +241,15 @@
             <AiRuleList :items="visibleChecks" compact />
             <div v-if="analyze.history_comparison.length" class="mt-4">
               <b class="text-sm">{{ t("module_perf.contractAi.historyCompare") }}</b>
-              <ElTable :data="analyze.history_comparison" size="small" border class="mt-2">
+              <FaTable
+                disable-row-drag
+                empty-height="auto"
+                height="auto"
+                :data="analyze.history_comparison"
+                size="small"
+                border
+                class="mt-2"
+              >
                 <ElTableColumn
                   prop="index_name"
                   :label="t('module_perf.contractAi.indexName')"
@@ -257,7 +284,7 @@
                   :label="t('module_perf.contractAi.lastPeriod')"
                   width="90"
                 />
-              </ElTable>
+              </FaTable>
             </div>
           </template>
         </ElTabPane>
@@ -319,7 +346,10 @@
                 }}
               </ElTag>
             </div>
-            <ElTable
+            <FaTable
+              disable-row-drag
+              empty-height="auto"
+              height="auto"
               ref="documentTable"
               :data="parsed.items"
               row-key="location"
@@ -365,7 +395,7 @@
                 min-width="180"
                 show-overflow-tooltip
               />
-            </ElTable>
+            </FaTable>
             <div class="mt-3 flex justify-end">
               <ElButton
                 type="primary"
@@ -410,7 +440,12 @@
             :image-size="60"
             :description="t('module_perf.contractAi.profileEmpty')"
           />
-          <div v-for="profile in profiles" :key="profile.profile_id" class="ai-card">
+          <FaCard
+            compact
+            v-for="profile in profiles"
+            :key="profile.profile_id"
+            class="mb-(--fa-card-gap)"
+          >
             <div class="flex flex-wrap items-center gap-2">
               <b class="text-sm">{{ profile.title }}</b>
               <ElTag size="small" :type="profile.scope_type === 'dept' ? 'primary' : 'info'">
@@ -474,11 +509,11 @@
                 }}
               </span>
             </div>
-          </div>
+          </FaCard>
         </ElTabPane>
       </ElTabs>
 
-      <ElDialog
+      <FaDialog
         v-model="profileDialog.visible"
         :title="
           profileDialog.profileId
@@ -548,13 +583,14 @@
             {{ t("common.confirm") }}
           </ElButton>
         </template>
-      </ElDialog>
+      </FaDialog>
     </div>
-  </ElDrawer>
+  </FaDrawer>
 </template>
 
 <script setup lang="ts">
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { checkAsRule } from "../../components/insight-ai";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -856,7 +892,7 @@ function adoptDocument() {
   if (!rows.length) return;
   emit("adopt", rows);
   selectedItems.value = [];
-  documentTable.value?.clearSelection?.();
+  documentTable.value?.elTableRef?.clearSelection();
 }
 
 async function loadProfiles() {
@@ -990,14 +1026,6 @@ onBeforeUnmount(clearPoll);
 <style scoped>
 .contract-ai :deep(.el-tabs__content) {
   overflow: visible;
-}
-
-.ai-card {
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
 }
 
 .ai-check {

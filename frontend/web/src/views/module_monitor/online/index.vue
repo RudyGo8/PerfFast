@@ -17,7 +17,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -32,7 +32,7 @@
             :loading="clearAllLoading"
             @click="handleClearAll"
           >
-            强退所有
+            {{ t("module_monitor.online.kickAll") }}
           </ElButton>
         </template>
       </FaTableHeader>
@@ -46,7 +46,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 
@@ -64,6 +64,8 @@ import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue"
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import type { ColumnOption } from "@/types/component";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
+
+const { t } = useI18n();
 
 type OnlineSearchForm = {
   ipaddr?: string;
@@ -91,26 +93,26 @@ const searchBarRules: Record<string, unknown> = {};
 
 const onlineSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "IP地址",
+    label: t("module_monitor.online.ip"),
     key: "ipaddr",
     type: "input",
-    placeholder: "请输入IP地址",
+    placeholder: t("module_monitor.online.ipPlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "用户名",
+    label: t("module_monitor.online.username"),
     key: "name",
     type: "input",
-    placeholder: "请输入用户名",
+    placeholder: t("module_monitor.online.usernamePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "登录位置",
+    label: t("module_monitor.online.loginLocation"),
     key: "login_location",
     type: "input",
-    placeholder: "请输入登录位置",
+    placeholder: t("module_monitor.online.loginLocationPlaceholder"),
     clearable: true,
     span: 6,
   },
@@ -120,7 +122,7 @@ const clearAllLoading = ref(false);
 
 async function kickSession(sessionId: string) {
   try {
-    await confirmDelete(`确认强制退出会话 ${sessionId}?`);
+    await confirmDelete(t("module_monitor.online.kickSessionConfirm", { sessionId }));
     await OnlineAPI.deleteOnline(sessionId);
     // 成功 / 失败提示由 axios 拦截器统一处理
     await refreshData();
@@ -133,7 +135,7 @@ function buildOnlineRowActions(row: OnlineUserTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "kick",
-      label: "强退",
+      label: t("module_monitor.online.kick"),
       artType: "delete",
       perm: "module_monitor:online:delete",
       run: () => kickSession(row.session_id),
@@ -166,22 +168,22 @@ const {
       page_size: 10,
     },
     columnsFactory: (): ColumnOption<OnlineUserTable>[] => [
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: t("module_monitor.online.index") },
       {
         prop: "session_id",
-        label: "会话编号",
+        label: t("module_monitor.online.sessionId"),
         minWidth: 250,
         showOverflowTooltip: true,
       },
       {
         prop: "login_type",
-        label: "登录类型",
+        label: t("module_monitor.online.loginType"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "ipaddr",
-        label: "IP地址",
+        label: t("module_monitor.online.ip"),
         minWidth: 150,
         formatter: (row: OnlineUserTable) =>
           h("span", { class: "inline-flex items-center gap-0.5 whitespace-nowrap" }, [
@@ -196,37 +198,37 @@ const {
       },
       {
         prop: "name",
-        label: "用户名",
+        label: t("module_monitor.online.username"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "user_name",
-        label: "账号",
+        label: t("module_monitor.online.account"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "login_location",
-        label: "登录位置",
+        label: t("module_monitor.online.loginLocation"),
         minWidth: 220,
         showOverflowTooltip: true,
       },
       {
         prop: "os",
-        label: "操作系统",
+        label: t("module_monitor.online.os"),
         minWidth: 120,
         showOverflowTooltip: true,
       },
       {
         prop: "login_time",
-        label: "登录时间",
+        label: t("module_monitor.online.loginTime"),
         width: 180,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_monitor.online.actions"),
         width: 88,
         fixed: "right",
         align: "center",
@@ -253,7 +255,7 @@ async function onResetSearch() {
 
 async function handleClearAll() {
   try {
-    await confirmDelete("确认强制退出所有用户?");
+    await confirmDelete(t("module_monitor.online.kickAllConfirm"));
     clearAllLoading.value = true;
     await OnlineAPI.clearOnline();
     // 成功 / 失败提示由 axios 拦截器统一处理

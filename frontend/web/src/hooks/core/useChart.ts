@@ -55,6 +55,7 @@ import { useSettingsStore } from "@stores";
 import { getCssVar } from "@utils";
 import type { ChartThemeConfig } from "@/types/component/chart";
 import type { UseChartOptions, BaseChartProps } from "@/types/component/chart";
+import { $t } from "@/locales";
 // 图表调色板：品牌色 Token（styles/core/_brand.scss），深浅主题各一档。
 // 数组引用保持稳定，主题切换时原地刷新，图表 props 的默认值与 generateOptions 都能读到最新色。
 const CHART_VARS = [
@@ -509,7 +510,7 @@ export function useChart(options: UseChartOptions = {}) {
         background: transparent;
         z-index: 10;
       `;
-      emptyStateDiv.innerHTML = `<span>暂无数据</span>`;
+      emptyStateDiv.innerHTML = `<span>${$t("cards.empty")}</span>`;
 
       // 确保父容器有相对定位
       if (

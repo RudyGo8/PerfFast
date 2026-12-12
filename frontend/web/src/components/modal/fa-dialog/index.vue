@@ -19,14 +19,17 @@
       <div class="core-overlay-dialog__header">
         <span :id="titleId" :class="titleClass">{{ title }}</span>
         <div class="core-overlay-dialog__actions">
-          <ElTooltip :content="fullscreen ? '还原' : '全屏'" placement="top">
+          <ElTooltip
+            :content="fullscreen ? t('shared.modal.restore') : t('common.fullscreen')"
+            placement="top"
+          >
             <FaIconButton
               class="core-overlay-icon-btn"
               :icon="fullscreen ? 'ri:fullscreen-exit-line' : 'ri:fullscreen-fill'"
               @click="fullscreen = !fullscreen"
             />
           </ElTooltip>
-          <ElTooltip content="关闭" placement="top">
+          <ElTooltip :content="t('common.close')" placement="top">
             <FaIconButton class="core-overlay-icon-btn" icon="ri:close-line" @click="close" />
           </ElTooltip>
         </div>
@@ -40,11 +43,11 @@
       <div class="fa-dialog-footer" :style="'padding-right: var(--el-dialog-padding-primary)'">
         <!-- detail 模式仅显示关闭按钮，emit close 以区分语义 -->
         <ElButton v-if="formMode === 'detail'" type="primary" @click="emit('close')">
-          关闭
+          {{ t("common.close") }}
         </ElButton>
         <template v-else>
           <ElButton type="primary" plain @click="emit('cancel')">
-            {{ cancelText }}
+            {{ cancelText ?? t("common.cancel") }}
           </ElButton>
           <!-- 创建模式支持"提交并继续添加" -->
           <ElButton
@@ -53,10 +56,10 @@
             :loading="confirmLoading"
             @click="emit('submitAndContinue')"
           >
-            提交并继续添加
+            {{ t("table.form.submitAndContinue") }}
           </ElButton>
           <ElButton type="primary" :loading="confirmLoading" @click="emit('confirm')">
-            {{ confirmText }}
+            {{ confirmText ?? t("common.confirm") }}
           </ElButton>
         </template>
       </div>
@@ -100,10 +103,10 @@ interface Props {
   alignCenter?: boolean;
 }
 
+const { t } = useI18n();
+
 const props = withDefaults(defineProps<Props>(), {
   draggable: true,
-  confirmText: "确定",
-  cancelText: "取消",
   showSubmitAndContinue: false,
   closeOnClickModal: true,
   closeOnPressEscape: true,

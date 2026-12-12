@@ -1,30 +1,30 @@
 <template>
   <div class="cron-selector">
     <ElTabs v-model="activeTab" type="border-card">
-      <ElTabPane name="秒" label="秒">
+      <ElTabPane name="秒" :label="t('shared.others.cron.tabSecond')">
         <ElRadioGroup v-model="fields.second.mode">
-          <ElRadio value="every">每秒 允许的通配符[,-*/]</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everySecond") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFrom") }}</span>
               <ElInput v-model="fields.second.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeTo") }}</span>
               <ElInput v-model="fields.second.rangeEnd" class="w-15! mr-2" />
-              <span>秒</span>
+              <span>{{ t("shared.others.cron.unitSecond") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="step">
             <div class="flex items-center">
-              <span class="mr-2">从</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFrom") }}</span>
               <ElInput v-model="fields.second.stepFrom" class="w-15! mr-2" />
-              <span class="mr-2">秒开始，每</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFromSecond") }}</span>
               <ElInput v-model="fields.second.stepInterval" class="w-15! mr-2" />
-              <span>秒执行一次</span>
+              <span>{{ t("shared.others.cron.stepEverySecond") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.second.specified"
                 :disabled="fields.second.mode !== 'specify'"
@@ -36,30 +36,30 @@
         </ElRadioGroup>
       </ElTabPane>
 
-      <ElTabPane name="分钟" label="分钟">
+      <ElTabPane name="分钟" :label="t('shared.others.cron.tabMinute')">
         <ElRadioGroup v-model="fields.minute.mode">
-          <ElRadio value="every">每分钟 允许的通配符[,-*/]</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everyMinute") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFrom") }}</span>
               <ElInput v-model="fields.minute.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeTo") }}</span>
               <ElInput v-model="fields.minute.rangeEnd" class="w-15! mr-2" />
-              <span>分钟</span>
+              <span>{{ t("shared.others.cron.unitMinute") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="step">
             <div class="flex items-center">
-              <span class="mr-2">从</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFrom") }}</span>
               <ElInput v-model="fields.minute.stepFrom" class="w-15! mr-2" />
-              <span class="mr-2">分钟开始，每</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFromMinute") }}</span>
               <ElInput v-model="fields.minute.stepInterval" class="w-15! mr-2" />
-              <span>分钟执行一次</span>
+              <span>{{ t("shared.others.cron.stepEveryMinute") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.minute.specified"
                 :disabled="fields.minute.mode !== 'specify'"
@@ -71,30 +71,30 @@
         </ElRadioGroup>
       </ElTabPane>
 
-      <ElTabPane name="小时" label="小时">
+      <ElTabPane name="小时" :label="t('shared.others.cron.tabHour')">
         <ElRadioGroup v-model="fields.hour.mode">
-          <ElRadio value="every">每小时 允许的通配符[,-*/]</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everyHour") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFrom") }}</span>
               <ElInput v-model="fields.hour.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeTo") }}</span>
               <ElInput v-model="fields.hour.rangeEnd" class="w-15! mr-2" />
-              <span>小时</span>
+              <span>{{ t("shared.others.cron.unitHour") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="step">
             <div class="flex items-center">
-              <span class="mr-2">从</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFrom") }}</span>
               <ElInput v-model="fields.hour.stepFrom" class="w-15! mr-2" />
-              <span class="mr-2">小时开始，每</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFromHour") }}</span>
               <ElInput v-model="fields.hour.stepInterval" class="w-15! mr-2" />
-              <span>小时执行一次</span>
+              <span>{{ t("shared.others.cron.stepEveryHour") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.hour.specified"
                 :disabled="fields.hour.mode !== 'specify'"
@@ -106,39 +106,39 @@
         </ElRadioGroup>
       </ElTabPane>
 
-      <ElTabPane name="日" label="日">
+      <ElTabPane name="日" :label="t('shared.others.cron.tabDay')">
         <ElRadioGroup v-model="fields.day.mode">
-          <ElRadio value="every">每日 允许的通配符[,-*/]</ElRadio>
-          <ElRadio value="any">不指定</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everyDay") }}</ElRadio>
+          <ElRadio value="any">{{ t("shared.others.cron.notSpecified") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFrom") }}</span>
               <ElInput v-model="fields.day.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeTo") }}</span>
               <ElInput v-model="fields.day.rangeEnd" class="w-15! mr-2" />
-              <span>日</span>
+              <span>{{ t("shared.others.cron.unitDay") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="step">
             <div class="flex items-center">
-              <span class="mr-2">从</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFrom") }}</span>
               <ElInput v-model="fields.day.stepFrom" class="w-15! mr-2" />
-              <span class="mr-2">日开始，每</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFromDay") }}</span>
               <ElInput v-model="fields.day.stepInterval" class="w-15! mr-2" />
-              <span>日执行一次</span>
+              <span>{{ t("shared.others.cron.stepEveryDay") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="lastWeekday">
             <div class="flex items-center">
-              <span class="mr-2">每月</span>
+              <span class="mr-2">{{ t("shared.others.cron.nearestWorkdayPrefix") }}</span>
               <ElInput v-model="fields.day.extra" class="w-15! mr-2" />
-              <span>号最近的那个工作日</span>
+              <span>{{ t("shared.others.cron.nearestWorkdaySuffix") }}</span>
             </div>
           </ElRadio>
-          <ElRadio value="last">本月最后一天</ElRadio>
+          <ElRadio value="last">{{ t("shared.others.cron.lastDayOfMonth") }}</ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.day.specified"
                 :disabled="fields.day.mode !== 'specify'"
@@ -150,31 +150,31 @@
         </ElRadioGroup>
       </ElTabPane>
 
-      <ElTabPane name="月" label="月">
+      <ElTabPane name="月" :label="t('shared.others.cron.tabMonth')">
         <ElRadioGroup v-model="fields.month.mode">
-          <ElRadio value="every">每月 允许的通配符[,-*/]</ElRadio>
-          <ElRadio value="any">不指定</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everyMonth") }}</ElRadio>
+          <ElRadio value="any">{{ t("shared.others.cron.notSpecified") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFrom") }}</span>
               <ElInput v-model="fields.month.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeTo") }}</span>
               <ElInput v-model="fields.month.rangeEnd" class="w-15! mr-2" />
-              <span>月</span>
+              <span>{{ t("shared.others.cron.unitMonth") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="step">
             <div class="flex items-center">
-              <span class="mr-2">从</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFrom") }}</span>
               <ElInput v-model="fields.month.stepFrom" class="w-15! mr-2" />
-              <span class="mr-2">月开始，每</span>
+              <span class="mr-2">{{ t("shared.others.cron.stepFromMonth") }}</span>
               <ElInput v-model="fields.month.stepInterval" class="w-15! mr-2" />
-              <span>月执行一次</span>
+              <span>{{ t("shared.others.cron.stepEveryMonth") }}</span>
             </div>
           </ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.month.specified"
                 :disabled="fields.month.mode !== 'specify'"
@@ -186,35 +186,35 @@
         </ElRadioGroup>
       </ElTabPane>
 
-      <ElTabPane name="周" label="周">
+      <ElTabPane name="周" :label="t('shared.others.cron.tabWeek')">
         <ElRadioGroup v-model="fields.week.mode">
-          <ElRadio value="every">每周 允许的通配符[,-*/]</ElRadio>
-          <ElRadio value="any">不指定</ElRadio>
+          <ElRadio value="every">{{ t("shared.others.cron.everyWeek") }}</ElRadio>
+          <ElRadio value="any">{{ t("shared.others.cron.notSpecified") }}</ElRadio>
           <ElRadio value="range">
             <div class="flex items-center">
-              <span class="mr-2">周期从星期</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeFromWeekday") }}</span>
               <ElInput v-model="fields.week.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">到星期</span>
+              <span class="mr-2">{{ t("shared.others.cron.rangeToWeekday") }}</span>
               <ElInput v-model="fields.week.rangeEnd" class="w-15! mr-2" />
             </div>
           </ElRadio>
           <ElRadio value="nthWeek">
             <div class="flex items-center">
-              <span class="mr-2">第</span>
+              <span class="mr-2">{{ t("shared.others.cron.nthWeekPrefix") }}</span>
               <ElInput v-model="fields.week.rangeStart" class="w-15! mr-2" />
-              <span class="mr-2">周的星期</span>
+              <span class="mr-2">{{ t("shared.others.cron.nthWeekMid") }}</span>
               <ElInput v-model="fields.week.rangeEnd" class="w-15! mr-2" />
             </div>
           </ElRadio>
           <ElRadio value="lastWeek">
             <div class="flex items-center">
-              <span class="mr-2">本月最后一个星期</span>
+              <span class="mr-2">{{ t("shared.others.cron.lastWeekOfMonth") }}</span>
               <ElInput v-model="fields.week.extra" class="w-15! mr-2" />
             </div>
           </ElRadio>
           <ElRadio value="specify">
             <div class="flex items-center">
-              <span class="mr-2">指定</span>
+              <span class="mr-2">{{ t("shared.others.cron.specify") }}</span>
               <ElCheckboxGroup
                 v-model="fields.week.specified"
                 :disabled="fields.week.mode !== 'specify'"
@@ -229,15 +229,21 @@
 
     <div class="cron-preview">
       <div class="flex items-center gap-2">
-        <span class="text-xs text-(--el-text-color-secondary)">Cron 表达式：</span>
+        <span class="text-xs text-(--el-text-color-secondary)">{{
+          t("shared.others.cron.exprLabel")
+        }}</span>
         <code class="text-sm font-mono">{{ cron }}</code>
       </div>
       <div class="flex items-center gap-2">
-        <span class="text-xs text-(--el-text-color-secondary)">说明：</span>
+        <span class="text-xs text-(--el-text-color-secondary)">{{
+          t("shared.others.cron.descLabel")
+        }}</span>
         <span class="text-sm text-(--el-color-primary)">{{ cronDesc }}</span>
       </div>
       <div class="flex items-center gap-2">
-        <span class="text-xs text-(--el-text-color-secondary)">下次执行：</span>
+        <span class="text-xs text-(--el-text-color-secondary)">{{
+          t("shared.others.cron.nextRunLabel")
+        }}</span>
         <span class="text-sm">{{ nextRun || "—" }}</span>
       </div>
     </div>
@@ -248,6 +254,8 @@
 import { computed, nextTick, ref, watch } from "vue";
 import cronParser from "cron-parser";
 import dayjs from "dayjs";
+
+const { t } = useI18n();
 
 interface FieldState {
   mode: string;
@@ -342,45 +350,79 @@ const cron = computed(() => {
 
 const cronDesc = computed(() => {
   const { second, minute, hour, day, month, week } = fields.value;
-  const W = ["", "周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const W = [
+    "",
+    t("shared.others.cron.weekSun"),
+    t("shared.others.cron.weekMon"),
+    t("shared.others.cron.weekTue"),
+    t("shared.others.cron.weekWed"),
+    t("shared.others.cron.weekThu"),
+    t("shared.others.cron.weekFri"),
+    t("shared.others.cron.weekSat"),
+  ];
 
   // 层级: 年 -> 月 -> 日/周 -> 时 -> 分 -> 秒
   const parts: string[] = [];
-  parts.push("每年");
+  parts.push(t("shared.others.cron.descEveryYear"));
 
   // 月
   if (month.mode === "specify" && month.specified.length)
-    parts.push(`${month.specified.join("、")}月`);
-  else parts.push("每月");
+    parts.push(
+      t("shared.others.cron.descMonths", {
+        list: month.specified.join(t("shared.others.cron.listSep")),
+      })
+    );
+  else parts.push(t("shared.others.cron.descEveryMonth"));
 
   // 日/周
-  if (day.mode === "specify") parts.push(`${day.specified.join("、")}号`);
-  else if (day.mode === "last") parts.push("最后一天");
-  else if (day.mode === "lastWeekday") parts.push(`${day.extra}号最近工作日`);
-  else if (week.mode === "specify") parts.push(week.specified.map((v) => W[+v] || v).join("、"));
+  if (day.mode === "specify")
+    parts.push(
+      t("shared.others.cron.descDays", {
+        list: day.specified.join(t("shared.others.cron.listSep")),
+      })
+    );
+  else if (day.mode === "last") parts.push(t("shared.others.cron.descLastDay"));
+  else if (day.mode === "lastWeekday")
+    parts.push(t("shared.others.cron.descNearestWorkday", { day: day.extra }));
+  else if (week.mode === "specify")
+    parts.push(week.specified.map((v) => W[+v] || v).join(t("shared.others.cron.listSep")));
   else if (week.mode === "range")
-    parts.push(`${W[+week.rangeStart] || ""}至${W[+week.rangeEnd] || ""}`);
-  else if (week.mode === "lastWeek") parts.push(`最后一个${W[+week.extra] || ""}`);
-  else if (week.mode === "every") parts.push(day.mode === "any" ? "每周" : "每天");
-  else parts.push("每天");
+    parts.push(
+      t("shared.others.cron.descWeekRange", {
+        from: W[+week.rangeStart] || "",
+        to: W[+week.rangeEnd] || "",
+      })
+    );
+  else if (week.mode === "lastWeek")
+    parts.push(t("shared.others.cron.descLastWeekday", { day: W[+week.extra] || "" }));
+  else if (week.mode === "every")
+    parts.push(
+      day.mode === "any"
+        ? t("shared.others.cron.descEveryWeek")
+        : t("shared.others.cron.descEveryDay")
+    );
+  else parts.push(t("shared.others.cron.descEveryDay"));
 
   // 时
-  if (hour.mode === "every") parts.push("每时");
-  else if (hour.mode === "step") parts.push(`每${hour.stepInterval}时`);
+  if (hour.mode === "every") parts.push(t("shared.others.cron.descEveryHour"));
+  else if (hour.mode === "step")
+    parts.push(t("shared.others.cron.descHourStep", { n: hour.stepInterval }));
   else if (hour.mode === "specify" && hour.specified.length === 1)
-    parts.push(`${hour.specified[0]}时`);
+    parts.push(t("shared.others.cron.descHourAt", { n: hour.specified[0] }));
 
   // 分
-  if (minute.mode === "every") parts.push("每分");
-  else if (minute.mode === "step") parts.push(`每${minute.stepInterval}分`);
+  if (minute.mode === "every") parts.push(t("shared.others.cron.descEveryMinute"));
+  else if (minute.mode === "step")
+    parts.push(t("shared.others.cron.descMinuteStep", { n: minute.stepInterval }));
   else if (minute.mode === "specify" && minute.specified.length === 1)
-    parts.push(`${minute.specified[0]}分`);
+    parts.push(t("shared.others.cron.descMinuteAt", { n: minute.specified[0] }));
 
   // 秒
-  if (second.mode === "every") parts.push("每秒");
-  else if (second.mode === "step") parts.push(`每${second.stepInterval}秒`);
+  if (second.mode === "every") parts.push(t("shared.others.cron.descEverySecond"));
+  else if (second.mode === "step")
+    parts.push(t("shared.others.cron.descSecondStep", { n: second.stepInterval }));
   else if (second.mode === "specify" && second.specified.length === 1)
-    parts.push(`${second.specified[0]}秒`);
+    parts.push(t("shared.others.cron.descSecondAt", { n: second.specified[0] }));
 
   return parts.join(" ");
 });
@@ -469,7 +511,7 @@ function calcNextRun(expr: string) {
     });
     nextRun.value = dayjs(interval.next().toDate()).format("YYYY-MM-DD HH:mm:ss");
   } catch {
-    nextRun.value = "无效表达式";
+    nextRun.value = t("shared.others.cron.invalidExpr");
   }
 }
 

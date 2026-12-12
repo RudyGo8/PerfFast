@@ -18,7 +18,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -53,7 +53,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -135,6 +135,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
+const { t } = useI18n();
 const userStore = useUserStore();
 
 type PositionSearchForm = {
@@ -174,21 +175,21 @@ function buildPositionRowActions(
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.position.actionDetail"),
       artType: "view",
       perm: "module_system:position:detail",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       perm: "module_system:position:update",
       run: () => ctx.onEdit(row.id!),
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_system:position:delete",
       run: () => ctx.onDelete(row.id!, row.name ?? ""),
@@ -221,25 +222,25 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.position.enabled"), value: 0 },
+  { label: t("module_system.position.disabled"), value: 1 },
 ] as const;
 
 const positionSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "岗位名称",
+    label: t("module_system.position.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入岗位名称",
+    placeholder: t("module_system.position.namePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_system.position.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.position.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -285,48 +286,64 @@ const {
     },
     columnsFactory: resolveStatusColumns<PositionTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "name", label: "岗位名称", minWidth: 100, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
+      {
+        prop: "name",
+        label: t("module_system.position.name"),
+        minWidth: 100,
+        showOverflowTooltip: true,
+      },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.position.status"),
         width: 88,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_system.position.enabled") },
+          1: { type: "danger", text: t("module_system.position.disabled") },
         },
       },
-      { prop: "order", label: "岗位排序", width: 100, align: "right", showOverflowTooltip: true },
-      { prop: "description", label: "描述", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "order",
+        label: t("module_system.position.orderCol"),
+        width: 100,
+        align: "right",
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "description",
+        label: t("module_system.position.description"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.position.createdTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_system.position.updatedTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "created_id",
-        label: "创建人",
+        label: t("module_system.position.createdBy"),
         minWidth: 100,
         formatter: (row: PositionTable) => row.created_by?.name ?? "—",
       },
       {
         prop: "updated_id",
-        label: "更新人",
+        label: t("module_system.position.updatedBy"),
         minWidth: 100,
         formatter: (row: PositionTable) => row.updated_by?.name ?? "—",
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("orgMapping.operation"),
         width: 200,
         fixed: "right",
         align: "center",
@@ -362,20 +379,23 @@ const detailFormData = ref<PositionTable>({});
 
 const positionDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "岗位名称", prop: "name" },
-    { label: "排序", prop: "order" },
+    { label: t("module_system.position.name"), prop: "name" },
+    { label: t("module_system.position.order"), prop: "order" },
     {
-      label: "状态",
+      label: t("module_system.position.status"),
       prop: "status",
       tag: {
-        map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+        map: {
+          0: { type: "success", text: t("module_system.position.enabled") },
+          1: { type: "danger", text: t("module_system.position.disabled") },
+        },
       },
     },
-    { label: "创建人", prop: "created_by.name" },
-    { label: "更新人", prop: "updated_by.name" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
-    { label: "描述", prop: "description", span: 4 },
+    { label: t("module_system.position.createdBy"), prop: "created_by.name" },
+    { label: t("module_system.position.updatedBy"), prop: "updated_by.name" },
+    { label: t("module_system.position.createdTime"), prop: "created_time" },
+    { label: t("module_system.position.updatedTime"), prop: "updated_time" },
+    { label: t("module_system.position.description"), prop: "description", span: 4 },
   ];
 
 const formData = ref<PositionForm>({
@@ -390,10 +410,12 @@ const formData = ref<PositionForm>({
 const { dialogVisible } = useCrudDialog();
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入岗位名称", trigger: "blur" }],
-  code: [{ required: true, message: "请输入岗位编码", trigger: "blur" }],
-  order: [{ required: true, message: "请输入岗位排序", trigger: "blur" }],
-  status: [{ required: true, message: "请选择岗位状态", trigger: "blur" }],
+  name: [{ required: true, message: t("module_system.position.namePlaceholder"), trigger: "blur" }],
+  code: [{ required: true, message: t("module_system.position.codePlaceholder"), trigger: "blur" }],
+  order: [
+    { required: true, message: t("module_system.position.orderPlaceholder"), trigger: "blur" },
+  ],
+  status: [{ required: true, message: t("module_system.position.statusRule"), trigger: "blur" }],
 });
 
 const initialFormData: PositionForm = {
@@ -419,7 +441,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     detailApi: PositionAPI.detailPosition,
     createApi: PositionAPI.createPosition,
     updateApi: PositionAPI.updatePosition,
-    titles: { create: "新增岗位", update: "修改岗位", detail: "岗位详情" },
+    titles: {
+      create: t("module_system.position.titleCreate"),
+      update: t("module_system.position.titleUpdate"),
+      detail: t("module_system.position.titleDetail"),
+    },
     detailFormData,
     onCreateSuccess: async () => {
       await refreshCreate();
@@ -443,40 +469,40 @@ async function handleAdd() {
 
 const positionDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "岗位名称",
+    label: t("module_system.position.name"),
     key: "name",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入岗位名称", maxlength: 50 },
+    props: { placeholder: t("module_system.position.namePlaceholder"), maxlength: 50 },
   },
   {
-    label: "岗位编码",
+    label: t("module_system.position.code"),
     key: "code",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入岗位编码", maxlength: 64 },
+    props: { placeholder: t("module_system.position.codePlaceholder"), maxlength: 64 },
   },
   {
-    label: "排序",
+    label: t("module_system.position.order"),
     key: "order",
     type: "number",
     span: 24,
     props: { controlsPosition: "right", min: 1 },
   },
   {
-    label: "状态",
+    label: t("module_system.position.status"),
     key: "status",
     type: "radiogroup",
     span: 24,
     props: {
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_system.position.enabled"), value: 0 },
+        { label: t("module_system.position.disabled"), value: 1 },
       ],
     },
   },
   {
-    label: "描述",
+    label: t("module_system.position.description"),
     key: "description",
     type: "input",
     span: 24,
@@ -485,7 +511,7 @@ const positionDialogFormItems = computed<FormItem[]>(() => [
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.position.descriptionPlaceholder"),
     },
   },
 ]);
@@ -511,7 +537,7 @@ async function onResetSearch() {
 
 async function deletePositionRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.position.msgConfirmDelete", { name }));
     await PositionAPI.deletePosition([id]);
     await userStore.getUserInfo();
     faTableRef.value?.elTableRef?.clearSelection();
@@ -544,7 +570,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.position.msgSelectData"));
     return;
   }
   try {

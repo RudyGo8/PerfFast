@@ -31,7 +31,13 @@
           </div>
         </div>
         <div class="flex items-center h-full max-w-40 flex-1">
-          <div ref="chartRef" class="h-30 w-full"></div>
+          <FaRingChart
+            height="7.5rem"
+            :data="chartData"
+            :radius="radius"
+            :show-legend="false"
+            :show-tooltip="false"
+          />
         </div>
       </div>
     </div>
@@ -39,8 +45,8 @@
 </template>
 
 <script setup lang="ts">
-import { type EChartsOption } from "@/plugins/echarts";
-import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
+import { computed } from "vue";
+import { useChartOps } from "@/hooks/core/useChart";
 
 defineOptions({ name: "FaDonutChartCard" });
 
@@ -69,7 +75,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   height: 9,
-  radius: () => ["70%", "90%"],
   data: () => [0, 0],
 });
 
@@ -77,48 +82,12 @@ const formatNumber = (num: number) => {
   return num.toLocaleString();
 };
 
-// 使用新的图表组件抽象
-const { chartRef } = useChartComponent({
-  props: {
-    height: `${props.height}rem`,
-    loading: false,
-    isEmpty: props.data.every((val) => val === 0),
+const chartData = computed(() => [
+  {
+    name: props.currentValue ?? "",
+    value: props.data[0],
+    itemStyle: { color: props.color || useChartOps().themeColor },
   },
-  checkEmpty: () => props.data.every((val) => val === 0),
-  watchSources: [
-    () => props.data,
-    () => props.color,
-    () => props.radius,
-    () => props.currentValue,
-    () => props.previousValue,
-  ],
-  generateOptions: (): EChartsOption => {
-    const computedColor = props.color || useChartOps().themeColor;
-
-    return {
-      series: [
-        {
-          type: "pie",
-          radius: props.radius,
-          avoidLabelOverlap: false,
-          label: {
-            show: false,
-          },
-          data: [
-            {
-              value: props.data[0],
-              name: props.currentValue,
-              itemStyle: { color: computedColor },
-            },
-            {
-              value: props.data[1],
-              name: props.previousValue,
-              itemStyle: { color: "#e6e8f7" },
-            },
-          ],
-        },
-      ],
-    };
-  },
-});
+  { name: props.previousValue ?? "", value: props.data[1], itemStyle: { color: "#e6e8f7" } },
+]);
 </script>

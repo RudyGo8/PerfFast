@@ -9,7 +9,9 @@
       class="param-field-label w-28 shrink-0 text-sm font-medium leading-9 text-right text-(--el-text-color-regular)"
     >
       {{ label }}
-      <ElTag v-if="modified" size="small" type="warning" class="ml-0.5">已修改</ElTag>
+      <ElTag v-if="modified" size="small" type="warning" class="ml-0.5">{{
+        t("module_system.params.field.modified")
+      }}</ElTag>
     </div>
     <div class="param-field-control flex-1 min-w-0">
       <slot />
@@ -17,7 +19,7 @@
     <div class="param-field-actions shrink-0 flex flex-col gap-2">
       <ElButton text size="small" :disabled="!modified" @click="$emit('save')">
         <FaSvgIcon icon="ri:save-line" class="mr-0.5" />
-        保存
+        {{ t("common.save") }}
       </ElButton>
     </div>
   </FaCard>
@@ -25,6 +27,8 @@
 
 <script setup lang="ts">
 defineOptions({ name: "ParamFieldCard" });
+
+const { t } = useI18n();
 
 interface Props {
   label: string;

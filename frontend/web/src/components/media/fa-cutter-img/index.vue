@@ -23,10 +23,10 @@
         @error="onError"
       >
         <template #choose>
-          <ElButton type="primary" plain v-ripple>选择图片</ElButton>
+          <ElButton type="primary" plain v-ripple>{{ t("shared.media.chooseImage") }}</ElButton>
         </template>
         <template #cancel>
-          <ElButton type="danger" plain v-ripple>清除</ElButton>
+          <ElButton type="danger" plain v-ripple>{{ t("common.clear") }}</ElButton>
         </template>
         <template #confirm>
           <div ref="confirmElRef" />
@@ -43,7 +43,12 @@
           height: `${cutHeight}px`,
         }"
       >
-        <img v-if="temImgPath" class="preview-img" :src="temImgPath" alt="预览图" />
+        <img
+          v-if="temImgPath"
+          class="preview-img"
+          :src="temImgPath"
+          :alt="t('shared.media.previewImage')"
+        />
       </div>
       <div class="preview-actions">
         <ElButton
@@ -53,10 +58,10 @@
           v-ripple
           @click="handleDownload"
         >
-          下载图片
+          {{ t("shared.media.downloadImage") }}
         </ElButton>
         <ElButton type="primary" :disabled="!temImgPath" v-ripple @click="triggerCrop">
-          确定
+          {{ t("common.confirm") }}
         </ElButton>
       </div>
     </div>
@@ -67,8 +72,11 @@
 import { computed, onMounted, ref, watch } from "vue";
 import ImgCutter from "vue-img-cutter";
 import "vue-img-cutter/vue-img-cutter.css";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaCutterImg" });
+
+const { t } = useI18n();
 
 /* ============================================================
  * Props
@@ -140,7 +148,7 @@ const props = withDefaults(defineProps<FaCutterImgProps>(), {
   isModal: false,
   showChooseBtn: true,
   lockScroll: true,
-  modalTitle: "图片裁剪",
+  modalTitle: $t("shared.media.cropImage"),
   boxWidth: 800,
   boxHeight: 400,
   cutWidth: 200,

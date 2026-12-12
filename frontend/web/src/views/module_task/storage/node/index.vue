@@ -17,7 +17,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -47,7 +47,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -71,14 +71,24 @@
             <span>{{ protocolLabel((row as unknown as SourceTable)?.protocol) }}</span>
           </template>
           <template #is_default="{ row }">
-            <FaStatusTag v-if="row?.is_default" type="success" label="默认" />
-            <FaStatusTag v-else type="info" label="否" />
+            <FaStatusTag
+              v-if="row?.is_default"
+              type="success"
+              :label="t('module_task.storage.node.default')"
+            />
+            <FaStatusTag v-else type="info" :label="t('module_task.storage.node.no')" />
           </template>
           <template #is_secure="{ row }">
-            <span>{{ row?.is_secure ? "是" : "否" }}</span>
+            <span>{{
+              row?.is_secure ? t("module_task.storage.node.yes") : t("module_task.storage.node.no")
+            }}</span>
           </template>
           <template #has_password="{ row }">
-            <span>{{ row?.has_password ? "已配置" : "未配置" }}</span>
+            <span>{{
+              row?.has_password
+                ? t("module_task.storage.node.configured")
+                : t("module_task.storage.node.notConfigured")
+            }}</span>
           </template>
         </FaDescriptions>
       </template>
@@ -109,8 +119,12 @@
               <ElCollapseItem name="advanced">
                 <template #title>
                   <div class="flex items-center gap-2">
-                    <span class="text-sm font-medium text-gray-800">SDK 高级设置</span>
-                    <ElTag size="small" type="info" effect="plain">留空使用 SDK 默认值</ElTag>
+                    <span class="text-sm font-medium text-gray-800">{{
+                      t("module_task.storage.node.advancedTitle")
+                    }}</span>
+                    <ElTag size="small" type="info" effect="plain">{{
+                      t("module_task.storage.node.advancedTip")
+                    }}</ElTag>
                   </div>
                 </template>
                 <ElRow :gutter="16">
@@ -124,14 +138,22 @@
                     <ElInput
                       v-if="field.type === 'text'"
                       :model-value="(formData.advanced_config?.[field.key] as string) ?? ''"
-                      :placeholder="`默认：${field.default ?? '-'}`"
+                      :placeholder="
+                        t('module_task.storage.node.advancedDefault', {
+                          value: field.default ?? '-',
+                        })
+                      "
                       clearable
                       @update:model-value="setAdvancedValue(field.key, $event)"
                     />
                     <ElInputNumber
                       v-else-if="field.type === 'number'"
                       :model-value="(formData.advanced_config?.[field.key] as number) ?? undefined"
-                      :placeholder="`默认：${field.default ?? '-'}`"
+                      :placeholder="
+                        t('module_task.storage.node.advancedDefault', {
+                          value: field.default ?? '-',
+                        })
+                      "
                       controls-position="right"
                       class="w-full"
                       @update:model-value="setAdvancedValue(field.key, $event)"
@@ -140,14 +162,18 @@
                       v-else-if="field.type === 'boolean'"
                       :model-value="Boolean(formData.advanced_config?.[field.key])"
                       inline-prompt
-                      active-text="开"
-                      inactive-text="关"
+                      :active-text="t('module_task.storage.node.switchOn')"
+                      :inactive-text="t('module_task.storage.node.switchOff')"
                       @update:model-value="setAdvancedValue(field.key, $event)"
                     />
                     <ElSelect
                       v-else
                       :model-value="(formData.advanced_config?.[field.key] as string) ?? ''"
-                      :placeholder="`默认：${field.default ?? '-'}`"
+                      :placeholder="
+                        t('module_task.storage.node.advancedDefault', {
+                          value: field.default ?? '-',
+                        })
+                      "
                       clearable
                       class="w-full"
                       @update:model-value="setAdvancedValue(field.key, $event)"
@@ -167,18 +193,22 @@
           class="fa-dialog-footer"
           style="padding-right: var(--el-dialog-padding-primary)"
         >
-          <ElButton type="primary" @click="handleCloseDialog">关闭</ElButton>
+          <ElButton type="primary" @click="handleCloseDialog">{{ t("common.close") }}</ElButton>
         </div>
         <div
           v-else
           class="fa-dialog-footer"
           style="padding-right: var(--el-dialog-padding-primary)"
         >
-          <ElButton :loading="testing" style="margin-right: auto" @click="handleTestConfig"
-            >测试连接</ElButton
-          >
-          <ElButton type="primary" plain @click="handleCloseDialog">取消</ElButton>
-          <ElButton type="primary" :loading="submitLoading" @click="handleSubmit">确定</ElButton>
+          <ElButton :loading="testing" style="margin-right: auto" @click="handleTestConfig">{{
+            t("module_task.storage.node.testConnection")
+          }}</ElButton>
+          <ElButton type="primary" plain @click="handleCloseDialog">{{
+            t("common.cancel")
+          }}</ElButton>
+          <ElButton type="primary" :loading="submitLoading" @click="handleSubmit">{{
+            t("common.confirm")
+          }}</ElButton>
         </div>
       </template>
     </FaDialog>
@@ -202,6 +232,8 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 
+const { t } = useI18n();
+
 defineOptions({
   name: "WorkflowNode",
   inheritAttrs: false,
@@ -215,20 +247,20 @@ const PROTOCOL_LABELS: Record<string, string> = {
   ftps: "FTPS",
   sftp: "SFTP",
   s3: "S3",
-  obs: "OBS(华为云)",
-  oss: "OSS(阿里云)",
-  cos: "COS(腾讯云)",
-  local: "本地目录",
+  obs: t("module_task.storage.node.protocol.obs"),
+  oss: t("module_task.storage.node.protocol.oss"),
+  cos: t("module_task.storage.node.protocol.cos"),
+  local: t("module_task.storage.node.protocol.local"),
 };
 const PROTOCOL_OPTIONS = ref([
   { label: "FTP", value: "ftp" },
   { label: "FTPS", value: "ftps" },
   { label: "SFTP", value: "sftp" },
   { label: "S3", value: "s3" },
-  { label: "OBS(华为云)", value: "obs" },
-  { label: "OSS(阿里云)", value: "oss" },
-  { label: "COS(腾讯云)", value: "cos" },
-  { label: "本地目录", value: "local" },
+  { label: t("module_task.storage.node.protocol.obs"), value: "obs" },
+  { label: t("module_task.storage.node.protocol.oss"), value: "oss" },
+  { label: t("module_task.storage.node.protocol.cos"), value: "cos" },
+  { label: t("module_task.storage.node.protocol.local"), value: "local" },
 ]);
 async function loadProtocols() {
   const { data } = await NodeAPI.getProtocols();
@@ -241,21 +273,21 @@ async function loadProtocols() {
 void loadProtocols();
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_task.storage.node.statusOption.enabled"), value: 0 },
+  { label: t("module_task.storage.node.statusOption.disabled"), value: 1 },
 ] as const;
 
 const ENCRYPT_OPTIONS = [
-  { label: "只要求明文", value: 0 },
-  { label: "显式TLS(可用时)", value: 1 },
-  { label: "要求显式TLS", value: 2 },
-  { label: "要求隐式TLS", value: 3 },
+  { label: t("module_task.storage.node.encryptOption.plain"), value: 0 },
+  { label: t("module_task.storage.node.encryptOption.explicitOptional"), value: 1 },
+  { label: t("module_task.storage.node.encryptOption.explicitRequired"), value: 2 },
+  { label: t("module_task.storage.node.encryptOption.implicitRequired"), value: 3 },
 ] as const;
 
 const CONNECTION_MODE_OPTIONS = [
-  { label: "默认", value: 0 },
-  { label: "主动 (PORT)", value: 1 },
-  { label: "被动 (PASV)", value: 2 },
+  { label: t("module_task.storage.node.default"), value: 0 },
+  { label: t("module_task.storage.node.connModeOption.active"), value: 1 },
+  { label: t("module_task.storage.node.connModeOption.passive"), value: 2 },
 ] as const;
 
 // 各对象存储协议的区域字典（切换协议时自动带出默认区域）
@@ -335,7 +367,7 @@ function buildSourceRowActions(
   return [
     {
       key: "open",
-      label: "打开",
+      label: t("module_task.storage.shared.open"),
       artType: "view",
       icon: "ri:folder-open-line",
       iconColor: "var(--el-color-success)",
@@ -343,7 +375,7 @@ function buildSourceRowActions(
     },
     {
       key: "test",
-      label: "测试连接",
+      label: t("module_task.storage.node.testConnection"),
       artType: "view",
       icon: "ri:link",
       iconColor: "var(--el-color-primary)",
@@ -352,14 +384,14 @@ function buildSourceRowActions(
     },
     {
       key: "detail",
-      label: "详情",
+      label: t("module_task.storage.node.action.detail"),
       artType: "view",
       perm: "module_task:storage:node:query",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_task:storage:node:update",
@@ -367,7 +399,7 @@ function buildSourceRowActions(
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_task:storage:node:delete",
@@ -401,30 +433,30 @@ const searchBarRules: Record<string, unknown> = {};
 
 const sourceSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "存储名称",
+    label: t("module_task.storage.node.label.storageName"),
     key: "name",
     type: "input",
-    placeholder: "请输入存储名称",
+    placeholder: t("module_task.storage.node.placeholder.storageName"),
     clearable: true,
     span: 6,
   },
   {
-    label: "协议",
+    label: t("module_task.storage.node.label.protocol"),
     key: "protocol",
     type: "select",
     props: {
-      placeholder: "请选择协议",
+      placeholder: t("module_task.storage.node.placeholder.protocol"),
       options: PROTOCOL_OPTIONS.value,
       clearable: true,
     },
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_task.storage.node.label.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_task.storage.node.placeholder.status"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -442,7 +474,7 @@ const createLoading = ref(false);
 
 async function deleteSourceRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_task.storage.shared.deleteConfirm", { name }));
   } catch {
     return; // 用户取消
   }
@@ -481,29 +513,42 @@ const detailFormData = ref<SourceTable>({} as SourceTable);
 
 const sourceDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "存储源名称", prop: "name" },
-    { label: "协议", prop: "protocol", slot: "protocol" },
-    { label: "主机地址", prop: "host" },
-    { label: "端口", prop: "port" },
-    { label: "用户名", prop: "username" },
-    { label: "密码", prop: "has_password", slot: "has_password" },
-    { label: "Bucket", prop: "bucket" },
-    { label: "端点地址", prop: "endpoint" },
-    { label: "区域", prop: "region" },
-    { label: "路径前缀", prop: "path_prefix" },
-    { label: "分片大小(MB)", prop: "multipart_part_size" },
-    { label: "分片并发", prop: "multipart_concurrency" },
-    { label: "内存预算(MB)", prop: "multipart_memory_budget" },
-    { label: "TLS(FTPS)", prop: "is_secure", slot: "is_secure" },
-    { label: "默认存储源", prop: "is_default", slot: "is_default" },
+    { label: t("module_task.storage.node.label.name"), prop: "name" },
+    { label: t("module_task.storage.node.label.protocol"), prop: "protocol", slot: "protocol" },
+    { label: t("module_task.storage.node.label.host"), prop: "host" },
+    { label: t("module_task.storage.node.label.port"), prop: "port" },
+    { label: t("module_task.storage.node.label.username"), prop: "username" },
     {
-      label: "状态",
-      prop: "status",
-      tag: { map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } } },
+      label: t("module_task.storage.node.label.password"),
+      prop: "has_password",
+      slot: "has_password",
     },
-    { label: "备注", prop: "description" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: "Bucket", prop: "bucket" },
+    { label: t("module_task.storage.node.label.endpoint"), prop: "endpoint" },
+    { label: t("module_task.storage.node.label.region"), prop: "region" },
+    { label: t("module_task.storage.node.label.pathPrefix"), prop: "path_prefix" },
+    { label: t("module_task.storage.node.label.partSizeMb"), prop: "multipart_part_size" },
+    { label: t("module_task.storage.node.label.partConcurrency"), prop: "multipart_concurrency" },
+    { label: t("module_task.storage.node.label.memoryBudgetMb"), prop: "multipart_memory_budget" },
+    { label: "TLS(FTPS)", prop: "is_secure", slot: "is_secure" },
+    {
+      label: t("module_task.storage.node.label.isDefault"),
+      prop: "is_default",
+      slot: "is_default",
+    },
+    {
+      label: t("module_task.storage.node.label.status"),
+      prop: "status",
+      tag: {
+        map: {
+          0: { type: "success", text: t("module_task.storage.node.statusOption.enabled") },
+          1: { type: "danger", text: t("module_task.storage.node.statusOption.disabled") },
+        },
+      },
+    },
+    { label: t("module_task.storage.node.label.remark"), prop: "description" },
+    { label: t("module_task.storage.node.label.createdAt"), prop: "created_time" },
+    { label: t("module_task.storage.node.label.updatedAt"), prop: "updated_time" },
   ];
 
 const initialFormData: SourceForm = {
@@ -537,10 +582,20 @@ const formData = ref<SourceForm>({ ...initialFormData });
 
 // 主机地址仅非对象存储协议必填（对象存储用 endpoint 完整 URL）
 const rules = computed(() => ({
-  name: [{ required: true, message: "请输入存储源名称", trigger: "blur" }],
+  name: [
+    { required: true, message: t("module_task.storage.node.placeholder.name"), trigger: "blur" },
+  ],
   ...(isObjectStorageProtocol(formData.value.protocol)
     ? {}
-    : { host: [{ required: true, message: "请输入主机地址/根目录", trigger: "blur" }] }),
+    : {
+        host: [
+          {
+            required: true,
+            message: t("module_task.storage.node.placeholder.hostRequired"),
+            trigger: "blur",
+          },
+        ],
+      }),
 }));
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -557,7 +612,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     detailApi: NodeAPI.detailNode,
     createApi: NodeAPI.createNode,
     updateApi: NodeAPI.updateNode,
-    titles: { create: "新增存储源", update: "修改存储源", detail: "存储源详情" },
+    titles: {
+      create: t("module_task.storage.node.title.create"),
+      update: t("module_task.storage.node.title.update"),
+      detail: t("module_task.storage.node.title.detail"),
+    },
     detailFormData,
     onCreateSuccess: async () => {
       await refreshCreate();
@@ -625,19 +684,23 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
   const isFtp = isFtpLikeProtocol(p);
   const items: FormItem[] = [
     {
-      label: "存储源名称",
+      label: t("module_task.storage.node.label.name"),
       key: "name",
       type: "input",
       span: 12,
-      props: { placeholder: "请输入存储源名称", maxlength: 64, showWordLimit: true },
+      props: {
+        placeholder: t("module_task.storage.node.placeholder.name"),
+        maxlength: 64,
+        showWordLimit: true,
+      },
     },
     {
-      label: "协议",
+      label: t("module_task.storage.node.label.protocol"),
       key: "protocol",
       type: "select",
       span: 12,
       props: {
-        placeholder: "请选择协议",
+        placeholder: t("module_task.storage.node.placeholder.protocol"),
         options: PROTOCOL_OPTIONS.value,
         onChange: onProtocolChange,
       },
@@ -646,15 +709,15 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
   if (isObject) {
     items.push(
       {
-        label: "端点地址",
+        label: t("module_task.storage.node.label.endpoint"),
         key: "endpoint",
         type: "input",
         span: 12,
         props: {
           placeholder:
             p === "cos"
-              ? "完整接入点 URL（可留空，自动按区域拼接）"
-              : "完整接入点 URL，如 https://oss-cn-beijing.aliyuncs.com（必填）",
+              ? t("module_task.storage.node.placeholder.endpointOptional")
+              : t("module_task.storage.node.placeholder.endpointRequired"),
           maxlength: 255,
         },
       },
@@ -673,52 +736,70 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
         props: {
           type: "password",
           showPassword: true,
-          placeholder: "SecretKey (SK)，修改时留空则不修改",
+          placeholder: t("module_task.storage.node.placeholder.secretKey"),
         },
       },
       {
-        label: "桶名",
+        label: t("module_task.storage.node.label.bucketName"),
         key: "bucket",
         type: "input",
         span: 12,
-        props: { placeholder: "桶名 / 空间名（必填）", maxlength: 255 },
+        props: {
+          placeholder: t("module_task.storage.node.placeholder.bucketName"),
+          maxlength: 255,
+        },
       },
       {
-        label: "区域",
+        label: t("module_task.storage.node.label.region"),
         key: "region",
         type: "select",
         span: 12,
         props: {
-          placeholder: "请选择或输入区域",
+          placeholder: t("module_task.storage.node.placeholder.region"),
           options: regionDict[p]?.options ?? [],
           filterable: true,
           allowCreate: true,
         },
       },
       {
-        label: "路径前缀",
+        label: t("module_task.storage.node.label.pathPrefix"),
         key: "path_prefix",
         type: "input",
         span: 12,
-        props: { placeholder: "统一路径前缀(可选)", maxlength: 255 },
+        props: {
+          placeholder: t("module_task.storage.node.placeholder.pathPrefix"),
+          maxlength: 255,
+        },
       },
       // ── 分片传输参数（对象存储分片上传，每个端点独立配置） ──
       {
-        label: "分片大小",
+        label: t("module_task.storage.node.label.partSize"),
         key: "multipart_part_size",
         type: "number",
         span: 8,
-        props: { controlsPosition: "right", min: 5, max: 5000, step: 1, placeholder: "单片(MB)" },
+        props: {
+          controlsPosition: "right",
+          min: 5,
+          max: 5000,
+          step: 1,
+          placeholder: t("module_task.storage.node.placeholder.partSize"),
+        },
       },
       {
-        label: "分片并发",
+        label: t("module_task.storage.node.label.partConcurrency"),
         key: "multipart_concurrency",
         type: "number",
         span: 8,
-        props: { controlsPosition: "right", min: 1, max: 64, step: 1, placeholder: "路数" },
+        props: {
+          controlsPosition: "right",
+          min: 1,
+          max: 64,
+          step: 1,
+          placeholder: t("module_task.storage.node.placeholder.partConcurrency"),
+        },
       },
       {
-        label: "内存预算",
+        label: t("module_task.storage.node.label.memoryBudget"),
         key: "multipart_memory_budget",
         type: "number",
         span: 8,
@@ -728,17 +809,20 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
   } else {
     items.push(
       {
-        label: "主机地址",
+        label: t("module_task.storage.node.label.host"),
         key: "host",
         type: "input",
         span: 12,
         props: {
-          placeholder: p === "local" ? "本地目录根路径，如 /data/storage" : "主机地址或 IP",
+          placeholder:
+            p === "local"
+              ? t("module_task.storage.node.placeholder.hostLocal")
+              : t("module_task.storage.node.placeholder.host"),
           maxlength: 255,
         },
       },
       {
-        label: "端口",
+        label: t("module_task.storage.node.label.port"),
         key: "port",
         type: "number",
         span: 12,
@@ -746,59 +830,72 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
           controlsPosition: "right",
           min: 0,
           max: 65535,
-          placeholder: "留空使用协议默认端口",
+          placeholder: t("module_task.storage.node.placeholder.port"),
         },
       }
     );
     if (p !== "local") {
       items.push(
         {
-          label: "账号",
+          label: t("module_task.storage.node.label.account"),
           key: "username",
           type: "input",
           span: 12,
-          props: { placeholder: "账号（不填则为匿名）", maxlength: 255 },
+          props: { placeholder: t("module_task.storage.node.placeholder.account"), maxlength: 255 },
         },
         {
-          label: "密码",
+          label: t("module_task.storage.node.label.password"),
           key: "password",
           type: "input",
           span: 12,
-          props: { type: "password", showPassword: true, placeholder: "密码，修改时留空则不修改" },
+          props: {
+            type: "password",
+            showPassword: true,
+            placeholder: t("module_task.storage.node.placeholder.password"),
+          },
         },
         {
-          label: "路径前缀",
+          label: t("module_task.storage.node.label.pathPrefix"),
           key: "path_prefix",
           type: "input",
           span: 12,
-          props: { placeholder: "统一路径前缀(可选)", maxlength: 255 },
+          props: {
+            placeholder: t("module_task.storage.node.placeholder.pathPrefix"),
+            maxlength: 255,
+          },
         }
       );
     } else {
       items.push({
-        label: "路径前缀",
+        label: t("module_task.storage.node.label.pathPrefix"),
         key: "path_prefix",
         type: "input",
         span: 12,
-        props: { placeholder: "统一路径前缀(可选)", maxlength: 255 },
+        props: {
+          placeholder: t("module_task.storage.node.placeholder.pathPrefix"),
+          maxlength: 255,
+        },
       });
     }
     if (isFtp) {
       items.push(
         {
-          label: "传输模式",
+          label: t("module_task.storage.node.label.transferMode"),
           key: "connection_mode",
           type: "select",
           span: 12,
-          props: { placeholder: "请选择传输模式", options: CONNECTION_MODE_OPTIONS },
+          props: {
+            placeholder: t("module_task.storage.node.placeholder.transferMode"),
+            options: CONNECTION_MODE_OPTIONS,
+          },
         },
         {
-          label: "编码",
+          label: t("module_task.storage.node.label.encoding"),
           key: "encoding",
           type: "select",
           span: 12,
           props: {
-            placeholder: "请选择编码",
+            placeholder: t("module_task.storage.node.placeholder.encoding"),
             options: [
               { label: "UTF-8", value: "UTF-8" },
               { label: "GBK", value: "GBK" },
@@ -811,12 +908,12 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
     }
     if (p === "ftps") {
       items.push({
-        label: "加密方式",
+        label: t("module_task.storage.node.label.encryptMode"),
         key: "encrypt_type",
         type: "select",
         span: 12,
         props: {
-          placeholder: "请选择加密方式",
+          placeholder: t("module_task.storage.node.placeholder.encryptMode"),
           // FTPS 后端强制 encrypt_type>=1（明文请使用 FTP 协议），故过滤 0
           options: ENCRYPT_OPTIONS.filter((o) => o.value !== 0),
         },
@@ -825,20 +922,20 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
   }
   items.push(
     {
-      label: "默认存储源",
+      label: t("module_task.storage.node.label.isDefault"),
       key: "is_default",
       type: "switch",
       span: 12,
     },
     {
-      label: "状态",
+      label: t("module_task.storage.node.label.status"),
       key: "status",
       type: "radiogroup",
       span: 12,
       props: { options: STATUS_OPTIONS },
     },
     {
-      label: "备注",
+      label: t("module_task.storage.node.label.remark"),
       key: "description",
       type: "input",
       span: 24,
@@ -847,7 +944,7 @@ const sourceDialogFormItems = computed<FormItem[]>(() => {
         rows: 3,
         maxlength: 255,
         showWordLimit: true,
-        placeholder: "请输入备注",
+        placeholder: t("module_task.storage.node.placeholder.remark"),
       },
     }
   );
@@ -885,11 +982,16 @@ const {
     },
     columnsFactory: resolveStatusColumns<SourceTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "name", label: "存储源名称", minWidth: 140, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index") },
+      {
+        prop: "name",
+        label: t("module_task.storage.node.label.name"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
       {
         prop: "protocol",
-        label: "协议",
+        label: t("module_task.storage.node.label.protocol"),
         width: 110,
         // 源项目风格：协议彩色标签
         formatter: (row: SourceTable) =>
@@ -897,35 +999,46 @@ const {
             protocolLabel(row.protocol)
           ),
       },
-      { prop: "host", label: "主机地址", minWidth: 140, showOverflowTooltip: true },
-      { prop: "port", label: "端口", width: 80 },
+      {
+        prop: "host",
+        label: t("module_task.storage.node.label.host"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
+      { prop: "port", label: t("module_task.storage.node.label.port"), width: 80 },
       { prop: "bucket", label: "Bucket", minWidth: 110, showOverflowTooltip: true },
       {
         prop: "is_default",
-        label: "默认",
+        label: t("module_task.storage.node.default"),
         width: 80,
-        formatter: (row: SourceTable) => (row.is_default ? "是" : "否"),
+        formatter: (row: SourceTable) =>
+          row.is_default ? t("module_task.storage.node.yes") : t("module_task.storage.node.no"),
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_task.storage.node.label.status"),
         width: 80,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_task.storage.node.statusOption.enabled") },
+          1: { type: "danger", text: t("module_task.storage.node.statusOption.disabled") },
         },
       },
-      { prop: "description", label: "备注", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "description",
+        label: t("module_task.storage.node.label.remark"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_task.storage.node.label.createdAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_task.storage.shared.colActions"),
         width: 250,
         fixed: "right",
         align: "center",

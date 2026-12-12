@@ -35,6 +35,7 @@
 
 <script setup lang="ts">
 import { useWindowSize } from "@vueuse/core";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaDragVerify" });
 
@@ -77,7 +78,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   width: "100%",
   height: 40,
-  text: "按住滑块拖动",
+  text: $t("shared.forms.dragSliderText"),
   successText: "success",
   background: "#eee",
   progressBarBg: "#1385FF",

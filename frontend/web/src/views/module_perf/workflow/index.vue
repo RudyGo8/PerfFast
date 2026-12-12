@@ -14,7 +14,7 @@
       @search="search"
       @reset="resetFilters"
     />
-    <ElCard class="fa-table-card">
+    <FaCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
         layout="refresh,columns"
@@ -22,17 +22,14 @@
         @refresh="refreshData"
       >
         <template #left>
-          <div class="flex items-center gap-3">
-            <strong>{{ msg("title") }}</strong>
-            <ElButton
-              v-if="canEdit"
-              v-hasPerm="workflowPermissions.edit"
-              type="primary"
-              @click="handleOpenDialog('create')"
-            >
-              {{ msg("create") }}
-            </ElButton>
-          </div>
+          <ElButton
+            v-if="canEdit"
+            v-hasPerm="workflowPermissions.edit"
+            type="primary"
+            @click="handleOpenDialog('create')"
+          >
+            {{ msg("create") }}
+          </ElButton>
         </template>
       </FaTableHeader>
       <ElAlert v-if="error" :title="error.message" type="error" :closable="false" />
@@ -45,7 +42,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
     <FaDialog
       v-model="dialogVisible.visible"
       :title="msg('create')"

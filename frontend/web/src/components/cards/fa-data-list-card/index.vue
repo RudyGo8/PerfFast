@@ -22,13 +22,15 @@
       </div>
     </ElScrollbar>
     <ElButton class="mt-6.25 w-full text-center" v-if="showMoreButton" v-ripple @click="handleMore">
-      查看更多
+      {{ t("shared.misc.viewMore") }}
     </ElButton>
   </div>
 </template>
 
 <script setup lang="ts">
 defineOptions({ name: "FaDataListCard" });
+
+const { t } = useI18n();
 
 interface Props {
   /** 数据列表 */

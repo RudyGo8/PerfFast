@@ -1,5 +1,9 @@
 <template>
-  <span class="agent-ai-avatar" :class="{ 'is-complete': complete }" aria-hidden="true">
+  <span
+    class="agent-ai-avatar"
+    :class="[`is-${scene}`, { 'is-complete': complete }]"
+    aria-hidden="true"
+  >
     <svg class="agent-ai-avatar__svg" viewBox="0 0 64 64" focusable="false" aria-hidden="true">
       <defs>
         <radialGradient :id="badgeBaseId" cx="32%" cy="24%" r="85%">
@@ -10,7 +14,7 @@
         <linearGradient :id="headId" x1="20" y1="16" x2="44" y2="46" gradientUnits="userSpaceOnUse">
           <stop offset="0" stop-color="#ffffff" />
           <stop offset="0.7" stop-color="#fefdff" />
-          <stop offset="1" stop-color="#f1e9fb" />
+          <stop offset="1" stop-color="var(--agent-ai-light)" />
         </linearGradient>
         <linearGradient
           :id="visorId"
@@ -20,27 +24,27 @@
           y2="38"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0" stop-color="#243e50" />
-          <stop offset="1" stop-color="#102331" />
+          <stop offset="0" stop-color="var(--agent-ai-visor-top)" />
+          <stop offset="1" stop-color="var(--agent-ai-visor-bottom)" />
         </linearGradient>
         <linearGradient :id="eyeId" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="0.45" stop-color="#c4b5fd" />
-          <stop offset="1" stop-color="#8b6be0" />
+          <stop offset="0.45" stop-color="var(--agent-ai-light)" />
+          <stop offset="1" stop-color="var(--agent-ai-mid)" />
         </linearGradient>
         <linearGradient :id="leafId" x1="32" y1="10" x2="32" y2="20" gradientUnits="userSpaceOnUse">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="0.6" stop-color="#f7f3ff" />
-          <stop offset="1" stop-color="#d9ccf2" />
+          <stop offset="0.6" stop-color="var(--agent-ai-light)" />
+          <stop offset="1" stop-color="var(--agent-ai-tint)" />
         </linearGradient>
         <radialGradient :id="earId" cx="35%" cy="30%" r="75%">
           <stop offset="0" stop-color="#ffffff" />
-          <stop offset="1" stop-color="#f1e9fb" />
+          <stop offset="1" stop-color="var(--agent-ai-light)" />
         </radialGradient>
         <radialGradient :id="auraId" cx="50%" cy="50%" r="50%">
-          <stop offset="0" stop-color="#e4dafb" stop-opacity="0.06" />
-          <stop offset="0.55" stop-color="#e4dafb" stop-opacity="0.03" />
-          <stop offset="1" stop-color="#b49af0" stop-opacity="0" />
+          <stop offset="0" stop-color="var(--agent-ai-light)" stop-opacity="0.06" />
+          <stop offset="0.55" stop-color="var(--agent-ai-light)" stop-opacity="0.03" />
+          <stop offset="1" stop-color="var(--agent-ai-mid)" stop-opacity="0" />
         </radialGradient>
       </defs>
 
@@ -160,9 +164,14 @@
 
 <script setup lang="ts">
 import { useId } from "vue";
+import type { AgentScene } from "./context";
 
 defineOptions({ name: "AgentAvatar" });
-withDefaults(defineProps<{ complete?: boolean }>(), { complete: false });
+/** scene 决定配色场景，默认 floating（全局悬浮入口）。 */
+withDefaults(defineProps<{ complete?: boolean; scene?: AgentScene }>(), {
+  complete: false,
+  scene: "floating",
+});
 const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 const badgeBaseId = `agent-ai-badge-base-${uid}`;
 const headId = `agent-ai-head-${uid}`;
@@ -174,13 +183,22 @@ const auraId = `agent-ai-aura-${uid}`;
 </script>
 
 <style scoped>
+/* 默认场景 floating；其余场景只覆盖深/中/浅三档基色，角色色全部由基色派生。 */
 .agent-ai-avatar {
-  --agent-ai-glass-top: #f5f0ff;
-  --agent-ai-glass-mid: #ddd0f7;
-  --agent-ai-glass-bottom: #b19adb;
-  --agent-ai-ring: #9b82c8;
+  --agent-ai-deep: #de491e;
+  --agent-ai-mid: #ff956a;
+  --agent-ai-light: #ffe2d2;
+
+  /* 玻璃球保持浅 → 中的通透感，深色留给描边与五官 */
+  --agent-ai-glass-top: var(--agent-ai-light);
+  --agent-ai-glass-mid: color-mix(in srgb, var(--agent-ai-mid) 45%, var(--agent-ai-light));
+  --agent-ai-glass-bottom: var(--agent-ai-mid);
+  --agent-ai-tint: color-mix(in srgb, var(--agent-ai-mid) 40%, var(--agent-ai-light));
+  --agent-ai-ring: var(--agent-ai-deep);
   --agent-ai-ring-opacity: 0.6;
-  --agent-ai-label: #6d4ba3;
+  --agent-ai-label: color-mix(in srgb, var(--agent-ai-deep) 85%, #000);
+  --agent-ai-visor-top: color-mix(in srgb, var(--agent-ai-deep) 85%, #000);
+  --agent-ai-visor-bottom: color-mix(in srgb, var(--agent-ai-deep) 60%, #000);
 
   position: relative;
   display: block;
@@ -188,35 +206,53 @@ const auraId = `agent-ai-aura-${uid}`;
   height: 100%;
   border-radius: 50%;
   box-shadow:
-    0 6px 16px rgb(109 75 163 / 9%),
-    0 0 16px rgb(196 181 253 / 9%);
+    0 6px 16px color-mix(in srgb, var(--agent-ai-deep) 9%, transparent),
+    0 0 16px color-mix(in srgb, var(--agent-ai-light) 9%, transparent);
   isolation: isolate;
 }
 
+.agent-ai-avatar.is-assistant {
+  --agent-ai-deep: #0f3f4d;
+  --agent-ai-mid: #68b7cc;
+  --agent-ai-light: #d5eef5;
+}
+
+.agent-ai-avatar.is-workbench {
+  --agent-ai-deep: #318e72;
+  --agent-ai-mid: #9cdfc0;
+  --agent-ai-light: #dff8eb;
+}
+
+.agent-ai-avatar.is-embedded {
+  --agent-ai-deep: #64748b;
+  --agent-ai-mid: #b8c4cc;
+  --agent-ai-light: #eef2f6;
+}
+
 :global(html.dark .agent-ai-avatar) {
-  --agent-ai-glass-top: #51416f;
-  --agent-ai-glass-mid: #382950;
-  --agent-ai-glass-bottom: #241b38;
-  --agent-ai-ring: #b49af0;
+  --agent-ai-glass-top: var(--agent-ai-deep);
+  --agent-ai-glass-mid: color-mix(in srgb, var(--agent-ai-deep) 80%, #000);
+  --agent-ai-glass-bottom: color-mix(in srgb, var(--agent-ai-deep) 60%, #000);
+  --agent-ai-ring: var(--agent-ai-mid);
   --agent-ai-ring-opacity: 0.85;
-  --agent-ai-label: #ddd6fe;
+  --agent-ai-label: var(--agent-ai-light);
 
   box-shadow:
     0 4px 14px rgb(0 0 0 / 24%),
-    0 0 12px rgb(180 154 240 / 18%);
+    0 0 12px color-mix(in srgb, var(--agent-ai-mid) 18%, transparent);
 }
 
 :global(html.dark .agent-ai-avatar::before) {
   background: radial-gradient(
     circle at 48% 50%,
-    rgb(196 181 253 / 25%) 30%,
-    rgb(155 130 200 / 45%) 46%,
-    rgb(109 75 163 / 20%) 61%,
+    color-mix(in srgb, var(--agent-ai-mid) 25%, transparent) 30%,
+    color-mix(in srgb, var(--agent-ai-deep) 45%, transparent) 46%,
+    color-mix(in srgb, var(--agent-ai-deep) 20%, transparent) 61%,
     transparent 77%
   );
 }
 
-/* 柔和冰紫光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
+/* 柔和场景光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
 .agent-ai-avatar::before {
   position: absolute;
   inset: -8px;
@@ -225,8 +261,8 @@ const auraId = `agent-ai-aura-${uid}`;
   background: radial-gradient(
     circle at 48% 50%,
     rgb(255 255 255 / 95%) 30%,
-    rgb(237 233 254 / 70%) 46%,
-    rgb(196 181 253 / 30%) 61%,
+    color-mix(in srgb, var(--agent-ai-light) 70%, transparent) 46%,
+    color-mix(in srgb, var(--agent-ai-mid) 30%, transparent) 61%,
     transparent 77%
   );
   border-radius: 50%;
@@ -253,20 +289,20 @@ const auraId = `agent-ai-aura-${uid}`;
 .ai-stem {
   opacity: 0.9;
   fill: none;
-  stroke: #a98fcb;
+  stroke: var(--agent-ai-mid);
   stroke-width: 1.2;
   stroke-linecap: round;
 }
 
 .ai-leaf {
-  filter: drop-shadow(0 1px 2px rgb(80 55 120 / 22%));
-  stroke: #b49ad6;
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--agent-ai-deep) 22%, transparent));
+  stroke: var(--agent-ai-mid);
   stroke-width: 0.7;
 }
 
 .ai-leaf-vein {
   fill: none;
-  stroke: rgb(155 130 200 / 65%);
+  stroke: color-mix(in srgb, var(--agent-ai-mid) 65%, transparent);
   stroke-width: 0.65;
   stroke-linecap: round;
 }
@@ -282,11 +318,11 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-ear-shade {
   opacity: 0.5;
-  fill: #d9ccf2;
+  fill: var(--agent-ai-tint);
 }
 
 .ai-head {
-  filter: drop-shadow(0 2px 2.5px rgb(60 36 92 / 25%));
+  filter: drop-shadow(0 2px 2.5px color-mix(in srgb, var(--agent-ai-deep) 25%, transparent));
   stroke: rgb(255 255 255 / 95%);
   stroke-width: 0.7;
 }
@@ -300,7 +336,7 @@ const auraId = `agent-ai-aura-${uid}`;
 }
 
 .ai-visor {
-  filter: drop-shadow(0 0 2px rgb(139 107 200 / 28%));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--agent-ai-mid) 28%, transparent));
   stroke: rgb(255 255 255 / 10%);
   stroke-width: 0.6;
 }
@@ -331,11 +367,11 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-eye-glow {
   opacity: 0.5;
-  fill: #b49af0;
+  fill: var(--agent-ai-mid);
 }
 
 .ai-eye-core {
-  filter: drop-shadow(0 0 2px rgb(196 181 253 / 95%));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--agent-ai-light) 95%, transparent));
 }
 
 .ai-eye-shine {
@@ -345,7 +381,7 @@ const auraId = `agent-ai-aura-${uid}`;
 
 .ai-mouth {
   fill: none;
-  stroke: #7c5ac4;
+  stroke: var(--agent-ai-deep);
   stroke-width: 1.3;
   stroke-linecap: round;
 }
@@ -353,14 +389,14 @@ const auraId = `agent-ai-aura-${uid}`;
 .ai-smile-glow {
   opacity: 0.22;
   fill: none;
-  stroke: #c4b5fd;
+  stroke: var(--agent-ai-light);
   stroke-width: 5.5;
   stroke-linecap: round;
 }
 
 .ai-smile-eye {
   fill: none;
-  stroke: #ede9fe;
+  stroke: var(--agent-ai-light);
   stroke-width: 2;
   stroke-linecap: round;
 }

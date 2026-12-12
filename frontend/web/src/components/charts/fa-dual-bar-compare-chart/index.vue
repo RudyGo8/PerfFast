@@ -7,6 +7,7 @@
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { EChartsOption, BarSeriesOption } from "@/plugins/echarts";
 import type { BidirectionalBarChartProps } from "@/types/component/chart";
+import { $t } from "@/locales";
 defineOptions({ name: "FaDualBarCompareChart" });
 
 const props = withDefaults(defineProps<BidirectionalBarChartProps>(), {
@@ -20,8 +21,8 @@ const props = withDefaults(defineProps<BidirectionalBarChartProps>(), {
   positiveData: () => [],
   negativeData: () => [],
   xAxisData: () => [],
-  positiveName: "正向数据",
-  negativeName: "负向数据",
+  positiveName: $t("shared.misc.chart.positive"),
+  negativeName: $t("shared.misc.chart.negative"),
   barWidth: 16,
   yAxisMin: -100,
   yAxisMax: 100,

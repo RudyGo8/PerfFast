@@ -36,6 +36,7 @@ from app.modules.perf.analytics_ai.context import (
     guess_unit,
     load_context,
     load_period_series,
+    status_counts,
 )
 from app.modules.perf.analytics_ai.governance import (
     build_coverage,
@@ -254,13 +255,7 @@ class AnalyticsAiService:
 
     async def _overview(self, ctx: AnalysisContext) -> AnalyticsOverviewOut:
         coverage = await build_coverage(ctx)
-        counts = AnalyticsCountsOut(
-            total=len(ctx.rows),
-            effective=len(ctx.effective_rows),
-            pending=len(ctx.pending_rows),
-            draft=len(ctx.draft_rows),
-            missing=len(ctx.missing_rows),
-        )
+        counts = status_counts(ctx.rows)
         scores = (
             AnalyticsScoresOut()
             if ctx.field_restricted
@@ -452,11 +447,12 @@ class AnalyticsAiService:
                 f"未匹配到 {target} 的战略跟踪记录，展示最近填报周期 "
                 f"{dashboard.period or '—'} {dashboard.quarter}"
             )
-        states = dict(dashboard.states or {})
-        at_risk = sum(states.get(key, 0) for key in ("attention", "warning", "risk", "severe"))
-        total = int(dashboard.stats.level1_count)
-        reported = total - int(states.get("not_reported", 0))
-        completed = sum(theme.completed for theme in dashboard.themes)
+        summary = dashboard.summary
+        total = int(summary.total)
+        reported = int(summary.reported)
+        completed = int(summary.green)
+        at_risk = int(summary.yellow) + int(summary.red)
+        not_reported = int(summary.unreported)
         unlinked = await self._strategy_unlinked(year)
         result = (
             AnalyticsStrategyOut(
@@ -466,7 +462,7 @@ class AnalyticsAiService:
                 reported=reported,
                 completed=completed,
                 at_risk=at_risk,
-                not_reported=int(states.get("not_reported", 0)),
+                not_reported=not_reported,
                 completion_rate=safe_rate(Decimal(completed), Decimal(reported)) if reported else None,
                 note=note,
             ),

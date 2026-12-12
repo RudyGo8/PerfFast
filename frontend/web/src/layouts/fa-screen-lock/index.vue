@@ -8,11 +8,13 @@
     >
       <div class="p-5 text-center select-none">
         <div class="mb-7.5 text-5xl">🔒</div>
-        <h1 class="m-0 mb-5 text-3xl font-semibold text-danger">系统已锁定</h1>
+        <h1 class="m-0 mb-5 text-3xl font-semibold text-danger">
+          {{ t("shared.layouts.devToolsLocked") }}
+        </h1>
         <p class="max-w-125 m-0 text-lg leading-relaxed text-white">
-          检测到开发者工具已打开
+          {{ t("shared.layouts.devToolsDetected") }}
           <br />
-          为了系统安全，请关闭开发者工具后继续使用
+          {{ t("shared.layouts.devToolsHint") }}
         </p>
         <div class="mt-7.5 text-sm text-gray-400">Security Lock Activated</div>
       </div>

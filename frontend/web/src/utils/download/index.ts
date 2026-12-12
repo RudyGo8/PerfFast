@@ -5,6 +5,7 @@ import axios from "axios";
 import { ElLoading, ElMessage } from "element-plus";
 import { saveAs as fileSaverSaveAs } from "file-saver";
 import { Auth, errorCode, blobValidate } from "@utils";
+import { $t } from "@/locales";
 
 const baseURL = import.meta.env.VITE_APP_BASE_API;
 let downloadLoadingInstance: any;
@@ -37,14 +38,14 @@ const download: DownloadUtil = {
       }
     } catch (error) {
       console.error("[Download] 文件下载失败:", error);
-      ElMessage.error("下载文件失败，请稍后重试");
+      ElMessage.error($t("shared.utils.download.failed"));
     }
   },
 
   async zip(url: string, name: string) {
     const fullUrl = baseURL + url;
     downloadLoadingInstance = ElLoading.service({
-      text: "正在下载数据，请稍候",
+      text: $t("shared.utils.download.loading"),
       background: "rgba(0, 0, 0, 0.7)",
     });
     try {
@@ -61,7 +62,7 @@ const download: DownloadUtil = {
       }
     } catch (r: any) {
       console.error(r);
-      ElMessage.error("下载文件出现错误，请联系管理员！");
+      ElMessage.error($t("shared.utils.download.error"));
     } finally {
       downloadLoadingInstance.close();
     }

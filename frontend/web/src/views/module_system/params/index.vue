@@ -1,11 +1,14 @@
 <template>
   <div class="fa-full-height">
-    <FaCard title="系统参数配置">
+    <FaCard
+      class="flex min-h-0 flex-1 flex-col overflow-hidden"
+      :title="t('module_system.params.pageTitle')"
+    >
       <ElTabs v-model="activeTab" tabPosition="left" class="h-full">
         <!-- 品牌标识 -->
-        <ElTabPane label="品牌标识" name="brand">
+        <ElTabPane :label="t('module_system.params.tab.brand')" name="brand">
           <ParamTabPane
-            title="品牌标识"
+            :title="t('module_system.params.tab.brand')"
             :modified="brandModified"
             @save-group="saveGroup(fieldsMap.brand)"
           >
@@ -29,9 +32,9 @@
         </ElTabPane>
 
         <!-- 网站信息 -->
-        <ElTabPane label="网站信息" name="website">
+        <ElTabPane :label="t('module_system.params.tab.website')" name="website">
           <ParamTabPane
-            title="网站信息"
+            :title="t('module_system.params.tab.website')"
             :modified="websiteModified"
             @save-group="saveGroup(fieldsMap.website)"
           >
@@ -44,7 +47,7 @@
             >
               <ElInput
                 v-model="field.localValue"
-                :placeholder="'输入' + field.label"
+                :placeholder="t('module_system.params.inputPlaceholder', { name: field.label })"
                 clearable
                 @input="onFieldChange(field)"
               />
@@ -53,9 +56,9 @@
         </ElTabPane>
 
         <!-- 外部链接 -->
-        <ElTabPane label="外部链接" name="security">
+        <ElTabPane :label="t('module_system.params.tab.security')" name="security">
           <ParamTabPane
-            title="外部链接"
+            :title="t('module_system.params.tab.security')"
             :modified="securityModified"
             @save-group="saveGroup(fieldsMap.security)"
           >
@@ -68,7 +71,7 @@
             >
               <ElInput
                 v-model="field.localValue"
-                :placeholder="'输入' + field.label"
+                :placeholder="t('module_system.params.inputPlaceholder', { name: field.label })"
                 clearable
                 @input="onFieldChange(field)"
               />
@@ -77,9 +80,9 @@
         </ElTabPane>
 
         <!-- 安全访问 -->
-        <ElTabPane label="安全访问" name="access">
+        <ElTabPane :label="t('module_system.params.tab.access')" name="access">
           <ParamTabPane
-            title="安全访问"
+            :title="t('module_system.params.tab.access')"
             :modified="accessModified"
             @save-group="saveGroup(fieldsMap.access)"
           >
@@ -93,15 +96,15 @@
                 <div class="flex items-center gap-3">
                   <ElSwitch
                     :model-value="fieldsMap.access[0]!.localValue === 'on'"
-                    active-text="开启"
-                    inactive-text="关闭"
+                    :active-text="t('module_system.params.switch.on')"
+                    :inactive-text="t('module_system.params.switch.off')"
                     @change="(val: string | number | boolean) => onLocationChange(val === true)"
                   />
                   <span class="text-xs text-(--el-text-color-secondary)">
                     {{
                       fieldsMap.access[0]!.localValue === "on"
-                        ? "登录时基于内置离线库本地解析客户端 IP 归属地，用于日志记录"
-                        : "IP 归属地查询已关闭，登录位置只记录内网 / 未解析"
+                        ? t("module_system.params.hint.locationOn")
+                        : t("module_system.params.hint.locationOff")
                     }}
                   </span>
                 </div>
@@ -127,13 +130,13 @@
                   <span
                     v-if="fieldsMap.access[1]!.ipList.length === 0"
                     class="text-xs text-(--el-text-color-placeholder) leading-8"
-                    >暂无 IP</span
+                    >{{ t("module_system.params.ip.empty") }}</span
                   >
                 </div>
                 <div class="flex gap-2">
                   <ElInput
                     v-model="fieldsMap.access[1]!.newIp"
-                    placeholder="输入 IP 地址"
+                    :placeholder="t('module_system.params.ip.placeholder')"
                     size="small"
                     class="w-48!"
                     @keyup.enter="addIp(fieldsMap.access[1]!)"
@@ -143,7 +146,7 @@
                     type="primary"
                     :disabled="!fieldsMap.access[1]!.newIp.trim()"
                     @click="addIp(fieldsMap.access[1]!)"
-                    >添加</ElButton
+                    >{{ t("common.add") }}</ElButton
                   >
                 </div>
               </ParamFieldCard>
@@ -152,9 +155,9 @@
         </ElTabPane>
 
         <!-- 演示环境 -->
-        <ElTabPane label="演示环境" name="demo">
+        <ElTabPane :label="t('module_system.params.tab.demo')" name="demo">
           <ParamTabPane
-            title="演示环境"
+            :title="t('module_system.params.tab.demo')"
             :modified="demoModified"
             @save-group="saveGroup(fieldsMap.demo)"
           >
@@ -168,15 +171,15 @@
                 <div class="flex items-center gap-3">
                   <ElSwitch
                     :model-value="fieldsMap.demo[0]!.localValue === 'on'"
-                    active-text="开启"
-                    inactive-text="关闭"
+                    :active-text="t('module_system.params.switch.on')"
+                    :inactive-text="t('module_system.params.switch.off')"
                     @change="(val: string | number | boolean) => onDemoChange(val === true)"
                   />
                   <span class="text-xs text-(--el-text-color-secondary)">
                     {{
                       fieldsMap.demo[0]!.localValue === "on"
-                        ? "演示模式已开启，非白名单 IP 仅允许 GET 请求"
-                        : "演示模式已关闭，所有功能正常访问"
+                        ? t("module_system.params.hint.demoOn")
+                        : t("module_system.params.hint.demoOff")
                     }}
                   </span>
                 </div>
@@ -202,13 +205,13 @@
                   <span
                     v-if="fieldsMap.demo[1]!.ipList.length === 0"
                     class="text-xs text-(--el-text-color-placeholder) leading-8"
-                    >暂无 IP</span
+                    >{{ t("module_system.params.ip.empty") }}</span
                   >
                 </div>
                 <div class="flex gap-2">
                   <ElInput
                     v-model="fieldsMap.demo[1]!.newIp"
-                    placeholder="输入 IP 地址"
+                    :placeholder="t('module_system.params.ip.placeholder')"
                     size="small"
                     class="w-48!"
                     @keyup.enter="addIp(fieldsMap.demo[1]!)"
@@ -218,7 +221,7 @@
                     type="primary"
                     :disabled="!fieldsMap.demo[1]!.newIp.trim()"
                     @click="addIp(fieldsMap.demo[1]!)"
-                    >添加</ElButton
+                    >{{ t("common.add") }}</ElButton
                   >
                 </div>
               </ParamFieldCard>
@@ -236,6 +239,8 @@ import ParamsAPI from "@/api/module_system/params";
 import { useConfigStore } from "@stores";
 import ParamTabPane from "./components/ParamTabPane.vue";
 import ParamFieldCard from "./components/ParamFieldCard.vue";
+
+const { t } = useI18n();
 
 // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
 defineOptions({ name: "Params" });
@@ -301,26 +306,29 @@ function rebuildFields() {
   fieldsMap.brand = [
     buildField("logo_url", "Logo"),
     buildField("favicon", "Favicon"),
-    buildField("login_bg", "登录背景图"),
+    buildField("login_bg", t("module_system.params.field.loginBg")),
   ];
   fieldsMap.website = [
-    buildField("sys_name", "系统名称"),
-    buildField("login_title", "登录页标题"),
-    buildField("login_subtitle", "登录页副标题"),
-    buildField("version", "系统版本"),
-    buildField("copyright", "版权信息"),
-    buildField("keep_record", "备案号"),
-    buildField("help_doc", "帮助文档地址"),
-    buildField("git_code", "源码地址"),
+    buildField("sys_name", t("module_system.params.field.sysName")),
+    buildField("login_title", t("module_system.params.field.loginTitle")),
+    buildField("login_subtitle", t("module_system.params.field.loginSubtitle")),
+    buildField("version", t("module_system.params.field.version")),
+    buildField("copyright", t("module_system.params.field.copyright")),
+    buildField("keep_record", t("module_system.params.field.recordNo")),
+    buildField("help_doc", t("module_system.params.field.helpDoc")),
+    buildField("git_code", t("module_system.params.field.sourceCode")),
   ];
-  fieldsMap.security = [buildField("privacy", "隐私政策地址"), buildField("clause", "用户协议")];
+  fieldsMap.security = [
+    buildField("privacy", t("module_system.params.field.privacy")),
+    buildField("clause", t("module_system.params.field.clause")),
+  ];
   fieldsMap.access = [
-    buildField("ip_location_enable", "IP归属地查询"),
-    buildField("ip_black_list", "IP 黑名单"),
+    buildField("ip_location_enable", t("module_system.params.field.ipLocation")),
+    buildField("ip_black_list", t("module_system.params.field.ipBlacklist")),
   ];
   fieldsMap.demo = [
-    buildField("demo_enable", "演示模式"),
-    buildField("ip_white_list", "IP 白名单"),
+    buildField("demo_enable", t("module_system.params.field.demoMode")),
+    buildField("ip_white_list", t("module_system.params.field.ipWhitelist")),
   ];
 }
 
@@ -338,11 +346,11 @@ function addIp(field: ParamField) {
   const ip = field.newIp.trim();
   if (!ip) return;
   if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
-    ElMessage.warning("请输入有效的 IP 地址");
+    ElMessage.warning(t("module_system.params.msg.invalidIp"));
     return;
   }
   if (field.ipList.includes(ip)) {
-    ElMessage.info("该 IP 已存在");
+    ElMessage.info(t("module_system.params.msg.ipExists"));
     return;
   }
   field.ipList.push(ip);
@@ -379,11 +387,11 @@ function onLocationChange(val: boolean) {
 
 async function saveField(field: ParamField) {
   if (!field.id) {
-    ElMessage.warning(`配置 "${field.label}" 缺少 ID，无法保存`);
+    ElMessage.warning(t("module_system.params.msg.missingId", { name: field.label }));
     return;
   }
   if (!field.modified) {
-    ElMessage.info("未检测到修改");
+    ElMessage.info(t("module_system.params.msg.noChange"));
     return;
   }
   try {
@@ -404,7 +412,7 @@ async function saveField(field: ParamField) {
 async function saveGroup(fields: ParamField[]) {
   const modified = fields.filter((f) => f.modified && f.id);
   if (modified.length === 0) {
-    ElMessage.info("该分组无未保存的修改");
+    ElMessage.info(t("module_system.params.msg.noUnsaved"));
     return;
   }
   let successCount = 0;
@@ -439,21 +447,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-:deep(.el-card) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-:deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
 :deep(.el-tabs) {
   flex: 1;
   min-height: 0;

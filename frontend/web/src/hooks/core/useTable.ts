@@ -43,6 +43,7 @@ import {
   type TableError,
 } from "@utils";
 import type { ColumnOption } from "@/types/component";
+import { $t } from "@/locales";
 
 // --- 类型推导（由 apiFn / 响应类型反推记录类型） ---
 type InferApiParams<T> = T extends (params: infer P) => any ? P : never;
@@ -467,7 +468,7 @@ function useTableImpl<TApiFn extends (params: any) => Promise<any>>(
         }
         loadingState.value = "error";
         data.value = [];
-        const tableError = handleError(err, "获取表格数据失败");
+        const tableError = handleError(err, $t("shared.hooks.msg.fetchFailed"));
         throw tableError;
       }
     } finally {

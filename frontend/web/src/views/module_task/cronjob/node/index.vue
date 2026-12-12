@@ -18,7 +18,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -52,7 +52,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -79,7 +79,10 @@
               class="crud-dialog-art-form node-splitter-art-form"
             >
               <template #jobstore>
-                <ElSelect v-model="formData.jobstore" placeholder="请选择存储器">
+                <ElSelect
+                  v-model="formData.jobstore"
+                  :placeholder="t('module_task.cronjob.node.selectJobstore')"
+                >
                   <ElOption
                     v-for="item in jobStoreOptions"
                     :key="item.value"
@@ -89,7 +92,10 @@
                 </ElSelect>
               </template>
               <template #executor>
-                <ElSelect v-model="formData.executor" placeholder="请选择执行器">
+                <ElSelect
+                  v-model="formData.executor"
+                  :placeholder="t('module_task.cronjob.node.selectExecutor')"
+                >
                   <ElOption
                     v-for="item in jobExecutorOptions"
                     :key="item.value"
@@ -105,7 +111,10 @@
                     :key="index"
                     class="flex gap-2 items-center [&_.el-input]:flex-1"
                   >
-                    <ElInput v-model="argsList[index]" placeholder="参数值" />
+                    <ElInput
+                      v-model="argsList[index]"
+                      :placeholder="t('module_task.cronjob.node.argValue')"
+                    />
                     <ElButton
                       type="danger"
                       :icon="Delete"
@@ -114,7 +123,7 @@
                     />
                   </div>
                   <ElButton type="primary" :icon="Plus" @click="argsList.push('')">
-                    添加位置参数
+                    {{ t("module_task.cronjob.node.addArg") }}
                   </ElButton>
                 </div>
               </template>
@@ -125,8 +134,11 @@
                     :key="item.key || index"
                     class="flex gap-2 items-center [&_.el-input]:flex-1"
                   >
-                    <ElInput v-model="item.key" placeholder="键" />
-                    <ElInput v-model="item.value" placeholder="值" />
+                    <ElInput v-model="item.key" :placeholder="t('module_task.cronjob.node.key')" />
+                    <ElInput
+                      v-model="item.value"
+                      :placeholder="t('module_task.cronjob.node.value')"
+                    />
                     <ElButton
                       type="danger"
                       :icon="Delete"
@@ -139,14 +151,14 @@
                     :icon="Plus"
                     @click="kwargsList.push({ key: '', value: '' })"
                   >
-                    添加关键词参数
+                    {{ t("module_task.cronjob.node.addKwarg") }}
                   </ElButton>
                 </div>
               </template>
               <template #coalesce>
                 <ElRadioGroup v-model="formData.coalesce">
-                  <ElRadio :value="true">是</ElRadio>
-                  <ElRadio :value="false">否</ElRadio>
+                  <ElRadio :value="true">{{ t("module_task.cronjob.common.yes") }}</ElRadio>
+                  <ElRadio :value="false">{{ t("module_task.cronjob.common.no") }}</ElRadio>
                 </ElRadioGroup>
               </template>
               <template #max_instances>
@@ -161,20 +173,22 @@
                 <template v-if="formData.trigger === 'cron'">
                   <ElInput
                     v-model="formData.trigger_args"
-                    placeholder="请输入 * * * * * ? *"
+                    :placeholder="t('module_task.cronjob.node.cronPlaceholder')"
                     readonly
                     @click="openCron = true"
                   />
                   <FaDialog
                     v-model="openCron"
-                    title="Cron 表达式"
+                    :title="t('module_task.cronjob.node.cronTitle')"
                     width="min(700px, calc(100vw - 48px))"
                     append-to-body
                   >
                     <FaCron v-model="cronTempValue" />
                     <template #footer>
-                      <ElButton @click="openCron = false">取消</ElButton>
-                      <ElButton type="primary" @click="confirmCron">确定</ElButton>
+                      <ElButton @click="openCron = false">{{ t("common.cancel") }}</ElButton>
+                      <ElButton type="primary" @click="confirmCron">{{
+                        t("common.confirm")
+                      }}</ElButton>
                     </template>
                   </FaDialog>
                 </template>
@@ -189,7 +203,7 @@
                     <template #reference>
                       <ElInput
                         v-model="formData.trigger_args"
-                        placeholder="请点击设置间隔时间"
+                        :placeholder="t('module_task.cronjob.node.clickToSetInterval')"
                         @click="openInterval = true"
                       />
                     </template>
@@ -206,7 +220,7 @@
                     type="datetime"
                     format="YYYY-MM-DD HH:mm:ss"
                     value-format="YYYY-MM-DD HH:mm:ss"
-                    placeholder="请选择执行时间"
+                    :placeholder="t('module_task.cronjob.node.selectExecTime')"
                     :style="'width: 100%'"
                   />
                 </template>
@@ -218,8 +232,8 @@
         <ElSplitterPanel>
           <div class="flex flex-col h-full pl-4">
             <div class="flex items-center justify-between py-2.5">
-              <span class="text-sm font-semibold">处理器</span>
-              <span class="text-xs">定义 handler(*args, **kwargs) 函数</span>
+              <span class="text-sm font-semibold">{{ t("module_task.cronjob.node.handler") }}</span>
+              <span class="text-xs">{{ t("module_task.cronjob.node.handlerHint") }}</span>
             </div>
             <Codemirror
               ref="codeEditorRef"
@@ -235,8 +249,10 @@
 
       <template #footer>
         <div class="dialog-footer">
-          <ElButton @click="handleCloseDialog">取消</ElButton>
-          <ElButton type="primary" :loading="submitLoading" @click="handleSubmit">确定</ElButton>
+          <ElButton @click="handleCloseDialog">{{ t("common.cancel") }}</ElButton>
+          <ElButton type="primary" :loading="submitLoading" @click="handleSubmit">{{
+            t("common.confirm")
+          }}</ElButton>
         </div>
       </template>
     </FaDialog>
@@ -266,21 +282,23 @@ import type { EditorConfiguration } from "codemirror";
 import "codemirror/mode/python/python.js";
 import "codemirror/theme/dracula.css";
 
+const { t } = useI18n();
+
 /** 可选对象字面量 */
 type OptionItem = { label: string; value: string };
 
 /** 存储器选项（对应 ap_scheduler jobstores 配置，不再依赖字典） */
 const jobStoreOptions: OptionItem[] = [
-  { label: "默认(Redis)", value: "default" },
-  { label: "数据库(Sqlalchemy)", value: "sqlalchemy" },
-  { label: "内存(Memory)", value: "memory" },
+  { label: t("module_task.cronjob.node.store.default"), value: "default" },
+  { label: t("module_task.cronjob.node.store.sqlalchemy"), value: "sqlalchemy" },
+  { label: t("module_task.cronjob.node.store.memory"), value: "memory" },
 ];
 
 /** 执行器选项（对应 ap_scheduler executors 配置：default=AsyncIOExecutor / threadpool / processpool） */
 const jobExecutorOptions: OptionItem[] = [
-  { label: "异步协程(事件循环)", value: "default" },
-  { label: "线程池", value: "threadpool" },
-  { label: "进程池", value: "processpool" },
+  { label: t("module_task.cronjob.node.exec.async"), value: "default" },
+  { label: t("module_task.cronjob.node.exec.threadpool"), value: "threadpool" },
+  { label: t("module_task.cronjob.node.exec.processpool"), value: "processpool" },
 ];
 
 type NodeSearchForm = {
@@ -320,43 +338,43 @@ const searchBarRules: Record<string, unknown> = {};
 
 const nodeTriggerLabelMap: Record<string, string> = {
   cron: "Cron",
-  interval: "间隔",
-  date: "单次",
+  interval: t("module_task.cronjob.node.triggerInterval"),
+  date: t("module_task.cronjob.node.triggerOnce"),
 };
 
 function formatNodeTriggerCell(row: NodeTable): string {
   const trigger = row.trigger;
-  if (!trigger) return "不排程";
+  if (!trigger) return t("module_task.cronjob.node.noSchedule");
   const label = nodeTriggerLabelMap[trigger] ?? trigger;
   return row.trigger_args ? `${label} ${row.trigger_args}` : label;
 }
 
 const nodeSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "节点名称",
+    label: t("module_task.cronjob.node.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入节点名称",
+    placeholder: t("module_task.cronjob.node.namePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "节点编码",
+    label: t("module_task.cronjob.node.code"),
     key: "code",
     type: "input",
-    placeholder: "请输入节点编码",
+    placeholder: t("module_task.cronjob.node.codePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_task.cronjob.col.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_task.cronjob.common.selectStatus"),
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_task.cronjob.common.enabled"), value: 0 },
+        { label: t("module_task.cronjob.common.disabled"), value: 1 },
       ],
       clearable: true,
     },
@@ -379,7 +397,7 @@ function onTableSelectionChange(rows: NodeTable[]) {
 async function deleteNodeRow(id: number | undefined, name: string | number) {
   if (id == null) return;
   try {
-    await confirmDelete(`确定删除节点「${name}」吗？`);
+    await confirmDelete(t("module_task.cronjob.node.deleteConfirm", { name }));
     await NodeAPI.deleteNode([id]);
     faTableRef.value?.elTableRef?.clearSelection();
     await refreshRemove();
@@ -393,7 +411,7 @@ function buildNodeRowActions(row: NodeTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "execute",
-      label: "立即执行",
+      label: t("module_task.cronjob.node.executeNow"),
       artType: "more",
       icon: "ri:play-circle-line",
       iconColor: "var(--el-color-primary)",
@@ -404,7 +422,9 @@ function buildNodeRowActions(row: NodeTable): TableOperationAction[] {
     },
     {
       key: disabled ? "enable" : "disable",
-      label: disabled ? "启用" : "停用",
+      label: disabled
+        ? t("module_task.cronjob.common.enabled")
+        : t("module_task.cronjob.common.disabled"),
       artType: "more",
       icon: disabled ? "ri:play-line" : "ri:pause-circle-line",
       iconColor: disabled ? "var(--el-color-success)" : "var(--el-color-warning)",
@@ -415,7 +435,7 @@ function buildNodeRowActions(row: NodeTable): TableOperationAction[] {
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_task:cronjob:node:update",
@@ -425,7 +445,7 @@ function buildNodeRowActions(row: NodeTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_task:cronjob:node:delete",
@@ -527,52 +547,52 @@ const {
     },
     columnsFactory: resolveStatusColumns<NodeTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: t("table.column.index") },
       {
         prop: "name",
-        label: "节点名称",
+        label: t("module_task.cronjob.node.name"),
         minWidth: 140,
         showOverflowTooltip: true,
       },
       {
         prop: "code",
-        label: "节点编码",
+        label: t("module_task.cronjob.node.code"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "trigger",
-        label: "执行计划",
+        label: t("module_task.cronjob.node.schedule"),
         minWidth: 160,
         showOverflowTooltip: true,
         formatter: formatNodeTriggerCell,
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_task.cronjob.col.status"),
         width: 86,
         align: "center",
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_task.cronjob.common.enabled") },
+          1: { type: "danger", text: t("module_task.cronjob.common.disabled") },
         },
       },
       {
         prop: "next_run_time",
-        label: "下次运行",
+        label: t("module_task.cronjob.node.nextRun"),
         minWidth: 165,
         showOverflowTooltip: true,
       },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_task.cronjob.col.createdAt"),
         minWidth: 165,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_task.cronjob.col.actions"),
         width: 250,
         fixed: "right",
         align: "center",
@@ -701,47 +721,53 @@ const dialogVisible = reactive({
 });
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入节点名称", trigger: "blur" }],
-  code: [{ required: true, message: "请输入节点编码", trigger: "blur" }],
-  trigger_args: [{ required: true, message: "请先配置执行计划参数", trigger: "blur" }],
+  name: [
+    { required: true, message: t("module_task.cronjob.node.namePlaceholder"), trigger: "blur" },
+  ],
+  code: [
+    { required: true, message: t("module_task.cronjob.node.codePlaceholder"), trigger: "blur" },
+  ],
+  trigger_args: [
+    { required: true, message: t("module_task.cronjob.node.planArgsRequired"), trigger: "blur" },
+  ],
 });
 
 const nodeDialogFormItems = computed<FormItem[]>(() => {
   const trig = formData.value.trigger;
-  let planArgsLabel = "执行计划参数";
-  if (trig === "cron") planArgsLabel = "Cron表达式";
-  else if (trig === "interval") planArgsLabel = "间隔时间";
-  else if (trig === "date") planArgsLabel = "执行时间";
+  let planArgsLabel = t("module_task.cronjob.node.scheduleParams");
+  if (trig === "cron") planArgsLabel = t("module_task.cronjob.trigger.cron");
+  else if (trig === "interval") planArgsLabel = t("module_task.cronjob.node.intervalTime");
+  else if (trig === "date") planArgsLabel = t("module_task.cronjob.node.execTime");
   const isRangePlan = trig === "cron" || trig === "interval";
 
   return [
     {
-      label: "节点名称",
+      label: t("module_task.cronjob.node.name"),
       key: "name",
       type: "input",
       span: 24,
-      props: { placeholder: "请输入节点名称", maxlength: 50 },
+      props: { placeholder: t("module_task.cronjob.node.namePlaceholder"), maxlength: 50 },
     },
     {
-      label: "节点编码",
+      label: t("module_task.cronjob.node.code"),
       key: "code",
       type: "input",
       span: 24,
-      props: { placeholder: "请输入节点编码", maxlength: 32 },
+      props: { placeholder: t("module_task.cronjob.node.codePlaceholder"), maxlength: 32 },
     },
     {
-      label: "执行计划",
+      label: t("module_task.cronjob.node.schedule"),
       key: "trigger",
       type: "select",
       span: 24,
       placeholder: "",
       props: {
         clearable: true,
-        placeholder: "不排程：仅保存定义，可手动执行一次",
+        placeholder: t("module_task.cronjob.node.triggerPlaceholder"),
         options: [
-          { label: "Cron表达式", value: "cron" },
-          { label: "时间间隔", value: "interval" },
-          { label: "固定时间", value: "date" },
+          { label: t("module_task.cronjob.trigger.cron"), value: "cron" },
+          { label: t("module_task.cronjob.trigger.interval"), value: "interval" },
+          { label: t("module_task.cronjob.node.triggerFixedTime"), value: "date" },
         ],
       },
     },
@@ -754,7 +780,7 @@ const nodeDialogFormItems = computed<FormItem[]>(() => {
       hidden: !trig,
     },
     {
-      label: "开始时间",
+      label: t("common.startTimeText"),
       key: "start_date",
       type: "datetime",
       span: 24,
@@ -763,12 +789,12 @@ const nodeDialogFormItems = computed<FormItem[]>(() => {
         type: "datetime",
         format: "YYYY-MM-DD HH:mm:ss",
         valueFormat: "YYYY-MM-DD HH:mm:ss",
-        placeholder: "请选择开始时间（可选）",
+        placeholder: t("module_task.cronjob.node.startTimePlaceholder"),
         style: { width: "100%" },
       },
     },
     {
-      label: "结束时间",
+      label: t("common.endTimeText"),
       key: "end_date",
       type: "datetime",
       span: 24,
@@ -777,47 +803,47 @@ const nodeDialogFormItems = computed<FormItem[]>(() => {
         type: "datetime",
         format: "YYYY-MM-DD HH:mm:ss",
         valueFormat: "YYYY-MM-DD HH:mm:ss",
-        placeholder: "请选择结束时间（可选）",
+        placeholder: t("module_task.cronjob.node.endTimePlaceholder"),
         style: { width: "100%" },
       },
     },
     {
-      label: "存储器",
+      label: t("module_task.cronjob.node.jobstore"),
       key: "jobstore",
       type: "select",
       span: 24,
       placeholder: "",
     },
     {
-      label: "执行器",
+      label: t("module_task.cronjob.node.executor"),
       key: "executor",
       type: "select",
       span: 24,
       placeholder: "",
     },
     {
-      label: "位置参数",
+      label: t("module_task.cronjob.node.args"),
       key: "args",
       type: "input",
       span: 24,
       placeholder: "",
     },
     {
-      label: "关键字参数",
+      label: t("module_task.cronjob.node.kwargs"),
       key: "kwargs",
       type: "input",
       span: 24,
       placeholder: "",
     },
     {
-      label: "合并运行",
+      label: t("module_task.cronjob.job.coalesce"),
       key: "coalesce",
       type: "radiogroup",
       span: 24,
       placeholder: "",
     },
     {
-      label: "最大实例数",
+      label: t("module_task.cronjob.job.maxInstances"),
       key: "max_instances",
       type: "number",
       span: 24,
@@ -875,7 +901,7 @@ async function handleOpenDialog(type: "create" | "update", id?: number) {
   dialogVisible.type = type;
   if (id) {
     const response = await NodeAPI.detailNode(id);
-    dialogVisible.title = "修改节点";
+    dialogVisible.title = t("module_task.cronjob.node.updateTitle");
     Object.assign(formData.value, response.data.data);
     const data = response.data.data;
     argsList.value = data.args ? data.args.split(",").map((v: string) => v.trim()) : [];
@@ -886,7 +912,7 @@ async function handleOpenDialog(type: "create" | "update", id?: number) {
         }))
       : [];
   } else {
-    dialogVisible.title = "新增节点";
+    dialogVisible.title = t("module_task.cronjob.node.addTitle");
     formData.value.id = undefined;
     argsList.value = [];
     kwargsList.value = [];

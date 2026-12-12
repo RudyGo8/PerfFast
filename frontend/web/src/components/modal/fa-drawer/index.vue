@@ -11,11 +11,13 @@
     @close="emit('close')"
     @opened="emit('opened')"
   >
-    <template #header>
+    <template #header="scope">
       <div class="core-overlay-drawer__header">
-        <span class="core-overlay-drawer__title">{{ title }}</span>
-        <div class="core-overlay-drawer__actions">
-          <ElTooltip content="关闭" placement="top">
+        <slot name="header" v-bind="scope"
+          ><span :id="scope.titleId" class="core-overlay-drawer__title">{{ title }}</span></slot
+        >
+        <div v-if="showClose" class="core-overlay-drawer__actions">
+          <ElTooltip :content="t('common.close')" placement="top">
             <FaIconButton
               class="core-overlay-icon-btn"
               icon="ri:close-line"
@@ -33,11 +35,11 @@
       <div class="fa-drawer-footer" :style="'padding-right: var(--el-drawer-padding-primary)'">
         <!-- detail 模式仅显示关闭按钮 -->
         <ElButton v-if="formMode === 'detail'" type="primary" @click="emit('confirm')">
-          关闭
+          {{ t("common.close") }}
         </ElButton>
         <template v-else>
           <ElButton @click="emit('cancel')">
-            {{ cancelText }}
+            {{ cancelText ?? t("common.cancel") }}
           </ElButton>
           <!-- 创建模式支持"提交并继续添加" -->
           <ElButton
@@ -46,10 +48,10 @@
             :loading="confirmLoading"
             @click="emit('submitAndContinue')"
           >
-            提交并继续添加
+            {{ t("table.form.submitAndContinue") }}
           </ElButton>
           <ElButton type="primary" :loading="confirmLoading" @click="emit('confirm')">
-            {{ confirmText }}
+            {{ confirmText ?? t("common.confirm") }}
           </ElButton>
         </template>
       </div>
@@ -67,6 +69,7 @@ defineOptions({ name: "FaDrawer", inheritAttrs: false });
 interface Props {
   modelValue: boolean;
   title?: string;
+  showClose?: boolean;
   size?: string | number;
   direction?: "rtl" | "ltr" | "ttb" | "btt";
   /** 透传到 el-drawer 的 class */
@@ -83,11 +86,12 @@ interface Props {
   showSubmitAndContinue?: boolean;
 }
 
+const { t } = useI18n();
+
 const props = withDefaults(defineProps<Props>(), {
   direction: "rtl",
-  confirmText: "确定",
-  cancelText: "取消",
   showSubmitAndContinue: false,
+  showClose: true,
 });
 
 interface Emits {

@@ -7,27 +7,24 @@
 -->
 <template>
   <div class="fa-full-height">
-    <FaStatGroup
-      v-if="showOverview"
-      class="shrink-0"
-      :title="t('module_perf.pendingSign.overviewTitle')"
-      :items="statCards"
-      @select="handleStatClick"
-    />
-
     <FaSearchBar
       v-model="searchForm"
-      class="mt-3"
       :items="searchItems"
       :span="4"
       label-width="auto"
-      field-flex="0 1 14.5rem"
       :show-expand="false"
       @search="handleSearch"
       @reset="handleSearchReset"
     />
 
-    <ElCard class="fa-table-card">
+    <FaStatGroup
+      v-if="showOverview"
+      class="mt-3 shrink-0"
+      :items="statCards"
+      @select="handleStatClick"
+    />
+
+    <FaCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
         layout="refresh,size,columns"
@@ -62,7 +59,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <PerfContractDetailDrawer
       v-model="detailVisible"

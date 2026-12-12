@@ -5,11 +5,7 @@
 <template>
   <div class="feishu-page fa-full-height">
     <!-- 顶部紧凑工具栏：总数 + 同步状态 + 按需展开的同步详情 -->
-    <ElCard
-      class="feishu-toolbar fa-card-xs mt-0 shrink-0"
-      shadow="never"
-      :body-style="{ padding: '10px 14px' }"
-    >
+    <FaCard class="feishu-toolbar mt-0 shrink-0">
       <div class="feishu-toolbar__inner">
         <div class="feishu-toolbar__stats">
           <span class="feishu-toolbar__count">
@@ -78,17 +74,17 @@
           </ElButton>
         </div>
       </div>
-    </ElCard>
+    </FaCard>
 
     <ElSplitter class="feishu-splitter">
       <ElSplitterPanel size="320px" :min="280" :max="420">
         <div class="feishu-panel-wrap">
-          <ElCard class="feishu-panel fa-card-xs mt-0" shadow="never">
+          <FaCard body-class="flex flex-col flex-1 min-h-0" class="feishu-panel mt-0">
             <template #header>
               <div class="panel-header">
                 <span class="panel-title">{{ t("module_perf.feishu.orgDirectory") }}</span>
                 <div class="panel-actions">
-                  <ElTooltip :content="t('module_perf.feishu.expandAll')" placement="top">
+                  <FaInfoTip :content="t('module_perf.feishu.expandAll')" placement="top">
                     <ElButton
                       text
                       circle
@@ -97,8 +93,8 @@
                       :aria-label="t('module_perf.feishu.expandAll')"
                       @click="expandAll"
                     />
-                  </ElTooltip>
-                  <ElTooltip :content="t('module_perf.feishu.collapseAll')" placement="top">
+                  </FaInfoTip>
+                  <FaInfoTip :content="t('module_perf.feishu.collapseAll')" placement="top">
                     <ElButton
                       text
                       circle
@@ -107,22 +103,30 @@
                       :aria-label="t('module_perf.feishu.collapseAll')"
                       @click="collapseAll"
                     />
-                  </ElTooltip>
+                  </FaInfoTip>
                 </div>
               </div>
             </template>
 
-            <div class="tree-search">
-              <ElInput
-                v-model="keyword"
-                :placeholder="t('module_perf.feishu.searchDept')"
-                clearable
-              >
-                <template #prefix>
-                  <ElIcon><Search /></ElIcon>
-                </template>
-              </ElInput>
-            </div>
+            <FaSearchBar
+              bare
+              :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+              :show-search="false"
+              :show-reset="false"
+              :show-expand="false"
+            >
+              <template #keyword>
+                <ElInput
+                  v-model="keyword"
+                  :placeholder="t('module_perf.feishu.searchDept')"
+                  clearable
+                >
+                  <template #prefix>
+                    <ElIcon><Search /></ElIcon>
+                  </template>
+                </ElInput>
+              </template>
+            </FaSearchBar>
             <p v-if="keyword.trim()" class="tree-search__hint">
               {{ t("module_perf.feishu.matchedCount", { count: matchedCount }) }}
             </p>
@@ -151,7 +155,7 @@
                       class="org-tree-node__count"
                       :title="t('module_perf.feishu.memberCount')"
                     >
-                      {{ data.member_count }} 人
+                      {{ t("module_perf.feishu.memberCountValue", { count: data.member_count }) }}
                     </span>
                     <span
                       v-else
@@ -173,13 +177,13 @@
                 <ElEmpty :image-size="72" :description="t('module_perf.feishu.noMatch')" />
               </div>
             </ElScrollbar>
-          </ElCard>
+          </FaCard>
         </div>
       </ElSplitterPanel>
 
       <ElSplitterPanel :min="420">
         <div ref="rightPanelRef" class="feishu-panel-wrap is-right">
-          <ElCard class="feishu-panel fa-card-xs mt-0" shadow="never">
+          <FaCard body-class="flex flex-col flex-1 min-h-0" class="feishu-panel mt-0">
             <template #header>
               <div class="detail-header">
                 <div class="detail-header__main">
@@ -230,7 +234,11 @@
                   </ElDescriptionsItem>
                   <ElDescriptionsItem :label="t('module_perf.feishu.memberCount')">
                     <span v-if="selectedNode.member_count_synced">
-                      {{ selectedNode.member_count }} 人
+                      {{
+                        t("module_perf.feishu.memberCountValue", {
+                          count: selectedNode.member_count,
+                        })
+                      }}
                     </span>
                     <span v-else class="text-muted">
                       {{ t("module_perf.feishu.notSynced") }}
@@ -276,7 +284,9 @@
                       >
                         {{
                           child.member_count_synced
-                            ? `${child.member_count} 人`
+                            ? t("module_perf.feishu.memberCountValue", {
+                                count: child.member_count,
+                              })
                             : t("module_perf.feishu.notSynced")
                         }}
                       </span>
@@ -292,7 +302,7 @@
               :image-size="80"
               :description="t('module_perf.feishu.selectDeptHint')"
             />
-          </ElCard>
+          </FaCard>
         </div>
       </ElSplitterPanel>
     </ElSplitter>
@@ -629,19 +639,6 @@ onMounted(loadAll);
   overflow: hidden;
 }
 
-.feishu-panel :deep(.el-card__header) {
-  flex-shrink: 0;
-  padding: 12px 14px;
-}
-
-.feishu-panel :deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0 14px 14px;
-}
-
 .panel-header,
 .detail-header {
   display: flex;
@@ -662,11 +659,6 @@ onMounted(loadAll);
   display: flex;
   gap: 2px;
   align-items: center;
-}
-
-.tree-search {
-  flex-shrink: 0;
-  padding: 2px 0 8px;
 }
 
 .tree-search__hint {

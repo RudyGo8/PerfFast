@@ -1,770 +1,1026 @@
 <!--
   P9 智析 / 智数统一抽屉：概览、趋势、贡献、风险、报告；数据质量、覆盖、需求建议。
+  variant="insight" 时为工作台「AI 智能洞察」：智能简报 + 深度分析两级导航，底部固定追问。
   - 默认收起，打开后才请求；不阻塞页面首屏与业务接口；
   - 所有数字来自服务端确定性统计，AI 建议与正式数据分开展示；
-  - 报告支持复制/导出 Markdown，不重复建设报告设计器。
+  - 报告支持复制/导出 Markdown，不重复建设报告设计器（工作台洞察改为对话中按需生成）。
 -->
 <template>
-  <ElDrawer
+  <FaDrawer
     :model-value="modelValue"
-    :title="
-      $slots.brief
-        ? t('workbench.analysisTitle')
-        : mode === 'data'
-          ? t('module_perf.insightAi.dataTitle')
-          : t('module_perf.insightAi.title')
-    "
-    size="min(920px, 100vw)"
+    :title="drawerTitle"
+    :size="insightMode ? 'min(1000px, 100vw)' : 'min(920px, 100vw)'"
+    :header-class="insightMode ? 'insight-drawer-header' : ''"
+    :body-class="insightMode ? 'insight-drawer-body' : ''"
+    :show-close="!insightMode"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <ElTag v-if="tab !== 'brief' && scope" type="info">{{ scope.period_code }}</ElTag>
-      <ElTag v-if="tab !== 'brief' && scope?.dept_name">{{ scope.dept_name }}</ElTag>
-      <ElTag v-if="tab !== 'brief' && scope?.field_restricted" type="warning" effect="plain">
-        {{ t("module_perf.insightAi.restricted") }}
-      </ElTag>
-      <span v-if="tab !== 'brief' && scope" class="text-xs text-(--el-text-color-secondary)">
-        {{ t("module_perf.insightAi.dataVersion", { value: scope.data_version }) }} ·
-        {{ scope.rule_version }}
-      </span>
-      <ElButton class="ml-auto" size="small" :loading="loading === 'refresh'" @click="refresh">
-        {{ t("module_perf.insightAi.refresh") }}
-      </ElButton>
-    </div>
+    <!-- 工作台：自定义头部（精灵头像 + 周期 + 刷新/关闭） -->
+    <template v-if="insightMode" #header>
+      <header class="insight-head">
+        <span class="insight-head__avatar"><AgentAvatar scene="workbench" /></span>
+        <div class="insight-head__copy">
+          <h2 class="insight-head__title">{{ t("workbench.insight.title") }}</h2>
+          <p class="insight-head__period">{{ headerSubtitle }}</p>
+        </div>
+        <div class="insight-head__actions">
+          <button
+            type="button"
+            class="insight-head__btn"
+            :aria-label="t('module_perf.insightAi.refresh')"
+            :title="t('module_perf.insightAi.refresh')"
+            :disabled="loading === 'refresh'"
+            @click="refresh"
+          >
+            <FaSvgIcon icon="ri:refresh-line" :class="{ 'is-spinning': loading === 'refresh' }" />
+          </button>
+          <button
+            type="button"
+            class="insight-head__btn"
+            :aria-label="t('common.close')"
+            :title="t('common.close')"
+            @click="emit('update:modelValue', false)"
+          >
+            <FaSvgIcon icon="ri:close-line" />
+          </button>
+        </div>
+      </header>
+    </template>
+    <template v-else #header="{ titleId, titleClass }">
+      <div class="flex items-center gap-2">
+        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span :id="titleId" :class="titleClass">{{ drawerTitle }}</span>
+      </div>
+    </template>
 
-    <ElAlert
-      v-if="tab !== 'brief' && warnings.length"
-      class="mb-3"
-      type="warning"
-      :closable="false"
-      show-icon
-      :title="warnings.join('；')"
-    />
-    <ElAlert
-      v-if="tab !== 'brief' && failed"
-      class="mb-3"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="t('module_perf.insightAi.failed')"
-    />
+    <div class="insight-shell">
+      <!-- 一级：智能简报 / 深度分析；二级：四项分析能力 -->
+      <div v-if="insightMode" class="insight-nav">
+        <div class="insight-nav__level" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="tab === 'brief'"
+            :class="{ 'is-active': tab === 'brief' }"
+            @click="selectTab('brief')"
+          >
+            {{ t("workbench.insight.tabBrief") }}
+          </button>
+          <button
+            v-if="!briefOnly"
+            type="button"
+            role="tab"
+            :aria-selected="tab !== 'brief'"
+            :class="{ 'is-active': tab !== 'brief' }"
+            @click="selectTab(lastDeepTab)"
+          >
+            {{ t("workbench.insight.tabDeep") }}
+          </button>
+        </div>
+        <div v-if="tab !== 'brief'" class="insight-nav__level is-sub" role="tablist">
+          <button
+            v-for="item in deepTabs"
+            :key="item.name"
+            type="button"
+            role="tab"
+            :aria-selected="tab === item.name"
+            :class="{ 'is-active': tab === item.name }"
+            @click="selectTab(item.name)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+      </div>
 
-    <ElTabs v-model="tab" @tab-change="onTabChange">
-      <ElTabPane v-if="$slots.brief" :label="t('workbench.aiBrief')" name="brief">
-        <slot name="brief" />
-      </ElTabPane>
-      <template v-if="mode === 'performance' && !briefOnly">
-        <ElTabPane :label="t('module_perf.insightAi.tabs.overview')" name="overview">
-          <ElEmpty
-            v-if="!overview"
-            :image-size="60"
-            :description="t('module_perf.insightAi.empty')"
-          />
-          <template v-else>
-            <div class="grid grid-cols-2 gap-2 md:grid-cols-4">
-              <div class="insight-card">
-                <div class="insight-label">{{ t("module_perf.insightAi.overview.effective") }}</div>
-                <div class="insight-value">{{ overview.counts.effective }}</div>
-              </div>
-              <div class="insight-card">
-                <div class="insight-label">{{ t("module_perf.insightAi.overview.pending") }}</div>
-                <div class="insight-value">{{ overview.counts.pending }}</div>
-              </div>
-              <div class="insight-card">
-                <div class="insight-label">{{ t("module_perf.insightAi.overview.missing") }}</div>
-                <div class="insight-value">{{ overview.counts.missing }}</div>
-              </div>
-              <div class="insight-card">
-                <div class="insight-label">
-                  {{ t("module_perf.insightAi.overview.avgComprehensive") }}
-                </div>
-                <div class="insight-value">{{ overview.scores.comprehensive.average ?? "—" }}</div>
-              </div>
+      <div class="insight-content" :class="{ 'is-scroll': insightMode }">
+        <div v-if="!insightMode" class="mb-3 flex flex-wrap items-center gap-2">
+          <ElTag v-if="scope" type="info">{{ scope.period_code }}</ElTag>
+          <ElTag v-if="scope?.dept_name">{{ scope.dept_name }}</ElTag>
+          <ElTag v-if="scope?.field_restricted" type="warning" effect="plain">
+            {{ t("module_perf.insightAi.restricted") }}
+          </ElTag>
+          <span v-if="scope" class="text-xs text-(--el-text-color-secondary)">
+            {{ t("module_perf.insightAi.dataVersion", { value: scope.data_version }) }} ·
+            {{ scope.rule_version }}
+          </span>
+          <ElButton class="ml-auto" size="small" :loading="loading === 'refresh'" @click="refresh">
+            {{ t("module_perf.insightAi.refresh") }}
+          </ElButton>
+        </div>
+
+        <!-- 数据快照、规则版本等溯源信息默认折叠，需要核对时再展开 -->
+        <details v-if="insightMode && tab !== 'brief' && scope" class="insight-meta">
+          <summary>{{ t("workbench.insight.metaSummary") }}</summary>
+          <dl>
+            <div>
+              <dt>{{ t("workbench.insight.metaPeriod") }}</dt>
+              <dd>{{ scope.period_code }}</dd>
             </div>
+            <div>
+              <dt>{{ t("workbench.insight.metaDept") }}</dt>
+              <dd>{{ scope.dept_name || t("module_perf.insightAi.allScope") }}</dd>
+            </div>
+            <div>
+              <dt>{{ t("workbench.insight.metaData") }}</dt>
+              <dd>{{ scope.data_version }}</dd>
+            </div>
+            <div>
+              <dt>{{ t("workbench.insight.metaRule") }}</dt>
+              <dd>{{ scope.rule_version }}</dd>
+            </div>
+          </dl>
+        </details>
 
-            <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-              <ElCard shadow="never" class="insight-section">
-                <template #header>{{
-                  t("module_perf.insightAi.overview.scoreDistribution")
-                }}</template>
-                <div v-for="row in overview.score_distribution" :key="row.name" class="mb-2">
-                  <div class="flex items-center justify-between text-xs">
-                    <span>{{ row.name }}</span>
-                    <span>{{ row.count }}（{{ row.percent }}%）</span>
-                  </div>
-                  <ElProgress
-                    :percentage="barPercent(row.percent)"
-                    :show-text="false"
-                    :stroke-width="8"
+        <ElAlert
+          v-if="tab !== 'brief' && warnings.length"
+          class="mb-3"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="warnings.join('；')"
+        />
+        <ElAlert
+          v-if="tab !== 'brief' && failed"
+          class="mb-3"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="t('module_perf.insightAi.failed')"
+        />
+
+        <ElTabs v-model="tab" :class="{ 'is-headerless': insightMode }" @tab-change="onTabChange">
+          <ElTabPane v-if="insightMode" :label="t('workbench.insight.tabBrief')" name="brief">
+            <PerfInsightBrief
+              :overview="overview"
+              :risk="risk"
+              :signing-rate="signingRate"
+              :period-name="periodName"
+              :brief-text="briefText"
+              :loading="loading === 'brief'"
+              :failed="briefFailed"
+              :brief-only="briefOnly"
+              @ask="ask"
+              @navigate="navigate"
+              @retry="loadBriefSection"
+            />
+          </ElTabPane>
+          <template v-if="mode === 'performance' && !briefOnly">
+            <ElTabPane :label="t('module_perf.insightAi.tabs.overview')" name="overview">
+              <ElEmpty
+                v-if="!overview"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="insight-metrics">
+                  <FaStatsCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.effective')"
+                    :value="overview.counts.effective"
+                  />
+                  <FaStatsCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.pending')"
+                    :value="overview.counts.pending"
+                    tone="warning"
+                  />
+                  <FaStatsCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.missing')"
+                    :value="overview.counts.missing"
+                    tone="info"
+                  />
+                  <FaStatsCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.avgComprehensive')"
+                    :value="overview.scores.comprehensive.average ?? '—'"
+                    tone="primary"
                   />
                 </div>
-              </ElCard>
-              <ElCard shadow="never" class="insight-section">
-                <template #header>{{
-                  t("module_perf.insightAi.overview.gradeDistribution")
-                }}</template>
-                <div class="flex flex-wrap gap-2">
-                  <ElTag v-for="row in overview.grade_distribution" :key="row.name">
-                    {{ row.name }}：{{ row.count }}（{{ row.percent }}%）
-                  </ElTag>
+
+                <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <FaChartCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.scoreDistribution')"
+                    :empty="!overview.score_distribution.length"
+                    min-height="200px"
+                  >
+                    <FaBarChart
+                      :data="overview.score_distribution.map((row) => row.count)"
+                      :x-axis-data="overview.score_distribution.map((row) => row.name)"
+                      height="200px"
+                      bar-width="46%"
+                    />
+                  </FaChartCard>
+                  <FaChartCard
+                    compact
+                    :title="t('module_perf.insightAi.overview.gradeDistribution')"
+                    :empty="!overview.grade_distribution.length"
+                    min-height="200px"
+                  >
+                    <FaRingChart
+                      :data="
+                        overview.grade_distribution.map((row) => ({
+                          name: row.name,
+                          value: row.count,
+                        }))
+                      "
+                      height="176px"
+                    />
+                    <div class="mt-2 text-sm">
+                      {{ t("module_perf.insightAi.overview.achievementRate") }}：
+                      <b>{{ overview.achievement.achievement_rate ?? "—" }}%</b>
+                      <span class="ml-2 text-xs text-(--el-text-color-secondary)">
+                        {{ t("module_perf.insightAi.overview.achievementHint") }}
+                      </span>
+                    </div>
+                  </FaChartCard>
                 </div>
-                <div class="mt-3 text-sm">
-                  {{ t("module_perf.insightAi.overview.achievementRate") }}：
-                  <b>{{ overview.achievement.achievement_rate ?? "—" }}%</b>
-                  <span class="ml-2 text-xs text-(--el-text-color-secondary)">
-                    {{ t("module_perf.insightAi.overview.achievementHint") }}
-                  </span>
-                </div>
-              </ElCard>
-            </div>
 
-            <ElCard v-if="overview.gaps.length" shadow="never" class="insight-section mt-3">
-              <template #header>{{ t("module_perf.insightAi.overview.gaps") }}</template>
-              <div v-for="gap in overview.gaps" :key="gap.code" class="mb-1 text-sm">
-                <ElTag size="small" type="warning">{{ gap.count }}</ElTag>
-                <b class="ml-1">{{ gap.name }}</b>
-                <span class="ml-1 text-xs text-(--el-text-color-secondary)">{{ gap.detail }}</span>
-              </div>
-            </ElCard>
+                <FaCard v-if="overview.gaps.length" class="mt-3">
+                  <template #header>{{ t("module_perf.insightAi.overview.gaps") }}</template>
+                  <div v-for="gap in overview.gaps" :key="gap.code" class="mb-1 text-sm">
+                    <ElTag size="small" type="warning">{{ gap.count }}</ElTag>
+                    <b class="ml-1">{{ gap.name }}</b>
+                    <span class="ml-1 text-xs text-(--el-text-color-secondary)">{{
+                      gap.detail
+                    }}</span>
+                  </div>
+                </FaCard>
 
-            <ElCard v-if="overview.strategy" shadow="never" class="insight-section mt-3">
-              <template #header>{{ t("module_perf.insightAi.overview.strategy") }}</template>
-              <div class="text-sm">
-                {{ overview.strategy.period }} {{ overview.strategy.quarter }} ·
-                {{
-                  t("module_perf.insightAi.overview.strategyReported", {
-                    value: overview.strategy.reported,
-                  })
-                }}
-                ·
-                {{
-                  t("module_perf.insightAi.overview.strategyCompleted", {
-                    value: overview.strategy.completed,
-                  })
-                }}
-                ·
-                {{
-                  t("module_perf.insightAi.overview.strategyRisk", {
-                    value: overview.strategy.at_risk,
-                  })
-                }}
-                ·
-                {{
-                  t("module_perf.insightAi.overview.strategyRate", {
-                    value: overview.strategy.completion_rate ?? "—",
-                  })
-                }}
-              </div>
-              <div
-                v-if="overview.strategy.note"
-                class="mt-1 text-xs text-(--el-text-color-secondary)"
-              >
-                {{ overview.strategy.note }}
-              </div>
-            </ElCard>
-
-            <ElTable
-              v-if="overview.achievement_rows.length"
-              class="mt-3"
-              :data="overview.achievement_rows.slice(0, 50)"
-              size="small"
-              border
-              max-height="320"
-            >
-              <ElTableColumn
-                prop="dept_name"
-                :label="t('module_perf.insightAi.overview.dept')"
-                width="110"
-              />
-              <ElTableColumn
-                prop="index_name"
-                :label="t('module_perf.insightAi.overview.index')"
-                min-width="140"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="target"
-                :label="t('module_perf.insightAi.overview.target')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn
-                prop="actual"
-                :label="t('module_perf.insightAi.overview.actual')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn
-                prop="achievement_rate"
-                :label="t('module_perf.insightAi.overview.rate')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn :label="t('module_perf.insightAi.overview.statusLabel')" width="90">
-                <template #default="{ row }">
-                  <ElTag size="small" :type="achievementTagType(row.status)">
-                    {{ t(`module_perf.insightAi.achievement.${row.status}`) }}
-                  </ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn
-                prop="reason"
-                :label="t('module_perf.insightAi.overview.reason')"
-                min-width="180"
-                show-overflow-tooltip
-              />
-            </ElTable>
-          </template>
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.insightAi.tabs.trend')" name="trend">
-          <ElEmpty v-if="!trend" :image-size="60" :description="t('module_perf.insightAi.empty')" />
-          <template v-else>
-            <div class="mb-2 flex flex-wrap gap-2">
-              <ElTag v-if="trend.qoq" :type="trendTagType(trend.qoq.change)">
-                {{ t("module_perf.insightAi.trend.qoq") }} {{ trend.qoq.change ?? "—" }}
-              </ElTag>
-              <ElTag v-if="trend.yoy" :type="trendTagType(trend.yoy.change)">
-                {{ t("module_perf.insightAi.trend.yoy") }} {{ trend.yoy.change ?? "—" }} （{{
-                  trend.yoy.growth_rate ?? "—"
-                }}%）
-              </ElTag>
-            </div>
-            <ElTable :data="trend.series[0]?.points ?? []" size="small" border>
-              <ElTableColumn
-                prop="period_code"
-                :label="t('module_perf.insightAi.trend.period')"
-                width="100"
-              />
-              <ElTableColumn
-                prop="comprehensive_score"
-                :label="t('module_perf.insightAi.trend.score')"
-                width="100"
-                align="right"
-              />
-              <ElTableColumn
-                prop="change"
-                :label="t('module_perf.insightAi.trend.change')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn
-                prop="growth_rate"
-                :label="t('module_perf.insightAi.trend.growthRate')"
-                width="100"
-                align="right"
-              />
-              <ElTableColumn :label="t('module_perf.insightAi.trend.comparable')" width="90">
-                <template #default="{ row }">
-                  <ElTag size="small" :type="row.comparable ? 'success' : 'info'">
+                <FaCard v-if="overview.strategy" class="mt-3">
+                  <template #header>{{ t("module_perf.insightAi.overview.strategy") }}</template>
+                  <div class="text-sm">
+                    {{ overview.strategy.period }} {{ overview.strategy.quarter }} ·
                     {{
-                      row.comparable
-                        ? t("module_perf.insightAi.trend.yes")
-                        : t("module_perf.insightAi.trend.no")
+                      t("module_perf.insightAi.overview.strategyReported", {
+                        value: overview.strategy.reported,
+                      })
                     }}
-                  </ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn
-                prop="reason"
-                :label="t('module_perf.insightAi.overview.reason')"
-                min-width="200"
-                show-overflow-tooltip
-              />
-            </ElTable>
+                    ·
+                    {{
+                      t("module_perf.insightAi.overview.strategyCompleted", {
+                        value: overview.strategy.completed,
+                      })
+                    }}
+                    ·
+                    {{
+                      t("module_perf.insightAi.overview.strategyRisk", {
+                        value: overview.strategy.at_risk,
+                      })
+                    }}
+                    ·
+                    {{
+                      t("module_perf.insightAi.overview.strategyRate", {
+                        value: overview.strategy.completion_rate ?? "—",
+                      })
+                    }}
+                  </div>
+                  <div
+                    v-if="overview.strategy.note"
+                    class="mt-1 text-xs text-(--el-text-color-secondary)"
+                  >
+                    {{ overview.strategy.note }}
+                  </div>
+                </FaCard>
 
-            <div v-if="trend.comparability.length" class="mt-3">
-              <div class="mb-1 text-sm font-medium">
-                {{ t("module_perf.insightAi.trend.comparability") }}
-              </div>
-              <div v-for="item in trend.comparability" :key="item.check" class="mb-1 text-xs">
-                <ElTag
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  v-if="overview.achievement_rows.length"
+                  class="mt-3"
+                  :data="overview.achievement_rows.slice(0, 50)"
                   size="small"
-                  :type="
-                    item.status === 'pass' ? 'success' : item.status === 'warn' ? 'warning' : 'info'
-                  "
+                  border
+                  max-height="320"
                 >
-                  {{ t(`module_perf.insightAi.risk.${item.status}`) }}
-                </ElTag>
-                <span class="ml-1">{{ item.check }}：{{ item.note }}</span>
-              </div>
-            </div>
-
-            <ElTable
-              v-if="trend.dept_comparison.length"
-              class="mt-3"
-              :data="trend.dept_comparison"
-              size="small"
-              border
-              max-height="320"
-            >
-              <ElTableColumn
-                prop="rank"
-                :label="t('module_perf.insightAi.trend.rank')"
-                width="70"
-                align="right"
-              />
-              <ElTableColumn
-                prop="dept_name"
-                :label="t('module_perf.insightAi.overview.dept')"
-                min-width="120"
-              />
-              <ElTableColumn
-                prop="self_weighted_score"
-                :label="t('module_perf.insightAi.trend.selfWeighted')"
-                width="110"
-                align="right"
-              />
-              <ElTableColumn
-                prop="initial_weighted_score"
-                :label="t('module_perf.insightAi.trend.initialWeighted')"
-                width="110"
-                align="right"
-              />
-              <ElTableColumn
-                prop="final_score"
-                :label="t('module_perf.insightAi.trend.finalScore')"
-                width="100"
-                align="right"
-              />
-              <ElTableColumn
-                prop="self_vs_final"
-                :label="t('module_perf.insightAi.trend.selfVsFinal')"
-                width="110"
-                align="right"
-              />
-            </ElTable>
-          </template>
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.insightAi.tabs.contribution')" name="contribution">
-          <ElEmpty
-            v-if="!contribution"
-            :image-size="60"
-            :description="t('module_perf.insightAi.empty')"
-          />
-          <template v-else>
-            <div class="mb-2 text-xs text-(--el-text-color-secondary)">
-              <div>
-                {{ t("module_perf.insightAi.contribution.method") }}：{{ contribution.method }}
-              </div>
-              <div>
-                {{ t("module_perf.insightAi.contribution.denominator") }}：{{
-                  contribution.denominator
-                }}
-              </div>
-              <div>
-                {{ t("module_perf.insightAi.contribution.benchmark") }}：{{
-                  contribution.benchmark
-                }}
-              </div>
-              <div>
-                {{ t("module_perf.insightAi.contribution.totalDelta") }}：
-                <b>{{ contribution.total_delta ?? "—" }}</b>
-              </div>
-            </div>
-            <ElTable :data="contribution.rows" size="small" border max-height="420">
-              <ElTableColumn
-                prop="index_name"
-                :label="t('module_perf.insightAi.overview.index')"
-                min-width="140"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="weight"
-                :label="t('module_perf.insightAi.contribution.weight')"
-                width="80"
-                align="right"
-              />
-              <ElTableColumn
-                prop="delta"
-                :label="t('module_perf.insightAi.contribution.delta')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn
-                prop="weighted_delta"
-                :label="t('module_perf.insightAi.contribution.weightedDelta')"
-                width="110"
-                align="right"
-              />
-              <ElTableColumn
-                prop="share"
-                :label="t('module_perf.insightAi.contribution.share')"
-                width="90"
-                align="right"
-              />
-              <ElTableColumn
-                :label="t('module_perf.insightAi.contribution.classification')"
-                width="110"
-              >
-                <template #default="{ row }">
-                  <ElTag
-                    size="small"
-                    :type="row.classification === 'decomposition' ? 'success' : 'info'"
+                  <ElTableColumn
+                    prop="dept_name"
+                    :label="t('module_perf.insightAi.overview.dept')"
+                    width="110"
+                  />
+                  <ElTableColumn
+                    prop="index_name"
+                    :label="t('module_perf.insightAi.overview.index')"
+                    min-width="140"
+                    show-overflow-tooltip
+                  />
+                  <ElTableColumn
+                    prop="target"
+                    :label="t('module_perf.insightAi.overview.target')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="actual"
+                    :label="t('module_perf.insightAi.overview.actual')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="achievement_rate"
+                    :label="t('module_perf.insightAi.overview.rate')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    :label="t('module_perf.insightAi.overview.statusLabel')"
+                    width="90"
                   >
-                    {{ t(`module_perf.insightAi.contribution.${row.classification}`) }}
+                    <template #default="{ row }">
+                      <ElTag size="small" :type="achievementTagType(row.status)">
+                        {{ t(`module_perf.insightAi.achievement.${row.status}`) }}
+                      </ElTag>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn
+                    prop="reason"
+                    :label="t('module_perf.insightAi.overview.reason')"
+                    min-width="180"
+                    show-overflow-tooltip
+                  />
+                </FaTable>
+              </template>
+            </ElTabPane>
+
+            <ElTabPane :label="t('module_perf.insightAi.tabs.trend')" name="trend">
+              <ElEmpty
+                v-if="!trend"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="mb-2 flex flex-wrap gap-2">
+                  <ElTag v-if="trend.qoq" :type="trendTagType(trend.qoq.change)">
+                    {{ t("module_perf.insightAi.trend.qoq") }} {{ trend.qoq.change ?? "—" }}
                   </ElTag>
-                </template>
-              </ElTableColumn>
-            </ElTable>
-            <p class="mt-2 text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.insightAi.contribution.boundary") }}
-            </p>
-          </template>
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.insightAi.tabs.risk')" name="risk">
-          <ElEmpty v-if="!risk" :image-size="60" :description="t('module_perf.insightAi.empty')" />
-          <AiRuleList v-else :items="risk.results" />
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.insightAi.tabs.report')" name="report">
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <ElSelect v-model="reportType" size="small" class="w-40">
-              <ElOption
-                v-for="item in reportTypes"
-                :key="item.value"
-                :label="t(`module_perf.insightAi.report.types.${item.value}`)"
-                :value="item.value"
-              />
-            </ElSelect>
-            <ElButton
-              size="small"
-              type="primary"
-              :loading="loading === 'report'"
-              @click="loadReport(false)"
-            >
-              {{ t("module_perf.insightAi.report.generate") }}
-            </ElButton>
-            <ElButton size="small" :disabled="!report" @click="exportMarkdown">
-              {{ t("module_perf.insightAi.report.export") }}
-            </ElButton>
-            <span v-if="report" class="insight-copy" title="复制 Markdown">
-              <FaCopyButton :text="reportMarkdown" />
-            </span>
-            <ElTag v-if="report?.cache === 'hit'" size="small" type="success">
-              {{ t("module_perf.insightAi.report.cacheHit") }}
-            </ElTag>
-          </div>
-          <ElEmpty
-            v-if="!report"
-            :image-size="60"
-            :description="t('module_perf.insightAi.report.hint')"
-          />
-          <template v-else>
-            <h3 class="m-0 mb-2 text-base font-semibold">{{ report.title }}</h3>
-            <div
-              v-for="section in report.sections"
-              :key="`${section.code}-${section.title}`"
-              class="insight-section mb-3"
-            >
-              <div class="mb-1 text-sm font-medium">{{ section.title }}</div>
-              <div v-if="section.content" class="whitespace-pre-wrap text-sm leading-6">
-                {{ section.content }}
-              </div>
-              <ul v-if="section.items.length" class="mt-1 mb-0 list-disc pl-5 text-xs leading-5">
-                <li v-for="(item, index) in section.items" :key="index">
-                  {{ item.label }}：{{ item.value }}{{ item.unit ?? "" }}
-                </li>
-              </ul>
-              <div v-if="section.source" class="mt-1 text-xs text-(--el-text-color-secondary)">
-                {{ t("module_perf.insightAi.report.source") }}：{{ section.source }}
-              </div>
-            </div>
-            <div v-for="table in report.tables" :key="table.code" class="mb-3">
-              <div class="mb-1 text-sm font-medium">{{ table.title }}</div>
-              <ElTable :data="table.rows" size="small" border max-height="280">
-                <ElTableColumn
-                  v-for="column in table.columns"
-                  :key="column.key"
-                  :prop="column.key"
-                  :label="column.label"
-                  min-width="100"
-                  show-overflow-tooltip
-                />
-              </ElTable>
-            </div>
-          </template>
-        </ElTabPane>
-      </template>
-
-      <template v-else-if="mode === 'data'">
-        <ElTabPane :label="t('module_perf.insightAi.tabs.quality')" name="quality">
-          <ElEmpty
-            v-if="!quality"
-            :image-size="60"
-            :description="t('module_perf.insightAi.empty')"
-          />
-          <template v-else>
-            <div class="mb-3 grid grid-cols-2 gap-2 md:grid-cols-3">
-              <div v-for="item in quality.dimensions" :key="item.code" class="insight-card">
-                <div class="flex items-center justify-between">
-                  <span class="insight-label">{{ item.name }}</span>
-                  <ElTag size="small" :type="ruleTagType(item.status)">{{
-                    t(`module_perf.insightAi.risk.${item.status}`)
-                  }}</ElTag>
-                </div>
-                <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-                  <div v-for="(fact, i) in item.facts" :key="i">{{ fact }}</div>
-                </div>
-              </div>
-            </div>
-            <ElTable :data="quality.findings" size="small" border max-height="420">
-              <ElTableColumn :label="t('module_perf.insightAi.risk.fact')" min-width="150">
-                <template #default="{ row }">
-                  <ElTooltip :content="row.code"
-                    ><span>{{ row.name || row.code }}</span></ElTooltip
-                  >
-                </template>
-              </ElTableColumn>
-              <ElTableColumn :label="t('module_perf.insightAi.quality.severity')" width="90">
-                <template #default="{ row }">
-                  <ElTag
-                    size="small"
-                    :type="
-                      row.severity === 'high'
-                        ? 'danger'
-                        : row.severity === 'info'
-                          ? 'info'
-                          : 'warning'
-                    "
-                  >
-                    {{ t(`module_perf.insightAi.risk.${row.severity}`) }}
+                  <ElTag v-if="trend.yoy" :type="trendTagType(trend.yoy.change)">
+                    {{ t("module_perf.insightAi.trend.yoy") }} {{ trend.yoy.change ?? "—" }} （{{
+                      trend.yoy.growth_rate ?? "—"
+                    }}%）
                   </ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn
-                prop="object"
-                :label="t('module_perf.insightAi.quality.object')"
-                min-width="140"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="detail"
-                :label="t('module_perf.insightAi.quality.detail')"
-                min-width="200"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="suggestion"
-                :label="t('module_perf.insightAi.quality.suggestion')"
-                min-width="180"
-                show-overflow-tooltip
-              />
-            </ElTable>
-          </template>
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.insightAi.tabs.coverage')" name="coverage">
-          <ElEmpty
-            v-if="!coverage"
-            :image-size="60"
-            :description="t('module_perf.insightAi.empty')"
-          />
-          <template v-else>
-            <div class="mb-2 flex flex-wrap gap-2">
-              <ElTag
-                >{{ t("module_perf.insightAi.coverage.indicators") }}
-                {{ coverage.summary.indicators ?? 0 }}</ElTag
-              >
-              <ElTag type="success"
-                >{{ t("module_perf.insightAi.coverage.confirmed") }}
-                {{ coverage.summary.confirmed ?? 0 }}</ElTag
-              >
-              <ElTag type="warning"
-                >{{ t("module_perf.insightAi.coverage.pending") }}
-                {{ coverage.summary.pending ?? 0 }}</ElTag
-              >
-              <ElTag type="info"
-                >{{ t("module_perf.insightAi.coverage.none") }}
-                {{ coverage.summary.none ?? 0 }}</ElTag
-              >
-              <ElTag type="danger"
-                >{{ t("module_perf.insightAi.coverage.overdue") }}
-                {{ coverage.summary.demand_overdue ?? 0 }}</ElTag
-              >
-            </div>
-            <ElTable :data="coverage.rows" size="small" border max-height="360">
-              <ElTableColumn
-                prop="dept_name"
-                :label="t('module_perf.insightAi.overview.dept')"
-                width="110"
-              />
-              <ElTableColumn
-                prop="index_name"
-                :label="t('module_perf.insightAi.overview.index')"
-                min-width="150"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="weight"
-                :label="t('module_perf.insightAi.contribution.weight')"
-                width="80"
-                align="right"
-              />
-              <ElTableColumn :label="t('module_perf.insightAi.coverage.indicators')" width="100">
-                <template #default="{ row }">
-                  <ElTag size="small" :type="coverageTagType(row.demand_status)">{{
-                    t(
-                      `module_perf.evaluationAi.evidenceStatus.${row.demand_status}`,
-                      row.demand_status
-                    )
-                  }}</ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn
-                prop="match_method"
-                :label="t('module_perf.insightAi.coverage.matchMethod')"
-                width="110"
-              />
-              <ElTableColumn :label="t('module_perf.insightAi.coverage.demandIds')" width="110">
-                <template #default="{ row }">
-                  {{
-                    row.demand_ids.length
-                      ? row.demand_ids.map((id: number) => `#${id}`).join(" ")
-                      : "—"
-                  }}
-                </template>
-              </ElTableColumn>
-            </ElTable>
-            <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-              <ElCard shadow="never" class="insight-section">
-                <template #header>{{ t("module_perf.insightAi.coverage.deptGaps") }}</template>
-                <div v-for="item in coverage.dept_gaps" :key="item.dept_id" class="mb-1 text-xs">
-                  <b>{{ item.dept_name }}</b
-                  >：{{ item.confirmed }}/{{ item.indicators }} （{{ item.coverage_rate ?? "—" }}%）
                 </div>
-              </ElCard>
-              <ElCard shadow="never" class="insight-section">
-                <template #header>{{ t("module_perf.insightAi.coverage.duplicates") }}</template>
-                <ElEmpty
-                  v-if="!coverage.duplicates.length"
-                  :image-size="40"
-                  :description="t('module_perf.insightAi.coverage.noDuplicate')"
-                />
-                <div
-                  v-for="item in coverage.duplicates"
-                  :key="item.index_name"
-                  class="mb-1 text-xs"
+                <FaChartCard
+                  compact
+                  :title="t('module_perf.insightAi.trend.score')"
+                  :empty="!trendChart.length"
+                  min-height="220px"
                 >
-                  {{ item.index_name }}：#{{ item.demand_ids.join("、#") }}
-                </div>
-              </ElCard>
-            </div>
-          </template>
-        </ElTabPane>
+                  <FaLineChart
+                    :data="[
+                      {
+                        name: t('module_perf.insightAi.trend.score'),
+                        data: trendChart.map((point) => point.score),
+                        showAreaColor: true,
+                        symbol: 'circle',
+                        smooth: false,
+                      },
+                    ]"
+                    :x-axis-data="trendChart.map((point) => point.period)"
+                    height="220px"
+                  />
+                </FaChartCard>
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  class="mt-3"
+                  :data="trend.series[0]?.points ?? []"
+                  size="small"
+                  border
+                >
+                  <ElTableColumn
+                    prop="period_code"
+                    :label="t('module_perf.insightAi.trend.period')"
+                    width="100"
+                  />
+                  <ElTableColumn
+                    prop="comprehensive_score"
+                    :label="t('module_perf.insightAi.trend.score')"
+                    width="100"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="change"
+                    :label="t('module_perf.insightAi.trend.change')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="growth_rate"
+                    :label="t('module_perf.insightAi.trend.growthRate')"
+                    width="100"
+                    align="right"
+                  />
+                  <ElTableColumn :label="t('module_perf.insightAi.trend.comparable')" width="90">
+                    <template #default="{ row }">
+                      <ElTag size="small" :type="row.comparable ? 'success' : 'info'">
+                        {{
+                          row.comparable
+                            ? t("module_perf.insightAi.trend.yes")
+                            : t("module_perf.insightAi.trend.no")
+                        }}
+                      </ElTag>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn
+                    prop="reason"
+                    :label="t('module_perf.insightAi.overview.reason')"
+                    min-width="200"
+                    show-overflow-tooltip
+                  />
+                </FaTable>
 
-        <ElTabPane :label="t('module_perf.insightAi.tabs.demand')" name="demand">
-          <ElEmpty
-            v-if="!demand"
-            :image-size="60"
-            :description="t('module_perf.insightAi.empty')"
-          />
-          <template v-else>
-            <div class="mb-2 flex flex-wrap gap-2">
-              <ElTag type="info"
-                >{{ t("module_perf.insightAi.demand.drafts") }} {{ demand.drafts.length }}</ElTag
-              >
-              <ElTag type="warning"
-                >{{ t("module_perf.insightAi.demand.reminders") }}
-                {{ demand.reminders.length }}</ElTag
-              >
-              <ElTag type="danger"
-                >{{ t("module_perf.insightAi.demand.checks") }} {{ demand.checks.length }}</ElTag
-              >
-            </div>
-            <ElAlert
-              class="mb-2"
-              type="info"
-              :closable="false"
-              show-icon
-              :title="t('module_perf.insightAi.demand.boundary')"
-            />
-            <div v-for="draft in demand.drafts" :key="draft.index_name" class="insight-rule">
-              <div class="flex flex-wrap items-center gap-2">
-                <b class="text-sm">{{ draft.index_name }}</b>
-                <ElTag size="small" type="info">{{ draft.category || "—" }}</ElTag>
-                <ElTag v-if="draft.requires_manual_selection" size="small" type="warning">
-                  {{ t("module_perf.insightAi.demand.manualSelection") }}
-                </ElTag>
-                <span v-else class="text-xs text-(--el-text-color-secondary)">
-                  {{ t("module_perf.insightAi.demand.provider") }}：{{ draft.provider_dept_name }}
-                </span>
-              </div>
-              <div class="mt-1 text-xs">{{ draft.demand_content }}</div>
-              <div class="mt-1 text-xs text-(--el-text-color-secondary)">{{ draft.reason }}</div>
-              <div
-                v-if="draft.similar_demands.length"
-                class="mt-1 text-xs text-(--el-color-warning)"
-              >
-                {{ t("module_perf.insightAi.demand.similar") }}：
-                {{
-                  draft.similar_demands
-                    .map((item) => `#${item.demand_id} ${item.reason}`)
-                    .join("；")
-                }}
-              </div>
-            </div>
-            <div v-if="demand.reminders.length" class="mt-3">
-              <div class="mb-1 text-sm font-medium">
-                {{ t("module_perf.insightAi.demand.remindersTitle") }}
-              </div>
-              <ElTable :data="demand.reminders" size="small" border max-height="240">
-                <ElTableColumn
-                  prop="demand_id"
-                  :label="t('module_perf.insightAi.demand.id')"
-                  width="70"
-                />
-                <ElTableColumn
-                  prop="demand_content"
-                  :label="t('module_perf.insightAi.demand.content')"
-                  min-width="180"
-                  show-overflow-tooltip
-                />
-                <ElTableColumn
-                  prop="provider_dept_name"
-                  :label="t('module_perf.insightAi.demand.provider')"
-                  width="110"
-                />
-                <ElTableColumn
-                  prop="status"
-                  :label="t('module_perf.insightAi.coverage.status')"
-                  width="100"
-                />
-                <ElTableColumn
-                  prop="deadline"
-                  :label="t('module_perf.insightAi.demand.deadline')"
-                  width="150"
-                />
-                <ElTableColumn :label="t('module_perf.insightAi.demand.kind')" width="110">
-                  <template #default="{ row }">
-                    <ElTag size="small" :type="row.kind === 'overdue' ? 'danger' : 'warning'">
-                      {{ t(`module_perf.insightAi.demand.kinds.${row.kind}`) }}
+                <div v-if="trend.comparability.length" class="mt-3">
+                  <div class="mb-1 text-sm font-medium">
+                    {{ t("module_perf.insightAi.trend.comparability") }}
+                  </div>
+                  <div v-for="item in trend.comparability" :key="item.check" class="mb-1 text-xs">
+                    <ElTag
+                      size="small"
+                      :type="
+                        item.status === 'pass'
+                          ? 'success'
+                          : item.status === 'warn'
+                            ? 'warning'
+                            : 'info'
+                      "
+                    >
+                      {{ t(`module_perf.insightAi.risk.${item.status}`) }}
                     </ElTag>
-                  </template>
-                </ElTableColumn>
-              </ElTable>
-            </div>
-            <div v-if="demand.checks.length" class="mt-3">
-              <div class="mb-1 text-sm font-medium">
-                {{ t("module_perf.insightAi.demand.checksTitle") }}
+                    <span class="ml-1">{{ item.check }}：{{ item.note }}</span>
+                  </div>
+                </div>
+
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  v-if="trend.dept_comparison.length"
+                  class="mt-3"
+                  :data="trend.dept_comparison"
+                  size="small"
+                  border
+                  max-height="320"
+                >
+                  <ElTableColumn
+                    prop="rank"
+                    :label="t('module_perf.insightAi.trend.rank')"
+                    width="70"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="dept_name"
+                    :label="t('module_perf.insightAi.overview.dept')"
+                    min-width="120"
+                  />
+                  <ElTableColumn
+                    prop="self_weighted_score"
+                    :label="t('module_perf.insightAi.trend.selfWeighted')"
+                    width="110"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="initial_weighted_score"
+                    :label="t('module_perf.insightAi.trend.initialWeighted')"
+                    width="110"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="final_score"
+                    :label="t('module_perf.insightAi.trend.finalScore')"
+                    width="100"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="self_vs_final"
+                    :label="t('module_perf.insightAi.trend.selfVsFinal')"
+                    width="110"
+                    align="right"
+                  />
+                </FaTable>
+              </template>
+            </ElTabPane>
+
+            <ElTabPane :label="t('module_perf.insightAi.tabs.contribution')" name="contribution">
+              <ElEmpty
+                v-if="!contribution"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="mb-2 text-xs text-(--el-text-color-secondary)">
+                  <div>
+                    {{ t("module_perf.insightAi.contribution.method") }}：{{ contribution.method }}
+                  </div>
+                  <div>
+                    {{ t("module_perf.insightAi.contribution.denominator") }}：{{
+                      contribution.denominator
+                    }}
+                  </div>
+                  <div>
+                    {{ t("module_perf.insightAi.contribution.benchmark") }}：{{
+                      contribution.benchmark
+                    }}
+                  </div>
+                  <div>
+                    {{ t("module_perf.insightAi.contribution.totalDelta") }}：
+                    <b>{{ contribution.total_delta ?? "—" }}</b>
+                  </div>
+                </div>
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  :data="contribution.rows"
+                  size="small"
+                  border
+                  max-height="420"
+                >
+                  <ElTableColumn
+                    prop="index_name"
+                    :label="t('module_perf.insightAi.overview.index')"
+                    min-width="140"
+                    show-overflow-tooltip
+                  />
+                  <ElTableColumn
+                    prop="weight"
+                    :label="t('module_perf.insightAi.contribution.weight')"
+                    width="80"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="delta"
+                    :label="t('module_perf.insightAi.contribution.delta')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="weighted_delta"
+                    :label="t('module_perf.insightAi.contribution.weightedDelta')"
+                    width="110"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    prop="share"
+                    :label="t('module_perf.insightAi.contribution.share')"
+                    width="90"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    :label="t('module_perf.insightAi.contribution.classification')"
+                    width="110"
+                  >
+                    <template #default="{ row }">
+                      <ElTag
+                        size="small"
+                        :type="row.classification === 'decomposition' ? 'success' : 'info'"
+                      >
+                        {{ t(`module_perf.insightAi.contribution.${row.classification}`) }}
+                      </ElTag>
+                    </template>
+                  </ElTableColumn>
+                </FaTable>
+                <p class="mt-2 text-xs text-(--el-text-color-secondary)">
+                  {{ t("module_perf.insightAi.contribution.boundary") }}
+                </p>
+              </template>
+            </ElTabPane>
+
+            <ElTabPane :label="t('module_perf.insightAi.tabs.risk')" name="risk">
+              <ElEmpty
+                v-if="!risk"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <AiRuleList v-else :items="risk.results" />
+            </ElTabPane>
+
+            <!-- 工作台洞察不再单列报告页：报告能力保留，改为在对话中按需生成 -->
+            <ElTabPane
+              v-if="!insightMode"
+              :label="t('module_perf.insightAi.tabs.report')"
+              name="report"
+            >
+              <div class="mb-3 flex flex-wrap items-center gap-2">
+                <ElSelect v-model="reportType" size="small" class="w-40">
+                  <ElOption
+                    v-for="item in reportTypes"
+                    :key="item.value"
+                    :label="t(`module_perf.insightAi.report.types.${item.value}`)"
+                    :value="item.value"
+                  />
+                </ElSelect>
+                <ElButton
+                  size="small"
+                  type="primary"
+                  :loading="loading === 'report'"
+                  @click="loadReport(false)"
+                >
+                  {{ t("module_perf.insightAi.report.generate") }}
+                </ElButton>
+                <ElButton size="small" :disabled="!report" @click="exportMarkdown">
+                  {{ t("module_perf.insightAi.report.export") }}
+                </ElButton>
+                <span
+                  v-if="report"
+                  class="insight-copy"
+                  :title="t('module_perf.insightAi.report.copyMarkdown')"
+                >
+                  <FaCopyButton :text="reportMarkdown" />
+                </span>
+                <ElTag v-if="report?.cache === 'hit'" size="small" type="success">
+                  {{ t("module_perf.insightAi.report.cacheHit") }}
+                </ElTag>
               </div>
-              <AiRuleList :items="demand.checks" compact />
-            </div>
+              <ElEmpty
+                v-if="!report"
+                :image-size="60"
+                :description="t('module_perf.insightAi.report.hint')"
+              />
+              <template v-else>
+                <h3 class="m-0 mb-2 text-base font-semibold">{{ report.title }}</h3>
+                <FaCard
+                  compact
+                  v-for="section in report.sections"
+                  :key="`${section.code}-${section.title}`"
+                  class="mb-3"
+                >
+                  <div class="mb-1 text-sm font-medium">{{ section.title }}</div>
+                  <div v-if="section.content" class="whitespace-pre-wrap text-sm leading-6">
+                    {{ section.content }}
+                  </div>
+                  <ul
+                    v-if="section.items.length"
+                    class="mt-1 mb-0 list-disc pl-5 text-xs leading-5"
+                  >
+                    <li v-for="(item, index) in section.items" :key="index">
+                      {{ item.label }}：{{ item.value }}{{ item.unit ?? "" }}
+                    </li>
+                  </ul>
+                  <div v-if="section.source" class="mt-1 text-xs text-(--el-text-color-secondary)">
+                    {{ t("module_perf.insightAi.report.source") }}：{{ section.source }}
+                  </div>
+                </FaCard>
+                <div v-for="table in report.tables" :key="table.code" class="mb-3">
+                  <div class="mb-1 text-sm font-medium">{{ table.title }}</div>
+                  <FaTable
+                    disable-row-drag
+                    empty-height="auto"
+                    height="auto"
+                    :data="table.rows"
+                    size="small"
+                    border
+                    max-height="280"
+                  >
+                    <ElTableColumn
+                      v-for="column in table.columns"
+                      :key="column.key"
+                      :prop="column.key"
+                      :label="column.label"
+                      min-width="100"
+                      show-overflow-tooltip
+                    />
+                  </FaTable>
+                </div>
+              </template>
+            </ElTabPane>
           </template>
-        </ElTabPane>
-      </template>
-    </ElTabs>
-  </ElDrawer>
+
+          <template v-else-if="mode === 'data'">
+            <ElTabPane :label="t('module_perf.insightAi.tabs.quality')" name="quality">
+              <ElEmpty
+                v-if="!quality"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="mb-3 grid grid-cols-2 gap-2 md:grid-cols-3">
+                  <FaCard compact v-for="item in quality.dimensions" :key="item.code">
+                    <div class="flex items-center justify-between">
+                      <span class="insight-label">{{ item.name }}</span>
+                      <ElTag size="small" :type="ruleTagType(item.status)">{{
+                        t(`module_perf.insightAi.risk.${item.status}`)
+                      }}</ElTag>
+                    </div>
+                    <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+                      <div v-for="(fact, i) in item.facts" :key="i">{{ fact }}</div>
+                    </div>
+                  </FaCard>
+                </div>
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  :data="quality.findings"
+                  size="small"
+                  border
+                  max-height="420"
+                >
+                  <ElTableColumn :label="t('module_perf.insightAi.risk.fact')" min-width="150">
+                    <template #default="{ row }">
+                      <FaInfoTip :content="row.code"
+                        ><span>{{ row.name || row.code }}</span></FaInfoTip
+                      >
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="t('module_perf.insightAi.quality.severity')" width="90">
+                    <template #default="{ row }">
+                      <ElTag
+                        size="small"
+                        :type="
+                          row.severity === 'high'
+                            ? 'danger'
+                            : row.severity === 'info'
+                              ? 'info'
+                              : 'warning'
+                        "
+                      >
+                        {{ t(`module_perf.insightAi.risk.${row.severity}`) }}
+                      </ElTag>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn
+                    prop="object"
+                    :label="t('module_perf.insightAi.quality.object')"
+                    min-width="140"
+                    show-overflow-tooltip
+                  />
+                  <ElTableColumn
+                    prop="detail"
+                    :label="t('module_perf.insightAi.quality.detail')"
+                    min-width="200"
+                    show-overflow-tooltip
+                  />
+                  <ElTableColumn
+                    prop="suggestion"
+                    :label="t('module_perf.insightAi.quality.suggestion')"
+                    min-width="180"
+                    show-overflow-tooltip
+                  />
+                </FaTable>
+              </template>
+            </ElTabPane>
+
+            <ElTabPane :label="t('module_perf.insightAi.tabs.coverage')" name="coverage">
+              <ElEmpty
+                v-if="!coverage"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="mb-2 flex flex-wrap gap-2">
+                  <ElTag
+                    >{{ t("module_perf.insightAi.coverage.indicators") }}
+                    {{ coverage.summary.indicators ?? 0 }}</ElTag
+                  >
+                  <ElTag type="success"
+                    >{{ t("module_perf.insightAi.coverage.confirmed") }}
+                    {{ coverage.summary.confirmed ?? 0 }}</ElTag
+                  >
+                  <ElTag type="warning"
+                    >{{ t("module_perf.insightAi.coverage.pending") }}
+                    {{ coverage.summary.pending ?? 0 }}</ElTag
+                  >
+                  <ElTag type="info"
+                    >{{ t("module_perf.insightAi.coverage.none") }}
+                    {{ coverage.summary.none ?? 0 }}</ElTag
+                  >
+                  <ElTag type="danger"
+                    >{{ t("module_perf.insightAi.coverage.overdue") }}
+                    {{ coverage.summary.demand_overdue ?? 0 }}</ElTag
+                  >
+                </div>
+                <FaTable
+                  disable-row-drag
+                  empty-height="auto"
+                  height="auto"
+                  :data="coverage.rows"
+                  size="small"
+                  border
+                  max-height="360"
+                >
+                  <ElTableColumn
+                    prop="dept_name"
+                    :label="t('module_perf.insightAi.overview.dept')"
+                    width="110"
+                  />
+                  <ElTableColumn
+                    prop="index_name"
+                    :label="t('module_perf.insightAi.overview.index')"
+                    min-width="150"
+                    show-overflow-tooltip
+                  />
+                  <ElTableColumn
+                    prop="weight"
+                    :label="t('module_perf.insightAi.contribution.weight')"
+                    width="80"
+                    align="right"
+                  />
+                  <ElTableColumn
+                    :label="t('module_perf.insightAi.coverage.indicators')"
+                    width="100"
+                  >
+                    <template #default="{ row }">
+                      <ElTag size="small" :type="coverageTagType(row.demand_status)">{{
+                        t(
+                          `module_perf.evaluationAi.evidenceStatus.${row.demand_status}`,
+                          row.demand_status
+                        )
+                      }}</ElTag>
+                    </template>
+                  </ElTableColumn>
+                  <ElTableColumn
+                    prop="match_method"
+                    :label="t('module_perf.insightAi.coverage.matchMethod')"
+                    width="110"
+                  />
+                  <ElTableColumn :label="t('module_perf.insightAi.coverage.demandIds')" width="110">
+                    <template #default="{ row }">
+                      {{
+                        row.demand_ids.length
+                          ? row.demand_ids.map((id: number) => `#${id}`).join(" ")
+                          : "—"
+                      }}
+                    </template>
+                  </ElTableColumn>
+                </FaTable>
+                <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <FaCard>
+                    <template #header>{{ t("module_perf.insightAi.coverage.deptGaps") }}</template>
+                    <div
+                      v-for="item in coverage.dept_gaps"
+                      :key="item.dept_id"
+                      class="mb-1 text-xs"
+                    >
+                      <b>{{ item.dept_name }}</b
+                      >：{{ item.confirmed }}/{{ item.indicators }} （{{
+                        item.coverage_rate ?? "—"
+                      }}%）
+                    </div>
+                  </FaCard>
+                  <FaCard>
+                    <template #header>{{
+                      t("module_perf.insightAi.coverage.duplicates")
+                    }}</template>
+                    <ElEmpty
+                      v-if="!coverage.duplicates.length"
+                      :image-size="40"
+                      :description="t('module_perf.insightAi.coverage.noDuplicate')"
+                    />
+                    <div
+                      v-for="item in coverage.duplicates"
+                      :key="item.index_name"
+                      class="mb-1 text-xs"
+                    >
+                      {{ item.index_name }}：#{{ item.demand_ids.join("、#") }}
+                    </div>
+                  </FaCard>
+                </div>
+              </template>
+            </ElTabPane>
+
+            <ElTabPane :label="t('module_perf.insightAi.tabs.demand')" name="demand">
+              <ElEmpty
+                v-if="!demand"
+                :image-size="60"
+                :description="t('module_perf.insightAi.empty')"
+              />
+              <template v-else>
+                <div class="mb-2 flex flex-wrap gap-2">
+                  <ElTag type="info"
+                    >{{ t("module_perf.insightAi.demand.drafts") }}
+                    {{ demand.drafts.length }}</ElTag
+                  >
+                  <ElTag type="warning"
+                    >{{ t("module_perf.insightAi.demand.reminders") }}
+                    {{ demand.reminders.length }}</ElTag
+                  >
+                  <ElTag type="danger"
+                    >{{ t("module_perf.insightAi.demand.checks") }}
+                    {{ demand.checks.length }}</ElTag
+                  >
+                </div>
+                <ElAlert
+                  class="mb-2"
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  :title="t('module_perf.insightAi.demand.boundary')"
+                />
+                <div v-for="draft in demand.drafts" :key="draft.index_name" class="insight-rule">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <b class="text-sm">{{ draft.index_name }}</b>
+                    <ElTag size="small" type="info">{{ draft.category || "—" }}</ElTag>
+                    <ElTag v-if="draft.requires_manual_selection" size="small" type="warning">
+                      {{ t("module_perf.insightAi.demand.manualSelection") }}
+                    </ElTag>
+                    <span v-else class="text-xs text-(--el-text-color-secondary)">
+                      {{ t("module_perf.insightAi.demand.provider") }}：{{
+                        draft.provider_dept_name
+                      }}
+                    </span>
+                  </div>
+                  <div class="mt-1 text-xs">{{ draft.demand_content }}</div>
+                  <div class="mt-1 text-xs text-(--el-text-color-secondary)">
+                    {{ draft.reason }}
+                  </div>
+                  <div
+                    v-if="draft.similar_demands.length"
+                    class="mt-1 text-xs text-(--el-color-warning)"
+                  >
+                    {{ t("module_perf.insightAi.demand.similar") }}：
+                    {{
+                      draft.similar_demands
+                        .map((item) => `#${item.demand_id} ${item.reason}`)
+                        .join("；")
+                    }}
+                  </div>
+                </div>
+                <div v-if="demand.reminders.length" class="mt-3">
+                  <div class="mb-1 text-sm font-medium">
+                    {{ t("module_perf.insightAi.demand.remindersTitle") }}
+                  </div>
+                  <FaTable
+                    disable-row-drag
+                    empty-height="auto"
+                    height="auto"
+                    :data="demand.reminders"
+                    size="small"
+                    border
+                    max-height="240"
+                  >
+                    <ElTableColumn
+                      prop="demand_id"
+                      :label="t('module_perf.insightAi.demand.id')"
+                      width="70"
+                    />
+                    <ElTableColumn
+                      prop="demand_content"
+                      :label="t('module_perf.insightAi.demand.content')"
+                      min-width="180"
+                      show-overflow-tooltip
+                    />
+                    <ElTableColumn
+                      prop="provider_dept_name"
+                      :label="t('module_perf.insightAi.demand.provider')"
+                      width="110"
+                    />
+                    <ElTableColumn
+                      prop="status"
+                      :label="t('module_perf.insightAi.coverage.status')"
+                      width="100"
+                    />
+                    <ElTableColumn
+                      prop="deadline"
+                      :label="t('module_perf.insightAi.demand.deadline')"
+                      width="150"
+                    />
+                    <ElTableColumn :label="t('module_perf.insightAi.demand.kind')" width="110">
+                      <template #default="{ row }">
+                        <ElTag size="small" :type="row.kind === 'overdue' ? 'danger' : 'warning'">
+                          {{ t(`module_perf.insightAi.demand.kinds.${row.kind}`) }}
+                        </ElTag>
+                      </template>
+                    </ElTableColumn>
+                  </FaTable>
+                </div>
+                <div v-if="demand.checks.length" class="mt-3">
+                  <div class="mb-1 text-sm font-medium">
+                    {{ t("module_perf.insightAi.demand.checksTitle") }}
+                  </div>
+                  <AiRuleList :items="demand.checks" compact />
+                </div>
+              </template>
+            </ElTabPane>
+          </template>
+        </ElTabs>
+      </div>
+
+      <!-- 底部固定提问区：复用 AgentChatCore 的 SSE / Trace / Artifact / 会话体系 -->
+      <div v-if="insightMode" class="insight-chat">
+        <AgentChatCore
+          ref="chatRef"
+          compact
+          :placeholder="t('workbench.insight.askPlaceholder')"
+          :context="agentContext"
+        />
+      </div>
+    </div>
+  </FaDrawer>
 </template>
 
 <script setup lang="ts">
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
-import { useSlots, computed, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import { useRouter } from "vue-router";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
+import { setAgentScene } from "@/components/ai-agent/context";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import PerfAnalyticsAiAPI, {
   type AnalyticsAiQuery,
@@ -780,12 +1036,12 @@ import PerfAnalyticsAiAPI, {
 } from "@/api/module_perf/analytics-ai";
 import {
   achievementTagType,
-  barPercent,
   coverageTagType,
   reportToMarkdown,
   ruleTagType,
   trendTagType,
 } from "./insight-ai";
+import PerfInsightBrief from "./insight-brief.vue";
 
 defineOptions({ name: "PerfInsightAiDrawer" });
 
@@ -797,19 +1053,60 @@ const props = withDefaults(
     periodCode?: string;
     deptId?: number;
     orgType?: string;
+    /** insight：工作台「AI 智能洞察」；analytics：业务页通用的智析 / 智数抽屉 */
+    variant?: "analytics" | "insight";
+    periodName?: string;
+    /** 工作台 KPI：合约签约率，缺省时简报指标卡显示占位符 */
+    signingRate?: number | null;
+    /** 工作台确定性摘要，仅无分析权限时使用 */
+    briefText?: string;
+    /** 随追问发送的业务上下文（周期、部门、数据范围） */
+    agentContext?: Record<string, unknown>;
   }>(),
-  { mode: "performance", periodCode: "", deptId: undefined, orgType: "" }
+  {
+    mode: "performance",
+    periodCode: "",
+    deptId: undefined,
+    orgType: "",
+    variant: "analytics",
+    periodName: "",
+    signingRate: null,
+    briefText: "",
+    agentContext: undefined,
+  }
 );
 
-const slots = useSlots();
-const emit = defineEmits<{ "update:modelValue": [boolean]; refreshBrief: [] }>();
+const emit = defineEmits<{ "update:modelValue": [boolean]; refresh: [] }>();
 const { t } = useI18n();
+const router = useRouter();
 
 const mode = computed(() => props.mode);
-const initialTab = () => (slots.brief ? "brief" : mode.value === "data" ? "quality" : "overview");
+const insightMode = computed(() => props.variant === "insight");
+const drawerTitle = computed(() =>
+  insightMode.value
+    ? t("workbench.insight.title")
+    : mode.value === "data"
+      ? t("module_perf.insightAi.dataTitle")
+      : t("module_perf.insightAi.title")
+);
+const headerSubtitle = computed(
+  () => `${props.periodName || t("workbench.noPeriod")} · ${t("workbench.currentPeriod")}`
+);
+const deepTabs = computed(() => [
+  { name: "overview", label: t("workbench.insight.nav.overview") },
+  { name: "trend", label: t("workbench.insight.nav.trend") },
+  { name: "contribution", label: t("workbench.insight.nav.contribution") },
+  { name: "risk", label: t("workbench.insight.nav.risk") },
+]);
+
+const initialTab = () =>
+  insightMode.value ? "brief" : mode.value === "data" ? "quality" : "overview";
 const tab = ref(initialTab());
-const loading = ref<"" | "refresh" | "report">("");
+const lastDeepTab = ref("overview");
+const loading = ref<"" | "refresh" | "report" | "brief">("");
 const failed = ref(false);
+const briefFailed = ref(false);
+const chatRef = ref<InstanceType<typeof AgentChatCore> | null>(null);
 
 const scope = ref<AnalyticsScope | null>(null);
 const overview = ref<AnalyticsOverview | null>(null);
@@ -840,6 +1137,13 @@ const warnings = computed(() => {
       : [overview.value, trend.value, contribution.value, risk.value, report.value];
   return [...new Set(list.flatMap((item) => item?.warnings ?? []))];
 });
+
+/** 趋势图只画有生效结果的周期，缺值不补 0，避免造出实际不存在的走势。 */
+const trendChart = computed(() =>
+  (trend.value?.series[0]?.points ?? [])
+    .filter((point) => point.evaluated && point.comprehensive_score != null)
+    .map((point) => ({ period: point.period_code, score: Number(point.comprehensive_score) }))
+);
 
 function query(): AnalyticsAiQuery {
   return {
@@ -912,8 +1216,38 @@ async function loadDemand() {
   scope.value = result.scope;
 }
 
+/** 智能简报只用概览 + 风险两段确定性统计；无分析权限时退回工作台摘要。 */
+async function loadBrief() {
+  if (props.briefOnly) return;
+  if (overview.value && risk.value) return;
+  const previous = loading.value;
+  if (!previous) loading.value = "brief";
+  briefFailed.value = false;
+  try {
+    await Promise.all([
+      overview.value ? Promise.resolve() : loadOverview(),
+      risk.value ? Promise.resolve() : loadRisk(),
+    ]);
+  } catch {
+    briefFailed.value = true;
+  } finally {
+    if (!previous) loading.value = "";
+  }
+}
+
+/** 重试简报：清零已加载数据后重新取，避免失败缓存挡住重试。 */
+function loadBriefSection() {
+  overview.value = null;
+  risk.value = null;
+  void loadBrief();
+}
+
 async function loadTab(name: string) {
-  if (name === "brief" || props.briefOnly) return;
+  if (name === "brief") {
+    await loadBrief();
+    return;
+  }
+  if (props.briefOnly) return;
   if (mode.value === "data") {
     if (name === "quality" && !quality.value) await loadQuality();
     if (name === "coverage" && !coverage.value) await loadCoverage();
@@ -928,18 +1262,32 @@ async function loadTab(name: string) {
 }
 
 async function onTabChange(name: string | number) {
+  const key = String(name);
   failed.value = false;
+  if (key !== "brief") lastDeepTab.value = key;
   try {
-    await loadTab(String(name));
+    await loadTab(key);
   } catch {
     failed.value = true;
   }
 }
 
+/** 一级 / 二级导航直接切换：ElTabs 程序化切换不会触发 tab-change，这里显式加载。 */
+function selectTab(name: string) {
+  if (tab.value === name) return;
+  tab.value = name;
+  void onTabChange(name);
+}
+
 async function refresh() {
-  if (tab.value === "brief") emit("refreshBrief");
+  // 无分析权限时简报只有工作台摘要，刷新交由页面重新取数。
+  if (insightMode.value && props.briefOnly) {
+    emit("refresh");
+    return;
+  }
   loading.value = "refresh";
   failed.value = false;
+  briefFailed.value = false;
   overview.value = null;
   trend.value = null;
   contribution.value = null;
@@ -959,11 +1307,22 @@ async function refresh() {
 
 async function loadInitial() {
   failed.value = false;
+  briefFailed.value = false;
   try {
     await loadTab(tab.value);
   } catch {
     failed.value = true;
   }
+}
+
+/** 从风险条目或推荐追问直接发起关联追问，复用抽屉内的同一会话。 */
+function ask(prompt: string) {
+  if (!prompt) return;
+  void chatRef.value?.ask(prompt);
+}
+
+function navigate(routeName: string) {
+  if (router.hasRoute(routeName)) void router.push({ name: routeName });
 }
 
 function exportMarkdown() {
@@ -985,31 +1344,50 @@ watch(
   (visible) => {
     if (!visible) return;
     tab.value = initialTab();
-    if (!scope.value) void loadInitial();
+    // 工作台洞察的会话按场景归类，后续追问仍由后端按登录身份鉴权。
+    if (insightMode.value) setAgentScene("workbench");
+    // 关闭再打开保留已加载的分析结果，只有首开才取数。
+    if (!scope.value || tab.value === "brief") void loadInitial();
   }
 );
 
-watch([() => props.periodCode, () => props.deptId, () => props.orgType, () => props.mode], () => {
-  scope.value = null;
-  overview.value = null;
-  trend.value = null;
-  contribution.value = null;
-  risk.value = null;
-  report.value = null;
-  quality.value = null;
-  coverage.value = null;
-  demand.value = null;
-  tab.value = initialTab();
-  if (props.modelValue) void loadInitial();
-});
+watch(
+  [
+    () => props.periodCode,
+    () => props.deptId,
+    () => props.orgType,
+    () => props.mode,
+    () => props.variant,
+  ],
+  () => {
+    scope.value = null;
+    overview.value = null;
+    trend.value = null;
+    contribution.value = null;
+    risk.value = null;
+    report.value = null;
+    quality.value = null;
+    coverage.value = null;
+    demand.value = null;
+    briefFailed.value = false;
+    lastDeepTab.value = "overview";
+    tab.value = initialTab();
+    if (props.modelValue) void loadInitial();
+  }
+);
 </script>
 
 <style scoped>
-.insight-card {
-  padding: 10px 12px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+.insight-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (width >= 768px) {
+  .insight-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .insight-label {
@@ -1024,14 +1402,221 @@ watch([() => props.periodCode, () => props.deptId, () => props.orgType, () => pr
   line-height: var(--line-height-h1);
 }
 
-.insight-section {
-  border: 1px solid var(--el-border-color-lighter);
-}
-
 .insight-rule {
   padding: 8px 10px;
   margin-bottom: 8px;
   background: var(--el-fill-color-lighter);
   border-radius: 6px;
+}
+
+/* ==================== 工作台「AI 智能洞察」 ==================== */
+
+/* 抽屉头部与主体改为自定义布局：头部贴紧内容，主体纵向三段 */
+:global(.insight-drawer-header) {
+  padding: 14px 20px !important;
+  margin-bottom: 0 !important;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+:global(.insight-drawer-body) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.insight-shell {
+  --insight-accent: var(--brand-chart-3);
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.insight-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding-right: 8px;
+}
+
+.insight-head__avatar {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.insight-head__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.insight-head__title {
+  margin: 0;
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  color: var(--el-text-color-primary);
+}
+
+.insight-head__period {
+  margin: 2px 0 0;
+  font-size: var(--font-size-data);
+  line-height: var(--line-height-data);
+  color: var(--el-text-color-secondary);
+}
+
+.insight-head__actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+
+.insight-head__btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font-size: var(--font-size-h3);
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+}
+
+.insight-head__btn:hover:not(:disabled) {
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-light);
+}
+
+.insight-head__btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.insight-head__btn .is-spinning {
+  animation: insight-spin 0.9s linear infinite;
+}
+
+@keyframes insight-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.insight-nav {
+  flex: none;
+  padding: 4px 20px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.insight-nav__level {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+
+.insight-nav__level button {
+  padding: 8px 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s ease;
+}
+
+.insight-nav__level button:hover {
+  color: var(--el-text-color-primary);
+}
+
+.insight-nav__level button.is-active {
+  font-weight: var(--font-weight-semibold);
+  color: var(--insight-accent);
+  border-bottom-color: var(--insight-accent);
+}
+
+.insight-nav__level.is-sub {
+  gap: 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.insight-nav__level.is-sub button {
+  padding: 6px 0;
+  font-size: var(--font-size-data);
+  border-bottom-width: 2px;
+}
+
+.insight-content.is-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* 一级导航已经承担切换，ElTabs 头部在洞察模式下隐藏 */
+:deep(.el-tabs.is-headerless > .el-tabs__header) {
+  display: none;
+}
+
+:deep(.el-tabs.is-headerless > .el-tabs__content) {
+  padding: 0;
+  overflow: visible;
+}
+
+.insight-meta {
+  margin-bottom: 12px;
+  font-size: var(--font-size-caption);
+  color: var(--el-text-color-secondary);
+}
+
+.insight-meta summary {
+  cursor: pointer;
+}
+
+.insight-meta dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+
+.insight-meta dl div {
+  display: flex;
+  gap: 6px;
+}
+
+.insight-meta dt {
+  color: var(--el-text-color-placeholder);
+}
+
+.insight-meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.insight-chat {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 46%;
+  overflow: hidden;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.insight-chat :deep(.agent-chat) {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
 }
 </style>

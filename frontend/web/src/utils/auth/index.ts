@@ -67,6 +67,7 @@ import { router } from "@/router";
 import { useUserStore } from "@stores";
 import { ElMessage, ElNotification } from "element-plus";
 import type { OAuthProvider } from "@/api/module_system/auth";
+import { $t } from "@/locales";
 
 /** 登录页跳转进行中，合并并发调用，避免重复通知与重复路由 */
 let redirectToLoginInFlight: Promise<void> | null = null;
@@ -75,13 +76,15 @@ let redirectToLoginInFlight: Promise<void> | null = null;
  * 认证失效或需重新登录时跳转登录页：清空本地会话并带上 redirect。
  * 与 HTTP 拦截器、改密后重登等场景共用；并发只执行一次。
  */
-export async function redirectToLogin(message: string = "请重新登录"): Promise<void> {
+export async function redirectToLogin(
+  message: string = $t("shared.utils.auth.relogin")
+): Promise<void> {
   if (redirectToLoginInFlight) return redirectToLoginInFlight;
 
   redirectToLoginInFlight = (async () => {
     try {
       ElNotification({
-        title: "提示",
+        title: $t("common.tips"),
         message,
         type: "warning",
         duration: 3000,

@@ -59,7 +59,7 @@
         class="basic-banner__background-image"
         :src="imageConfig.src"
         :style="{ width: imageConfig.width, bottom: imageConfig.bottom, right: imageConfig.right }"
-        alt="背景图片"
+        :alt="$t('shared.misc.banner.bgImageAlt')"
         loading="eager"
       />
     </div>
@@ -69,6 +69,7 @@
 <script setup lang="ts">
 import { onMounted, ref, computed } from "vue";
 import { useSettingsStore } from "@stores";
+import { $t } from "@/locales";
 const settingStore = useSettingsStore();
 const { isDark } = storeToRefs(settingStore);
 
@@ -151,7 +152,7 @@ const props = withDefaults(defineProps<Props>(), {
   decoration: true,
   buttonConfig: () => ({
     show: true,
-    text: "查看",
+    text: $t("shared.misc.banner.view"),
     color: "#fff",
     textColor: "#333",
     radius: "6px",

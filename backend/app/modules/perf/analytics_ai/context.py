@@ -40,6 +40,8 @@ from app.modules.perf.review.service import (
 )
 from app.modules.system.dept.model import DeptModel
 
+from .schema import AnalyticsCountsOut
+
 ZERO_STATUSES = frozenset({"not_evaluated"})
 DRAFT_STATUSES = frozenset({"rule_missing"})
 # 分析只读取这些状态；其余状态按缺口展示，不参与统计。
@@ -281,6 +283,42 @@ def guess_unit(text: str) -> str:
     return ""
 
 
+async def load_summary_rows(
+    auth: AuthSchema,
+    db: AsyncSession,
+    *,
+    period_id: int,
+    dept_id: int | None = None,
+    org_type: str | None = None,
+) -> list[PerfSummaryModel]:
+    """当前身份可见的绩效汇总行；概览与工作台评价完成率共用这一口径。"""
+    scope = await resolve_scope_dept_ids(auth, db, period_id=period_id)
+    stmt = select(PerfSummaryModel).where(
+        PerfSummaryModel.period_id == period_id,
+        PerfSummaryModel.is_deleted.is_(False),
+    )
+    if scope is not None:
+        stmt = stmt.where(PerfSummaryModel.dept_id.in_(scope))
+    if dept_id is not None:
+        if scope is not None and dept_id not in scope:
+            raise CustomException(msg="无权查看该部门的绩效数据", code=RET.FORBIDDEN.code)
+        stmt = stmt.where(PerfSummaryModel.dept_id == dept_id)
+    if org_type:
+        stmt = stmt.where(PerfSummaryModel.org_type == org_type)
+    return list((await db.execute(stmt.order_by(PerfSummaryModel.dept_id.asc()))).scalars().all())
+
+
+def status_counts(rows: list[PerfSummaryModel]) -> AnalyticsCountsOut:
+    """汇总行 → 状态分层计数；概览与工作台共用，避免两处各算一遍。"""
+    return AnalyticsCountsOut(
+        total=len(rows),
+        effective=sum(row.status in EVALUATED_SUMMARY_STATUSES for row in rows),
+        pending=sum(row.status == "pending_evaluation" for row in rows),
+        draft=sum(row.status in DRAFT_STATUSES for row in rows),
+        missing=sum(row.status in ZERO_STATUSES for row in rows),
+    )
+
+
 async def load_context(
     auth: AuthSchema,
     db: AsyncSession,
@@ -300,20 +338,9 @@ async def load_context(
         await summary._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限查看绩效分析")
     period = await summary._get_period(period_code)
 
-    scope = await resolve_scope_dept_ids(auth, db, period_id=period.id)
-    stmt = select(PerfSummaryModel).where(
-        PerfSummaryModel.period_id == period.id,
-        PerfSummaryModel.is_deleted.is_(False),
+    rows = await load_summary_rows(
+        auth, db, period_id=period.id, dept_id=dept_id, org_type=org_type
     )
-    if scope is not None:
-        stmt = stmt.where(PerfSummaryModel.dept_id.in_(scope))
-    if dept_id is not None:
-        if scope is not None and dept_id not in scope:
-            raise CustomException(msg="无权查看该部门的绩效数据", code=RET.FORBIDDEN.code)
-        stmt = stmt.where(PerfSummaryModel.dept_id == dept_id)
-    if org_type:
-        stmt = stmt.where(PerfSummaryModel.org_type == org_type)
-    rows = list((await db.execute(stmt.order_by(PerfSummaryModel.dept_id.asc()))).scalars().all())
 
     warnings: list[str] = []
     if dept_id is not None and not rows:

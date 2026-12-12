@@ -8,6 +8,8 @@ export interface StatGroupItem<Key extends string = string> {
   value?: CardValue;
   description?: string;
   tone?: CardTone;
+  /** 图例与图表使用相同的系列颜色。 */
+  color?: string;
   /** Providing a pressed state turns this metric into a filter button. */
   active?: boolean;
   disabled?: boolean;

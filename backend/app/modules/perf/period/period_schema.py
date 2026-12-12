@@ -33,6 +33,7 @@ class PeriodCreateSchema(BaseModel):
 
     period_code: str = Field(..., min_length=1, max_length=20, description="周期编码（如 26H1，不做格式校验）")
     name: str = Field(..., min_length=1, max_length=100, description="周期名称（如 2026年上半年）")
+    period_type: str = Field(default="半年度", max_length=20, description="周期类型（半年度/年度）")
     start_date: date | None = Field(default=None, description="周期开始日期")
     end_date: date | None = Field(default=None, description="周期结束日期")
     status: int = Field(default=0, ge=0, le=1, description="状态(0:启动 1:停用)")
@@ -45,6 +46,7 @@ class PeriodUpdateSchema(BaseModel):
 
     period_code: str | None = Field(default=None, min_length=1, max_length=20, description="周期编码")
     name: str | None = Field(default=None, min_length=1, max_length=100, description="周期名称")
+    period_type: str | None = Field(default=None, max_length=20, description="周期类型（半年度/年度）")
     start_date: date | None = Field(default=None, description="周期开始日期")
     end_date: date | None = Field(default=None, description="周期结束日期")
     status: int | None = Field(default=None, ge=0, le=1, description="状态(0:启动 1:停用)")
@@ -60,6 +62,7 @@ class PeriodOutSchema(BaseSchema):
 
     period_code: str = Field(..., description="周期编码")
     name: str = Field(..., description="周期名称")
+    period_type: str = Field(default="半年度", description="周期类型（半年度/年度）")
     start_date: DateStr | None = Field(default=None, description="周期开始日期")
     end_date: DateStr | None = Field(default=None, description="周期结束日期")
     is_current: bool = Field(default=False, description="是否当前周期（全局唯一）")

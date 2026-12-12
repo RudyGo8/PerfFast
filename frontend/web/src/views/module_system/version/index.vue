@@ -15,7 +15,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -25,7 +25,7 @@
         <template #left>
           <ElButton type="primary" @click="handleAdd">
             <ElIcon><Plus /></ElIcon>
-            新增版本
+            {{ t("module_system.version.title.add") }}
           </ElButton>
         </template>
       </FaTableHeader>
@@ -39,7 +39,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -96,10 +96,13 @@
           class="crud-dialog-art-form"
         >
           <template #status>
-            <ElSelect v-model="formData.status" placeholder="请选择状态">
-              <ElOption :value="0" label="草稿" />
-              <ElOption :value="1" label="已发布" />
-              <ElOption :value="2" label="已回滚" />
+            <ElSelect
+              v-model="formData.status"
+              :placeholder="t('module_system.version.msg.status')"
+            >
+              <ElOption :value="0" :label="t('module_system.version.status.draft')" />
+              <ElOption :value="1" :label="t('module_system.version.status.published')" />
+              <ElOption :value="2" :label="t('module_system.version.status.rolledBack')" />
             </ElSelect>
           </template>
           <template #content>
@@ -107,7 +110,7 @@
               ref="versionEditorRef"
               v-model="versionEditorHtml"
               height="300px"
-              placeholder="请输入更新内容..."
+              :placeholder="t('module_system.version.msg.content')"
             />
           </template>
         </FaForm>
@@ -115,9 +118,9 @@
     </FaDialog>
 
     <!-- 状态变更弹窗 -->
-    <ElDialog
+    <FaDialog
       v-model="statusDialog.visible"
-      :title="`变更状态 - ${statusDialog.version}`"
+      :title="t('module_system.version.title.changeStatus', { version: statusDialog.version })"
       width="380px"
       @close="statusDialog.visible = false"
     >
@@ -127,12 +130,12 @@
         </ElRadio>
       </ElRadioGroup>
       <template #footer>
-        <ElButton @click="statusDialog.visible = false">取消</ElButton>
+        <ElButton @click="statusDialog.visible = false">{{ t("common.cancel") }}</ElButton>
         <ElButton type="primary" :loading="statusDialog.loading" @click="confirmChangeStatus">
-          确定
+          {{ t("common.confirm") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 
@@ -149,6 +152,8 @@ import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 
+const { t } = useI18n();
+
 defineOptions({
   // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
   name: "ModuleVersion",
@@ -157,15 +162,15 @@ defineOptions({
 
 // ─── 常量 ───
 const STATUS_OPTIONS = [
-  { label: "草稿", value: 0 },
-  { label: "已发布", value: 1 },
-  { label: "已回滚", value: 2 },
+  { label: t("module_system.version.status.draft"), value: 0 },
+  { label: t("module_system.version.status.published"), value: 1 },
+  { label: t("module_system.version.status.rolledBack"), value: 2 },
 ] as const;
 
 const STATUS_MAP: Record<string, string> = {
-  "0": "草稿",
-  "1": "已发布",
-  "2": "已回滚",
+  "0": t("module_system.version.status.draft"),
+  "1": t("module_system.version.status.published"),
+  "2": t("module_system.version.status.rolledBack"),
 };
 
 function statusLabel(s: string) {
@@ -199,11 +204,11 @@ const showSearchBar = ref(true);
 
 const versionBusinessSearchItems = computed(() => [
   {
-    label: "发布状态",
+    label: t("module_system.version.col.publishStatus"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.version.msg.status"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -232,38 +237,53 @@ const {
     apiFn: VersionAPI.getVersionList,
     apiParams: { page_no: 1, page_size: 10, status: undefined },
     columnsFactory: resolveStatusColumns((): ColumnOption<VersionTable>[] => [
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "version", label: "版本号", minWidth: 80, showOverflowTooltip: true },
-      { prop: "title", label: "标题", minWidth: 160, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
+      {
+        prop: "version",
+        label: t("module_system.version.col.version"),
+        minWidth: 80,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "title",
+        label: t("module_system.version.col.title"),
+        minWidth: 160,
+        showOverflowTooltip: true,
+      },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.version.col.status"),
         width: 100,
         status: {
-          0: { type: "info", text: "草稿" },
-          1: { type: "success", text: "已发布" },
-          2: { type: "danger", text: "已回滚" },
+          0: { type: "info", text: t("module_system.version.status.draft") },
+          1: { type: "success", text: t("module_system.version.status.published") },
+          2: { type: "danger", text: t("module_system.version.status.rolledBack") },
         },
       },
-      { prop: "date", label: "发布日期", width: 120, showOverflowTooltip: true },
-      { prop: "sort", label: "排序", width: 80, align: "right" },
+      {
+        prop: "date",
+        label: t("module_system.version.col.publishDate"),
+        width: 120,
+        showOverflowTooltip: true,
+      },
+      { prop: "sort", label: t("module_system.version.col.sort"), width: 80, align: "right" },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.version.col.createdAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_system.version.col.updatedAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.version.col.actions"),
         width: 340,
         fixed: "right",
         align: "center",
@@ -279,21 +299,21 @@ function buildVersionRowActions(row: VersionTable): TableOperationAction[] {
   return [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.version.action.detail"),
       artType: "view",
       perm: "module_system:version:detail",
       run: () => void openDetailDialog(row),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       perm: "module_system:version:update",
       run: () => void openEditDialog("edit", row),
     },
     {
       key: "status",
-      label: "变更状态",
+      label: t("module_system.version.action.changeStatus"),
       artType: "more",
       icon: "ri:swap-line",
       perm: "module_system:version:update",
@@ -301,7 +321,7 @@ function buildVersionRowActions(row: VersionTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_system:version:delete",
       run: () => void deleteVersionRow(row),
@@ -322,69 +342,80 @@ const detailFormData = ref<VersionTable>({});
 
 const versionDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "标题", prop: "title" },
-    { label: "版本号", prop: "version" },
-    { label: "状态", prop: "status", slot: "status" },
-    { label: "发布日期", prop: "date" },
-    { label: "排序", prop: "sort" },
-    { label: "备注", prop: "description" },
-    { label: "更新内容", prop: "content", slot: "content", span: 4 },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_system.version.col.title"), prop: "title" },
+    { label: t("module_system.version.col.version"), prop: "version" },
+    { label: t("module_system.version.col.status"), prop: "status", slot: "status" },
+    { label: t("module_system.version.col.publishDate"), prop: "date" },
+    { label: t("module_system.version.col.sort"), prop: "sort" },
+    { label: t("module_system.version.col.remark"), prop: "description" },
+    {
+      label: t("module_system.version.col.content"),
+      prop: "content",
+      slot: "content",
+      span: 4,
+    },
+    { label: t("module_system.version.col.createdAt"), prop: "created_time" },
+    { label: t("module_system.version.col.updatedAt"), prop: "updated_time" },
   ];
 
 const versionDialogFormItems: FormItem[] = [
   {
     key: "version",
-    label: "版本号",
+    label: t("module_system.version.col.version"),
     type: "input",
     span: 8,
-    props: { placeholder: "请输入版本号", maxlength: 50 },
+    props: { placeholder: t("module_system.version.msg.version"), maxlength: 50 },
   },
   {
     key: "title",
-    label: "标题",
+    label: t("module_system.version.col.title"),
     type: "input",
     span: 8,
-    props: { placeholder: "请输入标题", maxlength: 200 },
+    props: { placeholder: t("module_system.version.msg.title"), maxlength: 200 },
   },
   {
     key: "date",
-    label: "发布日期",
+    label: t("module_system.version.col.publishDate"),
     type: "date",
     span: 8,
-    props: { placeholder: "请选择日期", valueFormat: "YYYY-MM-DD" },
+    props: { placeholder: t("module_system.version.msg.date"), valueFormat: "YYYY-MM-DD" },
   },
   {
     key: "status",
-    label: "状态",
+    label: t("module_system.version.col.status"),
     type: "select",
     span: 8,
-    props: { placeholder: "请选择状态" },
+    props: { placeholder: t("module_system.version.msg.status") },
   },
   {
     key: "sort",
-    label: "排序",
+    label: t("module_system.version.col.sort"),
     type: "number",
     span: 8,
     props: { controlsPosition: "right", min: 0, max: 9999 },
   },
   {
     key: "description",
-    label: "备注",
+    label: t("module_system.version.col.remark"),
     type: "input",
     span: 8,
-    props: { type: "textarea", rows: 3, placeholder: "请输入备注" },
+    props: { type: "textarea", rows: 3, placeholder: t("module_system.version.msg.remark") },
   },
-  { key: "content", label: "更新内容", type: "input", span: 24 },
+  { key: "content", label: t("module_system.version.col.content"), type: "input", span: 24 },
 ];
 
 const formData = ref<VersionForm>(createInitialFormData());
 
 const rules = reactive({
-  version: [{ required: true, message: "请输入版本号", trigger: "blur" }],
-  title: [{ required: true, message: "请输入标题", trigger: "blur" }],
-  date: [{ required: true, message: "请选择发布日期", trigger: "change" }],
+  version: [{ required: true, message: t("module_system.version.msg.version"), trigger: "blur" }],
+  title: [{ required: true, message: t("module_system.version.msg.title"), trigger: "blur" }],
+  date: [
+    {
+      required: true,
+      message: t("module_system.version.msg.publishDateRequired"),
+      trigger: "change",
+    },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -416,7 +447,7 @@ async function openDetailDialog(row: VersionTable) {
   if (!row.id) return;
   const response = await VersionAPI.getVersionDetail(row.id);
   dialogVisible.type = "detail";
-  dialogVisible.title = "版本详情";
+  dialogVisible.title = t("module_system.version.title.detail");
   detailFormData.value = response.data.data ?? { ...row };
   dialogVisible.visible = true;
 }
@@ -428,13 +459,13 @@ async function handleAdd() {
 async function openEditDialog(type: "add" | "edit", row?: VersionTable) {
   dialogVisible.type = type === "add" ? "create" : "update";
   if (type === "add") {
-    dialogVisible.title = "新增版本";
+    dialogVisible.title = t("module_system.version.title.add");
     Object.assign(formData.value, createInitialFormData());
     versionEditorHtml.value = "";
     versionEditorRef.value?.clear();
     versionFormRenderKey.value += 1;
   } else if (row?.id) {
-    dialogVisible.title = "编辑版本";
+    dialogVisible.title = t("module_system.version.title.edit");
     versionFormRenderKey.value += 1;
     const response = await VersionAPI.getVersionDetail(row.id);
     const data = response.data.data ?? {};
@@ -487,7 +518,9 @@ async function handleSubmit() {
 const deleteVersionRow = async (row: VersionTable) => {
   if (!row.id) return;
   try {
-    await confirmDelete(`确定删除版本「${row.version ?? row.id}」吗？此操作不可恢复！`);
+    await confirmDelete(
+      t("module_system.version.msg.deleteConfirm", { version: row.version ?? row.id })
+    );
     await VersionAPI.deleteVersion([row.id!]);
     faTableRef.value?.elTableRef?.clearSelection();
     await refreshRemove();

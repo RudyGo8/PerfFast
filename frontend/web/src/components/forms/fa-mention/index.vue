@@ -14,6 +14,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaMention" });
 
@@ -33,7 +34,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   modelValue: "",
   options: () => [],
-  placeholder: "@提及",
+  placeholder: $t("shared.forms.mentionPlaceholder"),
   prefix: "@",
 });
 

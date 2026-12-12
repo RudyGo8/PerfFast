@@ -16,6 +16,7 @@ import { reactive, toRefs } from "vue";
 import { tryOnMounted, tryOnUnmounted } from "@vueuse/core";
 import dayjs from "dayjs";
 import { ElMessage } from "element-plus";
+import { $t } from "@/locales";
 
 /**
  * 根据当前时间生成问候语
@@ -35,17 +36,17 @@ export function greetings(): string {
   const hours = currentDate.getHours();
 
   if (hours >= 6 && hours < 8) {
-    return "晨起披衣出草堂，轩窗已自喜微凉🌅！";
+    return $t("shared.utils.greeting.dawn");
   } else if (hours >= 8 && hours < 12) {
-    return "上午好！";
+    return $t("greeting.morning");
   } else if (hours >= 12 && hours < 14) {
-    return "中午好！";
+    return $t("shared.utils.greeting.noon");
   } else if (hours >= 14 && hours < 18) {
-    return "下午好！";
+    return $t("greeting.afternoon");
   } else if (hours >= 18 && hours < 24) {
-    return "晚上好！";
+    return $t("greeting.evening");
   } else {
-    return "偷偷向银河要了一把碎星，只等你闭上眼睛撒入你的梦中，晚安🌛！";
+    return $t("shared.utils.greeting.night");
   }
 }
 
@@ -302,9 +303,19 @@ export const useNow = (immediate: boolean = true) => {
     const m = now.format("mm");
     const s = now.get("s");
 
+    const weekDays = [
+      $t("shared.utils.week.sun"),
+      $t("shared.utils.week.mon"),
+      $t("shared.utils.week.tue"),
+      $t("shared.utils.week.wed"),
+      $t("shared.utils.week.thu"),
+      $t("shared.utils.week.fri"),
+      $t("shared.utils.week.sat"),
+    ];
+
     state.year = now.get("y");
     state.month = now.get("M") + 1;
-    state.week = "星期" + ["日", "一", "二", "三", "四", "五", "六"][now.day()];
+    state.week = $t("shared.utils.week.label", { day: weekDays[now.day()] });
     state.day = now.get("date");
     state.hour = h;
     state.minute = m;
@@ -531,7 +542,7 @@ class QuickStartManager {
     if (existingIndex !== -1) {
       // 更新现有链接
       links[existingIndex] = { ...links[existingIndex], ...link };
-      ElMessage.success(`已更新快速链接：${link.title}`);
+      ElMessage.success($t("shared.utils.quickLink.updated", { title: link.title }));
       this.saveQuickLinks(links);
       return true;
     }
@@ -608,7 +619,8 @@ class QuickStartManager {
    */
   createQuickLinkFromRoute(route: any, customTitle?: string): QuickLink {
     // 确定最终使用的标题 - 优先使用 customTitle
-    const finalTitle = customTitle || route.title || route.name || "未命名页面";
+    const finalTitle =
+      customTitle || route.title || route.name || $t("shared.utils.quickLink.untitled");
 
     return {
       title: finalTitle,

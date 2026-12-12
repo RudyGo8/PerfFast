@@ -43,8 +43,8 @@ from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index_ai.schema import IndexRecommendRequest
 from app.modules.perf.index_ai.service import IndexAdvisorService
-from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.org.scope import roles_for_department
+from app.modules.perf.period.model import PeriodModel
 
 from .model import ContractAiReportModel
 from .peer import peer_benchmark

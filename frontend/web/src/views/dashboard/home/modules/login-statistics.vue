@@ -7,23 +7,11 @@
     <div class="home-chart-grid">
       <section>
         <h4 class="home-chart-title">{{ t("home.osDistribution") }}</h4>
-        <FaRingChart
-          :data="loginStats.os_distribution"
-          :colors="legacyColors"
-          height="260px"
-          :show-legend="true"
-          legend-position="bottom"
-        />
+        <FaRingChart :data="loginStats.os_distribution" :colors="legacyColors" />
       </section>
       <section>
         <h4 class="home-chart-title">{{ t("home.browserDistribution") }}</h4>
-        <FaRingChart
-          :data="loginStats.browser_distribution"
-          :colors="legacyColors"
-          height="260px"
-          :show-legend="true"
-          legend-position="bottom"
-        />
+        <FaRingChart :data="loginStats.browser_distribution" :colors="legacyColors" />
       </section>
       <section>
         <h4 class="home-chart-title">{{ t("home.locationTop") }}</h4>

@@ -1,3 +1,5 @@
+import { $t } from "@/locales";
+
 /**
  * 页面切换动画枚举
  */
@@ -36,12 +38,12 @@ export const enum PageSwitchingAnimationEnum {
   BOUNCE = "bounce",
 }
 export const PageSwitchingAnimationOptions: Record<string, OptionType> = {
-  none: { value: "none", label: "无动画" },
-  fade: { value: "fade", label: "淡入淡出" },
-  "fade-slide": { value: "fade-slide", label: "平滑切换" },
-  "fade-scale": { value: "fade-scale", label: "缩放切换" },
-  "slide-left-right": { value: "slide-left-right", label: "左右滑动" },
-  "zoom-in-out": { value: "zoom-in-out", label: "缩放进出" },
-  "slide-up-down": { value: "slide-up-down", label: "上下滑动" },
-  bounce: { value: "bounce", label: "弹性效果" },
+  none: { value: "none", label: $t("settings.none") },
+  fade: { value: "fade", label: $t("settings.fade") },
+  "fade-slide": { value: "fade-slide", label: $t("settings.fade-slide") },
+  "fade-scale": { value: "fade-scale", label: $t("settings.fade-scale") },
+  "slide-left-right": { value: "slide-left-right", label: $t("settings.slide-left-right") },
+  "zoom-in-out": { value: "zoom-in-out", label: $t("settings.zoom-in-out") },
+  "slide-up-down": { value: "slide-up-down", label: $t("settings.slide-up-down") },
+  bounce: { value: "bounce", label: $t("settings.bounce") },
 };

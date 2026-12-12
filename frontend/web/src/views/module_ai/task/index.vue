@@ -1,35 +1,32 @@
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-table-card">
+    <FaCard class="fa-table-card">
       <FaTableHeader
         layout="refresh,columns"
         :loading="store.tasksLoading"
         @refresh="store.loadTasks()"
       >
         <template #left>
-          <div class="flex items-center gap-3">
-            <strong>后台任务</strong>
-            <span class="text-xs text-(--el-text-color-secondary)"
-              >持久任务由 worker 执行；取消通过代次隔离，失败可恢复</span
-            >
-          </div>
+          <span class="text-xs text-(--el-text-color-secondary)">{{
+            t("module_ai.task.description")
+          }}</span>
         </template>
       </FaTableHeader>
 
       <div class="task-create">
         <ElInput
           v-model="draft"
-          placeholder="输入后台任务，例如：整理当前会话的结论并给出待办"
+          :placeholder="t('module_ai.task.createPlaceholder')"
           maxlength="2000"
           clearable
           @keyup.enter="submit"
         />
-        <ElButton type="primary" :loading="creating" :disabled="!draft.trim()" @click="submit"
-          >提交任务</ElButton
-        >
+        <ElButton type="primary" :loading="creating" :disabled="!draft.trim()" @click="submit">{{
+          t("module_ai.task.submit")
+        }}</ElButton>
       </div>
       <div v-if="!store.activeSessionId" class="task-hint">
-        当前没有活动会话，请先到「智能问答」发起一次对话；任务会写入同一会话历史。
+        {{ t("module_ai.task.noActiveSession") }}
       </div>
 
       <FaTable
@@ -37,9 +34,9 @@
         :data="store.tasks"
         :columns="columns"
         :loading="store.tasksLoading"
-        empty-text="暂无后台任务"
+        :empty-text="t('module_ai.task.empty')"
       />
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 
@@ -53,18 +50,19 @@ import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AiAgentTasks" });
 
+const { t } = useI18n();
 const store = useAgentStore();
 const draft = ref("");
 const creating = ref(false);
 let timer: number | undefined;
 
 const STATUS_LABELS: Record<string, string> = {
-  queued: "排队中",
-  running: "执行中",
-  waiting_approval: "待审批",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
+  queued: t("module_ai.task.status.queued"),
+  running: t("module_ai.task.status.running"),
+  waiting_approval: t("module_ai.task.status.waitingApproval"),
+  completed: t("module_ai.task.status.completed"),
+  failed: t("module_ai.task.status.failed"),
+  cancelled: t("module_ai.task.status.cancelled"),
 };
 const STATUS_TYPES: Record<string, "info" | "primary" | "warning" | "success" | "danger"> = {
   queued: "info",
@@ -85,16 +83,18 @@ async function submit() {
   const text = draft.value.trim();
   if (!text) return;
   if (!store.activeSessionId) {
-    ElMessage.warning("请先在智能问答中创建会话");
+    ElMessage.warning(t("module_ai.task.noSession"));
     return;
   }
   creating.value = true;
   try {
     await store.createTask(text);
     draft.value = "";
-    ElMessage.success("任务已提交");
+    ElMessage.success(t("module_ai.task.submitted"));
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.msg || error?.message || "提交失败");
+    ElMessage.error(
+      error?.response?.data?.msg || error?.message || t("module_ai.task.submitFailed")
+    );
   } finally {
     creating.value = false;
   }
@@ -103,25 +103,29 @@ async function submit() {
 async function cancel(taskId: string) {
   try {
     await store.cancelTask(taskId);
-    ElMessage.success("任务已取消");
+    ElMessage.success(t("module_ai.task.cancelled"));
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.msg || error?.message || "取消失败");
+    ElMessage.error(
+      error?.response?.data?.msg || error?.message || t("module_ai.task.cancelFailed")
+    );
   }
 }
 
 async function resume(taskId: string) {
   try {
     await store.resumeTask(taskId);
-    ElMessage.success("任务已恢复");
+    ElMessage.success(t("module_ai.task.resumed"));
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.msg || error?.message || "恢复失败");
+    ElMessage.error(
+      error?.response?.data?.msg || error?.message || t("module_ai.task.resumeFailed")
+    );
   }
 }
 
 const columns = [
   {
     prop: "status",
-    label: "状态",
+    label: t("module_ai.task.colStatus"),
     width: 110,
     formatter: (row: any) =>
       h(
@@ -130,36 +134,32 @@ const columns = [
         () => STATUS_LABELS[row.status] || row.status
       ),
   },
-  { prop: "prompt", label: "任务", minWidth: 260, showOverflowTooltip: true },
+  { prop: "prompt", label: t("module_ai.task.colTask"), minWidth: 260, showOverflowTooltip: true },
   {
     prop: "result",
-    label: "结果",
+    label: t("module_ai.task.colResult"),
     minWidth: 220,
     formatter: (row: any) => row.result?.answer || row.error || "—",
   },
   {
     prop: "created_at",
-    label: "创建时间",
+    label: t("module_ai.task.createdAt"),
     width: 190,
     formatter: (row: any) => formatTime(row.created_at),
   },
   {
-    label: "操作",
+    label: t("module_ai.task.actions"),
     width: 150,
     formatter: (row: any) =>
       h("div", { class: "flex gap-1" }, [
         ["queued", "running"].includes(row.status)
-          ? h(
-              ElButton,
-              { text: true, type: "danger", onClick: () => cancel(row.task_id) },
-              () => "取消"
+          ? h(ElButton, { text: true, type: "danger", onClick: () => cancel(row.task_id) }, () =>
+              t("common.cancel")
             )
           : null,
         ["failed", "waiting_approval"].includes(row.status)
-          ? h(
-              ElButton,
-              { text: true, type: "primary", onClick: () => resume(row.task_id) },
-              () => "恢复"
+          ? h(ElButton, { text: true, type: "primary", onClick: () => resume(row.task_id) }, () =>
+              t("module_ai.task.resume")
             )
           : null,
       ]),

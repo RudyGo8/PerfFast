@@ -3,7 +3,7 @@
     <div class="mb-3 flex items-center gap-3 shrink-0">
       <ElInput
         v-model="filterText"
-        placeholder="搜索菜单名称"
+        :placeholder="t('shared.navigation.menuTree.searchPlaceholder')"
         clearable
         class="menu-tree-search-input"
         :prefix-icon="Search"
@@ -11,9 +11,11 @@
       />
       <ElButton type="primary" size="small" plain @click="toggleExpandAll">
         <template #icon><SwitchIcon /></template>
-        {{ isExpanded ? "收起" : "展开" }}
+        {{ isExpanded ? t("common.shrink") : t("common.expand") }}
       </ElButton>
-      <ElCheckbox v-model="parentChildLinked">父子联动</ElCheckbox>
+      <ElCheckbox v-model="parentChildLinked">{{
+        t("shared.navigation.menuTree.parentChildLinked")
+      }}</ElCheckbox>
     </div>
 
     <ElScrollbar class="flex-1" :native="false">
@@ -47,7 +49,10 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, shallowRef } from "vue";
 import { Search, Switch as SwitchIcon } from "@element-plus/icons-vue";
+import { useI18n } from "vue-i18n";
 import FaMenuRouteIcon from "@/components/navigation/fa-menu-route-icon/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "FaMenuTreeTable" });
 
@@ -83,10 +88,10 @@ const props = withDefaults(defineProps<Props>(), {
 
 type TagType = "primary" | "success" | "warning" | "danger" | "info";
 const NODE_META: Record<number, { type: TagType; label: string }> = {
-  1: { type: "warning", label: "目录" },
-  2: { type: "primary", label: "菜单" },
-  3: { type: "success", label: "按钮" },
-  4: { type: "danger", label: "链接" },
+  1: { type: "warning", label: t("shared.navigation.menuTree.typeDir") },
+  2: { type: "primary", label: t("common.menu") },
+  3: { type: "success", label: t("shared.navigation.menuTree.typeButton") },
+  4: { type: "danger", label: t("shared.navigation.menuTree.typeLink") },
 };
 const nodeMeta = (n: MenuNode) => NODE_META[n.type ?? 2] ?? NODE_META[2];
 

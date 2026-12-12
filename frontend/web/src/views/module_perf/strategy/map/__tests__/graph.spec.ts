@@ -93,15 +93,35 @@ describe("buildMapGraph", () => {
     expect(strategyState(theme(3, [l1(30)]))).toBe("not_reported");
   });
 
-  it("布局把公司节点与首个战略节点顶部对齐", () => {
-    const graph = buildMapGraph(tree(), new Set());
+  it("公司居中对齐可见子树，四层顺序稳定，拖动不改变其他节点位置", () => {
+    const graph = buildMapGraph(tree(), defaultExpandedIds(tree()));
     const positions = layoutMapGraph(graph);
-    const company = graph.nodeMap.get("company");
-    const strategy = graph.nodeMap.get("strategy-1");
-    expect(company && strategy).toBeTruthy();
-    expect(positions["company"]!.y).toBe(
-      positions["strategy-1"]!.y + Math.round((strategy!.data.height - company!.data.height) / 2)
+    const bottom = (id: string) => positions[id]!.y + graph.nodeMap.get(id)!.data.height;
+    const last = Math.max(...graph.nodes.map((node) => bottom(node.id)));
+    expect(positions.company!.y + bottom("company")).toBe(last);
+    expect(bottom("level2-100") + 18).toBeLessThanOrEqual(positions["level2-101"]!.y);
+    expect(positions["level1-10"]!.x).toBe(700);
+    const moved = layoutMapGraph(graph, { company: { x: 1, y: 2 } });
+    expect(moved).toEqual({ ...positions, company: { x: 1, y: 2 } });
+  });
+
+  it("超长树的公司与最近的战略主题能在同一屏看到", () => {
+    const themes = [1, 2].map((id) =>
+      theme(id, [l1(id, { children: Array.from({ length: 20 }, (_, i) => l2(id * 100 + i)) })])
     );
+    const graph = buildMapGraph(themes, defaultExpandedIds(themes));
+    const positions = layoutMapGraph(graph);
+    const center = (id: string) => positions[id]!.y + graph.nodeMap.get(id)!.data.height / 2;
+    const gaps = themes.map((item) => Math.abs(center("company") - center(`strategy-${item.id}`)));
+    expect(Math.min(...gaps)).toBeLessThanOrEqual(155);
+  });
+
+  it("全年视图缩短战略卡片并保留二级策略高度", () => {
+    const expanded = defaultExpandedIds(tree());
+    const height = (id: string, annual: boolean) =>
+      buildMapGraph(tree(), expanded, annual).nodeMap.get(id)!.data.height;
+    expect(height("strategy-1", true)).toBeLessThan(height("strategy-1", false));
+    expect(height("level2-100", true)).toBe(height("level2-100", false));
   });
 });
 
@@ -118,7 +138,9 @@ describe("matchMapTree", () => {
     const normal = matchMapTree(tree(), { keyword: "", risk: "normal", progress: "all" });
     expect(normal.matched.has("level1-10")).toBe(true);
     expect(normal.matched.has("level1-11")).toBe(false);
-    expect(normal.matched.has("strategy-1")).toBe(true);
+    // 风险只匹配一级策略，战略主题只作为祖先高亮，不再参与命中
+    expect(normal.matched.has("strategy-1")).toBe(false);
+    expect(normal.ancestors.has("strategy-1")).toBe(true);
 
     const unreported = matchMapTree(tree(), {
       keyword: "",
@@ -129,6 +151,20 @@ describe("matchMapTree", () => {
     expect(unreported.matched.has("level1-10")).toBe(false);
   });
 
+  it("承接部门只匹配二级策略并带出祖先路径", () => {
+    const result = matchMapTree(tree(), {
+      keyword: "",
+      risk: "all",
+      progress: "all",
+      dept: "运营中心",
+    });
+    expect(result.active).toBe(true);
+    expect(result.matched.has("level2-100")).toBe(true);
+    expect(result.matched.has("level1-10")).toBe(false);
+    expect(result.ancestors.has("level1-10")).toBe(true);
+    expect(result.ancestors.has("strategy-1")).toBe(true);
+  });
+
   it("无筛选条件时不产生命中态", () => {
     const result = matchMapTree(tree(), { keyword: " ", risk: "all", progress: "all" });
     expect(result.active).toBe(false);
@@ -137,8 +173,14 @@ describe("matchMapTree", () => {
 });
 
 describe("defaultExpandedIds", () => {
-  it("展开首个有跟踪数据的战略及其首个已填报一级策略", () => {
-    expect([...defaultExpandedIds(tree())]).toEqual(["strategy-1", "level1-10"]);
+  it("首屏展开所有战略及一级策略", () => {
+    expect([...defaultExpandedIds(tree())]).toEqual([
+      "strategy-1",
+      "level1-10",
+      "level1-11",
+      "strategy-2",
+      "level1-20",
+    ]);
     expect(defaultExpandedIds([]).size).toBe(0);
   });
 });

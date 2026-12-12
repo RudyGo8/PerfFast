@@ -4,7 +4,7 @@
       <ElFormItem prop="author" class="mt-5">
         <ElInput
           v-model="newComment.author"
-          placeholder="你的名称"
+          :placeholder="t('shared.others.comment.namePlaceholder')"
           class="block w-full"
           clearable
         />
@@ -12,7 +12,7 @@
       <ElFormItem prop="content">
         <ElInput
           v-model="newComment.content"
-          placeholder="简单说两句..."
+          :placeholder="t('shared.others.comment.contentPlaceholder')"
           type="textarea"
           :rows="5"
           clearable
@@ -20,13 +20,17 @@
       </ElFormItem>
       <ElFormItem>
         <div class="flex justify-end w-full">
-          <ElButton type="primary" @click="addComment">发布</ElButton>
+          <ElButton type="primary" @click="addComment">{{
+            t("shared.others.comment.publish")
+          }}</ElButton>
         </div>
       </ElFormItem>
     </ElForm>
 
     <ul>
-      <div class="pb-5 text-h3 font-semibold">评论 {{ internalComments.length }}</div>
+      <div class="pb-5 text-h3 font-semibold">
+        {{ t("shared.others.comment.title") }} {{ internalComments.length }}
+      </div>
       <FaCommentItem
         v-for="comment in internalComments.slice().reverse()"
         :key="comment.id"
@@ -44,6 +48,8 @@
 import { ref } from "vue";
 import { ElMessage } from "element-plus";
 
+const { t } = useI18n();
+
 interface Comment {
   id: number;
   author: string;
@@ -55,14 +61,14 @@ interface Comment {
 const mockCommentList: Comment[] = [
   {
     id: 1,
-    author: "白夜",
-    content: "黑神话悟空的打斗场面真的燃爆了！期待上线！",
+    author: t("shared.others.comment.mockAuthor1"),
+    content: t("shared.others.comment.mockContent1"),
     timestamp: "2024-09-04 09:00",
     replies: [
       {
         id: 101,
-        author: "星河",
-        content: "是啊，特别是那些技能特效，简直帅炸！",
+        author: t("shared.others.comment.mockAuthor2"),
+        content: t("shared.others.comment.mockContent2"),
         timestamp: "2024-09-04 09:15",
         replies: [],
       },
@@ -102,7 +108,7 @@ const showReplyForm = ref<number | null>(null);
 
 const addComment = () => {
   if (!newComment.value.author?.trim() || !newComment.value.content?.trim()) {
-    ElMessage.warning("请填写完整的评论信息");
+    ElMessage.warning(t("shared.others.comment.msgIncomplete"));
     return;
   }
 
@@ -119,12 +125,12 @@ const addComment = () => {
   newComment.value.author = "";
   newComment.value.content = "";
   emit("add-comment", newCommentData);
-  ElMessage.success("评论发布成功");
+  ElMessage.success(t("shared.others.comment.msgPublishSuccess"));
 };
 
 const addReply = (commentId: number, replyAuthor: string, replyContent: string) => {
   if (!replyAuthor?.trim() || !replyContent?.trim()) {
-    ElMessage.warning("请填写完整的回复信息");
+    ElMessage.warning(t("shared.others.comment.msgReplyIncomplete"));
     return;
   }
 
@@ -139,7 +145,7 @@ const addReply = (commentId: number, replyAuthor: string, replyContent: string) 
     });
     showReplyForm.value = null;
     emit("add-reply", commentId, replyAuthor, replyContent);
-    ElMessage.success("回复发布成功");
+    ElMessage.success(t("shared.others.comment.msgReplySuccess"));
   }
 };
 

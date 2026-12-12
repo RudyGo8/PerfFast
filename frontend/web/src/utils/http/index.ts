@@ -321,11 +321,11 @@ request.interceptors.response.use(
       let errorMessage = $t("httpMsg.networkError");
 
       if (error.message?.includes("ECONNREFUSED")) {
-        errorMessage = "服务器连接失败，请检查后端服务是否正常运行";
+        errorMessage = $t("shared.utils.http.serverDown");
       } else if (error.message?.includes("timeout")) {
         errorMessage = $t("httpMsg.requestTimeout");
       } else if (error.message?.includes("Network Error")) {
-        errorMessage = "网络连接错误，请检查您的网络设置";
+        errorMessage = $t("shared.utils.http.networkError");
       }
 
       console.error("网络请求失败:", error);
@@ -396,7 +396,7 @@ request.interceptors.response.use(
           isRefreshing = false;
           // refresh 失败：拒绝队列中所有等待请求 + 跳转登录
           onRefreshFailed();
-          const msg = data?.msg || "登录已失效，请重新登录";
+          const msg = data?.msg || $t("shared.utils.http.loginExpired");
           await redirectToLogin(msg);
           return Promise.reject(new HttpError(msg, ApiStatus.unauthorized));
         }

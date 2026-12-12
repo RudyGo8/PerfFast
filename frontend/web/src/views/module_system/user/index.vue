@@ -17,7 +17,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -51,7 +51,11 @@
                 @change="handleRosterScopeChange"
               />
               <span class="text-sm text-(--el-text-color-secondary)">
-                {{ rosterScope === "current" ? "仅当前周期名册" : "全部账号" }}
+                {{
+                  rosterScope === "current"
+                    ? t("module_system.user.scopeCurrent")
+                    : t("module_system.user.scopeAll")
+                }}
               </span>
             </div>
           </div>
@@ -69,7 +73,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDrawer
       v-model="dialogVisible.visible"
@@ -96,13 +100,25 @@
           </template>
           <!-- 性别 → 三种状态 Tag -->
           <template #gender="{ row }">
-            <FaStatusTag v-if="row?.gender === '0'" type="success" label="男" />
-            <FaStatusTag v-else-if="row?.gender === '1'" type="warning" label="女" />
-            <FaStatusTag v-else type="info" label="未知" />
+            <FaStatusTag
+              v-if="row?.gender === '0'"
+              type="success"
+              :label="t('module_system.user.genderMale')"
+            />
+            <FaStatusTag
+              v-else-if="row?.gender === '1'"
+              type="warning"
+              :label="t('module_system.user.genderFemale')"
+            />
+            <FaStatusTag v-else type="info" :label="t('module_system.user.genderUnknown')" />
           </template>
           <!-- 角色 → 系统角色（后端回传名称，管理员显示「管理员」）；业务角色单独展示 -->
           <template #roles="{ row }">
-            {{ (row as UserInfo).system_roles?.map((role) => role.name).join("、") || "—" }}
+            {{
+              (row as UserInfo).system_roles
+                ?.map((role) => role.name)
+                .join(t("module_system.user.sep")) || "—"
+            }}
           </template>
           <!-- 业务角色 → 有效角色（含周期责任角色） -->
           <template #business="{ row }">
@@ -123,7 +139,12 @@
           <template #responsible="{ row }">
             <div v-if="(row as UserInfo).responsible_depts?.length" class="flex flex-col gap-1">
               <span v-for="dept in (row as UserInfo).responsible_depts" :key="dept.id">
-                {{ dept.name }}（{{ dept.roles.join("、") }}）
+                {{
+                  t("module_system.user.responsibleDeptItem", {
+                    dept: dept.name,
+                    roles: dept.roles.join(t("module_system.user.sep")),
+                  })
+                }}
               </span>
             </div>
             <span v-else>—</span>
@@ -138,15 +159,17 @@
         <ElTabs v-model="formTab" class="user-grant-tabs">
           <ElAlert
             v-if="formTab === 'basic' && (deptLoadFailed || positionsLoadFailed)"
-            title="部门或岗位选项加载失败"
+            :title="t('module_system.user.msgBasicOptionsLoadFailed')"
             type="warning"
             :closable="false"
           >
-            <ElButton link type="primary" @click="loadBasicOptions">重试</ElButton>
+            <ElButton link type="primary" @click="loadBasicOptions">{{
+              t("common.retry")
+            }}</ElButton>
           </ElAlert>
-          <ElTabPane label="基本信息" name="basic">
+          <ElTabPane :label="t('module_system.user.tabBasic')" name="basic">
             <p v-if="dialogVisible.type === 'create'" class="user-grant-hint">
-              创建账号后可配置角色及其部门授权。
+              {{ t("module_system.user.hintCreateThenGrant") }}
             </p>
             <FaForm
               :key="userFormRenderKey"
@@ -166,7 +189,7 @@
               <template #dept_id>
                 <ElTreeSelect
                   v-model="formData.dept_id"
-                  placeholder="请选择上级部门"
+                  :placeholder="t('module_system.user.parentDeptPlaceholder')"
                   :data="deptOptions"
                   :disabled="!deptOptions"
                   :props="{ children: 'children', label: 'label', disabled: 'disabled' }"
@@ -179,7 +202,7 @@
                 <ElSelect
                   v-model="formData.position_ids"
                   multiple
-                  placeholder="请选择岗位"
+                  :placeholder="t('module_system.user.positionPlaceholder')"
                   :disabled="!positionOptions"
                   filterable
                 >
@@ -200,15 +223,22 @@
             name="roles"
             :disabled="!formData.id"
           >
-            <ElAlert v-if="roleLoadFailed" title="角色加载失败" type="error" :closable="false">
-              <ElButton link type="primary" @click="loadSystemRoles">重试</ElButton>
+            <ElAlert
+              v-if="roleLoadFailed"
+              :title="t('module_system.user.msgRoleLoadFailed')"
+              type="error"
+              :closable="false"
+            >
+              <ElButton link type="primary" @click="loadSystemRoles">{{
+                t("common.retry")
+              }}</ElButton>
             </ElAlert>
             <div v-else class="user-grant-panel">
               <ElSelect
                 v-model="formData.role_ids"
                 class="w-full"
                 multiple
-                placeholder="请选择角色"
+                :placeholder="t('module_system.user.rolePlaceholder')"
                 filterable
                 :loading="rolesLoading"
                 :disabled="!canUpdateUser || !systemRolesReady"
@@ -232,18 +262,18 @@
             <ElSkeleton v-if="businessLoading" :rows="4" animated />
             <ElAlert
               v-else-if="businessLoadFailed"
-              title="职责授权加载失败"
+              :title="t('module_system.user.msgBusinessLoadFailed')"
               type="error"
               :closable="false"
             >
-              <ElButton link type="primary" @click="loadBusinessContext(formData.id)"
-                >重试</ElButton
-              >
+              <ElButton link type="primary" @click="loadBusinessContext(formData.id)">{{
+                t("common.retry")
+              }}</ElButton>
             </ElAlert>
             <div v-else class="user-grant-panel">
               <ElAlert
                 v-if="periodResponsibilities.length"
-                title="周期责任授权由考核组织人员映射维护，此处只读"
+                :title="t('module_system.user.msgPeriodReadonly')"
                 type="info"
                 :closable="false"
               />
@@ -257,18 +287,20 @@
               </div>
               <ElAlert
                 v-if="businessDeptLoadFailed"
-                title="授权部门选项加载失败，当前仅可查看"
+                :title="t('module_system.user.msgBusinessDeptLoadFailed')"
                 type="warning"
                 :closable="false"
               >
-                <ElButton link type="primary" @click="loadBusinessDepartments">重试</ElButton>
+                <ElButton link type="primary" @click="loadBusinessDepartments">{{
+                  t("common.retry")
+                }}</ElButton>
               </ElAlert>
               <div v-for="role in businessRoleRows" :key="role.code" class="user-grant-row">
                 <ElCheckbox
                   v-model="role.checked"
                   :disabled="!canEditBusinessGrants || (!role.active && !role.checked)"
                 >
-                  {{ role.name }}{{ role.active ? "" : "（已停用）" }}
+                  {{ role.name }}{{ role.active ? "" : t("module_system.user.disabledSuffix") }}
                 </ElCheckbox>
                 <ElTreeSelect
                   v-model="role.dept_ids"
@@ -282,7 +314,7 @@
                   :props="{ children: 'children', label: 'label' }"
                   :render-after-expand="false"
                   :disabled="!canEditBusinessGrants || !role.checked || !role.active"
-                  placeholder="部门范围（留空表示全局）"
+                  :placeholder="t('module_system.user.deptScopePlaceholder')"
                 />
               </div>
             </div>
@@ -291,7 +323,7 @@
       </template>
       <template #footer>
         <ElButton @click="handleCloseDialog">{{
-          dialogVisible.type === "detail" ? "关闭" : "取消"
+          dialogVisible.type === "detail" ? t("common.close") : t("common.cancel")
         }}</ElButton>
         <ElButton
           v-if="dialogVisible.type !== 'detail'"
@@ -307,7 +339,11 @@
 
     <FaDialog
       v-model="responsibilityDialogVisible"
-      :title="`责任部门 · ${responsibilityUser.name ?? responsibilityUser.username ?? ''}`"
+      :title="
+        t('module_system.user.responsibleDeptTitle', {
+          name: responsibilityUser.name ?? responsibilityUser.username ?? '',
+        })
+      "
       width="620px"
       form-mode="detail"
       @close="responsibilityDialogVisible = false"
@@ -433,7 +469,7 @@ function buildUserRowActions(
   const all: TableOperationAction[] = [
     {
       key: "resetPwd",
-      label: "重置密码",
+      label: t("module_system.user.actionResetPwd"),
       artType: "edit",
       icon: "ri:refresh-line",
       perm: "module_system:user:update",
@@ -445,14 +481,14 @@ function buildUserRowActions(
     },
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.user.actionDetail"),
       artType: "view",
       perm: "module_system:user:detail",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       perm: "module_system:user:update",
       disabled: sys,
@@ -463,7 +499,7 @@ function buildUserRowActions(
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_system:user:delete",
       disabled: sys,
@@ -502,12 +538,18 @@ const responsibilityDialogVisible = ref(false);
 const responsibilityUser = ref<UserInfo>({});
 
 const responsibilityColumns = [
-  { prop: "name", label: "部门", minWidth: 160, showOverflowTooltip: true },
+  {
+    prop: "name",
+    label: t("orgMapping.fields.department"),
+    minWidth: 160,
+    showOverflowTooltip: true,
+  },
   {
     prop: "roles",
-    label: "责任角色",
+    label: t("orgMapping.role"),
     minWidth: 200,
-    formatter: (row: NonNullable<UserInfo["responsible_depts"]>[number]) => row.roles.join("、"),
+    formatter: (row: NonNullable<UserInfo["responsible_depts"]>[number]) =>
+      row.roles.join(t("module_system.user.sep")),
   },
 ];
 
@@ -524,7 +566,7 @@ function responsibleDeptCell(row: UserInfo) {
         responsibilityDialogVisible.value = true;
       },
     },
-    () => `${count} 个`
+    () => t("module_system.user.countItems", { count })
   );
 }
 
@@ -574,7 +616,8 @@ const systemRoleOptions = computed(() => {
   const options: OptionItem[] = roleOptions.value.filter((option) => option.category === "system");
   const activeIds = new Set(options.map((option) => option.value));
   for (const id of originalSystemRoleIds.value ?? []) {
-    if (!activeIds.has(id)) options.push({ value: id, label: `角色 #${id}（不可选）` });
+    if (!activeIds.has(id))
+      options.push({ value: id, label: t("module_system.user.roleUnavailable", { id }) });
   }
   return options;
 });
@@ -587,117 +630,148 @@ function resolveLabels(
   return ids
     .filter((id): id is number => id !== undefined && id !== null)
     .map((id) => options.find((o) => o.value === id)?.label ?? String(id))
-    .join("、");
+    .join(t("module_system.user.sep"));
 }
 
 // 用户详情描述项配置 —— 数据驱动 + 关键字段用具名插槽覆盖
 const userDetailItems: DescriptionsItem[] = [
-  { label: "编号", prop: "id" },
-  { label: "头像", prop: "avatar", slot: "avatar" }, // 自定义插槽渲染
-  { label: "账号", prop: "username" },
-  { label: "工号", prop: "employee_no" },
-  { label: "用户名", prop: "name" },
-  { label: "性别", prop: "gender", slot: "gender" }, // 三种状态 Tag
-  { label: "部门", prop: "dept_name" },
-  { label: "系统角色", prop: "roles", slot: "roles" }, // 数组 join 渲染
-  { label: "业务角色", prop: "business", slot: "business" }, // 有效业务角色（含周期责任角色）
-  { label: "责任部门", prop: "responsible_depts", slot: "responsible" }, // 当前周期映射授权（只读）
-  { label: "岗位", prop: "positions", slot: "positions" }, // 数组 join 渲染
-  { label: "邮箱", prop: "email" },
-  { label: "手机号", prop: "mobile" },
+  { label: t("module_system.user.id"), prop: "id" },
+  { label: t("module_system.user.avatar"), prop: "avatar", slot: "avatar" }, // 自定义插槽渲染
+  { label: t("module_system.user.account"), prop: "username" },
+  { label: t("module_system.user.employeeNo"), prop: "employee_no" },
+  { label: t("module_system.user.username"), prop: "name" },
+  { label: t("module_system.user.gender"), prop: "gender", slot: "gender" }, // 三种状态 Tag
+  { label: t("orgMapping.fields.department"), prop: "dept_name" },
+  { label: t("module_system.user.systemRole"), prop: "roles", slot: "roles" }, // 数组 join 渲染
+  { label: t("workbench.role"), prop: "business", slot: "business" }, // 有效业务角色（含周期责任角色）
   {
-    label: "是否超管",
+    label: t("module_system.user.responsibleDept"),
+    prop: "responsible_depts",
+    slot: "responsible",
+  }, // 当前周期映射授权（只读）
+  { label: t("module_system.user.position"), prop: "positions", slot: "positions" }, // 数组 join 渲染
+  { label: t("module_system.user.email"), prop: "email" },
+  { label: t("module_system.user.mobile"), prop: "mobile" },
+  {
+    label: t("module_system.user.isSuperuser"),
     prop: "is_superuser",
     tag: {
-      map: { true: { type: "success", text: "是" }, false: { type: "info", text: "否" } },
+      map: {
+        true: { type: "success", text: t("module_system.user.yes") },
+        false: { type: "info", text: t("module_system.user.no") },
+      },
     },
   },
   {
-    label: "状态",
+    label: t("module_system.user.status"),
     prop: "status",
     tag: {
-      map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+      map: {
+        0: { type: "success", text: t("module_system.user.enabled") },
+        1: { type: "danger", text: t("module_system.user.disabled") },
+      },
     },
   },
-  { label: "上次登录时间", prop: "last_login" },
-  { label: "创建人", prop: "created_by.name" },
-  { label: "更新人", prop: "updated_by.name" },
-  { label: "创建时间", prop: "created_time" },
-  { label: "更新时间", prop: "updated_time" },
-  { label: "描述", prop: "description", span: 4 },
+  { label: t("module_system.user.lastLogin"), prop: "last_login" },
+  { label: t("module_system.user.createdBy"), prop: "created_by.name" },
+  { label: t("module_system.user.updatedBy"), prop: "updated_by.name" },
+  { label: t("module_system.user.createdTime"), prop: "created_time" },
+  { label: t("module_system.user.updatedTime"), prop: "updated_time" },
+  { label: t("module_system.user.description"), prop: "description", span: 4 },
 ];
 
 // 基本信息页签表单配置 —— 部门树、岗位多选用插槽渲染；系统角色与业务身份各自独立页签
 const userBasicFormItems = computed<FormItem[]>(() => [
   {
     key: "username",
-    label: "账号",
+    label: t("module_system.user.account"),
     type: "input",
-    props: { placeholder: "请输入账号", disabled: !!formData.value.id },
+    props: {
+      placeholder: t("module_system.user.accountPlaceholder"),
+      disabled: !!formData.value.id,
+    },
   },
   {
     key: "employee_no",
-    label: "工号",
+    label: t("module_system.user.employeeNo"),
     type: "input",
     hidden: !userStore.basicInfo.is_admin && !formData.value.employee_no,
     props: { maxlength: 64, disabled: !userStore.basicInfo.is_admin, clearable: true },
   },
-  { key: "name", label: "用户名", type: "input", props: { placeholder: "请输入用户名" } },
+  {
+    key: "name",
+    label: t("module_system.user.username"),
+    type: "input",
+    props: { placeholder: t("module_system.user.usernamePlaceholder") },
+  },
   {
     key: "gender",
-    label: "性别",
+    label: t("module_system.user.gender"),
     type: "select",
     props: {
-      placeholder: "请选择性别",
+      placeholder: t("module_system.user.genderPlaceholder"),
       options: [
-        { label: "男", value: "0" },
-        { label: "女", value: "1" },
-        { label: "未知", value: "2" },
+        { label: t("module_system.user.genderMale"), value: "0" },
+        { label: t("module_system.user.genderFemale"), value: "1" },
+        { label: t("module_system.user.genderUnknown"), value: "2" },
       ],
     },
   },
   {
     key: "mobile",
-    label: "手机号",
+    label: t("module_system.user.mobile"),
     type: "input",
-    props: { placeholder: "请输入手机号码", maxlength: 11 },
+    props: { placeholder: t("module_system.user.mobilePlaceholder"), maxlength: 11 },
   },
   {
     key: "email",
-    label: "邮箱",
+    label: t("module_system.user.email"),
     type: "input",
-    props: { placeholder: "请输入邮箱", maxlength: 50 },
+    props: { placeholder: t("module_system.user.emailPlaceholder"), maxlength: 50 },
   },
-  { key: "dept_id", label: "部门", type: "input" /* 实际渲染由 #dept_id 插槽接管 */ },
-  { key: "position_ids", label: "岗位", type: "input" /* 实际渲染由 #position_ids 插槽接管 */ },
+  {
+    key: "dept_id",
+    label: t("orgMapping.fields.department"),
+    type: "input" /* 实际渲染由 #dept_id 插槽接管 */,
+  },
+  {
+    key: "position_ids",
+    label: t("module_system.user.position"),
+    type: "input" /* 实际渲染由 #position_ids 插槽接管 */,
+  },
   {
     key: "password",
-    label: "密码",
+    label: t("module_system.user.password"),
     type: "input",
     hidden: !!formData.value.id,
-    props: { placeholder: "请输入密码", type: "password", showPassword: true, clearable: true },
+    props: {
+      placeholder: t("module_system.user.passwordPlaceholder"),
+      type: "password",
+      showPassword: true,
+      clearable: true,
+    },
   },
   {
     key: "status",
-    label: "状态",
+    label: t("module_system.user.status"),
     type: "radiogroup",
     props: {
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_system.user.enabled"), value: 0 },
+        { label: t("module_system.user.disabled"), value: 1 },
       ],
     },
   },
   {
     key: "description",
-    label: "描述",
+    label: t("module_system.user.description"),
     type: "input",
     props: {
       type: "textarea",
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.user.descriptionPlaceholder"),
     },
   },
 ]);
@@ -714,8 +788,8 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.user.enabled"), value: 0 },
+  { label: t("module_system.user.disabled"), value: 1 },
 ] as const;
 
 /** 用户管理筛选选项（后端统一给出启用范围，页面不做二次过滤） */
@@ -724,43 +798,43 @@ const responsibleDeptOptions = ref<OptionType[]>([]);
 
 const userSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "关键词",
+    label: t("module_system.user.keyword"),
     key: "keyword",
     type: "input",
     span: 5,
-    props: { placeholder: "姓名 / 账号 / 工号", clearable: true },
+    props: { placeholder: t("module_system.user.keywordPlaceholder"), clearable: true },
   },
   {
-    label: "角色",
+    label: t("module_system.user.role"),
     key: "role_id",
     type: "select",
     span: 5,
     props: {
-      placeholder: "请选择角色",
+      placeholder: t("module_system.user.rolePlaceholder"),
       options: roleFilterOptions.value,
       clearable: true,
       filterable: true,
     },
   },
   {
-    label: "责任部门",
+    label: t("module_system.user.responsibleDept"),
     key: "responsible_dept_id",
     type: "select",
     span: 5,
     props: {
-      placeholder: "请选择责任部门",
+      placeholder: t("module_system.user.responsibleDeptPlaceholder"),
       options: responsibleDeptOptions.value,
       clearable: true,
       filterable: true,
     },
   },
   {
-    label: "状态",
+    label: t("module_system.user.status"),
     key: "status",
     type: "select",
     span: 5,
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.user.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -774,18 +848,18 @@ const { selectedRows, selectedIds, batchDeleting, onTableSelectionChange } =
 async function handleResetPassword(row: UserInfo) {
   try {
     const { value } = await ElMessageBox.prompt(
-      `请输入用户【${row.username ?? ""}】的新密码`,
-      "重置密码",
+      t("module_system.user.msgResetPwdPrompt", { username: row.username ?? "" }),
+      t("module_system.user.actionResetPwd"),
       {
-        confirmButtonText: "确定",
-        cancelButtonText: "取消",
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
         inputType: "password",
-        inputErrorMessage: "请输入密码",
+        inputErrorMessage: t("module_system.user.passwordPlaceholder"),
         draggable: true,
       }
     );
     if (!value || value.length < 6) {
-      ElMessage.warning("密码至少需要6位字符，请重新输入");
+      ElMessage.warning(t("module_system.user.msgPasswordTooShort"));
       return;
     }
     await UserAPI.resetUserPassword(row.id!, { password: value });
@@ -796,7 +870,7 @@ async function handleResetPassword(row: UserInfo) {
 
 async function deleteUserRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.user.msgConfirmDelete", { name }));
     await UserAPI.deleteUser([id]);
     const idSet = [id];
     if (userStore.basicInfo.id && idSet.includes(userStore.basicInfo.id)) {
@@ -842,10 +916,10 @@ const {
     },
     columnsFactory: resolveStatusColumns<UserInfo>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
+      { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
       {
         prop: "avatar",
-        label: "头像",
+        label: t("module_system.user.avatar"),
         width: 72,
         align: "center",
         formatter: (row: UserInfo) =>
@@ -858,63 +932,73 @@ const {
             () => (!row.avatar ? h(UserFilled) : undefined)
           ),
       },
-      { prop: "username", label: "账号", minWidth: 100, showOverflowTooltip: true },
-      { prop: "name", label: "用户名", minWidth: 100, showOverflowTooltip: true },
+      {
+        prop: "username",
+        label: t("module_system.user.account"),
+        minWidth: 100,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "name",
+        label: t("module_system.user.username"),
+        minWidth: 100,
+        showOverflowTooltip: true,
+      },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.user.status"),
         width: 88,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_system.user.enabled") },
+          1: { type: "danger", text: t("module_system.user.disabled") },
         },
       },
       {
         prop: "dept_name",
-        label: "所属部门",
+        label: t("module_system.user.owningDept"),
         minWidth: 120,
         showOverflowTooltip: true,
-        formatter: (row: UserInfo) => row.dept_name || "未设置",
+        formatter: (row: UserInfo) => row.dept_name || t("module_system.user.unset"),
       },
       {
         prop: "system_roles",
-        label: "角色",
+        label: t("module_system.user.role"),
         minWidth: 180,
         formatter: (row: UserInfo) => roleTags(row),
       },
       {
         prop: "responsible_depts",
-        label: "责任部门",
+        label: t("module_system.user.responsibleDept"),
         minWidth: 110,
         align: "center",
         formatter: (row: UserInfo) => responsibleDeptCell(row),
       },
       {
         prop: "gender",
-        label: "性别",
+        label: t("module_system.user.gender"),
         width: 88,
         status: {
-          "0": { type: "success", text: "男" },
-          "1": { type: "warning", text: "女" },
+          "0": { type: "success", text: t("module_system.user.genderMale") },
+          "1": { type: "warning", text: t("module_system.user.genderFemale") },
         },
       },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.user.createdTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_system.user.updatedTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("orgMapping.operation"),
         width: 280,
         fixed: "right",
         align: "center",
@@ -993,7 +1077,7 @@ const rules = computed(() => ({
   username: formData.value.id
     ? []
     : [
-        { required: true, message: "请输入账号", trigger: "blur" },
+        { required: true, message: t("module_system.user.accountPlaceholder"), trigger: "blur" },
         {
           pattern: /^(?:[0-9]{1,64}|[A-Za-z][A-Za-z0-9_.-]{2,63})$/,
           message: t("userManagement.accountFormat"),
@@ -1001,29 +1085,31 @@ const rules = computed(() => ({
         },
       ],
   name: [
-    { required: true, message: "请输入用户名", trigger: "blur" },
-    { max: 32, message: "用户名不能超过32位", trigger: "blur" },
+    { required: true, message: t("module_system.user.usernamePlaceholder"), trigger: "blur" },
+    { max: 32, message: t("module_system.user.ruleUsernameMax"), trigger: "blur" },
   ],
   password: [
-    { required: true, message: "请输入密码", trigger: "blur" },
-    { min: 6, message: "密码不能少于6位", trigger: "blur" },
+    { required: true, message: t("module_system.user.passwordPlaceholder"), trigger: "blur" },
+    { min: 6, message: t("module_system.user.rulePasswordMin"), trigger: "blur" },
   ],
-  gender: [{ required: false, message: "请选择性别", trigger: "blur" }],
+  gender: [
+    { required: false, message: t("module_system.user.genderPlaceholder"), trigger: "blur" },
+  ],
   email: [
     {
       pattern: /\w[-\w.+]*@([A-Za-z0-9][-A-Za-z0-9]+\.)+[A-Za-z]{2,14}/,
-      message: "请输入正确的邮箱地址",
+      message: t("module_system.user.ruleEmailInvalid"),
       trigger: "blur",
     },
   ],
   mobile: [
     {
       pattern: /^1[3-9]\d{9}$/,
-      message: "请输入正确的手机号码",
+      message: t("module_system.user.ruleMobileInvalid"),
       trigger: "blur",
     },
   ],
-  status: [{ required: true, message: "请选择状态", trigger: "blur" }],
+  status: [{ required: true, message: t("module_system.user.statusPlaceholder"), trigger: "blur" }],
 }));
 
 const initialFormData: UserForm = {
@@ -1088,10 +1174,10 @@ const canSaveTab = computed(() => {
     : canUpdateUser.value;
 });
 const saveTabLabel = computed(() => {
-  if (dialogVisible.type === "create") return "创建用户";
-  if (formTab.value === "roles") return "保存角色";
-  if (formTab.value === "business") return "保存职责授权";
-  return "保存基本信息";
+  if (dialogVisible.type === "create") return t("module_system.user.saveCreate");
+  if (formTab.value === "roles") return t("module_system.user.saveRoles");
+  if (formTab.value === "business") return t("module_system.user.saveBusiness");
+  return t("module_system.user.saveBasic");
 });
 
 /** 业务身份接口只提交人工选择的业务角色与部门。 */
@@ -1283,10 +1369,10 @@ async function handleOpenDialog(type: "create" | "update" | "detail", id?: numbe
     originalSystemRoleIds.value = user.system_role_ids;
 
     if (type === "detail") {
-      dialogVisible.title = "用户详情";
+      dialogVisible.title = t("module_system.user.titleDetail");
       detailFormData.value = user;
     } else {
-      dialogVisible.title = "修改用户";
+      dialogVisible.title = t("module_system.user.titleUpdate");
       Object.assign(formData.value, user);
       formData.value.role_ids = user.system_role_ids ? [...user.system_role_ids] : undefined;
       formData.value.position_ids =
@@ -1294,7 +1380,7 @@ async function handleOpenDialog(type: "create" | "update" | "detail", id?: numbe
       captureBasicAccountSnapshot();
     }
   } else {
-    dialogVisible.title = "新增用户";
+    dialogVisible.title = t("module_system.user.titleCreate");
   }
   userFormRenderKey.value += 1;
   dialogVisible.visible = true;
@@ -1386,7 +1472,7 @@ async function handleSubmit() {
       await PerfUserAPI.updateUserRoles(id, grants);
       businessGrantsSnapshot.value = JSON.stringify(grants);
     }
-    ElMessage.success(label + "成功");
+    ElMessage.success(t("module_system.user.msgSaveSuccess", { label }));
     await refreshUpdate();
   } catch (error: unknown) {
     if (import.meta.env.DEV) console.error(error);
@@ -1422,7 +1508,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.user.msgSelectData"));
     return;
   }
   try {

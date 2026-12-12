@@ -69,7 +69,10 @@
       </template>
     </ElUpload>
     <div v-if="props.showTip" class="mt-1.75 text-xs text-(--el-text-color-regular)">
-      {{ props.tipText || `支持 ${props.accept} 格式，文件大小不超过 ${props.maxFileSize}MB` }}
+      {{
+        props.tipText ||
+        t("shared.actions.uploadTip", { accept: props.accept, size: props.maxFileSize })
+      }}
     </div>
   </div>
 </template>
@@ -83,6 +86,9 @@ import type { UploadRawFile, UploadRequestOptions, UploadUserFile } from "elemen
 import { CircleCloseFilled, Plus } from "@element-plus/icons-vue";
 import ParamsAPI from "@/api/module_system/params";
 import { dataURLToFile } from "@utils";
+import { $t } from "@/locales";
+
+const { t } = useI18n();
 
 interface Props {
   /**
@@ -149,9 +155,9 @@ const props = withDefaults(defineProps<Props>(), {
   cropCutWidth: 360,
   cropCutHeight: 200,
   cropQuality: 1,
-  cropDialogTitle: "裁剪图片",
-  cropInnerTitle: "调整图片",
-  cropPreviewTitle: "预览",
+  cropDialogTitle: $t("shared.actions.cropImage"),
+  cropInnerTitle: $t("shared.actions.adjustImage"),
+  cropPreviewTitle: $t("shared.actions.preview"),
 });
 
 // 接收字符串类型的modelValue，保持与现有代码的兼容性
@@ -178,7 +184,7 @@ function onCropDialogClosed() {
 }
 
 function onCropError() {
-  ElMessage.error("图片加载失败，请换一张图重试");
+  ElMessage.error(t("shared.actions.imgLoadFailedRetry"));
 }
 
 async function onCropConfirm(dataURL: string) {
@@ -189,7 +195,7 @@ async function onCropConfirm(dataURL: string) {
     revokeCropUrl();
   } catch (e) {
     console.error(e);
-    ElMessage.error("裁剪结果上传失败，请重试");
+    ElMessage.error(t("shared.actions.cropUploadFailed"));
   }
 }
 
@@ -208,7 +214,7 @@ async function uploadFileInternal(file: File | UploadRawFile) {
     onSuccess(fileInfo);
     return fileInfo;
   }
-  const errorMsg = response.data.msg || "上传失败";
+  const errorMsg = response.data.msg || t("shared.actions.uploadFailed");
   ElMessage.error(errorMsg);
   throw new Error(errorMsg);
 }
@@ -278,13 +284,13 @@ function handleBeforeUpload(file: UploadRawFile) {
   });
 
   if (!isValidType) {
-    ElMessage.warning(`上传文件的格式不正确，仅支持：${props.accept}`);
+    ElMessage.warning(t("shared.actions.invalidFileFormat", { accept: props.accept }));
     return false;
   }
 
   // 限制文件大小
   if (file.size > props.maxFileSize * 1024 * 1024) {
-    ElMessage.warning(`上传图片不能大于 ${props.maxFileSize}MB`);
+    ElMessage.warning(t("shared.actions.imageSizeLimit", { size: props.maxFileSize }));
     return false;
   }
 
@@ -370,7 +376,7 @@ const onSuccess = (fileInfo: UploadFilePath) => {
  */
 const onError = (error: any) => {
   console.error("图片上传失败:", error);
-  ElMessage.error("图片上传失败，请重试");
+  ElMessage.error(t("shared.actions.imgUploadFailedRetry"));
   emit("error", error);
 };
 </script>

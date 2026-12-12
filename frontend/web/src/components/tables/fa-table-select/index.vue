@@ -36,66 +36,74 @@
       <!-- 弹出框内容 -->
       <div ref="popoverContentRef">
         <!-- 表单 -->
-        <ElForm ref="formRef" :model="queryParams" :inline="true">
-          <template v-for="item in selectConfig.formItems" :key="item.prop">
-            <ElFormItem :label="item.label" :prop="item.prop">
-              <!-- Input 输入框 -->
-              <template v-if="item.type === 'input'">
-                <template v-if="item.attrs?.type === 'number'">
-                  <ElInput
-                    v-model.number="queryParams[item.prop]"
-                    v-bind="item.attrs"
-                    @keyup.enter="handleQuery"
-                  />
-                </template>
-                <template v-else>
-                  <ElInput
-                    v-model="queryParams[item.prop]"
-                    v-bind="item.attrs"
-                    @keyup.enter="handleQuery"
-                  />
-                </template>
+        <FaSearchBar
+          ref="formRef"
+          bare
+          :model-value="queryParams"
+          :items="selectConfig.formItems.map(({ prop, label }) => ({ key: prop, label }))"
+          :show-search="false"
+          :show-reset="false"
+          :show-expand="false"
+        >
+          <template v-for="item in selectConfig.formItems" :key="item.prop" #[item.prop]>
+            <!-- Input 输入框 -->
+            <template v-if="item.type === 'input'">
+              <template v-if="item.attrs?.type === 'number'">
+                <ElInput
+                  v-model.number="queryParams[item.prop]"
+                  v-bind="item.attrs"
+                  @keyup.enter="handleQuery"
+                />
               </template>
-              <!-- Select 选择器 -->
-              <template v-else-if="item.type === 'select'">
-                <ElSelect v-model="queryParams[item.prop]" v-bind="item.attrs">
-                  <template v-for="option in item.options" :key="option.value">
-                    <ElOption :label="option.label" :value="option.value" />
-                  </template>
-                </ElSelect>
-              </template>
-              <!-- TreeSelect 树形选择 -->
-              <template v-else-if="item.type === 'tree-select'">
-                <ElTreeSelect v-model="queryParams[item.prop]" v-bind="item.attrs" />
-              </template>
-              <!-- DatePicker 日期选择器 -->
-              <template v-else-if="item.type === 'date-picker'">
-                <ElDatePicker v-model="queryParams[item.prop]" v-bind="item.attrs" />
-              </template>
-              <!-- Input 输入框 -->
               <template v-else>
-                <template v-if="item.attrs?.type === 'number'">
-                  <ElInput
-                    v-model.number="queryParams[item.prop]"
-                    v-bind="item.attrs"
-                    @keyup.enter="handleQuery"
-                  />
-                </template>
-                <template v-else>
-                  <ElInput
-                    v-model="queryParams[item.prop]"
-                    v-bind="item.attrs"
-                    @keyup.enter="handleQuery"
-                  />
-                </template>
+                <ElInput
+                  v-model="queryParams[item.prop]"
+                  v-bind="item.attrs"
+                  @keyup.enter="handleQuery"
+                />
               </template>
-            </ElFormItem>
+            </template>
+            <!-- Select 选择器 -->
+            <template v-else-if="item.type === 'select'">
+              <ElSelect v-model="queryParams[item.prop]" v-bind="item.attrs">
+                <template v-for="option in item.options" :key="option.value">
+                  <ElOption :label="option.label" :value="option.value" />
+                </template>
+              </ElSelect>
+            </template>
+            <!-- TreeSelect 树形选择 -->
+            <template v-else-if="item.type === 'tree-select'">
+              <ElTreeSelect v-model="queryParams[item.prop]" v-bind="item.attrs" />
+            </template>
+            <!-- DatePicker 日期选择器 -->
+            <template v-else-if="item.type === 'date-picker'">
+              <ElDatePicker v-model="queryParams[item.prop]" v-bind="item.attrs" />
+            </template>
+            <!-- Input 输入框 -->
+            <template v-else>
+              <template v-if="item.attrs?.type === 'number'">
+                <ElInput
+                  v-model.number="queryParams[item.prop]"
+                  v-bind="item.attrs"
+                  @keyup.enter="handleQuery"
+                />
+              </template>
+              <template v-else>
+                <ElInput
+                  v-model="queryParams[item.prop]"
+                  v-bind="item.attrs"
+                  @keyup.enter="handleQuery"
+                />
+              </template>
+            </template>
           </template>
-          <ElFormItem>
-            <ElButton type="primary" icon="search" @click="handleQuery">搜索</ElButton>
-            <ElButton icon="refresh" @click="handleReset">重置</ElButton>
-          </ElFormItem>
-        </ElForm>
+          <template #actions>
+            <ElButton type="primary" icon="search" @click="handleQuery">{{
+              t("topBar.search.title")
+            }}</ElButton>
+            <ElButton icon="refresh" @click="handleReset">{{ t("common.reset") }}</ElButton>
+          </template>
+        </FaSearchBar>
         <!-- 列表 -->
         <ElTable
           ref="tableRef"
@@ -135,8 +143,10 @@
           <ElButton type="primary" size="small" @click="handleConfirm">
             {{ confirmText }}
           </ElButton>
-          <ElButton type="danger" size="small" @click="handleClear">清 空</ElButton>
-          <ElButton size="small" @click="handleClose">关 闭</ElButton>
+          <ElButton type="danger" size="small" @click="handleClear">{{
+            t("shared.tables.clear")
+          }}</ElButton>
+          <ElButton size="small" @click="handleClose">{{ t("shared.tables.close") }}</ElButton>
         </div>
       </div>
     </ElPopover>
@@ -156,6 +166,8 @@ import { ref, reactive, computed } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 import type { FormInstance, PopoverProps, TableInstance } from "element-plus";
 import { ElMessage } from "element-plus";
+
+const { t } = useI18n();
 
 // 对象类型
 export type IObject = Record<string, any>;
@@ -223,7 +235,7 @@ const isMultiple = props.selectConfig.multiple === true;
 // 宽度
 const width = props.selectConfig.width ?? "100%";
 // 占位符
-const placeholder = props.selectConfig.placeholder ?? "请选择";
+const placeholder = props.selectConfig.placeholder ?? t("common.selectText");
 // 是否显示弹出框
 const popoverVisible = ref(false);
 // 加载状态
@@ -252,14 +264,14 @@ useResizeObserver(tableSelectRef, (entries) => {
 });
 
 // 表单操作
-const formRef = ref<FormInstance>();
+const formRef = ref<{ ref?: FormInstance }>();
 // 初始化搜索条件
 for (const item of props.selectConfig.formItems) {
   queryParams[item.prop] = item.initialValue ?? "";
 }
 // 重置操作
 function handleReset() {
-  formRef.value?.resetFields();
+  formRef.value?.ref?.resetFields();
   fetchPageData(true);
 }
 // 查询操作
@@ -295,7 +307,9 @@ for (const item of props.selectConfig.tableColumns) {
 // 选择
 const selectedItems = ref<IObject[]>([]);
 const confirmText = computed(() => {
-  return selectedItems.value.length > 0 ? `已选(${selectedItems.value.length})` : "确 定";
+  return selectedItems.value.length > 0
+    ? t("shared.tables.selected", { count: selectedItems.value.length })
+    : t("shared.tables.confirm");
 });
 function handleSelect(selection: any[]) {
   if (isMultiple || selection.length === 0) {
@@ -335,7 +349,7 @@ function handleShow() {
 // 确定
 function handleConfirm() {
   if (selectedItems.value.length === 0) {
-    ElMessage.error("请选择数据");
+    ElMessage.error(t("shared.tables.msg.selectData"));
     return;
   }
   popoverVisible.value = false;

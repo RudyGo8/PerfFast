@@ -27,7 +27,7 @@
       </template>
     </FaSearchBar>
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -60,7 +60,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -113,15 +113,15 @@
         >
           <template #status>
             <ElRadioGroup v-model="formData.status">
-              <ElRadio :value="0">启用</ElRadio>
-              <ElRadio :value="1">停用</ElRadio>
+              <ElRadio :value="0">{{ t("module_system.notice.status.enabled") }}</ElRadio>
+              <ElRadio :value="1">{{ t("module_system.notice.status.disabled") }}</ElRadio>
             </ElRadioGroup>
           </template>
           <template #notice_content>
             <FaWangEditor
               :model-value="formData.notice_content ?? ''"
               height="min(18vh, 280px)"
-              placeholder="请输入公告内容，支持完整排版与插入..."
+              :placeholder="t('module_system.notice.msg.content')"
               :exclude-keys="[]"
               @update:model-value="(v: string) => (formData.notice_content = v)"
             />
@@ -145,6 +145,8 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import { ElMessage } from "element-plus";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({
   name: "Notice",
@@ -186,8 +188,8 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.notice.status.enabled"), value: 0 },
+  { label: t("module_system.notice.status.disabled"), value: 1 },
 ] as const;
 
 const noticeTypeSearchOptions = computed(() =>
@@ -199,30 +201,30 @@ const noticeTypeSearchOptions = computed(() =>
 
 const noticeSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "标题",
+    label: t("module_system.notice.col.title"),
     key: "notice_title",
     type: "input",
-    placeholder: "请输入标题",
+    placeholder: t("module_system.notice.msg.title"),
     clearable: true,
     span: 6,
   },
   {
-    label: "类型",
+    label: t("module_system.notice.col.type"),
     key: "notice_type",
     type: "select",
     props: {
-      placeholder: "请选择类型",
+      placeholder: t("module_system.notice.msg.type"),
       options: noticeTypeSearchOptions.value,
       clearable: true,
     },
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_system.notice.col.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.notice.msg.status"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -245,21 +247,29 @@ const detailFormData = ref<NoticeTable>({});
 
 const noticeDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "标题", prop: "notice_title" },
-    { label: "类型", prop: "notice_type", slot: "notice_type" },
+    { label: t("module_system.notice.col.title"), prop: "notice_title" },
+    { label: t("module_system.notice.col.type"), prop: "notice_type", slot: "notice_type" },
     {
-      label: "状态",
+      label: t("module_system.notice.col.status"),
       prop: "status",
       tag: {
-        map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+        map: {
+          0: { type: "success", text: t("module_system.notice.status.enabled") },
+          1: { type: "danger", text: t("module_system.notice.status.disabled") },
+        },
       },
     },
-    { label: "描述", prop: "description" },
-    { label: "内容", prop: "notice_content", slot: "notice_content", span: 4 },
-    { label: "创建人", prop: "created_by.name" },
-    { label: "更新人", prop: "updated_by.name" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_system.notice.col.description"), prop: "description" },
+    {
+      label: t("module_system.notice.col.content"),
+      prop: "notice_content",
+      slot: "notice_content",
+      span: 4,
+    },
+    { label: t("module_system.notice.col.createdBy"), prop: "created_by.name" },
+    { label: t("module_system.notice.col.updatedBy"), prop: "updated_by.name" },
+    { label: t("module_system.notice.col.createdAt"), prop: "created_time" },
+    { label: t("module_system.notice.col.updatedAt"), prop: "updated_time" },
   ];
 
 const formData = ref<NoticeForm>({
@@ -272,10 +282,18 @@ const formData = ref<NoticeForm>({
 });
 
 const rules = reactive({
-  notice_title: [{ required: true, message: "请输入公告通知标题", trigger: "blur" }],
-  notice_type: [{ required: true, message: "请选择公告通知类型", trigger: "blur" }],
-  notice_content: [{ required: true, message: "请输入公告通知内容", trigger: "blur" }],
-  status: [{ required: true, message: "请选择公告通知状态", trigger: "blur" }],
+  notice_title: [
+    { required: true, message: t("module_system.notice.msg.titleRequired"), trigger: "blur" },
+  ],
+  notice_type: [
+    { required: true, message: t("module_system.notice.msg.typeRequired"), trigger: "blur" },
+  ],
+  notice_content: [
+    { required: true, message: t("module_system.notice.msg.contentRequired"), trigger: "blur" },
+  ],
+  status: [
+    { required: true, message: t("module_system.notice.msg.statusRequired"), trigger: "blur" },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -301,7 +319,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     detailApi: NoticeAPI.detailNotice,
     createApi: NoticeAPI.createNotice,
     updateApi: NoticeAPI.updateNotice,
-    titles: { create: "新增公告通知", update: "修改公告通知", detail: "公告通知详情" },
+    titles: {
+      create: t("module_system.notice.title.create"),
+      update: t("module_system.notice.title.update"),
+      detail: t("module_system.notice.title.detail"),
+    },
     detailFormData,
     onCreateSuccess: async () => {
       await refreshCreate();
@@ -325,14 +347,14 @@ async function handleAdd() {
 
 const noticeDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "标题",
+    label: t("module_system.notice.col.title"),
     key: "notice_title",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入标题", maxlength: 50 },
+    props: { placeholder: t("module_system.notice.msg.title"), maxlength: 50 },
   },
   {
-    label: "描述",
+    label: t("module_system.notice.col.description"),
     key: "description",
     type: "input",
     span: 24,
@@ -341,16 +363,16 @@ const noticeDialogFormItems = computed<FormItem[]>(() => [
       rows: 2,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.notice.msg.description"),
     },
   },
   {
-    label: "类型",
+    label: t("module_system.notice.col.type"),
     key: "notice_type",
     type: "select",
     span: 24,
     props: {
-      placeholder: "请选择类型",
+      placeholder: t("module_system.notice.msg.type"),
       clearable: true,
       class: "w-full! max-w-md",
       options: dictStore.getDictArray("sys_notice_type").map((item) => ({
@@ -359,9 +381,9 @@ const noticeDialogFormItems = computed<FormItem[]>(() => [
       })),
     },
   },
-  { key: "status", label: "状态", type: "radiogroup", span: 24 },
+  { key: "status", label: t("module_system.notice.col.status"), type: "radiogroup", span: 24 },
   {
-    label: "内容",
+    label: t("module_system.notice.col.content"),
     key: "notice_content",
     type: "input",
     span: 24,
@@ -393,56 +415,66 @@ const {
     },
     columnsFactory: resolveStatusColumns<NoticeTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "notice_title", label: "通知标题", minWidth: 140, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index") },
+      {
+        prop: "notice_title",
+        label: t("module_system.notice.col.noticeTitle"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.notice.col.status"),
         width: 88,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_system.notice.status.enabled") },
+          1: { type: "danger", text: t("module_system.notice.status.disabled") },
         },
       },
       {
         prop: "notice_type",
-        label: "类型",
+        label: t("module_system.notice.col.type"),
         minWidth: 100,
         status: {
-          "1": { type: "primary", text: "通知" },
-          "2": { type: "warning", text: "公告" },
+          "1": { type: "primary", text: t("module_system.notice.status.notice") },
+          "2": { type: "warning", text: t("module_system.notice.status.announcement") },
         },
       },
-      { prop: "description", label: "描述", minWidth: 140, showOverflowTooltip: true },
+      {
+        prop: "description",
+        label: t("module_system.notice.col.description"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.notice.col.createdAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_system.notice.col.updatedAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "created_id",
-        label: "创建人",
+        label: t("module_system.notice.col.createdBy"),
         minWidth: 100,
         formatter: (row: NoticeTable) => row.created_by?.name ?? "—",
       },
       {
         prop: "updated_id",
-        label: "更新人",
+        label: t("module_system.notice.col.updatedBy"),
         minWidth: 100,
         formatter: (row: NoticeTable) => row.updated_by?.name ?? "—",
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.notice.col.actions"),
         width: 220,
         fixed: "right",
         align: "center",
@@ -498,7 +530,7 @@ async function onResetSearch() {
 
 async function deleteNoticeRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.notice.msg.deleteConfirm", { name }));
     await NoticeAPI.deleteNotice([id]);
     await noticeStore.getNotice(true);
     faTableRef.value?.elTableRef?.clearSelection();
@@ -512,7 +544,7 @@ function buildNoticeRowActions(row: NoticeTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.notice.action.detail"),
       artType: "view",
       perm: "module_system:notice:detail",
       run: () => {
@@ -521,7 +553,7 @@ function buildNoticeRowActions(row: NoticeTable): TableOperationAction[] {
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_system:notice:update",
@@ -531,7 +563,7 @@ function buildNoticeRowActions(row: NoticeTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:notice:delete",
@@ -574,7 +606,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.notice.msg.selectFirst"));
     return;
   }
   try {

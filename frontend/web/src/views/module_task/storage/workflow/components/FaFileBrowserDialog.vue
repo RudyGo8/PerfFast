@@ -1,7 +1,12 @@
 <template>
   <FaDialog
     :model-value="visible"
-    :title="title || `文件浏览 · ${sourceName || '存储源'}`"
+    :title="
+      title ||
+      t('module_task.workflow.browser.title', {
+        name: sourceName || t('module_task.workflow.browser.defaultSource'),
+      })
+    "
     width="720px"
     top="8vh"
     append-to-body
@@ -13,14 +18,14 @@
           <a
             class="cursor-pointer text-(--el-color-primary)"
             @click="navTo('')"
-            title="回到存储根目录（登录目录/桶根）"
-            >根目录</a
+            :title="t('module_task.workflow.browser.rootTip')"
+            >{{ t("module_task.workflow.browser.root") }}</a
           >
         </ElBreadcrumbItem>
         <ElBreadcrumbItem v-if="props.bucket">
           <a
             class="cursor-pointer text-(--el-text-color-secondary) hover:text-(--el-color-primary)"
-            title="点击返回桶根"
+            :title="t('module_task.workflow.browser.bucketTip')"
             @click="dir !== '' && navTo('')"
             >{{ props.bucket }}</a
           >
@@ -44,7 +49,7 @@
     >
       <ElEmpty
         v-if="!loading && entries.length === 0"
-        description="该目录下没有文件"
+        :description="t('module_task.workflow.browser.empty')"
         :image-size="60"
       />
       <div v-else class="flex flex-col h-full">
@@ -66,17 +71,21 @@
           <span v-if="item.modified_time" class="text-xs text-(--el-text-color-secondary)">{{
             formatTime(item.modified_time)
           }}</span>
-          <span v-if="item.is_dir" class="text-xs text-(--el-text-color-secondary)">目录</span>
+          <span v-if="item.is_dir" class="text-xs text-(--el-text-color-secondary)">{{
+            t("module_task.workflow.browser.dir")
+          }}</span>
         </div>
       </div>
     </div>
 
     <template #footer>
       <div class="text-xs text-(--el-text-color-secondary) mr-auto">
-        共 {{ entries.length }} 项 · 双击目录进入
+        {{ t("module_task.workflow.browser.footer", { count: entries.length }) }}
       </div>
-      <ElButton v-if="selectable" type="primary" @click="handleSelect">选择当前目录</ElButton>
-      <ElButton @click="handleClose">关闭</ElButton>
+      <ElButton v-if="selectable" type="primary" @click="handleSelect">{{
+        t("module_task.workflow.browser.selectCurrent")
+      }}</ElButton>
+      <ElButton @click="handleClose">{{ t("common.close") }}</ElButton>
     </template>
   </FaDialog>
 </template>
@@ -84,6 +93,8 @@
 <script setup lang="ts">
 import { Document, Folder, Refresh } from "@element-plus/icons-vue";
 import StorageAPI, { type StorageObject } from "@/api/module_storage/browse";
+
+const { t } = useI18n();
 
 interface Props {
   visible?: boolean;

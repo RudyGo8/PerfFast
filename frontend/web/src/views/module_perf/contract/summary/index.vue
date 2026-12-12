@@ -7,8 +7,20 @@
 -->
 <template>
   <div class="fa-full-height">
-    <!-- 顶部全局动作栏：仅运营 / 管理员可见（1209 评审：发起考核为真实接口，飞书催办待接入） -->
-    <div v-if="isAdmin || isOps" class="flex shrink-0 flex-wrap items-center gap-2">
+    <FaSearchBar
+      v-model="searchForm"
+      :items="searchItems"
+      :span="4"
+      label-width="auto"
+      :show-expand="false"
+      @search="handleSearch"
+      @reset="handleSearchReset"
+    />
+
+    <FaStatGroup class="mt-3 shrink-0" :items="statCards" />
+
+    <!-- 全局动作栏：仅运营 / 管理员可见（1209 评审：发起考核为真实接口，飞书催办待接入） -->
+    <div v-if="isAdmin || isOps" class="mt-3 flex shrink-0 flex-wrap items-center gap-2">
       <ElButton type="primary" :loading="batchPreviewLoading" @click="openBatchLaunch">
         {{ t("module_perf.contractSummary.batchLaunch") }}
       </ElButton>
@@ -17,21 +29,7 @@
       </ElButton>
     </div>
 
-    <FaStatGroup class="mt-3 shrink-0" :items="statCards" />
-
-    <FaSearchBar
-      v-model="searchForm"
-      class="mt-3"
-      :items="searchItems"
-      :span="4"
-      label-width="auto"
-      field-flex="0 1 14.5rem"
-      :show-expand="false"
-      @search="handleSearch"
-      @reset="handleSearchReset"
-    />
-
-    <ElCard class="fa-table-card">
+    <FaCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
         layout="refresh,size,columns"
@@ -70,10 +68,10 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <!-- 发起考核确认：单个 / 一键批量共用，列出联动动作 -->
-    <ElDialog v-model="launchVisible" :title="launchTitle" width="560px" append-to-body>
+    <FaDialog v-model="launchVisible" :title="launchTitle" width="560px" append-to-body>
       <div class="space-y-3 text-sm">
         <p v-if="launchMode === 'batch'">
           {{
@@ -105,7 +103,7 @@
           {{ t("module_perf.contractSummary.launchConfirm") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
 
     <PerfContractDetailDrawer
       v-model="detailVisible"
@@ -113,7 +111,7 @@
       @changed="refreshAll"
     />
 
-    <ElDialog
+    <FaDialog
       v-model="transferVisible"
       :title="t('module_perf.contractSummary.transferTitle')"
       width="520px"
@@ -155,9 +153,9 @@
           {{ t("module_perf.contractSummary.transferConfirm") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
 
-    <ElDialog
+    <FaDialog
       v-model="archiveVisible"
       :title="t('module_perf.contractSummary.archive')"
       width="520px"
@@ -196,7 +194,7 @@
           {{ t("module_perf.contractSummary.archiveConfirm") }}
         </ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 

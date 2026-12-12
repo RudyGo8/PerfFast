@@ -33,7 +33,7 @@
           </template>
         </ElInput>
       </ElFormItem>
-      <ElTooltip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
+      <FaInfoTip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
         <ElFormItem prop="password">
           <ElInput
             class="custom-height"
@@ -50,8 +50,8 @@
             </template>
           </ElInput>
         </ElFormItem>
-      </ElTooltip>
-      <ElTooltip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
+      </FaInfoTip>
+      <FaInfoTip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
         <ElFormItem prop="confirmPassword">
           <ElInput
             class="custom-height"
@@ -68,7 +68,7 @@
             </template>
           </ElInput>
         </ElFormItem>
-      </ElTooltip>
+      </FaInfoTip>
       <ElFormItem>
         <div class="flex flex-wrap items-center gap-2">
           <ElCheckbox v-model="registerAgreementReadModel">

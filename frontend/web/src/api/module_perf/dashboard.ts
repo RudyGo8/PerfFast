@@ -45,6 +45,8 @@ export interface PerfDashboardTodoItem {
   dept_name?: string;
   status_label?: string;
   submitted_at?: string | null;
+  /** approval=审批引擎待我审批；other=业务表投影的其他待办 */
+  category: "approval" | "other";
 }
 
 /** 待办列表：total 为未截断总数 */
@@ -73,6 +75,9 @@ export interface WorkbenchAdminStats {
   score_status: WorkbenchCount[] | null;
   pending_contract_approvals: number | null;
   overdue_schedule: number | null;
+  /** 评价完成率口径：本周期纳入统计的部门数 / 其中已生效的部门数 */
+  evaluation_total: number | null;
+  evaluation_effective: number | null;
 }
 
 export interface WorkbenchPersonalStats {

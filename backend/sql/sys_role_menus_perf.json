@@ -270,7 +270,7 @@
   },
   {
    "role_code": "dept_head",
-   "permission": "module_perf:editor_auth:delete"
+   "permission": "module_perf:editor_auth:edit"
   },
   {
    "role_code": "dept_head",
@@ -482,6 +482,10 @@
   },
   {
    "role_code": "president_office_ops",
+   "permission": "module_perf:demand:delete"
+  },
+  {
+   "role_code": "president_office_ops",
    "permission": "module_perf:demand:edit"
   },
   {
@@ -518,7 +522,7 @@
   },
   {
    "role_code": "president_office_ops",
-   "permission": "module_perf:editor_auth:delete"
+   "permission": "module_perf:editor_auth:edit"
   },
   {
    "role_code": "president_office_ops",

@@ -42,6 +42,7 @@
  */
 
 import { App, Directive } from "vue";
+import { $t } from "@/locales";
 
 /**
  * highlight.js 首次真正处理代码块时再加载：指令注册在应用入口，
@@ -137,7 +138,7 @@ function addCopyButton(block: HTMLElement) {
     const codeContent = block.innerText.replace(/^\d+\s+/gm, "");
     try {
       await navigator.clipboard.writeText(codeContent);
-      ElMessage.success("复制成功");
+      ElMessage.success($t("common.copySuccess"));
     } catch {
       // 剪贴板写入被拒绝时静默失败（浏览器权限限制）
     }

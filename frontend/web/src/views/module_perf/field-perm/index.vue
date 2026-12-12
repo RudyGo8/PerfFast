@@ -7,44 +7,40 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '10px 16px' }">
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span class="text-sm text-(--el-text-color-secondary)">
-          {{ t("module_perf.fieldPerm.object") }}
-        </span>
-        <ElSelect
-          v-model="objectCode"
-          style="width: 220px"
-          :placeholder="t('module_perf.fieldPerm.emptyObject')"
-          @change="loadConfig"
-        >
-          <ElOption
-            v-for="item in objectOptions"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </ElSelect>
-        <span class="ml-3 text-sm text-(--el-text-color-secondary)">
-          {{ t("module_perf.fieldPerm.roleFilter") }}
-        </span>
-        <ElSelect
-          v-model="roleFilter"
-          multiple
-          collapse-tags
-          clearable
-          :max-collapse-tags="2"
-          style="width: 240px"
-          :placeholder="t('module_perf.fieldPerm.allRoles')"
-        >
-          <ElOption
-            v-for="item in roleOptions"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </ElSelect>
-        <div class="ml-auto flex items-center gap-2">
+    <FaCard class="mt-0 shrink-0">
+      <FaSearchBar bare :items="searchItems" :show-search="false" :show-reset="false">
+        <template #object>
+          <ElSelect
+            v-model="objectCode"
+            :placeholder="t('module_perf.fieldPerm.emptyObject')"
+            @change="loadConfig"
+          >
+            <ElOption
+              v-for="item in objectOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </ElSelect>
+        </template>
+        <template #role_filter>
+          <ElSelect
+            v-model="roleFilter"
+            multiple
+            collapse-tags
+            clearable
+            :max-collapse-tags="2"
+            :placeholder="t('module_perf.fieldPerm.allRoles')"
+          >
+            <ElOption
+              v-for="item in roleOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </ElSelect>
+        </template>
+        <template #actions>
           <ElButton :icon="Refresh" :loading="loading" @click="loadConfig">
             {{ t("module_perf.fieldPerm.refresh") }}
           </ElButton>
@@ -56,8 +52,8 @@
           >
             {{ t("module_perf.fieldPerm.init") }}
           </ElButton>
-        </div>
-      </div>
+        </template>
+      </FaSearchBar>
       <!-- 状态图例：与单元格渲染共用 LEVEL_META -->
       <div class="mt-2 flex flex-wrap items-center gap-4 text-xs">
         <span
@@ -73,9 +69,9 @@
           {{ t("module_perf.fieldPerm.cellHint") }}
         </span>
       </div>
-    </ElCard>
+    </FaCard>
 
-    <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
+    <FaCard class="fa-table-card">
       <div class="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
         <div class="flex min-w-0 items-center gap-2">
           <b class="text-sm">{{ t("module_perf.fieldPerm.matrixTitle") }}</b>
@@ -135,7 +131,7 @@
           </ElButton>
         </div>
       </div>
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 
@@ -156,6 +152,7 @@ import type { FieldPermissionLevel, FieldPermissionObjectCode } from "@/api/modu
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
 import type { ColumnOption } from "@/types/component";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { ElMessage } from "element-plus";
 
 const { t } = useI18n();
@@ -188,6 +185,10 @@ const saving = ref(false);
 const initLoading = ref(false);
 /** 角色筛选：空表示展示全部角色列 */
 const roleFilter = ref<string[]>([]);
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "object", label: t("module_perf.fieldPerm.object") },
+  { key: "role_filter", label: t("module_perf.fieldPerm.roleFilter") },
+]);
 /** 载入时的权限基线，用于「已修改未保存」标记与保存前差异 */
 const baseline = ref<Record<string, CellLevel>>({});
 

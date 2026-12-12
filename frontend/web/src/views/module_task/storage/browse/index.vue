@@ -1,7 +1,7 @@
 <!-- 文件浏览：多节点标签 + 上传/下载/新建目录/复制/移动/重命名/分享/删除（源项目风格，对接 /storage/browse） -->
 <template>
   <div class="flex h-full">
-    <el-card shadow="never" class="browse-card flex min-h-0 flex-1 flex-col">
+    <FaCard body-class="flex flex-1 min-h-0" class="browse-card flex min-h-0 flex-1 flex-col">
       <!-- 多节点浏览：el-tabs 左侧标签（状态点+文字靠左、关闭按钮右端对齐，参考 data-transfer/web 已验证实现） -->
       <el-tabs
         v-if="tabs.length"
@@ -27,7 +27,7 @@
             <!-- flex-auto 占据弹性空间：状态点+文字靠左，EP 的关闭按钮被推到最右端 -->
             <span
               class="inline-flex min-w-0 flex-auto items-center gap-1.5"
-              :title="`${tab.name}（${tab.protocol}${tab.host ? ' ' + tab.host : ''}）${tab.pinned ? '（默认节点，不可关闭）' : ''}`"
+              :title="`${tab.name}${t('module_task.storage.browse.tabInfo', { protocol: tab.protocol, host: tab.host ? ' ' + tab.host : '' })}${tab.pinned ? t('module_task.storage.browse.tabPinned') : ''}`"
             >
               <span class="tab-status shrink-0" :class="`status-${tab.status || 'ok'}`" />
               <span class="truncate max-w-28">{{ tab.name }}</span>
@@ -38,25 +38,25 @@
             <template v-if="activeTab">
               <!-- 行1：后退 / 前进 / 路径地址栏 / 刷新 -->
               <div class="mb-2 flex items-center gap-2">
-                <el-tooltip content="后退" placement="top">
+                <FaInfoTip :content="t('module_task.storage.browse.back')" placement="top">
                   <el-button size="small" :disabled="!canBack" @click="goBack">
                     <el-icon><ArrowLeft /></el-icon>
                   </el-button>
-                </el-tooltip>
-                <el-tooltip content="前进" placement="top">
+                </FaInfoTip>
+                <FaInfoTip :content="t('module_task.storage.browse.forward')" placement="top">
                   <el-button size="small" :disabled="!canForward" @click="goForward">
                     <el-icon><ArrowRight /></el-icon>
                   </el-button>
-                </el-tooltip>
+                </FaInfoTip>
                 <div
                   class="flex h-7 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded border border-(--el-border-color) text-xs text-(--el-text-color-regular) hover:border-(--el-color-primary-light-5)"
-                  title="点击协议前缀回到最外层，点击路径段可跳转，点击「存储路径」回到存储根目录，点击空白处可编辑完整路径"
+                  :title="t('module_task.storage.browse.pathBarTip')"
                   @click.self="startEdit"
                 >
                   <!-- 前缀：协议（如 ftp://、oss://），点击回到最外层 -->
                   <span
                     class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-data text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
-                    title="点击回到最外层"
+                    :title="t('module_task.storage.browse.outerTip')"
                     @click="goOuter"
                     >{{ pathPrefix }}</span
                   >
@@ -74,7 +74,9 @@
                       <el-breadcrumb-item v-if="activeTab?.bucket">
                         <span
                           class="cursor-pointer text-(--el-text-color-secondary) hover:text-(--el-color-primary)"
-                          :title="`存储桶：${activeTab.bucket}（点击返回桶根）`"
+                          :title="
+                            t('module_task.storage.browse.bucketTip', { bucket: activeTab.bucket })
+                          "
                           @click="goBucketRoot"
                           >{{ activeTab.bucket }}</span
                         >
@@ -100,7 +102,7 @@
                     v-model="pathText"
                     size="small"
                     class="min-w-0 flex-1"
-                    placeholder="输入完整路径（如 ftp://zhangtao/data），回车跳转"
+                    :placeholder="t('module_task.storage.browse.pathPlaceholder')"
                     @keyup.enter="commitPathEdit"
                     @keyup.esc="cancelPathEdit"
                     @blur="cancelPathEdit"
@@ -108,16 +110,16 @@
                   <!-- 后缀：存储路径按钮，点击回到存储根目录 -->
                   <span
                     class="shrink-0 cursor-pointer whitespace-nowrap bg-(--el-fill-color) px-2 py-1 text-data text-(--el-color-primary) hover:bg-(--el-fill-color-light)"
-                    title="点击回到存储根目录（FTP/SFTP 登录目录、对象存储桶根，不带路径前缀）"
+                    :title="t('module_task.storage.browse.storageRootTip')"
                     @click="goRoot"
-                    >存储路径</span
+                    >{{ t("module_task.storage.browse.storagePath") }}</span
                   >
                 </div>
-                <el-tooltip content="刷新" placement="top">
+                <FaInfoTip :content="t('common.refresh')" placement="top">
                   <el-button size="small" :loading="activeTab.loading" @click="load">
                     <el-icon><Refresh /></el-icon>
                   </el-button>
-                </el-tooltip>
+                </FaInfoTip>
               </div>
 
               <!-- 行2：文件操作 + 搜索（桶列表最外层时隐藏，无文件可操作） -->
@@ -127,14 +129,17 @@
               >
                 <div class="flex min-w-0 items-center gap-2">
                   <el-button size="small" type="primary" plain @click="triggerUpload">
-                    <el-icon class="mr-1"><Upload /></el-icon>上传
+                    <el-icon class="mr-1"><Upload /></el-icon
+                    >{{ t("module_task.storage.browse.upload") }}
                   </el-button>
                   <el-button size="small" @click="createDir">
-                    <el-icon class="mr-1"><FolderAdd /></el-icon>新建目录
+                    <el-icon class="mr-1"><FolderAdd /></el-icon
+                    >{{ t("module_task.storage.browse.newDir") }}
                   </el-button>
                   <el-divider direction="vertical" />
                   <el-button size="small" :disabled="!selectedRows.length" @click="batchDownload">
-                    <el-icon class="mr-1"><Download /></el-icon>下载
+                    <el-icon class="mr-1"><Download /></el-icon
+                    >{{ t("module_task.storage.browse.download") }}
                   </el-button>
                   <el-button
                     size="small"
@@ -142,7 +147,8 @@
                     :disabled="!selectedRows.length"
                     @click="openTransferDialog"
                   >
-                    <el-icon class="mr-1"><Promotion /></el-icon>传输到
+                    <el-icon class="mr-1"><Promotion /></el-icon
+                    >{{ t("module_task.storage.browse.transferTo") }}
                   </el-button>
                   <el-dropdown
                     :disabled="!selectedRows.length"
@@ -150,7 +156,8 @@
                     @command="onMoreCommand"
                   >
                     <el-button size="small" :disabled="!selectedRows.length">
-                      更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                      {{ t("module_task.storage.browse.more")
+                      }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                     </el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
@@ -158,41 +165,49 @@
                           command="copy"
                           :icon="CopyDocument"
                           :disabled="hasDirSelection"
-                          >复制到</el-dropdown-item
+                          >{{ t("module_task.storage.browse.copyTo") }}</el-dropdown-item
                         >
                         <el-dropdown-item
                           command="move"
                           :icon="FolderOpened"
                           :disabled="hasDirSelection"
-                          >移动到</el-dropdown-item
+                          >{{ t("module_task.storage.browse.moveTo") }}</el-dropdown-item
                         >
-                        <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
-                        <el-dropdown-item v-if="isObjectStorage" command="share" :icon="Share"
-                          >分享</el-dropdown-item
-                        >
+                        <el-dropdown-item command="rename" :icon="EditPen">{{
+                          t("module_task.storage.browse.rename")
+                        }}</el-dropdown-item>
+                        <el-dropdown-item v-if="isObjectStorage" command="share" :icon="Share">{{
+                          t("module_task.storage.browse.share")
+                        }}</el-dropdown-item>
                         <el-dropdown-item command="delete" divided>
                           <el-icon class="mr-1.5 text-(--el-color-danger)"><Delete /></el-icon>
-                          <span class="text-(--el-color-danger)">删除</span>
+                          <span class="text-(--el-color-danger)">{{ t("common.delete") }}</span>
                         </el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
                 </div>
-                <div class="flex shrink-0 items-center gap-2">
-                  <el-input
-                    v-model="activeTab.keyword"
-                    placeholder="文件名称搜索"
-                    clearable
-                    size="small"
-                    class="w-55"
-                    @keyup.enter="load"
-                    @clear="load"
-                  >
-                    <template #prefix
-                      ><el-icon><Search /></el-icon
-                    ></template>
-                  </el-input>
-                </div>
+                <FaSearchBar
+                  bare
+                  :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+                  :show-search="false"
+                  :show-reset="false"
+                  :show-expand="false"
+                >
+                  <template #keyword>
+                    <el-input
+                      v-model="activeTab.keyword"
+                      :placeholder="t('module_task.storage.browse.searchPlaceholder')"
+                      clearable
+                      @keyup.enter="load"
+                      @clear="load"
+                    >
+                      <template #prefix
+                        ><el-icon><Search /></el-icon
+                      ></template>
+                    </el-input>
+                  </template>
+                </FaSearchBar>
               </div>
 
               <el-alert
@@ -210,12 +225,14 @@
                 v-loading="activeTab.loading"
                 class="min-h-0 flex-1"
               >
-                <div class="mb-2 text-data text-[#909399]">存储桶（账号下全部，点击进入）</div>
+                <div class="mb-2 text-data text-[#909399]">
+                  {{ t("module_task.storage.browse.bucketListTitle") }}
+                </div>
                 <div
                   v-for="b in objectBuckets"
                   :key="b"
                   class="flex cursor-pointer items-center gap-2.5 rounded-lg border border-(--el-border-color) px-3.5 py-3 text-data transition-colors hover:border-(--el-color-primary) hover:bg-(--el-fill-color-light)"
-                  :title="`进入存储桶 ${b}`"
+                  :title="t('module_task.storage.browse.enterBucket', { name: b })"
                   @click="enterBucket(b)"
                 >
                   <el-icon :size="18" color="#e6a23c"><Folder /></el-icon>
@@ -228,13 +245,15 @@
                     type="primary"
                     effect="plain"
                     class="shrink-0"
-                    >当前桶</el-tag
+                    >{{ t("module_task.storage.browse.currentBucket") }}</el-tag
                   >
-                  <span class="ml-auto shrink-0 text-xs text-[#909399]">点击进入</span>
+                  <span class="ml-auto shrink-0 text-xs text-[#909399]">{{
+                    t("module_task.storage.browse.clickToEnter")
+                  }}</span>
                 </div>
                 <el-empty
                   v-if="!activeTab.loading && !objectBuckets.length"
-                  description="账号下暂无存储桶"
+                  :description="t('module_task.storage.browse.noBuckets')"
                   :image-size="72"
                 />
               </el-scrollbar>
@@ -251,7 +270,11 @@
                   :data="entries"
                   :columns="browseColumns"
                   height="100%"
-                  :empty-text="activeTab.error ? '加载失败' : '该目录下没有内容'"
+                  :empty-text="
+                    activeTab.error
+                      ? t('module_task.storage.browse.loadFailed')
+                      : t('module_task.storage.browse.emptyDir')
+                  "
                   @selection-change="onSelectionChange"
                   @sort-change="onSortChange"
                 >
@@ -274,7 +297,7 @@
                       <el-icon
                         class="shrink-0 cursor-pointer text-[#c0c4cc] hover:text-(--el-color-primary)"
                         :size="14"
-                        title="复制文件名"
+                        :title="t('module_task.storage.browse.copyFileName')"
                         @click.stop="copyName(row.name)"
                         ><CopyDocument
                       /></el-icon>
@@ -295,7 +318,11 @@
                         type="primary"
                         size="small"
                         :icon="Download"
-                        :title="row.is_dir ? '下载目录（ZIP）' : '下载'"
+                        :title="
+                          row.is_dir
+                            ? t('module_task.storage.browse.downloadDir')
+                            : t('module_task.storage.browse.download')
+                        "
                         @click.stop="downloadRow(row)"
                       />
                       <el-dropdown
@@ -311,28 +338,28 @@
                               command="share"
                               :icon="Share"
                               :disabled="row.is_dir"
-                              >分享</el-dropdown-item
+                              >{{ t("module_task.storage.browse.share") }}</el-dropdown-item
                             >
                             <el-dropdown-item
                               command="copy"
                               :icon="CopyDocument"
                               :disabled="row.is_dir"
-                              >复制到</el-dropdown-item
+                              >{{ t("module_task.storage.browse.copyTo") }}</el-dropdown-item
                             >
                             <el-dropdown-item
                               command="move"
                               :icon="FolderOpened"
                               :disabled="row.is_dir"
-                              >移动到</el-dropdown-item
+                              >{{ t("module_task.storage.browse.moveTo") }}</el-dropdown-item
                             >
                             <el-dropdown-item
                               command="rename"
                               :icon="EditPen"
                               :disabled="isObjectStorage && row.is_dir"
-                              >重命名</el-dropdown-item
+                              >{{ t("module_task.storage.browse.rename") }}</el-dropdown-item
                             >
                             <el-dropdown-item command="delete" divided>
-                              <span class="text-(--el-color-danger)">删除</span>
+                              <span class="text-(--el-color-danger)">{{ t("common.delete") }}</span>
                             </el-dropdown-item>
                           </el-dropdown-menu>
                         </template>
@@ -347,24 +374,31 @@
                 v-if="!activeTab?.browseBuckets"
                 class="mt-2.5 flex shrink-0 items-center gap-2 text-data text-[#606266]"
               >
-                <span>当前页 {{ entries.length }} 项 · 第 {{ pageNo }} 页</span>
-                <span v-if="selectedRows.length" class="text-(--el-color-primary)"
-                  >已选中 {{ selectedRows.length }} 项 · 共
-                  {{ formatSize(selectedTotalSize) }}</span
-                >
-                <el-tag v-if="activeTab.keyword" size="small" type="warning" effect="plain"
-                  >关键字：{{ activeTab.keyword }}</el-tag
-                >
+                <span>{{
+                  t("module_task.storage.browse.pageInfo", {
+                    count: entries.length,
+                    page: pageNo,
+                  })
+                }}</span>
+                <span v-if="selectedRows.length" class="text-(--el-color-primary)">{{
+                  t("module_task.storage.browse.selectedInfo", {
+                    count: selectedRows.length,
+                    size: formatSize(selectedTotalSize),
+                  })
+                }}</span>
+                <el-tag v-if="activeTab.keyword" size="small" type="warning" effect="plain">{{
+                  t("module_task.storage.browse.keyword", { keyword: activeTab.keyword })
+                }}</el-tag>
                 <!-- 有关键字时本地过滤不分页（全量拉取）；否则游标分页：只拉当前页数据，上一页经游标栈恢复 -->
                 <div class="ml-auto flex shrink-0 items-center gap-1.5">
-                  <el-button size="small" :disabled="!activeTab.cursors.length" @click="prevPage"
-                    >上一页</el-button
-                  >
+                  <el-button size="small" :disabled="!activeTab.cursors.length" @click="prevPage">{{
+                    t("module_task.storage.browse.prevPage")
+                  }}</el-button>
                   <el-button
                     size="small"
                     :disabled="!activeTab.hasNext || !activeTab.nextCursor"
                     @click="nextPage"
-                    >下一页</el-button
+                    >{{ t("module_task.storage.browse.nextPage") }}</el-button
                   >
                 </div>
               </div>
@@ -373,13 +407,14 @@
               v-else
               :description="
                 nodes.length
-                  ? '从左侧打开一个节点开始浏览（可同时打开多个节点）'
-                  : '暂无节点，请先在「存储源管理」中创建'
+                  ? t('module_task.storage.browse.openNodeTip')
+                  : t('module_task.storage.browse.noNodeTip')
               "
               :image-size="100"
             >
               <el-button v-if="nodes.length" type="primary" @click="openAddDialog">
-                <el-icon style="margin-right: 4px"><Plus /></el-icon>打开节点
+                <el-icon style="margin-right: 4px"><Plus /></el-icon
+                >{{ t("module_task.storage.browse.openNode") }}
               </el-button>
             </el-empty>
           </div>
@@ -389,13 +424,14 @@
         <el-empty
           :description="
             nodes.length
-              ? '从左侧打开一个节点开始浏览（可同时打开多个节点）'
-              : '暂无节点，请先在「存储源管理」中创建'
+              ? t('module_task.storage.browse.openNodeTip')
+              : t('module_task.storage.browse.noNodeTip')
           "
           :image-size="120"
         >
           <el-button v-if="nodes.length" type="primary" @click="openAddDialog">
-            <el-icon style="margin-right: 4px"><Plus /></el-icon>打开节点
+            <el-icon style="margin-right: 4px"><Plus /></el-icon
+            >{{ t("module_task.storage.browse.openNode") }}
           </el-button>
         </el-empty>
       </div>
@@ -403,20 +439,31 @@
       <!-- 打开节点对话框 -->
       <FaDialog
         v-model="addDialogVisible"
-        title="打开节点"
+        :title="t('module_task.storage.browse.openNode')"
         width="420px"
         form-mode="create"
-        confirm-text="打开"
+        :confirm-text="t('module_task.storage.shared.open')"
         @cancel="addDialogVisible = false"
         @confirm="confirmAdd"
       >
-        <el-select v-model="newNodeId" placeholder="选择要打开的节点" filterable class="w-full">
+        <el-select
+          v-model="newNodeId"
+          :placeholder="t('module_task.storage.browse.selectNode')"
+          filterable
+          class="w-full"
+        >
           <el-option
             v-for="n in nodes"
             :key="n.id"
             :value="n.id!"
             :disabled="isTabOpen(n.id)"
-            :label="`${n.name}（${n.protocol} ${n.host || '-'}）`"
+            :label="
+              t('module_task.storage.browse.nodeLabel', {
+                name: n.name,
+                protocol: n.protocol,
+                host: n.host || '-',
+              })
+            "
           />
         </el-select>
       </FaDialog>
@@ -424,13 +471,15 @@
       <!-- 分享对话框：对象存储生成预签名链接并回显 -->
       <FaDialog
         v-model="shareDialog.visible"
-        title="分享文件"
+        :title="t('module_task.storage.browse.shareTitle')"
         width="480px"
         :close-on-click-modal="false"
         @close="shareDialog.visible = false"
       >
         <div class="inline-flex items-center gap-2">
-          <span class="text-data text-[#909399]">有效期</span>
+          <span class="text-data text-[#909399]">{{
+            t("module_task.storage.browse.validity")
+          }}</span>
           <el-radio-group v-model="shareDialog.expireSeconds">
             <el-radio v-for="opt in shareExpireOptions" :key="opt.value" :value="opt.value">{{
               opt.label
@@ -439,45 +488,64 @@
         </div>
         <div v-if="shareDialog.url" class="mt-3 inline-flex items-center gap-2">
           <el-input v-model="shareDialog.url" readonly class="min-w-0 flex-1" />
-          <el-button type="primary" :icon="CopyDocument" @click="copyShareUrl">复制</el-button>
+          <el-button type="primary" :icon="CopyDocument" @click="copyShareUrl">{{
+            t("module_task.storage.browse.copy")
+          }}</el-button>
         </div>
         <p class="mt-2 text-xs text-[#909399]">
           {{
             shareDialog.url
-              ? "链接已生成，有效期结束后自动失效"
-              : "生成预签名链接，直接指向云存储，过期后链接自动失效"
+              ? t("module_task.storage.browse.shareGenerated")
+              : t("module_task.storage.browse.shareTip")
           }}
         </p>
         <template #footer>
-          <el-button @click="shareDialog.visible = false">关闭</el-button>
-          <el-button type="primary" :loading="shareDialog.loading" @click="doShare"
-            >生成链接</el-button
-          >
+          <el-button @click="shareDialog.visible = false">{{ t("common.close") }}</el-button>
+          <el-button type="primary" :loading="shareDialog.loading" @click="doShare">{{
+            t("module_task.storage.browse.generateLink")
+          }}</el-button>
         </template>
       </FaDialog>
 
       <!-- 复制/移动目标目录选择器：点击目录逐层进入，以当前目录为目标 -->
       <FaDialog
         v-model="dirPicker.visible"
-        :title="dirPicker.mode === 'copy' ? '复制到' : '移动到'"
+        :title="
+          dirPicker.mode === 'copy'
+            ? t('module_task.storage.browse.copyTo')
+            : t('module_task.storage.browse.moveTo')
+        "
         width="480px"
         :close-on-click-modal="false"
         form-mode="create"
-        :confirm-text="dirPicker.mode === 'copy' ? '复制' : '移动'"
+        :confirm-text="
+          dirPicker.mode === 'copy'
+            ? t('module_task.storage.browse.copy')
+            : t('module_task.storage.browse.move')
+        "
         @cancel="dirPicker.visible = false"
         @confirm="confirmPickDir"
       >
         <div class="mb-2 inline-flex w-full items-center gap-2">
-          <span class="text-data text-[#909399]">目标目录</span>
+          <span class="text-data text-[#909399]">{{
+            t("module_task.storage.browse.targetDir")
+          }}</span>
           <div
             class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded px-2 text-xs text-(--el-text-color-regular)"
-            :title="dirPicker.dir || '（最外层）'"
+            :title="dirPicker.dir || t('module_task.storage.browse.outermost')"
           >
             <span class="text-xs text-[#909399]">/</span
-            ><span class="truncate">{{ dirPicker.dir || "（最外层）" }}</span>
+            ><span class="truncate">{{
+              dirPicker.dir || t("module_task.storage.browse.outermost")
+            }}</span>
           </div>
-          <el-button link type="primary" size="small" :disabled="!dirPicker.dir" @click="pickerBack"
-            >上级</el-button
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :disabled="!dirPicker.dir"
+            @click="pickerBack"
+            >{{ t("module_task.storage.browse.parentDir") }}</el-button
           >
           <el-button
             link
@@ -497,7 +565,7 @@
                 v-for="e in dirPicker.entries"
                 :key="e.name"
                 class="flex cursor-pointer items-center gap-2 px-3 py-2 text-data hover:bg-(--el-color-primary-light-9)"
-                :title="`进入 ${e.name}`"
+                :title="t('module_task.storage.browse.enterDir', { name: e.name })"
                 @click="pickerEnter(e.name || '')"
               >
                 <el-icon class="shrink-0 text-[#e6a23c]"><Folder /></el-icon>
@@ -505,47 +573,56 @@
               </div>
               <el-empty
                 v-if="!dirPicker.entries.length"
-                description="没有子目录"
+                :description="t('module_task.storage.browse.noSubDirs')"
                 :image-size="60"
               />
             </template>
           </el-scrollbar>
         </div>
         <p class="mt-2 text-xs text-[#909399]">
-          文件将{{ dirPicker.mode === "copy" ? "复制" : "移动" }}到当前显示的目录
+          {{
+            t("module_task.storage.browse.copyMoveTip", {
+              action:
+                dirPicker.mode === "copy"
+                  ? t("module_task.storage.browse.copiedVerb")
+                  : t("module_task.storage.browse.movedVerb"),
+            })
+          }}
         </p>
       </FaDialog>
 
       <!-- 传输到：选中文件/目录 → 其他存储源 -->
-      <FaDialog v-model="transferVisible" title="传输到其他存储" width="480px" top="12vh">
+      <FaDialog
+        v-model="transferVisible"
+        :title="t('module_task.storage.browse.transferTitle')"
+        width="480px"
+        top="12vh"
+      >
         <FaForm v-model="transferForm" :items="transferFormItems" label-width="88px" :span="24" />
         <p class="mt-2 text-xs leading-relaxed text-(--el-text-color-secondary)">
-          将创建 {{ selectedRows.length }} 个传输任务：选中的文件 /
-          目录依次传输到目标存储源的指定目录。
+          {{ t("module_task.storage.browse.transferTipCount", { count: selectedRows.length }) }}
+          {{ t("module_task.storage.browse.transferTipDetail") }}
         </p>
         <template #footer>
-          <el-button @click="transferVisible = false">取消</el-button>
-          <el-button type="primary" :loading="transferSubmitting" @click="confirmTransfer"
-            >创建任务</el-button
-          >
+          <el-button @click="transferVisible = false">{{ t("common.cancel") }}</el-button>
+          <el-button type="primary" :loading="transferSubmitting" @click="confirmTransfer">{{
+            t("module_task.storage.browse.createTask")
+          }}</el-button>
         </template>
       </FaDialog>
 
       <!-- 隐藏文件输入框：上传触发 -->
       <input ref="fileInputRef" type="file" class="hidden" multiple @change="onFileChange" />
-    </el-card>
+    </FaCard>
 
     <!-- 上传队列：底部浮动进度卡片（多选/拖拽上传时展示） -->
-    <el-card
-      v-if="uploadingList.length"
-      shadow="always"
-      class="upload-queue fixed bottom-5 right-5 z-50 w-80"
-      :body-style="{ padding: '8px 12px 12px' }"
-    >
+    <FaCard v-if="uploadingList.length" class="upload-queue fixed bottom-5 right-5 z-50 w-80">
       <template #header>
         <div class="flex items-center justify-between">
-          <span>上传队列（{{ uploadingCount }}）</span>
-          <el-button link type="primary" size="small" @click="uploadingList = []">清空</el-button>
+          <span>{{ t("module_task.storage.browse.uploadQueue", { count: uploadingCount }) }}</span>
+          <el-button link type="primary" size="small" @click="uploadingList = []">{{
+            t("module_task.storage.browse.clearQueue")
+          }}</el-button>
         </div>
       </template>
       <el-scrollbar max-height="240px">
@@ -564,8 +641,8 @@
                 u.status === "uploading"
                   ? `${u.progress}%`
                   : u.status === "success"
-                    ? "完成"
-                    : "失败"
+                    ? t("module_task.storage.browse.uploadDone")
+                    : t("module_task.storage.browse.uploadFailed")
               }}
             </el-tag>
           </div>
@@ -576,7 +653,7 @@
           />
         </div>
       </el-scrollbar>
-    </el-card>
+    </FaCard>
   </div>
 </template>
 
@@ -609,6 +686,8 @@ import NodeAPI, { type SourceTable } from "@/api/module_storage/node";
 import TransferAPI from "@/api/module_storage/transfer";
 import type { ColumnOption } from "@/types/component";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({
   name: "WorkflowBrowse",
@@ -690,17 +769,29 @@ const browseColumns: ColumnOption[] = [
   { type: "selection", width: 45 },
   {
     prop: "name",
-    label: "名称",
+    label: t("module_task.storage.browse.col.name"),
     minWidth: 240,
     showOverflowTooltip: true,
     sortable: "custom",
     useSlot: true,
   },
-  { prop: "size", label: "大小", width: 120, sortable: "custom", useSlot: true },
-  { prop: "modified_time", label: "修改时间", width: 180, sortable: "custom", useSlot: true },
+  {
+    prop: "size",
+    label: t("module_task.storage.browse.col.size"),
+    width: 120,
+    sortable: "custom",
+    useSlot: true,
+  },
+  {
+    prop: "modified_time",
+    label: t("module_task.storage.browse.col.modifiedAt"),
+    width: 180,
+    sortable: "custom",
+    useSlot: true,
+  },
   {
     prop: "operation",
-    label: "操作",
+    label: t("module_task.storage.shared.colActions"),
     width: 110,
     fixed: "right",
     align: "center",
@@ -823,7 +914,7 @@ function openAddDialog() {
 function confirmAdd() {
   const node = nodes.value.find((n) => n.id === newNodeId.value);
   if (!node) {
-    ElMessage.warning("请选择节点");
+    ElMessage.warning(t("module_task.storage.browse.selectNodeWarning"));
     return;
   }
   addDialogVisible.value = false;
@@ -1112,7 +1203,7 @@ function uploadFiles(files: File[]) {
   if (!tab) return;
   const valid = files.filter((f) => f.size > 0);
   if (!valid.length) {
-    ElMessage.warning("请选择文件");
+    ElMessage.warning(t("module_task.storage.browse.selectFileWarning"));
     return;
   }
   for (const file of valid) {
@@ -1134,7 +1225,7 @@ async function doUpload(file: File, item: UploadItem, tab: BrowseTab) {
     });
     item.progress = 100;
     item.status = "success";
-    ElMessage.success(`「${file.name}」上传成功`);
+    ElMessage.success(t("module_task.storage.browse.uploadSuccess", { name: file.name }));
     load();
   } catch {
     item.status = "failed";
@@ -1158,17 +1249,21 @@ function onDrop(e: DragEvent) {
 async function createDir() {
   const tab = activeTab.value;
   if (!tab) return;
-  const { value } = await ElMessageBox.prompt("请输入目录名称", "新建目录", {
-    inputPattern: /\S+/,
-    inputErrorMessage: "名称不能为空",
-  }).catch(() => ({ value: undefined as string | undefined }));
+  const { value } = await ElMessageBox.prompt(
+    t("module_task.storage.browse.dirNamePrompt"),
+    t("module_task.storage.browse.newDir"),
+    {
+      inputPattern: /\S+/,
+      inputErrorMessage: t("module_task.storage.browse.nameRequired"),
+    }
+  ).catch(() => ({ value: undefined as string | undefined }));
   if (!value) return;
   await StorageAPI.mkdir({
     source_id: tab.nodeId,
     remote_dir: remotePathOf(value),
     bucket: currentBucket(),
   });
-  ElMessage.success("创建成功");
+  ElMessage.success(t("module_task.storage.browse.createSuccess"));
   load();
 }
 
@@ -1209,7 +1304,7 @@ async function downloadRemote(row: StorageObject): Promise<boolean> {
 }
 
 async function downloadRow(row: StorageObject) {
-  if (await downloadRemote(row)) ElMessage.success("已开始下载");
+  if (await downloadRemote(row)) ElMessage.success(t("module_task.storage.browse.downloadStarted"));
 }
 
 async function batchDownload() {
@@ -1219,7 +1314,7 @@ async function batchDownload() {
   for (const row of rows) {
     if (await downloadRemote(row)) ok += 1;
   }
-  if (ok) ElMessage.success(`已下载 ${ok} 个文件/目录`);
+  if (ok) ElMessage.success(t("module_task.storage.browse.downloadedCount", { count: ok }));
 }
 
 // ─── 传输到：选中文件/目录 → 其他存储源建传输任务 ─────────────────
@@ -1236,10 +1331,10 @@ const transferForm = ref({ target_id: null as number | null, target_path: "" });
 const transferFormItems = computed<FormItem[]>(() => [
   {
     key: "target_id",
-    label: "目标存储源",
+    label: t("module_task.storage.browse.targetSource"),
     type: "select",
     props: {
-      placeholder: "选择目标存储源",
+      placeholder: t("module_task.storage.browse.selectTargetSource"),
       filterable: true,
       style: "width: 100%",
       options: transferTargetNodes.value.map((n) => ({
@@ -1250,9 +1345,12 @@ const transferFormItems = computed<FormItem[]>(() => [
   },
   {
     key: "target_path",
-    label: "目标目录",
+    label: t("module_task.storage.browse.targetDir"),
     type: "input",
-    props: { placeholder: "如 /backup；留空传到目标根目录", clearable: true },
+    props: {
+      placeholder: t("module_task.storage.browse.targetPathPlaceholder"),
+      clearable: true,
+    },
   },
 ]);
 
@@ -1266,7 +1364,7 @@ async function confirmTransfer() {
   const tab = activeTab.value;
   const targetId = transferForm.value.target_id;
   if (!tab || !targetId) {
-    ElMessage.warning("请选择目标存储源");
+    ElMessage.warning(t("module_task.storage.browse.selectTargetWarning"));
     return;
   }
   const targetDir = (transferForm.value.target_path || "").trim().replace(/^\/+|\/+$/g, "");
@@ -1287,7 +1385,7 @@ async function confirmTransfer() {
       });
       ok += 1;
     }
-    ElMessage.success(`已创建 ${ok} 个传输任务`);
+    ElMessage.success(t("module_task.storage.browse.createdTasks", { count: ok }));
     transferVisible.value = false;
   } finally {
     transferSubmitting.value = false;
@@ -1298,11 +1396,15 @@ async function confirmTransfer() {
 async function renameRow(row: StorageObject) {
   const tab = activeTab.value;
   if (!tab) return;
-  const { value } = await ElMessageBox.prompt("请输入新名称", "重命名", {
-    inputValue: row.name,
-    inputPattern: /\S+/,
-    inputErrorMessage: "名称不能为空",
-  }).catch(() => ({ value: undefined as string | undefined }));
+  const { value } = await ElMessageBox.prompt(
+    t("module_task.storage.browse.newNamePrompt"),
+    t("module_task.storage.browse.rename"),
+    {
+      inputValue: row.name,
+      inputPattern: /\S+/,
+      inputErrorMessage: t("module_task.storage.browse.nameRequired"),
+    }
+  ).catch(() => ({ value: undefined as string | undefined }));
   if (!value || value === row.name) return;
   await StorageAPI.renameFile({
     source_id: tab.nodeId,
@@ -1310,17 +1412,17 @@ async function renameRow(row: StorageObject) {
     target_path: remotePathOf(value),
     bucket: currentBucket(),
   });
-  ElMessage.success("重命名成功");
+  ElMessage.success(t("module_task.storage.browse.renameSuccess"));
   load();
 }
 
 // ─── 文件操作：删除 ────────────────────────────────────────────────
 async function confirmAction(message: string): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(message, "提示", {
+    await ElMessageBox.confirm(message, t("common.tips"), {
       type: "warning",
-      confirmButtonText: "确定",
-      cancelButtonText: "取消",
+      confirmButtonText: t("common.confirm"),
+      cancelButtonText: t("common.cancel"),
     });
     return true;
   } catch {
@@ -1331,20 +1433,26 @@ async function confirmAction(message: string): Promise<boolean> {
 async function deleteRow(row: StorageObject) {
   const tab = activeTab.value;
   if (!tab) return;
-  if (!(await confirmAction(`确定删除「${row.name}」吗？`))) return;
+  if (!(await confirmAction(t("module_task.storage.shared.deleteConfirm", { name: row.name }))))
+    return;
   await StorageAPI.deleteFile({
     source_id: tab.nodeId,
     remote_path: pathOf(row),
     bucket: currentBucket(),
   });
-  ElMessage.success("删除成功");
+  ElMessage.success(t("common.delSuccess"));
   load();
 }
 
 async function batchDelete() {
   if (!selectedRows.value.length) return;
   const rows = [...selectedRows.value];
-  if (!(await confirmAction(`确定删除选中的 ${rows.length} 项吗？`))) return;
+  if (
+    !(await confirmAction(
+      t("module_task.storage.browse.deleteSelectedConfirm", { count: rows.length })
+    ))
+  )
+    return;
   let ok = 0;
   for (const row of rows) {
     await StorageAPI.deleteFile({
@@ -1354,7 +1462,7 @@ async function batchDelete() {
     });
     ok += 1;
   }
-  ElMessage.success(`已删除 ${ok} 项`);
+  ElMessage.success(t("module_task.storage.browse.deletedCount", { count: ok }));
   load();
 }
 
@@ -1416,7 +1524,7 @@ async function confirmPickDir() {
   const isCopy = dirPicker.mode === "copy";
   const targetDir = dirPicker.dir;
   if (tab.dir === targetDir) {
-    ElMessage.warning("目标目录不能与当前目录相同");
+    ElMessage.warning(t("module_task.storage.browse.sameDirWarning"));
     return;
   }
   const rows = [...dirPicker.rows];
@@ -1433,7 +1541,14 @@ async function confirmPickDir() {
     });
     ok += 1;
   }
-  ElMessage.success(`${isCopy ? "复制" : "移动"}成功 ${ok} 项`);
+  ElMessage.success(
+    t("module_task.storage.browse.copyMoveSuccess", {
+      action: isCopy
+        ? t("module_task.storage.browse.copiedVerb")
+        : t("module_task.storage.browse.movedVerb"),
+      count: ok,
+    })
+  );
   load();
 }
 
@@ -1457,10 +1572,10 @@ function onRowMoreCommand(cmd: string, row: StorageObject) {
 
 // ─── 文件操作：分享（对象存储预签名链接） ───────────────────────────
 const shareExpireOptions = [
-  { label: "1小时", value: 3600 },
-  { label: "1天", value: 86400 },
-  { label: "3天", value: 259200 },
-  { label: "7天", value: 604800 },
+  { label: t("module_task.storage.browse.expire.hour1"), value: 3600 },
+  { label: t("module_task.storage.browse.expire.day1"), value: 86400 },
+  { label: t("module_task.storage.browse.expire.day3"), value: 259200 },
+  { label: t("module_task.storage.browse.expire.day7"), value: 604800 },
 ];
 const shareDialog = reactive({
   visible: false,
@@ -1489,7 +1604,7 @@ async function doShare() {
       bucket: currentBucket(),
     });
     shareDialog.url = data.data || "";
-    if (!shareDialog.url) ElMessage.info("该存储源不支持分享链接");
+    if (!shareDialog.url) ElMessage.info(t("module_task.storage.browse.shareUnsupported"));
   } finally {
     shareDialog.loading = false;
   }
@@ -1499,18 +1614,18 @@ async function doShare() {
 async function copyShareUrl() {
   try {
     await navigator.clipboard.writeText(shareDialog.url);
-    ElMessage.success("已复制到剪贴板");
+    ElMessage.success(t("module_task.storage.browse.copiedToClipboard"));
   } catch {
-    ElMessage.error("复制失败，请手动选择复制");
+    ElMessage.error(t("module_task.storage.browse.copyFailedManual"));
   }
 }
 
 async function copyName(name: string) {
   try {
     await navigator.clipboard.writeText(name);
-    ElMessage.success("已复制文件名");
+    ElMessage.success(t("module_task.storage.browse.copiedFileName"));
   } catch {
-    ElMessage.error("复制失败");
+    ElMessage.error(t("common.copyFailed"));
   }
 }
 
@@ -1666,12 +1781,6 @@ onMounted(async () => {
 
 <style scoped>
 /* 布局 hack：卡片 body 撑满剩余高度（其余布局均由 Tailwind 原子类承担） */
-.browse-card :deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  padding: 0;
-}
 
 /* 路径地址栏面包屑：压缩字号/分隔符间距，与 h-7 地址栏垂直对齐 */
 .path-breadcrumb {
@@ -1687,11 +1796,6 @@ onMounted(async () => {
 .path-breadcrumb :deep(.el-breadcrumb__inner a) {
   font-weight: var(--font-weight-regular);
   line-height: 24px;
-}
-
-/* 上传队列浮动卡片：压缩 header 内边距，保持紧凑 */
-.upload-queue :deep(.el-card__header) {
-  padding: 8px 12px;
 }
 
 /* 高度链闭合：左侧标签布局下内容区撑满，使表格独立滚动、状态栏/分页固定底部 */

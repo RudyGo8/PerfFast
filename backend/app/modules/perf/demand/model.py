@@ -42,6 +42,9 @@ class DataDemandModel(ModelMixin, UserMixin):
         index=True,
         comment="考核周期ID",
     )
+    source_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="biz", index=True, comment="数据来源（biz 数据需求提报 / ops 上传数据 / dw 数仓数据对接）"
+    )
     demand_content: Mapped[str] = mapped_column(Text, nullable=False, comment="数据需求内容（旧 index_name + demand_content）")
     demand_description: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="需求说明")
     category: Mapped[str | None] = mapped_column(String(100), default=None, nullable=True, index=True, comment="需求分类")
@@ -157,3 +160,13 @@ class DataDemandDeptModel(ModelMixin, UserMixin):
         index=True,
         comment="应用部门ID",
     )
+
+class DwTableCatalogModel(ModelMixin, UserMixin):
+    """数仓数据表目录（运营维护，供「数仓数据对接」勾选已有数仓表）。"""
+
+    __tablename__: str = "biz_dw_table_catalog"
+    __table_args__ = ({"comment": "数仓数据表目录表"},)
+
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True, comment="数仓表名（如 dws_fin_revenue_bu_m）")
+    domain: Mapped[str] = mapped_column(String(50), nullable=False, default="自定义", comment="所属数据域")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="口径说明")

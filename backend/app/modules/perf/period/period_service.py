@@ -75,6 +75,10 @@ class PeriodService:
         self.db.add(obj)
         await self.db.flush()
         await self.db.refresh(obj)
+        # 新周期同步初始化 7 阶段排期模板（函数内导入，避免与阶段服务互相引用）
+        from .stage_service import ensure_stages
+
+        await ensure_stages(self.db, obj, user_id)
         return PeriodOutSchema.model_validate(obj)
 
     async def update(self, id: int, data: PeriodUpdateSchema) -> PeriodOutSchema:

@@ -9,16 +9,16 @@
     <!-- 顶部：生成回显 -->
     <ElRow :gutter="12" class="mb-3">
       <ElCol :span="24">
-        <ElCard shadow="never" class="gen-echo-card border-(--el-border-color-lighter)">
+        <FaCard class="gen-echo-card border-(--el-border-color-lighter)">
           <div
             class="px-2 py-1.5 font-semibold bg-(--el-fill-color-light) border-b border-(--el-border-color-lighter)"
           >
-            生成回显 / 生成文件路径
+            {{ t("module_generator.gencode.echoTitle") }}
           </div>
           <div class="grid grid-cols-2 gap-x-3s-2 -ygap-x-3 gap-y-2 px-2 py-1.5">
             <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
-                后端路径
+                {{ t("module_generator.gencode.backendPath") }}
               </div>
               <code
                 class="block flex-1 min-w-0 truncate bg-(--el-fill-color) rounded-[3px] px-1.5 py-px"
@@ -27,7 +27,7 @@
             </div>
             <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
-                前端视图路径
+                {{ t("module_generator.gencode.frontendViewPath") }}
               </div>
               <code
                 class="block flex-1 min-w-0 truncate bg-(--el-fill-color) rounded-[3px] px-1.5 py-px"
@@ -36,7 +36,7 @@
             </div>
             <div class="flex text-body items-center gap-2.5 min-w-0">
               <div class="flex-none text-(--el-text-color-secondary) whitespace-nowrap">
-                前端 API 文件
+                {{ t("module_generator.gencode.frontendApiFile") }}
               </div>
               <code
                 class="block flex-1 min-w-0 truncate bg-(--el-fill-color) rounded-[3px] px-1.5 py-px"
@@ -47,15 +47,8 @@
               <div
                 class="flex-none text-(--el-text-color-secondary) whitespace-nowrap inline-flex items-center gap-1"
               >
-                权限
-                <ElTooltip
-                  content="前两段为包名、模块名；第三段为操作类型（与接口/按钮一致）：query、detail、create、update、delete、patch、export、import、download。"
-                  placement="top"
-                >
-                  <ElIcon class="text-(--el-text-color-placeholder) cursor-help"
-                    ><QuestionFilled
-                  /></ElIcon>
-                </ElTooltip>
+                {{ t("module_generator.gencode.permission") }}
+                <FaInfoTip :content="t('module_generator.gencode.permissionTip')" placement="top" />
               </div>
               <code
                 class="block flex-1 min-w-0 truncate bg-(--el-fill-color) rounded-[3px] px-1.5 py-px"
@@ -67,58 +60,59 @@
             v-if="info.sub_table_name && info.sub_table_fk_name && !info.master_sub_hint"
             class="text-body text-(--el-color-warning) px-2 pb-1.5"
           >
-            将额外生成子表代码（不创建子表菜单）
+            {{ t("module_generator.gencode.subCodeExtra") }}
           </div>
-        </ElCard>
+        </FaCard>
       </ElCol>
     </ElRow>
 
     <ElRow :gutter="16" class="gen-layout-row">
       <ElCol :span="24" class="gen-layout-left">
-        <ElCard
-          shadow="never"
-          class="gen-form-card overflow-x-hidden border-(--el-border-color-lighter)"
-        >
+        <FaCard class="gen-form-card overflow-x-hidden border-(--el-border-color-lighter)">
           <template #header>
             <div class="flex items-baseline justify-between gap-3">
-              <span>基础信息</span>
-              <span class="text-caption text-(--el-text-color-secondary) whitespace-nowrap"
-                >切换步骤会先保存当前页</span
-              >
+              <span>{{ t("module_generator.gencode.basicInfo") }}</span>
+              <span class="text-caption text-(--el-text-color-secondary) whitespace-nowrap">{{
+                t("module_generator.gencode.stepSaveHint")
+              }}</span>
             </div>
           </template>
           <ElRow :gutter="16">
             <ElCol :span="12">
-              <ElFormItem label="表名称" prop="table_name">
-                <ElInput v-model="info.table_name" placeholder="请输入表名称" />
+              <ElFormItem :label="t('module_generator.gencode.tableName')" prop="table_name">
+                <ElInput
+                  v-model="info.table_name"
+                  :placeholder="t('module_generator.gencode.tableNamePlaceholder')"
+                />
               </ElFormItem>
             </ElCol>
             <ElCol :span="12">
-              <ElFormItem label="表描述" prop="table_comment">
-                <ElInput v-model="info.table_comment" placeholder="请输入表描述" />
+              <ElFormItem :label="t('module_generator.gencode.tableDesc')" prop="table_comment">
+                <ElInput
+                  v-model="info.table_comment"
+                  :placeholder="t('module_generator.gencode.tableDescPlaceholder')"
+                />
               </ElFormItem>
             </ElCol>
             <ElCol :span="12">
-              <ElFormItem label="实体类名称" prop="class_name">
-                <ElInput v-model="info.class_name" placeholder="请输入" />
+              <ElFormItem :label="t('module_generator.gencode.entityClassName')" prop="class_name">
+                <ElInput v-model="info.class_name" :placeholder="t('common.inputText')" />
               </ElFormItem>
             </ElCol>
             <ElCol :span="12">
               <ElFormItem prop="package_name">
                 <template #label>
-                  包名
-                  <ElTooltip
-                    content="插件包名（plugin 顶层目录）。三段式示例：module_example"
+                  {{ t("module_generator.gencode.packageName") }}
+                  <FaInfoTip
+                    :content="t('module_generator.gencode.packageNameTip')"
                     placement="top"
-                  >
-                    <ElIcon><QuestionFilled /></ElIcon>
-                  </ElTooltip>
+                  />
                 </template>
                 <div class="flex items-center gap-2 w-full min-w-0">
                   <ElInput
                     v-model="info.package_name"
                     class="flex-1 min-w-0"
-                    placeholder="例如 module_example"
+                    :placeholder="t('module_generator.gencode.packageNamePlaceholder')"
                     clearable
                   />
                 </div>
@@ -127,28 +121,31 @@
             <ElCol :span="12">
               <ElFormItem prop="module_name">
                 <template #label>
-                  模块名
-                  <ElTooltip content="包名下第二层目录。示例：demo / gen_demo" placement="top">
-                    <ElIcon><QuestionFilled /></ElIcon>
-                  </ElTooltip>
+                  {{ t("module_generator.gencode.moduleName") }}
+                  <FaInfoTip
+                    :content="t('module_generator.gencode.moduleNameTip')"
+                    placement="top"
+                  />
                 </template>
-                <ElInput v-model="info.module_name" placeholder="例如 demo" clearable />
+                <ElInput
+                  v-model="info.module_name"
+                  :placeholder="t('module_generator.gencode.moduleNamePlaceholder')"
+                  clearable
+                />
               </ElFormItem>
             </ElCol>
             <ElCol :span="12">
               <ElFormItem prop="business_name">
                 <template #label>
-                  业务名
-                  <ElTooltip
-                    content="模块下第三层目录（可为空）。示例：subdir；留空表示仅到模块目录"
+                  {{ t("module_generator.gencode.businessName") }}
+                  <FaInfoTip
+                    :content="t('module_generator.gencode.businessNameTip')"
                     placement="top"
-                  >
-                    <ElIcon><QuestionFilled /></ElIcon>
-                  </ElTooltip>
+                  />
                 </template>
                 <ElInput
                   v-model="info.business_name"
-                  placeholder="例如 subdir（可留空）"
+                  :placeholder="t('module_generator.gencode.businessNamePlaceholder')"
                   clearable
                 />
               </ElFormItem>
@@ -156,26 +153,31 @@
             <ElCol :span="12">
               <ElFormItem prop="function_name">
                 <template #label>
-                  功能名
-                  <ElTooltip content="写入本地时作为菜单名称，例如 用户管理" placement="top">
-                    <ElIcon><QuestionFilled /></ElIcon>
-                  </ElTooltip>
+                  {{ t("module_generator.gencode.functionName") }}
+                  <FaInfoTip
+                    :content="t('module_generator.gencode.functionNameTip')"
+                    placement="top"
+                  />
                 </template>
-                <ElInput v-model="info.function_name" placeholder="例如 用户管理" />
+                <ElInput
+                  v-model="info.function_name"
+                  :placeholder="t('module_generator.gencode.functionNamePlaceholder')"
+                />
               </ElFormItem>
             </ElCol>
             <ElCol :span="12">
               <ElFormItem>
                 <template #label>
-                  上级菜单
-                  <ElTooltip content="仅可选目录；留空则在侧栏根下创建模块目录" placement="top">
-                    <ElIcon><QuestionFilled /></ElIcon>
-                  </ElTooltip>
+                  {{ t("module_generator.gencode.parentMenu") }}
+                  <FaInfoTip
+                    :content="t('module_generator.gencode.parentMenuTip')"
+                    placement="top"
+                  />
                 </template>
                 <ElTreeSelect
                   v-model="info.parent_menu_id"
                   :data="menuOptions"
-                  placeholder="不选=根目录下挂模块目录；选=挂到该目录下"
+                  :placeholder="t('module_generator.gencode.parentMenuPlaceholder')"
                   check-strictly
                   filterable
                   default-expand-all
@@ -186,30 +188,25 @@
               </ElFormItem>
             </ElCol>
             <ElCol :span="24">
-              <ElFormItem label="备注" prop="description">
+              <ElFormItem :label="t('module_generator.gencode.remark')" prop="description">
                 <ElInput v-model="info.description" type="textarea" :rows="3"></ElInput>
               </ElFormItem>
             </ElCol>
             <ElCol :span="24">
-              <ElCard
-                shadow="never"
-                class="master-sub-card mb-4 border-(--el-border-color-lighter)"
-              >
+              <FaCard class="master-sub-card mb-4 border-(--el-border-color-lighter)">
                 <ElRow :gutter="16">
                   <ElCol :span="12">
                     <ElFormItem prop="sub_table_name">
                       <template #label>
-                        子表表名
-                        <ElTooltip
-                          content="数据库中已存在的物理表名，例如 gen_order_item"
+                        {{ t("module_generator.gencode.subTableName") }}
+                        <FaInfoTip
+                          :content="t('module_generator.gencode.subTableNameTip')"
                           placement="top"
-                        >
-                          <ElIcon><QuestionFilled /></ElIcon>
-                        </ElTooltip>
+                        />
                       </template>
                       <ElInput
                         v-model="info.sub_table_name"
-                        placeholder="与下栏同时填写，如 gen_order_item"
+                        :placeholder="t('module_generator.gencode.subTableNamePlaceholder')"
                         clearable
                         @blur="emit('master-sub-blur')"
                       />
@@ -218,17 +215,15 @@
                   <ElCol :span="12">
                     <ElFormItem prop="sub_table_fk_name">
                       <template #label>
-                        子表外键列
-                        <ElTooltip
-                          content="子表中指向主表主键的列名，例如 order_id（类型需与主键匹配）"
+                        {{ t("module_generator.gencode.subTableFk") }}
+                        <FaInfoTip
+                          :content="t('module_generator.gencode.subTableFkTip')"
                           placement="top"
-                        >
-                          <ElIcon><QuestionFilled /></ElIcon>
-                        </ElTooltip>
+                        />
                       </template>
                       <ElInput
                         v-model="info.sub_table_fk_name"
-                        placeholder="与上栏同时填写，如 order_id"
+                        :placeholder="t('module_generator.gencode.subTableFkPlaceholder')"
                         clearable
                         @blur="emit('master-sub-blur')"
                       />
@@ -249,12 +244,12 @@
                   type="success"
                   :closable="false"
                   show-icon
-                  title="主子表结构已从数据库加载，预览与生成将包含子表代码。"
+                  :title="t('module_generator.gencode.masterSubLoaded')"
                 />
-              </ElCard>
+              </FaCard>
             </ElCol>
           </ElRow>
-        </ElCard>
+        </FaCard>
       </ElCol>
     </ElRow>
   </ElForm>
@@ -262,9 +257,11 @@
 
 <script setup lang="ts">
 import type { FormInstance, FormRules } from "element-plus";
-import { QuestionFilled } from "@element-plus/icons-vue";
+
 import type { GenTableSchema } from "@/api/module_generator/gencode";
 import { GENCODE_BASIC_FORM_KEY } from "../gencodeInjectionKeys";
+
+const { t } = useI18n();
 
 defineOptions({ name: "GenBasicStep" });
 
@@ -310,7 +307,7 @@ const effectivePackageName = computed(() => {
 const permissionPreview = computed(() => {
   const pkg = effectivePackageName.value;
   const mod = (info.value.module_name || "").trim();
-  if (!pkg || !mod) return "<module_xxx>:<module>:<操作>";
+  if (!pkg || !mod) return t("module_generator.gencode.permPlaceholder");
   // 与后端 permission_prefix + 模板一致；第三段为操作类型，示例用 query
   return `${pkg}:${mod}:query`;
 });
@@ -406,21 +403,5 @@ onUnmounted(() => {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-}
-
-.master-sub-card :deep(.el-card__header) {
-  padding: 8px 10px;
-}
-
-.master-sub-card :deep(.el-card__body) {
-  padding: 10px;
-}
-
-.gen-form-card :deep(.el-card__body) {
-  overflow-x: hidden;
-}
-
-.gen-echo-card :deep(.el-card__body) {
-  padding: 6px 8px;
 }
 </style>

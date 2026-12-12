@@ -22,7 +22,7 @@ from app.common.enums import RET
 from app.core.base_schema import BaseSchema
 from app.core.exceptions import CustomException
 from app.core.validator import DateTimeStr
-from app.modules.perf.constants import ALL_DEMAND_STATUSES
+from app.modules.perf.constants import ALL_DEMAND_SOURCES, ALL_DEMAND_STATUSES, DEMAND_SOURCE_BIZ
 
 # 单条数据需求允许的引用数量上限：业务上一条需求通常不超过 10 个指标/附件。
 MAX_INDEX_REFS = 50
@@ -52,6 +52,15 @@ def ensure_status(status: str | None) -> str | None:
     if status not in ALL_DEMAND_STATUSES:
         raise CustomException(msg=f"数据需求状态非法：{status}", code=RET.PARAMERR.code)
     return status
+
+
+def ensure_source(source_type: str | None) -> str | None:
+    """校验数据来源取值在三类词表内（None 原样返回）。"""
+    if source_type is None:
+        return None
+    if source_type not in ALL_DEMAND_SOURCES:
+        raise CustomException(msg=f"数据来源非法：{source_type}", code=RET.PARAMERR.code)
+    return source_type
 
 
 class DemandIndexRefSchema(BaseModel):
@@ -127,6 +136,7 @@ class DataDemandOutSchema(BaseSchema):
 
     period_id: int = Field(..., description="考核周期ID")
     period_code: str | None = Field(default=None, description="周期编码（关联 biz_period）")
+    source_type: str = Field(default=DEMAND_SOURCE_BIZ, description="数据来源（biz/ops/dw）")
     demand_content: str = Field(..., description="需求内容")
     demand_description: str | None = Field(default=None, description="需求说明")
     category: str | None = Field(default=None, description="需求分类")
@@ -158,6 +168,7 @@ class DataDemandQueryParam(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
+    source_type: str | None = Field(default=None, max_length=20, description="数据来源（biz/ops/dw）")
     category: str | None = Field(default=None, max_length=100, description="需求分类")
     status: str | None = Field(default=None, max_length=20, description="状态")
     provider_dept_id: int | None = Field(default=None, description="承接部门ID")
@@ -171,6 +182,11 @@ class DataDemandQueryParam(BaseModel):
     def validate_status(cls, v: str | None) -> str | None:
         return ensure_status(v)
 
+    @field_validator("source_type")
+    @classmethod
+    def validate_source_type(cls, v: str | None) -> str | None:
+        return ensure_source(v)
+
 
 class DataDemandCreateSchema(BaseModel):
     """新建数据需求（运营侧维护基础信息段）。"""
@@ -178,6 +194,7 @@ class DataDemandCreateSchema(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     period_id: int = Field(..., ge=1, description="考核周期ID")
+    source_type: str = Field(default=DEMAND_SOURCE_BIZ, max_length=20, description="数据来源（biz/ops/dw）")
     demand_content: str = Field(..., min_length=1, max_length=2000, description="需求内容")
     demand_description: str | None = Field(default=None, max_length=5000, description="需求说明")
     category: str | None = Field(default=None, max_length=100, description="需求分类")
@@ -202,6 +219,11 @@ class DataDemandCreateSchema(BaseModel):
     @classmethod
     def validate_status(cls, v: str | None) -> str | None:
         return ensure_status(v)
+
+    @field_validator("source_type")
+    @classmethod
+    def validate_source_type(cls, v: str | None) -> str | None:
+        return ensure_source(v)
 
 
 class DataDemandUpdateSchema(BaseModel):
@@ -355,8 +377,28 @@ class DemandEvidenceSchema(BaseModel):
     items: list[DemandEvidenceItemSchema] = Field(default_factory=list, description="证据条目")
 
 
+class DwTableCreateSchema(BaseModel):
+    """新增数仓表目录条目。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=128, description="数仓表名")
+    domain: str = Field(default="自定义", max_length=50, description="所属数据域")
+    description: str = Field(default="", max_length=2000, description="口径说明")
+
+
+class DwTableOutSchema(BaseSchema):
+    """数仓表目录条目。"""
+
+    name: str = Field(..., description="数仓表名")
+    domain: str = Field(default="自定义", description="所属数据域")
+    description: str = Field(default="", description="口径说明")
+
+
 __all__ = [
     "DataDemandAssignSchema",
+    "DwTableCreateSchema",
+    "DwTableOutSchema",
     "DataDemandCreateSchema",
     "DataDemandOutSchema",
     "DataDemandQueryParam",
@@ -373,5 +415,6 @@ __all__ = [
     "DemandIndexRefSchema",
     "DemandProgressDeptSchema",
     "DemandProgressSchema",
+    "ensure_source",
     "ensure_status",
 ]

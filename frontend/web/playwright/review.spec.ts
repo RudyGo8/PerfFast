@@ -107,9 +107,11 @@ test.describe("P7 评价流程页面与权限", () => {
       // 上下文栏（周期 + 部门 + 状态）与三方并行填报进度卡
       await expect(root.locator(".context-bar .context-select")).toHaveCount(2);
       const status = (await root.locator(".context-right .tag").innerText()).trim();
-      await expect(root.locator(".progress-grid .stat-card")).toHaveCount(3);
+      await expect(root.locator(".progress-grid .fa-stats-card")).toHaveCount(3);
       for (const title of ["财务指标填报", "团队管理指标填报", "业务/战略指标填报"]) {
-        await expect(root.locator(".progress-grid .stat-card", { hasText: title })).toBeVisible();
+        await expect(
+          root.locator(".progress-grid .fa-stats-card", { hasText: title })
+        ).toBeVisible();
       }
 
       // 9 列主表与佐证抽屉（只查看，不保存）
@@ -159,7 +161,7 @@ test.describe("P7 评价流程页面与权限", () => {
       const root = page.locator(".review-page.self-page");
       await ready(page, root);
 
-      await expect(root.locator(".progress-grid .stat-card")).toHaveCount(3);
+      await expect(root.locator(".progress-grid .fa-stats-card")).toHaveCount(3);
       await expect(root.getByRole("button", { name: "核对无误 · 提交初审" })).toHaveCount(0);
       for (const name of [/初审通过/, /驳回退回乙方/, /提交校准/]) {
         await expect(root.getByRole("button", { name })).toHaveCount(0);
@@ -347,7 +349,6 @@ test.describe("P7 评价流程页面与权限", () => {
       const root = page.locator(".review-page.presentation-page");
       await ready(page, root);
 
-      await expect(root.locator("h1")).toContainText("述职情况汇总");
       await expect(root.locator(".role-pill")).toContainText("全量只读");
       await expect(root.locator(".stats-grid > *")).toHaveCount(4);
       await expect(root.getByRole("button", { name: "导出只读台账" })).toBeVisible();
@@ -381,7 +382,6 @@ test.describe("P7 评价流程页面与权限", () => {
       const root = page.locator(".review-page.summary-page");
       await ready(page, root);
 
-      await expect(root.locator("h1")).toContainText("组织绩效汇总");
       await expect(root.locator(".role-pill")).toContainText(isCoo ? "COO" : "CEO");
       // COO ∥ CEO 并行签批进度条 + 4 张统计卡
       await expect(root.locator(".signoff-flow .sign-node")).toHaveCount(3);

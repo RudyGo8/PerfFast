@@ -15,7 +15,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:showSearchBar="showSearchBar"
         v-model:columns="columnChecks"
@@ -24,7 +24,9 @@
       >
         <template #left>
           <div class="flex items-center gap-2.5">
-            <span class="text-base font-semibold">传输任务列表</span>
+            <span class="text-base font-semibold">{{
+              t("module_task.workflow.transfer.listTitle")
+            }}</span>
             <span
               class="inline-flex items-center gap-1.25 text-xs"
               :class="sseConnected ? 'text-(--el-color-success)' : 'text-(--el-color-info)'"
@@ -32,13 +34,17 @@
               <i
                 class="h-2 w-2 rounded-full"
                 :class="sseConnected ? 'bg-(--el-color-success)' : 'bg-(--el-color-info)'"
-              />{{ sseConnected ? "实时连接" : "连接中…" }}
+              />{{
+                sseConnected
+                  ? t("module_task.workflow.transfer.liveConnected")
+                  : t("module_task.workflow.transfer.connecting")
+              }}
             </span>
             <ElButton
               v-hasPerm="['module_task:storage:transfer:create']"
               type="primary"
               @click="openCreate"
-              >新建传输任务</ElButton
+              >{{ t("module_task.workflow.transfer.createTitle") }}</ElButton
             >
           </div>
         </template>
@@ -53,19 +59,25 @@
       >
         <template #task_type="{ row }">
           <ElTag :type="row.task_type === 'chain' ? 'warning' : 'primary'" size="small">
-            {{ row.task_type === "chain" ? "链式" : "多目标" }}
+            {{
+              row.task_type === "chain"
+                ? t("module_task.workflow.type.chainShort")
+                : t("module_task.workflow.type.parallelShort")
+            }}
           </ElTag>
         </template>
         <template #source="{ row }">
           <div class="min-w-0">
             <div>
-              <ElTag v-if="row.source_type === 'local'" size="small" type="success">本地</ElTag>
+              <ElTag v-if="row.source_type === 'local'" size="small" type="success">{{
+                t("module_task.workflow.protocol.local")
+              }}</ElTag>
               <ElTag v-else size="small" type="info">{{
                 protoText(sourceById(row.source_id))
               }}</ElTag>
               <span class="ml-1 text-(--el-text-color-regular)">{{
                 row.source_type === "local"
-                  ? row.source_name || "本地文件"
+                  ? row.source_name || t("module_task.workflow.label.localFile")
                   : sourceName(row.source_id)
               }}</span>
             </div>
@@ -111,26 +123,26 @@
         </template>
         <template #info="{ row }">
           <div v-if="row.error_msg" class="flex min-w-0 items-center gap-1.5">
-            <ElPopover placement="top-start" width="360" trigger="hover">
-              <div
-                class="max-h-75 overflow-auto break-all whitespace-pre-line text-(--el-color-danger) leading-[1.6]"
-              >
-                {{ row.error_msg }}
-              </div>
-              <template #reference>
-                <span
-                  class="inline-block max-w-full truncate align-bottom text-(--el-color-danger)"
-                  >{{ row.error_msg }}</span
+            <FaInfoTip placement="top-start" effect="light" :popper-style="{ width: '360px' }"
+              ><template #content>
+                <div
+                  class="max-h-75 overflow-auto break-all whitespace-pre-line text-(--el-color-danger) leading-[1.6]"
                 >
+                  {{ row.error_msg }}
+                </div>
               </template>
-            </ElPopover>
+              <span
+                class="inline-block max-w-full truncate align-bottom text-(--el-color-danger)"
+                >{{ row.error_msg }}</span
+              >
+            </FaInfoTip>
             <ElButton
               v-if="row.status === 'failed'"
               size="small"
               type="primary"
               link
               @click="copyMessage(row.error_msg)"
-              >复制</ElButton
+              >{{ t("module_task.workflow.action.copy") }}</ElButton
             >
           </div>
           <span v-else class="ml-1 text-(--el-text-color-regular)">{{
@@ -141,15 +153,15 @@
           <span v-html="formatTransferOperationCell(row as TransferTaskItem)" />
         </template>
       </FaTable>
-    </ElCard>
+    </FaCard>
 
     <!-- 新建传输任务 -->
     <FaDialog
       v-model="createVisible"
-      title="新建传输任务"
+      :title="t('module_task.workflow.transfer.createTitle')"
       width="640px"
       form-mode="create"
-      confirm-text="开始传输"
+      :confirm-text="t('module_task.workflow.transfer.startTransfer')"
       :confirm-loading="submitting"
       @cancel="createVisible = false"
       @confirm="submit"
@@ -168,7 +180,7 @@
         <template #flow_id>
           <ElSelect
             v-model="selectedFlowId"
-            placeholder="从已配置流程自动填充（可选，仍可手动调整）"
+            :placeholder="t('module_task.workflow.form.flowPlaceholder')"
             clearable
             filterable
             style="width: 100%"
@@ -194,14 +206,21 @@
             :on-remove="onFileRemove"
             style="width: 100%"
           >
-            <div class="el-upload__text">将文件拖到此处，或 <em>点击选择文件</em></div>
+            <div class="el-upload__text">
+              {{ t("module_task.workflow.form.uploadDrag") }}
+              <em>{{ t("module_task.workflow.form.uploadClick") }}</em>
+            </div>
           </ElUpload>
         </template>
 
         <!-- 目标列表：动态增删行，具名插槽接管 -->
         <template #targets>
           <div style="width: 100%">
-            <div v-for="(t, idx) in form.targets" :key="idx" class="mb-2 flex items-center gap-2">
+            <div
+              v-for="(target, idx) in form.targets"
+              :key="idx"
+              class="mb-2 flex items-center gap-2"
+            >
               <ElTag
                 v-if="form.task_type === 'chain'"
                 size="small"
@@ -211,8 +230,8 @@
                 #{{ idx + 1 }}
               </ElTag>
               <ElSelect
-                v-model="t.target_id"
-                placeholder="目标存储源"
+                v-model="target.target_id"
+                :placeholder="t('module_task.workflow.form.targetSource')"
                 filterable
                 style="width: 250px"
               >
@@ -224,23 +243,27 @@
                 />
               </ElSelect>
               <ElInput
-                v-model="t.target_path"
+                v-model="target.target_path"
                 :placeholder="
-                  selectedFlowId && !t.target_path
-                    ? '目标节点未配置默认源目录，请填写目标路径'
-                    : '目标路径（对象存储填 Key 前缀）'
+                  selectedFlowId && !target.target_path
+                    ? t('module_task.workflow.form.targetPathNoDefault')
+                    : t('module_task.workflow.form.targetPathPlaceholder')
                 "
                 style="flex: 1"
               />
-              <ElButton link type="danger" @click="removeTarget(idx)">删除</ElButton>
+              <ElButton link type="danger" @click="removeTarget(idx)">{{
+                t("common.delete")
+              }}</ElButton>
             </div>
             <div class="flex items-center gap-3">
-              <ElButton type="primary" plain size="small" @click="addTarget">＋ 添加目标</ElButton>
+              <ElButton type="primary" plain size="small" @click="addTarget">{{
+                t("module_task.workflow.form.addTarget")
+              }}</ElButton>
               <span
                 v-if="form.task_type === 'chain' && form.targets.length > 1"
                 class="text-(--el-text-color-secondary)"
               >
-                将按顺序执行：{{ flowPreview }}
+                {{ t("module_task.workflow.form.chainPreview", { preview: flowPreview }) }}
               </span>
             </div>
           </div>
@@ -251,7 +274,7 @@
     <!-- 传输任务详情 -->
     <FaDialog
       v-model="detailVisible"
-      title="传输任务详情"
+      :title="t('module_task.workflow.transfer.detailTitle')"
       width="920px"
       form-mode="detail"
       @close="detailVisible = false"
@@ -267,12 +290,12 @@
           max-height="70vh"
         >
           <template #name="{ row }">
-            <ElTooltip :content="String(row?.name ?? '')" placement="top" :show-after="100">
+            <FaInfoTip :content="String(row?.name ?? '')" placement="top" :show-after="100">
               <div class="max-w-45 truncate">{{ row?.name }}</div>
-            </ElTooltip>
+            </FaInfoTip>
           </template>
           <template #source="{ row }">
-            <ElTooltip
+            <FaInfoTip
               :content="row ? sourceShortText(row as unknown as TransferTaskItem) : ''"
               placement="top"
               :show-after="100"
@@ -280,7 +303,7 @@
               <div class="max-w-55 truncate">
                 {{ row ? sourceShortText(row as unknown as TransferTaskItem) : "" }}
               </div>
-            </ElTooltip>
+            </FaInfoTip>
           </template>
           <template #total_size="{ row }">{{ formatSize(row?.total_size as number) }}</template>
           <template #speed="{ row }">{{ formatSpeed(row?.speed as number) }}</template>
@@ -296,7 +319,7 @@
         <div
           class="mb-2.5 mt-3.5 border-t border-(--el-border-color-lighter) pt-3 text-data font-semibold text-(--el-text-color-primary)"
         >
-          传输步骤
+          {{ t("module_task.workflow.transfer.steps") }}
         </div>
         <div v-if="detailSteps.length" class="flex flex-col gap-2">
           <template v-for="(step, idx) in detailSteps" :key="step.id ?? idx">
@@ -315,7 +338,7 @@
               <div class="mt-1.5 break-all text-xs text-(--el-text-color-regular)">
                 <span
                   class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-info) px-1.25 py-0.5 text-caption leading-none text-white"
-                  >源</span
+                  >{{ t("module_task.workflow.label.sourceShort") }}</span
                 >{{ sourceName(step.source_id) }} · {{ step.source_path || "—" }}
               </div>
               <div class="mt-1 text-center text-body font-bold text-(--el-text-color-placeholder)">
@@ -324,7 +347,7 @@
               <div class="mt-1.5 break-all text-xs text-(--el-text-color-regular)">
                 <span
                   class="mr-1.5 inline-block rounded-[3px] bg-(--el-color-primary) px-1.25 py-0.5 text-caption leading-none text-white"
-                  >目标</span
+                  >{{ t("module_task.workflow.label.target") }}</span
                 >{{ sourceName(step.target_id) }} · {{ step.target_path }}
               </div>
               <div v-if="step.error_msg" class="mt-1.5 break-all text-xs text-(--el-color-danger)">
@@ -333,13 +356,17 @@
             </div>
             <div
               v-if="idx < detailSteps.length - 1"
-              class="text-center text-[18px] font-bold text-(--el-text-color-placeholder)"
+              class="text-center text-h3 font-bold text-(--el-text-color-placeholder)"
             >
               →
             </div>
           </template>
         </div>
-        <ElEmpty v-else description="暂无步骤" :image-size="60" />
+        <ElEmpty
+          v-else
+          :description="t('module_task.workflow.transfer.noSteps')"
+          :image-size="60"
+        />
       </template>
     </FaDialog>
   </div>
@@ -365,6 +392,8 @@ import type { ColumnOption } from "@/types/component";
 import type { FormItemRule, FormRules } from "element-plus";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import type FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+
+const { t } = useI18n();
 
 // 与菜单 route_name 一致：KeepAlive 的 include/exclude 按组件 name 匹配
 defineOptions({ name: "WorkflowTransfer", inheritAttrs: false });
@@ -446,19 +475,19 @@ const statusOptions = computed<{ label: string; value: string }[]>(() =>
 
 const transferSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "任务名称",
+    label: t("module_task.workflow.label.taskName"),
     key: "name",
     type: "input",
-    placeholder: "请输入任务名称",
+    placeholder: t("module_task.workflow.form.taskNamePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_task.workflow.label.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "全部",
+      placeholder: t("module_task.workflow.search.all"),
       options: statusOptions.value,
       clearable: true,
     },
@@ -469,16 +498,32 @@ const transferSearchItems = computed<SearchFormItem[]>(() => [
 // ── 表格列配置（FaTable：复杂列走具名插槽，名称/来源列透传 show-overflow-tooltip） ──
 const columnChecks = ref<ColumnOption[]>([
   { prop: "id", label: "ID", width: 70 },
-  { prop: "name", label: "任务名称", minWidth: 150, showOverflowTooltip: true },
-  { prop: "task_type", label: "类型", width: 90, useSlot: true },
-  { prop: "source", label: "来源", minWidth: 180, showOverflowTooltip: true, useSlot: true },
-  { prop: "target", label: "目标", minWidth: 190, useSlot: true },
-  { prop: "status", label: "状态", width: 92, useSlot: true },
-  { prop: "progress", label: "进度", minWidth: 240, useSlot: true },
-  { prop: "info", label: "信息", minWidth: 180, useSlot: true },
+  {
+    prop: "name",
+    label: t("module_task.workflow.label.taskName"),
+    minWidth: 150,
+    showOverflowTooltip: true,
+  },
+  { prop: "task_type", label: t("module_task.workflow.label.type"), width: 90, useSlot: true },
+  {
+    prop: "source",
+    label: t("module_task.workflow.label.source"),
+    minWidth: 180,
+    showOverflowTooltip: true,
+    useSlot: true,
+  },
+  { prop: "target", label: t("module_task.workflow.label.target"), minWidth: 190, useSlot: true },
+  { prop: "status", label: t("module_task.workflow.label.status"), width: 92, useSlot: true },
+  {
+    prop: "progress",
+    label: t("module_task.workflow.label.progress"),
+    minWidth: 240,
+    useSlot: true,
+  },
+  { prop: "info", label: t("module_task.workflow.label.info"), minWidth: 180, useSlot: true },
   {
     prop: "actions",
-    label: "操作",
+    label: t("module_task.workflow.label.actions"),
     width: 150,
     fixed: "right",
     formatter: formatTransferOperationCell,
@@ -529,11 +574,11 @@ function onResetSearch() {
 
 // ── 状态 / 格式化 ─────────────────────────────────────────────────────
 const statusText: Record<TransferStatus, string> = {
-  pending: "等待中",
-  running: "传输中",
-  success: "成功",
-  failed: "失败",
-  canceled: "已取消",
+  pending: t("module_task.workflow.status.pending"),
+  running: t("module_task.workflow.status.running"),
+  success: t("module_task.workflow.status.success"),
+  failed: t("module_task.workflow.status.failed"),
+  canceled: t("module_task.workflow.status.canceled"),
 };
 const statusTypeMap: Record<TransferStatus, "info" | "warning" | "success" | "danger"> = {
   pending: "info",
@@ -568,7 +613,10 @@ function formatTime(t?: string | null): string {
 
 // ── 任务展示辅助 ──────────────────────────────────────────────────────
 function sourceShortText(row: TransferTaskItem): string {
-  const who = row.source_type === "local" ? "本地文件" : sourceName(row.source_id);
+  const who =
+    row.source_type === "local"
+      ? t("module_task.workflow.label.localFile")
+      : sourceName(row.source_id);
   const path = row.source_path || row.source_name || "—";
   return `${who} · ${path}`;
 }
@@ -577,7 +625,9 @@ function targetShortText(row: TransferTaskItem): string {
   const first = steps[0];
   if (!first) return "—";
   const text = `${sourceName(first.target_id)}/${first.target_path}`;
-  return steps.length > 1 ? `${text} 等 ${steps.length} 个目标` : text;
+  return steps.length > 1
+    ? t("module_task.workflow.msg.andMoreTargets", { text, count: steps.length })
+    : text;
 }
 function targetFullText(row: TransferTaskItem): string {
   const steps = row.steps || [];
@@ -590,9 +640,9 @@ function stepSummaryText(row: TransferTaskItem): string {
   if (!first) return "";
   if (steps.length > 1) {
     const done = steps.filter((s) => s.status === "success").length;
-    return `${done}/${steps.length} 步完成`;
+    return t("module_task.workflow.msg.stepsDone", { done, total: steps.length });
   }
-  return first.status === "success" ? "传输完成" : "";
+  return first.status === "success" ? t("module_task.workflow.msg.transferDone") : "";
 }
 async function copyMessage(message: string) {
   try {
@@ -605,7 +655,7 @@ async function copyMessage(message: string) {
     document.execCommand("copy");
     document.body.removeChild(ta);
   }
-  ElMessage.success("报错信息已复制");
+  ElMessage.success(t("module_task.workflow.msg.errorCopied"));
 }
 
 // ── 新建任务对话框 ────────────────────────────────────────────────────
@@ -631,40 +681,40 @@ const form = ref({
 const createFormItems = computed<FormItem[]>(() => [
   {
     key: "name",
-    label: "任务名称",
+    label: t("module_task.workflow.label.taskName"),
     type: "input",
-    props: { placeholder: "例如：传输_文件A_20260825" },
+    props: { placeholder: t("module_task.workflow.form.taskNameExample") },
   },
-  { key: "flow_id", label: "传输流程" /* #flow_id 插槽接管 */ },
+  { key: "flow_id", label: t("module_task.workflow.label.transferFlow") /* #flow_id 插槽接管 */ },
   {
     key: "task_type",
-    label: "传输方式",
+    label: t("module_task.workflow.label.transferMode"),
     type: "radiogroup",
     props: {
       options: [
-        { label: "多目标（同时传输到多个存储源）", value: "parallel" },
-        { label: "链式（按目标顺序逐跳传输）", value: "chain" },
+        { label: t("module_task.workflow.form.typeParallel"), value: "parallel" },
+        { label: t("module_task.workflow.form.typeChain"), value: "chain" },
       ],
     },
   },
   {
     key: "source_type",
-    label: "源类型",
+    label: t("module_task.workflow.label.sourceType"),
     type: "radiogroup",
     props: {
       options: [
-        { label: "远端存储源", value: "remote" },
-        { label: "本地文件", value: "local" },
+        { label: t("module_task.workflow.form.sourceRemote"), value: "remote" },
+        { label: t("module_task.workflow.label.localFile"), value: "local" },
       ],
     },
   },
   {
     key: "source_id",
-    label: "源存储源",
+    label: t("module_task.workflow.label.sourceStorage"),
     type: "select",
     hidden: form.value.source_type !== "remote",
     props: {
-      placeholder: "选择源存储源",
+      placeholder: t("module_task.workflow.form.sourceStoragePlaceholder"),
       filterable: true,
       style: "width: 100%",
       options: enabledSources.value.map((s) => ({
@@ -675,17 +725,17 @@ const createFormItems = computed<FormItem[]>(() => [
   },
   {
     key: "source_path",
-    label: "源路径",
+    label: t("module_task.workflow.label.sourcePath"),
     type: "input",
     hidden: form.value.source_type !== "remote",
-    props: { placeholder: "源文件/目录在存储源中的路径（对象存储填 Key）" },
+    props: { placeholder: t("module_task.workflow.form.sourcePathPlaceholder") },
   },
   {
     key: "local_file",
-    label: "本地文件",
+    label: t("module_task.workflow.label.localFile"),
     hidden: form.value.source_type === "remote" /* #local_file 插槽接管 */,
   },
-  { key: "targets", label: "目标" /* #targets 插槽接管 */ },
+  { key: "targets", label: t("module_task.workflow.label.target") /* #targets 插槽接管 */ },
 ]);
 
 function timeStamp(): string {
@@ -722,21 +772,21 @@ function onFileRemove() {
   form.value.local_file = null;
 }
 function onExceed() {
-  ElMessage.warning("仅支持选择一个文件");
+  ElMessage.warning(t("module_task.workflow.msg.onlyOneFile"));
 }
 
 const validateTargets: NonNullable<FormItemRule["validator"]> = (_rule, _value, callback) => {
   if (!form.value.targets.length) {
-    callback(new Error("请至少添加一个目标存储源"));
+    callback(new Error(t("module_task.workflow.form.targetsRequired")));
     return;
   }
-  for (const t of form.value.targets) {
-    if (!t.target_id) {
-      callback(new Error("请选择目标存储源"));
+  for (const target of form.value.targets) {
+    if (!target.target_id) {
+      callback(new Error(t("module_task.workflow.form.targetSourceRequired")));
       return;
     }
-    if (!t.target_path.trim()) {
-      callback(new Error("请填写目标路径"));
+    if (!target.target_path.trim()) {
+      callback(new Error(t("module_task.workflow.form.targetPathRequired")));
       return;
     }
   }
@@ -745,17 +795,41 @@ const validateTargets: NonNullable<FormItemRule["validator"]> = (_rule, _value, 
 
 const formRules = computed<FormRules>(() => {
   const rules: FormRules = {
-    name: [{ required: true, message: "请填写任务名称", trigger: "blur" }],
+    name: [
+      { required: true, message: t("module_task.workflow.form.taskNameRequired"), trigger: "blur" },
+    ],
     targets: [
-      { required: true, message: "请至少添加一个目标存储源", trigger: "change" },
+      {
+        required: true,
+        message: t("module_task.workflow.form.targetsRequired"),
+        trigger: "change",
+      },
       { validator: validateTargets, trigger: "change" },
     ],
   };
   if (form.value.source_type === "remote") {
-    rules.source_id = [{ required: true, message: "请选择源存储源", trigger: "change" }];
-    rules.source_path = [{ required: true, message: "请填写源路径", trigger: "blur" }];
+    rules.source_id = [
+      {
+        required: true,
+        message: t("module_task.workflow.form.sourceStorageRequired"),
+        trigger: "change",
+      },
+    ];
+    rules.source_path = [
+      {
+        required: true,
+        message: t("module_task.workflow.form.sourcePathRequired"),
+        trigger: "blur",
+      },
+    ];
   } else {
-    rules.local_file = [{ required: true, message: "请选择本地文件", trigger: "change" }];
+    rules.local_file = [
+      {
+        required: true,
+        message: t("module_task.workflow.form.localFileRequired"),
+        trigger: "change",
+      },
+    ];
   }
   return rules;
 });
@@ -763,8 +837,16 @@ const formRules = computed<FormRules>(() => {
 /** 链式预览：源 → 目标1 → 目标2 … */
 const flowPreview = computed(() => {
   const parts: string[] = [];
-  parts.push(form.value.source_type === "remote" ? sourceName(form.value.source_id) : "本地文件");
-  form.value.targets.forEach((t) => parts.push(t.target_id ? sourceName(t.target_id) : "目标"));
+  parts.push(
+    form.value.source_type === "remote"
+      ? sourceName(form.value.source_id)
+      : t("module_task.workflow.label.localFile")
+  );
+  form.value.targets.forEach((target) =>
+    parts.push(
+      target.target_id ? sourceName(target.target_id) : t("module_task.workflow.label.target")
+    )
+  );
   return parts.join(" → ");
 });
 
@@ -812,7 +894,7 @@ function buildTransferRowActions(row: TransferTaskItem): TableOperationAction[] 
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_task.workflow.action.detail"),
       artType: "view",
       perm: "module_task:storage:transfer:query",
       run: () => void openDetail(row),
@@ -821,7 +903,7 @@ function buildTransferRowActions(row: TransferTaskItem): TableOperationAction[] 
   if (row.status === "pending" || row.status === "running") {
     all.push({
       key: "cancel",
-      label: "取消",
+      label: t("common.cancel"),
       artType: "more",
       icon: "ri:stop-circle-line",
       iconColor: "var(--el-color-warning)",
@@ -831,7 +913,7 @@ function buildTransferRowActions(row: TransferTaskItem): TableOperationAction[] 
   }
   all.push({
     key: "delete",
-    label: "删除",
+    label: t("common.delete"),
     artType: "delete",
     perm: "module_task:storage:transfer:delete",
     run: () => void removeTask(row),
@@ -846,7 +928,7 @@ function formatTransferOperationCell(row: TransferTaskItem) {
 async function cancelTask(row: TransferTaskItem) {
   if (!row.id) return;
   try {
-    await confirmDelete(`确认取消任务「${row.name}」？取消后任务将停止传输。`);
+    await confirmDelete(t("module_task.workflow.msg.cancelTaskConfirm", { name: row.name }));
   } catch {
     return;
   }
@@ -856,7 +938,7 @@ async function cancelTask(row: TransferTaskItem) {
 async function removeTask(row: TransferTaskItem) {
   if (!row.id) return;
   try {
-    await confirmDelete(`确认删除任务「${row.name}」吗？此操作不可恢复！`);
+    await confirmDelete(t("module_task.workflow.msg.deleteTaskConfirm", { name: row.name }));
   } catch {
     return;
   }
@@ -874,35 +956,35 @@ const detailRowData = computed<Record<string, unknown> | null>(() =>
 );
 /** 详情字段：类型/状态用 tag 渲染，其余格式化字段走具名插槽 */
 const transferDetailItems: DescriptionsItem[] = [
-  { label: "任务名称", prop: "name", slot: "name" },
+  { label: t("module_task.workflow.label.taskName"), prop: "name", slot: "name" },
   {
-    label: "类型",
+    label: t("module_task.workflow.label.type"),
     prop: "task_type",
     tag: {
       map: {
-        chain: { type: "warning", text: "链式" },
-        parallel: { type: "primary", text: "多目标" },
+        chain: { type: "warning", text: t("module_task.workflow.type.chainShort") },
+        parallel: { type: "primary", text: t("module_task.workflow.type.parallelShort") },
       },
     },
   },
-  { label: "来源", prop: "source", slot: "source" },
+  { label: t("module_task.workflow.label.source"), prop: "source", slot: "source" },
   {
-    label: "状态",
+    label: t("module_task.workflow.label.status"),
     prop: "status",
     tag: {
       map: {
-        pending: { type: "info", text: "等待中" },
-        running: { type: "warning", text: "传输中" },
-        success: { type: "success", text: "成功" },
-        failed: { type: "danger", text: "失败" },
-        canceled: { type: "info", text: "已取消" },
+        pending: { type: "info", text: t("module_task.workflow.status.pending") },
+        running: { type: "warning", text: t("module_task.workflow.status.running") },
+        success: { type: "success", text: t("module_task.workflow.status.success") },
+        failed: { type: "danger", text: t("module_task.workflow.status.failed") },
+        canceled: { type: "info", text: t("module_task.workflow.status.canceled") },
       },
     },
   },
-  { label: "总大小", prop: "total_size", slot: "total_size" },
-  { label: "实时速度", prop: "speed", slot: "speed" },
-  { label: "开始时间", prop: "started_at", slot: "started_at" },
-  { label: "结束时间", prop: "finished_at", slot: "finished_at" },
+  { label: t("module_task.workflow.label.totalSize"), prop: "total_size", slot: "total_size" },
+  { label: t("module_task.workflow.label.speed"), prop: "speed", slot: "speed" },
+  { label: t("common.startTimeText"), prop: "started_at", slot: "started_at" },
+  { label: t("common.endTimeText"), prop: "finished_at", slot: "finished_at" },
 ];
 async function openDetail(row: TransferTaskItem) {
   detailRow.value = row;

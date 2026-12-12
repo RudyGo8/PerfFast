@@ -26,8 +26,11 @@ import { request, EmojiText } from "@utils";
 import { IDomEditor, IToolbarConfig, IEditorConfig } from "@wangeditor-next/editor";
 import type { AxiosResponse } from "axios";
 import { ElMessage } from "element-plus";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaWangEditor" });
+
+const { t } = useI18n();
 
 type InsertFnType = (url: string, alt: string, href: string) => void;
 
@@ -60,7 +63,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   height: "500px",
   mode: "default",
-  placeholder: "请输入内容...",
+  placeholder: $t("shared.forms.editorPlaceholder"),
   excludeKeys: () => ["fontFamily"],
   isCustomUpload: false,
 });
@@ -124,11 +127,11 @@ const editorConfig: Partial<IEditorConfig> = {
         Authorization: userStore.accessToken,
       },
       onSuccess() {
-        ElMessage.success(`图片上传成功 ${EmojiText[200]}`);
+        ElMessage.success(t("shared.forms.imgUploadSuccess", { emoji: EmojiText[200] }));
       },
       onError(_file: unknown, err: any, res: any) {
         console.error("图片上传失败:", err, res);
-        ElMessage.error(`图片上传失败 ${EmojiText[500]}`);
+        ElMessage.error(t("shared.forms.imgUploadFailed", { emoji: EmojiText[500] }));
       },
     },
   },
@@ -157,14 +160,14 @@ if (uploadConfig?.isCustomUpload && uploadConfig.server && editorConfig.MENU_CON
       const { url, alt = "", href = "" } = response.data.data ?? ({} as Record<string, string>);
 
       if (!url) {
-        throw new Error("上传失败，请检查服务端配置");
+        throw new Error(t("shared.forms.uploadFailedCheckServer"));
       }
 
       insertFn(url, alt, href);
-      ElMessage.success(`图片上传成功 ${EmojiText[200]}`);
+      ElMessage.success(t("shared.forms.imgUploadSuccess", { emoji: EmojiText[200] }));
     } catch (error) {
       console.error("图片上传失败:", error);
-      ElMessage.error(`图片上传失败 ${EmojiText[500]}`);
+      ElMessage.error(t("shared.forms.imgUploadFailed", { emoji: EmojiText[500] }));
     }
   };
 }

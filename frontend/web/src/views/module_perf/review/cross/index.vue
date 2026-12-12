@@ -57,6 +57,7 @@
         <FaStatsCard
           v-for="card in statCards"
           :key="card.key"
+          compact
           :title="card.title"
           :value="card.value"
           :description="card.description"
@@ -128,7 +129,15 @@
           </ElTabPane>
 
           <ElTabPane :label="t('module_perf.crossReview.tabResults')" name="results">
-            <ElTable v-if="results.length" :data="results" border class="w-full">
+            <FaTable
+              disable-row-drag
+              empty-height="auto"
+              height="auto"
+              v-if="results.length"
+              :data="results"
+              border
+              class="w-full"
+            >
               <ElTableColumn
                 prop="dept_name"
                 :label="t('module_perf.crossReview.colDept')"
@@ -198,7 +207,7 @@
                   </ElButton>
                 </template>
               </ElTableColumn>
-            </ElTable>
+            </FaTable>
             <ElEmpty
               v-else
               :image-size="80"
@@ -326,24 +335,33 @@
                 <span class="muted">{{
                   t("module_perf.crossReview.matrixHint", { count: relationCount })
                 }}</span>
-                <div class="matrix-actions">
-                  <ElInput
-                    v-model="matrixKeyword"
-                    size="small"
-                    clearable
-                    class="matrix-search"
-                    :placeholder="t('module_perf.crossReview.matrixSearch')"
-                  />
-                  <ElCheckbox v-model="onlyConfigured" size="small">
-                    {{ t("module_perf.crossReview.onlyConfigured") }}
-                  </ElCheckbox>
-                  <ElButton v-if="canCopyPrevious" size="small" @click="copyPrevious">
-                    {{ t("module_perf.crossReview.copyPrevious") }}
-                  </ElButton>
-                </div>
+                <FaSearchBar
+                  bare
+                  class="ml-auto"
+                  :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+                  :show-search="false"
+                  :show-reset="false"
+                  :show-expand="false"
+                >
+                  <template #keyword>
+                    <ElInput
+                      v-model="matrixKeyword"
+                      clearable
+                      :placeholder="t('module_perf.crossReview.matrixSearch')"
+                    />
+                  </template>
+                  <template #actions>
+                    <ElCheckbox v-model="onlyConfigured" size="small">
+                      {{ t("module_perf.crossReview.onlyConfigured") }}
+                    </ElCheckbox>
+                    <ElButton v-if="canCopyPrevious" size="small" @click="copyPrevious">
+                      {{ t("module_perf.crossReview.copyPrevious") }}
+                    </ElButton>
+                  </template>
+                </FaSearchBar>
               </div>
               <div class="matrix-wrap">
-                <table class="matrix-table">
+                <FaMatrixTable grid class="matrix-table">
                   <thead>
                     <tr>
                       <th class="sticky-col">{{ t("module_perf.crossReview.matrixRater") }}</th>
@@ -363,7 +381,9 @@
                             type="checkbox"
                             :checked="rowAllChecked(rater.id)"
                             :indeterminate.prop="rowIndeterminate(rater.id)"
-                            :aria-label="`${rater.name} 全选`"
+                            :aria-label="
+                              t('module_perf.crossReview.selectAllAria', { name: rater.name })
+                            "
                             @change="
                               toggleRow(rater.id, ($event.target as HTMLInputElement).checked)
                             "
@@ -381,13 +401,18 @@
                           v-else
                           type="checkbox"
                           :checked="isChecked(rater.id, target.id)"
-                          :aria-label="`${rater.name} 评价 ${target.name}`"
+                          :aria-label="
+                            t('module_perf.crossReview.rateAria', {
+                              rater: rater.name,
+                              target: target.name,
+                            })
+                          "
                           @change="toggleTarget(rater.id, target.id)"
                         />
                       </td>
                     </tr>
                   </tbody>
-                </table>
+                </FaMatrixTable>
                 <div v-if="!matrixRows.length" class="cross-empty">
                   {{ t("module_perf.crossReview.matrixEmpty") }}
                 </div>
@@ -500,7 +525,14 @@
           :title="t('module_perf.crossReview.unscoredHint', { count: detailRow.unscored_count })"
         />
         <div class="text-sm font-medium">{{ t("module_perf.crossReview.detailDimensions") }}</div>
-        <ElTable :data="detailRow.dimension_scores" size="small" border>
+        <FaTable
+          disable-row-drag
+          empty-height="auto"
+          height="auto"
+          :data="detailRow.dimension_scores"
+          size="small"
+          border
+        >
           <ElTableColumn
             prop="name"
             :label="t('module_perf.crossReview.detailDimension')"
@@ -521,13 +553,20 @@
           >
             <template #default="{ row }">{{ formatScore(row.score) }}</template>
           </ElTableColumn>
-        </ElTable>
+        </FaTable>
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.crossReview.detailFormula") }}
         </div>
         <template v-if="detailRow.details">
           <div class="text-sm font-medium">{{ t("module_perf.crossReview.detailReviewers") }}</div>
-          <ElTable :data="detailRow.details" size="small" border>
+          <FaTable
+            disable-row-drag
+            empty-height="auto"
+            height="auto"
+            :data="detailRow.details"
+            size="small"
+            border
+          >
             <ElTableColumn
               prop="rater_dept_name"
               :label="t('module_perf.crossReview.detailRater')"
@@ -552,7 +591,7 @@
             <ElTableColumn :label="t('module_perf.crossReview.detailTime')" width="160">
               <template #default="{ row }">{{ formatDateTime(row.submitted_at) }}</template>
             </ElTableColumn>
-          </ElTable>
+          </FaTable>
         </template>
         <ElAlert
           v-else
@@ -609,7 +648,9 @@ const {
   periodLabel,
 } = useReviewOptions();
 
-const searchItems = computed<SearchFormItem[]>(() => [{ key: "period", label: "" }]);
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: t("module_perf.contract.filter.period") },
+]);
 
 const periodCode = ref("");
 const activeTab = ref<"tasks" | "results" | "config">("tasks");
@@ -974,12 +1015,12 @@ watch(periodCode, () => {
   align-items: center;
   justify-content: space-between;
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: var(--font-size-h3);
   font-weight: 600;
 }
 
 .muted {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 400;
   color: var(--el-text-color-secondary, #909399);
 }
@@ -1003,7 +1044,7 @@ watch(periodCode, () => {
 
 .rule-row .desc {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -1050,17 +1091,6 @@ watch(periodCode, () => {
   margin-bottom: 10px;
 }
 
-.matrix-actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-left: auto;
-}
-
-.matrix-search {
-  width: 180px;
-}
-
 .matrix-wrap {
   max-height: 520px;
   overflow: auto;
@@ -1068,20 +1098,9 @@ watch(periodCode, () => {
   border-radius: 6px;
 }
 
-.matrix-table {
-  width: 100%;
-  font-size: 12.5px;
-  border-spacing: 0;
-  border-collapse: separate;
-}
-
 .matrix-table th,
 .matrix-table td {
-  padding: 8px 10px;
   text-align: center;
-  white-space: nowrap;
-  border-right: 1px solid var(--el-border-color-lighter);
-  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .matrix-table thead th {
@@ -1154,17 +1173,13 @@ watch(periodCode, () => {
 }
 
 .total-preview b {
-  font-size: 22px;
+  font-size: var(--font-size-h2);
   color: var(--review-blue);
 }
 
 @media (width <= 1100px) {
   .config-grid {
     grid-template-columns: 1fr;
-  }
-
-  .matrix-actions {
-    margin-left: 0;
   }
 }
 </style>

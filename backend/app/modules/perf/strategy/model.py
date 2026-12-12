@@ -34,11 +34,15 @@ class StrategyModel(ModelMixin, UserMixin):
         Index("ix_strategy_year_active_order", "year", "is_deleted", "status", "sort_order", "id"),
         Index("uq_strategy_year_name_active", "year", "name", unique=True,
               postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        Index("uq_strategy_year_code_active", "year", "code", unique=True,
+              postgresql_where=text("NOT is_deleted AND code IS NOT NULL"),
+              sqlite_where=text("NOT is_deleted AND code IS NOT NULL")),
         {"comment": "战略主题表"},
     )
 
     year: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="战略年度，待核实的历史行可为空")
 
+    code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="战略编号（如 S-26-01，年度内唯一）")
     name: Mapped[str] = mapped_column(String(200), nullable=False, comment="战略名称")
     theme: Mapped[str | None] = mapped_column(String(200), default=None, nullable=True, comment="战略主题")
     overview: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="战略概述")
@@ -67,6 +71,9 @@ class StrategyL1Model(ModelMixin, UserMixin):
         Index("ix_strategy_l1_parent_order", "strategy_id", "is_deleted", "status", "sort_order", "id"),
         Index("uq_strategy_l1_parent_name_active", "strategy_id", "name", unique=True,
               postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        Index("uq_strategy_l1_parent_code_active", "strategy_id", "code", unique=True,
+              postgresql_where=text("NOT is_deleted AND code IS NOT NULL"),
+              sqlite_where=text("NOT is_deleted AND code IS NOT NULL")),
         {"comment": "一级策略表"},
     )
 
@@ -77,6 +84,7 @@ class StrategyL1Model(ModelMixin, UserMixin):
         index=True,
         comment="所属战略ID",
     )
+    code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="一级策略编号（如 L1-26-01）")
     name: Mapped[str] = mapped_column(String(500), nullable=False, comment="一级策略名称")
     measurement_dimension: Mapped[str | None] = mapped_column(Text, nullable=True, comment="一级策略衡量维度")
     annual_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="年度目标")
@@ -128,6 +136,9 @@ class StrategyL2Model(ModelMixin, UserMixin):
         Index("ix_strategy_l2_parent_order", "level1_id", "is_deleted", "status", "sort_order", "id"),
         Index("uq_strategy_l2_parent_name_active", "level1_id", "name", unique=True,
               postgresql_where=text("NOT is_deleted"), sqlite_where=text("NOT is_deleted")),
+        Index("uq_strategy_l2_parent_code_active", "level1_id", "code", unique=True,
+              postgresql_where=text("NOT is_deleted AND code IS NOT NULL"),
+              sqlite_where=text("NOT is_deleted AND code IS NOT NULL")),
         {"comment": "二级策略表"},
     )
 
@@ -143,6 +154,7 @@ class StrategyL2Model(ModelMixin, UserMixin):
         index=True,
         comment="所属一级策略ID",
     )
+    code: Mapped[str | None] = mapped_column(String(50), default=None, nullable=True, comment="二级策略编号（如 L2-26-01）")
     name: Mapped[str] = mapped_column(String(500), nullable=False, comment="二级策略名称")
     annual_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="年度目标")
     q1_target: Mapped[str | None] = mapped_column(Text, default=None, nullable=True, comment="Q1目标")

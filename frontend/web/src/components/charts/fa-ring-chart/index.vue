@@ -12,11 +12,13 @@
 import type { EChartsOption } from "@/plugins/echarts";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { RingChartProps } from "@/types/component/chart";
+
+const { t } = useI18n();
 defineOptions({ name: "FaRingChart" });
 
 const props = withDefaults(defineProps<RingChartProps>(), {
   // 基础配置
-  height: useChartOps().chartHeight,
+  height: "260px",
   loading: false,
   isEmpty: false,
   colors: () => useChartOps().colors,
@@ -30,8 +32,8 @@ const props = withDefaults(defineProps<RingChartProps>(), {
 
   // 交互配置
   showTooltip: true,
-  showLegend: false,
-  legendPosition: "right",
+  showLegend: true,
+  legendPosition: "bottom",
 });
 
 // 使用新的图表组件抽象
@@ -41,7 +43,14 @@ const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } 
     checkEmpty: () => {
       return !props.data?.length || props.data.every((item) => item.value === 0);
     },
-    watchSources: [() => props.data, () => props.centerText],
+    watchSources: [
+      () => props.data,
+      () => props.centerText,
+      () => props.colors,
+      () => props.radius,
+      () => props.showLegend,
+      () => props.legendPosition,
+    ],
     generateOptions: (): EChartsOption => {
       // 根据图例位置计算环形图中心位置
       const getCenterPosition = (): [string, string] => {
@@ -67,10 +76,12 @@ const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } 
               formatter: "{b}: {c} ({d}%)",
             })
           : undefined,
-        legend: props.showLegend ? getLegendStyle(props.legendPosition) : undefined,
+        legend: props.showLegend
+          ? getLegendStyle(props.legendPosition, { type: "scroll" })
+          : undefined,
         series: [
           {
-            name: "数据占比",
+            name: t("shared.misc.ring.dataShare"),
             type: "pie",
             radius: props.radius,
             center: getCenterPosition(),

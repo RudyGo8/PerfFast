@@ -178,7 +178,7 @@ const visible = computed(() =>
 }
 
 .filter strong {
-  font-size: 20px;
+  font-size: var(--font-size-h2);
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--accent) 72%, var(--el-text-color-primary));
 }
@@ -266,7 +266,7 @@ summary {
   .filter {
     flex-direction: column;
     padding: 6px 0;
-    font-size: 12px;
+    font-size: var(--font-size-caption);
   }
 
   .rule-filters {

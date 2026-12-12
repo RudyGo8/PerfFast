@@ -4,7 +4,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard v-if="error" class="fa-card-xs mt-0" shadow="hover">
+    <FaCard v-if="error" class="mt-0">
       <ElResult
         icon="error"
         :title="t('module_perf.index.common.errorTitle')"
@@ -16,27 +16,14 @@
           }}</ElButton>
         </template>
       </ElResult>
-    </ElCard>
+    </FaCard>
 
     <template v-else>
-      <FaStatGroup
-        v-if="canViewSummary"
-        class="mb-3 shrink-0"
-        :title="t('module_perf.index.change.summaryTitle')"
-        :items="summaryCards"
-        @select="drillSummary"
-      />
-      <FaStatGroup
-        class="mb-3 shrink-0"
-        :title="t('module_perf.index.change.myApprovalTitle')"
-        :items="viewCards"
-        @select="handleTabChange"
-      />
-
       <FaSearchBar
         v-show="showSearchBar"
         ref="searchBarRef"
         v-model="searchForm"
+        class="mb-3 shrink-0"
         :items="searchItems"
         :span="4"
         :rules="searchBarRules"
@@ -48,7 +35,21 @@
         @search="handleSearchBarSearch"
       />
 
-      <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+      <FaStatGroup
+        v-if="canViewSummary"
+        class="mb-3 shrink-0"
+        :title="t('module_perf.index.change.summaryTitle')"
+        :items="summaryCards"
+        @select="drillSummary"
+      />
+      <FaStatGroup
+        class="mb-3 shrink-0"
+        :title="canViewSummary ? t('module_perf.index.change.myApprovalTitle') : undefined"
+        :items="viewCards"
+        @select="handleTabChange"
+      />
+
+      <FaCard class="fa-table-card" style="margin-top: 0">
         <FaTableHeader
           v-model:showSearchBar="showSearchBar"
           layout="search,refresh,fullscreen"
@@ -56,7 +57,9 @@
           @refresh="refreshData"
         >
           <template #left>
-            <b class="text-sm">{{ t("module_perf.index.change.title") }}</b>
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.index.library.total", { total: pagination.total }) }}
+            </span>
           </template>
         </FaTableHeader>
 
@@ -70,7 +73,7 @@
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
         />
-      </ElCard>
+      </FaCard>
     </template>
 
     <FaDrawer

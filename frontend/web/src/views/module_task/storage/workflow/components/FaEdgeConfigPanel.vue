@@ -3,7 +3,7 @@
     <div
       class="flex items-center justify-between px-4 py-3 font-semibold border-b border-(--el-border-color-lighter)"
     >
-      <span>传输配置</span>
+      <span>{{ t("module_task.workflow.edge.configTitle") }}</span>
       <ElButton type="text" class="p-1" @click="handleClose">
         <ElIcon><Close /></ElIcon>
       </ElButton>
@@ -37,15 +37,17 @@
       <div
         class="mt-3 rounded-lg border border-dashed border-(--el-border-color) bg-(--el-fill-color-lighter) px-3 py-2 text-xs text-(--el-text-color-secondary)"
       >
-        连线只定义传输方式；禁用后执行流程将跳过该连线。源文件 /
-        目录在执行流程时选择（节点可配置默认源目录），目标目录由目标节点的默认源目录决定。
+        {{ t("module_task.workflow.edge.tip1") }}
+        {{ t("module_task.workflow.edge.tip2") }}
       </div>
 
       <div
         class="flex gap-2 pt-4 border-t border-(--el-border-color-lighter) [&_.el-button]:flex-1"
       >
-        <ElButton type="primary" size="small" @click="handleSave">保存</ElButton>
-        <ElButton type="danger" size="small" @click="handleDelete">删除连线</ElButton>
+        <ElButton type="primary" size="small" @click="handleSave">{{ t("common.save") }}</ElButton>
+        <ElButton type="danger" size="small" @click="handleDelete">{{
+          t("module_task.workflow.edge.delete")
+        }}</ElButton>
       </div>
     </ElScrollbar>
   </div>
@@ -54,6 +56,8 @@
 <script setup lang="ts">
 import { Close, Share } from "@element-plus/icons-vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
+
+const { t } = useI18n();
 
 interface Props {
   edge?: Record<string, any>;
@@ -76,59 +80,73 @@ const formData = ref({
 
 const edgeColor = computed(() => formData.value.color);
 
-const sourceLabel = computed(() => props.edge?.data?.source_label || "源节点");
-const targetLabel = computed(() => props.edge?.data?.target_label || "目标节点");
+const sourceLabel = computed(
+  () => props.edge?.data?.source_label || t("module_task.workflow.label.sourceNode")
+);
+const targetLabel = computed(
+  () => props.edge?.data?.target_label || t("module_task.workflow.label.targetNode")
+);
 
 const edgeFormItems = computed(() => [
   {
-    label: "启用连线",
+    label: t("module_task.workflow.edge.enable"),
     key: "enabled",
     type: "switch",
     span: 24,
     props: {
-      activeText: "启用",
-      inactiveText: "禁用",
+      activeText: t("module_task.workflow.status.enabled"),
+      inactiveText: t("module_task.workflow.status.inactive"),
       activeValue: true,
       inactiveValue: false,
     },
   },
   {
-    label: "传输方式",
+    label: t("module_task.workflow.label.transferMode"),
     key: "transfer_mode",
     type: "radiogroup",
     span: 24,
     props: {
       options: [
-        { label: "流式传输", value: "stream" },
-        { label: "分片传输", value: "multipart" },
+        { label: t("module_task.workflow.mode.stream"), value: "stream" },
+        { label: t("module_task.workflow.mode.multipart"), value: "multipart" },
       ],
     },
   },
   {
-    label: "分片大小",
+    label: t("module_task.workflow.edge.partSize"),
     key: "multipart_part_size",
     type: "number",
     span: 24,
     hidden: formData.value.transfer_mode !== "multipart",
-    props: { min: 5, max: 5000, step: 1, placeholder: "MB，默认 50" },
+    props: {
+      min: 5,
+      max: 5000,
+      step: 1,
+      placeholder: t("module_task.workflow.edge.partSizePlaceholder"),
+    },
   },
   {
-    label: "并发线程",
+    label: t("module_task.workflow.edge.concurrency"),
     key: "multipart_concurrency",
     type: "number",
     span: 24,
     hidden: formData.value.transfer_mode !== "multipart",
-    props: { min: 1, max: 64, step: 1, placeholder: "默认 6" },
+    props: {
+      min: 1,
+      max: 64,
+      step: 1,
+      placeholder: t("module_task.workflow.edge.concurrencyPlaceholder"),
+    },
   },
   {
-    label: "连线颜色",
+    label: t("module_task.workflow.edge.color"),
     key: "color",
     type: "input",
     span: 24,
     placeholder: "",
   },
   {
-    label: "启用动画",
+    label: t("module_task.workflow.edge.animate"),
     key: "animated",
     type: "switch",
     span: 24,

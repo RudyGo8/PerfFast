@@ -11,7 +11,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard v-if="showSummaryRedirect" class="fa-card-xs mt-0" shadow="hover">
+    <FaCard v-if="showSummaryRedirect" class="mt-0">
       <ElResult
         icon="info"
         :title="t('module_perf.myContract.redirectTitle')"
@@ -23,7 +23,7 @@
           </ElButton>
         </template>
       </ElResult>
-    </ElCard>
+    </FaCard>
 
     <template v-else>
       <FaSearchBar
@@ -31,13 +31,12 @@
         :items="searchItems"
         :span="4"
         label-width="auto"
-        field-flex="0 1 14.5rem"
         :show-expand="false"
         @search="handleSearch"
         @reset="handleSearchReset"
       />
 
-      <ElCard class="fa-table-card">
+      <FaCard class="fa-table-card">
         <FaTableHeader
           v-model:columns="columnChecks"
           layout="refresh,size,columns"
@@ -70,7 +69,7 @@
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
         />
-      </ElCard>
+      </FaCard>
     </template>
 
     <PerfContractDetailDrawer

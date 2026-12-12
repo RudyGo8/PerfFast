@@ -21,7 +21,7 @@
             @reset="onResetSearch"
           />
 
-          <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+          <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
             <FaTableHeader
               v-model:columns="columnChecks"
               v-model:showSearchBar="showSearchBar"
@@ -47,7 +47,7 @@
               @pagination:size-change="handleSizeChange"
               @pagination:current-change="handleCurrentChange"
             />
-          </ElCard>
+          </FaCard>
         </div>
       </ElSplitterPanel>
 
@@ -127,6 +127,8 @@ import FaStatusTag from "@/components/display/fa-status-tag/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 
+const { t } = useI18n();
+
 defineOptions({
   name: "Dict",
   inheritAttrs: false,
@@ -150,18 +152,18 @@ const searchBarRules: Record<string, unknown> = {};
 
 const dictTypeSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "字典名称",
+    label: t("module_system.dict.label.name"),
     key: "dict_name",
     type: "input",
-    placeholder: "请输入字典名称",
+    placeholder: t("module_system.dict.form.namePlaceholder"),
     clearable: true,
     span: 8,
   },
   {
-    label: "字典类型",
+    label: t("module_system.dict.label.type"),
     key: "dict_type",
     type: "input",
-    placeholder: "请输入字典类型",
+    placeholder: t("module_system.dict.form.typePlaceholder"),
     clearable: true,
     span: 8,
   },
@@ -179,18 +181,21 @@ const detailFormData = ref<DictTable>({});
 
 const dictDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "字典名称", prop: "dict_name" },
-    { label: "字典类型", prop: "dict_type", slot: "dict_type" },
+    { label: t("module_system.dict.label.name"), prop: "dict_name" },
+    { label: t("module_system.dict.label.type"), prop: "dict_type", slot: "dict_type" },
     {
-      label: "状态",
+      label: t("module_system.dict.label.status"),
       prop: "status",
       tag: {
-        map: { "0": { type: "success", text: "启用" }, "1": { type: "danger", text: "停用" } },
+        map: {
+          "0": { type: "success", text: t("module_system.dict.status.enabled") },
+          "1": { type: "danger", text: t("module_system.dict.status.disabled") },
+        },
       },
     },
-    { label: "描述", prop: "description" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_system.dict.label.description"), prop: "description" },
+    { label: t("module_system.dict.label.createdTime"), prop: "created_time" },
+    { label: t("module_system.dict.label.updatedTime"), prop: "updated_time" },
   ];
 
 const formData = ref<DictForm>({
@@ -202,9 +207,15 @@ const formData = ref<DictForm>({
 });
 
 const rules = reactive({
-  dict_name: [{ required: true, message: "请输入字典名称", trigger: "blur" }],
-  dict_type: [{ required: true, message: "请选择字典类型", trigger: "blur" }],
-  status: [{ required: true, message: "请选择字典状态", trigger: "blur" }],
+  dict_name: [
+    { required: true, message: t("module_system.dict.form.namePlaceholder"), trigger: "blur" },
+  ],
+  dict_type: [
+    { required: true, message: t("module_system.dict.form.typeRequired"), trigger: "blur" },
+  ],
+  status: [
+    { required: true, message: t("module_system.dict.form.statusRequired"), trigger: "blur" },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -232,7 +243,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = use
   detailApi: DictAPI.detailDictType,
   createApi: DictAPI.createDictType,
   updateApi: DictAPI.updateDictType,
-  titles: { create: "新增字典", update: "修改字典", detail: "字典详情" },
+  titles: {
+    create: t("module_system.dict.dialog.create"),
+    update: t("module_system.dict.dialog.update"),
+    detail: t("module_system.dict.dialog.detail"),
+  },
   detailFormData,
   onCreateSuccess: async () => {
     await refreshCreate();
@@ -259,30 +274,30 @@ async function handleAdd() {
 
 const dictDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "字典名称",
+    label: t("module_system.dict.label.name"),
     key: "dict_name",
     type: "input",
-    props: { placeholder: "请输入字典名称", maxlength: 50 },
+    props: { placeholder: t("module_system.dict.form.namePlaceholder"), maxlength: 50 },
   },
   {
-    label: "字典类型",
+    label: t("module_system.dict.label.type"),
     key: "dict_type",
     type: "input",
-    props: { placeholder: "请输入字典类型", maxlength: 50 },
+    props: { placeholder: t("module_system.dict.form.typePlaceholder"), maxlength: 50 },
   },
   {
-    label: "状态",
+    label: t("module_system.dict.label.status"),
     key: "status",
     type: "radiogroup",
     props: {
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_system.dict.status.enabled"), value: 0 },
+        { label: t("module_system.dict.status.disabled"), value: 1 },
       ],
     },
   },
   {
-    label: "描述",
+    label: t("module_system.dict.label.description"),
     key: "description",
     type: "input",
     props: {
@@ -290,7 +305,7 @@ const dictDialogFormItems = computed<FormItem[]>(() => [
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.dict.form.descPlaceholder"),
     },
   },
 ]);
@@ -318,11 +333,21 @@ const {
       page_size: 10,
     },
     columnsFactory: resolveStatusColumns<DictTable>(() => [
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "dict_name", label: "字典名称", minWidth: 100, showOverflowTooltip: true },
+      {
+        type: "globalIndex",
+        width: 56,
+        label: t("module_system.dict.label.index"),
+        align: "right",
+      },
+      {
+        prop: "dict_name",
+        label: t("module_system.dict.label.name"),
+        minWidth: 100,
+        showOverflowTooltip: true,
+      },
       {
         prop: "dict_type",
-        label: "字典类型",
+        label: t("module_system.dict.label.type"),
         minWidth: 120,
         showOverflowTooltip: true,
         formatter: (row: DictTable) =>
@@ -330,7 +355,7 @@ const {
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.dict.label.status"),
         width: 80,
         formatter: (row: DictTable) =>
           h(ElSwitch, {
@@ -345,7 +370,7 @@ const {
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.dict.label.actions"),
         width: 180,
         fixed: "right",
         align: "center",
@@ -391,7 +416,7 @@ function onResetSearch() {
 }
 
 async function handleOpenDictTypeDetail(id: number) {
-  dialogVisible.title = "字典详情";
+  dialogVisible.title = t("module_system.dict.dialog.detail");
   dialogVisible.type = "detail";
   const res = await DictAPI.detailDictType(id);
   const data = (res.data?.data ?? {}) as DictTable;
@@ -403,14 +428,14 @@ function buildDictRowActions(row: DictTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.dict.action.detail"),
       artType: "view",
       perm: "module_system:dict_type:detail",
       run: () => void handleOpenDictTypeDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_system:dict_type:update",
@@ -418,7 +443,7 @@ function buildDictRowActions(row: DictTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:dict_type:delete",
@@ -438,7 +463,7 @@ function formatDictOperationCell(row: DictTable) {
 
 async function deleteDictTypeRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.dict.msg.deleteConfirm", { name }));
     await DictAPI.deleteDictType([id]);
     dictStore.clearDictData();
     const dictTypes = Object.keys(dictStore.dictData);

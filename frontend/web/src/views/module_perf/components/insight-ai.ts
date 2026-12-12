@@ -1,5 +1,13 @@
 import type { ContractAiCheck } from "@/api/module_perf/contract-ai";
-import type { AnalyticsReport } from "@/api/module_perf/analytics-ai";
+import type {
+  AnalyticsOverview,
+  AnalyticsReport,
+  AnalyticsRisk,
+  AnalyticsRuleResult,
+} from "@/api/module_perf/analytics-ai";
+import { $t } from "@/locales";
+
+const t = $t;
 
 export type TagType = "success" | "warning" | "danger" | "info" | "primary";
 
@@ -59,7 +67,8 @@ export function reportToMarkdown(report: AnalyticsReport, allScopeLabel: string)
         ""
       );
     }
-    if (section.source) lines.push(`_来源：${section.source}_`, "");
+    if (section.source)
+      lines.push(t("module_perf.insightAi.markdown.sourceLine", { source: section.source }), "");
   }
   for (const table of report.tables) {
     lines.push(`## ${table.title}`, "");
@@ -70,10 +79,122 @@ export function reportToMarkdown(report: AnalyticsReport, allScopeLabel: string)
     }
     lines.push("");
   }
-  lines.push(`_数据快照 ${report.scope.data_version}；规则 ${report.scope.rule_version}_`);
+  lines.push(
+    t("module_perf.insightAi.markdown.footer", {
+      dataVersion: report.scope.data_version,
+      ruleVersion: report.scope.rule_version,
+    })
+  );
   return lines.join("\n");
 }
 
 export function checkAsRule(check: ContractAiCheck) {
   return { ...check, name: check.label, facts: [check.detail, check.basis].filter(Boolean) };
+}
+
+/* ==================== 工作台「AI 智能洞察」简报 ==================== */
+
+export interface InsightMetric {
+  key: string;
+  label: string;
+  value: number | string | null;
+  tone?: "primary" | "success" | "warning" | "danger" | "info";
+}
+
+export interface InsightAction {
+  code: string;
+  text: string;
+  route: string;
+}
+
+const RISK_RANK: Record<string, number> = { fail: 0, warn: 1, unassessed: 2, pass: 3 };
+const SEVERITY_RANK: Record<string, number> = { fail: 0, warn: 1, info: 2 };
+
+/** 简报里的风险图标：失败、提示、未评估分三档，沿用规则状态。 */
+export function riskIcon(status: string): string {
+  return status === "fail"
+    ? "ri:error-warning-line"
+    : status === "warn"
+      ? "ri:alert-line"
+      : "ri:information-line";
+}
+
+/**
+ * 重点风险：只取未通过项，按失败 → 提示 → 未评估排序；
+ * 同一状态内再按严重级别排序，保证阻断性问题先出现。
+ */
+export function briefRisks(risk: AnalyticsRisk | null, limit = 5): AnalyticsRuleResult[] {
+  if (!risk) return [];
+  return [...risk.results]
+    .filter((item) => item.status !== "pass")
+    .sort(
+      (a, b) =>
+        (RISK_RANK[a.status] ?? 9) - (RISK_RANK[b.status] ?? 9) ||
+        (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9)
+    )
+    .slice(0, limit);
+}
+
+/** 规则编号 → 可跳转的业务页面；没有对应页面时不给链接，避免跳到无关模块。 */
+const RISK_ROUTE_RULES: ReadonlyArray<[RegExp, string]> = [
+  [
+    /^perf-(anomaly:|result-present|rule-config|target-miss|score-decline|trend-uncomparable)/,
+    "ModulePerfPerfSummary",
+  ],
+  [/^perf-(status-missing|status-pending|progress-lag)/, "ModulePerfAssessmentSchedule"],
+  [/^perf-(evidence-gap|data-quality)/, "ModulePerfDataQuality"],
+  [/^perf-self-review-diff/, "ModulePerfScoreReview"],
+  [/^perf-strategy-unlinked/, "ModulePerfQuarterlyTracking"],
+];
+
+export function riskRoute(code: string): string {
+  return RISK_ROUTE_RULES.find(([pattern]) => pattern.test(code))?.[1] ?? "";
+}
+
+/** 行动建议：取规则给出的确定性建议，按严重程度去重，同类建议只保留一条。 */
+export function briefActions(risk: AnalyticsRisk | null, limit = 3): InsightAction[] {
+  const seen = new Set<string>();
+  const actions: InsightAction[] = [];
+  for (const item of briefRisks(risk, 8)) {
+    const text = item.suggestion.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    actions.push({ code: item.code, text, route: riskRoute(item.code) });
+    if (actions.length >= limit) break;
+  }
+  return actions;
+}
+
+/** 简报指标卡：数据缺失保持 null，由界面显示占位符，不用 0 冒充。 */
+export function briefMetrics(
+  overview: AnalyticsOverview | null,
+  risk: AnalyticsRisk | null,
+  signingRate: number | null,
+  labels: { score: string; signing: string; missing: string; failed: string }
+): InsightMetric[] {
+  return [
+    {
+      key: "score",
+      label: labels.score,
+      value: overview?.scores.comprehensive.average ?? null,
+    },
+    {
+      key: "signing",
+      label: labels.signing,
+      value: signingRate == null ? null : `${signingRate}%`,
+      tone: "success",
+    },
+    {
+      key: "missing",
+      label: labels.missing,
+      value: overview ? overview.counts.missing : null,
+      tone: "warning",
+    },
+    {
+      key: "failed",
+      label: labels.failed,
+      value: risk ? (risk.summary.fail ?? 0) : null,
+      tone: "danger",
+    },
+  ];
 }

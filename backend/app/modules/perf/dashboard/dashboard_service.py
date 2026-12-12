@@ -17,6 +17,8 @@
 - 合约数：`biz_contract` 当前周期内全部合约数（含草稿，与合约总表同口径，按 MODULE_CONTRACT 范围过滤）；
 - 待评分：`biz_score_review` 当前周期内未 `finalized` 的记录数（同范围过滤）。
   两者都按真实表统计；当前周期无数据时返回 0 而不是假值（旧系统此处是硬编码 mock，见看板 §3.1 D9）。
+- 评价完成率：`biz_perf_summary` 当前周期、当前身份可见范围内的部门行，
+  状态属于 `EVALUATED_SUMMARY_STATUSES` 记为已生效（与智析概览共用同一查询与计数）。
 """
 
 from collections import Counter
@@ -33,6 +35,7 @@ from app.config.setting import settings
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.analytics_ai.context import load_summary_rows, status_counts
 from app.modules.perf.approval.model import ApprovalInstanceModel
 from app.modules.perf.constants import (
     APPROVAL_APPROVED,
@@ -207,7 +210,7 @@ class DashboardService:
         workbench = await self._load_workbench(
             self.db, period_id, period_code, role_codes
         )
-        overdue, signing_rate = self._kpi_from_workbench(workbench)
+        overdue, signing_rate, evaluation_rate = self._kpi_from_workbench(workbench)
 
         kpis = [
             KpiItemSchema(key="my_todos", label="我的待办", value=todo_total, unit="项"),
@@ -217,6 +220,9 @@ class DashboardService:
             KpiItemSchema(key="overdue", label="逾期任务", value=overdue, unit="项"),
             KpiItemSchema(
                 key="signing_rate", label="合约签约率", value=signing_rate, unit="%"
+            ),
+            KpiItemSchema(
+                key="evaluation_rate", label="评价完成率", value=evaluation_rate, unit="%"
             ),
         ]
 
@@ -387,6 +393,11 @@ class DashboardService:
                 if review_scope is not None:
                     query = query.where(ScoreReviewModel.dept_id.in_(review_scope))
                 result.admin.score_status = self._distribution(await db.scalars(query))
+                counts = status_counts(
+                    await load_summary_rows(self.auth, db, period_id=period_id)
+                )
+                result.admin.evaluation_total = counts.total
+                result.admin.evaluation_effective = counts.effective
             return result
 
         result.personal = WorkbenchPersonalSchema()
@@ -554,9 +565,8 @@ class DashboardService:
         """当前用户待办列表；`total` 为未截断总数，`limit` 只截断明细。"""
         self._require_user_id()
         role_codes = await get_user_role_codes(self.auth, self.db)
-        total, items = await self._load_todos(
-            self.db, limit=limit, role_codes=role_codes
-        )
+        inbox = InboxService(self.auth, self.db, role_codes=role_codes)
+        total, items = await self._load_todos(inbox, limit=limit)
         return TodoListSchema(total=total, items=items)
 
     def _require_user_id(self) -> int:
@@ -657,6 +667,7 @@ class DashboardService:
                 dept_name=item.dept_name or "",
                 status_label=item.status_label,
                 submitted_at=item.submitted_at,
+                category="approval" if item.instance_id is not None else "other",
             )
             for item in page.items
         ]
@@ -665,19 +676,25 @@ class DashboardService:
     @staticmethod
     def _kpi_from_workbench(
         workbench: WorkbenchSchema,
-    ) -> tuple[int | None, float | None]:
-        """从工作台统计派生「逾期任务」和「合约签约率」；无统计口径时返回 None。
+    ) -> tuple[int | None, float | None, float | None]:
+        """从工作台统计派生「逾期任务」「合约签约率」「评价完成率」；无统计口径时返回 None。
 
-        签约率按当前身份可见的签约范围合计计算（已签约 / 合约数），
-        与部门签约进度图同源；没有该口径（个人视图或未授权）时不臆造数值。
+        签约率按当前身份可见的签约范围合计计算（已签约 / 合约数），与部门签约进度图同源；
+        评价完成率 = 已生效部门 / 本周期纳入统计的部门，与智析概览同源；
+        没有该口径（个人视图或未授权）时不臆造数值。
         """
         stats = workbench.admin
         if stats is None:
-            return None, None
+            return None, None, None
         signing = stats.dept_signing
         rate: float | None = None
         if signing is not None:
             total = sum(row.total for row in signing)
             signed = sum(row.signed for row in signing)
             rate = round(signed * 100 / total, 1) if total else 0.0
-        return stats.overdue_schedule, rate
+        evaluation: float | None = None
+        if stats.evaluation_total:
+            evaluation = round(
+                (stats.evaluation_effective or 0) * 100 / stats.evaluation_total, 1
+            )
+        return stats.overdue_schedule, rate, evaluation

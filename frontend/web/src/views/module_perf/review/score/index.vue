@@ -6,9 +6,9 @@
 -->
 <template>
   <div class="review-page score-page">
-    <FaCard compact class="toolbar">
-      <div class="toolbar-left">
-        <ElSelect v-model="periodCode" class="toolbar-select" :loading="optionsLoading">
+    <FaSearchBar class="shrink-0" :items="searchItems" :show-search="false" :show-reset="false">
+      <template #period_code>
+        <ElSelect v-model="periodCode" :loading="optionsLoading">
           <ElOption
             v-for="item in periods"
             :key="item.period_code"
@@ -16,7 +16,9 @@
             :value="item.period_code"
           />
         </ElSelect>
-        <ElSelect v-model="statusFilter" class="toolbar-select">
+      </template>
+      <template #status_filter>
+        <ElSelect v-model="statusFilter">
           <ElOption
             v-for="option in statusOptions"
             :key="option.value"
@@ -24,25 +26,28 @@
             :value="option.value"
           />
         </ElSelect>
+      </template>
+      <template #keyword>
         <ElInput
           v-model="keyword"
           clearable
-          class="toolbar-search"
           :placeholder="t('module_perf.scoreReview.searchPlaceholder')"
           @keyup.enter="loadList"
           @clear="loadList"
         />
-      </div>
-      <ElButton
-        plain
-        :icon="Download"
-        :loading="exporting"
-        :disabled="loading || !list.length"
-        @click="handleExport"
-      >
-        {{ t("module_perf.scoreReview.export") }}
-      </ElButton>
-    </FaCard>
+      </template>
+      <template #actions>
+        <ElButton
+          plain
+          :icon="Download"
+          :loading="exporting"
+          :disabled="loading || !list.length"
+          @click="handleExport"
+        >
+          {{ t("module_perf.scoreReview.export") }}
+        </ElButton>
+      </template>
+    </FaSearchBar>
 
     <div class="split-layout">
       <FaCard class="panel">
@@ -69,7 +74,7 @@
           <div v-else-if="!loading && list.length === 0" class="empty-cell">
             {{ t("module_perf.scoreReview.emptyList") }}
           </div>
-          <table v-else>
+          <FaMatrixTable v-else>
             <thead>
               <tr>
                 <th>{{ t("module_perf.scoreReview.col.dept") }}</th>
@@ -157,7 +162,7 @@
                 </td>
               </tr>
             </tbody>
-          </table>
+          </FaMatrixTable>
         </div>
       </FaCard>
 
@@ -187,15 +192,17 @@
               }}</strong></span
             >
             <span
-              >{{ t("module_perf.scoreReview.indicatorCount") }}：<strong
-                >{{ activeItem.indicators.length }} 项</strong
-              ></span
+              >{{ t("module_perf.scoreReview.indicatorCount") }}：<strong>{{
+                t("module_perf.scoreReview.indicatorCountValue", {
+                  count: activeItem.indicators.length,
+                })
+              }}</strong></span
             >
           </div>
 
           <div class="detail-section-title">{{ t("module_perf.scoreReview.indicatorTitle") }}</div>
           <div class="detail-table-wrap">
-            <table>
+            <FaMatrixTable>
               <thead>
                 <tr>
                   <th>{{ t("module_perf.scoreReview.detailCol.code") }}</th>
@@ -230,7 +237,7 @@
                   <td class="muted">{{ item.initial_comment || "—" }}</td>
                 </tr>
               </tbody>
-            </table>
+            </FaMatrixTable>
             <div v-if="!activeItem.indicators.length" class="empty-cell">
               {{ t("module_perf.scoreReview.noIndicators") }}
             </div>
@@ -286,6 +293,7 @@ import PerfReviewAPI, {
   type PerfCalibrationQuery,
 } from "@/api/module_perf/review";
 import { useReviewOptions } from "../useReviewOptions";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -306,6 +314,11 @@ const {
 const periodCode = ref("");
 const statusFilter = ref("all");
 const keyword = ref("");
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period_code", label: t("module_perf.scoreReview.filterPeriod") },
+  { key: "status_filter", label: t("module_perf.scoreReview.filterStatus") },
+  { key: "keyword", label: t("module_perf.scoreReview.keywordLabel") },
+]);
 const initialized = ref(false);
 const list = ref<PerfCalibrationItem[]>([]);
 const activeId = ref<number>();
@@ -419,7 +432,7 @@ async function handleExport() {
       keyword: keyword.value || undefined,
     });
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-    download.saveAs(new Blob([res.data]), `经营合约校准表_${stamp}.xlsx`);
+    download.saveAs(new Blob([res.data]), t("module_perf.scoreReview.exportFileName", { stamp }));
     ElMessage.success(t("module_perf.scoreReview.exportSuccess"));
   } catch {
     ElMessage.error(t("module_perf.scoreReview.exportFailed"));
@@ -448,29 +461,6 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.toolbar-left {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.toolbar-select {
-  width: 180px;
-}
-
-.toolbar-search {
-  width: 220px;
-}
-
 .split-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
@@ -500,7 +490,7 @@ watch(keyword, () => {
 }
 
 .muted {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -508,34 +498,8 @@ watch(keyword, () => {
   overflow-x: auto;
 }
 
-table {
-  width: 100%;
-  font-size: 13px;
-  border-collapse: collapse;
-}
-
-th {
-  padding: 10px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  text-align: left;
-  white-space: nowrap;
-  background: var(--review-header);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
-}
-
-td {
-  padding: 9px 10px;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
 tbody tr {
   cursor: pointer;
-}
-
-tbody tr:hover td {
-  background: var(--review-header);
 }
 
 tbody tr.row-active td {
@@ -563,7 +527,7 @@ tbody tr.row-active td {
 }
 
 .final-score {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   color: var(--review-blue);
 }
 
@@ -605,7 +569,7 @@ tbody tr.row-active td {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
 }
 
@@ -614,13 +578,13 @@ tbody tr.row-active td {
 }
 
 .score-box .k {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
 .score-box .v {
   margin-top: 3px;
-  font-size: 20px;
+  font-size: var(--font-size-h2);
   font-weight: 700;
 }
 
@@ -634,7 +598,7 @@ tbody tr.row-active td {
 
 .detail-section-title {
   margin: 12px 0 8px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   font-weight: 600;
 }
 
@@ -647,7 +611,7 @@ tbody tr.row-active td {
 .tag {
   display: inline-block;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   white-space: nowrap;
   border-radius: 4px;

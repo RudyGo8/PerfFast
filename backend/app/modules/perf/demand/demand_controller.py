@@ -24,6 +24,8 @@ from .demand_schema import (
     DemandEvidenceSchema,
     DemandHistorySchema,
     DemandProgressSchema,
+    DwTableCreateSchema,
+    DwTableOutSchema,
 )
 from .demand_service import DataDemandService
 
@@ -93,9 +95,9 @@ async def assign_demand_controller(
 async def get_demand_progress_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    period_code: Annotated[str | None, Query(max_length=20, description="周期编码；为空取当前周期")] = None,
+    search: Annotated[DataDemandQueryParam, Query(description="与列表相同的筛选条件；周期为空取当前周期")],
 ) -> JSONResponse:
-    result: DemandProgressSchema = await DataDemandService(auth, db).progress(period_code=period_code)
+    result: DemandProgressSchema = await DataDemandService(auth, db).progress(search=search)
     return SuccessResponse(data=result, msg="查询数据需求进度成功")
 
 
@@ -124,3 +126,45 @@ async def get_demand_evidence_controller(
         period_code=period_code, dept_id=dept_id, index_uuid=index_uuid, index_id=index_id, index_name=index_name,
     )
     return SuccessResponse(data=result, msg="查询数据合集证据成功")
+
+
+@DemandRouter.delete("/delete/{id}", summary="删除数据单据", response_model=ResponseSchema[None])
+async def delete_demand_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:delete"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="数据需求ID", ge=1)],
+) -> JSONResponse:
+    """运营删除误建单据（逻辑删除并留痕）。"""
+    await DataDemandService(auth, db).delete(id=id)
+    return SuccessResponse(msg="删除数据单据成功")
+
+
+@DemandRouter.get("/dw-tables", summary="查询数仓表目录", response_model=ResponseSchema[list[DwTableOutSchema]])
+async def get_dw_table_list_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    result: list[DwTableOutSchema] = await DataDemandService(auth, db).dw_tables()
+    return SuccessResponse(data=result, msg="查询数仓表目录成功")
+
+
+@DemandRouter.post(
+    "/dw-tables", status_code=status.HTTP_201_CREATED, summary="新增数仓表目录", response_model=ResponseSchema[DwTableOutSchema]
+)
+async def create_dw_table_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[DwTableCreateSchema, Body(description="数仓表目录参数")],
+) -> JSONResponse:
+    result: DwTableOutSchema = await DataDemandService(auth, db).dw_table_create(data=data)
+    return SuccessResponse(data=result, msg="新增数仓表目录成功")
+
+
+@DemandRouter.delete("/dw-tables/{id}", summary="移除数仓表目录", response_model=ResponseSchema[None])
+async def delete_dw_table_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:demand:edit"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(description="目录条目ID", ge=1)],
+) -> JSONResponse:
+    await DataDemandService(auth, db).dw_table_delete(id=id)
+    return SuccessResponse(msg="移除数仓表目录成功")

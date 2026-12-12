@@ -14,6 +14,7 @@ import hb from "@imgs/ceremony/hb.png";
 import sd from "@imgs/ceremony/sd.png";
 import yd from "@imgs/ceremony/yd.png";
 import type { FestivalConfig } from "@/types/config";
+import { $t } from "@/locales";
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");
@@ -72,7 +73,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: yd,
     count: 5,
     fireworkInterval: 900,
-    scrollText: "🎊 元旦快乐！新的一年，愿交付顺利、迭代省心。",
+    scrollText: $t("shared.config.festival.newYear"),
   },
   {
     name: "中国人民警察节",
@@ -80,7 +81,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 10,
     image: yd,
     count: 3,
-    scrollText: "👮 人民警察节，向守护平安的人们致敬。",
+    scrollText: $t("shared.config.festival.policeDay"),
   },
   {
     name: "情人节",
@@ -89,7 +90,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: hb,
     count: 4,
     fireworkInterval: 1000,
-    scrollText: "💗 情人节快乐，感谢与你并肩写代码、扛上线。",
+    scrollText: $t("shared.config.festival.valentine"),
   },
   {
     name: "妇女节",
@@ -97,7 +98,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 8,
     image: yd,
     count: 3,
-    scrollText: "🌷 节日快乐，致敬每一位闪光的你。",
+    scrollText: $t("shared.config.festival.womensDay"),
   },
   {
     name: "植树节",
@@ -105,7 +106,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 12,
     image: yd,
     count: 3,
-    scrollText: "🌳 植树节，愿代码像小树一样扎根生长、枝繁叶茂。",
+    scrollText: $t("shared.config.festival.arborDay"),
   },
   {
     name: "消费者权益日",
@@ -113,7 +114,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 15,
     image: yd,
     count: 3,
-    scrollText: "🛡️ 诚信交付、透明沟通，做值得信赖的系统与服务。",
+    scrollText: $t("shared.config.festival.consumerRightsDay"),
   },
   {
     name: "愚人节",
@@ -121,7 +122,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 1,
     image: yd,
     count: 3,
-    scrollText: "😜 愚人节开心一下～线上变更请以发布单为准哦。",
+    scrollText: $t("shared.config.festival.aprilFools"),
   },
   {
     name: "清明节",
@@ -131,7 +132,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: yd,
     count: 3,
     fireworkInterval: 1100,
-    scrollText: "🌿 清明安康，春风遥寄思念；出行与发布请注意安全。",
+    scrollText: $t("shared.config.festival.qingming"),
   },
   {
     name: "世界地球日",
@@ -139,7 +140,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 22,
     image: yd,
     count: 3,
-    scrollText: "🌍 地球日，绿色运维、节约资源，从每一次构建与发布做起。",
+    scrollText: $t("shared.config.festival.earthDay"),
   },
   {
     name: "世界读书日",
@@ -147,7 +148,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 23,
     image: yd,
     count: 3,
-    scrollText: "📖 读书日，文档与注释也是团队的财富～",
+    scrollText: $t("shared.config.festival.worldBookDay"),
   },
   {
     name: "劳动节",
@@ -157,7 +158,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: yd,
     count: 4,
     fireworkInterval: 1000,
-    scrollText: "🛠️ 劳动节快乐！劳逸结合，迭代与健康都要照顾好。",
+    scrollText: $t("shared.config.festival.laborDay"),
   },
   {
     name: "青年节",
@@ -165,7 +166,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 4,
     image: yd,
     count: 3,
-    scrollText: "🎓 青年节快乐，保持好奇与折腾的勇气。",
+    scrollText: $t("shared.config.festival.youthDay"),
   },
   {
     name: "护士节",
@@ -173,7 +174,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 12,
     image: yd,
     count: 3,
-    scrollText: "💉 国际护士节，致敬白衣天使与每一位守护健康的人。",
+    scrollText: $t("shared.config.festival.nursesDay"),
   },
   {
     name: "儿童节",
@@ -181,7 +182,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 1,
     image: yd,
     count: 4,
-    scrollText: "🎈 儿童节快乐，愿童心常在、Bug 少见。",
+    scrollText: $t("shared.config.festival.childrensDay"),
   },
   {
     name: "世界环境日",
@@ -189,7 +190,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 5,
     image: yd,
     count: 3,
-    scrollText: "🌱 环境日，绿色机房、高效能耗，可持续迭代。",
+    scrollText: $t("shared.config.festival.environmentDay"),
   },
   {
     name: "建党节",
@@ -198,7 +199,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: hb,
     count: 4,
     fireworkInterval: 950,
-    scrollText: "🎖️ 不忘初心，牢记使命，祝伟大的党生日快乐。",
+    scrollText: $t("shared.config.festival.cpcFoundingDay"),
   },
   {
     name: "建军节",
@@ -206,7 +207,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 1,
     image: hb,
     count: 4,
-    scrollText: "⭐ 八一建军节，致敬人民子弟兵与默默守护的你们。",
+    scrollText: $t("shared.config.festival.armyDay"),
   },
   {
     name: "全民健身日",
@@ -214,7 +215,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 8,
     image: yd,
     count: 3,
-    scrollText: "🏃 全民健身日，久坐记得拉伸，健康才是最长迭代。",
+    scrollText: $t("shared.config.festival.fitnessDay"),
   },
   {
     name: "中国人民抗日战争胜利纪念日",
@@ -222,7 +223,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 3,
     image: hb,
     count: 4,
-    scrollText: "🇨🇳 铭记胜利，珍爱和平；吾辈当自强，系统当稳健。",
+    scrollText: $t("shared.config.festival.victoryDay"),
   },
   {
     name: "教师节",
@@ -230,7 +231,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 10,
     image: yd,
     count: 3,
-    scrollText: "📚 教师节快乐，感谢传道授业与代码 Review～",
+    scrollText: $t("shared.config.festival.teachersDay"),
   },
   {
     name: "九一八事变纪念日",
@@ -239,7 +240,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: "",
     count: 3,
     skipFireworks: true,
-    scrollText: "铭记历史、缅怀先烈。勿忘国耻，吾辈自强。（本日仅展示提示，不播放礼花）",
+    scrollText: $t("shared.config.festival.mukdenIncident"),
   },
   {
     name: "烈士纪念日",
@@ -248,7 +249,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: "",
     count: 3,
     skipFireworks: true,
-    scrollText: "人民英雄永垂不朽。缅怀先烈，砥砺前行。（本日仅展示提示，不播放礼花）",
+    scrollText: $t("shared.config.festival.martyrsDay"),
   },
   {
     name: "国庆节",
@@ -258,7 +259,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: hb,
     count: 6,
     fireworkInterval: 850,
-    scrollText: "🇨🇳 国庆快乐！祝祖国繁荣昌盛，祝你的系统稳如磐石。",
+    scrollText: $t("shared.config.festival.nationalDay"),
   },
   {
     name: "程序员节",
@@ -267,7 +268,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: yd,
     count: 5,
     fireworkInterval: 900,
-    scrollText: "💻 1024 程序员节快乐！少 Bug、多睡眠，Git 永不冲突～",
+    scrollText: $t("shared.config.festival.programmersDay"),
   },
   {
     name: "万圣节",
@@ -275,7 +276,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 31,
     image: sd,
     count: 3,
-    scrollText: "🎃 Halloween～夜间发布记得多留一道检查。",
+    scrollText: $t("shared.config.festival.halloween"),
   },
   {
     name: "双十一",
@@ -283,7 +284,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 11,
     image: hb,
     count: 4,
-    scrollText: "🛒 双十一购物愉快～理性消费，库存与订单接口要顶住峰值哦。",
+    scrollText: $t("shared.config.festival.doubleEleven"),
   },
   {
     name: "国家宪法日",
@@ -291,7 +292,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 4,
     image: yd,
     count: 3,
-    scrollText: "📜 国家宪法日，法治同行，合规上线。",
+    scrollText: $t("shared.config.festival.constitutionDay"),
   },
   {
     name: "国家公祭日",
@@ -300,7 +301,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: "",
     count: 3,
     skipFireworks: true,
-    scrollText: "勿忘历史，祈愿和平。缅怀南京大屠杀遇难同胞。（本日仅展示提示，不播放礼花）",
+    scrollText: $t("shared.config.festival.nationalMemorialDay"),
   },
   {
     name: "平安夜",
@@ -309,7 +310,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     image: sd,
     count: 4,
     fireworkInterval: 950,
-    scrollText: "🍎 平安夜安康，今晚值班的同学辛苦了。",
+    scrollText: $t("shared.config.festival.christmasEve"),
   },
   {
     name: "圣诞节",
@@ -317,7 +318,7 @@ const BUILTIN_SOLAR_RULES: SolarRule[] = [
     day: 25,
     image: sd,
     count: 4,
-    scrollText: "🎄 Merry Christmas！愿温暖与发布一样准时送达。",
+    scrollText: $t("shared.config.festival.christmas"),
   },
 ];
 
@@ -333,7 +334,7 @@ function buildDynamicSolarFestivals(year: number): FestivalConfig[] {
       day: motherDay,
       image: hb,
       count: 3,
-      scrollText: "💐 母亲节快乐，感谢每一份牵挂与支持。",
+      scrollText: $t("shared.config.festival.mothersDay"),
     },
     {
       name: "父亲节",
@@ -341,7 +342,7 @@ function buildDynamicSolarFestivals(year: number): FestivalConfig[] {
       day: fatherDay,
       image: hb,
       count: 3,
-      scrollText: "👔 父亲节快乐，沉默的爱与可靠的后端一样珍贵。",
+      scrollText: $t("shared.config.festival.fathersDay"),
     },
     {
       name: "感恩节",
@@ -350,7 +351,7 @@ function buildDynamicSolarFestivals(year: number): FestivalConfig[] {
       image: yd,
       count: 3,
       fireworkInterval: 1000,
-      scrollText: "🦃 感恩节，感谢并肩的同事与用户信任。",
+      scrollText: $t("shared.config.festival.thanksgiving"),
     },
   ];
 

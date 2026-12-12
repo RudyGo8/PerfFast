@@ -3,7 +3,7 @@
     <!-- 导入弹窗 -->
     <FaDialog
       v-model="importModalVisible"
-      :title="props.title"
+      :title="dialogTitle"
       :width="props.width"
       dialog-class="crud-embed-dialog"
       modal-class="crud-embed-dialog"
@@ -31,14 +31,14 @@
             >
               <ElIcon class="el-icon--upload"><UploadFilled /></ElIcon>
               <div class="el-upload__text">
-                {{ props.dropText || "将文件拖到此处，或" }}
-                <em>{{ props.browseText || "点击上传" }}</em>
+                {{ props.dropText || t("shared.modal.dropText") }}
+                <em>{{ props.browseText || t("shared.modal.browseText") }}</em>
               </div>
               <template #tip>
                 <div class="el-upload__tip flex flex-wrap gap-2">
-                  <ElText v-if="props.note" type="warning" class="mx-1">{{ props.note }}</ElText>
-                  <ElText v-if="props.fileTypeWarning" type="danger" class="mx-1">
-                    {{ props.fileTypeWarning }}
+                  <ElText v-if="noteText" type="warning" class="mx-1">{{ noteText }}</ElText>
+                  <ElText v-if="fileTypeWarningText" type="danger" class="mx-1">
+                    {{ fileTypeWarningText }}
                   </ElText>
                   <ElLink
                     v-if="props.showTemplateDownload"
@@ -49,7 +49,9 @@
                     @click="handleDownloadTemplate"
                   >
                     <ElIcon class="text-base"><Download /></ElIcon>
-                    <span>{{ props.templateDownloadText || "下载模板" }}</span>
+                    <span>{{
+                      props.templateDownloadText || t("shared.modal.downloadTemplate")
+                    }}</span>
                   </ElLink>
                 </div>
               </template>
@@ -59,14 +61,16 @@
       </ElScrollbar>
       <template #footer>
         <div :style="'padding-right: var(--el-dialog-padding-primary)'">
-          <ElButton @click="handleClose">{{ props.cancelButtonText || "取 消" }}</ElButton>
+          <ElButton @click="handleClose">{{
+            props.cancelButtonText || t("shared.modal.cancel")
+          }}</ElButton>
           <ElButton
             type="primary"
             :disabled="importFormData.files.length === 0 || props.loading"
             :loading="props.loading"
             @click="handleUpload"
           >
-            {{ props.confirmButtonText || "确 定" }}
+            {{ props.confirmButtonText || t("shared.modal.confirm") }}
           </ElButton>
         </div>
       </template>
@@ -179,20 +183,26 @@ interface Props {
   loading?: boolean;
 }
 
+const { t } = useI18n();
+
 // 定义props
 const props = withDefaults(defineProps<Props>(), {
-  title: "导入数据",
   width: "600px",
   maxHeight: "60vh",
   accept:
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel",
   limit: 1,
   showTemplateDownload: true,
-  note: "注意事项：",
-  fileTypeWarning: "格式为*.xlsx / *.xls，文件不超过 5MB",
   uploadFileName: "file",
   uploadData: () => ({}),
 });
+
+// 文案默认值不能写进 withDefaults：默认值会被提升到 setup() 之外，引用 t 会编译报错
+const dialogTitle = computed(() => props.title ?? t("shared.modal.importTitle"));
+const noteText = computed(() => props.note ?? t("shared.modal.note"));
+const fileTypeWarningText = computed(
+  () => props.fileTypeWarning ?? t("shared.modal.fileTypeWarning")
+);
 
 // 定义模型值（控制弹窗显示/隐藏）
 const importModalVisible = defineModel<boolean>("modelValue", {
@@ -229,12 +239,12 @@ const importFormData = reactive<{
 
 // 表单规则
 const importFormRules = {
-  files: [{ required: true, message: "文件不能为空", trigger: "blur" }],
+  files: [{ required: true, message: t("shared.modal.msg.fileRequired"), trigger: "blur" }],
 };
 
 // 文件超出个数限制
 const handleFileExceed = () => {
-  ElMessage.warning(`只能上传${props.limit}个文件`);
+  ElMessage.warning(t("shared.modal.msg.fileLimit", { limit: props.limit }));
 };
 
 // 浏览器保存文件
@@ -280,18 +290,18 @@ async function handleDownloadTemplate() {
       }
       saveXlsx(fileData, fileName);
     } else {
-      ElMessage.error("未配置importTemplate");
+      ElMessage.error(t("shared.modal.msg.templateNotConfigured"));
     }
   } catch (error) {
     console.error("下载模板失败:", error);
-    ElMessage.error("下载模板失败");
+    ElMessage.error(t("shared.modal.msg.downloadTemplateFailed"));
   }
 }
 
 // 上传文件 - 由父组件实现具体逻辑
 const handleUpload = async () => {
   if (!importFormData.files.length) {
-    ElMessage.warning("请选择文件");
+    ElMessage.warning(t("shared.modal.msg.selectFile"));
     return;
   }
 
@@ -307,7 +317,7 @@ const handleUpload = async () => {
     emit("upload", formData, file);
   } catch (error: any) {
     console.error("上传失败:", error);
-    ElMessage.error("上传失败：" + error.message || error);
+    ElMessage.error(t("shared.modal.msg.uploadFailed") + error.message || error);
     emit("import-fail", error);
   }
 };

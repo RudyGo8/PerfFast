@@ -2,6 +2,8 @@
  * 存储协议展示工具：颜色 / 标签
  * 供画布节点、节点配置面板、节点面板统一使用，避免三处重复定义。
  */
+import { $t } from "@/locales";
+
 export const PROTOCOL_COLOR: Record<string, string> = {
   local: "#67c23a",
   ftp: "#409eff",
@@ -14,7 +16,6 @@ export const PROTOCOL_COLOR: Record<string, string> = {
 };
 
 export const PROTOCOL_LABEL: Record<string, string> = {
-  local: "本地",
   ftp: "FTP",
   ftps: "FTPS",
   sftp: "SFTP",
@@ -32,7 +33,8 @@ export function protocolColor(protocol?: string): string {
 /** 协议中文标签（未知协议原样返回大写） */
 export function protocolLabel(protocol?: string): string {
   const p = (protocol || "").toLowerCase();
-  return PROTOCOL_LABEL[p] || p || "存储";
+  if (p === "local") return $t("module_task.workflow.protocol.local");
+  return PROTOCOL_LABEL[p] || p || $t("module_task.workflow.protocol.storage");
 }
 
 /** 协议标签 + 主机地址 */

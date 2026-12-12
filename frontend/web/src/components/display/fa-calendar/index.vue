@@ -32,32 +32,35 @@
 
     <ElDialog v-model="dialogVisible" :title="dialogTitle" width="600px" @closed="resetForm">
       <ElForm :model="eventForm" label-width="80px">
-        <ElFormItem label="活动标题" required>
-          <ElInput v-model="eventForm.content" placeholder="请输入活动标题" />
+        <ElFormItem :label="t('shared.display.eventTitle')" required>
+          <ElInput
+            v-model="eventForm.content"
+            :placeholder="t('shared.display.eventTitlePlaceholder')"
+          />
         </ElFormItem>
-        <ElFormItem label="事件颜色">
+        <ElFormItem :label="t('shared.display.eventColor')">
           <ElRadioGroup v-model="eventForm.type">
             <ElRadio v-for="et in eventTypes" :key="et.value" :value="et.value">
               {{ et.label }}
             </ElRadio>
           </ElRadioGroup>
         </ElFormItem>
-        <ElFormItem label="开始日期" required>
+        <ElFormItem :label="t('shared.forms.startDate')" required>
           <ElDatePicker
             v-model="eventForm.date"
             :style="'width: 100%'"
             type="date"
-            placeholder="选择日期"
+            :placeholder="t('shared.display.selectDate')"
             format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
           />
         </ElFormItem>
-        <ElFormItem label="结束日期">
+        <ElFormItem :label="t('shared.forms.endDate')">
           <ElDatePicker
             v-model="eventForm.endDate"
             :style="'width: 100%'"
             type="date"
-            placeholder="选择结束日期"
+            :placeholder="t('shared.display.selectEndDate')"
             format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
             :min-date="eventForm.date"
@@ -66,9 +69,11 @@
       </ElForm>
       <template #footer>
         <span class="dialog-footer">
-          <ElButton v-if="isEditing" type="danger" @click="handleDeleteEvent">删除</ElButton>
+          <ElButton v-if="isEditing" type="danger" @click="handleDeleteEvent">
+            {{ t("common.delete") }}
+          </ElButton>
           <ElButton type="primary" @click="handleSaveEvent">
-            {{ isEditing ? "更新" : "添加" }}
+            {{ isEditing ? t("shared.display.update") : t("common.add") }}
           </ElButton>
         </span>
       </template>
@@ -82,6 +87,8 @@ import dayjs from "dayjs";
 
 defineOptions({ name: "FaCalendar" });
 
+const { t } = useI18n();
+
 interface CalendarEvent {
   date: string;
   endDate?: string;
@@ -92,28 +99,37 @@ interface CalendarEvent {
 }
 
 const eventTypes = [
-  { label: "基本", value: "primary" },
-  { label: "成功", value: "success" },
-  { label: "警告", value: "warning" },
-  { label: "危险", value: "danger" },
+  { label: t("shared.display.typeBasic"), value: "primary" },
+  { label: t("shared.display.typeSuccess"), value: "success" },
+  { label: t("shared.display.typeWarning"), value: "warning" },
+  { label: t("shared.display.typeDanger"), value: "danger" },
 ] as const;
 
 const d = (dayOfMonth: number) => dayjs().date(dayOfMonth).format("YYYY-MM-DD");
 
 const currentDate = ref(new Date());
 const dialogVisible = ref(false);
-const dialogTitle = ref("添加事件");
+const dialogTitle = ref(t("shared.display.addEvent"));
 const editingEventIndex = ref<number>(-1);
 
 const events = ref<CalendarEvent[]>([
-  { date: d(3), content: "产品需求评审", type: "primary" },
-  { date: d(5), endDate: d(7), content: "项目周报会议（跨日期）", type: "primary" },
-  { date: d(10), content: "瑜伽课程", type: "success" },
-  { date: d(15), content: "团队建设活动", type: "primary" },
-  { date: d(20), content: "代码评审", type: "danger" },
-  { date: d(20), content: "团队午餐", type: "primary" },
-  { date: d(20), content: "项目进度汇报", type: "warning" },
-  { date: d(Math.min(28, dayjs().daysInMonth())), content: "月度总结会", type: "warning" },
+  { date: d(3), content: t("shared.display.demoProductReview"), type: "primary" },
+  {
+    date: d(5),
+    endDate: d(7),
+    content: t("shared.display.demoWeeklyMeeting"),
+    type: "primary",
+  },
+  { date: d(10), content: t("shared.display.demoYoga"), type: "success" },
+  { date: d(15), content: t("shared.display.demoTeamBuilding"), type: "primary" },
+  { date: d(20), content: t("shared.display.demoCodeReview"), type: "danger" },
+  { date: d(20), content: t("shared.display.demoTeamLunch"), type: "primary" },
+  { date: d(20), content: t("shared.display.demoProjectProgress"), type: "warning" },
+  {
+    date: d(Math.min(28, dayjs().daysInMonth())),
+    content: t("shared.display.demoMonthlySummary"),
+    type: "warning",
+  },
 ]);
 
 const eventForm = ref<CalendarEvent>({
@@ -162,7 +178,7 @@ const resetForm = () => {
 };
 
 const handleCellClick = (day: string) => {
-  dialogTitle.value = "添加事件";
+  dialogTitle.value = t("shared.display.addEvent");
   eventForm.value = {
     date: day,
     content: "",
@@ -173,7 +189,7 @@ const handleCellClick = (day: string) => {
 };
 
 const handleEventClick = (event: CalendarEvent) => {
-  dialogTitle.value = "编辑事件";
+  dialogTitle.value = t("shared.display.editEvent");
   eventForm.value = { ...event };
   editingEventIndex.value = events.value.findIndex(
     (e) => e.date === event.date && e.content === event.content

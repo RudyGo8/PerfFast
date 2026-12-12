@@ -17,7 +17,7 @@ test.describe("工作台与业务列表布局", () => {
 
   test("工作台单入口展示简报和绩效分析", async ({ page }) => {
     await page.goto("/#/dashboard");
-    await page.locator(".workbench-brief__action").click();
+    await page.locator(".workbench-brief").click();
     await expect(page.locator(".insight-fab")).toHaveCount(0);
     const drawer = page.locator(".el-drawer:visible");
     await expect(drawer.locator("#pane-brief")).toContainText("我的待办");

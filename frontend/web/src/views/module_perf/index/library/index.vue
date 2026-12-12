@@ -5,7 +5,7 @@
 -->
 <template>
   <div class="fa-full-height library-page">
-    <ElCard v-if="pageError" class="fa-card-xs mt-0" shadow="hover">
+    <FaCard v-if="pageError" class="mt-0">
       <ElResult
         icon="error"
         :title="t('module_perf.index.common.errorTitle')"
@@ -17,32 +17,14 @@
           }}</ElButton>
         </template>
       </ElResult>
-    </ElCard>
+    </FaCard>
 
     <template v-else>
-      <div class="library-kpis shrink-0">
-        <FaStatsCard
-          v-for="card in kpiCards"
-          :key="card.key"
-          layout="kpi"
-          compact
-          clickable
-          class="library-kpi"
-          :class="{ 'is-selected': card.selected }"
-          :style="{ '--fa-stat-tone': card.color, '--fa-stat-soft': card.soft }"
-          :title="card.label"
-          :value="card.value"
-          :description="card.caption"
-          :icon="card.icon"
-          @activate="selectType(card.type)"
-        />
-      </div>
-
       <FaSearchBar
         v-show="showSearchBar"
         ref="searchBarRef"
         v-model="searchForm"
-        class="shrink-0"
+        class="mb-3 shrink-0"
         :items="searchItems"
         :span="4"
         :rules="searchBarRules"
@@ -52,9 +34,41 @@
         :show-search="true"
         :disabled-search="false"
         @search="handleSearchBarSearch"
-      />
+      >
+        <template #actions>
+          <ElButton v-hasPerm="'module_perf:index:query'" :icon="FirstAidKit" @click="openBatch()">
+            {{ t("module_perf.index.ai.batchButton") }}
+          </ElButton>
+          <ElButton
+            v-hasPerm="'module_perf:index:export'"
+            :icon="Download"
+            :loading="exporting"
+            @click="handleExport"
+          >
+            {{ t("module_perf.index.library.export") }}
+          </ElButton>
+        </template>
+      </FaSearchBar>
 
-      <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+      <div class="library-kpis shrink-0">
+        <FaStatsCard
+          v-for="card in kpiCards"
+          :key="card.key"
+          layout="kpi"
+          compact
+          clickable
+          class="library-kpi"
+          :class="{ 'is-selected': card.selected }"
+          :tone="card.tone"
+          :title="card.label"
+          :value="card.value"
+          :description="card.caption"
+          :icon="card.icon"
+          @activate="selectType(card.type)"
+        />
+      </div>
+
+      <FaCard class="fa-table-card" style="margin-top: 0">
         <FaTableHeader
           v-model:showSearchBar="showSearchBar"
           layout="search,refresh,fullscreen"
@@ -67,21 +81,6 @@
             </span>
           </template>
           <template #right>
-            <ElButton
-              v-hasPerm="'module_perf:index:query'"
-              :icon="FirstAidKit"
-              @click="openBatch()"
-            >
-              {{ t("module_perf.index.ai.batchButton") }}
-            </ElButton>
-            <ElButton
-              v-hasPerm="'module_perf:index:export'"
-              :icon="Download"
-              :loading="exporting"
-              @click="handleExport"
-            >
-              {{ t("module_perf.index.library.export") }}
-            </ElButton>
             <ElButton
               v-hasPerm="'module_perf:index:add'"
               type="primary"
@@ -128,7 +127,7 @@
             @pagination="handlePageChange"
           />
         </div>
-      </ElCard>
+      </FaCard>
     </template>
 
     <!-- 弹窗与抽屉首次打开时才挂载并加载，不进入首屏分包 -->
@@ -155,6 +154,7 @@
 </template>
 
 <script setup lang="ts">
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
 defineOptions({
   name: "ModulePerfIndexLibrary",
   inheritAttrs: false,
@@ -188,7 +188,7 @@ import download from "@/utils/download";
 import { type TableError } from "@utils";
 import { measureTextWidth, tableMeasureFont } from "@/utils/table/textMeasure";
 import { Download, FirstAidKit, Plus } from "@element-plus/icons-vue";
-import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag, ElTooltip } from "element-plus";
+import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag } from "element-plus";
 import { h } from "vue";
 
 const { t } = useI18n();
@@ -248,7 +248,7 @@ const searchBarRules: Record<string, unknown> = {};
 /** 筛选项：四个下拉 + 关键词 + 「包含已废弃指标」 */
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "",
+    label: t("module_perf.index.common.indexType"),
     key: "index_type",
     type: "select",
     span: 3,
@@ -259,7 +259,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.contractTarget.col.attribute"),
     key: "attribute",
     type: "select",
     span: 3,
@@ -270,7 +270,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.index.library.filterDeptLabel"),
     key: "dept_id",
     type: "select",
     span: 3,
@@ -282,7 +282,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("module_perf.index.library.filterSourceLabel"),
     key: "source_dept_id",
     type: "select",
     span: 3,
@@ -294,7 +294,7 @@ const searchItems = computed<SearchFormItem[]>(() => [
     },
   },
   {
-    label: "",
+    label: t("table.searchBar.keyword"),
     key: "keyword",
     type: "input",
     span: 8,
@@ -347,12 +347,37 @@ useActivationRefresh(refreshData);
 /**
  * 指标类型：label 是后端固定枚举，表格沿用指标类型标签语义色。
  * 顺序与后端一致（战略 / 财务 / 业务 / 团队管理）。
+ * tone 是统计卡的统一配色变体，表格标签色沿用 color。
  */
 const INDEX_TYPES = [
-  { label: "战略指标", color: "--library-strategy", icon: "ri:flag-2-line" },
-  { label: "财务指标", color: "--library-finance", icon: "ri:money-cny-circle-line" },
-  { label: "业务指标", color: "--library-blue", icon: "ri:briefcase-3-line" },
-  { label: "团队管理指标", color: "--library-team", icon: "ri:team-line" },
+  {
+    label: "战略指标",
+    labelKey: "module_perf.contractTarget.group.strategy",
+    color: "--library-strategy",
+    tone: "emphasis",
+    icon: "ri:flag-2-line",
+  },
+  {
+    label: "财务指标",
+    labelKey: "module_perf.contractTarget.group.finance",
+    color: "--library-finance",
+    tone: "success",
+    icon: "ri:money-cny-circle-line",
+  },
+  {
+    label: "业务指标",
+    labelKey: "module_perf.contractTarget.group.business",
+    color: "--library-blue",
+    tone: "primary",
+    icon: "ri:briefcase-3-line",
+  },
+  {
+    label: "团队管理指标",
+    labelKey: "module_perf.contractTarget.group.team",
+    color: "--library-team",
+    tone: "warning",
+    icon: "ri:team-line",
+  },
 ] as const;
 
 /** 分类计数取全库生效数据，不随筛选变化，保证点某类时其他类仍显示全库口径。 */
@@ -360,7 +385,7 @@ const typeStats = computed(() => {
   const counts = new Map(meta.value.types.map((item) => [item.label, item.count]));
   return INDEX_TYPES.map((item) => ({
     key: item.label,
-    label: item.label,
+    label: t(item.labelKey),
     value: counts.get(item.label) ?? 0,
   }));
 });
@@ -381,8 +406,7 @@ const kpiCards = computed(() => {
       value: total,
       caption: t("module_perf.index.library.kpiTotalCaption"),
       icon: "ri:stack-line",
-      color: "var(--brand-blue-ink)",
-      soft: "var(--brand-blue-soft)",
+      tone: undefined,
       selected: !selected,
     },
     ...typeStats.value.map((item, index) => {
@@ -394,8 +418,7 @@ const kpiCards = computed(() => {
         value: item.value,
         caption: percent(item.value),
         icon: type?.icon ?? "ri:stack-line",
-        color: `var(${type?.color})`,
-        soft: `var(${type?.color}-soft)`,
+        tone: type?.tone,
         selected: selected === item.key,
       };
     }),
@@ -470,7 +493,7 @@ async function handleExport() {
   try {
     const res = await PerfIndexAPI.exportIndex({ ...searchParams });
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-    download.saveAs(new Blob([res.data]), `指标台账_${stamp}.xlsx`);
+    download.saveAs(new Blob([res.data]), t("module_perf.index.library.exportFileName", { stamp }));
     ElMessage.success(t("module_perf.index.library.exportSuccess"));
   } catch {
     ElMessage.error(t("module_perf.index.library.exportFailed"));
@@ -635,7 +658,7 @@ function renderStatusTag(status: PerfIndexItem["status"]) {
 function renderDefinition(definition?: string | null) {
   if (!definition) return h("span", { class: "text-g-400" }, "—");
   return h(
-    ElTooltip,
+    FaInfoTip,
     { content: definition, placement: "top", showAfter: 300, popperStyle: { maxWidth: "480px" } },
     () => h("span", { class: "block truncate" }, definition)
   );
@@ -952,9 +975,9 @@ html.dark .library-page {
   transition: border-color 0.15s ease;
 }
 
-/* 卡片默认已有品牌蓝光圈，悬停与选中在此基础上加深描边，保证状态可分辨 */
+/* 悬停与选中描边跟随卡片强调色，保证状态可分辨 */
 .library-kpi:hover {
-  border-color: color-mix(in srgb, var(--fa-stat-tone) 70%, var(--fa-card-border)) !important;
+  border-color: color-mix(in srgb, var(--fa-stat-tone) 45%, var(--fa-card-border)) !important;
 }
 
 .library-kpi.is-selected {

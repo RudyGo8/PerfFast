@@ -41,10 +41,10 @@
   }
 }
 
-// 优化 el-form-item 标签高度
+// 优化 el-form-item 标签高度；筛选栏用 --fa-form-label-height 收窄到 32px
 .el-form-item__label {
-  height: var(--el-component-custom-height) !important;
-  line-height: var(--el-component-custom-height) !important;
+  height: var(--fa-form-label-height, var(--el-component-custom-height)) !important;
+  line-height: var(--fa-form-label-height, var(--el-component-custom-height)) !important;
 }
 
 // 日期选择器

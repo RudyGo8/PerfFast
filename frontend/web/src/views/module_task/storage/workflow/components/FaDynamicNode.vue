@@ -12,24 +12,41 @@
         <span
           ref="labelRef"
           class="node-label"
-          :title="isLabelOverflow ? nodeData.label || '未命名存储' : ''"
-          >{{ nodeData.label || "未命名存储" }}</span
+          :title="isLabelOverflow ? nodeData.label || t('module_task.workflow.node.unnamed') : ''"
+          >{{ nodeData.label || t("module_task.workflow.node.unnamed") }}</span
         >
         <span class="node-category">{{ categoryLabel }}</span>
         <span v-if="endpoint" class="node-endpoint" :title="endpoint">{{ endpoint }}</span>
-        <span v-if="sourcePath" class="node-path" :title="`默认源目录：${sourcePath}`">{{
-          sourcePath
-        }}</span>
+        <span
+          v-if="sourcePath"
+          class="node-path"
+          :title="t('module_task.workflow.node.defaultSourceDirTip', { path: sourcePath })"
+          >{{ sourcePath }}</span
+        >
       </div>
       <span
         v-if="totalConnections > 0"
         class="node-connections"
-        :title="`入站连接 ${incomingCount} 条，出站连接 ${outgoingCount} 条`"
-        >入 {{ incomingCount }} · 出 {{ outgoingCount }}</span
+        :title="
+          t('module_task.workflow.node.connectionsTip', {
+            incoming: incomingCount,
+            outgoing: outgoingCount,
+          })
+        "
+        >{{
+          t("module_task.workflow.node.connections", {
+            incoming: incomingCount,
+            outgoing: outgoingCount,
+          })
+        }}</span
       >
-      <ElTooltip content="双击查看该存储源文件" placement="top" :show-after="300">
+      <FaInfoTip
+        :content="t('module_task.workflow.node.viewFilesTip')"
+        placement="top"
+        :show-after="300"
+      >
         <span class="node-files" :style="{ color }"><FolderOpened :size="13" /></span>
-      </ElTooltip>
+      </FaInfoTip>
     </div>
     <Handle
       id="target-top"
@@ -64,9 +81,11 @@
 
 <script lang="ts" setup>
 import { Handle, Position, useNodeConnections } from "@vue-flow/core";
-import { ElIcon, ElTooltip } from "element-plus";
+import { ElIcon } from "element-plus";
 import { Folder, FolderOpened } from "@element-plus/icons-vue";
 import { protocolColor, protocolLabel } from "./protocol";
+
+const { t } = useI18n();
 
 interface Props {
   id?: string;

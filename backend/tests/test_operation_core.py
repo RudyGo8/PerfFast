@@ -22,11 +22,13 @@ from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.constants import (
     DEMAND_COMPLETED,
+    DEMAND_SOURCE_OPS,
     DEMAND_UPDATING,
     MODULE_DATA_COLLECTION,
     MODULE_QUARTERLY_TRACKING,
     SCHEDULE_COMPLETED,
     SCHEDULE_IN_PROGRESS,
+    STAGE_TEMPLATE,
 )
 from app.modules.perf.demand.demand_schema import (
     DataDemandAssignSchema,
@@ -34,6 +36,7 @@ from app.modules.perf.demand.demand_schema import (
     DataDemandQueryParam,
     DataDemandStatusSchema,
     DataDemandUpdateSchema,
+    DwTableCreateSchema,
 )
 from app.modules.perf.demand.demand_service import DataDemandService
 from app.modules.perf.demand.model import DataDemandDeptModel, DataDemandIndexModel
@@ -50,6 +53,13 @@ from app.modules.perf.period.schedule_schema import (
     ScheduleStatusSchema,
 )
 from app.modules.perf.period.schedule_service import ScheduleService
+from app.modules.perf.period.stage_schema import (
+    StageLaunchSchema,
+    StageRuleSchema,
+    StageSwitchSchema,
+    StageUpdateSchema,
+)
+from app.modules.perf.period.stage_service import PeriodStageService
 from app.modules.perf.strategy.strategy_service import StrategyService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -175,7 +185,7 @@ async def test_demand_lifecycle_progress_history_and_evidence(db):
     )
     assert completed.status == DEMAND_COMPLETED and completed.submitted_at is not None
 
-    progress = await DataDemandService(ops_auth(), db).progress("26H2")
+    progress = await DataDemandService(ops_auth(), db).progress(DataDemandQueryParam(period_code="26H2"))
     assert (progress.total, progress.completed, progress.overdue, progress.completion_rate) == (1, 1, 0, 100.0)
 
     # 运营反馈 + 退回补充
@@ -336,3 +346,91 @@ async def test_assign_skips_owner_without_fill_rights(db):
         demand_id, DataDemandAssignSchema(provider_dept_id=1)
     )
     assert assigned.owner_id == 12 and assigned.owner_name == "编辑者"
+
+
+async def test_demand_ops_upload_catalog_and_delete(db):
+    service = DataDemandService(ops_auth(), db)
+    with pytest.raises(CustomException, match="请至少上传附件或填写在线文档链接"):
+        await service.create(
+            DataDemandCreateSchema(period_id=1, demand_content="直传无附件", source_type=DEMAND_SOURCE_OPS)
+        )
+    created = await service.create(
+        DataDemandCreateSchema(
+            period_id=1,
+            demand_content="红黑榜底稿",
+            source_type=DEMAND_SOURCE_OPS,
+            data_links=[{"label": "飞书文档", "url": "https://example.com/doc"}],
+        )
+    )
+    assert created.status == DEMAND_COMPLETED and created.source_type == DEMAND_SOURCE_OPS
+    assert created.owner_id == 10 and created.submitted_at is not None
+
+    table = await service.dw_table_create(
+        DwTableCreateSchema(name="dws_fin_revenue_bu_m", domain="财务域", description="营收")
+    )
+    assert [item.name for item in await service.dw_tables()] == ["dws_fin_revenue_bu_m"]
+    with pytest.raises(CustomException, match="数仓表名已存在"):
+        await service.dw_table_create(DwTableCreateSchema(name="dws_fin_revenue_bu_m"))
+    await service.dw_table_delete(table.id)
+    assert await service.dw_tables() == []
+
+    progress = await service.progress(DataDemandQueryParam(period_code="26H2", source_type=DEMAND_SOURCE_OPS))
+    assert (progress.total, progress.completed) == (1, 1)
+    assert (await service.progress(DataDemandQueryParam(period_code="26H2", source_type="dw"))).total == 0
+
+    with pytest.raises(CustomException, match="仅总裁办运营可删除"):
+        await DataDemandService(provider_auth(), db).delete(int(created.id))
+    await service.delete(int(created.id))
+    assert (await service.page(search=DataDemandQueryParam(period_code="26H2"))).total == 0
+
+
+async def test_stage_overview_launch_and_remind(db):
+    service = PeriodStageService(ops_auth(), db)
+    overview = await service.overview(1)
+    assert [stage.stage_code for stage in overview.stages] == [tpl["code"] for tpl in STAGE_TEMPLATE]
+    assert overview.dept_total == 2  # 停用部门不计入
+    assert all(stage.total == 2 and stage.done == 0 for stage in overview.stages)
+    assert (overview.enabled_count, overview.remind_count) == (0, 7)
+    assert len((await service.overview(1)).stages) == 7  # 二次读取不重复建行
+
+    stage_id = overview.stages[0].id
+    updated = await service.update(
+        stage_id, StageUpdateSchema(start_date=date(2026, 7, 1), end_date=date(2026, 7, 8), status="active")
+    )
+    assert updated.enabled is True and updated.status == "active"
+    toggled = await service.toggle(stage_id, StageSwitchSchema(enabled=False))
+    assert toggled.status == "not_started" and toggled.enabled is False
+    rule = await service.update_rule(
+        stage_id, StageRuleSchema(auto_remind=False, overdue_days=2, remind_time="10:00", message_template="模板")
+    )
+    assert (rule.auto_remind, rule.overdue_days, rule.remind_time) == (False, 2, "10:00")
+
+    preview = await service.launch(StageLaunchSchema(period_id=1, kind="draft", dry_run=True))
+    assert preview.dry_run and preview.affected == 2 and preview.stage_code == "goal_draft"
+    launched = await service.launch(StageLaunchSchema(period_id=1, kind="draft", note="请周五前完成"))
+    assert launched.affected == 2 and launched.launched_at is not None
+    logs = await service.logs(1)
+    assert [log.action_type for log in logs] == ["launch_draft"]
+    assert "请周五前完成" in logs[0].summary
+
+    remind = await service.remind(stage_id)
+    assert remind.action_type == "manual_remind" and remind.target == "2 个未完成部门相关责任人"
+    assert len(await service.logs(1, stage_code="goal_draft")) == 2
+
+    with pytest.raises(CustomException, match="仅总裁办运营或管理员"):
+        await PeriodStageService(provider_auth(), db).toggle(stage_id, StageSwitchSchema(enabled=True))
+
+
+async def test_new_period_initializes_seven_stages(db):
+    """新建周期即初始化 7 阶段模板；周期类型随入参落库。"""
+    from app.modules.perf.period.period_schema import PeriodCreateSchema
+    from app.modules.perf.period.period_service import PeriodService
+
+    created = await PeriodService(ops_auth(), db).create(
+        PeriodCreateSchema(period_code="27FY", name="2027年度", period_type="年度")
+    )
+    assert created.period_type == "年度"
+    overview = await PeriodStageService(ops_auth(), db).overview(int(created.id))
+    assert [stage.stage_code for stage in overview.stages] == [tpl["code"] for tpl in STAGE_TEMPLATE]
+    assert all(stage.status == "not_started" and stage.enabled is False for stage in overview.stages)
+    assert overview.period_type == "年度"

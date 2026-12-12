@@ -1,8 +1,15 @@
 <template>
   <div class="personnel-mapping">
-    <div class="flex flex-wrap items-end gap-3">
-      <label class="mapping-filter">
-        {{ t("orgMapping.period") }}
+    <FaSearchBar
+      :items="[
+        { key: 'period', label: t('orgMapping.period') },
+        { key: 'keyword', label: t('table.searchBar.keyword') },
+      ]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #period>
         <ElSelect v-model="period" filterable :loading="periodLoading" :disabled="busy">
           <ElOption
             v-for="item in periods"
@@ -11,61 +18,76 @@
             :value="item.id"
           />
         </ElSelect>
-      </label>
-      <label class="mapping-filter">
-        {{ t("orgMapping.filter") }}
-        <ElInput v-model.trim="keyword" clearable />
-      </label>
-      <ElTag v-if="period" :type="confirmed ? 'success' : 'info'">
-        {{ confirmed ? "已确认" : "未确认" }}
-      </ElTag>
-      <template v-if="tab === 'mapping' && canWrite && period">
-        <ElUpload
-          accept=".xlsx"
-          :auto-upload="false"
-          :show-file-list="false"
-          :disabled="busy"
-          :on-change="onFile"
-        >
-          <ElButton :disabled="busy">{{ t("orgMapping.import") }}</ElButton>
-        </ElUpload>
-        <ElButton v-if="draft" :disabled="busy" @click="discardDraft">{{
-          t("orgMapping.discard")
-        }}</ElButton>
-        <ElButton v-if="draft" type="primary" :disabled="busy" @click="previewDraft">
-          {{ t("orgMapping.preview") }}
-        </ElButton>
-        <ElTag v-if="draft" type="warning">{{ t("orgMapping.draft") }}</ElTag>
       </template>
-    </div>
-
+      <template #keyword>
+        <ElInput v-model.trim="keyword" clearable />
+      </template>
+      <template #actions>
+        <ElTag v-if="period" :type="confirmed ? 'success' : 'info'">
+          {{
+            confirmed
+              ? t("module_perf.insightAi.coverage.confirmed")
+              : t("module_perf.dept.mappingUnconfirmed")
+          }}
+        </ElTag>
+        <template v-if="tab === 'mapping' && canWrite && period">
+          <ElUpload
+            accept=".xlsx"
+            :auto-upload="false"
+            :show-file-list="false"
+            :disabled="busy"
+            :on-change="onFile"
+          >
+            <ElButton :disabled="busy">{{ t("orgMapping.import") }}</ElButton>
+          </ElUpload>
+          <ElButton v-if="draft" :disabled="busy" @click="discardDraft">{{
+            t("orgMapping.discard")
+          }}</ElButton>
+          <ElButton v-if="draft" type="primary" :disabled="busy" @click="previewDraft">
+            {{ t("orgMapping.preview") }}
+          </ElButton>
+          <ElTag v-if="draft" type="warning">{{ t("orgMapping.draft") }}</ElTag>
+        </template>
+      </template>
+    </FaSearchBar>
     <ElAlert v-if="failed" :title="t('orgMapping.loadFailed')" :closable="false" type="error">
       <ElButton link @click="periods.length ? loadPeriod() : loadPeriods()">{{
         t("orgMapping.retry")
       }}</ElButton>
     </ElAlert>
 
-    <FaTable
-      v-if="tab === 'mapping'"
-      :data="visibleRows"
-      :columns="mappingColumns"
-      :loading="loading"
-      row-key="index"
-    >
-      <template #edit="{ row }">
-        <ElButton
-          v-if="canWrite"
-          :disabled="busy"
-          link
-          type="primary"
-          @click="startEdit(row.index)"
-        >
-          {{ t("orgMapping.edit") }}
-        </ElButton>
-      </template>
-    </FaTable>
+    <FaCard class="fa-table-card">
+      <FaTable
+        disable-row-drag
+        height="100%"
+        v-if="tab === 'mapping'"
+        :data="visibleRows"
+        :columns="mappingColumns"
+        :loading="loading"
+        row-key="index"
+      >
+        <template #edit="{ row }">
+          <ElButton
+            v-if="canWrite"
+            :disabled="busy"
+            link
+            type="primary"
+            @click="startEdit(row.index)"
+          >
+            {{ t("orgMapping.edit") }}
+          </ElButton>
+        </template>
+      </FaTable>
 
-    <FaTable v-else :data="visibleGrants" :columns="grantColumns" :loading="loading" />
+      <FaTable
+        v-else
+        disable-row-drag
+        height="100%"
+        :data="visibleGrants"
+        :columns="grantColumns"
+        :loading="loading"
+      />
+    </FaCard>
 
     <FaDialog
       v-model="editDialog"
@@ -356,13 +378,22 @@ async function confirmPreview() {
 </script>
 
 <style scoped>
-.personnel-mapping,
-.mapping-filter {
-  display: grid;
-  gap: 12px;
+.personnel-mapping {
+  display: flex;
+  flex: 1 0 430px;
+  flex-direction: column;
+  gap: var(--fa-card-gap);
+  min-height: 0;
+}
+
+.personnel-mapping > .fa-table-card {
+  min-height: var(--fa-list-min-height);
+  margin-top: 0;
 }
 
 .mapping-filter {
+  display: grid;
+  gap: 4px;
   min-width: 180px;
   font-size: var(--font-size-body);
   color: var(--el-text-color-regular);

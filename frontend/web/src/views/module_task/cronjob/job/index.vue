@@ -19,8 +19,8 @@
       @reset="onResetSearch"
     />
 
-    <ElCard
-      class="flex flex-1 min-h-0 flex-col fa-table-card job-page-card"
+    <FaCard
+      class="flex flex-1 min-h-0 flex-col fa-table-card"
       :style="{ 'margin-top': showSearchBar ? '12px' : '0' }"
     >
       <FaTableHeader
@@ -34,7 +34,9 @@
           <div class="flex flex-wrap gap-1 items-center">
             <div class="flex gap-1 items-center">
               <div class="flex items-center gap-1 whitespace-nowrap">
-                <span class="text-xs text-(--el-text-color-secondary)">调度器</span>
+                <span class="text-xs text-(--el-text-color-secondary)">{{
+                  t("module_task.cronjob.job.scheduler")
+                }}</span>
                 <ElTag
                   :type="getSchedulerStatusType(schedulerStatus.status)"
                   size="small"
@@ -45,18 +47,26 @@
               </div>
               <ElDivider direction="vertical" />
               <div class="flex items-center gap-1 whitespace-nowrap">
-                <span class="text-xs text-(--el-text-color-secondary)">运行中</span>
+                <span class="text-xs text-(--el-text-color-secondary)">{{
+                  t("module_task.cronjob.job.running")
+                }}</span>
                 <ElTag
                   :type="schedulerStatus.is_running ? 'success' : 'info'"
                   size="small"
                   effect="dark"
                 >
-                  {{ schedulerStatus.is_running ? "是" : "否" }}
+                  {{
+                    schedulerStatus.is_running
+                      ? t("module_task.cronjob.common.yes")
+                      : t("module_task.cronjob.common.no")
+                  }}
                 </ElTag>
               </div>
               <ElDivider direction="vertical" />
               <div class="flex items-center gap-1 whitespace-nowrap">
-                <span class="text-xs text-(--el-text-color-secondary)">任务</span>
+                <span class="text-xs text-(--el-text-color-secondary)">{{
+                  t("module_task.cronjob.job.task")
+                }}</span>
                 <span class="text-sm font-bold text-(--el-color-warning)">{{
                   schedulerStatus.job_count
                 }}</span>
@@ -72,7 +82,7 @@
                 size="small"
                 @click="handleStartScheduler"
               >
-                启动
+                {{ t("module_task.cronjob.job.start") }}
               </ElButton>
               <ElButton
                 v-hasPerm="['module_task:cronjob:job:scheduler']"
@@ -82,7 +92,7 @@
                 size="small"
                 @click="handlePauseScheduler"
               >
-                暂停
+                {{ t("module_task.cronjob.job.pause") }}
               </ElButton>
               <ElButton
                 v-hasPerm="['module_task:cronjob:job:scheduler']"
@@ -92,7 +102,7 @@
                 size="small"
                 @click="handleResumeScheduler"
               >
-                恢复
+                {{ t("module_task.cronjob.job.resume") }}
               </ElButton>
               <ElButton
                 v-hasPerm="['module_task:cronjob:job:scheduler']"
@@ -102,7 +112,7 @@
                 size="small"
                 @click="handleShutdownScheduler"
               >
-                关闭
+                {{ t("common.close") }}
               </ElButton>
               <ElDivider direction="vertical" />
               <ElButton
@@ -114,7 +124,7 @@
                 plain
                 @click="handleClearAllJobs"
               >
-                清空任务
+                {{ t("module_task.cronjob.job.clearJobs") }}
               </ElButton>
               <ElButton
                 v-hasPerm="['module_task:cronjob:job:query']"
@@ -123,7 +133,7 @@
                 size="small"
                 @click="handleOpenConsole"
               >
-                控制台
+                {{ t("module_task.cronjob.job.console") }}
               </ElButton>
             </div>
           </div>
@@ -148,7 +158,7 @@
         <ElEmpty
           v-if="!jobLoading && (!jobList || jobList.length === 0)"
           :image-size="80"
-          description="暂无数据"
+          :description="t('cards.empty')"
         />
         <ElRow v-else :gutter="16">
           <ElCol
@@ -160,19 +170,16 @@
             :lg="4"
             class="mb-4"
           >
-            <ElCard
-              shadow="hover"
-              :class="`fa-card job-card job-card--${getJobStatusClass(job.status)}`"
-            >
+            <FaCard :class="`job-card job-card--${getJobStatusClass(job.status)}`">
               <template #header>
                 <div class="job-card-title">
                   <span
                     class="job-card-dot"
                     :class="`job-card-dot--${getJobStatusClass(job.status)}`"
                   />
-                  <ElTooltip :content="job.name" placement="top">
+                  <FaInfoTip :content="job.name" placement="top">
                     <span class="job-card-name">{{ job.name }}</span>
-                  </ElTooltip>
+                  </FaInfoTip>
                   <ElTag :type="getJobStatusType(job.status)" size="small" effect="dark">
                     {{ getJobStatusLabel(job.status) }}
                   </ElTag>
@@ -186,7 +193,9 @@
                 </div>
                 <div class="job-card-body-row">
                   <FaSvgIcon icon="ri:time-line" class="job-card-meta-icon" />
-                  <span class="job-card-meta-text">{{ job.next_run_time || "暂无" }}</span>
+                  <span class="job-card-meta-text">{{
+                    job.next_run_time || t("module_task.cronjob.job.none")
+                  }}</span>
                 </div>
               </div>
 
@@ -203,7 +212,11 @@
                       :disabled="job.status !== 1 && job.status !== 0"
                       @click="job.status === 1 ? handleResumeJob(job.id) : handlePauseJob(job.id)"
                     >
-                      {{ job.status === 1 ? "恢复" : "暂停" }}
+                      {{
+                        job.status === 1
+                          ? t("module_task.cronjob.job.resume")
+                          : t("module_task.cronjob.job.pause")
+                      }}
                     </ElButton>
                   </ElCol>
                   <ElCol :span="6">
@@ -217,7 +230,7 @@
                       :disabled="job.status === 2 || job.status === 3"
                       @click="handleRunJobNow(job.id)"
                     >
-                      调试
+                      {{ t("module_task.cronjob.job.debug") }}
                     </ElButton>
                   </ElCol>
                   <ElCol :span="6">
@@ -231,7 +244,7 @@
                       :disabled="job.status === 3"
                       @click="handleOpenModifyDialog(job)"
                     >
-                      编辑
+                      {{ t("common.edit") }}
                     </ElButton>
                   </ElCol>
                   <ElCol :span="6">
@@ -245,29 +258,38 @@
                       :disabled="job.status === 3"
                       @click="handleRemoveJob(job.id, job.name)"
                     >
-                      移除
+                      {{ t("module_task.cronjob.job.remove") }}
                     </ElButton>
                   </ElCol>
                 </ElRow>
               </template>
-            </ElCard>
+            </FaCard>
           </ElCol>
         </ElRow>
       </ElScrollbar>
-    </ElCard>
+    </FaCard>
 
-    <FaDialog v-model="consoleVisible" title="调度器控制台" width="900px">
+    <FaDialog
+      v-model="consoleVisible"
+      :title="t('module_task.cronjob.job.consoleTitle')"
+      width="900px"
+    >
       <div class="terminal-wrapper">
         <Terminal name="scheduler-console" :show-header="false" theme="dark" />
       </div>
       <template #footer>
-        <ElButton @click="handleRefreshConsole">刷新</ElButton>
-        <ElButton @click="handleClearConsole">清空</ElButton>
-        <ElButton type="primary" @click="consoleVisible = false">关闭</ElButton>
+        <ElButton @click="handleRefreshConsole">{{ t("common.refresh") }}</ElButton>
+        <ElButton @click="handleClearConsole">{{ t("module_task.cronjob.job.clear") }}</ElButton>
+        <ElButton type="primary" @click="consoleVisible = false">{{ t("common.close") }}</ElButton>
       </template>
     </FaDialog>
 
-    <FaDrawer v-model="executionLogDrawerVisible" title="执行记录" direction="rtl" size="80%">
+    <FaDrawer
+      v-model="executionLogDrawerVisible"
+      :title="t('module_task.cronjob.job.executionRecords')"
+      direction="rtl"
+      size="80%"
+    >
       <div class="flex flex-col min-h-0 h-full">
         <FaSearchBar
           ref="logSearchBarRef"
@@ -283,7 +305,7 @@
           @search="handleLogSearchBarSearch"
           @reset="onLogResetSearch"
         />
-        <ElCard class="fa-table-card mt-3 flex flex-1 min-h-0 flex-col">
+        <FaCard class="fa-table-card mt-3 flex flex-1 min-h-0 flex-col">
           <FaTableHeader
             v-model:columns="logColumnChecks"
             layout="search,refresh"
@@ -311,37 +333,44 @@
             @pagination:current-change="logHandleCurrentChange"
           >
           </FaTable>
-        </ElCard>
+        </FaCard>
       </div>
     </FaDrawer>
 
-    <FaDialog v-model="jobStateVisible" title="执行元数据" width="800px">
+    <FaDialog
+      v-model="jobStateVisible"
+      :title="t('module_task.cronjob.job.executionMetadata')"
+      width="800px"
+    >
       <FaJsonPretty :value="jobStateData" height="400px" />
       <template #footer>
-        <ElButton type="primary" @click="jobStateVisible = false">关闭</ElButton>
+        <ElButton type="primary" @click="jobStateVisible = false">{{ t("common.close") }}</ElButton>
       </template>
     </FaDialog>
 
     <!-- 修改任务弹窗 -->
     <FaDialog
       v-model="modifyDialog.visible"
-      :title="`修改任务 - ${modifyDialog.jobName}`"
+      :title="t('module_task.cronjob.job.modifyTitle', { name: modifyDialog.jobName })"
       width="480px"
       :confirm-loading="modifyDialog.loading"
       @confirm="handleModifyJob"
       @close="modifyDialog.visible = false"
     >
       <ElForm :model="modifyForm" label-width="100px" label-suffix=":">
-        <ElFormItem label="任务名称">
-          <ElInput v-model="modifyForm.name" placeholder="请输入任务名称" />
+        <ElFormItem :label="t('module_task.cronjob.job.name')">
+          <ElInput
+            v-model="modifyForm.name"
+            :placeholder="t('module_task.cronjob.job.namePlaceholder')"
+          />
         </ElFormItem>
-        <ElFormItem label="合并运行">
+        <ElFormItem :label="t('module_task.cronjob.job.coalesce')">
           <ElRadioGroup v-model="modifyForm.coalesce">
-            <ElRadio :value="true">是</ElRadio>
-            <ElRadio :value="false">否</ElRadio>
+            <ElRadio :value="true">{{ t("module_task.cronjob.common.yes") }}</ElRadio>
+            <ElRadio :value="false">{{ t("module_task.cronjob.common.no") }}</ElRadio>
           </ElRadioGroup>
         </ElFormItem>
-        <ElFormItem label="最大实例数">
+        <ElFormItem :label="t('module_task.cronjob.job.maxInstances')">
           <ElInputNumber
             v-model="modifyForm.max_instances"
             :min="1"
@@ -356,7 +385,7 @@
     <!-- 执行记录详情弹窗 -->
     <FaDialog
       v-model="logDetailDialog.visible"
-      title="执行记录详情"
+      :title="t('module_task.cronjob.job.executionRecordDetail')"
       width="720px"
       form-mode="detail"
       @close="logDetailDialog.visible = false"
@@ -405,6 +434,8 @@ import { getCurrentInstance } from "vue";
 import { initTerminal } from "@/plugins/terminal";
 import type { ColumnOption } from "@/types/component";
 
+const { t } = useI18n();
+
 initTerminal(getCurrentInstance()!.appContext.app);
 
 const schedulerStatus = ref<SchedulerStatus>({
@@ -429,24 +460,24 @@ const searchBarRules: Record<string, unknown> = {};
 
 const jobSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "任务名称",
+    label: t("module_task.cronjob.job.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入任务名称",
+    placeholder: t("module_task.cronjob.job.namePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "任务状态",
+    label: t("module_task.cronjob.job.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_task.cronjob.common.selectStatus"),
       clearable: true,
       options: [
-        { label: "运行中", value: 0 },
-        { label: "暂停中", value: 1 },
-        { label: "已停止", value: 2 },
+        { label: t("module_task.cronjob.job.running"), value: 0 },
+        { label: t("module_task.cronjob.job.paused"), value: 1 },
+        { label: t("module_task.cronjob.job.stopped"), value: 2 },
       ],
     },
     span: 6,
@@ -551,35 +582,35 @@ const logSearchBarRules: Record<string, unknown> = {};
 
 const logSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "执行状态",
+    label: t("module_task.cronjob.log.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_task.cronjob.common.selectStatus"),
       clearable: true,
       options: [
-        { label: "待执行", value: "pending" },
-        { label: "执行中", value: "running" },
-        { label: "成功", value: "success" },
-        { label: "失败", value: "failed" },
-        { label: "超时", value: "timeout" },
-        { label: "已取消", value: "cancelled" },
+        { label: t("module_task.cronjob.log.pending"), value: "pending" },
+        { label: t("module_task.cronjob.log.running"), value: "running" },
+        { label: t("module_task.cronjob.log.success"), value: "success" },
+        { label: t("module_task.cronjob.log.failed"), value: "failed" },
+        { label: t("module_task.cronjob.log.timeout"), value: "timeout" },
+        { label: t("module_task.cronjob.log.cancelled"), value: "cancelled" },
       ],
     },
     span: 8,
   },
   {
-    label: "触发方式",
+    label: t("module_task.cronjob.trigger.type"),
     key: "trigger_type",
     type: "select",
     props: {
-      placeholder: "请选择",
+      placeholder: t("common.selectText"),
       clearable: true,
       options: [
-        { label: "Cron表达式", value: "cron" },
-        { label: "时间间隔", value: "interval" },
-        { label: "固定日期", value: "date" },
-        { label: "一次性任务", value: "manual" },
+        { label: t("module_task.cronjob.trigger.cron"), value: "cron" },
+        { label: t("module_task.cronjob.trigger.interval"), value: "interval" },
+        { label: t("module_task.cronjob.trigger.date"), value: "date" },
+        { label: t("module_task.cronjob.trigger.manual"), value: "manual" },
       ],
     },
     span: 8,
@@ -591,14 +622,14 @@ function buildLogRowActions(row: JobLogTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_task.cronjob.log.detail"),
       artType: "view",
       perm: "module_task:cronjob:job:detail",
       run: () => handleOpenLogDetail(row),
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_task:cronjob:job:delete",
       run: () => deleteLogRow(row.id, String(row?.job_name ?? row?.id ?? "")),
@@ -648,91 +679,91 @@ const {
     },
     columnsFactory: (): ColumnOption<JobLogTable>[] => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: t("table.column.index") },
       {
         prop: "job_id",
-        label: "任务ID",
+        label: t("module_task.cronjob.log.jobId"),
         minWidth: 80,
         showOverflowTooltip: true,
       },
       {
         prop: "job_name",
-        label: "任务名称",
+        label: t("module_task.cronjob.job.name"),
         minWidth: 140,
         showOverflowTooltip: true,
       },
       {
         prop: "trigger_type",
-        label: "触发方式",
+        label: t("module_task.cronjob.trigger.type"),
         minWidth: 120,
         status: {
-          cron: { type: "info", text: "Cron表达式" },
-          interval: { type: "info", text: "时间间隔" },
-          date: { type: "info", text: "固定日期" },
-          manual: { type: "info", text: "一次性任务" },
+          cron: { type: "info", text: t("module_task.cronjob.trigger.cron") },
+          interval: { type: "info", text: t("module_task.cronjob.trigger.interval") },
+          date: { type: "info", text: t("module_task.cronjob.trigger.date") },
+          manual: { type: "info", text: t("module_task.cronjob.trigger.manual") },
         },
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_task.cronjob.col.status"),
         minWidth: 80,
         status: {
-          pending: { type: "info", text: "待执行" },
-          running: { type: "primary", text: "执行中" },
-          success: { type: "success", text: "成功" },
-          failed: { type: "danger", text: "失败" },
-          timeout: { type: "warning", text: "超时" },
-          cancelled: { type: "info", text: "已取消" },
+          pending: { type: "info", text: t("module_task.cronjob.log.pending") },
+          running: { type: "primary", text: t("module_task.cronjob.log.running") },
+          success: { type: "success", text: t("module_task.cronjob.log.success") },
+          failed: { type: "danger", text: t("module_task.cronjob.log.failed") },
+          timeout: { type: "warning", text: t("module_task.cronjob.log.timeout") },
+          cancelled: { type: "info", text: t("module_task.cronjob.log.cancelled") },
         },
       },
       {
         prop: "next_run_time",
-        label: "下次执行时间",
+        label: t("module_task.cronjob.log.nextRunTime"),
         minWidth: 200,
         showOverflowTooltip: true,
       },
       {
         prop: "result",
-        label: "执行结果",
+        label: t("module_task.cronjob.log.result"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "error",
-        label: "错误信息",
+        label: t("module_task.cronjob.log.error"),
         minWidth: 100,
         showOverflowTooltip: true,
       },
       {
         prop: "job_state",
-        label: "执行元数据",
+        label: t("module_task.cronjob.job.executionMetadata"),
         minWidth: 100,
         formatter: (row: JobLogTable) => {
           if (!row.job_state) return h("span", null, "—");
           return h(
             ElButton,
             { type: "primary", size: "small", link: true, onClick: () => handleViewJobState(row) },
-            () => "查看"
+            () => t("module_task.cronjob.log.view")
           );
         },
       },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_task.cronjob.col.createdAt"),
         minWidth: 160,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_task.cronjob.col.updatedAt"),
         minWidth: 160,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_task.cronjob.col.actions"),
         width: 88,
         fixed: "right",
         align: "center",
@@ -745,7 +776,7 @@ const {
 async function deleteLogRow(id: number | undefined, name: string | number) {
   if (id == null) return;
   try {
-    await confirmDelete(`确定删除执行记录「${name}」吗？`);
+    await confirmDelete(t("module_task.cronjob.log.deleteConfirm", { name }));
     await JobAPI.deleteJobLog([id]);
     logfaTableRef.value?.elTableRef?.clearSelection();
     await refreshLogRemove();
@@ -861,15 +892,15 @@ const logDetailFormData = ref<JobLogTable>({} as JobLogTable);
 
 const logDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "任务ID", prop: "job_id" },
-    { label: "任务名称", prop: "job_name" },
-    { label: "触发方式", prop: "trigger_type" },
-    { label: "执行状态", prop: "status" },
-    { label: "下次执行时间", prop: "next_run_time" },
-    { label: "执行结果", prop: "result", span: 4 },
-    { label: "错误信息", prop: "error", span: 4 },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_task.cronjob.log.jobId"), prop: "job_id" },
+    { label: t("module_task.cronjob.job.name"), prop: "job_name" },
+    { label: t("module_task.cronjob.trigger.type"), prop: "trigger_type" },
+    { label: t("module_task.cronjob.log.status"), prop: "status" },
+    { label: t("module_task.cronjob.log.nextRunTime"), prop: "next_run_time" },
+    { label: t("module_task.cronjob.log.result"), prop: "result", span: 4 },
+    { label: t("module_task.cronjob.log.error"), prop: "error", span: 4 },
+    { label: t("module_task.cronjob.col.createdAt"), prop: "created_time" },
+    { label: t("module_task.cronjob.col.updatedAt"), prop: "updated_time" },
   ];
 
 async function handleOpenLogDetail(row: JobLogTable) {
@@ -897,7 +928,7 @@ function getSchedulerStatusType(status: string) {
 }
 
 function getSchedulerStatusLabel(status: string) {
-  return status || "未知";
+  return status || t("module_task.cronjob.job.unknown");
 }
 
 function getJobStatusType(status: number) {
@@ -918,13 +949,13 @@ function getJobStatusType(status: number) {
 function getJobStatusLabel(status: number) {
   switch (status) {
     case 0:
-      return "运行中";
+      return t("module_task.cronjob.job.running");
     case 1:
-      return "暂停中";
+      return t("module_task.cronjob.job.paused");
     case 2:
-      return "已停止";
+      return t("module_task.cronjob.job.stopped");
     case 3:
-      return "未知";
+      return t("module_task.cronjob.job.unknown");
     default:
       return status;
   }
@@ -949,15 +980,21 @@ function formatTrigger(trigger: string) {
 
       // 构建简化的 cron 表达式
       const parts = [];
-      if (second && second[1] !== "'*'") parts.push(`秒:${second[1]}`);
-      if (minute && minute[1] !== "'*'") parts.push(`分:${minute[1]}`);
-      if (hour && hour[1] !== "'*'") parts.push(`时:${hour[1]}`);
-      if (day && day[1] !== "'*'") parts.push(`日:${day[1]}`);
-      if (month && month[1] !== "'*'") parts.push(`月:${month[1]}`);
-      if (dayOfWeek && dayOfWeek[1] !== "'*'") parts.push(`周:${dayOfWeek[1]}`);
+      if (second && second[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronSecond", { value: second[1] }));
+      if (minute && minute[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronMinute", { value: minute[1] }));
+      if (hour && hour[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronHour", { value: hour[1] }));
+      if (day && day[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronDay", { value: day[1] }));
+      if (month && month[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronMonth", { value: month[1] }));
+      if (dayOfWeek && dayOfWeek[1] !== "'*'")
+        parts.push(t("module_task.cronjob.job.trigger.cronWeek", { value: dayOfWeek[1] }));
 
       if (parts.length === 0) {
-        return "Cron: 每分钟";
+        return t("module_task.cronjob.job.trigger.cronEveryMinute");
       }
       return `Cron: ${parts.join(" ")}`;
     }
@@ -966,12 +1003,14 @@ function formatTrigger(trigger: string) {
 
   if (trigger.includes("interval")) {
     const match = trigger.match(/interval\[([^\]]+)\]/);
-    return match ? `间隔时长: ${match[1]}` : trigger;
+    return match
+      ? t("module_task.cronjob.job.trigger.intervalDuration", { value: match[1] })
+      : trigger;
   }
 
   if (trigger.includes("date")) {
     const match = trigger.match(/date\[([^\]]+)\]/);
-    return match ? `执行日期: ${match[1]}` : trigger;
+    return match ? t("module_task.cronjob.job.trigger.execDate", { value: match[1] }) : trigger;
   }
 
   return trigger;
@@ -1006,7 +1045,7 @@ async function handleResumeScheduler() {
 
 async function handleShutdownScheduler() {
   try {
-    await confirmDelete("确定要关闭调度器吗？");
+    await confirmDelete(t("module_task.cronjob.job.shutdownConfirm"));
     await JobAPI.shutdownScheduler();
     await refreshJobList();
   } catch (error: unknown) {
@@ -1018,9 +1057,7 @@ async function handleShutdownScheduler() {
 
 async function handleClearAllJobs() {
   try {
-    await confirmDelete(
-      "确定要清空所有任务吗？此操作会将所有待执行任务的日志标记为已取消，不会删除历史执行记录。"
-    );
+    await confirmDelete(t("module_task.cronjob.job.clearAllConfirm"));
     await JobAPI.clearAllJobs();
     await refreshJobList();
   } catch (error: unknown) {
@@ -1038,7 +1075,7 @@ async function handleOpenConsole() {
 async function handleRefreshConsole() {
   try {
     const response = await JobAPI.getSchedulerConsole();
-    const data = response.data.data || "暂无任务信息";
+    const data = response.data.data || t("module_task.cronjob.job.consoleEmpty");
     TerminalApi.pushMessage("scheduler-console", {
       type: "normal",
       content: data,
@@ -1048,7 +1085,7 @@ async function handleRefreshConsole() {
     TerminalApi.pushMessage("scheduler-console", {
       type: "normal",
       class: "error",
-      content: "获取控制台信息失败",
+      content: t("module_task.cronjob.job.consoleFailed"),
     });
   }
 }
@@ -1086,7 +1123,7 @@ async function handleRunJobNow(jobId: string) {
 
 async function handleRemoveJob(jobId: string, name: string) {
   try {
-    await confirmDelete(`确定移除任务「${name}」吗？`);
+    await confirmDelete(t("module_task.cronjob.job.removeConfirm", { name }));
     await JobAPI.removeJob(jobId);
     await refreshJobList();
   } catch {
@@ -1155,30 +1192,6 @@ function handleViewJobState(row: JobLogTable) {
   height: 500px;
 }
 
-.job-page-card {
-  :deep(.el-card__body) {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-  }
-}
-
-.job-card {
-  :deep(.el-card__header) {
-    padding: 8px 16px;
-  }
-
-  :deep(.el-card__body) {
-    padding: 8px 16px;
-  }
-
-  :deep(.el-card__footer) {
-    padding: 8px 16px;
-  }
-}
-
 .job-card-title {
   display: flex;
   gap: 6px;
@@ -1245,10 +1258,5 @@ function handleViewJobState(row: JobLogTable) {
   font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
-}
-
-.execution-log-drawer :deep(.el-card.data-table) {
-  flex: 1;
-  min-height: 0;
 }
 </style>

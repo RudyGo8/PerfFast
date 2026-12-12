@@ -23,7 +23,7 @@
         </ElInput>
       </ElFormItem>
 
-      <ElTooltip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
+      <FaInfoTip :visible="isCapsLock" :content="$t('login.capsLock')" placement="right">
         <ElFormItem prop="password">
           <ElInput
             class="custom-height"
@@ -40,7 +40,7 @@
             </template>
           </ElInput>
         </ElFormItem>
-      </ElTooltip>
+      </FaInfoTip>
 
       <div class="login-form-tail flex flex-col gap-[1.1rem]">
         <div class="relative pb-3">

@@ -9,7 +9,7 @@
   - 意见草稿由服务端按视角生成，必须由审批人编辑并走原有审批动作提交。
 -->
 <template>
-  <ElCard class="fa-card-xs mt-3" :body-style="{ padding: '12px 16px' }">
+  <FaCard class="mt-3">
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
       <b class="text-sm">{{ t("module_perf.contractAi.briefTitle") }}</b>
       <div class="flex flex-wrap items-center gap-2">
@@ -146,7 +146,7 @@
         >
           {{ t("module_perf.contractAi.modeNotHandler") }}
         </ElTag>
-        <ElTooltip :content="brief.mode.capabilities.join('、')" placement="top">
+        <FaInfoTip :content="brief.mode.capabilities.join('、')" placement="top">
           <ElTag size="small" type="info" effect="plain">
             {{
               t("module_perf.contractAi.modeCapabilities", {
@@ -154,7 +154,7 @@
               })
             }}
           </ElTag>
-        </ElTooltip>
+        </FaInfoTip>
       </div>
       <div v-if="brief.mode.reason" class="mt-1 text-xs text-(--el-text-color-secondary)">
         {{ brief.mode.reason }}
@@ -370,7 +370,7 @@
         </ElButton>
       </div>
     </template>
-  </ElCard>
+  </FaCard>
 </template>
 
 <script setup lang="ts">
@@ -421,9 +421,12 @@ const opinionDraft = computed(() => {
   // 服务端已按审核视角生成确定性草稿；旧缓存没有该字段时回退到本地拼装。
   if (brief.value.opinion_draft) return brief.value.opinion_draft;
   const lines = [
-    `${t("module_perf.contractAi.briefTitle")}（${brief.value.rule_version}）：`,
-    `${t("module_perf.contractAi.targetCount")} ${brief.value.structure.count ?? 0} 条，` +
-      `${t("module_perf.contractAi.weightTotalLabel")} ${brief.value.weights.total ?? "0"}%。`,
+    t("module_perf.contractAi.briefTitle") +
+      t("module_perf.contractAi.briefTitleVersion", { version: brief.value.rule_version }),
+    `${t("module_perf.contractAi.targetCount")} ` +
+      t("module_perf.contractAi.targetCountValue", { count: brief.value.structure.count ?? 0 }) +
+      `${t("module_perf.contractAi.weightTotalLabel")} ` +
+      t("module_perf.contractAi.weightTotalValue", { total: brief.value.weights.total ?? "0" }),
     ...brief.value.key_checks.map((item) => `· ${item}`),
     brief.value.semantic_summary ? `· ${brief.value.semantic_summary}` : "",
   ];

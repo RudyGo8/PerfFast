@@ -9,11 +9,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema, CoreUserSchema
+from app.modules.perf.analytics_ai.context import load_summary_rows, status_counts
 from app.modules.perf.approval.model import ApprovalInstanceModel, ApprovalNodeModel
 from app.modules.perf.contract.contract_service import SIGN_BOTH, SIGN_UNSIGNED, STATUS_CEO_APPROVED
+from app.modules.perf.dashboard.dashboard_schema import WorkbenchAdminSchema, WorkbenchSchema
 from app.modules.perf.dashboard.dashboard_service import DashboardService
 from app.modules.perf.inbox.constants import KIND_TODO
 from app.modules.perf.inbox.service import InboxService
+from app.modules.perf.period.model import PeriodModel
+from app.modules.perf.review.model import PerfSummaryModel
 
 
 def test_cycle_uses_contract_approval_and_waits_for_all_eligible_signatures():
@@ -79,5 +83,46 @@ async def test_engine_todos_include_registered_business_types(db, super_auth):
     assert {(item.biz_type, item.instance_id) for item in page.items} == {("contract", 1), ("custom_flow", 2)}
     assert len(dashboard_items) == 1
     assert dashboard_items[0].biz_id == page.items[0].biz_id
+    # 审批引擎来源的待办归入「待审批」，与待我审批数量同一口径。
+    assert dashboard_items[0].category == "approval"
     # 待我审批只统计审批引擎来源，与待办总数分开取数。
     assert await inbox.count_approval_todo() == 2
+
+    # 「全部待办」与工作台摘要走同一个加载器，分类口径一致。
+    result = await DashboardService(super_auth, db).get_todos(limit=5)
+    assert result.total == 2
+    assert [item.category for item in result.items] == ["approval", "approval"]
+
+
+async def test_evaluation_counts_follow_summary_statuses(db, super_auth):
+    db.add_all(
+        [
+            PeriodModel(id=1, period_code="26H2", name="2026年下半年"),
+            PerfSummaryModel(id=1, period_id=1, dept_id=1, status="archived"),
+            PerfSummaryModel(id=2, period_id=1, dept_id=2, status="calibrated"),
+            PerfSummaryModel(id=3, period_id=1, dept_id=3, status="pending_evaluation"),
+            PerfSummaryModel(id=4, period_id=1, dept_id=4, status="not_evaluated"),
+            PerfSummaryModel(id=5, period_id=2, dept_id=5, status="archived"),
+        ]
+    )
+    await db.flush()
+
+    counts = status_counts(await load_summary_rows(super_auth, db, period_id=1))
+
+    assert (counts.total, counts.effective, counts.pending, counts.missing) == (4, 2, 1, 1)
+
+
+def test_evaluation_rate_kpi_needs_a_denominator():
+    admin = WorkbenchSchema(
+        audience="admin",
+        admin=WorkbenchAdminSchema(evaluation_total=34, evaluation_effective=2),
+    )
+    assert DashboardService._kpi_from_workbench(admin)[2] == 5.9
+
+    empty = WorkbenchSchema(audience="admin", admin=WorkbenchAdminSchema())
+    assert DashboardService._kpi_from_workbench(empty) == (None, None, None)
+    assert DashboardService._kpi_from_workbench(WorkbenchSchema(audience="personal")) == (
+        None,
+        None,
+        None,
+    )

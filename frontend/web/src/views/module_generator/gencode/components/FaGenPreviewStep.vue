@@ -1,11 +1,14 @@
 <template>
-  <ElRow v-loading="previewLoading" element-loading-text="正在加载预览…">
+  <ElRow
+    v-loading="previewLoading"
+    :element-loading-text="t('module_generator.gencode.loadingPreview')"
+  >
     <ElCol v-if="!previewLoading && isTreeEmpty" :span="24">
       <ElEmpty>
         <template #description>
-          <p class="mb-1 font-medium">暂无预览文件</p>
+          <p class="mb-1 font-medium">{{ t("module_generator.gencode.noPreviewFiles") }}</p>
           <p class="m-0 mb-2 text-xs leading-normal text-(--el-text-color-secondary)">
-            若刚保存过仍为空，可将「预览范围」改为「全部」；或返回上一步检查字段与主子表后重新进入。
+            {{ t("module_generator.gencode.noPreviewHint") }}
           </p>
         </template>
       </ElEmpty>
@@ -13,13 +16,19 @@
     <template v-else>
       <ElCol :span="24" class="mb-2">
         <div class="flex items-center gap-3">
-          <span class="text-sm text-[#909399]">预览范围</span>
+          <span class="text-sm text-[#909399]">{{
+            t("module_generator.gencode.previewScope")
+          }}</span>
           <ElRadioGroup v-model="previewScope" size="small">
-            <ElRadioButton value="all">全部</ElRadioButton>
-            <ElRadioButton value="frontend">前端</ElRadioButton>
-            <ElRadioButton value="backend">后端</ElRadioButton>
+            <ElRadioButton value="all">{{ t("module_generator.gencode.scopeAll") }}</ElRadioButton>
+            <ElRadioButton value="frontend">{{
+              t("module_generator.gencode.scopeFrontend")
+            }}</ElRadioButton>
+            <ElRadioButton value="backend">{{
+              t("module_generator.gencode.scopeBackend")
+            }}</ElRadioButton>
           </ElRadioGroup>
-          <span class="ml-3 text-sm text-[#909399]">类型</span>
+          <span class="ml-3 text-sm text-[#909399]">{{ t("module_generator.gencode.type") }}</span>
           <ElCheckboxGroup v-model="previewTypes" size="small">
             <ElCheckboxButton v-for="t in previewTypeOptions" :key="t" :value="t">
               {{ t }}
@@ -63,7 +72,7 @@
               <ElIcon>
                 <CopyDocument />
               </ElIcon>
-              复制代码
+              {{ t("module_generator.gencode.copyCode") }}
             </ElLink>
           </div>
 
@@ -94,6 +103,8 @@ import { resolveLocalIconUrl, resolveIconForFaSvgIcon } from "@utils";
 import { CopyDocument } from "@element-plus/icons-vue";
 import { GENCODE_CM_KEY } from "../gencodeInjectionKeys";
 import type { TreeNode } from "../types";
+
+const { t } = useI18n();
 
 defineOptions({ name: "GenPreviewStep" });
 

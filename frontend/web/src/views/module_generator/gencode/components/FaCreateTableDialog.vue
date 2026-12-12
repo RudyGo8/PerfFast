@@ -1,7 +1,7 @@
 <template>
   <FaDialog
     v-model="visible"
-    title="创建数据表"
+    :title="t('module_generator.gencode.createTableTitle')"
     width="min(800px, 94vw)"
     append-to-body
     dialog-class="create-table-dialog"
@@ -9,9 +9,9 @@
   >
     <ElAlert type="info" :closable="false" show-icon class="mb-3">
       <template #title>
-        <span class="text-sm leading-relaxed"
-          >自带示例一键插入；会写 DDL 的可直接粘贴，支持多条语句。</span
-        >
+        <span class="text-sm leading-relaxed">{{
+          t("module_generator.gencode.createTableTip")
+        }}</span>
       </template>
     </ElAlert>
 
@@ -19,26 +19,36 @@
       <div class="mb-2 flex flex-wrap items-center gap-2">
         <ElDropdown trigger="click" @command="onSqlPresetCommand">
           <ElButton type="primary" size="small">
-            插入示例模板
+            {{ t("module_generator.gencode.insertTemplate") }}
             <ElIcon class="el-icon--right"><ArrowDown /></ElIcon>
           </ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem command="single-mysql">单表 · MySQL</ElDropdownItem>
-              <ElDropdownItem command="single-postgres">单表 · PostgreSQL</ElDropdownItem>
-              <ElDropdownItem command="master-mysql" divided>主子表 · MySQL</ElDropdownItem>
-              <ElDropdownItem command="master-postgres">主子表 · PostgreSQL</ElDropdownItem>
+              <ElDropdownItem command="single-mysql">{{
+                t("module_generator.gencode.presetSingleMysql")
+              }}</ElDropdownItem>
+              <ElDropdownItem command="single-postgres">{{
+                t("module_generator.gencode.presetSinglePostgres")
+              }}</ElDropdownItem>
+              <ElDropdownItem command="master-mysql" divided>{{
+                t("module_generator.gencode.presetMasterSubMysql")
+              }}</ElDropdownItem>
+              <ElDropdownItem command="master-postgres">{{
+                t("module_generator.gencode.presetMasterSubPostgres")
+              }}</ElDropdownItem>
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <span class="text-xs text-(--el-text-color-secondary)">从模板开始比自己写更省事</span>
+        <span class="text-xs text-(--el-text-color-secondary)">{{
+          t("module_generator.gencode.templateHint")
+        }}</span>
       </div>
 
       <ElScrollbar max-height="min(52vh, 420px)" class="sql-editor-scroll">
         <div class="absolute z-36 right-5 top-2">
           <ElLink type="primary" @click="copySql">
             <ElIcon><CopyDocument /></ElIcon>
-            复制
+            {{ t("module_generator.gencode.copy") }}
           </ElLink>
         </div>
         <Codemirror
@@ -54,8 +64,10 @@
 
     <template #footer>
       <div class="dialog-footer">
-        <ElButton type="primary" :loading="loading" @click="handleConfirm">创建表</ElButton>
-        <ElButton @click="handleCancel">取消</ElButton>
+        <ElButton type="primary" :loading="loading" @click="handleConfirm">{{
+          t("module_generator.gencode.createTable")
+        }}</ElButton>
+        <ElButton @click="handleCancel">{{ t("common.cancel") }}</ElButton>
       </div>
     </template>
   </FaDialog>
@@ -77,6 +89,8 @@ import {
   getExampleFromPresetSingle,
 } from "../utils/createTableSqlExamples";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "CreateTableDialog" });
 
@@ -147,17 +161,17 @@ function onSqlPresetCommand(cmd: string) {
 
 function copySql() {
   if (!sqlText.value) {
-    ElMessage.warning("没有可复制的内容");
+    ElMessage.warning(t("module_generator.gencode.nothingToCopy"));
     return;
   }
   copy(sqlText.value);
-  ElMessage.success("已复制");
+  ElMessage.success(t("module_generator.gencode.copied"));
 }
 
 function handleConfirm() {
   const sql = sqlText.value.trim();
   if (!sql) {
-    ElMessage.error("请填写 SQL");
+    ElMessage.error(t("module_generator.gencode.sqlEmpty"));
     return;
   }
   emit("submit", sql);

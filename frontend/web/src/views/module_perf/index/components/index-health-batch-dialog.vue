@@ -17,63 +17,82 @@
       class="mb-3"
     />
 
-    <div class="batch-filters">
-      <ElSelect
-        v-model="filters.index_type"
-        :placeholder="t('module_perf.index.ai.batchFilterType')"
-        clearable
-        class="batch-filters__item"
-      >
-        <ElOption
-          v-for="option in typeOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
-        />
-      </ElSelect>
-      <ElSelect
-        v-model="filters.category"
-        :placeholder="t('module_perf.index.ai.batchFilterCategory')"
-        clearable
-        filterable
-        class="batch-filters__item"
-      >
-        <ElOption
-          v-for="option in categoryOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
-        />
-      </ElSelect>
-      <ElSelect
-        v-model="filters.dept_id"
-        :placeholder="t('module_perf.index.ai.batchFilterDept')"
-        clearable
-        filterable
-        class="batch-filters__item"
-      >
-        <ElOption
-          v-for="option in deptOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
-        />
-      </ElSelect>
-      <ElSelect
-        v-model="filters.status"
-        :placeholder="t('module_perf.index.ai.batchFilterStatus')"
-        clearable
-        class="batch-filters__item"
-      >
-        <ElOption :label="t('module_perf.index.library.effective')" :value="0" />
-        <ElOption :label="t('module_perf.index.library.deprecated')" :value="1" />
-      </ElSelect>
-      <ElInputNumber v-model="filters.limit" :min="1" :max="200" class="batch-filters__limit" />
-      <ElButton :loading="loading" @click="loadCandidates">
-        {{ t("module_perf.index.ai.batchRefresh") }}
-      </ElButton>
-    </div>
-
+    <FaSearchBar
+      bare
+      :items="[
+        { key: 'index_type', label: t('module_perf.index.ai.batchFilterType') },
+        { key: 'category', label: t('module_perf.index.ai.batchFilterCategory') },
+        { key: 'dept_id', label: t('module_perf.index.ai.batchFilterDept') },
+        { key: 'status', label: t('module_perf.index.ai.batchFilterStatus') },
+        { key: 'limit', label: t('module_perf.index.ai.batchLimit') },
+      ]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #index_type>
+        <ElSelect
+          v-model="filters.index_type"
+          :placeholder="t('module_perf.index.ai.batchFilterType')"
+          clearable
+        >
+          <ElOption
+            v-for="option in typeOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </ElSelect>
+      </template>
+      <template #category>
+        <ElSelect
+          v-model="filters.category"
+          :placeholder="t('module_perf.index.ai.batchFilterCategory')"
+          clearable
+          filterable
+        >
+          <ElOption
+            v-for="option in categoryOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </ElSelect>
+      </template>
+      <template #dept_id>
+        <ElSelect
+          v-model="filters.dept_id"
+          :placeholder="t('module_perf.index.ai.batchFilterDept')"
+          clearable
+          filterable
+        >
+          <ElOption
+            v-for="option in deptOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </ElSelect>
+      </template>
+      <template #status>
+        <ElSelect
+          v-model="filters.status"
+          :placeholder="t('module_perf.index.ai.batchFilterStatus')"
+          clearable
+        >
+          <ElOption :label="t('module_perf.index.library.effective')" :value="0" />
+          <ElOption :label="t('module_perf.index.library.deprecated')" :value="1" />
+        </ElSelect>
+      </template>
+      <template #limit>
+        <ElInputNumber v-model="filters.limit" :min="1" :max="200" />
+      </template>
+      <template #actions>
+        <ElButton :loading="loading" @click="loadCandidates">
+          {{ t("module_perf.index.ai.batchRefresh") }}
+        </ElButton>
+      </template>
+    </FaSearchBar>
     <div class="batch-candidates">
       <FaTable
         :data="candidates"
@@ -394,21 +413,6 @@ onBeforeUnmount(clearPoll);
 </script>
 
 <style scoped>
-.batch-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.batch-filters__item {
-  width: 160px;
-}
-
-.batch-filters__limit {
-  width: 110px;
-}
-
 .batch-candidates {
   margin-top: 10px;
 }

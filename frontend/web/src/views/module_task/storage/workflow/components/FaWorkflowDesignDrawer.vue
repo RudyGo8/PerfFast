@@ -13,7 +13,9 @@
         <ElSplitterPanel size="250px" :min="200" :max="400">
           <ElScrollbar :style="'height: 100%'">
             <div class="p-3">
-              <div class="mb-3 text-sm font-bold">基础信息</div>
+              <div class="mb-3 text-sm font-bold">
+                {{ t("module_task.workflow.drawer.basicInfo") }}
+              </div>
               <FaForm
                 ref="formRef"
                 v-model="formData"
@@ -34,25 +36,38 @@
 
             <div class="p-3">
               <div class="mb-3 flex items-center justify-between">
-                <span class="text-sm font-bold">存储节点</span>
-                <span class="text-caption text-(--el-text-color-secondary)">拖拽到画布</span>
+                <span class="text-sm font-bold">{{
+                  t("module_task.workflow.label.storageNode")
+                }}</span>
+                <span class="text-caption text-(--el-text-color-secondary)">{{
+                  t("module_task.workflow.drawer.dragToCanvas")
+                }}</span>
               </div>
-              <ElInput
-                v-model="searchKeyword"
-                placeholder="搜索存储源名称"
-                clearable
-                size="small"
+              <FaSearchBar
+                bare
                 class="mb-3"
+                :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+                :show-search="false"
+                :show-reset="false"
+                :show-expand="false"
               >
-                <template #prefix>
-                  <ElIcon><Search /></ElIcon>
+                <template #keyword>
+                  <ElInput
+                    v-model="searchKeyword"
+                    :placeholder="t('module_task.workflow.drawer.searchSource')"
+                    clearable
+                  >
+                    <template #prefix>
+                      <ElIcon><Search /></ElIcon>
+                    </template>
+                  </ElInput>
                 </template>
-              </ElInput>
+              </FaSearchBar>
               <div
                 v-if="filteredSources.length === 0"
                 class="py-6 text-center text-xs text-(--el-text-color-secondary)"
               >
-                未找到匹配的存储源
+                {{ t("module_task.workflow.drawer.noSource") }}
               </div>
               <div
                 v-for="item in filteredSources"
@@ -75,7 +90,7 @@
                 <span
                   v-if="isNodePlaced(item.id)"
                   class="ml-auto shrink-0 whitespace-nowrap text-caption text-(--el-color-success)"
-                  >已添加</span
+                  >{{ t("module_task.workflow.drawer.added") }}</span
                 >
               </div>
             </div>
@@ -115,17 +130,25 @@
                   position="top-right"
                   class="workflow-toolbar flex items-center rounded-lg border border-(--el-border-color-lighter) bg-(--el-bg-color) p-1 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
                 >
-                  <ElTooltip content="自动排列节点布局" placement="bottom" :show-after="300">
+                  <FaInfoTip
+                    :content="t('module_task.workflow.canvas.autoLayoutTip')"
+                    placement="bottom"
+                    :show-after="300"
+                  >
                     <button type="button" class="workflow-toolbar-btn" @click="handleLayout">
                       <ElIcon :size="14"><Grid /></ElIcon>
-                      <span>自动布局</span>
+                      <span>{{ t("module_task.workflow.canvas.autoLayout") }}</span>
                     </button>
-                  </ElTooltip>
+                  </FaInfoTip>
 
                   <span class="mx-1 h-4 w-px bg-(--el-border-color-lighter)"></span>
 
-                  <ElTooltip
-                    :content="edgeAnimated ? '关闭连线动画' : '开启动画'"
+                  <FaInfoTip
+                    :content="
+                      edgeAnimated
+                        ? t('module_task.workflow.canvas.animOff')
+                        : t('module_task.workflow.canvas.animOn')
+                    "
                     placement="bottom"
                     :show-after="300"
                   >
@@ -139,28 +162,32 @@
                         <VideoPlay v-if="edgeAnimated" />
                         <VideoPause v-else />
                       </ElIcon>
-                      <span>连线动画</span>
+                      <span>{{ t("module_task.workflow.canvas.edgeAnimation") }}</span>
                     </button>
-                  </ElTooltip>
+                  </FaInfoTip>
 
                   <span class="mx-1 h-4 w-px bg-(--el-border-color-lighter)"></span>
 
                   <ElDropdown trigger="click" @command="handleLayoutDirection">
                     <button type="button" class="workflow-toolbar-btn">
                       <ElIcon :size="14"><Rank /></ElIcon>
-                      <span>{{ layoutDirection === "LR" ? "横向布局" : "纵向布局" }}</span>
+                      <span>{{
+                        layoutDirection === "LR"
+                          ? t("module_task.workflow.canvas.layoutHorizontal")
+                          : t("module_task.workflow.canvas.layoutVertical")
+                      }}</span>
                     </button>
                     <template #dropdown>
                       <ElDropdownMenu>
                         <ElDropdownItem
                           command="LR"
                           :icon="layoutDirection === 'LR' ? Check : undefined"
-                          >横向布局</ElDropdownItem
+                          >{{ t("module_task.workflow.canvas.layoutHorizontal") }}</ElDropdownItem
                         >
                         <ElDropdownItem
                           command="TB"
                           :icon="layoutDirection === 'TB' ? Check : undefined"
-                          >纵向布局</ElDropdownItem
+                          >{{ t("module_task.workflow.canvas.layoutVertical") }}</ElDropdownItem
                         >
                       </ElDropdownMenu>
                     </template>
@@ -173,8 +200,10 @@
                 class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-(--el-text-color-secondary)"
               >
                 <ElIcon :size="44"><FolderOpened /></ElIcon>
-                <p class="text-sm font-medium">从左侧拖入存储节点</p>
-                <p class="text-xs">点击节点配置默认源目录，拖拽连线并点击配置传输方式与启用状态</p>
+                <p class="text-sm font-medium">
+                  {{ t("module_task.workflow.canvas.emptyDrag") }}
+                </p>
+                <p class="text-xs">{{ t("module_task.workflow.canvas.emptyTip") }}</p>
               </div>
             </div>
           </div>
@@ -211,8 +240,10 @@
 
     <template #footer>
       <div class="drawer-footer flex gap-3 justify-end">
-        <ElButton @click="handleClose">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="handleFinish">保存</ElButton>
+        <ElButton @click="handleClose">{{ t("common.cancel") }}</ElButton>
+        <ElButton type="primary" :loading="saving" @click="handleFinish">{{
+          t("common.save")
+        }}</ElButton>
       </div>
     </template>
   </FaDrawer>
@@ -253,6 +284,8 @@ import type FaForm from "@/components/forms/fa-form/index.vue";
 import FlowAPI, { type FlowForm, type FlowTable } from "@/api/module_storage/workflow.ts";
 import NodeAPI, { type SourceTable } from "@/api/module_storage/node.ts";
 
+const { t } = useI18n();
+
 defineOptions({
   name: "WorkflowFlowDesignDrawer",
   inheritAttrs: false,
@@ -276,23 +309,34 @@ const saving = ref(false);
 const formData = ref<{ name: string; description: string }>({ name: "", description: "" });
 
 const formRules = {
-  name: [{ required: true, message: "请输入流程名称", trigger: "blur" }],
+  name: [
+    {
+      required: true,
+      message: t("module_task.workflow.form.flowNamePlaceholder"),
+      trigger: "blur",
+    },
+  ],
 };
 
 const workflowBaseFormItems = computed<FormItem[]>(() => [
   {
-    label: "名称",
+    label: t("module_task.workflow.label.name"),
     key: "name",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入流程名称", maxlength: 64 },
+    props: { placeholder: t("module_task.workflow.form.flowNamePlaceholder"), maxlength: 64 },
   },
   {
-    label: "描述",
+    label: t("module_task.workflow.label.description"),
     key: "description",
     type: "input",
     span: 24,
-    props: { type: "textarea", rows: 2, placeholder: "请输入流程描述", maxlength: 255 },
+    props: {
+      type: "textarea",
+      rows: 2,
+      placeholder: t("module_task.workflow.form.flowDescPlaceholder"),
+      maxlength: 255,
+    },
   },
 ]);
 
@@ -301,7 +345,11 @@ const dialogVisible = computed({
   set: (val) => emit("update:visible", val),
 });
 
-const drawerTitle = computed(() => (props.flow ? "编辑传输流程" : "新增传输流程"));
+const drawerTitle = computed(() =>
+  props.flow
+    ? t("module_task.workflow.drawer.editTitle")
+    : t("module_task.workflow.drawer.createTitle")
+);
 
 const {
   onConnect,
@@ -331,9 +379,14 @@ function edgeDisplayLabel(data?: Record<string, any>): string {
   if (!data) return "";
   const modeText =
     data.transfer_mode === "multipart"
-      ? `分片 ${data.multipart_part_size ?? 50}MB · ${data.multipart_concurrency ?? 6}线程`
-      : "流式传输";
-  return data.enabled === false ? `已禁用 · ${modeText}` : modeText;
+      ? t("module_task.workflow.edge.multipartLabel", {
+          size: data.multipart_part_size ?? 50,
+          concurrency: data.multipart_concurrency ?? 6,
+        })
+      : t("module_task.workflow.mode.stream");
+  return data.enabled === false
+    ? t("module_task.workflow.edge.disabledLabel", { mode: modeText })
+    : modeText;
 }
 
 const handleEdgeAnimatedChange = (value: boolean) => {
@@ -380,7 +433,7 @@ const handleLayout = () => {
   const currentEdges = getEdgesRef.value;
 
   if (currentNodes.length === 0) {
-    ElMessage.warning("画布中没有节点，无法布局");
+    ElMessage.warning(t("module_task.workflow.msg.canvasEmpty"));
     return;
   }
 
@@ -417,7 +470,7 @@ const handleLayout = () => {
   layoutDirection.value = direction;
   // 布局后自动缩放居中；与打开画布（fit-view-on-init）使用相同默认参数，保证保存后再打开位置一致
   nextTick(() => void fitView());
-  ElMessage.success("画布布局完成");
+  ElMessage.success(t("module_task.workflow.msg.layoutDone"));
 };
 
 const handleLayoutDirection = (direction: string | number | object) => {
@@ -510,7 +563,7 @@ onConnect((connection) => {
     ...connection,
     type: "smoothstep",
     animated: edgeAnimated.value,
-    label: "流式传输",
+    label: t("module_task.workflow.mode.stream"),
     data: {
       enabled: true,
       transfer_mode: "stream",
@@ -568,7 +621,7 @@ function handleSaveNode(data: { source_path?: string }) {
     },
   };
   setNodes(updatedNodes);
-  ElMessage.success("已保存默认源目录");
+  ElMessage.success(t("module_task.workflow.msg.sourceDirSaved"));
 }
 
 function handleDeleteNode() {
@@ -576,7 +629,11 @@ function handleDeleteNode() {
   const nodeId = selectedNode.value!.id;
   (async () => {
     try {
-      await confirmDelete(`确定删除节点「${selectedNode.value?.data?.label ?? nodeId}」吗？`);
+      await confirmDelete(
+        t("module_task.workflow.msg.deleteNodeConfirm", {
+          name: selectedNode.value?.data?.label ?? nodeId,
+        })
+      );
       const currentNodes = getNodesRef.value;
       const currentEdges = getEdgesRef.value;
       setNodes(currentNodes.filter((n) => n.id !== nodeId));
@@ -625,7 +682,7 @@ function handleDeleteEdge() {
   const edgeId = selectedEdge.value!.id;
   (async () => {
     try {
-      await confirmDelete("确定删除该传输连线吗？");
+      await confirmDelete(t("module_task.workflow.msg.deleteEdgeConfirm"));
       setEdges(getEdgesRef.value.filter((e) => e.id !== edgeId));
       handleClosePanel();
     } catch {
@@ -711,7 +768,7 @@ function onDrop(event: DragEvent) {
   const source = JSON.parse(data);
   const sourceId = source.id as number;
   if (placedSourceIds.value.has(sourceId)) {
-    ElMessage.warning(`存储源「${source.label}」已在画布中`);
+    ElMessage.warning(t("module_task.workflow.msg.sourceExists", { name: source.label }));
     return;
   }
 

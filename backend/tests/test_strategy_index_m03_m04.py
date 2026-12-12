@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -452,8 +453,10 @@ def test_strategy_delete_requires_empty_children(test_client, auth_headers):
 
 def test_tracking_page_paginates_and_batch_save_is_idempotent(test_client, auth_headers):
     dept_id = _create_dept(test_client, auth_headers, _unique("回归部门"))
-    strategy_id, l1_id, l2_id = _create_strategy_chain(test_client, auth_headers, dept_id, year=2025)
-    period = "2025年度"
+    # 当前考核年度可写；历史年度已被「归档只读」守卫拦截，这里覆盖的是分页与幂等保存
+    year = datetime.now(UTC).year
+    strategy_id, l1_id, l2_id = _create_strategy_chain(test_client, auth_headers, dept_id, year=year)
+    period = f"{year}年度"
     item = {
         "strategy_l1_id": l1_id,
         "period": period,

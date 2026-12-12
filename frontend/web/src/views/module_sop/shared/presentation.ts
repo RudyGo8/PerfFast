@@ -1,4 +1,5 @@
 import type { SopDocumentInfo, SopForecastCheck, SopSpuInfo } from "@/api/module_sop/types";
+import { $t } from "@/locales";
 
 type ValidationLike = Pick<SopForecastCheck, "level" | "evaluable">;
 
@@ -22,7 +23,7 @@ export function buildKnowledgeMetrics(documents: SopDocumentInfo[] = []) {
   return {
     documentCount: documents.length,
     chunkCount,
-    indexStatus: documents.length ? "索引就绪" : "暂无文档",
+    indexStatus: documents.length ? $t("shared.sop.indexReady") : $t("shared.sop.noDocuments"),
   };
 }
 
@@ -47,17 +48,17 @@ export function buildSourceContext({
   asOfDate?: string;
 }): string {
   return [
-    `SPU：${spu || "—"}`,
-    `区域：${region || "全部区域"}`,
-    "数据来源：企业数据仓库",
-    `数据截至：${asOfDate || "—"}`,
+    `${$t("shared.sop.spuLabel")}${spu || "—"}`,
+    `${$t("shared.sop.regionLabel")}${region || $t("shared.sop.allRegions")}`,
+    $t("shared.sop.sourceLabel"),
+    `${$t("shared.sop.asOfLabel")}${asOfDate || "—"}`,
   ].join(" · ");
 }
 
 export function buildForecastValidationRows(checks: SopForecastCheck[] = []) {
   return checks.map((check) => ({
     month: String(check.forecast_month || "").slice(0, 7) || "—",
-    scope: `${check.region || "全部区域"} / ${check.channel || "全部渠道"}`,
+    scope: `${check.region || $t("shared.sop.allRegions")} / ${check.channel || $t("shared.sop.allChannels")}`,
     forecastQty: check.forecast_qty,
     baselineQty: check.baseline_qty,
     deviationRatio: check.deviation_ratio,
@@ -68,7 +69,7 @@ export function buildForecastValidationRows(checks: SopForecastCheck[] = []) {
       (check.findings || [])
         .map((item) => item.message)
         .filter(Boolean)
-        .join("；") || "未命中异常规则",
+        .join("；") || $t("shared.sop.noRuleHit"),
   }));
 }
 

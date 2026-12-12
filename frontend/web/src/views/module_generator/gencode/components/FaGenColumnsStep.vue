@@ -6,7 +6,7 @@
       type="success"
       :closable="false"
       show-icon
-      title="当前已启用主子表：以下为「主表」字段配置；子表字段来自数据库结构，保存后可在预览中查看子表生成代码。"
+      :title="t('module_generator.gencode.masterSubAlert')"
     />
     <ElAlert
       v-else-if="info.master_sub_hint"
@@ -22,58 +22,91 @@
       type="warning"
       :closable="false"
       show-icon
-      title="无匹配列，请调整筛选词或清空筛选框"
+      :title="t('module_generator.gencode.noMatchColumns')"
     />
     <div class="mt-3 mb-2.5 flex flex-wrap items-center gap-2">
-      <ElInput
-        v-model="columnKeyword"
-        clearable
-        placeholder="筛选列名或注释"
-        style="width: 240px"
-        :prefix-icon="Search"
-      />
-      <span class="text-xs text-(--el-text-color-secondary) select-none">批量设置：</span>
+      <FaSearchBar
+        bare
+        :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+        :show-search="false"
+        :show-reset="false"
+        :show-expand="false"
+      >
+        <template #keyword>
+          <ElInput
+            v-model="columnKeyword"
+            clearable
+            :placeholder="t('module_generator.gencode.filterColumns')"
+            :prefix-icon="Search"
+          />
+        </template>
+      </FaSearchBar>
+      <span class="text-xs text-(--el-text-color-secondary) select-none">{{
+        t("module_generator.gencode.bulkSet")
+      }}</span>
       <ElSpace size="small">
         <ElDropdown>
-          <ElButton size="small" type="primary" plain>查询</ElButton>
+          <ElButton size="small" type="primary" plain>{{ t("common.query") }}</ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem @click="bulkSet('is_query', true)">全选</ElDropdownItem>
-              <ElDropdownItem @click="bulkSet('is_query', false)">全不选</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_query', true)">{{
+                t("module_generator.gencode.selectAll")
+              }}</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_query', false)">{{
+                t("module_generator.gencode.deselectAll")
+              }}</ElDropdownItem>
             </ElDropdownMenu>
           </template>
         </ElDropdown>
         <ElDropdown>
-          <ElButton size="small" type="success" plain>列表</ElButton>
+          <ElButton size="small" type="success" plain>{{
+            t("module_generator.gencode.list")
+          }}</ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem @click="bulkSet('is_list', true)">全选</ElDropdownItem>
-              <ElDropdownItem @click="bulkSet('is_list', false)">全不选</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_list', true)">{{
+                t("module_generator.gencode.selectAll")
+              }}</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_list', false)">{{
+                t("module_generator.gencode.deselectAll")
+              }}</ElDropdownItem>
             </ElDropdownMenu>
           </template>
         </ElDropdown>
         <ElDropdown>
-          <ElButton size="small" type="warning" plain>新增</ElButton>
+          <ElButton size="small" type="warning" plain>{{
+            t("module_generator.gencode.add")
+          }}</ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem @click="bulkSet('is_insert', true)">全选</ElDropdownItem>
-              <ElDropdownItem @click="bulkSet('is_insert', false)">全不选</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_insert', true)">{{
+                t("module_generator.gencode.selectAll")
+              }}</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_insert', false)">{{
+                t("module_generator.gencode.deselectAll")
+              }}</ElDropdownItem>
             </ElDropdownMenu>
           </template>
         </ElDropdown>
         <ElDropdown>
-          <ElButton size="small" type="danger" plain>编辑</ElButton>
+          <ElButton size="small" type="danger" plain>{{ t("common.edit") }}</ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem @click="bulkSet('is_edit', true)">全选</ElDropdownItem>
-              <ElDropdownItem @click="bulkSet('is_edit', false)">全不选</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_edit', true)">{{
+                t("module_generator.gencode.selectAll")
+              }}</ElDropdownItem>
+              <ElDropdownItem @click="bulkSet('is_edit', false)">{{
+                t("module_generator.gencode.deselectAll")
+              }}</ElDropdownItem>
             </ElDropdownMenu>
           </template>
         </ElDropdown>
       </ElSpace>
     </div>
     <div class="data-table__content">
-      <ElTable
+      <FaTable
+        disable-row-drag
+        empty-height="auto"
         ref="dragTable"
         v-loading="loading"
         :data="displayColumns"
@@ -84,9 +117,9 @@
         stripe
       >
         <template #empty>
-          <ElEmpty :image-size="80" description="暂无数据" />
+          <ElEmpty :image-size="80" :description="t('cards.empty')" />
         </template>
-        <ElTableColumn label="拖拽" width="56" fixed align="center">
+        <ElTableColumn :label="t('module_generator.gencode.drag')" width="56" fixed align="center">
           <template #default>
             <span
               class="gencode-drag-handle inline-flex items-center justify-center w-7 h-5.5 text-sm leading-none text-(--el-text-color-secondary) cursor-grab select-none"
@@ -94,36 +127,41 @@
                 disabled: !!columnKeyword.trim(),
                 'cursor-not-allowed opacity-35': !!columnKeyword.trim(),
               }"
-              title="拖拽排序（筛选时禁用）"
+              :title="t('module_generator.gencode.dragSort')"
             >
               <ElIcon><Rank /></ElIcon>
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="序号" type="index" width="60" fixed />
+        <ElTableColumn :label="t('module_generator.gencode.seq')" type="index" width="60" fixed />
         <ElTableColumn
-          label="列名"
+          :label="t('module_generator.gencode.columnName')"
           prop="column_name"
           min-width="60"
           :show-overflow-tooltip="true"
         />
         <ElTableColumn
-          label="类型"
+          :label="t('module_generator.gencode.type')"
           prop="column_type"
           min-width="60"
           :show-overflow-tooltip="true"
         />
-        <ElTableColumn label="长度" prop="column_length" width="80" :show-overflow-tooltip="true">
+        <ElTableColumn
+          :label="t('module_generator.gencode.length')"
+          prop="column_length"
+          width="80"
+          :show-overflow-tooltip="true"
+        >
           <template #default="scope">
             <ElInput v-model="scope.row.column_length" :disabled="!!scope.row.is_pk" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="注释" min-width="60">
+        <ElTableColumn :label="t('module_generator.gencode.comment')" min-width="60">
           <template #default="scope">
             <ElInput v-model="scope.row.column_comment"></ElInput>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="后端类型" min-width="60">
+        <ElTableColumn :label="t('module_generator.gencode.backendType')" min-width="60">
           <template #default="scope">
             <ElSelect v-model="scope.row.python_type">
               <ElOption label="str" value="str" />
@@ -139,32 +177,32 @@
             </ElSelect>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="后端属性" min-width="60">
+        <ElTableColumn :label="t('module_generator.gencode.backendField')" min-width="60">
           <template #default="scope">
             <ElInput v-model="scope.row.python_field"></ElInput>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="新增" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.add')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_insert" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="编辑" width="60">
+        <ElTableColumn :label="t('common.edit')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_edit" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="列表" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.list')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_list" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="查询" width="60">
+        <ElTableColumn :label="t('common.query')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_query" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="查询方式" min-width="60">
+        <ElTableColumn :label="t('module_generator.gencode.queryType')" min-width="60">
           <template #default="scope">
             <ElSelect v-model="scope.row.query_type">
               <ElOption label="=" value="EQ" />
@@ -179,7 +217,7 @@
           </template>
         </ElTableColumn>
         <ElTableColumn
-          label="默认值"
+          :label="t('module_generator.gencode.defaultValue')"
           prop="column_default"
           min-width="60"
           :show-overflow-tooltip="true"
@@ -188,44 +226,49 @@
             <ElInput v-model="scope.row.column_default" :disabled="!!scope.row.is_pk" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="自增" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.autoIncrement')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_increment" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="可空" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.nullable')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_nullable" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="唯一" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.unique')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_unique" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="主键" width="60">
+        <ElTableColumn :label="t('module_generator.gencode.primaryKey')" width="60">
           <template #default="scope">
             <ElCheckbox v-model="scope.row.is_pk" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="表单类型">
+        <ElTableColumn :label="t('module_generator.gencode.formType')">
           <template #default="scope">
             <ElSelect v-model="scope.row.html_type">
-              <ElOption label="文本框" value="input" />
-              <ElOption label="文本域" value="textarea" />
-              <ElOption label="下拉框" value="select" />
-              <ElOption label="单选框" value="radio" />
-              <ElOption label="复选框" value="checkbox" />
-              <ElOption label="日期控件" value="datetime" />
-              <ElOption label="图片上传" value="imageUpload" />
-              <ElOption label="文件上传" value="fileUpload" />
-              <ElOption label="富文本控件" value="editor" />
+              <ElOption :label="t('module_generator.gencode.htmlInput')" value="input" />
+              <ElOption :label="t('module_generator.gencode.htmlTextarea')" value="textarea" />
+              <ElOption :label="t('module_generator.gencode.htmlSelect')" value="select" />
+              <ElOption :label="t('module_generator.gencode.htmlRadio')" value="radio" />
+              <ElOption :label="t('module_generator.gencode.htmlCheckbox')" value="checkbox" />
+              <ElOption :label="t('module_generator.gencode.htmlDatetime')" value="datetime" />
+              <ElOption :label="t('module_generator.gencode.htmlImage')" value="imageUpload" />
+              <ElOption :label="t('module_generator.gencode.htmlFile')" value="fileUpload" />
+              <ElOption :label="t('module_generator.gencode.htmlEditor')" value="editor" />
             </ElSelect>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="字典类型" fixed="right">
+        <ElTableColumn :label="t('module_generator.gencode.dictType')" fixed="right">
           <template #default="scope">
-            <ElSelect v-model="scope.row.dict_type" clearable filterable placeholder="请选择">
+            <ElSelect
+              v-model="scope.row.dict_type"
+              clearable
+              filterable
+              :placeholder="t('common.selectText')"
+            >
               <ElOption
                 v-for="dict in dictOptions"
                 :key="dict.dict_type"
@@ -240,7 +283,7 @@
             </ElSelect>
           </template>
         </ElTableColumn>
-      </ElTable>
+      </FaTable>
     </div>
   </div>
 </template>
@@ -250,6 +293,8 @@ import { Rank, Search } from "@element-plus/icons-vue";
 import { useDraggable } from "vue-draggable-plus";
 import type { GenTableSchema, GenTableColumnSchema } from "@/api/module_generator/gencode";
 import type { DictTable } from "@/api/module_system/dict";
+
+const { t } = useI18n();
 
 defineOptions({ name: "GenColumnsStep" });
 

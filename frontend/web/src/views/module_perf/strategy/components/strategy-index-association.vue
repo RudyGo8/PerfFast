@@ -34,28 +34,37 @@
     />
 
     <template v-else>
-      <div class="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <ElInput
-          v-model="keyword"
-          clearable
-          :prefix-icon="Search"
-          :placeholder="t('module_perf.strategy.tracking.associationSearch')"
-          style="width: 220px"
-        />
-        <span class="text-sm text-(--el-text-color-secondary)">
-          {{
-            t("module_perf.strategy.tracking.associationBound", {
-              bound: boundCount,
-              total: rows.length,
-            })
-          }}
-          · {{ t("module_perf.strategy.tracking.associationTotal", { total: rows.length }) }}
-        </span>
-        <span v-if="dirtyCount" class="text-sm text-(--el-color-warning)">
-          {{ t("module_perf.strategy.tracking.associationDirty", { count: dirtyCount }) }}
-        </span>
-      </div>
-
+      <FaSearchBar
+        bare
+        class="mb-3"
+        :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+        :show-search="false"
+        :show-reset="false"
+        :show-expand="false"
+      >
+        <template #keyword>
+          <ElInput
+            v-model="keyword"
+            clearable
+            :prefix-icon="Search"
+            :placeholder="t('module_perf.strategy.tracking.associationSearch')"
+          />
+        </template>
+        <template #extra>
+          <span class="text-sm text-(--el-text-color-secondary)">
+            {{
+              t("module_perf.strategy.tracking.associationBound", {
+                bound: boundCount,
+                total: rows.length,
+              })
+            }}
+            · {{ t("module_perf.strategy.tracking.associationTotal", { total: rows.length }) }}
+          </span>
+          <span v-if="dirtyCount" class="text-sm text-(--el-color-warning)">
+            {{ t("module_perf.strategy.tracking.associationDirty", { count: dirtyCount }) }}
+          </span>
+        </template>
+      </FaSearchBar>
       <ElAlert
         v-if="!canSelect"
         type="info"
@@ -73,11 +82,12 @@
         class="mb-3"
       />
 
-      <ElTable
+      <FaTable
+        disable-row-drag
+        height="auto"
+        empty-height="auto"
         :data="filteredRows"
         row-key="id"
-        border
-        size="small"
         max-height="56vh"
         :empty-text="t('module_perf.strategy.tracking.associationEmpty')"
       >
@@ -143,12 +153,13 @@
             </ElSelect>
           </template>
         </ElTableColumn>
-      </ElTable>
+      </FaTable>
     </template>
   </FaDialog>
 </template>
 
 <script setup lang="ts">
+import FaTable from "@/components/tables/fa-table/index.vue";
 defineOptions({ name: "PerfStrategyIndexAssociation" });
 
 import PerfStrategyAPI, {
@@ -308,7 +319,7 @@ function currentIndex(row: AssociationRow): PerfStrategyIndexRef | null {
   };
 }
 
-/** ElTable 插槽的 row 是 Record<PropertyKey, any>，这里统一收敛为关联行 */
+/** FaTable 插槽的 row 是 Record<PropertyKey, any>，这里统一收敛为关联行 */
 function currentIndexText(row: Record<string, any>): string {
   const index = currentIndex(row as AssociationRow);
   return index ? indexLabel(index) : "";

@@ -1,18 +1,6 @@
 <!-- 数据源配置：内置域坐标只读；外部飞书多维表格保存坐标与字段映射。 -->
 <template>
   <div class="fa-full-height">
-    <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 class="m-0 text-h2 font-semibold">{{ t("module_perf.dataCenter.source.title") }}</h2>
-        <p class="m-0 mt-1 text-body text-(--el-text-color-secondary)">
-          {{ t("module_perf.dataCenter.source.desc") }}
-        </p>
-      </div>
-      <ElButton v-if="canConfig" type="primary" :icon="Plus" @click="openCreate">
-        {{ t("module_perf.dataCenter.source.create") }}
-      </ElButton>
-    </div>
-
     <FaSearchBar
       v-show="showSearchBar"
       ref="searchBarRef"
@@ -27,7 +15,7 @@
       @reset="handleReset"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -35,7 +23,9 @@
         @refresh="refreshData"
       >
         <template #left>
-          <b class="text-h3 font-semibold">{{ t("module_perf.dataCenter.source.title") }}</b>
+          <ElButton v-if="canConfig" type="primary" :icon="Plus" @click="openCreate">
+            {{ t("module_perf.dataCenter.source.create") }}
+          </ElButton>
         </template>
       </FaTableHeader>
 
@@ -62,7 +52,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialog.visible"
@@ -140,7 +130,7 @@ import {
   type TableError,
   type TableOperationAction,
 } from "@utils";
-import { ElAlert, ElButton, ElCard, ElInput, ElMessage, ElMessageBox, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElInput, ElMessage, ElMessageBox, ElTag } from "element-plus";
 import { Plus } from "@element-plus/icons-vue";
 import { h } from "vue";
 import { useRouter } from "vue-router";
@@ -524,9 +514,12 @@ async function deleteSource(row: DataSourceItem) {
 function coordinate(row: DataSourceItem) {
   if (row.provider === "internal") {
     const tables = row.config_json?.tables;
-    return Array.isArray(tables) ? `系统内置 · ${tables.length} 张表` : "系统内置";
+    return Array.isArray(tables)
+      ? t("module_perf.dataCenter.source.builtinTables", { count: tables.length })
+      : t("module_perf.dataCenter.providers.internal");
   }
-  if (row.provider === "feishu_push") return "飞书通讯录推送";
+  if (row.provider === "feishu_push")
+    return t("module_perf.dataCenter.source.feishuPushCoordinate");
   return [row.base_token, row.table_id, row.view_id].filter(Boolean).join(" / ") || "—";
 }
 

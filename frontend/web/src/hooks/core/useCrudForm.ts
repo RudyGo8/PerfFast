@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
 import type { CrudDialogState, DialogType } from "./useCrudDialog";
+import { $t } from "@/locales";
 
 /**
  * CRUD 表单管理
@@ -94,9 +95,9 @@ export function useCrudForm<T extends object>(options: {
     dialogVisible.type = type;
     const titleMap = titles ?? {};
     const defaultTitles: Record<DialogType, string> = {
-      create: "新增",
-      update: "修改",
-      detail: "详情",
+      create: $t("shared.hooks.title.create"),
+      update: $t("shared.hooks.title.update"),
+      detail: $t("shared.hooks.title.detail"),
     };
 
     if (id && detailApi) {

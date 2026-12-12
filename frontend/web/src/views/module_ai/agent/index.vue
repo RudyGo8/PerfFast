@@ -1,13 +1,13 @@
 <template>
   <div class="agent-page" :class="{ 'is-side-collapsed': sideCollapsed }">
-    <aside class="agent-side" aria-label="会话历史">
+    <aside class="agent-side" :aria-label="t('module_ai.agent.sessionHistory')">
       <div class="agent-side__head">
         <div class="agent-side__head-top">
-          <strong class="agent-side__title">会话历史</strong>
+          <strong class="agent-side__title">{{ t("module_ai.agent.sessionHistory") }}</strong>
           <button
             type="button"
             class="agent-side__collapse"
-            aria-label="收起会话侧栏"
+            :aria-label="t('module_ai.agent.collapseSidebar')"
             @click="sideCollapsed = true"
           >
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
@@ -26,17 +26,27 @@
         </div>
 
         <ElButton class="agent-side__new" type="primary" :icon="Plus" @click="store.newSession()">
-          开启新对话
+          {{ t("module_ai.agent.newChat") }}
         </ElButton>
 
-        <ElInput
-          v-model="keyword"
-          class="agent-side__search"
-          type="search"
-          placeholder="搜索历史会话"
-          :prefix-icon="Search"
-          clearable
-        />
+        <FaSearchBar
+          bare
+          :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+          :show-search="false"
+          :show-reset="false"
+          :show-expand="false"
+        >
+          <template #keyword>
+            <ElInput
+              v-model="keyword"
+              class="agent-side__search"
+              type="search"
+              :placeholder="t('module_ai.agent.searchPlaceholder')"
+              :prefix-icon="Search"
+              clearable
+            />
+          </template>
+        </FaSearchBar>
       </div>
 
       <div class="agent-side__scroll">
@@ -60,7 +70,9 @@
                   <ElIcon><ChatRound /></ElIcon>
                 </span>
                 <span class="agent-session__body">
-                  <span class="agent-session__title">{{ session.title || "未命名会话" }}</span>
+                  <span class="agent-session__title">{{
+                    session.title || t("module_ai.agent.untitled")
+                  }}</span>
                   <span class="agent-session__meta">
                     <span v-if="SCENE_LABELS[store.sceneOf(session)]" class="agent-session__scene">
                       {{ SCENE_LABELS[store.sceneOf(session)] }}
@@ -72,7 +84,11 @@
               <button
                 type="button"
                 class="agent-session__del"
-                :aria-label="`删除会话：${session.title || '未命名会话'}`"
+                :aria-label="
+                  t('module_ai.agent.deleteSessionAria', {
+                    name: session.title || t('module_ai.agent.untitled'),
+                  })
+                "
                 @click="removeSession(session)"
               >
                 <ElIcon><Delete /></ElIcon>
@@ -80,12 +96,12 @@
             </div>
           </div>
           <div v-if="!groupedSessions.length" class="agent-side__empty">
-            {{ keyword.trim() ? "未找到匹配的会话" : "暂无历史会话" }}
+            {{ keyword.trim() ? t("module_ai.agent.noMatch") : t("module_ai.agent.noHistory") }}
           </div>
         </template>
       </div>
 
-      <div class="agent-side__foot">会话列表仅展示当前账号的历史记录</div>
+      <div class="agent-side__foot">{{ t("module_ai.agent.sideFoot") }}</div>
     </aside>
 
     <section class="agent-page__main">
@@ -93,16 +109,23 @@
         <button
           type="button"
           class="agent-head__toggle"
-          :aria-label="sideCollapsed ? '展开会话侧栏' : '收起会话侧栏'"
+          :aria-label="
+            sideCollapsed
+              ? t('module_ai.agent.expandSidebar')
+              : t('module_ai.agent.collapseSidebar')
+          "
           :aria-expanded="!sideCollapsed"
           @click="sideCollapsed = !sideCollapsed"
         >
           <ElIcon><Expand v-if="sideCollapsed" /><Fold v-else /></ElIcon>
         </button>
         <div class="agent-head__titles">
-          <h1>智能问答</h1>
+          <span class="agent-head__avatar" aria-hidden="true"
+            ><AgentAvatar scene="assistant"
+          /></span>
+          <h1>{{ t("module_ai.agent.title") }}</h1>
           <span class="agent-head__sep">·</span>
-          <p>业务分析与智能问答</p>
+          <p>{{ t("module_ai.agent.subtitle") }}</p>
         </div>
         <ElButton
           v-hasPerm="'module_ai:memory:query'"
@@ -110,7 +133,7 @@
           text
           @click="memoryVisible = true"
         >
-          记忆
+          {{ t("module_ai.agent.memory") }}
         </ElButton>
       </header>
 
@@ -128,6 +151,7 @@ import { ChatRound, Delete, Expand, Fold, Plus, Search } from "@element-plus/ico
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import MemoryDrawer from "@/components/ai-agent/MemoryDrawer.vue";
 import type { AgentSession } from "@/api/module_ai/agent";
 import { setAgentScene } from "@/components/ai-agent/context";
@@ -135,15 +159,17 @@ import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AiAgent" });
 
+const { t } = useI18n();
+
 // 完整问答页是独立场景：每次进入（含 KeepAlive 恢复）都按问答页归类。
 onMounted(() => setAgentScene("assistant"));
 onActivated(() => setAgentScene("assistant"));
 
 // 会话场景标签：页面/工作台等入口产生的会话与问答页共用同一列表，只做归类提示。
 const SCENE_LABELS: Record<string, string> = {
-  floating: "悬浮",
-  embedded: "页面",
-  workbench: "工作台",
+  floating: t("module_ai.agent.scene.floating"),
+  embedded: t("module_ai.agent.scene.embedded"),
+  workbench: t("module_ai.agent.scene.workbench"),
 };
 
 const store = useAgentStore();
@@ -163,11 +189,11 @@ interface SessionGroup {
 }
 
 const PERIODS: Array<{ key: SessionPeriodKey; label: string }> = [
-  { key: "today", label: "今天" },
-  { key: "yesterday", label: "昨天" },
-  { key: "last7Days", label: "过去 7 天" },
-  { key: "last30Days", label: "过去 30 天" },
-  { key: "older", label: "更早" },
+  { key: "today", label: t("module_ai.agent.period.today") },
+  { key: "yesterday", label: t("module_ai.agent.period.yesterday") },
+  { key: "last7Days", label: t("module_ai.agent.period.last7Days") },
+  { key: "last30Days", label: t("module_ai.agent.period.last30Days") },
+  { key: "older", label: t("module_ai.agent.period.older") },
 ];
 
 function sessionTime(session: AgentSession): string {
@@ -221,9 +247,9 @@ function formatSessionTime(session: AgentSession, period: SessionPeriodKey): str
   const month = date.getMonth() + 1;
   const day = date.getDate();
   if (period === "older" && date.getFullYear() !== new Date().getFullYear()) {
-    return `${date.getFullYear()} 年 ${month} 月 ${day} 日`;
+    return t("module_ai.agent.dateFull", { year: date.getFullYear(), month, day });
   }
-  return `${month} 月 ${day} 日`;
+  return t("module_ai.agent.dateShort", { month, day });
 }
 
 async function openSession(sessionId: string) {
@@ -236,15 +262,21 @@ async function openSession(sessionId: string) {
 async function removeSession(session: AgentSession) {
   try {
     await ElMessageBox.confirm(
-      `删除后无法恢复，确认删除「${session.title || "未命名会话"}」？`,
-      "删除会话",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
+      t("module_ai.agent.deleteConfirm", {
+        name: session.title || t("module_ai.agent.untitled"),
+      }),
+      t("module_ai.agent.deleteTitle"),
+      {
+        type: "warning",
+        confirmButtonText: t("common.delete"),
+        cancelButtonText: t("common.cancel"),
+      }
     );
   } catch {
     return;
   }
   await store.removeSession(session.session_id);
-  ElMessage.success("会话已删除");
+  ElMessage.success(t("module_ai.agent.deleted"));
 }
 
 onMounted(async () => {
@@ -515,6 +547,14 @@ onMounted(async () => {
   align-items: baseline;
   min-width: 0;
   overflow: hidden;
+}
+
+.agent-head__avatar {
+  display: block;
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
 }
 
 .agent-head__titles h1 {

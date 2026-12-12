@@ -8,6 +8,7 @@ import { ElNotification } from "element-plus";
 import { useUserStore } from "@stores";
 import { Auth, StorageConfig } from "@utils";
 import { BANNER } from "../../../build/banner";
+import { $t } from "@/locales";
 
 // -----------------------------
 // Console banner
@@ -214,7 +215,9 @@ class VersionManager {
   }
 
   private buildUpgradeMessage(requireReLogin: boolean, version?: VersionTable): VNode {
-    const messageParts = [h("p", `系统已升级到 ${StorageConfig.CURRENT_VERSION} 版本。`)];
+    const messageParts = [
+      h("p", $t("shared.utils.upgrade.upgraded", { version: StorageConfig.CURRENT_VERSION })),
+    ];
 
     if (version?.title) {
       messageParts.push(h("p", { style: { fontWeight: "600" } }, version.title));
@@ -224,7 +227,7 @@ class VersionManager {
     }
     if (requireReLogin) {
       messageParts.push(
-        h("p", { style: { paddingTop: "5px" } }, "升级完成，请重新登录后继续使用。")
+        h("p", { style: { paddingTop: "5px" } }, $t("shared.utils.upgrade.relogin"))
       );
     }
 
@@ -233,7 +236,7 @@ class VersionManager {
 
   private showUpgradeNotification(message: VNode): void {
     ElNotification({
-      title: "系统升级公告",
+      title: $t("shared.utils.upgrade.noticeTitle"),
       message,
       duration: 0,
       type: "success",
@@ -349,8 +352,8 @@ class VersionManager {
 
   private showUpdateNotification(): void {
     ElNotification({
-      title: "新版本已发布",
-      message: "检测到新版本，请刷新页面以获取最新内容。",
+      title: $t("shared.utils.upgrade.newVersionTitle"),
+      message: $t("shared.utils.upgrade.newVersionMsg"),
       duration: 0,
       type: "warning",
       dangerouslyUseHTMLString: false,

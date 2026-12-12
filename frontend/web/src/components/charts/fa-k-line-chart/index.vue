@@ -12,6 +12,8 @@
 import type { EChartsOption } from "@/plugins/echarts";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { KLineChartProps } from "@/types/component/chart";
+
+const { t } = useI18n();
 defineOptions({ name: "FaKLineChart" });
 
 const props = withDefaults(defineProps<KLineChartProps>(), {
@@ -84,11 +86,11 @@ const {
           const data = param.data;
           return `
               <div :style="'padding: 5px;'">
-                <div><strong>时间：</strong>${param.name}</div>
-                <div><strong>开盘：</strong>${data[0]}</div>
-                <div><strong>收盘：</strong>${data[1]}</div>
-                <div><strong>最低：</strong>${data[2]}</div>
-                <div><strong>最高：</strong>${data[3]}</div>
+                <div><strong>${t("shared.misc.kline.time")}</strong>${param.name}</div>
+                <div><strong>${t("shared.misc.kline.open")}</strong>${data[0]}</div>
+                <div><strong>${t("shared.misc.kline.close")}</strong>${data[1]}</div>
+                <div><strong>${t("shared.misc.kline.low")}</strong>${data[2]}</div>
+                <div><strong>${t("shared.misc.kline.high")}</strong>${data[3]}</div>
               </div>
             `;
         },

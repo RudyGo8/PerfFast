@@ -323,3 +323,62 @@ SUPPORT_SCORE_LIMITS: Final = {
 SUPPORT_BONUS_MAX: Final = 999
 # 计入绩效 = 求和得分 × 3%（旧前端 `total * 0.03`，逐字复刻）
 SUPPORT_PERFORMANCE_RATE: Final = 0.03
+
+# ==================== 考核阶段（排期控制台） ====================
+# 一个考核周期固定 7 个阶段，阶段码是接口与前端文案的稳定键，不要改名。
+STAGE_GOAL_DRAFT: Final = "goal_draft"
+STAGE_GOAL_APPROVE: Final = "goal_approve"
+STAGE_CONTRACT_SIGN: Final = "contract_sign"
+STAGE_QUARTERLY_TRACK: Final = "quarterly_track"
+STAGE_SELF_EVAL: Final = "self_eval"
+STAGE_REVIEW_CALIBRATE: Final = "review_calibrate"
+STAGE_SUMMARY_APPROVE: Final = "summary_approve"
+
+STAGE_NOT_STARTED: Final = "not_started"
+STAGE_ACTIVE: Final = "active"
+STAGE_CLOSED: Final = "closed"
+ALL_STAGE_STATUSES: Final = (STAGE_NOT_STARTED, STAGE_ACTIVE, STAGE_CLOSED)
+
+# 一键发起动作 → 它开启的阶段
+LAUNCH_DRAFT: Final = "draft"
+LAUNCH_SIGN: Final = "sign"
+LAUNCH_EVAL: Final = "eval"
+LAUNCH_STAGE_MAP: Final = {
+    LAUNCH_DRAFT: STAGE_GOAL_DRAFT,
+    LAUNCH_SIGN: STAGE_CONTRACT_SIGN,
+    LAUNCH_EVAL: STAGE_SELF_EVAL,
+}
+
+# 新建周期时初始化的 7 阶段模板（名称/模块/通知对象是默认值，运营可在页面上维护）
+STAGE_TEMPLATE: Final = (
+    {"code": STAGE_GOAL_DRAFT, "seq": 1, "name": "目标编制期", "module": "经营合约 · 目标制定",
+     "roles": "被考核人 / 财务 / 人力BP", "overdue_days": 1, "remind_time": "09:30"},
+    {"code": STAGE_GOAL_APPROVE, "seq": 2, "name": "审批期", "module": "经营合约 · 合约审核",
+     "roles": "分管EMT / 总裁办运营 / COO", "overdue_days": 1, "remind_time": "09:30"},
+    {"code": STAGE_CONTRACT_SIGN, "seq": 3, "name": "签约期", "module": "经营合约 · 合约签署",
+     "roles": "签约乙方 / 签约甲方", "overdue_days": 1, "remind_time": "10:00"},
+    {"code": STAGE_QUARTERLY_TRACK, "seq": 4, "name": "季度跟踪", "module": "战略管理 · 一级策略季度监控",
+     "roles": "战略管理角色 / 分管EMT", "overdue_days": 2, "remind_time": "09:30"},
+    {"code": STAGE_SELF_EVAL, "seq": 5, "name": "年终自评期", "module": "评价考核 · 完成情况录入",
+     "roles": "被考核人 / 财务 / 人力BP", "overdue_days": 1, "remind_time": "09:30"},
+    {"code": STAGE_REVIEW_CALIBRATE, "seq": 6, "name": "初审校准期", "module": "评价考核 · 合约初审 / 校准",
+     "roles": "总裁办运营 / 分管EMT", "overdue_days": 1, "remind_time": "09:30"},
+    {"code": STAGE_SUMMARY_APPROVE, "seq": 7, "name": "汇总签批期", "module": "组织绩效汇总",
+     "roles": "COO / CEO", "overdue_days": 1, "remind_time": "10:00"},
+)
+
+# ==================== 编制授权方式与状态 ====================
+AUTH_MODE_CUSTOM: Final = "custom"
+AUTH_MODE_INHERIT: Final = "inherit"
+ALL_AUTH_MODES: Final = (AUTH_MODE_CUSTOM, AUTH_MODE_INHERIT)
+
+# 0 生效 / 1 手动停用 / 2 调岗或离职自动失效。既有权限判断只认 0，后两者一律按无权限处理。
+AUTH_STATUS_ACTIVE: Final = 0
+AUTH_STATUS_DISABLED: Final = 1
+AUTH_STATUS_REVOKED: Final = 2
+
+# ==================== 数据合集来源 ====================
+DEMAND_SOURCE_BIZ: Final = "biz"
+DEMAND_SOURCE_OPS: Final = "ops"
+DEMAND_SOURCE_DW: Final = "dw"
+ALL_DEMAND_SOURCES: Final = (DEMAND_SOURCE_BIZ, DEMAND_SOURCE_OPS, DEMAND_SOURCE_DW)

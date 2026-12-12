@@ -30,10 +30,10 @@
       class="insight-fab"
       type="primary"
       round
-      :icon="DataAnalysis"
       @click="insightVisible = true"
     >
-      {{ t("module_perf.insightAi.open") }}
+      <span class="mr-1.5 inline-block h-5 w-5 shrink-0"><AgentAvatar scene="workbench" /></span>
+      <span>{{ t("module_perf.insightAi.open") }}</span>
     </ElButton>
     <PerfInsightAiDrawer
       v-if="!isAdmin && canAnalyze"
@@ -48,7 +48,7 @@ import { computed, defineAsyncComponent, onActivated, onDeactivated, ref, watch 
 import { useI18n } from "vue-i18n";
 import { useUserStore } from "@stores";
 import { checkPerm } from "@/utils/checkPerm";
-import { DataAnalysis } from "@element-plus/icons-vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import PerfDashboardAPI, { type PerfDashboard } from "@/api/module_perf/dashboard";
 import { getDataRevision } from "@/utils/data-revision";

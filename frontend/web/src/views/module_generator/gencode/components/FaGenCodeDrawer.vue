@@ -1,16 +1,16 @@
 <template>
   <FaDrawer
     v-model="drawerVisible"
-    :title="'【代码生成】' + (info.table_name || '')"
+    :title="t('module_generator.gencode.drawerTitle', { name: info.table_name || '' })"
     size="90%"
     drawer-class="gencode-drawer"
     append-to-body
     @close="emit('close')"
   >
     <ElSteps :active="activeStep" finish-status="success" simple>
-      <ElStep title="基础配置" />
-      <ElStep title="字段配置" />
-      <ElStep title="预览代码" />
+      <ElStep :title="t('module_generator.gencode.stepBasic')" />
+      <ElStep :title="t('module_generator.gencode.stepColumns')" />
+      <ElStep :title="t('module_generator.gencode.stepPreview')" />
     </ElSteps>
 
     <GenBasicStep
@@ -44,9 +44,11 @@
     />
 
     <template #footer>
-      <ElButton type="danger" :icon="Close" @click="emit('close')">关闭</ElButton>
+      <ElButton type="danger" :icon="Close" @click="emit('close')">{{
+        t("common.close")
+      }}</ElButton>
       <ElButton v-if="activeStep !== 0" type="success" :icon="Back" @click="emit('prev-step')">
-        上一步
+        {{ t("common.prevLabel") }}
       </ElButton>
       <ElButton
         v-if="activeStep !== 2"
@@ -57,24 +59,24 @@
         {{ nextStepButtonLabel }}
         <ElIcon class="el-icon--right"><Right /></ElIcon>
       </ElButton>
-      <ElTooltip
+      <FaInfoTip
         v-if="activeStep === 2"
-        content="打包为 ZIP 下载到本机，不会在服务器创建菜单或文件"
+        :content="t('module_generator.gencode.downloadTip')"
         placement="top"
       >
         <ElButton type="warning" :icon="Download" :loading="loading" @click="emit('gen-download')">
-          下载代码
+          {{ t("module_generator.gencode.downloadCode") }}
         </ElButton>
-      </ElTooltip>
-      <ElTooltip
+      </FaInfoTip>
+      <FaInfoTip
         v-if="activeStep === 2"
-        content="在服务端项目目录生成源码，并自动创建目录/菜单/按钮（若名称未冲突）"
+        :content="t('module_generator.gencode.writeLocalTip')"
         placement="top"
       >
         <ElButton type="primary" :icon="FolderOpened" :loading="loading" @click="emit('gen-write')">
-          写入本地
+          {{ t("module_generator.gencode.writeLocal") }}
         </ElButton>
-      </ElTooltip>
+      </FaInfoTip>
     </template>
   </FaDrawer>
 </template>
@@ -90,6 +92,8 @@ import GenBasicStep from "./FaGenBasicStep.vue";
 import GenColumnsStep from "./FaGenColumnsStep.vue";
 import GenPreviewStep from "./FaGenPreviewStep.vue";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "GenCodeDrawer" });
 
@@ -110,7 +114,9 @@ const props = defineProps<{
 }>();
 
 const nextStepButtonLabel = computed(() =>
-  props.activeStep === 0 ? "下一步：字段配置" : "下一步：预览代码"
+  props.activeStep === 0
+    ? t("module_generator.gencode.nextColumns")
+    : t("module_generator.gencode.nextPreview")
 );
 
 const drawerVisible = defineModel<boolean>({ required: true });

@@ -16,6 +16,7 @@ import { store, useDictStore } from "@stores";
 import type { UserInfo } from "@/api/module_system/user";
 import { ResultEnum } from "@/enums/api/result.enum";
 import { resetRouteInitState, resetRouterState } from "@/router/refresh";
+import { $t } from "@/locales";
 
 /** {@link useUserStore} 的 `logout` 可选参数 */
 export interface LogoutOptions {
@@ -238,7 +239,7 @@ export const useUserStore = defineStore(
       const data = response.data.data;
       if (response.data.code === ResultEnum.SUCCESS) {
         ElNotification({
-          title: "通知",
+          title: $t("notice.title"),
           message: response.data.msg,
           type: "success",
         });
@@ -280,7 +281,7 @@ export const useUserStore = defineStore(
           const response = await AuthAPI.logout(token);
           if (response.data.code === ResultEnum.SUCCESS) {
             ElNotification({
-              title: "通知",
+              title: $t("notice.title"),
               message: response.data.msg,
               type: "success",
             });

@@ -14,6 +14,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaTransfer" });
 
@@ -31,7 +32,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   modelValue: () => [],
   data: () => [],
-  titles: () => ["待选择", "已选择"],
+  titles: () => [$t("shared.others.transfer.available"), $t("shared.others.transfer.selected")],
   filterable: true,
   keyProp: "value",
   labelProp: "label",

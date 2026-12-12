@@ -27,6 +27,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaCardList" });
 
@@ -48,7 +49,7 @@ const props = withDefaults(defineProps<Props>(), {
   loading: false,
   columns: 4,
   keyField: "id",
-  emptyText: "暂无数据",
+  emptyText: $t("cards.empty"),
 });
 
 interface Emits {

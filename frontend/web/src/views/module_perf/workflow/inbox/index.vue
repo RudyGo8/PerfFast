@@ -8,21 +8,11 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" shadow="hover">
-      <ElTabs :model-value="activeKind" @tab-change="handleKindChange">
-        <ElTabPane
-          v-for="kind in kindTabs"
-          :key="kind.value"
-          :name="kind.value"
-          :label="`${kind.label} (${counts?.[kind.value] ?? 0})`"
-        />
-      </ElTabs>
-    </ElCard>
-
     <FaSearchBar
       v-show="showSearchBar"
       ref="searchBarRef"
       v-model="searchForm"
+      class="mb-3 shrink-0"
       :items="searchItems"
       :span="6"
       :is-expand="false"
@@ -34,7 +24,18 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="mt-0 shrink-0">
+      <ElTabs :model-value="activeKind" @tab-change="handleKindChange">
+        <ElTabPane
+          v-for="kind in kindTabs"
+          :key="kind.value"
+          :name="kind.value"
+          :label="`${kind.label} (${counts?.[kind.value] ?? 0})`"
+        />
+      </ElTabs>
+    </FaCard>
+
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:showSearchBar="showSearchBar"
         layout="search,refresh,fullscreen"
@@ -56,7 +57,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <InboxDetailDrawer
       v-model="detailVisible"

@@ -49,7 +49,9 @@
       <div
         :class="enabledApplications.length ? 'border-l border-(--default-border) pl-6 pt-2' : 'p-2'"
       >
-        <h3 class="mb-2.5 text-base font-medium text-g-800">快速链接</h3>
+        <h3 class="mb-2.5 text-base font-medium text-g-800">
+          {{ t("shared.layouts.quickLinks") }}
+        </h3>
         <ul>
           <li
             v-for="quickLink in enabledQuickLinks"
@@ -67,7 +69,7 @@
   <!-- 礼花效果介绍弹窗（放在 Popover 外，避免被 Popover 销毁） -->
   <ElDialog
     v-model="fireworksDialogVisible"
-    title="礼花效果"
+    :title="t('shared.layouts.fireworks')"
     width="480px"
     :close-on-click-modal="true"
   >
@@ -79,9 +81,9 @@
           <FaSvgIcon icon="ri:loader-line" class="text-2xl text-white" />
         </div>
         <div class="flex-1">
-          <h4 class="m-0 text-base font-semibold">节日礼花动画</h4>
+          <h4 class="m-0 text-base font-semibold">{{ t("shared.layouts.fireworksTitle") }}</h4>
           <p class="mt-1 text-sm text-g-500 leading-relaxed">
-            根据当前节日自动匹配对应素材的全屏 Canvas 烟花效果，支持多种粒子形状和绚丽色彩。
+            {{ t("shared.layouts.fireworksDesc") }}
           </p>
         </div>
       </div>
@@ -90,7 +92,9 @@
 
       <div class="space-y-3">
         <div class="flex items-center gap-3">
-          <ElTag type="primary" class="rounded-md! border-0! shrink-0">快捷键</ElTag>
+          <ElTag type="primary" class="rounded-md! border-0! shrink-0">{{
+            t("shared.layouts.shortcut")
+          }}</ElTag>
           <span class="text-sm text-g-600">
             <ElTag size="small" class="mr-1!">Ctrl</ElTag>
             +
@@ -106,15 +110,19 @@
           </span>
         </div>
         <div class="flex items-center gap-3">
-          <ElTag type="success" class="rounded-md! border-0! shrink-0">节日素材</ElTag>
+          <ElTag type="success" class="rounded-md! border-0! shrink-0">{{
+            t("shared.layouts.festivalAssets")
+          }}</ElTag>
           <span class="text-sm text-g-600">
-            礼花素材与当前节日配置一致，自动匹配春节、元宵、中秋等传统节日主题
+            {{ t("shared.layouts.festivalAssetsDesc") }}
           </span>
         </div>
         <div class="flex items-center gap-3">
-          <ElTag type="warning" class="rounded-md! border-0! shrink-0">触发方式</ElTag>
+          <ElTag type="warning" class="rounded-md! border-0! shrink-0">{{
+            t("shared.layouts.trigger")
+          }}</ElTag>
           <span class="text-sm text-g-600">
-            页面加载时自动检测节日并连发，也可通过快捷键手动触发一次
+            {{ t("shared.layouts.triggerDesc") }}
           </span>
         </div>
       </div>
@@ -128,6 +136,7 @@ import type { FastEnterApplication, FastEnterQuickLink } from "@/types/config";
 
 defineOptions({ name: "FaFastEnter" });
 
+const { t } = useI18n();
 const router = useRouter();
 const popoverRef = ref();
 const fireworksDialogVisible = ref(false);

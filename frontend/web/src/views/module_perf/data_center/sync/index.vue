@@ -1,21 +1,7 @@
 <!-- 数据同步：四个数据域的真实同步/快照状态；不使用模拟行。 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '14px 18px' }">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 class="m-0 text-h2 font-semibold">{{ t("module_perf.dataCenter.sync.title") }}</h2>
-          <p class="m-0 mt-1 text-body text-(--el-text-color-secondary)">
-            {{ t("module_perf.dataCenter.sync.desc") }}
-          </p>
-        </div>
-        <ElButton :icon="Refresh" :loading="loading" @click="load()">
-          {{ t("module_perf.dataCenter.common.refresh") }}
-        </ElButton>
-      </div>
-    </ElCard>
-
-    <div v-if="error" class="mt-3">
+    <div v-if="error" class="mb-3">
       <ElAlert type="error" :closable="false" show-icon>
         <template #title>{{ t("module_perf.dataCenter.common.errorTitle") }}</template>
         <div class="flex flex-wrap items-center gap-2">
@@ -27,23 +13,29 @@
       </ElAlert>
     </div>
 
-    <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <ElCard v-for="card in summaryCards" :key="card.key" class="fa-card-xs mt-0" shadow="never">
-        <div class="text-caption text-(--el-text-color-secondary)">{{ card.label }}</div>
-        <div class="mt-1 text-h2 font-semibold">{{ card.value }}</div>
-      </ElCard>
+    <div class="grid grid-cols-2 gap-(--fa-card-gap) lg:grid-cols-4">
+      <FaStatsCard
+        v-for="card in summaryCards"
+        :key="card.key"
+        compact
+        :title="card.label"
+        :value="card.value"
+        :tone="card.tone"
+      />
     </div>
 
-    <ElCard class="fa-table-card mt-3 min-h-0 flex-1" :body-style="{ padding: '0' }">
+    <FaCard class="fa-table-card mt-3 min-h-0 flex-1">
       <div
         class="flex shrink-0 items-center justify-between gap-2 border-b border-(--el-border-color-lighter) px-4 py-2.5"
       >
-        <b class="text-h3 font-semibold">{{ t("module_perf.dataCenter.sync.title") }}</b>
         <span class="text-caption text-(--el-text-color-secondary)">
           {{ t("module_perf.dataCenter.sync.lastSync") }}：{{
             formatDateTime(status?.summary.last_sync_at)
           }}
         </span>
+        <ElButton :icon="Refresh" :loading="loading" @click="load()">
+          {{ t("module_perf.dataCenter.common.refresh") }}
+        </ElButton>
       </div>
       <FaTable
         :loading="loading"
@@ -52,7 +44,7 @@
         :columns="columns"
         :empty-text="t('module_perf.dataCenter.common.notSynced')"
       />
-    </ElCard>
+    </FaCard>
   </div>
 </template>
 
@@ -66,7 +58,7 @@ import PerfDataCenterAPI, {
 import FaTable from "@/components/tables/fa-table/index.vue";
 import { useAuth } from "@/hooks/core/useAuth";
 import { formatToDateTime, renderTableOperationCell, type TableOperationAction } from "@utils";
-import { ElAlert, ElButton, ElCard, ElMessage, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElTag } from "element-plus";
 import { Refresh } from "@element-plus/icons-vue";
 import { h } from "vue";
 import { useDataCenterLabels } from "../components/data-center-labels";
@@ -89,21 +81,25 @@ const summaryCards = computed(() => {
       key: "domains",
       label: t("module_perf.dataCenter.sync.domainTotal"),
       value: summary?.domain_total ?? 0,
+      tone: "primary" as const,
     },
     {
       key: "fresh",
       label: t("module_perf.dataCenter.sync.freshCount"),
       value: summary?.fresh_count ?? 0,
+      tone: "success" as const,
     },
     {
       key: "stale",
       label: t("module_perf.dataCenter.sync.staleCount"),
       value: summary?.stale_count ?? 0,
+      tone: "warning" as const,
     },
     {
       key: "issues",
       label: t("module_perf.dataCenter.sync.openIssueCount"),
       value: summary?.open_issue_count ?? 0,
+      tone: "danger" as const,
     },
   ];
 });

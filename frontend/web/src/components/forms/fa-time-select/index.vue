@@ -17,6 +17,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({
   name: "FaTimeSelect",
@@ -39,7 +40,7 @@ const props = withDefaults(defineProps<FaTimeSelectProps>(), {
   start: "09:00",
   end: "18:00",
   step: "00:30",
-  placeholder: "请选择时间",
+  placeholder: $t("shared.forms.timePlaceholder"),
   clearable: true,
   disabled: false,
 });

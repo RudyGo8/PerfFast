@@ -3,18 +3,21 @@ import type { PerfStrategyL1, PerfStrategyL2, PerfStrategyNode } from "@/api/mod
 import {
   countRows,
   filterRows,
-  isReported,
-  toL1Row,
+  flattenTree,
+  parseTreeKey,
+  scopeLevel1,
+  scopeLevel2,
   toL2Row,
-  toRow,
-  type ManageRow,
+  toTreeOptions,
 } from "../rows";
 
-/** 断言用：取第 n 个子节点（测试数据里一定存在） */
-const child = (row: ManageRow | undefined, index = 0): ManageRow => row!.children![index]!;
-
-function l2(id: number, name: string, overrides: Partial<PerfStrategyL2> = {}): PerfStrategyL2 {
-  return { id, level1_id: 1, name, depts: [], ...overrides } as PerfStrategyL2;
+function l2(
+  id: number,
+  name: string,
+  level1Id: number,
+  overrides: Partial<PerfStrategyL2> = {}
+): PerfStrategyL2 {
+  return { id, level1_id: level1Id, name, depts: [], ...overrides } as PerfStrategyL2;
 }
 
 function l1(id: number, name: string, overrides: Partial<PerfStrategyL1> = {}): PerfStrategyL1 {
@@ -26,19 +29,21 @@ function l1(id: number, name: string, overrides: Partial<PerfStrategyL1> = {}): 
     progress_grade: "not_started",
     progress_percent: 0,
     risk_status: "normal",
-    reported: true,
     children: [],
     ...overrides,
   } as PerfStrategyL1;
 }
 
 function theme(
+  id: number,
+  name: string,
   children: PerfStrategyL1[],
   overrides: Partial<PerfStrategyNode> = {}
 ): PerfStrategyNode {
   return {
-    id: 1,
-    name: "战略主题",
+    id,
+    name,
+    year: 2026,
     progress_grade: "not_started",
     progress_percent: 0,
     risk_status: "normal",
@@ -47,138 +52,187 @@ function theme(
   } as PerfStrategyNode;
 }
 
-/** 完整树：主题 → 2 个一级策略（各 2 个二级策略） */
-function fullTree(): PerfStrategyNode {
-  return theme([
-    l1(10, "数字化转型", {
-      risk_status: "risk",
-      children: [l2(101, "数据中台"), l2(102, "智能决策")],
-    }),
-    l1(20, "组织升级", {
-      reported: false,
-      risk_status: "normal",
-      children: [l2(201, "人才盘点")],
-    }),
-  ]);
-}
-
-/** 两层树：同一棵树去掉二级策略，带后端统计的下属数量 */
-function lazyTree(): PerfStrategyNode {
-  const full = fullTree();
-  return theme(
-    full.children.map((node) => ({ ...node, children: [], child_count: node.children.length })),
-    { risk_status: "risk" }
-  );
+/** 完整树：2 个战略 → 3 个一级策略 → 4 个二级策略 */
+function tree(): PerfStrategyNode[] {
+  return [
+    theme(
+      1,
+      "营收增长",
+      [
+        l1(10, "大客户突破", {
+          code: "L1-26-01",
+          owner_name: "于锋",
+          annual_target: "1.8 亿",
+          q2_target: "8500 万",
+          children: [
+            l2(101, "TOP50 新签", 10, {
+              code: "L2-26-01",
+              annual_target: "18 家",
+              q2_target: "9 家",
+              synced_periods: ["26H1"],
+              index: {
+                id: 1,
+                uuid: "i1",
+                version: 1,
+                code: "STR-2601",
+                name: "新签",
+                usable: true,
+              },
+              depts: [
+                { dept_id: 1, dept_name: "销售中心", relation: "host" },
+                { dept_id: 2, dept_name: "财务中心", relation: "contract" },
+              ],
+            }),
+            l2(102, "续约率提升", 10, { code: "L2-26-02", synced_periods: ["26H1", "26H2"] }),
+          ],
+        }),
+        l1(11, "海外拓荒", { code: "L1-26-02", children: [l2(111, "渠道签约", 11)] }),
+      ],
+      { code: "S-26-01", leader_name: "于锋" }
+    ),
+    theme(
+      2,
+      "产品力升级",
+      [l1(20, "产品重构", { strategy_id: 2, children: [l2(201, "引擎吞吐", 20)] })],
+      { code: "S-26-02" }
+    ),
+  ];
 }
 
 describe("行转换", () => {
-  it("懒加载：一级策略是懒节点，下属数量取后端统计", () => {
-    const [first, second] = toRow(lazyTree(), true).children!;
-    expect(first!.key).toBe("l1:10");
-    expect(first!.children).toBeUndefined();
-    expect(first!.hasChildren).toBe(true);
-    expect(first!.childCount).toBe(2);
-    expect(second!.childCount).toBe(1);
+  it("完整树摊平成三张表，编号与上级名称来自后端", () => {
+    const tables = flattenTree(tree());
+    expect(tables.strategies.map((row) => row.code)).toEqual(["S-26-01", "S-26-02"]);
+    expect(tables.level1.map((row) => [row.code, row.parent_name])).toEqual([
+      ["L1-26-01", "营收增长"],
+      ["L1-26-02", "营收增长"],
+      [null, "产品力升级"],
+    ]);
+    expect(tables.level2.map((row) => row.key)).toEqual(["l2:101", "l2:102", "l2:111", "l2:201"]);
+    expect(tables.strategies[0]!.child_count).toBe(2);
+    expect(tables.level1[0]!.child_count).toBe(2);
   });
 
-  it("懒加载：没有下属的一级策略不标记为可展开", () => {
-    const row = toL1Row(l1(30, "空策略", { child_count: 0 }), true);
-    expect(row.hasChildren).toBe(false);
-    expect(row.childCount).toBe(0);
+  it("一级策略带年度与各季度目标", () => {
+    const [first] = flattenTree(tree()).level1;
+    expect(first).toMatchObject({
+      owner_name: "于锋",
+      year: 2026,
+      annual_target: "1.8 亿",
+      q2_target: "8500 万",
+      q1_target: null,
+    });
   });
 
-  it("完整树：子节点全部来自 children，不再标记懒节点", () => {
-    const [first] = toRow(fullTree(), false).children!;
-    expect(first!.hasChildren).toBe(false);
-    expect(first!.children?.map((row) => row.key)).toEqual(["l2:101", "l2:102"]);
-    expect(first!.childCount).toBe(2);
+  it("二级策略：承接部门取结构化关系，指标编号与同步状态取后端", () => {
+    const [first, second] = flattenTree(tree()).level2;
+    expect(first).toMatchObject({
+      code: "L2-26-01",
+      indicator_code: "STR-2601",
+      dept_name: "销售中心",
+      annual_target: "18 家",
+      q2_target: "9 家",
+      synced_periods: ["26H1"],
+      parent_name: "大客户突破",
+    });
+    expect(second!.synced_periods).toEqual(["26H1", "26H2"]);
   });
 
-  it("二级策略：承接部门取主办部门名称，缺失时回落到展示快照", () => {
-    const row = toL2Row(
-      l2(101, "数据中台", {
-        dept_name: "旧快照",
-        depts: [
-          { dept_id: 1, dept_name: "研发中心", relation: "host" },
-          { dept_id: 2, dept_name: "财务部", relation: "contract" },
-          { dept_id: 3, dept_name: "运营中心", relation: "host" },
-        ],
-      })
+  it("二级策略：没有承接关系时依次回落到签约部门与展示快照", () => {
+    const parent = l1(10, "大客户突破");
+    expect(
+      toL2Row(
+        l2(101, "TOP50 新签", 10, {
+          dept_name: "旧快照",
+          depts: [{ dept_id: 2, dept_name: "财务中心", relation: "contract" }],
+        }),
+        parent
+      ).dept_name
+    ).toBe("财务中心");
+    expect(toL2Row(l2(102, "续约率提升", 10, { dept_name: "旧快照" }), parent).dept_name).toBe(
+      "旧快照"
     );
-    expect(row.dept_name).toBe("研发中心、运营中心");
-    expect(toL2Row(l2(102, "智能决策", { dept_name: "旧快照" })).dept_name).toBe("旧快照");
-  });
-
-  it("填报状态：未填报的一级策略按未填报处理", () => {
-    expect(isReported(toL1Row(l1(20, "组织升级", { reported: false }), true))).toBe(false);
-    expect(isReported(toL1Row(l1(10, "数字化转型", { reported: true }), true))).toBe(true);
+    expect(toL2Row(l2(103, "无部门", 10), parent).dept_name).toBeNull();
   });
 });
 
-describe("展示过滤", () => {
+describe("树导航", () => {
+  it("树数据为三层：全部年度战略 → 战略 → 一级策略", () => {
+    const [root] = toTreeOptions(tree(), "全部 2026 年度战略");
+    expect(root!.key).toBe("all");
+    expect(root!.children?.map((node) => node.key)).toEqual(["theme:1", "theme:2"]);
+    expect(root!.children?.[0]!.children?.map((node) => node.key)).toEqual(["l1:10", "l1:11"]);
+  });
+
+  it("节点 key 解析回选中项", () => {
+    expect(parseTreeKey("all")).toEqual({ type: "all", id: null });
+    expect(parseTreeKey("theme:1")).toEqual({ type: "theme", id: 1 });
+    expect(parseTreeKey("l1:10")).toEqual({ type: "l1", id: 10 });
+  });
+
+  it("选中战略过滤一级策略与二级策略", () => {
+    const tables = flattenTree(tree());
+    const selection = { type: "theme", id: 2 } as const;
+    expect(scopeLevel1(tables.level1, selection).map((row) => row.id)).toEqual([20]);
+    expect(scopeLevel2(tables.level2, tables.level1, selection).map((row) => row.id)).toEqual([
+      201,
+    ]);
+  });
+
+  it("选中一级策略只过滤二级策略", () => {
+    const tables = flattenTree(tree());
+    const selection = { type: "l1", id: 10 } as const;
+    expect(scopeLevel1(tables.level1, selection).map((row) => row.id)).toEqual([10]);
+    expect(scopeLevel2(tables.level2, tables.level1, selection).map((row) => row.id)).toEqual([
+      101, 102,
+    ]);
+  });
+
+  it("选中全部时不改变原数组", () => {
+    const tables = flattenTree(tree());
+    const selection = { type: "all", id: null } as const;
+    expect(scopeLevel1(tables.level1, selection)).toBe(tables.level1);
+    expect(scopeLevel2(tables.level2, tables.level1, selection)).toBe(tables.level2);
+  });
+});
+
+describe("展示过滤与统计", () => {
   it("无条件时原样返回同一数组，不触发重建", () => {
-    const rows = toRow(fullTree(), false).children!;
-    expect(filterRows(rows, "")).toBe(rows);
+    const tables = flattenTree(tree());
+    expect(filterRows(tables.level1, "  ")).toBe(tables.level1);
   });
 
-  it("关键词命中二级策略时保留其祖先链", () => {
-    const rows = filterRows(toRow(fullTree(), false).children!, "中台");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.key).toBe("l1:10");
-    expect(rows[0]!.children?.map((row) => row.name)).toEqual(["数据中台"]);
+  it("关键词命中编号、名称、主将、上级、部门与指标编号", () => {
+    const { level1, level2 } = flattenTree(tree());
+    expect(filterRows(level1, "l1-26-02").map((row) => row.id)).toEqual([11]);
+    expect(filterRows(level1, "于锋").map((row) => row.id)).toEqual([10]);
+    expect(filterRows(level2, "str-2601").map((row) => row.id)).toEqual([101]);
+    expect(filterRows(level2, "销售中心").map((row) => row.id)).toEqual([101]);
+    expect(filterRows(level2, "大客户突破").map((row) => row.id)).toEqual([101, 102]);
+    expect(filterRows(level2, "不存在")).toEqual([]);
   });
 
-  it("关键词命中一级策略时保留其全部二级策略", () => {
-    const rows = filterRows(toRow(fullTree(), false).children!, "数字化");
-    expect(rows[0]!.children?.map((row) => row.name)).toEqual(["数据中台", "智能决策"]);
-  });
-
-  it("关键词命中战略主题时保留整棵子树", () => {
-    const rows = filterRows([toRow(fullTree(), false)], "战略主题");
-    expect(rows[0]!.children).toHaveLength(2);
-    expect(child(rows[0], 1).children).toHaveLength(1);
-  });
-
-  it("风险过滤：一级策略按自身风险保留，战略主题在有保留子节点时保留", () => {
-    const rows = filterRows([toRow(fullTree(), false)], "", "risk");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.children?.map((row) => row.key)).toEqual(["l1:10"]);
-    expect(filterRows([toRow(fullTree(), false)], "", "normal")).toEqual([]);
-  });
-
-  it("风险过滤：未填报的一级策略归入未填报", () => {
-    const rows = filterRows(toRow(fullTree(), false).children!, "", "not_reported");
-    expect(rows.map((row) => row.key)).toEqual(["l1:20"]);
-  });
-
-  it("懒加载行过滤后仍是懒节点，下属数量沿用后端统计", () => {
-    const rows = filterRows([toRow(lazyTree(), true)], "", "risk");
-    expect(rows[0]!.children).toHaveLength(1);
-    const kept = child(rows[0]);
-    expect(kept.children).toBeUndefined();
-    expect(kept.hasChildren).toBe(true);
-    expect(kept.childCount).toBe(2);
-  });
-});
-
-describe("统计口径", () => {
-  it("懒加载：二级策略数取后端统计，无需展开", () => {
-    expect(countRows([toRow(lazyTree(), true)])).toEqual({ themes: 1, l1: 2, l2: 3 });
-  });
-
-  it("完整树：二级策略数取实际子节点数，与懒加载口径一致", () => {
-    expect(countRows([toRow(fullTree(), false)])).toEqual({ themes: 1, l1: 2, l2: 3 });
-  });
-
-  it("关键词过滤后统计跟随展示结果", () => {
-    const rows = filterRows([toRow(fullTree(), false)], "中台");
-    expect(countRows(rows)).toEqual({ themes: 1, l1: 1, l2: 1 });
-  });
-
-  it("风险过滤后统计跟随展示结果，懒加载与完整树一致", () => {
-    const full = countRows(filterRows([toRow(fullTree(), false)], "", "risk"));
-    const lazy = countRows(filterRows([toRow(lazyTree(), true)], "", "risk"));
-    expect(full).toEqual({ themes: 1, l1: 1, l2: 2 });
-    expect(lazy).toEqual(full);
+  it("统计口径跟随展示结果，同步进度按年度后缀统计", () => {
+    const tables = flattenTree(tree());
+    expect(countRows(tables, 2026)).toEqual({
+      strategies: 2,
+      level1: 3,
+      level2: 4,
+      h1Synced: 2,
+      h2Synced: 1,
+    });
+    const scoped = {
+      strategies: tables.strategies,
+      level1: scopeLevel1(tables.level1, { type: "theme", id: 1 }),
+      level2: scopeLevel2(tables.level2, tables.level1, { type: "theme", id: 1 }),
+    };
+    expect(countRows(scoped, 2026)).toEqual({
+      strategies: 2,
+      level1: 2,
+      level2: 3,
+      h1Synced: 2,
+      h2Synced: 1,
+    });
+    expect(countRows(tables, 2027).h1Synced).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 <!-- 考核组织：基础部门管理与绩效责任人（部门画像）统一入口 -->
 <template>
-  <div class="fa-full-height">
+  <div class="fa-full-height ops-page">
     <ElTabs v-model="activeTab" :class="{ 'fa-tabs-fill': !showMappingPanel }">
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.mappingTab')" name="mapping" />
       <ElTabPane :label="t('orgMapping.baseTab')" name="base" lazy>
@@ -21,7 +21,7 @@
           @reset="onResetSearch"
         />
 
-        <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+        <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
           <FaTableHeader
             v-model:columns="columnChecks"
             v-model:showSearchBar="showSearchBar"
@@ -43,7 +43,7 @@
                   @more="handleMoreClick"
                 />
                 <ElButton @click="toggleExpand" v-ripple>{{
-                  isExpanded ? "收起" : "展开"
+                  isExpanded ? t("common.shrink") : t("common.expand")
                 }}</ElButton>
               </div>
             </template>
@@ -59,7 +59,7 @@
             :default-expand-all="false"
             @selection-change="onTableSelectionChange"
           />
-        </ElCard>
+        </FaCard>
       </ElTabPane>
 
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.perfTab')" name="perf" lazy>
@@ -70,7 +70,6 @@
 
     <PersonnelMappingPanel
       v-if="showMappingPanel"
-      class="min-h-0 overflow-auto"
       :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
       :writable="canWriteMapping"
     />
@@ -120,6 +119,7 @@
 </template>
 
 <script setup lang="ts">
+import "@/views/module_perf/operations.scss";
 import DeptAPI, {
   type DeptForm,
   type DeptPageQuery,
@@ -192,28 +192,28 @@ function buildDeptRowActions(
   const all: TableOperationAction[] = [
     {
       key: "add",
-      label: "新增",
+      label: t("module_system.dept.action.add"),
       artType: "add",
       perm: "module_system:dept:create",
       run: () => ctx.onAddChild(row.id!),
     },
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.dept.action.detail"),
       artType: "view",
       perm: "module_system:dept:detail",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       perm: "module_system:dept:update",
       run: () => ctx.onEdit(row.id!),
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_system:dept:delete",
       run: () => ctx.onDelete(row.id!, row.name ?? ""),
@@ -243,25 +243,25 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.dept.status.enabled"), value: 0 },
+  { label: t("module_system.dept.status.disabled"), value: 1 },
 ] as const;
 
 const deptSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "部门名称",
+    label: t("module_system.dept.col.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入部门名称",
+    placeholder: t("module_system.dept.msg.name"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_system.dept.col.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.dept.msg.status"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -303,7 +303,7 @@ async function loadDeptData() {
 
 async function deleteDeptRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.dept.msg.deleteConfirm", { name }));
     await DeptAPI.deleteDept([id]);
     await userStore.getUserInfo();
     tableRef.value?.elTableRef?.clearSelection();
@@ -320,22 +320,25 @@ const detailFormData = ref<DeptTable>({ code: "" });
 
 const deptDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "部门名称", prop: "name" },
-    { label: "部门编码", prop: "code" },
-    { label: "上级部门", prop: "parent_name" },
+    { label: t("module_system.dept.col.name"), prop: "name" },
+    { label: t("module_system.dept.col.code"), prop: "code" },
+    { label: t("module_system.dept.col.parent"), prop: "parent_name" },
     {
-      label: "状态",
+      label: t("module_system.dept.col.status"),
       prop: "status",
       tag: {
-        map: { "0": { type: "success", text: "启用" }, "1": { type: "danger", text: "停用" } },
+        map: {
+          "0": { type: "success", text: t("module_system.dept.status.enabled") },
+          "1": { type: "danger", text: t("module_system.dept.status.disabled") },
+        },
       },
     },
-    { label: "排序", prop: "order" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
-    { label: "创建人", prop: "created_by.name" },
-    { label: "更新人", prop: "updated_by.name" },
-    { label: "描述", prop: "description", span: 4 },
+    { label: t("module_system.dept.col.sort"), prop: "order" },
+    { label: t("module_system.dept.col.createdAt"), prop: "created_time" },
+    { label: t("module_system.dept.col.updatedAt"), prop: "updated_time" },
+    { label: t("module_system.dept.col.createdBy"), prop: "created_by.name" },
+    { label: t("module_system.dept.col.updatedBy"), prop: "updated_by.name" },
+    { label: t("module_system.dept.col.description"), prop: "description", span: 4 },
   ];
 
 const formData = ref<DeptForm>({
@@ -351,17 +354,17 @@ const formData = ref<DeptForm>({
 const CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{1,15}$/;
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入部门名称", trigger: "blur" }],
+  name: [{ required: true, message: t("module_system.dept.msg.name"), trigger: "blur" }],
   code: [
-    { required: true, message: "请输入部门编码", trigger: "blur" },
+    { required: true, message: t("module_system.dept.msg.code"), trigger: "blur" },
     {
       pattern: CODE_PATTERN,
-      message: "字母开头，2-16位字母/数字/下划线",
+      message: t("module_system.dept.msg.codePattern"),
       trigger: "blur",
     },
   ],
-  order: [{ required: true, message: "请输入排序", trigger: "blur" }],
-  status: [{ required: true, message: "请选择状态", trigger: "blur" }],
+  order: [{ required: true, message: t("module_system.dept.msg.sort"), trigger: "blur" }],
+  status: [{ required: true, message: t("module_system.dept.msg.status"), trigger: "blur" }],
 });
 
 function createInitialFormData(): DeptForm {
@@ -391,7 +394,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = use
   detailApi: DeptAPI.detailDept,
   createApi: DeptAPI.createDept,
   updateApi: DeptAPI.updateDept,
-  titles: { create: "新增部门", update: "修改部门", detail: "部门详情" },
+  titles: {
+    create: t("module_system.dept.title.create"),
+    update: t("module_system.dept.title.update"),
+    detail: t("module_system.dept.title.detail"),
+  },
   detailFormData,
   onCreateSuccess: async () => {
     await loadDeptData();
@@ -414,7 +421,7 @@ async function handleAdd() {
 }
 
 async function handleOpenDeptDetail(id: number) {
-  dialogVisible.title = "部门详情";
+  dialogVisible.title = t("module_system.dept.title.detail");
   dialogVisible.type = "detail";
   const response = await DeptAPI.detailDept(id);
   Object.assign(detailFormData.value, response.data.data ?? {});
@@ -432,37 +439,58 @@ const opCtx = {
 const { columnChecks, columns } = useTableColumns<DeptTable>(
   resolveStatusColumns(() => [
     { type: "selection", width: 48, fixed: "left" },
-    { type: "globalIndex", width: 56, label: "序号", align: "right" },
-    { prop: "name", label: "部门名称", minWidth: 120, showOverflowTooltip: true },
-    { prop: "code", label: "部门编码", minWidth: 120, showOverflowTooltip: true },
+    { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
+    {
+      prop: "name",
+      label: t("module_system.dept.col.name"),
+      minWidth: 120,
+      showOverflowTooltip: true,
+    },
+    {
+      prop: "code",
+      label: t("module_system.dept.col.code"),
+      minWidth: 120,
+      showOverflowTooltip: true,
+    },
     {
       prop: "status",
-      label: "状态",
+      label: t("module_system.dept.col.status"),
       width: 88,
       status: {
-        0: { type: "success", text: "启用" },
-        1: { type: "danger", text: "停用" },
+        0: { type: "success", text: t("module_system.dept.status.enabled") },
+        1: { type: "danger", text: t("module_system.dept.status.disabled") },
       },
     },
-    { prop: "order", label: "排序", width: 88, align: "right", showOverflowTooltip: true },
-    { prop: "description", label: "描述", minWidth: 100, showOverflowTooltip: true },
+    {
+      prop: "order",
+      label: t("module_system.dept.col.sort"),
+      width: 88,
+      align: "right",
+      showOverflowTooltip: true,
+    },
+    {
+      prop: "description",
+      label: t("module_system.dept.col.description"),
+      minWidth: 100,
+      showOverflowTooltip: true,
+    },
     {
       prop: "created_time",
-      label: "创建时间",
+      label: t("module_system.dept.col.createdAt"),
       width: 168,
       sortable: true,
       showOverflowTooltip: true,
     },
     {
       prop: "updated_time",
-      label: "更新时间",
+      label: t("module_system.dept.col.updatedAt"),
       width: 168,
       sortable: true,
       showOverflowTooltip: true,
     },
     {
       prop: "operation",
-      label: "操作",
+      label: t("module_system.dept.col.actions"),
       width: 220,
       fixed: "right",
       align: "center",
@@ -473,27 +501,27 @@ const { columnChecks, columns } = useTableColumns<DeptTable>(
 
 const deptDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "部门名称",
+    label: t("module_system.dept.col.name"),
     key: "name",
     type: "input",
-    props: { placeholder: "请输入部门名称", maxlength: 50 },
+    props: { placeholder: t("module_system.dept.msg.name"), maxlength: 50 },
   },
   {
-    label: "部门编码",
+    label: t("module_system.dept.col.code"),
     key: "code",
     type: "input",
     props: {
-      placeholder: "字母开头，2-16位字母/数字/下划线",
+      placeholder: t("module_system.dept.msg.codePattern"),
       maxlength: 16,
       showWordLimit: true,
     },
   },
   {
-    label: "上级部门",
+    label: t("module_system.dept.col.parent"),
     key: "parent_id",
     type: "treeselect",
     props: {
-      placeholder: "请选择上级部门",
+      placeholder: t("module_system.dept.msg.parent"),
       data: deptOptions.value,
       filterable: true,
       checkStrictly: true,
@@ -501,7 +529,7 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
-    label: "排序",
+    label: t("module_system.dept.col.sort"),
     key: "order",
     type: "number",
     props: {
@@ -511,18 +539,18 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
-    label: "状态",
+    label: t("module_system.dept.col.status"),
     key: "status",
     type: "radiogroup",
     props: {
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_system.dept.status.enabled"), value: 0 },
+        { label: t("module_system.dept.status.disabled"), value: 1 },
       ],
     },
   },
   {
-    label: "描述",
+    label: t("module_system.dept.col.description"),
     key: "description",
     type: "input",
     props: {
@@ -530,7 +558,7 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.dept.msg.description"),
     },
   },
 ]);
@@ -576,7 +604,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.dept.msg.selectFirst"));
     return;
   }
   try {

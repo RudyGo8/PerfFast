@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const ANALYTICS_PATH = "/perf/analytics/ai";
 const DATA_PATH = "/perf/data/ai";
@@ -415,13 +416,15 @@ export interface MetricDefinition {
   warnings: string[];
 }
 
+/** 分析接口只读：成功后不弹提示条，避免遮挡抽屉内容。 */
 const PerfAnalyticsAiAPI = {
   overview(body: AnalyticsAiQuery) {
     return request<ApiResponse<AnalyticsOverview>>({
       url: `${ANALYTICS_PATH}/overview`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   trend(body: AnalyticsAiQuery) {
@@ -429,7 +432,8 @@ const PerfAnalyticsAiAPI = {
       url: `${ANALYTICS_PATH}/trend`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   contribution(body: AnalyticsAiQuery) {
@@ -437,7 +441,8 @@ const PerfAnalyticsAiAPI = {
       url: `${ANALYTICS_PATH}/contribution`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   risks(body: AnalyticsAiQuery) {
@@ -445,7 +450,8 @@ const PerfAnalyticsAiAPI = {
       url: `${ANALYTICS_PATH}/risks`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   report(body: AnalyticsAiQuery & { report_type?: string; semantic?: boolean; refresh?: boolean }) {
@@ -453,7 +459,8 @@ const PerfAnalyticsAiAPI = {
       url: `${ANALYTICS_PATH}/report`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   quality(body: AnalyticsAiQuery) {
@@ -461,7 +468,8 @@ const PerfAnalyticsAiAPI = {
       url: `${DATA_PATH}/quality`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   coverage(body: AnalyticsAiQuery) {
@@ -469,7 +477,8 @@ const PerfAnalyticsAiAPI = {
       url: `${DATA_PATH}/coverage`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   demandSuggestions(body: AnalyticsAiQuery) {
@@ -477,7 +486,8 @@ const PerfAnalyticsAiAPI = {
       url: `${DATA_PATH}/demand-suggestions`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   query(body: {
@@ -490,7 +500,8 @@ const PerfAnalyticsAiAPI = {
       url: `${DATA_PATH}/query`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   definition(body: { keyword: string; period_code?: string | null }) {
@@ -498,7 +509,8 @@ const PerfAnalyticsAiAPI = {
       url: `${DATA_PATH}/definition`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 };
 

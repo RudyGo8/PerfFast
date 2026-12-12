@@ -333,7 +333,7 @@ const validateRegisterConfirm = (_rule: unknown, value: string, callback: (e?: E
 
 const registerRules = computed<FormRules<RegisterForm>>(() => ({
   username: [{ required: true, message: t("login.message.username.required"), trigger: "blur" }],
-  name: [{ required: true, message: "请输入昵称", trigger: "blur" }],
+  name: [{ required: true, message: t("module_system.login.nicknameRequired"), trigger: "blur" }],
   password: [
     { required: true, validator: validateRegisterPassword, trigger: "blur" },
     { min: 6, message: t("login.message.password.min"), trigger: "blur" },
@@ -515,7 +515,7 @@ const handleSubmit = async () => {
     if (!(error instanceof HttpError)) {
       console.error("[Login] Unexpected error:", error);
       ElNotification({
-        title: "提示",
+        title: t("common.tips"),
         message: error instanceof Error ? error.message : String(error),
         type: "error",
       });

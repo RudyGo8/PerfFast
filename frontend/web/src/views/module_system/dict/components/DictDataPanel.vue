@@ -23,14 +23,14 @@
           <line x1="8" y1="13" x2="14" y2="13" />
         </svg>
       </div>
-      <p class="text-sm">请在左侧选择一个字典类型</p>
-      <p class="text-xs mt-1 opacity-50">选择后将在右侧展示该字典的数据列表</p>
+      <p class="text-sm">{{ t("module_system.dict.empty.selectType") }}</p>
+      <p class="text-xs mt-1 opacity-50">{{ t("module_system.dict.empty.selectHint") }}</p>
     </div>
     <template v-else>
-      <ElCard class="fa-table-card" :style="{ 'margin-top': '0' }">
+      <FaCard class="fa-table-card" :style="{ 'margin-top': '0' }">
         <template #header>
           <div class="flex items-center">
-            <h3>字典数据【{{ dictLabel }}】</h3>
+            <h3>{{ t("module_system.dict.panel.title", { name: dictLabel }) }}</h3>
             <span class="text-sm font-normal text-gray-400 ml-1">({{ dictType }})</span>
           </div>
         </template>
@@ -65,7 +65,7 @@
               type="primary"
               @click="handleAdd"
             >
-              新增</ElButton
+              {{ t("module_system.dict.action.add") }}</ElButton
             >
           </template>
         </FaTableHeader>
@@ -79,7 +79,7 @@
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
         />
-      </ElCard>
+      </FaCard>
 
       <FaDialog
         v-model="dialogVisible.visible"
@@ -122,67 +122,73 @@
             <template #css_class>
               <ElSelect
                 v-model="formData.css_class"
-                placeholder="请选择常用颜色或输入自定义"
+                :placeholder="t('module_system.dict.form.cssPlaceholder')"
                 clearable
                 filterable
                 allow-create
                 default-first-option
               >
-                <ElOption value="primary" label="主要(primary)">
+                <ElOption value="primary" :label="t('module_system.dict.tag.primary')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('primary')">
-                    主要(primary)
+                    {{ t("module_system.dict.tag.primary") }}
                   </span>
                 </ElOption>
-                <ElOption value="success" label="成功(success)">
+                <ElOption value="success" :label="t('module_system.dict.tag.success')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('success')">
-                    成功(success)
+                    {{ t("module_system.dict.tag.success") }}
                   </span>
                 </ElOption>
-                <ElOption value="warning" label="警告(warning)">
+                <ElOption value="warning" :label="t('module_system.dict.tag.warning')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('warning')">
-                    警告(warning)
+                    {{ t("module_system.dict.tag.warning") }}
                   </span>
                 </ElOption>
-                <ElOption value="danger" label="危险(danger)">
+                <ElOption value="danger" :label="t('module_system.dict.tag.danger')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('danger')">
-                    危险(danger)
+                    {{ t("module_system.dict.tag.danger") }}
                   </span>
                 </ElOption>
-                <ElOption value="info" label="信息(info)">
+                <ElOption value="info" :label="t('module_system.dict.tag.info')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('info')">
-                    信息(info)
+                    {{ t("module_system.dict.tag.info") }}
                   </span>
                 </ElOption>
               </ElSelect>
             </template>
             <template #list_class>
-              <ElSelect v-model="formData.list_class" placeholder="请选择列表类样式" clearable>
-                <ElOption value="default" label="默认(default)">
-                  <span class="tag-option-preview tag-option-preview--default">默认(default)</span>
+              <ElSelect
+                v-model="formData.list_class"
+                :placeholder="t('module_system.dict.form.listClassPlaceholder')"
+                clearable
+              >
+                <ElOption value="default" :label="t('module_system.dict.tag.default')">
+                  <span class="tag-option-preview tag-option-preview--default">{{
+                    t("module_system.dict.tag.default")
+                  }}</span>
                 </ElOption>
-                <ElOption value="primary" label="主要(primary)">
+                <ElOption value="primary" :label="t('module_system.dict.tag.primary')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('primary')">
-                    主要(primary)
+                    {{ t("module_system.dict.tag.primary") }}
                   </span>
                 </ElOption>
-                <ElOption value="success" label="成功(success)">
+                <ElOption value="success" :label="t('module_system.dict.tag.success')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('success')">
-                    成功(success)
+                    {{ t("module_system.dict.tag.success") }}
                   </span>
                 </ElOption>
-                <ElOption value="warning" label="警告(warning)">
+                <ElOption value="warning" :label="t('module_system.dict.tag.warning')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('warning')">
-                    警告(warning)
+                    {{ t("module_system.dict.tag.warning") }}
                   </span>
                 </ElOption>
-                <ElOption value="danger" label="危险(danger)">
+                <ElOption value="danger" :label="t('module_system.dict.tag.danger')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('danger')">
-                    危险(danger)
+                    {{ t("module_system.dict.tag.danger") }}
                   </span>
                 </ElOption>
-                <ElOption value="info" label="信息(info)">
+                <ElOption value="info" :label="t('module_system.dict.tag.info')">
                   <span class="tag-option-preview" :style="getTagPreviewStyle('info')">
-                    信息(info)
+                    {{ t("module_system.dict.tag.info") }}
                   </span>
                 </ElOption>
               </ElSelect>
@@ -207,6 +213,8 @@ import type FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "DictDataPanel", inheritAttrs: false });
 
@@ -293,25 +301,25 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.dict.status.enabled"), value: 0 },
+  { label: t("module_system.dict.status.disabled"), value: 1 },
 ] as const;
 
 const dictDataSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "字典标签",
+    label: t("module_system.dict.label.dictLabel"),
     key: "dict_label",
     type: "input",
-    placeholder: "请输入字典标签",
+    placeholder: t("module_system.dict.form.labelPlaceholder"),
     clearable: true,
     span: 9,
   },
   {
-    label: "状态",
+    label: t("module_system.dict.label.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.dict.form.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -348,22 +356,37 @@ const {
       dict_type_id: props.dictTypeId,
     },
     columnsFactory: resolveStatusColumns<DictDataTable>(() => [
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "dict_label", label: "标签", minWidth: 150, showOverflowTooltip: true },
-      { prop: "dict_value", label: "值", minWidth: 100, showOverflowTooltip: true },
-      { prop: "dict_sort", label: "排序", width: 72, align: "right" },
+      {
+        type: "globalIndex",
+        width: 56,
+        label: t("module_system.dict.label.index"),
+        align: "right",
+      },
+      {
+        prop: "dict_label",
+        label: t("module_system.dict.label.label"),
+        minWidth: 150,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "dict_value",
+        label: t("module_system.dict.label.value"),
+        minWidth: 100,
+        showOverflowTooltip: true,
+      },
+      { prop: "dict_sort", label: t("module_system.dict.label.order"), width: 72, align: "right" },
       {
         prop: "is_default",
-        label: "是否默认",
+        label: t("module_system.dict.label.isDefault"),
         width: 100,
         status: {
-          true: { type: "success", text: "是" },
-          false: { type: "danger", text: "否" },
+          true: { type: "success", text: t("module_system.dict.bool.yes") },
+          false: { type: "danger", text: t("module_system.dict.bool.no") },
         },
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.dict.label.status"),
         width: 80,
         formatter: (row: DictDataTable) =>
           h(ElSwitch, {
@@ -378,7 +401,7 @@ const {
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.dict.label.actions"),
         width: 220,
         fixed: "right",
         align: "center",
@@ -394,25 +417,31 @@ const detailFormData = ref<DictDataTable>({});
 
 const dictDataDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "数据标签", prop: "dict_label" },
-    { label: "数据类型", prop: "dict_type" },
-    { label: "数据值", prop: "dict_value" },
+    { label: t("module_system.dict.detail.dataLabel"), prop: "dict_label" },
+    { label: t("module_system.dict.detail.dataType"), prop: "dict_type" },
+    { label: t("module_system.dict.detail.dataValue"), prop: "dict_value" },
     {
-      label: "是否默认",
+      label: t("module_system.dict.label.isDefault"),
       prop: "is_default",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.dict.bool.yes") },
+          false: { type: "danger", text: t("module_system.dict.bool.no") },
+        },
       },
     },
     {
-      label: "状态",
+      label: t("module_system.dict.label.status"),
       prop: "status",
       tag: {
-        map: { "0": { type: "success", text: "启用" }, "1": { type: "danger", text: "停用" } },
+        map: {
+          "0": { type: "success", text: t("module_system.dict.status.enabled") },
+          "1": { type: "danger", text: t("module_system.dict.status.disabled") },
+        },
       },
     },
-    { label: "排序", prop: "dict_sort" },
-    { label: "描述", prop: "description" },
+    { label: t("module_system.dict.label.order"), prop: "dict_sort" },
+    { label: t("module_system.dict.label.description"), prop: "description" },
   ];
 
 const formData = ref<DictDataForm>({
@@ -430,12 +459,24 @@ const formData = ref<DictDataForm>({
 });
 
 const rules = reactive({
-  dict_label: [{ required: true, message: "请输入字典标签", trigger: "blur" }],
-  dict_type: [{ required: true, message: "请输入字典类型", trigger: "blur" }],
-  dict_value: [{ required: true, message: "请输入字典键值", trigger: "blur" }],
-  status: [{ required: true, message: "请选择状态", trigger: "blur" }],
-  dict_sort: [{ required: true, message: "请输入排序", trigger: "blur" }],
-  is_default: [{ required: true, message: "请选择是否默认", trigger: "blur" }],
+  dict_label: [
+    { required: true, message: t("module_system.dict.form.labelPlaceholder"), trigger: "blur" },
+  ],
+  dict_type: [
+    { required: true, message: t("module_system.dict.form.typePlaceholder"), trigger: "blur" },
+  ],
+  dict_value: [
+    { required: true, message: t("module_system.dict.form.dictValueRequired"), trigger: "blur" },
+  ],
+  status: [
+    { required: true, message: t("module_system.dict.form.statusPlaceholder"), trigger: "blur" },
+  ],
+  dict_sort: [
+    { required: true, message: t("module_system.dict.form.orderPlaceholder"), trigger: "blur" },
+  ],
+  is_default: [
+    { required: true, message: t("module_system.dict.form.isDefaultPlaceholder"), trigger: "blur" },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -443,50 +484,50 @@ const dictDataFormRenderKey = ref(0);
 
 const dictDataDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "数据类型",
+    label: t("module_system.dict.detail.dataType"),
     key: "dict_type",
     type: "input",
     props: {
-      placeholder: "请输入数据类型",
+      placeholder: t("module_system.dict.form.dataTypePlaceholder"),
       maxlength: 50,
       disabled: true,
     },
   },
   {
-    label: "数据标签",
+    label: t("module_system.dict.detail.dataLabel"),
     key: "dict_label",
     type: "input",
-    props: { placeholder: "请输入数据标签", maxlength: 255 },
+    props: { placeholder: t("module_system.dict.form.dataLabelPlaceholder"), maxlength: 255 },
   },
   {
-    label: "数据值",
+    label: t("module_system.dict.detail.dataValue"),
     key: "dict_value",
     type: "input",
-    props: { placeholder: "请输入数据值", maxlength: 255 },
+    props: { placeholder: t("module_system.dict.form.dataValuePlaceholder"), maxlength: 255 },
   },
   {
-    label: "样式属性",
+    label: t("module_system.dict.form.cssClass"),
     key: "css_class",
     type: "input",
   },
   {
-    label: "列表类样式",
+    label: t("module_system.dict.form.listClass"),
     key: "list_class",
     type: "input",
   },
   {
-    label: "是否默认",
+    label: t("module_system.dict.label.isDefault"),
     key: "is_default",
     type: "radiogroup",
     props: {
       options: [
-        { label: "是", value: true },
-        { label: "否", value: false },
+        { label: t("module_system.dict.bool.yes"), value: true },
+        { label: t("module_system.dict.bool.no"), value: false },
       ],
     },
   },
   {
-    label: "排序",
+    label: t("module_system.dict.label.order"),
     key: "dict_sort",
     type: "number",
     props: {
@@ -496,7 +537,7 @@ const dictDataDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
-    label: "状态",
+    label: t("module_system.dict.label.status"),
     key: "status",
     type: "switch",
     props: {
@@ -506,7 +547,7 @@ const dictDataDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
-    label: "描述",
+    label: t("module_system.dict.label.description"),
     key: "description",
     type: "input",
     props: {
@@ -514,7 +555,7 @@ const dictDataDialogFormItems = computed<FormItem[]>(() => [
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.dict.form.descPlaceholder"),
     },
   },
 ]);
@@ -547,7 +588,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     detailApi: DictAPI.detailDictData,
     createApi: DictAPI.createDictData,
     updateApi: DictAPI.updateDictData,
-    titles: { create: "新增字典数据", update: "修改字典数据", detail: "字典数据详情" },
+    titles: {
+      create: t("module_system.dict.dialog.createData"),
+      update: t("module_system.dict.dialog.updateData"),
+      detail: t("module_system.dict.dialog.detailData"),
+    },
     detailFormData,
     onCreateSuccess: async () => {
       await refreshCreate();
@@ -592,14 +637,14 @@ function buildDictDataRowActions(row: DictDataTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.dict.action.detail"),
       artType: "view",
       perm: "module_system:dict_data:detail",
       run: () => void handleOpenDialog("detail", row.id),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_system:dict_data:update",
@@ -607,7 +652,7 @@ function buildDictDataRowActions(row: DictDataTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:dict_data:delete",
@@ -627,7 +672,7 @@ function formatDictDataOperationCell(row: DictDataTable) {
 
 async function deleteDictDataRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.dict.msg.deleteConfirm", { name }));
     await DictAPI.deleteDictData([id]);
     dictStore.clearDictData();
     if (props.dictType) await dictStore.getDict([props.dictType]);

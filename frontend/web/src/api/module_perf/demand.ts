@@ -12,6 +12,16 @@ export const PERF_DEMAND_API_READY: boolean = true;
 /** 数据需求状态（与旧库 data_demands.status 取值一致，四态不可改名） */
 export type DataDemandStatus = "pending_takeover" | "updating" | "completed" | "overdue";
 
+/** 数据来源：数据需求提报 / 上传数据（运营直传）/ 数仓数据对接 */
+export type DataDemandSource = "biz" | "ops" | "dw";
+
+/** 数仓表目录条目（运营维护，供「数仓数据对接」勾选） */
+export interface PerfDwTable extends BaseType {
+  name?: string;
+  domain?: string;
+  description?: string;
+}
+
 /** 支撑指标引用（按指标库 ID/UUID 稳定引用，名称/编号由后端回填） */
 export interface PerfDemandIndexRef {
   index_id?: number;
@@ -47,6 +57,7 @@ export interface PerfDemandFeedback {
 export interface PerfDemandItem extends BaseType, PerfDemandFeedback {
   period_id?: number;
   period_code?: string;
+  source_type?: DataDemandSource;
   demand_content?: string;
   demand_description?: string;
   category?: string;
@@ -75,6 +86,7 @@ export interface PerfDemandQuery extends PageQuery {
   /** 排序 JSON 字符串，如 [{"updated_time":"desc"}] */
   order_by?: string;
   period_code?: string;
+  source_type?: DataDemandSource;
   category?: string;
   status?: DataDemandStatus;
   provider_dept_id?: number;
@@ -86,6 +98,7 @@ export interface PerfDemandQuery extends PageQuery {
 
 export interface PerfDemandForm extends BaseFormType {
   period_id?: number;
+  source_type?: DataDemandSource;
   demand_content?: string;
   demand_description?: string;
   category?: string;
@@ -189,11 +202,42 @@ const PerfDemandAPI = {
     });
   },
 
-  getDemandProgress(period_code?: string) {
+  /** 进度概览：与列表同一筛选条件（周期为空取当前周期） */
+  getDemandProgress(query: Omit<PerfDemandQuery, keyof PageQuery>) {
     return request<ApiResponse<PerfDemandProgress>>({
       url: `${API_PATH}/progress`,
       method: "get",
-      params: { period_code },
+      params: query,
+    });
+  },
+
+  /** 运营删除误建单据（逻辑删除并留痕） */
+  deleteDemand(id: number) {
+    return request<ApiResponse>({
+      url: `${API_PATH}/delete/${id}`,
+      method: "delete",
+    });
+  },
+
+  listDwTables() {
+    return request<ApiResponse<PerfDwTable[]>>({
+      url: `${API_PATH}/dw-tables`,
+      method: "get",
+    });
+  },
+
+  createDwTable(body: { name: string; domain?: string; description?: string }) {
+    return request<ApiResponse<PerfDwTable>>({
+      url: `${API_PATH}/dw-tables`,
+      method: "post",
+      data: body,
+    });
+  },
+
+  deleteDwTable(id: number) {
+    return request<ApiResponse>({
+      url: `${API_PATH}/dw-tables/${id}`,
+      method: "delete",
     });
   },
 

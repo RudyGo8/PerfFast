@@ -1,57 +1,11 @@
 <!-- 数据质量：真实业务表只读巡检结果 + 解决/忽略处理；不生成示例问题。 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '14px 18px' }">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 class="m-0 text-h2 font-semibold">{{ t("module_perf.dataCenter.quality.title") }}</h2>
-          <p class="m-0 mt-1 text-body text-(--el-text-color-secondary)">
-            {{ t("module_perf.dataCenter.quality.desc") }}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-caption text-(--el-text-color-secondary)">
-            {{ t("module_perf.dataCenter.quality.lastScan") }}：{{ lastScanText }}
-          </span>
-          <ElButton
-            v-if="hasAuth('module_perf:data_quality:query')"
-            plain
-            :icon="DataAnalysis"
-            @click="insightVisible = true"
-          >
-            {{ t("module_perf.insightAi.openData") }}
-          </ElButton>
-          <ElDropdown v-if="canHandle" trigger="click" :disabled="scanning" @command="handleScan">
-            <ElButton type="primary" :loading="scanning" :icon="Search">
-              {{ t("module_perf.dataCenter.quality.scan") }}
-              <ElIcon class="ml-1"><ArrowDown /></ElIcon>
-            </ElButton>
-            <template #dropdown>
-              <ElDropdownMenu>
-                <ElDropdownItem command="all">
-                  {{ t("module_perf.dataCenter.quality.scanAll") }}
-                </ElDropdownItem>
-                <ElDropdownItem v-for="domain in DATA_DOMAIN_KEYS" :key="domain" :command="domain">
-                  {{ domainLabel(domain) }}
-                </ElDropdownItem>
-              </ElDropdownMenu>
-            </template>
-          </ElDropdown>
-        </div>
-      </div>
-    </ElCard>
-
-    <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-5">
-      <ElCard v-for="card in summaryCards" :key="card.key" class="fa-card-xs mt-0" shadow="never">
-        <div class="text-caption text-(--el-text-color-secondary)">{{ card.label }}</div>
-        <div class="mt-1 text-h2 font-semibold">{{ card.value }}</div>
-      </ElCard>
-    </div>
-
     <FaSearchBar
       v-show="showSearchBar"
       ref="searchBarRef"
       v-model="searchForm"
+      class="mb-3 shrink-0"
       :items="searchItems"
       :span="4"
       :is-expand="false"
@@ -60,12 +14,31 @@
       :show-search="true"
       @search="handleSearch"
       @reset="handleReset"
-    />
-
-    <ElCard
-      class="fa-table-card mt-3 min-h-0 flex-1"
-      :style="{ 'margin-top': showSearchBar ? '12px' : '0' }"
     >
+      <template #actions>
+        <ElButton
+          v-if="hasAuth('module_perf:data_quality:query')"
+          plain
+          @click="insightVisible = true"
+        >
+          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"><AgentAvatar scene="embedded" /></span>
+          <span>{{ t("module_perf.insightAi.openData") }}</span>
+        </ElButton>
+      </template>
+    </FaSearchBar>
+
+    <div class="grid grid-cols-2 gap-(--fa-card-gap) lg:grid-cols-5">
+      <FaStatsCard
+        v-for="card in summaryCards"
+        :key="card.key"
+        compact
+        :title="card.label"
+        :value="card.value"
+        :tone="card.tone"
+      />
+    </div>
+
+    <FaCard class="fa-table-card mt-3 min-h-0 flex-1">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -73,7 +46,32 @@
         @refresh="refreshAll"
       >
         <template #left>
-          <b class="text-h3 font-semibold">{{ t("module_perf.dataCenter.quality.title") }}</b>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-caption text-(--el-text-color-secondary)">
+              {{ t("module_perf.dataCenter.quality.lastScan") }}：{{ lastScanText }}
+            </span>
+
+            <ElDropdown v-if="canHandle" trigger="click" :disabled="scanning" @command="handleScan">
+              <ElButton type="primary" :loading="scanning" :icon="Search">
+                {{ t("module_perf.dataCenter.quality.scan") }}
+                <ElIcon class="ml-1"><ArrowDown /></ElIcon>
+              </ElButton>
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="all">
+                    {{ t("module_perf.dataCenter.quality.scanAll") }}
+                  </ElDropdownItem>
+                  <ElDropdownItem
+                    v-for="domain in DATA_DOMAIN_KEYS"
+                    :key="domain"
+                    :command="domain"
+                  >
+                    {{ domainLabel(domain) }}
+                  </ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
+          </div>
         </template>
       </FaTableHeader>
 
@@ -100,7 +98,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDrawer
       v-model="detailVisible"
@@ -183,7 +181,6 @@ import { formatToDateTime, type TableError } from "@utils";
 import {
   ElAlert,
   ElButton,
-  ElCard,
   ElDescriptions,
   ElDescriptionsItem,
   ElDropdown,
@@ -194,7 +191,8 @@ import {
   ElMessageBox,
   ElTag,
 } from "element-plus";
-import { ArrowDown, DataAnalysis, Search } from "@element-plus/icons-vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { ArrowDown, Search } from "@element-plus/icons-vue";
 import { h } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -317,26 +315,31 @@ const summaryCards = computed(() => [
     key: "open",
     label: t("module_perf.dataCenter.quality.summaryOpen"),
     value: summary.value?.open_count ?? 0,
+    tone: "primary" as const,
   },
   {
     key: "high",
     label: t("module_perf.dataCenter.quality.summaryHigh"),
     value: summary.value?.high_count ?? 0,
+    tone: "danger" as const,
   },
   {
     key: "medium",
     label: t("module_perf.dataCenter.quality.summaryMedium"),
     value: summary.value?.medium_count ?? 0,
+    tone: "warning" as const,
   },
   {
     key: "low",
     label: t("module_perf.dataCenter.quality.summaryLow"),
     value: summary.value?.low_count ?? 0,
+    tone: "info" as const,
   },
   {
     key: "resolved",
     label: t("module_perf.dataCenter.quality.summaryResolved"),
     value: summary.value?.resolved_count ?? 0,
+    tone: "success" as const,
   },
 ]);
 const lastScanText = computed(() =>

@@ -5,7 +5,7 @@
   - 复用 P7 的缓存与规则协议，不新建一套审批状态。
 -->
 <template>
-  <ElDrawer
+  <FaDrawer
     :model-value="modelValue"
     :title="t('module_perf.evaluationAi.briefTitle')"
     size="860px"
@@ -81,7 +81,7 @@
           </ElDescriptionsItem>
         </ElDescriptions>
 
-        <ElCard shadow="never">
+        <FaCard>
           <template #header
             ><b class="text-sm">{{ t("module_perf.evaluationAi.scoreTitle") }}</b></template
           >
@@ -96,7 +96,15 @@
             </div>
           </div>
           <div v-if="brief.diffs?.items?.length" class="mt-3">
-            <ElTable :data="brief.diffs.items" size="small" border max-height="260">
+            <FaTable
+              disable-row-drag
+              empty-height="auto"
+              height="auto"
+              :data="brief.diffs.items"
+              size="small"
+              border
+              max-height="260"
+            >
               <ElTableColumn
                 prop="index_name"
                 :label="t('module_perf.evaluationAi.indexName')"
@@ -139,11 +147,11 @@
                 min-width="160"
                 show-overflow-tooltip
               />
-            </ElTable>
+            </FaTable>
           </div>
-        </ElCard>
+        </FaCard>
 
-        <ElCard shadow="never">
+        <FaCard>
           <template #header
             ><b class="text-sm">{{ t("module_perf.evaluationAi.evidenceTitle") }}</b></template
           >
@@ -169,9 +177,9 @@
               })
             }}</ElTag>
           </div>
-        </ElCard>
+        </FaCard>
 
-        <ElCard shadow="never">
+        <FaCard>
           <template #header>
             <div class="flex flex-wrap items-center gap-2">
               <b class="text-sm">{{ t("module_perf.evaluationAi.reviewTitle") }}</b>
@@ -195,17 +203,17 @@
             :image-size="50"
             :description="t('module_perf.evaluationAi.noKeyChecks')"
           />
-        </ElCard>
+        </FaCard>
 
-        <ElCard v-if="brief.semantic_summary" shadow="never">
+        <FaCard v-if="brief.semantic_summary">
           <template #header
             ><b class="text-sm">{{ t("module_perf.evaluationAi.semanticTitle") }}</b></template
           >
           <div class="text-sm leading-6">{{ brief.semantic_summary }}</div>
-        </ElCard>
+        </FaCard>
       </template>
     </div>
-  </ElDrawer>
+  </FaDrawer>
 </template>
 
 <script setup lang="ts">

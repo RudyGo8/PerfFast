@@ -1,7 +1,7 @@
 <!-- 角色管理：Art + useTable；操作列最多 3 个外露 +「更多」 -->
 <template>
   <div class="fa-full-height">
-    <ElCard class="fa-table-card">
+    <FaCard class="fa-table-card">
       <FaTableHeader v-model:columns="columnChecks" :loading="loading" @refresh="refreshData">
         <template #left>
           <FaTableHeaderLeft
@@ -31,7 +31,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -127,6 +127,8 @@ import FaPermissonDrawer from "./components/FaPermissonDrawer.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 
+const { t } = useI18n();
+
 defineOptions({
   name: "Role",
   inheritAttrs: false,
@@ -152,10 +154,10 @@ function isProtectedRole(role: { code: string }) {
 }
 
 const ROLE_TYPE_LABELS: Record<RoleType, string> = {
-  system: "系统角色",
-  period: "周期责任角色",
-  function: "固定职能角色",
-  delegated: "委托角色",
+  system: t("module_system.role.type.system"),
+  period: t("module_system.role.type.period"),
+  function: t("module_system.role.type.function"),
+  delegated: t("module_system.role.type.delegated"),
 };
 
 function roleTypeLabel(row: RoleTable) {
@@ -173,12 +175,12 @@ function buildRoleRowActions(
   }
 ): TableOperationAction[] {
   const isSys = row.code === "SUPER_ADMIN";
-  const warnSys = () => ElMessage.warning("系统默认角色，不可操作");
+  const warnSys = () => ElMessage.warning(t("module_system.role.msg.systemRoleNoOp"));
 
   const all: TableOperationAction[] = [
     {
       key: "perm",
-      label: "分配权限",
+      label: t("module_system.role.action.perm"),
       artType: "view",
       icon: "ri:shield-keyhole-line",
       iconColor: "var(--el-color-primary)",
@@ -194,14 +196,14 @@ function buildRoleRowActions(
     },
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.role.action.detail"),
       artType: "view",
       perm: "module_system:role:detail",
       run: () => ctx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       icon: "ri:edit-2-line",
       perm: "module_system:role:update",
@@ -216,7 +218,7 @@ function buildRoleRowActions(
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:role:delete",
@@ -227,7 +229,7 @@ function buildRoleRowActions(
           return;
         }
         if (isProtectedRole(row)) {
-          ElMessage.warning("系统固定角色不能删除");
+          ElMessage.warning(t("module_system.role.msg.fixedRoleNoDelete"));
           return;
         }
         ctx.onDelete(row.id!, row.name ?? "");
@@ -262,7 +264,7 @@ function handleOpenAssignPermDialog(roleId: number, roleName: string) {
 
 async function deleteRoleRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.role.msg.deleteConfirm", { name }));
     await RoleAPI.deleteRole([id]);
     const userStore = useUserStore();
     await userStore.refreshPermissions();
@@ -281,23 +283,26 @@ const detailFormData = ref<RoleTable>({} as RoleTable);
 const roleDetailItems = computed<
   import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[]
 >(() => [
-  { label: "角色名称", prop: "name" },
-  { label: "排序", prop: "order" },
-  { label: "角色编码", prop: "code" },
-  { label: "角色类型", prop: "role_type", slot: "role_type" },
-  { label: "持有人数", prop: "holder_count", slot: "holder_count" },
+  { label: t("module_system.role.label.name"), prop: "name" },
+  { label: t("module_system.role.label.order"), prop: "order" },
+  { label: t("module_system.role.label.code"), prop: "code" },
+  { label: t("module_system.role.label.type"), prop: "role_type", slot: "role_type" },
+  { label: t("module_system.role.label.holderCount"), prop: "holder_count", slot: "holder_count" },
   {
-    label: "状态",
+    label: t("module_system.role.label.status"),
     prop: "status",
     tag: {
-      map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+      map: {
+        0: { type: "success", text: t("module_system.role.status.enabled") },
+        1: { type: "danger", text: t("module_system.role.status.disabled") },
+      },
     },
   },
-  { label: "创建时间", prop: "created_time" },
-  { label: "更新时间", prop: "updated_time" },
-  { label: "创建人", prop: "created_by.name" },
-  { label: "更新人", prop: "updated_by.name" },
-  { label: "描述", prop: "description", span: 4 },
+  { label: t("module_system.role.label.createdTime"), prop: "created_time" },
+  { label: t("module_system.role.label.updatedTime"), prop: "updated_time" },
+  { label: t("module_system.role.label.createdBy"), prop: "created_by.name" },
+  { label: t("module_system.role.label.updatedBy"), prop: "updated_by.name" },
+  { label: t("module_system.role.label.description"), prop: "description", span: 4 },
 ]);
 
 const formData = ref<RoleForm>({
@@ -312,17 +317,23 @@ const formData = ref<RoleForm>({
 const CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{1,63}$/;
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入角色名称", trigger: "blur" }],
+  name: [
+    { required: true, message: t("module_system.role.form.namePlaceholder"), trigger: "blur" },
+  ],
   code: [
-    { required: true, message: "请输入角色编码", trigger: "blur" },
+    { required: true, message: t("module_system.role.form.codePlaceholder"), trigger: "blur" },
     {
       pattern: CODE_PATTERN,
-      message: "字母开头，2–64 位字母、数字或下划线",
+      message: t("module_system.role.form.codePattern"),
       trigger: "blur",
     },
   ],
-  order: [{ required: true, message: "请输入角色排序", trigger: "blur" }],
-  status: [{ required: true, message: "请选择状态", trigger: "blur" }],
+  order: [
+    { required: true, message: t("module_system.role.form.orderPlaceholder"), trigger: "blur" },
+  ],
+  status: [
+    { required: true, message: t("module_system.role.form.statusPlaceholder"), trigger: "blur" },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -361,7 +372,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } = use
   detailApi: RoleAPI.detailRole,
   createApi: (form: RoleForm) => RoleAPI.createRole(toRolePayload(form)),
   updateApi: (id: number, form: RoleForm) => RoleAPI.updateRole(id, toRolePayload(form)),
-  titles: { create: "新增角色", update: "修改角色", detail: "角色详情" },
+  titles: {
+    create: t("module_system.role.dialog.create"),
+    update: t("module_system.role.dialog.update"),
+    detail: t("module_system.role.dialog.detail"),
+  },
   detailFormData,
   onCreateSuccess: async () => {
     await refreshCreate();
@@ -393,14 +408,14 @@ const opCtx = {
 
 const roleDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "角色名称",
+    label: t("module_system.role.label.name"),
     key: "name",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入角色名称" },
+    props: { placeholder: t("module_system.role.form.namePlaceholder") },
   },
   {
-    label: "排序",
+    label: t("module_system.role.label.order"),
     key: "order",
     type: "number",
     span: 24,
@@ -411,32 +426,32 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
     },
   },
   {
-    label: "角色编码",
+    label: t("module_system.role.label.code"),
     key: "code",
     type: "input",
     span: 24,
     props: {
-      placeholder: "字母开头，2–64 位字母、数字或下划线",
+      placeholder: t("module_system.role.form.codePattern"),
       maxlength: 64,
       disabled: Boolean(formData.value.id && hasFixedRoleCode(formData.value)),
       showWordLimit: true,
     },
   },
   {
-    label: "状态",
+    label: t("module_system.role.label.status"),
     key: "status",
     type: "radiogroup",
     span: 24,
     props: {
       disabled: PROTECTED_ROLE_STATUS_CODES.has(formData.value.code),
       options: [
-        { label: "启用", value: 0 },
-        { label: "停用", value: 1 },
+        { label: t("module_system.role.status.enabled"), value: 0 },
+        { label: t("module_system.role.status.disabled"), value: 1 },
       ],
     },
   },
   {
-    label: "描述",
+    label: t("module_system.role.label.description"),
     key: "description",
     type: "input",
     span: 24,
@@ -445,7 +460,7 @@ const roleDialogFormItems = computed<FormItem[]>(() => [
       rows: 4,
       maxlength: 100,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_system.role.form.descPlaceholder"),
     },
   },
 ]);
@@ -472,25 +487,40 @@ const {
     },
     columnsFactory: resolveStatusColumns<RoleTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "name", label: "角色名称", minWidth: 120, showOverflowTooltip: true },
-      { prop: "code", label: "角色编码", minWidth: 130, showOverflowTooltip: true },
+      {
+        type: "globalIndex",
+        width: 56,
+        label: t("module_system.role.label.index"),
+        align: "right",
+      },
+      {
+        prop: "name",
+        label: t("module_system.role.label.name"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "code",
+        label: t("module_system.role.label.code"),
+        minWidth: 130,
+        showOverflowTooltip: true,
+      },
       {
         prop: "role_type",
-        label: "角色类型",
+        label: t("module_system.role.label.type"),
         minWidth: 120,
         formatter: (row: RoleTable) => roleTypeLabel(row),
       },
       {
         prop: "holder_count",
-        label: "持有人数",
+        label: t("module_system.role.label.holderCount"),
         width: 96,
         align: "right",
         formatter: (row: RoleTable) => String(row.holder_count ?? 0),
       },
       {
         prop: "order",
-        label: "排序",
+        label: t("module_system.role.label.order"),
         width: 80,
         align: "right",
         showOverflowTooltip: true,
@@ -498,17 +528,22 @@ const {
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_system.role.label.status"),
         width: 80,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_system.role.status.enabled") },
+          1: { type: "danger", text: t("module_system.role.status.disabled") },
         },
       },
-      { prop: "description", label: "描述", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "description",
+        label: t("module_system.role.label.description"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.role.label.createdTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
@@ -516,7 +551,7 @@ const {
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_system.role.label.updatedTime"),
         width: 168,
         sortable: true,
         checked: false,
@@ -524,7 +559,7 @@ const {
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.role.label.actions"),
         width: 230,
         fixed: "right",
         align: "center",
@@ -558,7 +593,7 @@ async function handleBatchDelete() {
   const ids = selectedIds.value;
   if (ids.length === 0) return;
   if (selectedRows.value.some(isProtectedRole)) {
-    ElMessage.warning("系统固定角色不能删除");
+    ElMessage.warning(t("module_system.role.msg.fixedRoleNoDelete"));
     return;
   }
   try {
@@ -582,14 +617,14 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.role.msg.selectFirst"));
     return;
   }
   if (
     value === "disable" &&
     selectedRows.value.some((role) => PROTECTED_ROLE_STATUS_CODES.has(role.code))
   ) {
-    ElMessage.warning("管理员角色不能停用");
+    ElMessage.warning(t("module_system.role.msg.adminRoleNoDisable"));
     return;
   }
   try {

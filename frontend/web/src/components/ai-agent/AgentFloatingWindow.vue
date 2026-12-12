@@ -10,7 +10,7 @@
       @keydown.esc="emit('minimize')"
     >
       <header class="ai-head">
-        <span class="ai-spark" aria-hidden="true"><FaSvgIcon icon="ri:sparkling-line" /></span>
+        <span class="ai-head__avatar" aria-hidden="true"><AgentAvatar scene="floating" /></span>
         <h2 id="agent-ai-title">AI 智能分析</h2>
         <span class="ai-page">当前页面</span>
         <div class="ai-controls">
@@ -41,6 +41,9 @@
           data-testid="open-full-assistant"
           @click="openFullAssistant"
         >
+          <span class="ai-handoff__avatar" aria-hidden="true"
+            ><AgentAvatar scene="assistant"
+          /></span>
           在完整助手中继续
         </button>
       </nav>
@@ -178,10 +181,10 @@ import { Minus, Close, Promotion } from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 
 import AgentProcess from "./AgentProcess.vue";
+import AgentAvatar from "./AgentAvatar.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import AgentTrace from "./AgentTrace.vue";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
-import FaSvgIcon from "@/components/base/fa-svg-icon/index.vue";
 import FaMarkdownRenderer from "@/components/display/fa-markdown-renderer/index.vue";
 import { agentPageContext } from "./context";
 import { useAgentStore } from "@stores";
@@ -397,10 +400,11 @@ input:focus-visible {
   font-weight: var(--font-weight-semibold);
 }
 
-.ai-spark {
-  display: flex;
-  width: 18px;
-  color: var(--brand-orange);
+.ai-head__avatar {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
 }
 
 .ai-page {
@@ -476,9 +480,19 @@ input:focus-visible {
 }
 
 .ai-tabs .ai-handoff {
+  display: inline-flex;
   flex: 0 0 auto;
+  gap: 4px;
+  align-items: center;
   padding-inline: 8px;
   white-space: nowrap;
+}
+
+.ai-handoff__avatar {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .ai-body {

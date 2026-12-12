@@ -6,13 +6,13 @@
       <el-link type="primary" :href="modelValue" target="_blank" :underline="false">
         {{ fileName }}
       </el-link>
-      <el-icon class="file-item-action" title="移除" @click="handleRemove"
+      <el-icon class="file-item-action" :title="t('shared.forms.remove')" @click="handleRemove"
         ><CircleCloseFilled
       /></el-icon>
     </div>
     <el-button v-else type="primary" plain :loading="uploading" @click="fileInputRef?.click()">
       <el-icon class="mr-1"><UploadFilled /></el-icon>
-      <span>选择文件</span>
+      <span>{{ t("shared.forms.selectFile") }}</span>
     </el-button>
     <input
       ref="fileInputRef"
@@ -33,6 +33,8 @@ import { request } from "@utils";
 import type { AxiosResponse } from "axios";
 
 defineOptions({ name: "FaFileUpload" });
+
+const { t } = useI18n();
 
 interface Props {
   /** 允许的文件类型（accept 语法，默认不限） */
@@ -76,7 +78,7 @@ const onFileChange = (event: Event) => {
   if (!file) return;
 
   if (file.size > props.maxSize * 1024 * 1024) {
-    ElMessage.warning(`文件大小不能超过 ${props.maxSize}MB`);
+    ElMessage.warning(t("shared.forms.fileSizeLimit", { size: props.maxSize }));
     return;
   }
 
@@ -97,13 +99,13 @@ const doUpload = async (file: File) => {
     });
     const fileUrl = response.data.data?.file_url;
     if (!fileUrl) {
-      throw new Error("上传失败，未返回文件地址");
+      throw new Error(t("shared.forms.uploadNoFileUrl"));
     }
     modelValue.value = fileUrl;
-    ElMessage.success("上传成功");
+    ElMessage.success(t("shared.forms.uploadSuccess"));
   } catch (error) {
     console.error("文件上传失败:", error);
-    ElMessage.error("文件上传失败");
+    ElMessage.error(t("shared.forms.fileUploadFailed"));
   } finally {
     uploading.value = false;
   }

@@ -1,10 +1,12 @@
 import { defineConfig } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import path from "node:path";
+import { iconSubsetPlugin } from "./build/iconSubset";
 import { name, version } from "./package.json";
 
 export default defineConfig({
-  plugins: [vue()],
+  // 与 vite.config.ts 一致：应用组件会 import "virtual:perffast-icons"。
+  plugins: [vue(), iconSubsetPlugin(path.resolve(__dirname))],
   // 与 vite.config.ts 一致：注入构建期常量，否则 import 到 utils/storage 等模块会报
   // 「__APP_INFO__ is not defined」。
   define: {
@@ -30,5 +32,6 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     include: ["src/**/*.{test,spec}.{ts,js}"],
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

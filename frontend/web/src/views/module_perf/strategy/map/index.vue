@@ -1,139 +1,117 @@
 <!--
   战略地图：公司 → 战略主题 → 一级策略 → 二级策略的分层画布。
-  复用项目已有 @vue-flow/core + dagre 技术栈（不新增图形依赖），
-  布局采用固定节点尺寸的 LR 分层（参考 G6 compact-box / ECharts tree 的紧凑树思路）。
+  按可见子树高度居中排列四层节点，使用 Vue Flow 处理缩放、平移和节点交互。
 -->
 <template>
   <div
-    class="strategy-map fa-full-height flex flex-col"
+    class="strategy-map strategy-page fa-full-height flex flex-col"
     :class="{ 'is-dark': settings.isDark, 'has-detail': detailOpen, 'is-wide': isWide }"
-    :style="{ '--map-detail-width': DETAIL_SIZE }"
+    :style="{ '--map-detail-width': DETAIL_SIZE, ...stateColorVars }"
   >
     <!-- 筛选与操作 -->
-    <ElCard
-      class="map-toolbar-card fa-card-xs mt-0 shrink-0"
-      shadow="never"
-      :body-style="{ padding: '12px 14px' }"
-    >
-      <div class="map-filter-bar">
-        <ElSelect
-          v-model="period"
-          class="map-filter__select"
-          :placeholder="t('module_perf.strategy.map.year')"
-          :aria-label="t('module_perf.strategy.map.year')"
-          filterable
-          @change="onPeriodChange"
-        >
-          <ElOption
-            v-for="item in periodOptions"
-            :key="item.value"
-            :value="item.value"
-            :label="item.label"
+    <FaCard compact class="map-toolbar-card shrink-0">
+      <FaSearchBar bare :items="searchItems" :show-search="false" :show-reset="false">
+        <template #period>
+          <ElSelect
+            v-model="period"
+            :placeholder="t('module_perf.strategy.map.year')"
+            :aria-label="t('module_perf.strategy.map.year')"
+            filterable
+            @change="onPeriodChange"
+          >
+            <ElOption
+              v-for="item in periodOptions"
+              :key="item.value"
+              :value="item.value"
+              :label="item.label"
+            />
+          </ElSelect>
+        </template>
+        <template #quarter>
+          <ElSegmented
+            :model-value="quarter"
+            :options="quarterOptions"
+            :aria-label="t('module_perf.strategy.map.quarter')"
+            @change="onQuarterChange"
           />
-        </ElSelect>
-
-        <ElSegmented
-          :model-value="quarter"
-          :options="quarterOptions"
-          :aria-label="t('module_perf.strategy.map.quarter')"
-          @change="onQuarterChange"
-        />
-
-        <ElSelect
-          v-model="deptName"
-          class="map-filter__select is-wide"
-          :placeholder="t('module_perf.strategy.map.dept')"
-          :aria-label="t('module_perf.strategy.map.dept')"
-          clearable
-          filterable
-          @change="onDeptChange"
-        >
-          <ElOption v-for="item in deptFilterOptions" :key="item" :value="item" :label="item" />
-        </ElSelect>
-
-        <ElSelect
-          v-model="riskFilter"
-          class="map-filter__select"
-          :placeholder="t('module_perf.strategy.map.riskFilter')"
-          :aria-label="t('module_perf.strategy.map.riskFilter')"
-          clearable
-        >
-          <ElOption
-            v-for="item in riskOptions"
-            :key="item.value"
-            :value="item.value"
-            :label="item.label"
+        </template>
+        <template #dept>
+          <ElSelect
+            v-model="deptName"
+            :placeholder="t('module_perf.strategy.map.dept')"
+            :aria-label="t('module_perf.strategy.map.dept')"
+            clearable
+            filterable
+            @change="onDeptChange"
+          >
+            <ElOption v-for="item in deptFilterOptions" :key="item" :value="item" :label="item" />
+          </ElSelect>
+        </template>
+        <template #risk_filter>
+          <ElSelect
+            v-model="riskFilter"
+            :placeholder="t('module_perf.strategy.map.riskFilter')"
+            :aria-label="t('module_perf.strategy.map.riskFilter')"
+            clearable
+            :disabled="isAnnual"
+          >
+            <ElOption
+              v-for="item in riskOptions"
+              :key="item.value"
+              :value="item.value"
+              :label="item.label"
+            />
+          </ElSelect>
+        </template>
+        <template #progress_filter>
+          <ElSelect
+            v-model="progressFilter"
+            :placeholder="t('module_perf.strategy.map.progressFilter')"
+            :aria-label="t('module_perf.strategy.map.progressFilter')"
+            clearable
+            :disabled="isAnnual"
+          >
+            <ElOption
+              v-for="item in progressOptions"
+              :key="item.value"
+              :value="item.value"
+              :label="item.label"
+            />
+          </ElSelect>
+        </template>
+        <template #keyword>
+          <ElInput
+            v-model="keyword"
+            :placeholder="t('module_perf.strategy.map.searchPlaceholder')"
+            clearable
+            @keyup.enter="locateMatches"
+          >
+            <template #prefix
+              ><ElIcon><Search /></ElIcon
+            ></template>
+          </ElInput>
+        </template>
+        <template #actions>
+          <ElSegmented
+            v-model="viewMode"
+            :options="[
+              { value: 'branch', label: t('module_perf.strategy.map.branchView') },
+              { value: 'tree', label: t('module_perf.strategy.map.treeView') },
+            ]"
+            @change="changeView"
           />
-        </ElSelect>
-
-        <ElSelect
-          v-model="progressFilter"
-          class="map-filter__select"
-          :placeholder="t('module_perf.strategy.map.progressFilter')"
-          :aria-label="t('module_perf.strategy.map.progressFilter')"
-          clearable
-        >
-          <ElOption
-            v-for="item in progressOptions"
-            :key="item.value"
-            :value="item.value"
-            :label="item.label"
-          />
-        </ElSelect>
-
-        <ElInput
-          v-model="keyword"
-          class="map-search"
-          :placeholder="t('module_perf.strategy.map.searchPlaceholder')"
-          clearable
-          @keyup.enter="locateMatches"
-        >
-          <template #prefix
-            ><ElIcon><Search /></ElIcon
-          ></template>
-        </ElInput>
-
-        <div class="map-actions">
-          <ElTooltip :content="t('module_perf.strategy.map.expandAll')" placement="top">
-            <ElButton
-              text
-              circle
-              :icon="Expand"
-              :aria-label="t('module_perf.strategy.map.expandAll')"
-              @click="expandAll"
-            />
-          </ElTooltip>
-          <ElTooltip :content="t('module_perf.strategy.map.collapseAll')" placement="top">
-            <ElButton
-              text
-              circle
-              :icon="Fold"
-              :aria-label="t('module_perf.strategy.map.collapseAll')"
-              @click="collapseAll"
-            />
-          </ElTooltip>
-          <ElTooltip :content="t('module_perf.strategy.map.resetLayout')" placement="top">
-            <ElButton
-              text
-              circle
-              :icon="RefreshLeft"
-              :aria-label="t('module_perf.strategy.map.resetLayout')"
-              @click="resetLayout"
-            />
-          </ElTooltip>
-          <span class="map-actions__divider" />
-          <ElTooltip :content="t('module_perf.strategy.map.refresh')" placement="top">
-            <ElButton
-              text
-              circle
-              :icon="Refresh"
-              :loading="loading"
-              :aria-label="t('module_perf.strategy.map.refresh')"
-              @click="refresh"
-            />
-          </ElTooltip>
-        </div>
-      </div>
+          <ElButton v-if="viewMode === 'tree'" @click="expandAll">{{
+            t("module_perf.strategy.map.expandAll")
+          }}</ElButton
+          ><ElButton v-if="viewMode === 'tree'" @click="collapseAll">{{
+            t("module_perf.strategy.map.collapseAll")
+          }}</ElButton
+          ><ElButton @click="resetLayout">{{ t("module_perf.strategy.map.resetLayout") }}</ElButton
+          ><ElButton :loading="loading" @click="refresh">{{
+            t("module_perf.strategy.map.refresh")
+          }}</ElButton>
+        </template>
+      </FaSearchBar>
 
       <div class="map-status-bar">
         <div class="map-stats">
@@ -149,46 +127,45 @@
             ><b>{{ stats.level2 }}</b
             >{{ t("module_perf.strategy.map.statsL2") }}</span
           >
-          <span class="map-stat is-risk"
+          <span v-if="!isAnnual" class="map-stat is-risk"
             ><b>{{ stats.risk }}</b
             >{{ t("module_perf.strategy.map.statsRisk") }}</span
           >
-          <span v-if="stats.untracked" class="map-stat is-muted"
+          <span v-if="!isAnnual" class="map-stat is-muted"
             ><b>{{ stats.untracked }}</b
             >{{ t("module_perf.strategy.map.statsUntracked") }}</span
           >
         </div>
 
-        <ElTooltip :content="t('module_perf.strategy.map.hint')" placement="top">
-          <ElIcon class="map-help" :size="14" :aria-label="t('module_perf.strategy.map.hint')">
-            <QuestionFilled />
-          </ElIcon>
-        </ElTooltip>
-
-        <ElPopover trigger="hover" placement="bottom-start" :width="236">
-          <template #reference>
-            <button type="button" class="map-legend-trigger">
-              <ElIcon :size="14"><InfoFilled /></ElIcon>
-              <span>{{ t("module_perf.strategy.map.legend") }}</span>
-            </button>
+        <FaInfoTip placement="bottom-start" effect="light" :popper-style="{ width: '236px' }"
+          ><template #content>
+            <div class="map-legend-panel">
+              <span v-for="item in LEGEND_STATES" :key="item" class="map-legend__item">
+                <i
+                  class="map-legend__dot"
+                  :class="{ 'is-empty': item === 'not_reported' }"
+                  :style="
+                    item === 'not_reported' ? undefined : { backgroundColor: legendColor(item) }
+                  "
+                />
+                {{ legendLabel(item) }}
+              </span>
+              <span class="map-legend__item">
+                <i class="map-legend__line" />
+                {{ t("module_perf.strategy.map.legendInherit") }}
+              </span>
+              <p class="map-legend__note">
+                {{ t("module_perf.strategy.map.legendUntrackedHint") }}
+              </p>
+            </div>
           </template>
-          <div class="map-legend-panel">
-            <span v-for="item in LEGEND_STATES" :key="item" class="map-legend__item">
-              <i
-                class="map-legend__dot"
-                :class="{ 'is-empty': item === 'not_reported' }"
-                :style="
-                  item === 'not_reported' ? undefined : { backgroundColor: legendColor(item) }
-                "
-              />
-              {{ legendLabel(item) }}
-            </span>
-            <span class="map-legend__item">
-              <i class="map-legend__line" />
-              {{ t("module_perf.strategy.map.legendInherit") }}
-            </span>
-          </div>
-        </ElPopover>
+          <button type="button" class="map-legend-trigger">
+            <ElIcon :size="14"><InfoFilled /></ElIcon>
+            <span>{{ t("module_perf.strategy.map.legend") }}</span>
+          </button>
+        </FaInfoTip>
+
+        <FaInfoTip :content="t('module_perf.strategy.map.filterHint')" />
 
         <div class="map-status-extra">
           <ElTag
@@ -218,15 +195,10 @@
           </template>
         </div>
       </div>
-    </ElCard>
+    </FaCard>
 
     <!-- 画布 -->
-    <ElCard
-      v-loading="loading"
-      class="map-card fa-card-xs mt-3 min-h-0 flex-1"
-      shadow="never"
-      :body-style="{ padding: '12px' }"
-    >
+    <FaCard v-loading="loading" class="map-card min-h-0 flex-1">
       <ElResult
         v-if="error && !tree.length"
         icon="error"
@@ -240,6 +212,31 @@
         </template>
       </ElResult>
 
+      <template v-else-if="viewMode === 'branch'">
+        <ElAlert v-if="error" :title="error" type="error" :closable="false" />
+        <ElEmpty
+          v-if="!loading && (!tree.length || (matches.active && !matches.matched.size))"
+          :description="
+            t(
+              matches.active
+                ? 'module_perf.strategy.map.emptyFiltered'
+                : 'module_perf.strategy.map.empty'
+            )
+          "
+        />
+        <StrategyBranch
+          v-else
+          ref="branchRef"
+          :key="period"
+          :graph="detailGraph"
+          :annual="isAnnual"
+          :period="period + ' · ' + t('module_perf.strategy.tracking.' + quarter)"
+          :visible="highlightIds"
+          :matched="matches.matched"
+          @detail="selectNode"
+          @navigate="clearSelection"
+        />
+      </template>
       <div v-else ref="canvasRef" class="map-canvas">
         <div v-if="columnHeaders.length" class="map-columns" aria-hidden="true">
           <span
@@ -282,10 +279,12 @@
               :dimmed="!!highlightIds && !highlightIds.has(id)"
               :chain="!!chainIds?.has(id)"
               :matched="matches.matched.has(id)"
+              :period-label="period + ' · ' + t('module_perf.strategy.tracking.' + quarter)"
+              :annual="isAnnual"
               @toggle="toggleNode(id)"
             />
           </template>
-          <FaFlowCanvasTools :pattern-color="patternColor" :show-controls="false" />
+          <Background :pattern-color="patternColor" :gap="22" />
         </VueFlow>
 
         <div class="map-canvas-tools">
@@ -309,12 +308,13 @@
           <span class="map-canvas-tools__divider" />
           <ElButton
             text
-            circle
             size="small"
-            :icon="FullScreen"
-            :title="t('module_perf.strategy.map.fitView')"
-            @click="requestFit"
-          />
+            :title="t('module_perf.strategy.map.resetView')"
+            :aria-label="t('module_perf.strategy.map.resetView')"
+            @click="resetView"
+          >
+            {{ t("module_perf.strategy.map.resetView") }}
+          </ElButton>
         </div>
 
         <ElAlert
@@ -336,7 +336,7 @@
           <ElEmpty :image-size="90" :description="t('module_perf.strategy.map.emptyFiltered')" />
         </div>
       </div>
-    </ElCard>
+    </FaCard>
 
     <PerfStrategyMapDetail
       v-model="drawerVisible"
@@ -348,27 +348,24 @@
       :chain="detailChain"
       :period="period"
       :quarter="quarter"
-      :can-edit="canEdit"
+      :annual="isAnnual"
       @locate="focusSelected"
       @toggle="selectedNode && toggleNode(mapDataId(selectedNode))"
       @select-node="selectNode"
-      @edit="openEditNode"
-      @create="openCreateChild"
-      @delete="handleDeleteNode"
     />
-
-    <PerfStrategyNodeEditor ref="editorRef" :dept-options="deptOptions" @saved="handleNodeSaved" />
   </div>
 </template>
 
 <script setup lang="ts">
+import FaCard from "@/components/cards/fa-card/index.vue";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
+import "../strategy.scss";
 defineOptions({
   name: "ModulePerfStrategyMap",
   inheritAttrs: false,
 });
 
 import PerfStrategyAPI, {
-  type PerfStrategyDeptOption,
   type PerfStrategyNode,
   type PerfStrategyProgressGrade,
   type PerfTrackingQuarter,
@@ -383,27 +380,20 @@ import {
   type NodeMouseEvent,
   type ViewportTransform,
 } from "@vue-flow/core";
-import {
-  Aim,
-  Expand,
-  Fold,
-  FullScreen,
-  InfoFilled,
-  QuestionFilled,
-  Refresh,
-  RefreshLeft,
-  Search,
-  ZoomIn,
-  ZoomOut,
-} from "@element-plus/icons-vue";
-import { ElMessage, ElResult } from "element-plus";
+import { Aim, InfoFilled, Search, ZoomIn, ZoomOut } from "@element-plus/icons-vue";
+import { ElResult } from "element-plus";
 import { refDebounced, useMediaQuery } from "@vueuse/core";
-import FaFlowCanvasTools from "@/components/workflow/FaFlowCanvasTools.vue";
-import { useAuth } from "@/hooks/core/useAuth";
+import { Background } from "@vue-flow/background";
+import "@vue-flow/core/dist/style.css";
+import "@vue-flow/core/dist/theme-default.css";
 import { useSettingsStore } from "@/store/modules/setting.store";
-import PerfStrategyNodeEditor from "../components/strategy-node-editor.vue";
-import { strategyDeptFilterOptions, useStrategyFieldLabels } from "../components/strategy-labels";
+import {
+  STRATEGY_RISK_STATES,
+  strategyDeptFilterOptions,
+  strategyRiskColor,
+} from "../components/strategy-labels";
 import PerfStrategyMapDetail from "./components/strategy-map-detail.vue";
+import StrategyBranch from "./components/strategy-branch.vue";
 import PerfStrategyMapNode from "./components/strategy-map-node.vue";
 import {
   buildMapGraph,
@@ -427,14 +417,7 @@ const RISK_STATES: MapState[] = [
   "closed",
   "not_reported",
 ];
-const LEGEND_STATES: MapState[] = [
-  "normal",
-  "attention",
-  "warning",
-  "risk",
-  "severe",
-  "not_reported",
-];
+const LEGEND_STATES: MapState[] = [...STRATEGY_RISK_STATES];
 const PROGRESS_GRADES: PerfStrategyProgressGrade[] = [
   "not_started",
   "planning",
@@ -444,31 +427,32 @@ const PROGRESS_GRADES: PerfStrategyProgressGrade[] = [
   "completed",
   "exceeded",
 ];
-/** 详情抽屉宽度：画布在宽屏下按同一宽度让位，避免被抽屉覆盖。 */
-const DETAIL_WIDTH = 680;
+/** 详情抽屉宽度：按 1211 文档固定 360px，宽屏下画布同步让位。 */
+const DETAIL_WIDTH = 360;
 const DETAIL_SIZE = `min(${DETAIL_WIDTH}px, 100vw)`;
 const DETAIL_DOCK_QUERY = "(min-width: 1440px)";
 const RISKY_STATES = new Set<MapState>(["attention", "warning", "risk", "severe"]);
-const STATE_COLORS: Record<MapState, string> = {
-  normal: "var(--el-color-success)",
-  attention: "var(--el-color-info)",
-  warning: "var(--el-color-warning)",
-  risk: "#f97316",
-  severe: "var(--el-color-danger)",
-  closed: "var(--el-text-color-disabled)",
-  not_reported: "var(--el-border-color-dark)",
-};
+/** 节点与图例共用同一组 6 态色标，作为 CSS 变量注入节点样式。 */
+const stateColorVars = Object.fromEntries(
+  STRATEGY_RISK_STATES.map((state) => [`--map-state-${state}`, strategyRiskColor(state)])
+) as Record<string, string>;
 
 const { t } = useI18n();
-const labels = useStrategyFieldLabels();
-const { hasAuth } = useAuth();
 const settings = useSettingsStore();
 const isWide = useMediaQuery(DETAIL_DOCK_QUERY);
 const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-const canEdit = computed(() => hasAuth("module_perf:strategy:maintain"));
 
 const { zoomIn, zoomOut, setCenter, setViewport, getViewport } = useVueFlow();
 
+const viewMode = ref<"branch" | "tree">("branch");
+const branchRef = ref<InstanceType<typeof StrategyBranch>>();
+async function changeView() {
+  clearSelection();
+  expanded.value = defaultExpandedIds(tree.value);
+  await nextTick();
+  if (matches.value.active) locateMatches();
+  else if (viewMode.value === "tree") await focusEntry();
+}
 const tree = ref<PerfStrategyNode[]>([]);
 const options = ref<StrategyDashboardOptions>();
 const period = ref("");
@@ -478,6 +462,14 @@ const riskFilter = ref<MapState | "">("");
 const progressFilter = ref<PerfStrategyProgressGrade | "">("");
 const keyword = ref("");
 const debouncedKeyword = refDebounced(keyword, 180);
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period", label: t("module_perf.strategy.map.year") },
+  { key: "quarter", label: t("module_perf.strategy.map.quarter"), wide: true },
+  { key: "dept", label: t("module_perf.strategy.map.dept") },
+  { key: "risk_filter", label: t("module_perf.strategy.map.riskFilter") },
+  { key: "progress_filter", label: t("module_perf.strategy.map.progressFilter") },
+  { key: "keyword", label: t("module_perf.strategy.map.keywordLabel") },
+]);
 const expanded = ref(new Set<string>());
 const manualPositions = ref<Record<string, { x: number; y: number }>>({});
 const selectedId = ref<string>();
@@ -487,8 +479,6 @@ const error = ref("");
 const zoomPercent = ref(100);
 const viewport = ref<ViewportTransform>({ x: 0, y: 0, zoom: 1 });
 const canvasRef = ref<HTMLElement>();
-const deptOptions = ref<PerfStrategyDeptOption[]>([]);
-const editorRef = ref<InstanceType<typeof PerfStrategyNodeEditor> | null>(null);
 const periodQuarterCache = new Map<string, QuarterKey>();
 let dashboardSeq = 0;
 let periodSeq = 0;
@@ -496,10 +486,18 @@ let treeSeq = 0;
 let filtersWereActive = false;
 let locateCursor = 0;
 
-const patternColor = computed(() => (settings.isDark ? "#30363d" : "#eceff3"));
+const patternColor = computed(() => (settings.isDark ? "#30363d" : "#dbe3ee"));
 const periodOptions = computed(() => {
   const periods = options.value?.periods ?? [];
-  const list = periods.map((value) => ({ value, label: value }));
+  const current = options.value?.current_period ?? periods[0];
+  const list = periods.map((value) => ({
+    value,
+    label: `${value}（${
+      value === current
+        ? t("module_perf.strategy.map.yearCurrent")
+        : t("module_perf.strategy.map.yearHistory")
+    }）`,
+  }));
   if (period.value && !periods.includes(period.value)) {
     list.unshift({ value: period.value, label: period.value });
   }
@@ -526,10 +524,11 @@ function legendLabel(state: MapState) {
     : t(`module_perf.strategy.risk.${state}`);
 }
 function legendColor(state: MapState) {
-  return STATE_COLORS[state];
+  return strategyRiskColor(state);
 }
 
-const graph = computed(() => buildMapGraph(tree.value, expanded.value));
+const isAnnual = computed(() => quarter.value === "year");
+const graph = computed(() => buildMapGraph(tree.value, expanded.value, isAnnual.value));
 const positions = computed(() => layoutMapGraph(graph.value, manualPositions.value));
 
 /** 画布内的列标题：跟随视口平移/缩放，始终压在对应层级列的上方。 */
@@ -560,13 +559,14 @@ const columnHeaders = computed(() => {
 });
 
 const filtersActive = computed(
-  () => !!keyword.value.trim() || !!riskFilter.value || !!progressFilter.value
+  () => !!keyword.value.trim() || !!riskFilter.value || !!progressFilter.value || !!deptName.value
 );
 const matches = computed(() =>
   matchMapTree(tree.value, {
     keyword: debouncedKeyword.value,
     risk: riskFilter.value || "all",
     progress: progressFilter.value || "all",
+    dept: deptName.value || "",
   })
 );
 
@@ -596,12 +596,14 @@ watch(matches, (result) => {
   void nextTick().then(() => locateMatches());
 });
 
-/** 筛选高亮：命中节点 + 祖先链 + 命中分支的下级；未命中分支置灰但不隐藏。 */
+/** 筛选高亮：命中节点 + 祖先链；仅风险/进度筛选时同步点亮命中分支的下级。 */
 const highlightIds = computed(() => {
   if (!matches.value.active) return null;
   const ids = new Set<string>(["company"]);
   matches.value.ancestors.forEach((id) => ids.add(id));
   matches.value.matched.forEach((id) => ids.add(id));
+  const branchOnly = !deptName.value && (!keyword.value.trim() || viewMode.value === "branch");
+  if (!branchOnly) return ids;
   const addDescendants = (id: string) => {
     (graph.value.childrenMap.get(id) ?? []).forEach((child) => {
       if (ids.has(child)) return;
@@ -657,19 +659,19 @@ const flowEdges = computed<Edge[]>(() => {
       !!highlightIds.value &&
       !(highlightIds.value.has(edge.source) && highlightIds.value.has(edge.target));
     const inChain = !!chainIds.value?.has(edge.source) && !!chainIds.value?.has(edge.target);
-    // 连线只承担承接关系，不叠加风险色；风险由节点状态点表达。
+    // 连线只承担承接关系，不叠加风险色；风险由一级策略标签表达。
     const color =
       target.data.level === "level2" ? "var(--el-border-color)" : "var(--el-border-color-dark)";
     edges.push({
       id: edge.id,
       source: edge.source,
       target: edge.target,
-      type: "smoothstep",
+      type: "default",
       style: {
         stroke: inChain ? "var(--el-color-primary)" : color,
         strokeWidth: inChain ? 2 : 1,
         strokeLinecap: "round",
-        opacity: dimmed ? 0.06 : inChain ? 1 : 0.55,
+        opacity: dimmed ? 0.14 : inChain ? 1 : 0.55,
       },
     });
   });
@@ -826,35 +828,23 @@ async function fitToNodes(
     { duration: options.duration ?? 320 }
   );
 }
-function requestFit() {
-  // 全展开时整图远超可读范围，保底 45% 让列结构可见，继续缩小交给缩放按钮。
-  void fitToNodes(visibleIds(), { minZoom: 0.45, maxZoom: 1 });
-}
-/** 首屏聚焦公司 + 首个已填报战略及其邻近战略，避免全图适配导致文字过小。 */
+// 长树保持字号可读，以公司为视口中心。宽度不足时优先让四列同时可见。
 async function focusEntry() {
-  const anchorIndex = tree.value.findIndex((theme) =>
-    (theme.children ?? []).some((l1) => l1.latest_tracking)
-  );
-  const start = Math.max(
-    0,
-    Math.min(anchorIndex < 0 ? 0 : anchorIndex, Math.max(0, tree.value.length - 4))
-  );
-  const entry = [
-    "company",
-    ...tree.value.slice(start, start + 4).map((theme) => `strategy-${theme.id}`),
-  ];
-  const anchor = tree.value[anchorIndex < 0 ? start : anchorIndex];
-  const ids = new Set(entry.filter((id) => graph.value.nodeMap.has(id)));
-  const addChildren = (parent: string) => {
-    (graph.value.childrenMap.get(parent) ?? []).forEach((child) => {
-      if (ids.has(child)) return;
-      ids.add(child);
-      addChildren(child);
-    });
-  };
-  // 只把锚点战略的下级纳入首屏包围盒，其余战略保持折叠/局部展开状态。
-  if (anchor) addChildren(`strategy-${anchor.id}`);
-  await fitToNodes([...ids], { maxZoom: 0.9, padding: 36, paddingTop: 50 });
+  await nextTick();
+  const el = canvasRef.value;
+  const root = graph.value.nodeMap.get("company");
+  const point = positions.value.company;
+  if (!el || !root || !point || !el.clientWidth) return;
+  const bounds = nodeBounds(visibleIds());
+  const width = Math.max(1, bounds.maxX - bounds.minX);
+  const zoom = Math.min(0.9, Math.max(0.55, (el.clientWidth - 64) / width));
+  await setViewport({
+    x:
+      (el.clientWidth - width * zoom < 0 ? 24 : (el.clientWidth - width * zoom) / 2) -
+      bounds.minX * zoom,
+    y: (el.clientHeight + 40) / 2 - (point.y + root.data.height / 2) * zoom,
+    zoom,
+  });
 }
 function onViewportChange(transform: ViewportTransform) {
   zoomPercent.value = Math.round(transform.zoom * 100);
@@ -881,9 +871,11 @@ function clearSelection() {
 
 function selectNode(nodeOrId: MapNodeData | string) {
   selectedId.value = typeof nodeOrId === "string" ? nodeOrId : mapDataId(nodeOrId);
+  if (viewMode.value === "branch") void branchRef.value?.locate(selectedId.value);
   drawerVisible.value = true;
 }
 async function focusSelected() {
+  if (viewMode.value === "branch") return branchRef.value?.locate(selectedId.value ?? "");
   if (selectedId.value) await focusNode(selectedId.value);
 }
 async function focusNode(id: string, minZoom = 0.55) {
@@ -910,47 +902,53 @@ async function focusNode(id: string, minZoom = 0.55) {
     zoom,
   });
 }
-function toggleNode(id: string) {
+async function toggleNode(id: string) {
+  if (viewMode.value === "branch") {
+    viewMode.value = "tree";
+    await nextTick();
+    await focusEntry();
+  }
+  const before = positions.value[id];
   const next = new Set(expanded.value);
   if (next.has(id)) next.delete(id);
   else next.add(id);
   expanded.value = next;
   manualPositions.value = {};
+  const after = positions.value[id];
+  if (!before || !after) return;
+  const { x, y, zoom } = getViewport();
+  await nextTick();
+  await setViewport({
+    x: x + (before.x - after.x) * zoom,
+    y: y + (before.y - after.y) * zoom,
+    zoom,
+  });
 }
 async function expandAll() {
   expanded.value = expandableIds(tree.value);
-  manualPositions.value = {};
-  await nextTick();
-  // 全展开后整图尺寸远超视口，直接适配会缩成不可读的缩略图；
-  // 聚焦首个有数据的战略及其一级策略列，二级策略向右平移查看。
-  const anchor =
-    tree.value.find((theme) => (theme.children ?? []).some((l1) => l1.latest_tracking)) ??
-    tree.value[0];
-  const ids = ["company"];
-  if (anchor) {
-    ids.push(`strategy-${anchor.id}`);
-    (anchor.children ?? []).forEach((l1) => ids.push(`level1-${l1.id}`));
-  }
-  await fitToNodes(
-    ids.filter((id) => graph.value.nodeMap.has(id)),
-    {
-      minZoom: 0.45,
-      maxZoom: 0.9,
-      padding: 40,
-      paddingTop: 52,
-    }
-  );
+  resetView();
 }
 async function collapseAll() {
   expanded.value = new Set();
-  manualPositions.value = {};
-  await nextTick();
-  requestFit();
+  resetView();
 }
+/** 重置：同时复位筛选条件与画布视图（文档 1211 工具条口径）。 */
 async function resetLayout() {
+  deptName.value = undefined;
+  riskFilter.value = "";
+  progressFilter.value = "";
+  keyword.value = "";
+  clearSelection();
+  expanded.value = defaultExpandedIds(tree.value);
+  resetView();
+}
+function resetView() {
+  if (viewMode.value === "branch") {
+    void branchRef.value?.locate("company");
+    return;
+  }
   manualPositions.value = {};
-  await nextTick();
-  requestFit();
+  void focusEntry();
 }
 function orderedMatchIds(): string[] {
   return [...matchIds.value].sort((a, b) => {
@@ -961,6 +959,7 @@ function orderedMatchIds(): string[] {
 }
 /** 定位命中节点时带出所属战略分支（同级 + 直属下级），避免只看到一个孤立的节点。 */
 async function focusMatch(id: string) {
+  if (viewMode.value === "branch") return branchRef.value?.locate(id);
   if (graph.value.nodeMap.get(id)?.data.collapsed) {
     expanded.value = new Set([...expanded.value, id]);
     manualPositions.value = {};
@@ -995,6 +994,7 @@ function focusFirstMatch() {
   void focusMatch(ids[0]!);
 }
 function locateMatches() {
+  if (viewMode.value === "branch") return focusFirstMatch();
   const visible = matchIds.value;
   if (!visible.length) return;
   // 命中范围过大时整体适配会缩到不可读；改为聚焦首个命中，其余用「定位命中」逐个轮询。
@@ -1032,16 +1032,21 @@ async function locateNext() {
   await focusMatch(id);
 }
 
+// 全年是纯战略展示模式：风险/进度筛选置灰且不保留旧条件。
+watch(isAnnual, (annual) => {
+  if (!annual) return;
+  riskFilter.value = "";
+  progressFilter.value = "";
+});
+
 function onQuarterChange(value: string | number | boolean) {
   quarter.value = String(value) as QuarterKey;
   void reloadTree();
 }
+/** 承接部门改为前端高亮：不再重取树，避免服务端裁枝导致全景被打散。 */
 async function onDeptChange() {
-  if (deptName.value) {
-    await reloadTree(true, "fit");
-    return;
-  }
-  await reloadTree(false, "entry", true);
+  await nextTick();
+  if (matches.value.active) locateMatches();
 }
 
 async function refresh() {
@@ -1063,7 +1068,6 @@ async function loadDashboard() {
       period: period.value || undefined,
       // 未选周期时由服务端决定默认季度，避免客户端 q3 覆盖服务端结论
       quarter: period.value ? quarter.value : undefined,
-      dept_name: deptName.value || undefined,
     });
     if (seq !== dashboardSeq) return;
     const snapshot = res.data.data;
@@ -1103,7 +1107,6 @@ async function onPeriodChange(value: string) {
     const res = await PerfStrategyAPI.getMap({
       period: value,
       level: "full",
-      dept_name: deptName.value || undefined,
     });
     if (seq !== periodSeq) return;
     const snapshot = res.data.data;
@@ -1136,8 +1139,7 @@ async function applyTree(
   if (!next.size && nodes.length) next = defaultExpandedIds(nodes);
   expanded.value = next;
   manualPositions.value = {};
-  if (focus === "entry") await focusEntry();
-  else if (focus === "fit") requestFit();
+  if (focus !== "none" && viewMode.value === "tree") await focusEntry();
 }
 
 async function reloadTree(
@@ -1157,7 +1159,6 @@ async function reloadTree(
       period: period.value,
       quarter: quarter.value,
       level: "full",
-      dept_name: deptName.value || undefined,
     });
     if (seq !== treeSeq) return;
     await applyTree(res.data.data ?? [], focus, expandBranches, resetExpansion);
@@ -1170,51 +1171,6 @@ async function reloadTree(
   }
 }
 
-async function ensureDeptOptions() {
-  if (deptOptions.value.length) return;
-  const res = await PerfStrategyAPI.getDeptOptions();
-  deptOptions.value = res.data.data ?? [];
-}
-
-async function openEditNode() {
-  const node = selectedNode.value;
-  if (!node || node.level === "company" || !node.record) return;
-  if (node.level === "level2") await ensureDeptOptions();
-  editorRef.value?.open({ level: node.level, mode: "edit", record: node.record });
-}
-
-async function openCreateChild() {
-  const node = selectedNode.value;
-  if (!node || node.level === "company" || node.level === "level2" || !node.record) return;
-  if (node.level === "level1") await ensureDeptOptions();
-  editorRef.value?.open({
-    level: node.level === "strategy" ? "level1" : "level2",
-    mode: "create",
-    parentId: node.record.id,
-  });
-}
-
-async function handleNodeSaved() {
-  drawerVisible.value = false;
-  await reloadTree();
-}
-
-async function handleDeleteNode() {
-  const node = selectedNode.value;
-  if (!node || node.level === "company" || !node.record) return;
-  try {
-    await confirmAction(labels.value.deleteConfirm.replace("{name}", node.name));
-    if (node.level === "strategy") await PerfStrategyAPI.deleteStrategy(node.record.id as number);
-    else if (node.level === "level1") await PerfStrategyAPI.deleteL1(node.record.id as number);
-    else await PerfStrategyAPI.deleteL2(node.record.id as number);
-    ElMessage.success(labels.value.deleteSuccess);
-    drawerVisible.value = false;
-    await reloadTree();
-  } catch {
-    // 用户取消或接口失败（拦截器已提示）
-  }
-}
-
 onMounted(() => {
   void loadDashboard();
 });
@@ -1224,15 +1180,15 @@ onMounted(() => {
 /* 地图专属色板：层级色条 / 进度 / 风险 / 公司根节点，统一在这里适配深浅主题。 */
 .strategy-map {
   --map-risk: #f97316;
-  --map-accent-strategy: #e64a19;
-  --map-accent-l1: #475569;
-  --map-accent-l2: #94a3b8;
-  --map-level2-bg: #f5f7fa;
-  --map-progress: #e64a19;
+  --map-accent-strategy: #2e5763;
+  --map-accent-l1: #2563eb;
+  --map-accent-l2: #10b981;
+  --map-level2-bg: #fff;
+  --map-progress: #2e5763;
   --map-node-bg: var(--el-bg-color);
-  --map-company-bg: #292e34;
+  --map-company-bg: linear-gradient(135deg, #1e293b, #0f172a);
   --map-company-border: rgb(255 255 255 / 10%);
-  --map-company-accent: #e64a19;
+  --map-company-accent: #2e5763;
   --map-company-dot: #292e34;
 
   transition: padding-right 0.28s ease;
@@ -1250,42 +1206,6 @@ onMounted(() => {
   --map-node-bg: var(--el-bg-color-overlay);
   --map-company-border: rgb(255 255 255 / 14%);
   --map-company-dot: #c9ced4;
-}
-
-.map-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  align-items: center;
-}
-
-.map-filter__select {
-  width: 128px;
-}
-
-.map-filter__select.is-wide {
-  width: 168px;
-}
-
-.map-search {
-  flex: 1 1 200px;
-  width: 240px;
-  max-width: 280px;
-}
-
-.map-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  align-items: center;
-  margin-left: auto;
-}
-
-.map-actions__divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 4px;
-  background: var(--el-border-color-lighter);
 }
 
 .map-status-bar {
@@ -1333,11 +1253,6 @@ onMounted(() => {
 
 .map-stat.is-muted b {
   color: var(--el-text-color-secondary);
-}
-
-.map-help {
-  color: var(--el-text-color-placeholder);
-  cursor: help;
 }
 
 .map-legend-trigger {
@@ -1388,12 +1303,18 @@ onMounted(() => {
   border-top: 1.5px solid var(--el-border-color-dark);
 }
 
+.map-legend__note {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  line-height: 1.5;
+  color: var(--el-text-color-placeholder);
+}
+
 .map-status-extra {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
   align-items: center;
-  margin-left: auto;
 }
 
 .map-focus-tag {
@@ -1415,19 +1336,12 @@ onMounted(() => {
   overflow: hidden;
 }
 
-.map-card :deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
 .map-canvas {
   position: relative;
   flex: 1;
-  min-height: 480px;
+  min-height: 360px;
   overflow: hidden;
-  background: var(--el-bg-color);
+  background: var(--el-fill-color-lighter);
   border-radius: 8px;
 }
 
@@ -1458,6 +1372,7 @@ onMounted(() => {
   height: 38px;
   overflow: hidden;
   pointer-events: none;
+  background: linear-gradient(var(--el-bg-color) 70%, transparent);
 }
 
 .map-columns__item {
@@ -1532,20 +1447,6 @@ onMounted(() => {
   background: var(--el-border-color-lighter);
 }
 
-.map-flow :deep(.vue-flow__minimap) {
-  background: color-mix(in srgb, var(--el-bg-color) 92%, transparent);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-}
-
-.map-flow :deep(.vue-flow__minimap-node) {
-  fill: var(--el-border-color-dark);
-}
-
-.map-flow :deep(.vue-flow__minimap-mask) {
-  fill: color-mix(in srgb, var(--el-bg-color) 72%, transparent);
-}
-
 .map-empty {
   position: absolute;
   inset: 0;
@@ -1565,16 +1466,6 @@ onMounted(() => {
 }
 
 @media (width <= 900px) {
-  .map-filter__select,
-  .map-filter__select.is-wide {
-    width: 140px;
-  }
-
-  .map-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
-
   .map-status-extra {
     margin-left: 0;
   }

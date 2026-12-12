@@ -272,7 +272,15 @@
         <ElAlert v-else-if="contractRefs.error" type="warning" :closable="false" show-icon>
           {{ contractRefs.error }}
         </ElAlert>
-        <ElTable v-else-if="contractRefs.data.length" :data="contractRefs.data" size="small" border>
+        <FaTable
+          disable-row-drag
+          empty-height="auto"
+          height="auto"
+          v-else-if="contractRefs.data.length"
+          :data="contractRefs.data"
+          size="small"
+          border
+        >
           <ElTableColumn :label="labels.contractPeriod" width="130">
             <template #default="{ row }">
               {{ [row.period_code, row.period_name].filter(Boolean).join(" · ") || "—" }}
@@ -301,7 +309,7 @@
             :label="t('module_perf.index.common.updatedTime')"
             width="150"
           />
-        </ElTable>
+        </FaTable>
         <p v-else class="index-health__empty">{{ labels.contractRefsEmpty }}</p>
       </section>
 
@@ -339,7 +347,6 @@ import {
   ElDescriptions,
   ElDescriptionsItem,
   ElEmpty,
-  ElTable,
   ElTableColumn,
   ElTag,
 } from "element-plus";
@@ -434,7 +441,7 @@ const similarItems = computed<IndexAiSimilarItem[]>(() => {
     similarity: 1,
     match_type: "exact" as const,
     level: "high" as const,
-    difference: "名称完全一致，请优先复用或发起变更申请。",
+    difference: t("module_perf.index.ai.similarExactDifference"),
     suggestion: "",
   }));
   return [...exact, ...data.similar];
@@ -514,7 +521,7 @@ function ask() {
   if (!item?.id) return;
   const label = `${item.name}（${item.code || `ID ${item.id}`}）`;
   requestAgentOpen({
-    prompt: `分析指标${label}变更或废弃会影响哪些战略、经营合约和数据需求，区分已确认影响与潜在风险。`,
+    prompt: t("module_perf.index.ai.impactPrompt", { label }),
     context: {
       page: "ModulePerfIndexLibrary",
       entity: "index",

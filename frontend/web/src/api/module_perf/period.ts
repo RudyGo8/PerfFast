@@ -6,6 +6,8 @@ const API_PATH = "/perf/period";
 export interface PerfPeriodItem extends BaseType {
   period_code?: string;
   name?: string;
+  /** 周期类型（半年度/年度） */
+  period_type?: string;
   start_date?: string;
   end_date?: string;
   is_current?: boolean;
@@ -21,6 +23,7 @@ export interface PerfPeriodQuery extends PageQuery {
 export interface PerfPeriodForm extends BaseFormType {
   period_code?: string;
   name?: string;
+  period_type?: string;
   start_date?: string;
   end_date?: string;
   status?: number;

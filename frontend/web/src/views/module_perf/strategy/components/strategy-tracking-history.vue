@@ -44,12 +44,13 @@
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.strategy.tracking.historyOperator") }}：{{ operatorName(version) }}
         </div>
-        <ElTable
+        <FaTable
+          disable-row-drag
+          height="auto"
+          empty-height="auto"
           v-if="version.changes.length"
           :data="version.changes"
           row-key="field"
-          border
-          size="small"
           class="mt-2"
         >
           <ElTableColumn :label="t('module_perf.strategy.tracking.historyField')" width="140">
@@ -65,7 +66,7 @@
               <span class="whitespace-pre-wrap">{{ displayValue(row.field, row.after) }}</span>
             </template>
           </ElTableColumn>
-        </ElTable>
+        </FaTable>
         <div v-else class="mt-1 text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.strategy.tracking.historyInitial") }}
         </div>
@@ -75,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import FaTable from "@/components/tables/fa-table/index.vue";
 defineOptions({ name: "PerfStrategyTrackingHistory" });
 
 import PerfStrategyAPI, {

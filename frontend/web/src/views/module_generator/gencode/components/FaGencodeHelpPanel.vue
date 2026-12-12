@@ -7,38 +7,44 @@
       <template #title>
         <span class="inline-flex gap-1.5 items-center">
           <ElIcon class="shrink-0"><InfoFilled /></ElIcon>
-          菜单、页面路由与接口路径对照（写入本地时）
+          {{ t("module_generator.gencode.helpTitle") }}
         </span>
       </template>
-      <ElTable :data="rows" border size="small">
-        <ElTableColumn prop="parent" label="上级目录" min-width="88" />
-        <ElTableColumn prop="sidebar" label="侧栏结构（目录→菜单→按钮）" min-width="200" />
-        <ElTableColumn prop="page" label="浏览器地址（页面路由）" min-width="160" />
-        <ElTableColumn prop="api" label="前端请求的 HTTP 路径" min-width="160" />
-      </ElTable>
-      <p
+      <FaTable disable-row-drag empty-height="auto" height="auto" :data="rows" border size="small">
+        <ElTableColumn
+          prop="parent"
+          :label="t('module_generator.gencode.helpParent')"
+          min-width="88"
+        />
+        <ElTableColumn
+          prop="sidebar"
+          :label="t('module_generator.gencode.helpSidebar')"
+          min-width="200"
+        />
+        <ElTableColumn
+          prop="page"
+          :label="t('module_generator.gencode.helpPage')"
+          min-width="160"
+        />
+        <ElTableColumn prop="api" :label="t('module_generator.gencode.helpApi')" min-width="160" />
+      </FaTable>
+      <i18n-t
+        keypath="module_generator.gencode.helpFootnote"
+        tag="p"
         class="gencode-help-footnote mt-2.5 text-xs leading-relaxed text-(--el-text-color-secondary)"
       >
-        包名、模块名、业务名见下方表单（业务名对应 plugin 下功能目录，可与
-        <code>module_example</code>
-        中
-        <code>demo</code>
-        、
-        <code>demo/subdir</code>
-        、
-        <code>gen_demo</code>
-        对照）。权限为
-        <code>包名:模块名:操作</code>
-        ，第三段是操作类型（如
-        <code>query</code>
-        、
-        <code>create</code>
-        ），与业务目录名无关。动态路由将
-        <code>module_xxx</code>
-        映射为接口前缀
-        <code>/xxx</code>
-        ，故页面 URL 与 API 前缀可以不同。仅「下载 ZIP」不会创建菜单。
-      </p>
+        <template #pkg><code>module_example</code></template>
+        <template #demo><code>demo</code></template>
+        <template #demoSub><code>demo/subdir</code></template>
+        <template #genDemo><code>gen_demo</code></template>
+        <template #perm
+          ><code>{{ t("module_generator.gencode.helpPermFormat") }}</code></template
+        >
+        <template #query><code>query</code></template>
+        <template #create><code>create</code></template>
+        <template #moduleXxx><code>module_xxx</code></template>
+        <template #apiPrefix><code>/xxx</code></template>
+      </i18n-t>
     </ElCollapseItem>
   </ElCollapse>
 </template>
@@ -46,20 +52,22 @@
 <script setup lang="ts">
 import { InfoFilled } from "@element-plus/icons-vue";
 
+const { t } = useI18n();
+
 defineOptions({ name: "GencodeHelpPanel" });
 
 const rows = [
   {
-    parent: "已选",
-    sidebar: "上级目录 → 短包名目录 → 功能菜单 → 按钮",
-    page: "/包名/业务名",
-    api: "/短包名/业务名",
+    parent: t("module_generator.gencode.helpSelected"),
+    sidebar: t("module_generator.gencode.helpSelectedSidebar"),
+    page: t("module_generator.gencode.helpSelectedPage"),
+    api: t("module_generator.gencode.helpApiPath"),
   },
   {
-    parent: "未选",
-    sidebar: "module_包名 → 功能菜单 → 按钮（与 plugin 目录一致）",
-    page: "/module_包名/业务名",
-    api: "/短包名/业务名",
+    parent: t("module_generator.gencode.helpUnselected"),
+    sidebar: t("module_generator.gencode.helpUnselectedSidebar"),
+    page: t("module_generator.gencode.helpUnselectedPage"),
+    api: t("module_generator.gencode.helpApiPath"),
   },
 ];
 </script>

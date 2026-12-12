@@ -16,7 +16,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -39,7 +39,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="grantDialog.visible"
@@ -63,8 +63,7 @@
           }}
         </div>
         <div class="mb-3 text-sm text-(--el-text-color-secondary)">
-          周期责任角色（部门负责人、分管 EMT、人力
-          BP、签约甲方）由考核组织人员映射维护，此处只授予其他业务角色。
+          {{ t("module_perf.user.grantRoleTip") }}
         </div>
         <FaForm
           :key="grantFormRenderKey"
@@ -133,8 +132,8 @@ import { ElMessage, ElTag } from "element-plus";
 const { t } = useI18n();
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_perf.index.common.enabled"), value: 0 },
+  { label: t("module_perf.index.common.disabled"), value: 1 },
 ] as const;
 
 type UserSearchForm = {
@@ -158,23 +157,23 @@ const deptOptions = ref<OptionType[]>([]);
 
 const userSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "姓名",
+    label: t("module_perf.user.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入姓名",
+    placeholder: t("module_perf.user.namePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "工号",
+    label: t("module_perf.user.employeeNo"),
     key: "employee_no",
     type: "input",
-    placeholder: "请输入工号",
+    placeholder: t("module_perf.user.employeeNoPlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "部门",
+    label: t("module_perf.contract.filter.dept"),
     key: "dept_id",
     type: "treeselect",
     span: 6,
@@ -183,25 +182,29 @@ const userSearchItems = computed<SearchFormItem[]>(() => [
       checkStrictly: true,
       filterable: true,
       clearable: true,
-      placeholder: "请选择部门",
+      placeholder: t("module_perf.user.deptPlaceholder"),
       props: { children: "children", label: "label" },
       renderAfterExpand: false,
     },
   },
   {
-    label: "状态",
+    label: t("module_perf.index.common.status"),
     key: "status",
     type: "select",
     span: 6,
-    props: { placeholder: "请选择状态", options: STATUS_OPTIONS, clearable: true },
+    props: {
+      placeholder: t("module_perf.user.statusPlaceholder"),
+      options: STATUS_OPTIONS,
+      clearable: true,
+    },
   },
   {
-    label: "角色",
+    label: t("module_perf.user.role"),
     key: "role_code",
     type: "select",
     span: 6,
     props: {
-      placeholder: "请选择角色",
+      placeholder: t("module_perf.user.rolePlaceholder"),
       clearable: true,
       options: roles.value
         .filter((role) => role.code)
@@ -245,7 +248,10 @@ function buildRowActions(row: PerfUserItem): TableOperationAction[] {
     },
     {
       key: "status",
-      label: row.status === 1 ? "启用" : "停用",
+      label:
+        row.status === 1
+          ? t("module_perf.index.common.enabled")
+          : t("module_perf.index.common.disabled"),
       artType: row.status === 1 ? "edit" : "delete",
       perm: "module_perf:user:edit",
       run: () => void toggleUserStatus(row),
@@ -274,38 +280,43 @@ const {
       page_size: 10,
     },
     columnsFactory: resolveStatusColumns<PerfUserItem>(() => [
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "name", label: "姓名", minWidth: 120, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("module_perf.demand.seq") },
+      {
+        prop: "name",
+        label: t("module_perf.user.name"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "employee_no",
-        label: "工号",
+        label: t("module_perf.user.employeeNo"),
         minWidth: 120,
         formatter: (row: PerfUserItem) => row.employee_no ?? row.username ?? "—",
       },
       {
         prop: "dept_name",
-        label: "部门",
+        label: t("module_perf.contract.filter.dept"),
         minWidth: 140,
         formatter: (row: PerfUserItem) => row.dept_name ?? "—",
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_perf.index.common.status"),
         width: 88,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_perf.index.common.enabled") },
+          1: { type: "danger", text: t("module_perf.index.common.disabled") },
         },
       },
       {
         prop: "role_codes",
-        label: "角色",
+        label: t("module_perf.user.role"),
         minWidth: 220,
         formatter: (row: PerfUserItem) => roleTags(row),
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_perf.index.common.operation"),
         width: 180,
         fixed: "right",
         align: "center",

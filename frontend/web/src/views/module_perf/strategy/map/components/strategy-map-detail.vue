@@ -16,9 +16,7 @@
       <header class="detail-head">
         <div class="detail-head__meta">
           <ElTag size="small" type="primary" effect="plain">{{ levelLabel }}</ElTag>
-          <ElTag v-if="node.state" size="small" :type="stateTagType" effect="light">
-            {{ stateText }}
-          </ElTag>
+          <StrategyRiskBadge v-if="!annual && node.state" :state="node.state" :label="stateText" />
           <span class="detail-head__caliber">{{ period || "—" }} · {{ quarterLabel }}</span>
         </div>
         <h2 class="detail-head__title">{{ node.name }}</h2>
@@ -86,7 +84,15 @@
             </ElIcon>
           </button>
         </div>
-        <p v-if="node.state === 'not_reported'" class="detail-note">
+        <div v-if="showProgressBar" class="detail-progress">
+          <ElProgress
+            :percentage="progressPercent"
+            :stroke-width="8"
+            :show-text="false"
+            :aria-label="progressText"
+          />
+        </div>
+        <p v-if="node.state === 'not_reported' && !annual" class="detail-note">
           {{ t("module_perf.strategy.map.notReportedHint") }}
         </p>
       </section>
@@ -107,7 +113,7 @@
 
               <section class="detail-field">
                 <h3>{{ t("module_perf.strategy.map.quarterTargets") }}</h3>
-                <ol class="quarter-timeline">
+                <ol class="quarter-timeline" :class="{ 'is-grid': node.level === 'level2' }">
                   <li
                     v-for="quarter in QUARTERS"
                     :key="quarter"
@@ -309,17 +315,6 @@
               : t("module_perf.strategy.map.collapse")
           }}
         </ElButton>
-        <template v-if="canEdit && node.level !== 'company'">
-          <ElButton type="primary" :icon="Edit" @click="emit('edit')">
-            {{ t("common.edit") }}
-          </ElButton>
-          <ElButton v-if="node.level !== 'level2'" :icon="Plus" @click="emit('create')">
-            {{ t("module_perf.strategy.map.createChild") }}
-          </ElButton>
-          <ElButton type="danger" plain :icon="Delete" @click="emit('delete')">
-            {{ t("common.delete") }}
-          </ElButton>
-        </template>
       </div>
     </template>
   </FaDrawer>
@@ -331,7 +326,8 @@ defineOptions({ name: "PerfStrategyMapDetail" });
 import type { PerfStrategyL2 } from "@/api/module_perf/strategy";
 import type { MapNodeData, MapQuarter } from "../graph";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
-import { Aim, ArrowDown, ArrowUp, Delete, Edit, Link, Plus } from "@element-plus/icons-vue";
+import StrategyRiskBadge from "../../components/strategy-risk-badge.vue";
+import { Aim, ArrowDown, ArrowUp, Link } from "@element-plus/icons-vue";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -339,7 +335,8 @@ const props = defineProps<{
   chain: MapNodeData[];
   period: string;
   quarter: string;
-  canEdit: boolean;
+  /** 全年模式：纯战略展示，不显示进度与 6 态风险 */
+  annual?: boolean;
   size: string | number;
 }>();
 
@@ -347,9 +344,6 @@ const emit = defineEmits<{
   "update:modelValue": [value: boolean];
   locate: [];
   toggle: [];
-  edit: [];
-  create: [];
-  delete: [];
   "select-node": [node: MapNodeData];
 }>();
 
@@ -386,13 +380,6 @@ const stateText = computed(() =>
       ? t(`module_perf.strategy.risk.${props.node.state}`)
       : ""
 );
-const stateTagType = computed<"success" | "info" | "warning" | "danger">(() => {
-  const state = props.node?.state;
-  if (state === "normal" || state === "closed") return "success";
-  if (state === "severe") return "danger";
-  if (state === "warning" || state === "risk") return "warning";
-  return "info";
-});
 const quarterLabel = computed(() =>
   props.quarter ? t(`module_perf.strategy.tracking.${props.quarter}`) : "—"
 );
@@ -453,14 +440,15 @@ const summaryRows = computed<{ label: string; value: string }[]>(() => {
   if (node.level === "strategy") {
     if (node.ownerName)
       rows.push({ label: t("module_perf.strategy.map.leader"), value: node.ownerName });
+    if (!props.annual) {
+      rows.push({ label: t("module_perf.strategy.map.progress"), value: progressText.value });
+      if (node.state) {
+        rows.push({ label: t("module_perf.strategy.map.riskStatus"), value: stateText.value });
+      }
+    }
     rows.push({
-      label: t("module_perf.strategy.map.progress"),
-      value:
-        node.state === "not_reported"
-          ? t("module_perf.strategy.dashboard.not_reported")
-          : node.progressGrade
-            ? `${t(`module_perf.strategy.status.${node.progressGrade}`)} · ${node.progressPercent ?? 0}%`
-            : "—",
+      label: t("module_perf.strategy.map.childrenCount"),
+      value: String(node.childrenCount),
     });
   }
   if (node.level === "level1") {
@@ -469,20 +457,46 @@ const summaryRows = computed<{ label: string; value: string }[]>(() => {
     if (leaderName.value && leaderName.value !== node.ownerName) {
       rows.push({ label: t("module_perf.strategy.map.supervisor"), value: leaderName.value });
     }
-    const latest = node.latestTracking;
+    if (!props.annual) {
+      rows.push({ label: t("module_perf.strategy.map.progress"), value: progressText.value });
+      if (node.state) {
+        rows.push({ label: t("module_perf.strategy.map.riskStatus"), value: stateText.value });
+      }
+    }
     rows.push({
-      label: t("module_perf.strategy.map.latestTracking"),
-      value: latest
-        ? `${t(`module_perf.strategy.tracking.${latest.quarter}`)} · ${t(`module_perf.strategy.status.${latest.progress_grade}`)} · ${latest.progress_percent}%`
-        : t("module_perf.strategy.dashboard.not_reported"),
+      label: t("module_perf.strategy.map.childrenCount"),
+      value: String(node.childrenCount),
     });
   }
   if (node.level === "level2") {
     const hostText = hostDepts.value.map((dept) => dept.dept_name).join("、");
     const value = hostText || node.deptName;
     if (value) rows.push({ label: t("module_perf.strategy.map.hostDepts"), value });
+    const code = level2Record.value?.index?.code;
+    if (code) rows.push({ label: t("module_perf.strategy.map.indexCode"), value: code });
   }
   return rows;
+});
+
+/** 主题/一级策略的进度评价：未填报不伪造 0%，7 态进度与百分比一起展示。 */
+const progressText = computed(() => {
+  const node = props.node;
+  if (!node || node.level === "level2" || node.level === "company") return "—";
+  if (!node.reported || !node.progressGrade) {
+    return t("module_perf.strategy.dashboard.not_reported");
+  }
+  return `${t(`module_perf.strategy.status.${node.progressGrade}`)} · ${node.progressPercent ?? 0}%`;
+});
+const progressPercent = computed(() => {
+  const node = props.node;
+  if (!node || node.level === "level2" || !node.reported) return 0;
+  return Math.min(100, Math.max(0, node.progressPercent ?? 0));
+});
+const showProgressBar = computed(() => {
+  const node = props.node;
+  return (
+    !props.annual && !!node && node.level !== "level2" && node.level !== "company" && node.reported
+  );
 });
 
 /** 快照字段和承接部门表不是同一来源：没有承接表记录时用快照兜底，有冲突时单独标注。 */
@@ -656,6 +670,30 @@ function levelLabelOf(item: MapNodeData) {
 
 .detail-summary__row + .detail-summary__row {
   border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.detail-progress {
+  padding: 0 0 12px;
+}
+
+/* 二级策略的 Q1–Q4 目标按 2×2 网格展示，不再用纵向时间线。 */
+.quarter-timeline.is-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+}
+
+.quarter-timeline.is-grid .quarter-item {
+  display: block;
+  padding: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.quarter-timeline.is-grid .quarter-item__marker {
+  display: block;
+  margin-bottom: 4px;
 }
 
 .detail-summary__row--overview {

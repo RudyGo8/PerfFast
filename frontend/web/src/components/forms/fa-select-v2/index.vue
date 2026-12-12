@@ -19,6 +19,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaSelectV2" });
 
@@ -35,7 +36,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   modelValue: "",
   options: () => [],
-  placeholder: "请选择",
+  placeholder: $t("common.selectText"),
   clearable: true,
   filterable: true,
   multiple: false,

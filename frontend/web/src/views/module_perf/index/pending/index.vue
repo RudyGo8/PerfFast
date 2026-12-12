@@ -5,7 +5,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard v-if="pageError" class="fa-card-xs mt-0" shadow="hover">
+    <FaCard v-if="pageError" class="mt-0">
       <ElResult
         icon="error"
         :title="t('module_perf.index.common.errorTitle')"
@@ -17,9 +17,25 @@
           }}</ElButton>
         </template>
       </ElResult>
-    </ElCard>
+    </FaCard>
 
     <template v-else>
+      <FaSearchBar
+        v-show="showSearchBar"
+        ref="searchBarRef"
+        v-model="searchForm"
+        class="mb-3 shrink-0"
+        :items="searchItems"
+        :span="4"
+        :rules="searchBarRules"
+        :is-expand="false"
+        :show-expand="false"
+        :show-reset="false"
+        :show-search="true"
+        :disabled-search="false"
+        @search="handleSearchBarSearch"
+      />
+
       <div class="pending-stats mb-3 grid shrink-0 gap-(--fa-card-gap)">
         <FaStatsCard
           v-for="card in statCards"
@@ -35,22 +51,7 @@
         />
       </div>
 
-      <FaSearchBar
-        v-show="showSearchBar"
-        ref="searchBarRef"
-        v-model="searchForm"
-        :items="searchItems"
-        :span="4"
-        :rules="searchBarRules"
-        :is-expand="false"
-        :show-expand="false"
-        :show-reset="false"
-        :show-search="true"
-        :disabled-search="false"
-        @search="handleSearchBarSearch"
-      />
-
-      <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+      <FaCard class="fa-table-card" style="margin-top: 0">
         <FaTableHeader
           v-model:columns="columnChecks"
           v-model:showSearchBar="showSearchBar"
@@ -98,7 +99,7 @@
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
         />
-      </ElCard>
+      </FaCard>
     </template>
 
     <!-- 新建 / 编辑候选 -->

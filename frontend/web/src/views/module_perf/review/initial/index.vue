@@ -11,10 +11,11 @@
         <FaStatsCard
           v-for="card in statCards"
           :key="card.key"
+          compact
           :title="card.title"
           :description="card.description"
           :value="card.value"
-          :style="{ '--review-value': card.color }"
+          :tone="card.tone"
           clickable
           :aria-pressed="statusFilter === card.key"
           @activate="quickFilterStatus(card.key)"
@@ -29,9 +30,20 @@
 
     <div class="split-layout">
       <FaCard class="left-pane">
-        <div class="left-filters">
-          <div class="left-filters-row">
-            <ElSelect v-model="periodCode" :loading="optionsLoading" class="w-full">
+        <FaSearchBar
+          bare
+          class="left-filters"
+          :items="[
+            { key: 'period', label: t('module_perf.initialReview.filterPeriod') },
+            { key: 'status', label: t('module_perf.initialReview.filterStatus') },
+            { key: 'keyword', label: t('table.searchBar.keyword') },
+          ]"
+          :show-search="false"
+          :show-reset="false"
+          :show-expand="false"
+        >
+          <template #period>
+            <ElSelect v-model="periodCode" :loading="optionsLoading">
               <ElOption
                 v-for="item in periods"
                 :key="item.period_code"
@@ -39,7 +51,9 @@
                 :value="item.period_code"
               />
             </ElSelect>
-            <ElSelect v-model="statusFilter" class="w-full">
+          </template>
+          <template #status>
+            <ElSelect v-model="statusFilter">
               <ElOption
                 v-for="option in statusOptions"
                 :key="option.value"
@@ -47,15 +61,17 @@
                 :value="option.value"
               />
             </ElSelect>
-          </div>
-          <ElInput
-            v-model="keyword"
-            clearable
-            :placeholder="t('module_perf.initialReview.filterKeyword')"
-            @keyup.enter="loadAll"
-            @clear="loadAll"
-          />
-        </div>
+          </template>
+          <template #keyword>
+            <ElInput
+              v-model="keyword"
+              clearable
+              :placeholder="t('module_perf.initialReview.filterKeyword')"
+              @keyup.enter="loadAll"
+              @clear="loadAll"
+            />
+          </template>
+        </FaSearchBar>
         <div class="left-head">
           <span>{{ t("module_perf.initialReview.listTitle") }}（{{ groups.length }}）</span>
           <span class="muted">{{ t("module_perf.initialReview.listHint") }}</span>
@@ -71,7 +87,8 @@
             {{ t("module_perf.initialReview.emptyList") }}
           </div>
           <template v-else>
-            <div
+            <FaCard
+              compact
               v-for="group in groups"
               :key="group.audit_id ?? group.dept_id"
               class="contract-card"
@@ -117,7 +134,7 @@
               <div v-else-if="group.audit_status === 'submitted_calibration'" class="pushed">
                 {{ t("module_perf.initialReview.pushed") }}
               </div>
-            </div>
+            </FaCard>
           </template>
         </div>
       </FaCard>
@@ -157,7 +174,7 @@
           <div class="total-score-pill">
             <span>{{ t("module_perf.initialReview.totalScore") }}</span>
             <span class="num">{{ formatScore(totalScore) }}</span>
-            <span>分</span>
+            <span>{{ t("module_perf.initialReview.scoreUnit") }}</span>
           </div>
         </div>
 
@@ -202,7 +219,7 @@
           </div>
 
           <div class="table-wrap">
-            <table>
+            <FaMatrixTable>
               <thead>
                 <tr>
                   <th>{{ t("module_perf.initialReview.col.code") }}</th>
@@ -294,7 +311,8 @@
                     <div v-else>
                       <strong :class="(itemScore(row) ?? 0) < 0 ? 'text-danger' : 'text-primary'">
                         {{ (itemScore(row) ?? 0) > 0 && row.attribute !== "权重指标" ? "+" : ""
-                        }}{{ formatScore(itemScore(row)) }} 分
+                        }}{{ formatScore(itemScore(row)) }}
+                        {{ t("module_perf.initialReview.scoreUnit") }}
                       </strong>
                       <div class="formula-hint">{{ formulaHint(row) }}</div>
                     </div>
@@ -320,10 +338,12 @@
                           })
                     }}
                   </td>
-                  <td class="tfoot-total">{{ formatScore(totalScore) }} 分</td>
+                  <td class="tfoot-total">
+                    {{ formatScore(totalScore) }} {{ t("module_perf.initialReview.scoreUnit") }}
+                  </td>
                 </tr>
               </tfoot>
-            </table>
+            </FaMatrixTable>
           </div>
         </div>
 
@@ -334,7 +354,8 @@
           <div class="decision-summary">
             <div class="decision-total">
               {{ t("module_perf.initialReview.totalScore") }}：<strong
-                >{{ formatScore(totalScore) }} 分</strong
+                >{{ formatScore(totalScore) }}
+                {{ t("module_perf.initialReview.scoreUnit") }}</strong
               >
               <span :class="scoreStats.allFilled ? 'tfoot-ok' : 'tfoot-missing'">
                 {{
@@ -615,21 +636,21 @@ const statCards = computed(() => [
     title: t("module_perf.initialReview.statPending"),
     value: stats.value.pending,
     description: t("module_perf.initialReview.statPendingHint"),
-    color: "var(--review-amber)",
+    tone: "warning" as const,
   },
   {
     key: "audit_passed_pending_submit",
     title: t("module_perf.initialReview.statPassed"),
     value: stats.value.audit_passed_pending_submit,
     description: t("module_perf.initialReview.statPassedHint"),
-    color: "var(--review-green)",
+    tone: "success" as const,
   },
   {
     key: "rejected",
     title: t("module_perf.initialReview.statRejected"),
     value: stats.value.rejected,
     description: t("module_perf.initialReview.statRejectedHint"),
-    color: "var(--review-red)",
+    tone: "danger" as const,
   },
 ]);
 
@@ -678,8 +699,8 @@ function formulaHint(item: PerfInitialReviewItem) {
 
 function scorePlaceholder(item: PerfInitialReviewItem) {
   if (item.attribute === "权重指标") return "0~150";
-  if (item.attribute === "底限型指标") return "如 0/-5";
-  return "如 +5/-3";
+  if (item.attribute === "底限型指标") return t("module_perf.initialReview.placeholderBaseline");
+  return t("module_perf.initialReview.placeholderAdjust");
 }
 
 function typeTagClass(category?: string) {
@@ -969,27 +990,12 @@ watch(keyword, () => {
   overflow: hidden;
 }
 
-.left-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  background: var(--review-header);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
-}
-
-.left-filters-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
 .left-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
   color: var(--el-text-color-secondary, #606266);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
@@ -1001,20 +1007,17 @@ watch(keyword, () => {
 }
 
 .contract-card {
-  padding: 12px 14px;
+  margin: 0 0 var(--fa-card-gap);
   cursor: pointer;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  border-left: 3px solid transparent;
-  transition: background 0.12s;
 }
 
-.contract-card:hover {
-  background: var(--review-header);
+.contract-card:hover,
+.contract-card.selected {
+  --fa-card-surface-border: var(--review-blue);
 }
 
 .contract-card.selected {
   background: var(--review-blue-bg);
-  border-left-color: var(--review-blue);
 }
 
 .dept-row {
@@ -1022,7 +1025,7 @@ watch(keyword, () => {
   gap: 6px;
   align-items: center;
   justify-content: space-between;
-  font-size: 13.5px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 
@@ -1032,13 +1035,13 @@ watch(keyword, () => {
   gap: 6px;
   justify-content: space-between;
   margin-top: 5px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
 }
 
 .foot {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -1051,7 +1054,7 @@ watch(keyword, () => {
 
 .pushed {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
   text-align: right;
 }
@@ -1084,7 +1087,7 @@ watch(keyword, () => {
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
   font-weight: 600;
 }
 
@@ -1093,7 +1096,7 @@ watch(keyword, () => {
   flex-wrap: wrap;
   gap: 6px 16px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
 }
 
@@ -1102,7 +1105,7 @@ watch(keyword, () => {
   gap: 6px;
   align-items: baseline;
   padding: 6px 14px;
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
   background: var(--review-blue-bg);
   border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
@@ -1110,7 +1113,7 @@ watch(keyword, () => {
 }
 
 .total-score-pill .num {
-  font-size: 24px;
+  font-size: var(--font-size-h1);
   font-weight: 700;
   color: var(--review-blue);
 }
@@ -1122,7 +1125,7 @@ watch(keyword, () => {
 .edit-banner {
   padding: 8px 12px;
   margin-bottom: 10px;
-  font-size: 12.5px;
+  font-size: var(--font-size-data);
   color: var(--review-amber);
   background: var(--review-amber-bg);
   border: 1px solid color-mix(in srgb, var(--review-amber) 35%, var(--review-surface));
@@ -1143,17 +1146,17 @@ watch(keyword, () => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   font-weight: 600;
 }
 
 .ai-ok {
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   color: var(--review-green);
 }
 
 .ai-empty {
-  font-size: 12.5px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -1163,12 +1166,12 @@ watch(keyword, () => {
   align-items: center;
   justify-content: space-between;
   margin: 10px 0 8px;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   font-weight: 600;
 }
 
 .muted {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 400;
   color: var(--el-text-color-secondary, #909399);
 }
@@ -1177,28 +1180,6 @@ watch(keyword, () => {
   overflow-x: auto;
   border: 1px solid var(--el-border-color-lighter, #ebeef5);
   border-radius: 6px;
-}
-
-table {
-  width: 100%;
-  font-size: 13px;
-  border-collapse: collapse;
-}
-
-th {
-  padding: 10px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  text-align: left;
-  white-space: nowrap;
-  background: var(--review-header);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
-}
-
-td {
-  padding: 9px 10px;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .row-missing td {
@@ -1214,7 +1195,7 @@ td {
 }
 
 .calc-missing {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--review-red);
 }
 
@@ -1227,7 +1208,7 @@ td {
 }
 
 .formula-hint {
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
 }
 
@@ -1247,17 +1228,17 @@ tfoot td {
 }
 
 .tfoot-ok {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--review-green);
 }
 
 .tfoot-missing {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--review-red);
 }
 
 .tfoot-total {
-  font-size: 15px;
+  font-size: var(--font-size-h3);
   font-weight: 700;
   color: var(--review-blue);
 }
@@ -1266,7 +1247,7 @@ tfoot td {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
 }
 
@@ -1275,12 +1256,12 @@ tfoot td {
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--font-size-data);
   color: var(--el-text-color-secondary, #606266);
 }
 
 .decision-total strong {
-  font-size: 16px;
+  font-size: var(--font-size-h3);
   color: var(--review-blue);
 }
 
@@ -1306,7 +1287,7 @@ tfoot td {
 .tag {
   display: inline-block;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   white-space: nowrap;
   border-radius: 4px;

@@ -12,12 +12,12 @@
     <FaWatermark :content="userStore.basicInfo?.username || AppConfig.systemInfo.name" />
 
     <!-- 左侧菜单导航 -->
-    <aside id="app-sidebar" aria-label="主菜单导航">
+    <aside id="app-sidebar" :aria-label="t('shared.layouts.mainNav')">
       <FaSidebarMenu />
     </aside>
 
     <!-- 右侧主区域 -->
-    <main id="app-main" aria-label="主要内容区域">
+    <main id="app-main" :aria-label="t('shared.layouts.mainContent')">
       <div id="app-header">
         <FaHeaderBar />
       </div>
@@ -55,6 +55,7 @@ import AppConfig from "@/config";
 
 defineOptions({ name: "AppLayout" });
 
+const { t } = useI18n();
 const appStore = useAppStore();
 const settingStore = useSettingsStore();
 const userStore = useUserStore();

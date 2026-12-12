@@ -96,6 +96,7 @@ import {
   ElScrollbar,
 } from "element-plus";
 import FaPagination from "@/components/tables/fa-pagination/index.vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaCardGrid" });
 
@@ -138,7 +139,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
-  emptyText: "暂无数据",
+  emptyText: $t("cards.empty"),
   pagination: undefined,
   paginationOptions: () => ({}),
   gutter: 16,

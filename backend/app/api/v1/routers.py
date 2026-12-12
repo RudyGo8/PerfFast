@@ -29,7 +29,6 @@ from app.modules.perf.evaluation_ai.controller import EvaluationAiRouter
 from app.modules.perf.inbox.controller import InboxRouter
 from app.modules.perf.index.controller import PerfIndexRouter
 from app.modules.perf.index_ai.controller import PerfIndexAiRouter
-from app.modules.perf.profile.controller import ProfileRouter
 from app.modules.perf.org.dept_controller import PerfDeptRouter
 from app.modules.perf.org.editor_auth_controller import PerfEditorAuthRouter
 from app.modules.perf.org.feishu_controller import PerfFeishuDeptRouter
@@ -39,6 +38,8 @@ from app.modules.perf.org_mapping.controller import OrgMappingRouter
 from app.modules.perf.performance.controller import PerformanceRouter
 from app.modules.perf.period.period_controller import PeriodRouter
 from app.modules.perf.period.schedule_controller import ScheduleRouter
+from app.modules.perf.period.stage_controller import PeriodStageRouter
+from app.modules.perf.profile.controller import ProfileRouter
 from app.modules.perf.review.controller import ReviewRouter, SummaryRouter
 from app.modules.perf.strategy.strategy_controller import PerfStrategyRouter
 from app.modules.sop.document.controller import SopDocumentRouter
@@ -105,6 +106,7 @@ DOMAIN_CONTROLLERS: dict[str, list[APIRouter]] = {
         PerfEditorAuthRouter,
         PeriodRouter,
         ScheduleRouter,
+        PeriodStageRouter,
         ApprovalRouter,
         WorkflowRouter,
         InboxRouter,

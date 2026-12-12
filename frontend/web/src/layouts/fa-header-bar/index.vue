@@ -190,6 +190,7 @@ import { useRouter } from "vue-router";
 import { useFullscreen, useIntervalFn, useWindowSize } from "@vueuse/core";
 
 import {
+  useAppStore,
   useSettingsStore,
   useMenuStore,
   useUserStore,
@@ -215,6 +216,7 @@ const { locale, t } = useI18n();
 const { width } = useWindowSize();
 
 const settingStore = useSettingsStore();
+const appStore = useAppStore();
 const userStore = useUserStore();
 const menuStore = useMenuStore();
 const noticeStore = useNoticeStore();
@@ -324,6 +326,8 @@ const reload = async (): Promise<void> => {
  */
 const initLanguage = (): void => {
   locale.value = language.value;
+  // Element Plus 内置文案（分页、日期、表格空状态）跟随同一语言
+  appStore.changeLanguage(language.value);
 };
 
 /**
@@ -334,6 +338,7 @@ const changeLanguage = (lang: LanguageEnum): void => {
   if (locale.value === lang) return;
   locale.value = lang;
   userStore.setLanguage(lang);
+  appStore.changeLanguage(lang);
   reload();
 };
 

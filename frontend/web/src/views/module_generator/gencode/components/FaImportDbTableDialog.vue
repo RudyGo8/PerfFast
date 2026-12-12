@@ -1,43 +1,59 @@
 <template>
-  <FaDialog ref="dialogRef" v-model="open" title="导入表" append-to-body>
-    <ElForm ref="importQueryRef" :model="query" :inline="true">
-      <ElFormItem label="表名称" prop="table_name">
+  <FaDialog
+    ref="dialogRef"
+    v-model="open"
+    :title="t('module_generator.gencode.importTable')"
+    append-to-body
+  >
+    <FaSearchBar
+      bare
+      ref="importQueryRef"
+      :model-value="query"
+      :items="[
+        { key: 'table_name', label: t('module_generator.gencode.tableName') },
+        { key: 'table_comment', label: t('module_generator.gencode.tableDesc') },
+      ]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #table_name>
         <ElInput
           v-model="query.table_name"
-          placeholder="请输入表名称"
+          :placeholder="t('module_generator.gencode.tableNamePlaceholder')"
           clearable
-          :style="'width: 180px'"
           @keyup.enter="emit('query')"
         />
-      </ElFormItem>
-      <ElFormItem label="表描述" prop="table_comment">
+      </template>
+      <template #table_comment>
         <ElInput
           v-model="query.table_comment"
-          placeholder="请输入表描述"
+          :placeholder="t('module_generator.gencode.tableDescPlaceholder')"
           clearable
-          :style="'width: 180px'"
           @keyup.enter="emit('query')"
         />
-      </ElFormItem>
-      <ElFormItem>
+      </template>
+      <template #actions>
         <ElButton
           v-hasPerm="['module_generator:dblist:query']"
           type="primary"
           :icon="Search"
           @click="emit('query')"
         >
-          搜索
+          {{ t("module_generator.gencode.search") }}
         </ElButton>
         <ElButton
           v-hasPerm="['module_generator:dblist:query']"
           :icon="Refresh"
           @click="emit('reset')"
         >
-          重置
+          {{ t("common.reset") }}
         </ElButton>
-      </ElFormItem>
-    </ElForm>
-    <ElTable
+      </template>
+    </FaSearchBar>
+    <FaTable
+      disable-row-drag
+      empty-height="auto"
       ref="tableRef"
       :data="data"
       height="calc(100vh - 400px)"
@@ -46,10 +62,16 @@
       class="mb-5"
     >
       <template #empty>
-        <ElEmpty :image-size="80" description="暂无数据" />
+        <ElEmpty :image-size="80" :description="t('cards.empty')" />
       </template>
       <ElTableColumn type="selection" width="55"></ElTableColumn>
-      <ElTableColumn label="序号" type="index" min-width="30" align="center" fixed>
+      <ElTableColumn
+        :label="t('module_generator.gencode.seq')"
+        type="index"
+        min-width="30"
+        align="center"
+        fixed
+      >
         <template #default="scope">
           <span>
             {{ ((query.page_no ?? 1) - 1) * (query.page_size ?? 10) + scope.$index + 1 }}
@@ -58,17 +80,24 @@
       </ElTableColumn>
       <ElTableColumn
         prop="database_name"
-        label="数据库名称"
+        :label="t('module_generator.gencode.dbName')"
         :show-overflow-tooltip="true"
       ></ElTableColumn>
-      <ElTableColumn prop="table_name" label="表名称" :show-overflow-tooltip="true"></ElTableColumn>
+      <ElTableColumn
+        prop="table_name"
+        :label="t('module_generator.gencode.tableName')"
+        :show-overflow-tooltip="true"
+      ></ElTableColumn>
       <ElTableColumn
         prop="table_comment"
-        label="表描述"
+        :label="t('module_generator.gencode.tableDesc')"
         :show-overflow-tooltip="true"
       ></ElTableColumn>
-      <ElTableColumn prop="table_type" label="表类型"></ElTableColumn>
-    </ElTable>
+      <ElTableColumn
+        prop="table_type"
+        :label="t('module_generator.gencode.tableType')"
+      ></ElTableColumn>
+    </FaTable>
     <FaPagination
       v-model:page="query.page_no"
       v-model:limit="query.page_size"
@@ -77,8 +106,10 @@
     />
     <template #footer>
       <div class="dialog-footer">
-        <ElButton type="primary" :loading="confirmLoading" @click="emit('confirm')">确 定</ElButton>
-        <ElButton @click="open = false">取 消</ElButton>
+        <ElButton type="primary" :loading="confirmLoading" @click="emit('confirm')">{{
+          t("module_generator.gencode.confirm")
+        }}</ElButton>
+        <ElButton @click="open = false">{{ t("module_generator.gencode.cancel") }}</ElButton>
       </div>
     </template>
   </FaDialog>
@@ -89,6 +120,8 @@ import type { FormInstance, TableInstance } from "element-plus";
 import { Search, Refresh } from "@element-plus/icons-vue";
 import type { DBTableSchema, GenTablePageQuery } from "@/api/module_generator/gencode";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "ImportDbTableDialog" });
 
@@ -111,11 +144,11 @@ interface Emits {
 
 const emit = defineEmits<Emits>();
 
-const importQueryRef = ref<FormInstance>();
-const tableRef = ref<TableInstance>();
+const importQueryRef = ref<{ ref?: FormInstance }>();
+const tableRef = ref<{ elTableRef: TableInstance | null }>();
 
 function onRowClick(row: DBTableSchema) {
-  tableRef.value?.toggleRowSelection(row);
+  tableRef.value?.elTableRef?.toggleRowSelection(row);
 }
 
 function onSelectionChange(selection: DBTableSchema[]) {
@@ -129,6 +162,6 @@ function onSelectionChange(selection: DBTableSchema[]) {
 }
 
 defineExpose({
-  resetQueryForm: () => importQueryRef.value?.resetFields(),
+  resetQueryForm: () => importQueryRef.value?.ref?.resetFields(),
 });
 </script>

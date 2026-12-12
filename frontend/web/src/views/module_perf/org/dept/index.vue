@@ -1,6 +1,6 @@
 <!-- 考核组织：左侧考核部门树 + 右侧部门详情与子部门列表 -->
 <template>
-  <div class="fa-full-height">
+  <div class="fa-full-height" :class="{ 'ops-page': !embedded }">
     <ElTabs v-if="!embedded" v-model="activeTab">
       <ElTabPane :label="t('orgMapping.mappingTab')" name="mapping" />
       <ElTabPane :label="t('orgMapping.baseTab')" name="base" />
@@ -11,10 +11,13 @@
       :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
       :writable="canWriteMapping"
     />
-    <ElSplitter v-show="embedded || activeTab === 'base'" :style="'height: 100%'">
+    <ElSplitter v-show="embedded || activeTab === 'base'" class="min-h-0 flex-1">
       <ElSplitterPanel size="280px" :min="220" :max="420">
         <div class="h-full pr-2">
-          <ElCard class="tree-card fa-card-xs flex flex-col h-full mt-0" shadow="hover">
+          <FaCard
+            body-class="flex flex-col flex-1 min-h-0"
+            class="tree-card flex flex-col h-full mt-0"
+          >
             <template #header>
               <b>{{ t("module_perf.dept.treeTitle") }}</b>
             </template>
@@ -25,20 +28,20 @@
                 @node-click="handleDeptClick"
               />
             </ElScrollbar>
-          </ElCard>
+          </FaCard>
         </div>
       </ElSplitterPanel>
 
       <ElSplitterPanel :min="520">
-        <div class="flex flex-col h-full min-w-0 min-h-0 pl-2">
+        <div class="fa-full-height h-full overflow-auto pl-2">
           <ElAlert
             v-if="embedded"
             class="mb-3 shrink-0"
             type="info"
             :closable="false"
-            title="部门负责人 / 签约甲方 / 人力 BP 由「人员映射」确认时同步，此处只维护部门基础属性"
+            :title="t('module_perf.dept.embeddedTip')"
           />
-          <ElCard class="fa-card-xs mt-0 shrink-0 mb-3" shadow="hover">
+          <FaCard class="mt-0 shrink-0 mb-3">
             <template #header>
               <b>{{ t("module_perf.dept.detailTitle") }}</b>
             </template>
@@ -51,7 +54,7 @@
               :scrollbar="false"
             />
             <ElEmpty v-else :image-size="60" :description="t('module_perf.dept.emptyDetail')" />
-          </ElCard>
+          </FaCard>
 
           <FaSearchBar
             v-show="showSearchBar"
@@ -68,7 +71,7 @@
             @reset="onResetSearch"
           />
 
-          <ElCard class="fa-table-card">
+          <FaCard class="fa-table-card">
             <FaTableHeader
               v-model:columns="columnChecks"
               v-model:showSearchBar="showSearchBar"
@@ -102,7 +105,7 @@
               @pagination:size-change="handleSizeChange"
               @pagination:current-change="handleCurrentChange"
             />
-          </ElCard>
+          </FaCard>
         </div>
       </ElSplitterPanel>
     </ElSplitter>
@@ -151,6 +154,7 @@
 </template>
 
 <script setup lang="ts">
+import "@/views/module_perf/operations.scss";
 defineOptions({
   name: "ModulePerfOrg",
   inheritAttrs: false,
@@ -193,8 +197,8 @@ const canWriteMapping = computed(
 const activeTab = ref("mapping");
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_perf.index.common.enabled"), value: 0 },
+  { label: t("module_perf.index.common.disabled"), value: 1 },
 ] as const;
 
 type DeptSearchForm = {
@@ -223,26 +227,30 @@ const searchForm = ref<DeptSearchForm>({
 
 const searchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "部门名称",
+    label: t("module_perf.dept.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入部门名称",
+    placeholder: t("module_perf.dept.namePlaceholder"),
     clearable: true,
     span: 8,
   },
   {
-    label: "部门类型",
+    label: t("module_perf.contractSummary.col.deptType"),
     key: "dept_type",
     type: "input",
-    placeholder: "请输入部门类型",
+    placeholder: t("module_perf.dept.typePlaceholder"),
     clearable: true,
     span: 8,
   },
   {
-    label: "状态",
+    label: t("module_perf.index.common.status"),
     key: "status",
     type: "select",
-    props: { placeholder: "请选择状态", options: STATUS_OPTIONS, clearable: true },
+    props: {
+      placeholder: t("module_perf.dept.statusPlaceholder"),
+      options: STATUS_OPTIONS,
+      clearable: true,
+    },
     span: 8,
   },
 ]);
@@ -252,7 +260,7 @@ const { selectedRows, selectedIds, batchDeleting, onTableSelectionChange } =
 
 async function deleteDeptRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除部门「${name}」吗？存在子部门或关联用户时不允许删除。`);
+    await confirmDelete(t("module_perf.dept.deleteConfirm", { name }));
     await PerfDeptAPI.deleteDept([id]);
     faTableRef.value?.elTableRef?.clearSelection();
     await refreshRemove();
@@ -296,30 +304,40 @@ const {
     },
     columnsFactory: resolveStatusColumns<PerfDeptItem>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "name", label: "部门名称", minWidth: 140, showOverflowTooltip: true },
-      { prop: "code", label: "部门编码", minWidth: 120, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("module_perf.demand.seq") },
+      {
+        prop: "name",
+        label: t("module_perf.dept.name"),
+        minWidth: 140,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "code",
+        label: t("module_perf.dept.code"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "dept_type",
-        label: "部门类型",
+        label: t("module_perf.contractSummary.col.deptType"),
         minWidth: 110,
         formatter: (row: PerfDeptItem) => row.dept_type || "—",
       },
       {
         prop: "system_name",
-        label: "所属体系",
+        label: t("module_perf.dept.system"),
         minWidth: 110,
         formatter: (row: PerfDeptItem) => row.system_name || "—",
       },
       {
         prop: "head_name",
-        label: "负责人",
+        label: t("module_perf.crossReview.head"),
         minWidth: 100,
         formatter: (row: PerfDeptItem) => row.head_name || "—",
       },
       {
         prop: "party_a_name",
-        label: "甲方",
+        label: t("module_perf.myContract.partyA"),
         minWidth: 100,
         formatter: (row: PerfDeptItem) => row.party_a_name || "—",
       },
@@ -329,19 +347,19 @@ const {
         minWidth: 100,
         formatter: (row: PerfDeptItem) => row.bp_name || "—",
       },
-      { prop: "order", label: "排序", width: 80 },
+      { prop: "order", label: t("module_perf.strategy.manage.sortOrder"), width: 80 },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_perf.index.common.status"),
         width: 88,
         status: {
-          0: { type: "success", text: "启用" },
-          1: { type: "danger", text: "停用" },
+          0: { type: "success", text: t("module_perf.index.common.enabled") },
+          1: { type: "danger", text: t("module_perf.index.common.disabled") },
         },
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_perf.index.common.operation"),
         width: 200,
         fixed: "right",
         align: "center",
@@ -358,21 +376,21 @@ function buildRowActions(row: PerfDeptItem): TableOperationAction[] {
   return [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_perf.dataCenter.common.detail"),
       artType: "view",
       perm: "module_perf:dept:query",
       run: () => opCtx.onDetail(row.id!),
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("module_perf.index.common.edit"),
       artType: "edit",
       perm: "module_perf:dept:edit",
       run: () => opCtx.onEdit(row.id!),
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("module_perf.index.common.delete"),
       artType: "delete",
       perm: "module_perf:dept:delete",
       run: () => opCtx.onDelete(row.id!, row.name ?? ""),
@@ -381,21 +399,26 @@ function buildRowActions(row: PerfDeptItem): TableOperationAction[] {
 }
 
 const deptDetailItems: DescriptionsItem[] = [
-  { label: "部门名称", prop: "name" },
-  { label: "部门编码", prop: "code" },
-  { label: "上级部门", prop: "parent_name" },
-  { label: "部门类型", prop: "dept_type" },
-  { label: "所属体系", prop: "system_name" },
-  { label: "负责人", prop: "head_name" },
-  { label: "甲方", prop: "party_a_name" },
+  { label: t("module_perf.dept.name"), prop: "name" },
+  { label: t("module_perf.dept.code"), prop: "code" },
+  { label: t("module_perf.feishu.parentDept"), prop: "parent_name" },
+  { label: t("module_perf.contractSummary.col.deptType"), prop: "dept_type" },
+  { label: t("module_perf.dept.system"), prop: "system_name" },
+  { label: t("module_perf.crossReview.head"), prop: "head_name" },
+  { label: t("module_perf.myContract.partyA"), prop: "party_a_name" },
   { label: "BP", prop: "bp_name" },
-  { label: "排序", prop: "order" },
+  { label: t("module_perf.strategy.manage.sortOrder"), prop: "order" },
   {
-    label: "状态",
+    label: t("module_perf.index.common.status"),
     prop: "status",
-    tag: { map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } } },
+    tag: {
+      map: {
+        0: { type: "success", text: t("module_perf.index.common.enabled") },
+        1: { type: "danger", text: t("module_perf.index.common.disabled") },
+      },
+    },
   },
-  { label: "描述", prop: "description", span: 4 },
+  { label: t("module_perf.dept.description"), prop: "description", span: 4 },
 ];
 
 const initialFormData: PerfDeptForm = {
@@ -417,10 +440,12 @@ const deptFormRenderKey = ref(0);
 const { dialogVisible } = useCrudDialog();
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入部门名称", trigger: "blur" }],
-  code: [{ required: true, message: "请输入部门编码", trigger: "blur" }],
-  order: [{ required: true, message: "请输入排序", trigger: "blur" }],
-  status: [{ required: true, message: "请选择状态", trigger: "change" }],
+  name: [{ required: true, message: t("module_perf.dept.namePlaceholder"), trigger: "blur" }],
+  code: [{ required: true, message: t("module_perf.dept.codePlaceholder"), trigger: "blur" }],
+  order: [
+    { required: true, message: t("module_perf.strategy.manage.sortPlaceholder"), trigger: "blur" },
+  ],
+  status: [{ required: true, message: t("module_perf.dept.statusPlaceholder"), trigger: "change" }],
 });
 
 const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
@@ -456,21 +481,21 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
 const deptDialogFormItems = computed<FormItem[]>(() => [
   {
     key: "name",
-    label: "部门名称",
+    label: t("module_perf.dept.name"),
     type: "input",
     span: 12,
-    props: { placeholder: "请输入部门名称", maxlength: 64 },
+    props: { placeholder: t("module_perf.dept.namePlaceholder"), maxlength: 64 },
   },
   {
     key: "code",
-    label: "部门编码",
+    label: t("module_perf.dept.code"),
     type: "input",
     span: 12,
-    props: { placeholder: "请输入部门编码", maxlength: 64 },
+    props: { placeholder: t("module_perf.dept.codePlaceholder"), maxlength: 64 },
   },
   {
     key: "parent_id",
-    label: "上级部门",
+    label: t("module_perf.feishu.parentDept"),
     type: "treeselect",
     span: 12,
     props: {
@@ -478,36 +503,42 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
       checkStrictly: true,
       filterable: true,
       clearable: true,
-      placeholder: "请选择上级部门",
+      placeholder: t("module_perf.dept.parentPlaceholder"),
       props: { label: "label", children: "children" },
       renderAfterExpand: false,
     },
   },
-  { key: "order", label: "排序", type: "number", span: 12, props: { min: 0 } },
+  {
+    key: "order",
+    label: t("module_perf.strategy.manage.sortOrder"),
+    type: "number",
+    span: 12,
+    props: { min: 0 },
+  },
   {
     key: "dept_type",
-    label: "部门类型",
+    label: t("module_perf.contractSummary.col.deptType"),
     type: "input",
     span: 12,
-    props: { placeholder: "请输入部门类型", maxlength: 50 },
+    props: { placeholder: t("module_perf.dept.typePlaceholder"), maxlength: 50 },
   },
   {
     key: "system_name",
-    label: "所属体系",
+    label: t("module_perf.dept.system"),
     type: "input",
     span: 12,
-    props: { placeholder: "请输入所属体系", maxlength: 50 },
+    props: { placeholder: t("module_perf.dept.systemPlaceholder"), maxlength: 50 },
   },
   {
     key: "status",
-    label: "状态",
+    label: t("module_perf.index.common.status"),
     type: "radiogroup",
     span: 12,
     props: { options: STATUS_OPTIONS },
   },
   {
     key: "description",
-    label: "描述",
+    label: t("module_perf.dept.description"),
     type: "input",
     span: 24,
     props: {
@@ -515,7 +546,7 @@ const deptDialogFormItems = computed<FormItem[]>(() => [
       rows: 3,
       maxlength: 200,
       showWordLimit: true,
-      placeholder: "请输入描述",
+      placeholder: t("module_perf.dept.descriptionPlaceholder"),
     },
   },
 ]);
@@ -593,7 +624,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的部门");
+    ElMessage.warning(t("module_perf.dept.selectDeptFirst"));
     return;
   }
   try {
@@ -613,14 +644,3 @@ onMounted(async () => {
   await loadDeptTree();
 });
 </script>
-
-<style lang="scss" scoped>
-/* 左侧部门树内容区：card body 纵向 flex + 滚动条占满剩余高度 */
-.tree-card :deep(.el-card__body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0;
-}
-</style>

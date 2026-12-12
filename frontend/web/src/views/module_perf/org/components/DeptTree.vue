@@ -1,13 +1,23 @@
 <!-- 考核部门树（页面局部组件）：仅负责筛选与选中，数据由页面统一加载 -->
 <template>
   <div class="box-border px-1.5 pt-4 pb-3 pl-2.5">
-    <ElInput v-model="keyword" size="small" placeholder="部门名称" clearable>
-      <template #prefix>
-        <ElIcon class="text-(--el-text-color-placeholder)">
-          <Search />
-        </ElIcon>
+    <FaSearchBar
+      bare
+      :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #keyword>
+        <ElInput v-model="keyword" :placeholder="t('module_perf.dept.name')" clearable>
+          <template #prefix>
+            <ElIcon class="text-(--el-text-color-placeholder)">
+              <Search />
+            </ElIcon>
+          </template>
+        </ElInput>
       </template>
-    </ElInput>
+    </FaSearchBar>
 
     <ElTree
       ref="treeRef"
@@ -21,7 +31,7 @@
       @node-click="handleNodeClick"
     >
       <template #empty>
-        <ElEmpty :image-size="80" description="暂无数据" />
+        <ElEmpty :image-size="80" :description="t('module_perf.dataCenter.common.empty')" />
       </template>
     </ElTree>
   </div>
@@ -33,6 +43,8 @@ import type { CascaderNode } from "@utils";
 import type { FilterNodeMethodFunction, TreeInstance } from "element-plus";
 
 defineOptions({ name: "PerfDeptTree" });
+
+const { t } = useI18n();
 
 const props = withDefaults(
   defineProps<{

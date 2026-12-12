@@ -2,7 +2,7 @@
 <template>
   <div class="fa-full-height">
     <section class="runtime-models" :aria-label="t('modelRouting.effective')">
-      <ElCard v-for="item in effective" :key="item.purpose" shadow="never">
+      <FaCard v-for="item in effective" :key="item.purpose">
         <div class="flex items-center justify-between gap-2">
           <strong>{{ t(`modelRouting.purposes.${item.purpose}`) }}</strong>
           <ElButton
@@ -36,9 +36,9 @@
           · T {{ item.temperature ?? "—" }} · {{ item.max_tokens ?? "—" }} tokens ·
           {{ item.timeout_seconds }}s
         </div>
-      </ElCard>
+      </FaCard>
     </section>
-    <ElCard class="fa-table-card">
+    <FaCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
         layout="refresh,size,fullscreen,columns"
@@ -53,17 +53,26 @@
               :icon="Plus"
               @click="handleAdd"
             >
-              新增模型
+              {{ t("module_ai.model.addModel") }}
             </ElButton>
             <ElButton @click="showUsage">{{ t("modelRouting.usage") }}</ElButton>
-            <ElInput
-              v-model="keyword"
-              style="width: 240px"
-              clearable
-              placeholder="搜索名称 / 模型标识"
-              @keyup.enter="applyKeyword"
-              @clear="applyKeyword"
-            />
+            <FaSearchBar
+              bare
+              :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
+              :show-search="false"
+              :show-reset="false"
+              :show-expand="false"
+            >
+              <template #keyword>
+                <ElInput
+                  v-model="keyword"
+                  clearable
+                  :placeholder="t('module_ai.model.searchPlaceholder')"
+                  @keyup.enter="applyKeyword"
+                  @clear="applyKeyword"
+                />
+              </template>
+            </FaSearchBar>
           </div>
         </template>
       </FaTableHeader>
@@ -76,7 +85,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -317,18 +326,18 @@ function showUsage() {
 const PROVIDER_OPTIONS = [
   { label: "OpenAI", value: "openai" },
   { label: "Anthropic", value: "anthropic" },
-  { label: "自定义（OpenAI 兼容）", value: "custom" },
-  { label: "本地模型", value: "local" },
+  { label: t("module_ai.model.providerOption.custom"), value: "custom" },
+  { label: t("module_ai.model.providerOption.local"), value: "local" },
 ];
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_ai.model.statusOption.enabled"), value: 0 },
+  { label: t("module_ai.model.statusOption.disabled"), value: 1 },
 ];
 
 const DEFAULT_OPTIONS = [
-  { label: "是", value: true },
-  { label: "否", value: false },
+  { label: t("module_ai.model.yes"), value: true },
+  { label: t("module_ai.model.no"), value: false },
 ];
 
 function providerLabel(value?: string) {
@@ -366,55 +375,61 @@ const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
 const { dialogVisible } = useCrudDialog();
 
 const rules = reactive({
-  name: [{ required: true, message: "请输入配置名称", trigger: "blur" }],
-  model_name: [{ required: true, message: "请输入模型标识", trigger: "blur" }],
+  name: [{ required: true, message: t("module_ai.model.nameRequired"), trigger: "blur" }],
+  model_name: [
+    { required: true, message: t("module_ai.model.modelNameRequired"), trigger: "blur" },
+  ],
 });
 
 const formItems = computed<FormItem[]>(() => [
   {
-    label: "配置名称",
+    label: t("module_ai.model.name"),
     key: "name",
     type: "input",
     span: 12,
-    props: { placeholder: "唯一名称，如 主模型-GPT", maxlength: 100 },
+    props: { placeholder: t("module_ai.model.namePlaceholder"), maxlength: 100 },
   },
   {
-    label: "提供方",
+    label: t("module_ai.model.provider"),
     key: "provider",
     type: "select",
     span: 12,
     props: { options: PROVIDER_OPTIONS, class: "w-full!" },
   },
   {
-    label: "模型标识",
+    label: t("module_ai.model.modelName"),
     key: "model_name",
     type: "input",
     span: 12,
-    props: { placeholder: "如 gpt-4o / claude-sonnet-5", maxlength: 200 },
+    props: { placeholder: t("module_ai.model.modelNamePlaceholder"), maxlength: 200 },
   },
   {
-    label: "接口地址",
+    label: t("module_ai.model.baseUrl"),
     key: "base_url",
     type: "input",
     span: 12,
-    props: { placeholder: "留空使用提供方默认地址", maxlength: 500 },
+    props: { placeholder: t("module_ai.model.baseUrlPlaceholder"), maxlength: 500 },
   },
   {
     label: "API Key",
     key: "api_key",
     type: "input",
     span: 12,
-    props: { type: "password", showPassword: true, placeholder: "留空表示不修改（只写不回读）" },
+    props: {
+      type: "password",
+      showPassword: true,
+      placeholder: t("module_ai.model.apiKeyPlaceholder"),
+    },
   },
   {
-    label: "设为默认",
+    label: t("module_ai.model.setDefault"),
     key: "is_default",
     type: "select",
     span: 6,
     props: { options: DEFAULT_OPTIONS, class: "w-full!" },
   },
   {
-    label: "状态",
+    label: t("module_ai.model.status"),
     key: "status",
     type: "select",
     span: 6,
@@ -454,7 +469,7 @@ const formItems = computed<FormItem[]>(() => [
     props: { min: 1, max: 180, placeholder: t("modelRouting.globalTimeout") },
   },
   {
-    label: "备注",
+    label: t("module_ai.model.remark"),
     key: "remark",
     type: "input",
     span: 24,
@@ -463,30 +478,43 @@ const formItems = computed<FormItem[]>(() => [
 ]);
 
 const detailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] = [
-  { label: "配置名称", prop: "name" },
-  { label: "提供方", prop: "provider" },
-  { label: "模型标识", prop: "model_name" },
-  { label: "接口地址", prop: "base_url" },
+  { label: t("module_ai.model.name"), prop: "name" },
+  { label: t("module_ai.model.provider"), prop: "provider" },
+  { label: t("module_ai.model.modelName"), prop: "model_name" },
+  { label: t("module_ai.model.baseUrl"), prop: "base_url" },
   {
     label: "API Key",
     prop: "api_key_masked",
     tag: {
-      map: { 已配置: { type: "success", text: "已配置" }, "": { type: "info", text: "未配置" } },
+      map: {
+        已配置: { type: "success", text: t("module_ai.model.configured") },
+        "": { type: "info", text: t("module_ai.model.notConfigured") },
+      },
     },
   },
   {
-    label: "默认模型",
+    label: t("module_ai.model.defaultModel"),
     prop: "is_default",
-    tag: { map: { true: { type: "success", text: "是" }, false: { type: "info", text: "否" } } },
+    tag: {
+      map: {
+        true: { type: "success", text: t("module_ai.model.yes") },
+        false: { type: "info", text: t("module_ai.model.no") },
+      },
+    },
   },
   {
-    label: "状态",
+    label: t("module_ai.model.status"),
     prop: "status",
-    tag: { map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } } },
+    tag: {
+      map: {
+        0: { type: "success", text: t("module_ai.model.statusOption.enabled") },
+        1: { type: "danger", text: t("module_ai.model.statusOption.disabled") },
+      },
+    },
   },
-  { label: "备注", prop: "remark", span: 2 },
-  { label: "创建时间", prop: "created_time" },
-  { label: "更新时间", prop: "updated_time" },
+  { label: t("module_ai.model.remark"), prop: "remark", span: 2 },
+  { label: t("module_ai.model.createdAt"), prop: "created_time" },
+  { label: t("module_ai.model.updatedAt"), prop: "updated_time" },
 ];
 
 /** 表单 → 接口：编辑时密钥留空则整个字段省略，后端据此保持原值 */
@@ -518,15 +546,20 @@ const {
       AiConfigAPI.listModels({ ...params, keyword: keyword.value || undefined }),
     apiParams: { page_no: 1, page_size: 10 },
     columnsFactory: () => [
-      { type: "globalIndex", width: 56, label: "序号" },
-      { prop: "name", label: "配置名称", minWidth: 150, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("module_ai.model.seq") },
+      { prop: "name", label: t("module_ai.model.name"), minWidth: 150, showOverflowTooltip: true },
       {
         prop: "provider",
-        label: "提供方",
+        label: t("module_ai.model.provider"),
         width: 170,
         formatter: (row: AiModelConfigItem) => providerLabel(row.provider),
       },
-      { prop: "model_name", label: "模型标识", minWidth: 160, showOverflowTooltip: true },
+      {
+        prop: "model_name",
+        label: t("module_ai.model.modelName"),
+        minWidth: 160,
+        showOverflowTooltip: true,
+      },
       {
         prop: "purposes",
         label: t("modelRouting.bindings"),
@@ -540,10 +573,10 @@ const {
       },
       {
         prop: "base_url",
-        label: "接口地址",
+        label: t("module_ai.model.baseUrl"),
         minWidth: 180,
         showOverflowTooltip: true,
-        formatter: (row: AiModelConfigItem) => row.base_url || "默认",
+        formatter: (row: AiModelConfigItem) => row.base_url || t("module_ai.model.default"),
       },
       {
         prop: "api_key_masked",
@@ -551,28 +584,39 @@ const {
         width: 100,
         align: "center",
         status: {
-          已配置: { type: "success", text: "已配置" },
-          "": { type: "info", text: "未配置" },
+          已配置: { type: "success", text: t("module_ai.model.configured") },
+          "": { type: "info", text: t("module_ai.model.notConfigured") },
         },
       },
       {
         prop: "is_default",
-        label: "默认",
+        label: t("module_ai.model.default"),
         width: 80,
         align: "center",
-        status: { true: { type: "success", text: "默认" }, false: { type: "info", text: "—" } },
+        status: {
+          true: { type: "success", text: t("module_ai.model.default") },
+          false: { type: "info", text: "—" },
+        },
       },
       {
         prop: "status",
-        label: "状态",
+        label: t("module_ai.model.status"),
         width: 90,
         align: "center",
-        status: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+        status: {
+          0: { type: "success", text: t("module_ai.model.statusOption.enabled") },
+          1: { type: "danger", text: t("module_ai.model.statusOption.disabled") },
+        },
       },
-      { prop: "updated_time", label: "更新时间", width: 168, showOverflowTooltip: true },
+      {
+        prop: "updated_time",
+        label: t("module_ai.model.updatedAt"),
+        width: 168,
+        showOverflowTooltip: true,
+      },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_ai.model.actions"),
         width: 240,
         fixed: "right",
         align: "center",
@@ -593,7 +637,11 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
     createApi: (form: AiModelConfigForm) => AiConfigAPI.createModel(toPayload(form)) as never,
     updateApi: (id: number, form: AiModelConfigForm) =>
       AiConfigAPI.updateModel(id, toPayload(form)) as never,
-    titles: { create: "新增模型配置", update: "修改模型配置", detail: "模型配置详情" },
+    titles: {
+      create: t("module_ai.model.title.create"),
+      update: t("module_ai.model.title.update"),
+      detail: t("module_ai.model.title.detail"),
+    },
     detailFormData: detailFormData as never,
     onCreateSuccess: async () => {
       await refreshCreate();
@@ -617,16 +665,16 @@ function applyKeyword() {
 async function handleSetDefault(row: AiModelConfigItem) {
   if (!row.id) return;
   await AiConfigAPI.setDefaultModel(row.id);
-  ElMessage.success("已设为默认模型");
+  ElMessage.success(t("module_ai.model.setDefaultSuccess"));
   await refreshModels();
 }
 
 async function handleDelete(row: AiModelConfigItem) {
   if (!row.id) return;
   try {
-    await confirmDelete(`确定删除「${row.name}」吗？`);
+    await confirmDelete(t("module_ai.model.deleteConfirm", { name: row.name }));
     await AiConfigAPI.deleteModels([row.id]);
-    ElMessage.success("删除成功");
+    ElMessage.success(t("common.delSuccess"));
     await refreshRemove();
     await loadBindings();
   } catch {
@@ -644,7 +692,7 @@ function formatRowActions(row: AiModelConfigItem) {
   const actions: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_ai.model.detail"),
       artType: "view",
       run: () => {
         if (row.id) void handleOpenDialog("detail", row.id);
@@ -652,7 +700,7 @@ function formatRowActions(row: AiModelConfigItem) {
     },
     {
       key: "edit",
-      label: "编辑",
+      label: t("common.edit"),
       artType: "edit",
       perm: "module_ai:model:config",
       run: () => {
@@ -679,7 +727,7 @@ function formatRowActions(row: AiModelConfigItem) {
     },
     {
       key: "default",
-      label: "设为默认",
+      label: t("module_ai.model.setDefault"),
       artType: "more",
       perm: "module_ai:model:config",
       disabled: row.is_default || row.status !== 0,
@@ -687,7 +735,7 @@ function formatRowActions(row: AiModelConfigItem) {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       perm: "module_ai:model:config",
       run: () => void handleDelete(row),
@@ -706,12 +754,10 @@ function formatRowActions(row: AiModelConfigItem) {
   gap: 12px;
   margin-bottom: 12px;
   overflow-x: auto;
-
-  --el-card-padding: 14px;
 }
 
 .runtime-caption {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
 </style>

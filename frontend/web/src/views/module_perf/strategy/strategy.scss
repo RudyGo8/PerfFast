@@ -1,0 +1,102 @@
+.strategy-page.fa-full-height {
+  gap: var(--fa-card-gap);
+  overflow: auto;
+
+  .stats-grid,
+  .kpi-grid {
+    flex-shrink: 0;
+    margin-top: 0;
+  }
+
+  .fa-table-card {
+    margin-top: 0;
+  }
+}
+
+.strategy-page.strategy-map {
+  .map-card {
+    min-height: 420px;
+  }
+}
+
+.strategy-page.strategy-tracking {
+  .tracking-text .cell {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-line-clamp: 4;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+  }
+
+  .tracking-text.is-strategy-l1-name .cell {
+    font-weight: 600;
+  }
+
+  .tracking-text.is-quarterly-target {
+    color: var(--el-text-color-primary);
+    background: var(--el-color-primary-light-9);
+  }
+
+  .el-segmented {
+    min-width: 180px;
+  }
+}
+
+.strategy-page.strategy-management {
+  .manage-body {
+    min-height: 400px;
+  }
+
+  .tree-label {
+    display: block;
+    margin-top: 14px;
+    font-size: var(--font-size-caption);
+    color: var(--el-text-color-secondary);
+  }
+
+  .tree-item {
+    display: flex;
+    flex: 1;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+    padding-right: 6px;
+    font-size: var(--font-size-data);
+  }
+
+  .tree-item span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tree-item small {
+    padding: 0 6px;
+    margin-left: auto;
+    color: var(--el-color-primary);
+    background: var(--el-color-primary-light-9);
+    border-radius: 4px;
+  }
+
+  .tab-row,
+  .tab-hint {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .manage-tabs {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tab-hint {
+    margin: 4px 0;
+  }
+
+  .tab-hint .fa-info-tip {
+    margin-right: auto;
+  }
+}

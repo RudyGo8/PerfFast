@@ -5,7 +5,7 @@
 -->
 <template>
   <div class="fa-full-height">
-    <ElCard v-if="pageError" class="fa-card-xs mt-0" shadow="hover">
+    <FaCard v-if="pageError" class="mt-0">
       <ElResult
         icon="error"
         :title="t('module_perf.index.common.errorTitle')"
@@ -17,61 +17,55 @@
           }}</ElButton>
         </template>
       </ElResult>
-    </ElCard>
+    </FaCard>
 
     <template v-else>
+      <FaSearchBar
+        ref="searchBarRef"
+        v-model="searchForm"
+        class="shrink-0"
+        :items="searchItems"
+        :span="4"
+        :rules="searchBarRules"
+        :is-expand="false"
+        :show-expand="false"
+        :show-reset="false"
+        :show-search="true"
+        :disabled-search="false"
+        @search="handleSearchBarSearch"
+      />
+
       <!-- 三大操作卡片：全员统一走审批流 -->
-      <FaCard as="section" :title="t('module_perf.index.management.requestTitle')" heading="h2">
-        <div class="entry-grid">
-          <FaCard
-            as="button"
-            v-for="entry in entries"
-            :key="entry.key"
-            type="button"
-            class="entry-card"
-            @click="entry.run"
-          >
-            <span class="entry-head">
-              <span class="entry-icon" :class="entry.iconClass">
-                <FaSvgIcon :icon="entry.icon" />
-              </span>
+      <div v-if="entries.length" class="entry-grid shrink-0">
+        <FaCard
+          as="button"
+          v-for="entry in entries"
+          :key="entry.key"
+          type="button"
+          class="entry-card"
+          @click="entry.run"
+        >
+          <span class="entry-head">
+            <span class="entry-icon" :class="entry.iconClass">
+              <FaSvgIcon :icon="entry.icon" />
+            </span>
+            <span class="entry-title-line">
               <span class="entry-title">{{ entry.title }}</span>
+              <FaInfoTip :content="`${entry.desc}\n${entry.descSub}`" />
             </span>
-            <span class="entry-desc">{{ entry.desc }}</span>
-            <span class="entry-desc entry-desc--sub">{{ entry.descSub }}</span>
-            <span class="entry-cta">
-              {{ entry.cta }}
-              <FaSvgIcon icon="ri:arrow-right-line" class="text-sm" />
-            </span>
-          </FaCard>
-        </div>
-
-        <p v-if="!entries.length" class="entry-hint">
-          {{ t("module_perf.index.management.readonlyEntry") }}
-        </p>
-      </FaCard>
-
-      <div class="search-block">
-        <div class="search-title">
-          {{ t("module_perf.index.management.searchTitle") }}
-        </div>
-        <FaSearchBar
-          ref="searchBarRef"
-          v-model="searchForm"
-          :items="searchItems"
-          :span="4"
-          :rules="searchBarRules"
-          :is-expand="false"
-          :show-expand="false"
-          :show-reset="false"
-          :show-search="true"
-          :disabled-search="false"
-          @search="handleSearchBarSearch"
-        />
+          </span>
+          <span class="entry-cta">
+            {{ entry.cta }}
+            <FaSvgIcon icon="ri:arrow-right-line" class="text-sm" />
+          </span>
+        </FaCard>
       </div>
+      <p v-else class="entry-hint shrink-0">
+        {{ t("module_perf.index.management.readonlyEntry") }}
+      </p>
 
       <!-- 常驻列表：指标库当前生效指标，选中即可发起变更或废弃 -->
-      <ElCard class="fa-table-card">
+      <FaCard class="fa-table-card">
         <FaTableHeader
           v-model:columns="columnChecks"
           :loading="loading"
@@ -102,7 +96,7 @@
           @pagination:size-change="handleSizeChange"
           @pagination:current-change="handleCurrentChange"
         />
-      </ElCard>
+      </FaCard>
     </template>
 
     <PerfIndexChangeDialog ref="editorRef" @saved="handleSaved" @view-index="openAdvisorDetail" />
@@ -132,6 +126,7 @@ import { useActivationRefresh } from "../components/use-activation-refresh";
 import { useIndexMeta } from "../components/use-index-meta";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import FaSearchBar from "@/components/forms/fa-search-bar/index.vue";
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import {
@@ -437,6 +432,7 @@ async function handleSaved() {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--fa-card-gap);
   align-items: stretch;
+  margin-top: var(--fa-card-gap);
 }
 
 .entry-card {
@@ -444,7 +440,6 @@ async function handleSaved() {
   flex-direction: column;
   gap: 8px;
   align-items: stretch;
-  min-height: 148px;
   text-align: start;
   cursor: pointer;
 }
@@ -471,7 +466,7 @@ async function handleSaved() {
   place-items: center;
   width: 40px;
   height: 40px;
-  font-size: 20px;
+  font-size: var(--font-size-h2);
   border-radius: var(--fa-card-radius);
 }
 
@@ -491,32 +486,28 @@ async function handleSaved() {
   background: color-mix(in srgb, var(--el-color-warning) 14%, transparent);
 }
 
+.entry-title-line {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
 .entry-title {
-  font-size: var(--font-size-h3);
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
-}
-
-.entry-desc {
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-  color: var(--el-text-color-regular);
-}
-
-.entry-desc--sub {
-  font-size: var(--font-size-data);
-  line-height: var(--line-height-data);
-  color: var(--el-text-color-secondary);
 }
 
 .entry-cta {
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  padding-top: 14px;
+  padding-top: 6px;
   margin-top: auto;
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-medium);
   color: var(--el-color-primary);
 }
 
@@ -529,20 +520,6 @@ async function handleSaved() {
   font-size: var(--font-size-data);
   line-height: var(--line-height-data);
   color: var(--el-text-color-secondary);
-}
-
-/* 查找区：与申请入口同宽 */
-.search-block {
-  width: 100%;
-  margin-top: 16px;
-}
-
-.search-title {
-  margin: 0 0 10px;
-  font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-title);
-  color: var(--el-text-color-primary);
 }
 
 @media (width <= 1200px) {

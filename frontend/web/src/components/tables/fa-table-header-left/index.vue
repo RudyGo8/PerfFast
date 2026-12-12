@@ -13,7 +13,7 @@
           @click="$emit('add')"
           plain
         >
-          新增
+          {{ t("shared.tables.add") }}
         </ElButton>
         <ElButton
           v-if="permImport"
@@ -25,7 +25,7 @@
           @click="$emit('import')"
           plain
         >
-          导入
+          {{ t("common.import") }}
         </ElButton>
         <ElButton
           v-if="permExport"
@@ -37,7 +37,7 @@
           @click="$emit('export')"
           plain
         >
-          导出
+          {{ t("common.export") }}
         </ElButton>
         <ElButton
           v-if="permDelete"
@@ -49,7 +49,11 @@
           @click="$emit('delete')"
           plain
         >
-          {{ removeIds.length > 0 ? `批量删除 (${removeIds.length})` : "批量删除" }}
+          {{
+            removeIds.length > 0
+              ? t("table.batchDelete", { count: removeIds.length })
+              : t("shared.tables.batchDelete")
+          }}
         </ElButton>
         <ElDropdown
           v-if="permPatch"
@@ -59,18 +63,18 @@
           :disabled="removeIds.length === 0 || deleteLoading || moreLoading"
         >
           <ElButton type="info" plain :loading="moreLoading">
-            更多
+            {{ t("shared.tables.more") }}
             <ElIcon class="el-icon--right">
               <ArrowDown />
             </ElIcon>
           </ElButton>
           <template #dropdown>
             <ElDropdownMenu>
-              <ElDropdownItem icon="Check" @click="$emit('more', 'enable')"
-                >批量启用</ElDropdownItem
-              >
+              <ElDropdownItem icon="Check" @click="$emit('more', 'enable')">{{
+                t("shared.tables.batchEnable")
+              }}</ElDropdownItem>
               <ElDropdownItem icon="CircleClose" @click="$emit('more', 'disable')">
-                批量停用
+                {{ t("shared.tables.batchDisable") }}
               </ElDropdownItem>
             </ElDropdownMenu>
           </template>
@@ -84,6 +88,8 @@
 import { ArrowDown, Delete, Download, Plus, Upload } from "@element-plus/icons-vue";
 
 defineOptions({ name: "FaTableHeaderLeft" });
+
+const { t } = useI18n();
 
 interface Props {
   /** 勾选行主键，用于禁用批删 / 更多（插槽完全自定义时可不传） */

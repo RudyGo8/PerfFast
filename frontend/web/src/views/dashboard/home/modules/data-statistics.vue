@@ -4,12 +4,13 @@
       v-for="item in cards"
       :key="item.key"
       layout="hero"
+      classic
+      :halo="false"
       :title="item.label"
       :value="item.value"
       :description="item.meta"
       :icon="item.icon"
       :tone="item.tone"
-      :halo="false"
     />
   </div>
 </template>

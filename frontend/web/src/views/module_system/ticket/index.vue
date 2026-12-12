@@ -15,7 +15,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -30,7 +30,7 @@
             @click="handleOpenDialog('create')"
           >
             <ElIcon><Plus /></ElIcon>
-            提交工单
+            {{ t("module_system.ticket.submit") }}
           </ElButton>
           <ElButton
             v-hasPerm="['module_system:ticket:delete']"
@@ -40,7 +40,7 @@
             @click="handleBatchDelete"
           >
             <ElIcon><Delete /></ElIcon>
-            批量删除
+            {{ t("module_system.ticket.batchDelete") }}
           </ElButton>
         </template>
       </FaTableHeader>
@@ -50,14 +50,14 @@
         :pagination="{ current: pageNo, size: pageSize, total }"
         :loading="loading"
         :lg="4"
-        empty-text="暂无工单"
+        :empty-text="t('module_system.ticket.empty')"
         @pagination:size-change="onPageSizeChange"
         @pagination:current-change="onPageCurrentChange"
       >
         <template #header="{ item }">
           <div class="flex items-center gap-2 min-w-0">
             <span
-              class="flex shrink-0 items-center justify-center w-5 h-5 rounded text-[10px]"
+              class="flex shrink-0 items-center justify-center w-5 h-5 rounded text-caption"
               :class="typeIconClass(item.ticket_type!)"
             >
               <FaSvgIcon :icon="typeIcon(item.ticket_type!)" />
@@ -92,7 +92,7 @@
                 style="color: var(--el-text-color-secondary)"
               >
                 <FaSvgIcon icon="ri:user-add-line" class="shrink-0" />
-                <span>{{ item.assigned_by?.name ?? "未分配" }}</span>
+                <span>{{ item.assigned_by?.name ?? t("module_system.ticket.unassigned") }}</span>
               </div>
               <ElTag size="small" effect="light" :type="typeTag(item.ticket_type!)">
                 {{ typeLabel(item.ticket_type!) }}
@@ -113,7 +113,7 @@
                 class="w-full"
                 @click="handleOpenDialog('update', item.id!)"
               >
-                处理
+                {{ t("module_system.ticket.handle") }}
               </ElButton>
             </ElCol>
             <ElCol :span="8">
@@ -126,7 +126,7 @@
                 class="w-full"
                 @click="closeTicket(item.id!)"
               >
-                关闭
+                {{ t("common.close") }}
               </ElButton>
             </ElCol>
             <ElCol :span="8">
@@ -138,13 +138,13 @@
                 class="w-full"
                 @click="deleteTicketRow(item.id!, item.title ?? '')"
               >
-                删除
+                {{ t("common.delete") }}
               </ElButton>
             </ElCol>
           </ElRow>
         </template>
       </FaCardGrid>
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="dialogVisible.visible"
@@ -186,7 +186,9 @@
                 <template v-if="detailHasRenderableContent">
                   <div v-html="detailContentHtml" />
                 </template>
-                <p v-else class="m-0 text-sm text-(--el-text-color-placeholder)">暂无内容</p>
+                <p v-else class="m-0 text-sm text-(--el-text-color-placeholder)">
+                  {{ t("module_system.ticket.noContent") }}
+                </p>
               </ElScrollbar>
             </template>
             <template #reply_content>
@@ -197,7 +199,9 @@
               >
                 <div v-html="sanitizedReply" />
               </ElScrollbar>
-              <p v-else class="m-0 text-sm text-(--el-text-color-placeholder)">暂无回复</p>
+              <p v-else class="m-0 text-sm text-(--el-text-color-placeholder)">
+                {{ t("module_system.ticket.noReply") }}
+              </p>
             </template>
           </FaDescriptions>
 
@@ -207,7 +211,7 @@
               class="inline-flex items-center text-sm font-semibold text-(--el-text-color-primary)"
             >
               <FaSvgIcon icon="ri:chat-3-line" class="mr-1.5" />
-              评论（{{ commentsTotal }}）
+              {{ t("module_system.ticket.commentsTitle", { count: commentsTotal }) }}
             </span>
           </ElDivider>
           <div class="flex flex-col gap-3">
@@ -229,7 +233,9 @@
                   <div class="flex-1 min-w-0">
                     <div class="flex gap-2 items-center mb-1.5">
                       <span class="text-sm font-semibold text-(--el-text-color-primary)">{{
-                        c.created_by_name || c.created_by?.name || "匿名"
+                        c.created_by_name ||
+                        c.created_by?.name ||
+                        t("module_system.ticket.anonymous")
                       }}</span>
                       <span class="text-xs text-(--el-text-color-placeholder)">{{
                         c.created_time?.slice(0, 16) ?? ""
@@ -242,7 +248,11 @@
                   </div>
                 </div>
               </template>
-              <ElEmpty v-else description="暂无评论" :image-size="60" />
+              <ElEmpty
+                v-else
+                :description="t('module_system.ticket.noComments')"
+                :image-size="60"
+              />
             </ElScrollbar>
 
             <!-- 提交评论 -->
@@ -253,7 +263,7 @@
                 v-model="commentInput"
                 type="textarea"
                 :rows="2"
-                placeholder="输入评论内容..."
+                :placeholder="t('module_system.ticket.commentPlaceholder')"
                 :disabled="commentSubmitting"
                 resize="none"
               />
@@ -263,7 +273,7 @@
                 :disabled="!commentInput.trim()"
                 @click="handleSubmitComment"
               >
-                发表评论
+                {{ t("module_system.ticket.commentSubmit") }}
               </ElButton>
             </div>
           </div>
@@ -289,19 +299,22 @@
           class="crud-dialog-art-form"
         >
           <template #ticket_type>
-            <ElSelect v-model="formData.ticket_type" placeholder="请选择工单类型">
-              <ElOption label="💡 建议" value="suggestion" />
-              <ElOption label="🐛 缺陷" value="bug" />
-              <ElOption label="⚡ 优化" value="optimize" />
-              <ElOption label="📋 其他" value="other" />
+            <ElSelect
+              v-model="formData.ticket_type"
+              :placeholder="t('module_system.ticket.typePlaceholder')"
+            >
+              <ElOption :label="t('module_system.ticket.typeOptSuggestion')" value="suggestion" />
+              <ElOption :label="t('module_system.ticket.typeOptBug')" value="bug" />
+              <ElOption :label="t('module_system.ticket.typeOptOptimize')" value="optimize" />
+              <ElOption :label="t('module_system.ticket.typeOptOther')" value="other" />
             </ElSelect>
           </template>
           <template #status>
             <ElRadioGroup v-model="formData.status">
-              <ElRadio :value="0">待处理</ElRadio>
-              <ElRadio :value="1">处理中</ElRadio>
-              <ElRadio :value="2">已完成</ElRadio>
-              <ElRadio :value="3">已关闭</ElRadio>
+              <ElRadio :value="0">{{ t("module_system.ticket.statusPending") }}</ElRadio>
+              <ElRadio :value="1">{{ t("module_system.ticket.statusProcessing") }}</ElRadio>
+              <ElRadio :value="2">{{ t("workbench.stageStatus.done") }}</ElRadio>
+              <ElRadio :value="3">{{ t("module_system.ticket.statusClosed") }}</ElRadio>
             </ElRadioGroup>
           </template>
           <template #assigned_id>
@@ -316,7 +329,7 @@
             <FaWangEditor
               :model-value="formData.ticket_content ?? ''"
               height="min(18vh, 280px)"
-              placeholder="请详细描述您的问题、建议或优化想法..."
+              :placeholder="t('module_system.ticket.contentPlaceholder')"
               :exclude-keys="[]"
               @update:model-value="(v: string) => (formData.ticket_content = v)"
             />
@@ -346,20 +359,24 @@
           <!-- 处理区 -->
           <div class="flex flex-col gap-5 py-1">
             <div class="flex flex-col gap-2">
-              <label class="text-sm font-medium text-(--el-text-color-primary)">状态</label>
+              <label class="text-sm font-medium text-(--el-text-color-primary)">{{
+                t("module_system.ticket.status")
+              }}</label>
               <ElRadioGroup v-model="formData.status">
-                <ElRadio :value="0">待处理</ElRadio>
-                <ElRadio :value="1">处理中</ElRadio>
-                <ElRadio :value="2">已完成</ElRadio>
-                <ElRadio :value="3">已关闭</ElRadio>
+                <ElRadio :value="0">{{ t("module_system.ticket.statusPending") }}</ElRadio>
+                <ElRadio :value="1">{{ t("module_system.ticket.statusProcessing") }}</ElRadio>
+                <ElRadio :value="2">{{ t("workbench.stageStatus.done") }}</ElRadio>
+                <ElRadio :value="3">{{ t("module_system.ticket.statusClosed") }}</ElRadio>
               </ElRadioGroup>
             </div>
             <div class="flex flex-col gap-2">
-              <label class="text-sm font-medium text-(--el-text-color-primary)">回复内容</label>
+              <label class="text-sm font-medium text-(--el-text-color-primary)">{{
+                t("module_system.ticket.replyContent")
+              }}</label>
               <FaWangEditor
                 :model-value="formData.reply_content ?? ''"
                 height="min(18vh, 280px)"
-                placeholder="请输入回复内容..."
+                :placeholder="t('module_system.ticket.replyPlaceholder')"
                 :exclude-keys="[]"
                 @update:model-value="(v: string) => (formData.reply_content = v)"
               />
@@ -387,7 +404,6 @@ import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import {
   ElTag,
   ElButton,
-  ElCard,
   ElRow,
   ElCol,
   ElSelect,
@@ -412,6 +428,8 @@ defineOptions({
   inheritAttrs: false,
 });
 
+const { t } = useI18n();
+
 // ─── 搜索表单 ───
 type TicketSearchForm = {
   title?: string;
@@ -433,52 +451,52 @@ const searchForm = ref<TicketSearchForm>({
 const showSearchBar = ref(true);
 
 const STATUS_OPTIONS = [
-  { label: "待处理", value: 0 },
-  { label: "处理中", value: 1 },
-  { label: "已完成", value: 2 },
-  { label: "已关闭", value: 3 },
+  { label: t("module_system.ticket.statusPending"), value: 0 },
+  { label: t("module_system.ticket.statusProcessing"), value: 1 },
+  { label: t("workbench.stageStatus.done"), value: 2 },
+  { label: t("module_system.ticket.statusClosed"), value: 3 },
 ] as const;
 
 const TICKET_TYPE_OPTIONS = [
-  { label: "💡 建议", value: "suggestion" },
-  { label: "🐛 缺陷", value: "bug" },
-  { label: "⚡ 优化", value: "optimize" },
-  { label: "📋 其他", value: "other" },
+  { label: t("module_system.ticket.typeOptSuggestion"), value: "suggestion" },
+  { label: t("module_system.ticket.typeOptBug"), value: "bug" },
+  { label: t("module_system.ticket.typeOptOptimize"), value: "optimize" },
+  { label: t("module_system.ticket.typeOptOther"), value: "other" },
 ] as const;
 
 const ticketSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "工单标题",
+    label: t("module_system.ticket.title"),
     key: "title",
     type: "input",
-    placeholder: "请输入工单标题",
+    placeholder: t("module_system.ticket.titlePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "工单类型",
+    label: t("module_system.ticket.type"),
     key: "ticket_type",
     type: "select",
     props: {
-      placeholder: "请选择类型",
+      placeholder: t("module_system.ticket.typeSelectPlaceholder"),
       options: TICKET_TYPE_OPTIONS,
       clearable: true,
     },
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_system.ticket.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.ticket.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
     span: 6,
   },
   {
-    label: "处理人",
+    label: t("module_system.ticket.assignee"),
     key: "assigned_id",
     type: "input",
     span: 6,
@@ -583,21 +601,23 @@ function typeIconClass(t: string) {
 }
 
 const TYPE_MAP: Record<string, string> = {
-  suggestion: "建议",
-  bug: "缺陷",
-  optimize: "优化",
-  other: "其他",
+  suggestion: t("module_system.ticket.typeSuggestion"),
+  bug: t("module_system.ticket.typeBug"),
+  optimize: t("module_system.ticket.typeOptimize"),
+  other: t("module_system.ticket.typeOther"),
 };
+/** typeLabel 的形参 t 会遮蔽 i18n 的 t，兜底文案在 setup 期先取好 */
+const otherTypeLabel = t("module_system.ticket.typeOther");
 
 const STATUS_MAP: Record<number, string> = {
-  0: "待处理",
-  1: "处理中",
-  2: "已完成",
-  3: "已关闭",
+  0: t("module_system.ticket.statusPending"),
+  1: t("module_system.ticket.statusProcessing"),
+  2: t("workbench.stageStatus.done"),
+  3: t("module_system.ticket.statusClosed"),
 };
 
 function typeLabel(t: string) {
-  return TYPE_MAP[t] || t || "其他";
+  return TYPE_MAP[t] || t || otherTypeLabel;
 }
 function statusLabel(s: number) {
   return STATUS_MAP[s] || String(s);
@@ -628,17 +648,27 @@ const detailFormData = ref<TicketTable & { reply_content?: string }>(
 
 const ticketDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "工单标题", prop: "title", span: 4 },
-    { label: "工单类型", prop: "ticket_type", slot: "ticket_type" },
-    { label: "状态", prop: "status", slot: "status" },
-    { label: "处理人", prop: "assigned_by.name" },
-    { label: "描述", prop: "description", span: 4 },
-    { label: "详细内容", prop: "ticket_content", slot: "ticket_content", span: 4 },
-    { label: "回复内容", prop: "reply", slot: "reply_content", span: 4 },
-    { label: "创建人", prop: "created_by.name" },
-    { label: "更新人", prop: "updated_by.name" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
+    { label: t("module_system.ticket.title"), prop: "title", span: 4 },
+    { label: t("module_system.ticket.type"), prop: "ticket_type", slot: "ticket_type" },
+    { label: t("module_system.ticket.status"), prop: "status", slot: "status" },
+    { label: t("module_system.ticket.assignee"), prop: "assigned_by.name" },
+    { label: t("module_system.ticket.description"), prop: "description", span: 4 },
+    {
+      label: t("module_system.ticket.detailContent"),
+      prop: "ticket_content",
+      slot: "ticket_content",
+      span: 4,
+    },
+    {
+      label: t("module_system.ticket.replyContent"),
+      prop: "reply",
+      slot: "reply_content",
+      span: 4,
+    },
+    { label: t("module_system.ticket.createdBy"), prop: "created_by.name" },
+    { label: t("module_system.ticket.updatedBy"), prop: "updated_by.name" },
+    { label: t("module_system.ticket.createdTime"), prop: "created_time" },
+    { label: t("module_system.ticket.updatedTime"), prop: "updated_time" },
   ];
 
 const detailContentHtml = computed({
@@ -675,10 +705,16 @@ const formData = ref<TicketForm & { reply_content?: string }>({
 });
 
 const rules = reactive({
-  title: [{ required: true, message: "请输入工单标题", trigger: "blur" }],
-  ticket_type: [{ required: true, message: "请选择工单类型", trigger: "blur" }],
-  ticket_content: [{ required: true, message: "请输入工单内容", trigger: "blur" }],
-  status: [{ required: true, message: "请选择状态", trigger: "blur" }],
+  title: [{ required: true, message: t("module_system.ticket.titlePlaceholder"), trigger: "blur" }],
+  ticket_type: [
+    { required: true, message: t("module_system.ticket.typePlaceholder"), trigger: "blur" },
+  ],
+  ticket_content: [
+    { required: true, message: t("module_system.ticket.ruleContent"), trigger: "blur" },
+  ],
+  status: [
+    { required: true, message: t("module_system.ticket.statusPlaceholder"), trigger: "blur" },
+  ],
 });
 
 const dataFormRef = ref<InstanceType<typeof FaForm> | null>(null);
@@ -709,7 +745,11 @@ const {
   detailApi: TicketAPI.detailTicket,
   createApi: TicketAPI.createTicket,
   updateApi: TicketAPI.updateTicket,
-  titles: { create: "提交工单", update: "处理工单", detail: "工单详情" },
+  titles: {
+    create: t("module_system.ticket.submit"),
+    update: t("module_system.ticket.titleUpdate"),
+    detail: t("module_system.ticket.titleDetail"),
+  },
   detailFormData,
   onCreateSuccess: async () => {
     await fetchData();
@@ -753,29 +793,29 @@ async function handleDialogConfirm() {
 
 const ticketDialogFormItems = computed<FormItem[]>(() => [
   {
-    label: "工单标题",
+    label: t("module_system.ticket.title"),
     key: "title",
     type: "input",
     span: 24,
-    props: { placeholder: "请输入工单标题", maxlength: 200 },
+    props: { placeholder: t("module_system.ticket.titlePlaceholder"), maxlength: 200 },
   },
   {
-    label: "工单类型",
+    label: t("module_system.ticket.type"),
     key: "ticket_type",
     type: "select",
     span: 12,
-    props: { placeholder: "请选择类型", clearable: true },
+    props: { placeholder: t("module_system.ticket.typeSelectPlaceholder"), clearable: true },
   },
   {
-    label: "处理人",
+    label: t("module_system.ticket.assignee"),
     key: "assigned_id",
     type: "input",
     span: 12,
     placeholder: "",
   },
-  { key: "status", label: "状态", type: "radiogroup", span: 24 },
+  { key: "status", label: t("module_system.ticket.status"), type: "radiogroup", span: 24 },
   {
-    label: "详细描述",
+    label: t("module_system.ticket.detailDescription"),
     key: "ticket_content",
     type: "input",
     span: 24,
@@ -786,7 +826,7 @@ const ticketDialogFormItems = computed<FormItem[]>(() => [
 // ─── 操作 ───
 async function deleteTicketRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.ticket.msgConfirmDelete", { name }));
     await TicketAPI.deleteTicket([id]);
     await fetchData();
   } catch {
@@ -796,11 +836,15 @@ async function deleteTicketRow(id: number, name: string) {
 
 async function closeTicket(id: number) {
   try {
-    await ElMessageBox.confirm("确认关闭该工单?", "警告", {
-      confirmButtonText: "确定",
-      cancelButtonText: "取消",
-      type: "warning",
-    });
+    await ElMessageBox.confirm(
+      t("module_system.ticket.msgCloseConfirm"),
+      t("module_system.ticket.msgWarning"),
+      {
+        confirmButtonText: t("common.confirm"),
+        cancelButtonText: t("common.cancel"),
+        type: "warning",
+      }
+    );
     await TicketAPI.updateTicket(id, { status: 3 });
     await fetchData();
   } catch {

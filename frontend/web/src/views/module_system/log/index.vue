@@ -2,7 +2,7 @@
 <template>
   <div class="fa-full-height">
     <ElTabs v-model="activeTab" class="fa-tabs-fill">
-      <ElTabPane label="操作日志" name="operation">
+      <ElTabPane :label="t('module_system.log.tab.operation')" name="operation">
         <FaSearchBar
           v-show="opShowSearchBar"
           ref="opSearchBarRef"
@@ -21,7 +21,7 @@
           @reset="onOpResetSearch"
         />
 
-        <ElCard class="fa-table-card" :style="{ 'margin-top': opShowSearchBar ? '12px' : '0' }">
+        <FaCard class="fa-table-card" :style="{ 'margin-top': opShowSearchBar ? '12px' : '0' }">
           <FaTableHeader
             v-model:columns="opColumnChecks"
             v-model:showSearchBar="opShowSearchBar"
@@ -50,7 +50,7 @@
             @pagination:size-change="opHandleSizeChange"
             @pagination:current-change="opHandleCurrentChange"
           />
-        </ElCard>
+        </FaCard>
 
         <FaDialog
           v-model="opDialogVisible.visible"
@@ -102,7 +102,7 @@
         />
       </ElTabPane>
 
-      <ElTabPane label="登录日志" name="login">
+      <ElTabPane :label="t('module_system.log.tab.login')" name="login">
         <FaSearchBar
           v-show="loginShowSearchBar"
           ref="loginSearchBarRef"
@@ -121,7 +121,7 @@
           @reset="onLoginResetSearch"
         />
 
-        <ElCard class="fa-table-card" :style="{ 'margin-top': loginShowSearchBar ? '12px' : '0' }">
+        <FaCard class="fa-table-card" :style="{ 'margin-top': loginShowSearchBar ? '12px' : '0' }">
           <FaTableHeader
             v-model:columns="loginColumnChecks"
             v-model:showSearchBar="loginShowSearchBar"
@@ -148,7 +148,7 @@
             @pagination:size-change="loginHandleSizeChange"
             @pagination:current-change="loginHandleCurrentChange"
           />
-        </ElCard>
+        </FaCard>
 
         <FaDialog
           v-model="loginDialogVisible.visible"
@@ -168,7 +168,9 @@
           >
             <template #status="{ row }">
               <ElTag :type="row?.status === 1 ? 'success' : 'danger'">{{
-                row?.status === 1 ? "成功" : "失败"
+                row?.status === 1
+                  ? t("module_system.log.status.success")
+                  : t("module_system.log.status.failed")
               }}</ElTag>
             </template>
           </FaDescriptions>
@@ -202,6 +204,8 @@ import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import type { ColumnOption } from "@/types/component";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
+
+const { t } = useI18n();
 
 defineOptions({
   name: "Log",
@@ -238,18 +242,18 @@ const opSearchBarRules: Record<string, unknown> = {};
 
 const opSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "请求路径",
+    label: t("module_system.log.col.requestPath"),
     key: "request_path",
     type: "input",
-    placeholder: "请输入请求路径",
+    placeholder: t("module_system.log.msg.requestPath"),
     clearable: true,
     span: 6,
   },
   {
-    label: "请求IP",
+    label: t("module_system.log.col.requestIp"),
     key: "request_ip",
     type: "input",
-    placeholder: "请输入请求IP",
+    placeholder: t("module_system.log.msg.requestIp"),
     clearable: true,
     span: 6,
   },
@@ -294,11 +298,16 @@ const {
     apiParams: { page_no: 1, page_size: 10 },
     columnsFactory: (): ColumnOption<OperationLogTable>[] => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
-      { prop: "request_path", label: "请求路径", minWidth: 200, showOverflowTooltip: true },
+      { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
+      {
+        prop: "request_path",
+        label: t("module_system.log.col.requestPath"),
+        minWidth: 200,
+        showOverflowTooltip: true,
+      },
       {
         prop: "request_method",
-        label: "请求方法",
+        label: t("module_system.log.col.requestMethod"),
         minWidth: 100,
         formatter: (row: OperationLogTable) =>
           h(FaStatusTag, {
@@ -308,7 +317,7 @@ const {
       },
       {
         prop: "response_code",
-        label: "状态码",
+        label: t("module_system.log.col.statusCode"),
         minWidth: 100,
         align: "right",
         formatter: (row: OperationLogTable) =>
@@ -319,23 +328,33 @@ const {
       },
       {
         prop: "request_ip",
-        label: "请求IP",
+        label: t("module_system.log.col.requestIp"),
         minWidth: 140,
         showOverflowTooltip: true,
         formatter: (row: OperationLogTable) => row.request_ip ?? "-",
       },
-      { prop: "process_time", label: "处理时间", minWidth: 120, align: "right" },
-      { prop: "description", label: "描述", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "process_time",
+        label: t("module_system.log.col.processTime"),
+        minWidth: 120,
+        align: "right",
+      },
+      {
+        prop: "description",
+        label: t("module_system.log.col.description"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_system.log.col.createdAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.log.col.actions"),
         width: 160,
         fixed: "right",
         align: "center",
@@ -369,15 +388,33 @@ const opExportContentConfig = computed(() => ({
 const opFormData = ref<OperationLogTable>({} as OperationLogTable);
 
 const opDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] = [
-  { label: "描述", prop: "description", span: 8 },
-  { label: "请求路径", prop: "request_path" },
-  { label: "请求方法", prop: "request_method", slot: "request_method" },
-  { label: "响应状态码", prop: "response_code", slot: "response_code" },
-  { label: "请求IP", prop: "request_ip" },
-  { label: "处理时间", prop: "process_time" },
-  { label: "请求参数", prop: "request_payload", slot: "request_payload", span: 8 },
-  { label: "响应数据", prop: "response_json", slot: "response_json", span: 8 },
-  { label: "创建时间", prop: "created_time" },
+  { label: t("module_system.log.col.description"), prop: "description", span: 8 },
+  { label: t("module_system.log.col.requestPath"), prop: "request_path" },
+  {
+    label: t("module_system.log.col.requestMethod"),
+    prop: "request_method",
+    slot: "request_method",
+  },
+  {
+    label: t("module_system.log.detail.responseCode"),
+    prop: "response_code",
+    slot: "response_code",
+  },
+  { label: t("module_system.log.col.requestIp"), prop: "request_ip" },
+  { label: t("module_system.log.col.processTime"), prop: "process_time" },
+  {
+    label: t("module_system.log.detail.requestParams"),
+    prop: "request_payload",
+    slot: "request_payload",
+    span: 8,
+  },
+  {
+    label: t("module_system.log.detail.responseData"),
+    prop: "response_json",
+    slot: "response_json",
+    span: 8,
+  },
+  { label: t("module_system.log.col.createdAt"), prop: "created_time" },
 ];
 
 const { dialogVisible: opDialogVisible, closeDialog: opCloseDialog } = useCrudDialog();
@@ -405,7 +442,7 @@ async function handleOpCloseDialog() {
 }
 
 async function handleOpOpenDetail(id: number) {
-  opDialogVisible.title = "操作日志详情";
+  opDialogVisible.title = t("module_system.log.title.operationDetail");
   const response = await OperationLogAPI.detail(id);
   Object.assign(opFormData.value, response.data.data ?? {});
   opDialogVisible.visible = true;
@@ -413,7 +450,7 @@ async function handleOpOpenDetail(id: number) {
 
 async function deleteOpRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.log.msg.deleteConfirm", { name }));
     await OperationLogAPI.delete([id]);
     opTableRef.value?.elTableRef?.clearSelection();
     await opRefreshRemove();
@@ -426,7 +463,7 @@ function buildOpRowActions(row: OperationLogTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.log.action.detail"),
       artType: "view",
       perm: "module_system:log:detail",
       run: () => {
@@ -435,7 +472,7 @@ function buildOpRowActions(row: OperationLogTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:log:delete",
@@ -492,36 +529,40 @@ const loginSearchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const loginSearchBarRules: Record<string, unknown> = {};
 
 const LOGIN_STATUS_OPTIONS = [
-  { label: "成功", value: 1 },
-  { label: "失败", value: 2 },
+  { label: t("module_system.log.status.success"), value: 1 },
+  { label: t("module_system.log.status.failed"), value: 2 },
 ] as const;
 
 const loginSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "用户名",
+    label: t("module_system.log.col.username"),
     key: "username",
     type: "input",
-    placeholder: "请输入用户名",
+    placeholder: t("module_system.log.msg.username"),
     clearable: true,
     span: 6,
   },
   {
-    label: "登录状态",
+    label: t("module_system.log.col.loginStatus"),
     key: "status",
     type: "select",
-    props: { placeholder: "请选择状态", options: LOGIN_STATUS_OPTIONS, clearable: true },
+    props: {
+      placeholder: t("module_system.log.msg.status"),
+      options: LOGIN_STATUS_OPTIONS,
+      clearable: true,
+    },
     span: 6,
   },
   {
-    label: "登录时间",
+    label: t("module_system.log.col.loginTime"),
     key: "created_time",
     type: "datetimerange",
     span: 6,
     props: {
       type: "datetimerange",
-      rangeSeparator: "至",
-      startPlaceholder: "开始日期",
-      endPlaceholder: "结束日期",
+      rangeSeparator: t("module_system.log.date.rangeSeparator"),
+      startPlaceholder: t("module_system.log.date.startPlaceholder"),
+      endPlaceholder: t("module_system.log.date.endPlaceholder"),
       format: "YYYY-MM-DD HH:mm:ss",
       valueFormat: "YYYY-MM-DD HH:mm:ss",
       style: { width: "100%" },
@@ -569,20 +610,25 @@ const {
     apiParams: { page_no: 1, page_size: 10 },
     columnsFactory: resolveStatusColumns<LoginLogTable>(() => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号", align: "right" },
+      { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
       {
         prop: "status",
-        label: "登录状态",
+        label: t("module_system.log.col.loginStatus"),
         width: 88,
         status: {
-          1: { type: "success", text: "成功" },
-          0: { type: "danger", text: "失败" },
+          1: { type: "success", text: t("module_system.log.status.success") },
+          0: { type: "danger", text: t("module_system.log.status.failed") },
         },
       },
-      { prop: "username", label: "用户名", minWidth: 120, showOverflowTooltip: true },
+      {
+        prop: "username",
+        label: t("module_system.log.col.username"),
+        minWidth: 120,
+        showOverflowTooltip: true,
+      },
       {
         prop: "login_ip",
-        label: "登录IP",
+        label: t("module_system.log.col.loginIp"),
         minWidth: 190,
         formatter: (row: LoginLogTable) =>
           row.login_ip
@@ -591,7 +637,7 @@ const {
                   "span",
                   {
                     class: "ip-link-cell",
-                    title: "点击搜索该IP",
+                    title: t("module_system.log.tip.searchIp"),
                     onClick: () => handleIpSearch(row.login_ip!),
                   },
                   [row.login_ip ?? ""]
@@ -600,20 +646,35 @@ const {
               ])
             : "-",
       },
-      { prop: "login_location", label: "登录地点", minWidth: 160, showOverflowTooltip: true },
-      { prop: "request_os", label: "操作系统", minWidth: 120 },
-      { prop: "request_browser", label: "浏览器", minWidth: 180, showOverflowTooltip: true },
-      { prop: "msg", label: "提示消息", minWidth: 200, showOverflowTooltip: true },
+      {
+        prop: "login_location",
+        label: t("module_system.log.col.loginLocation"),
+        minWidth: 160,
+        showOverflowTooltip: true,
+      },
+      { prop: "request_os", label: t("module_system.log.col.os"), minWidth: 120 },
+      {
+        prop: "request_browser",
+        label: t("module_system.log.col.browser"),
+        minWidth: 180,
+        showOverflowTooltip: true,
+      },
+      {
+        prop: "msg",
+        label: t("module_system.log.col.msg"),
+        minWidth: 200,
+        showOverflowTooltip: true,
+      },
       {
         prop: "created_time",
-        label: "登录时间",
+        label: t("module_system.log.col.loginTime"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_system.log.col.actions"),
         width: 120,
         fixed: "right",
         align: "center",
@@ -626,14 +687,14 @@ const {
 const loginFormData = ref<LoginLogTable>({} as LoginLogTable);
 
 const loginDetailItems = [
-  { label: "登录状态", prop: "status", slot: "status" },
-  { label: "用户名", prop: "username" },
-  { label: "登录IP", prop: "login_ip" },
-  { label: "登录地点", prop: "login_location" },
-  { label: "操作系统", prop: "request_os" },
-  { label: "浏览器", prop: "request_browser" },
-  { label: "提示消息", prop: "msg", span: 2 },
-  { label: "登录时间", prop: "created_time" },
+  { label: t("module_system.log.col.loginStatus"), prop: "status", slot: "status" },
+  { label: t("module_system.log.col.username"), prop: "username" },
+  { label: t("module_system.log.col.loginIp"), prop: "login_ip" },
+  { label: t("module_system.log.col.loginLocation"), prop: "login_location" },
+  { label: t("module_system.log.col.os"), prop: "request_os" },
+  { label: t("module_system.log.col.browser"), prop: "request_browser" },
+  { label: t("module_system.log.col.msg"), prop: "msg", span: 2 },
+  { label: t("module_system.log.col.loginTime"), prop: "created_time" },
 ];
 
 const { dialogVisible: loginDialogVisible, closeDialog: loginCloseDialog } = useCrudDialog();
@@ -655,7 +716,7 @@ function onLoginResetSearch() {
 }
 
 async function handleLoginOpenDetail(id: number) {
-  loginDialogVisible.title = "登录日志详情";
+  loginDialogVisible.title = t("module_system.log.title.loginDetail");
   const response = await LoginLogAPI.detail(id);
   Object.assign(loginFormData.value, response.data.data ?? {});
   loginDialogVisible.visible = true;
@@ -667,7 +728,7 @@ function handleLoginCloseDialog() {
 
 async function deleteLoginRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.log.msg.deleteConfirm", { name }));
     await LoginLogAPI.delete([id]);
     loginTableRef.value?.elTableRef?.clearSelection();
     await loginRefreshRemove();
@@ -680,7 +741,7 @@ function buildLoginRowActions(row: LoginLogTable): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "detail",
-      label: "详情",
+      label: t("module_system.log.action.detail"),
       artType: "view",
       perm: "module_system:login_log:query",
       run: () => {
@@ -689,7 +750,7 @@ function buildLoginRowActions(row: LoginLogTable): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_system:login_log:delete",

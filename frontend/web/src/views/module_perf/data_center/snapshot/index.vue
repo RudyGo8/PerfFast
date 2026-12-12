@@ -15,7 +15,7 @@
       @reset="handleReset"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -23,12 +23,9 @@
         @refresh="refreshData"
       >
         <template #left>
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="text-h3 font-semibold">{{ t("module_perf.dataCenter.snapshot.title") }}</b>
-            <span class="text-caption text-(--el-text-color-secondary)">
-              {{ t("module_perf.dataCenter.snapshot.desc") }}
-            </span>
-          </div>
+          <span class="text-caption text-(--el-text-color-secondary)">
+            {{ t("module_perf.dataCenter.snapshot.desc") }}
+          </span>
         </template>
         <template #right>
           <ElButton
@@ -65,7 +62,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDialog
       v-model="createVisible"
@@ -109,7 +106,7 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
-import { ElAlert, ElButton, ElCard, ElMessage, ElTag } from "element-plus";
+import { ElAlert, ElButton, ElMessage, ElTag } from "element-plus";
 import { Plus } from "@element-plus/icons-vue";
 import { formatToDateTime, type TableError } from "@utils";
 import { h } from "vue";

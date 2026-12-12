@@ -3,7 +3,7 @@
     <div
       class="flex items-center justify-between px-4 py-3 font-semibold border-b border-(--el-border-color-lighter)"
     >
-      <span>节点信息</span>
+      <span>{{ t("module_task.workflow.node.infoTitle") }}</span>
       <ElButton type="text" class="p-1" @click="handleClose">
         <ElIcon><Close /></ElIcon>
       </ElButton>
@@ -16,7 +16,7 @@
         <ElIcon :size="20" :color="color"><Folder /></ElIcon>
         <div class="flex flex-col min-w-0 leading-tight">
           <span class="truncate text-xs font-semibold text-(--el-text-color-primary)">{{
-            node?.data?.label || "存储节点"
+            node?.data?.label || t("module_task.workflow.label.storageNode")
           }}</span>
           <span class="mt-0.5 text-caption text-(--el-text-color-secondary)">{{
             protocolText
@@ -25,15 +25,21 @@
       </div>
 
       <ElDescriptions :column="1" size="small" border label-width="88px" class="node-info-desc">
-        <ElDescriptionsItem label="存储源ID">{{ node?.data?.source_id ?? "—" }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="协议">{{ protocolLabel }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="地址">
+        <ElDescriptionsItem :label="t('module_task.workflow.node.sourceId')">{{
+          node?.data?.source_id ?? "—"
+        }}</ElDescriptionsItem>
+        <ElDescriptionsItem :label="t('module_task.workflow.label.protocol')">{{
+          protocolLabel
+        }}</ElDescriptionsItem>
+        <ElDescriptionsItem :label="t('module_task.workflow.label.address')">
           <span class="break-all">{{ hostText }}</span>
         </ElDescriptionsItem>
       </ElDescriptions>
 
       <div class="mt-4">
-        <div class="mb-1.5 text-xs font-medium text-(--el-text-color-primary)">默认源目录</div>
+        <div class="mb-1.5 text-xs font-medium text-(--el-text-color-primary)">
+          {{ t("module_task.workflow.node.defaultSourceDir") }}
+        </div>
         <div class="flex items-center gap-1">
           <ElInput
             v-model="sourcePath"
@@ -43,28 +49,35 @@
             :placeholder="pathHint"
             @keyup.enter="handleSave"
           />
-          <ElButton :icon="FolderOpened" size="small" title="选择目录" @click="openPicker" />
+          <ElButton
+            :icon="FolderOpened"
+            size="small"
+            :title="t('module_task.workflow.node.selectDir')"
+            @click="openPicker"
+          />
         </div>
         <p class="mt-1.5 text-caption leading-relaxed text-(--el-text-color-secondary)">
-          执行流程时自动回显，可修改；留空则执行时手动选择源文件 / 目录。
+          {{ t("module_task.workflow.node.sourceDirTip") }}
         </p>
       </div>
 
       <div class="mt-3 text-xs leading-relaxed text-(--el-text-color-secondary)">
-        <p>· 拖拽连线可定义「从哪里传输到哪里」</p>
-        <p>· 点击连线配置目标路径与传输方式</p>
-        <p>· 双击节点或点击下方按钮可浏览该存储源文件</p>
+        <p>{{ t("module_task.workflow.node.tipDrag") }}</p>
+        <p>{{ t("module_task.workflow.node.tipEdge") }}</p>
+        <p>{{ t("module_task.workflow.node.tipFiles") }}</p>
       </div>
 
       <div class="flex gap-2 pt-4 border-t border-(--el-border-color-lighter)">
         <ElButton type="primary" plain size="small" class="flex-1" @click="handleViewFiles">
           <ElIcon class="mr-1"><FolderOpened /></ElIcon>
-          查看文件
+          {{ t("module_task.workflow.node.viewFiles") }}
         </ElButton>
-        <ElButton type="primary" size="small" class="flex-1" @click="handleSave">保存</ElButton>
-        <ElButton type="danger" size="small" class="flex-1" @click="handleDelete"
-          >删除节点</ElButton
-        >
+        <ElButton type="primary" size="small" class="flex-1" @click="handleSave">{{
+          t("common.save")
+        }}</ElButton>
+        <ElButton type="danger" size="small" class="flex-1" @click="handleDelete">{{
+          t("module_task.workflow.node.delete")
+        }}</ElButton>
       </div>
     </ElScrollbar>
 
@@ -91,6 +104,8 @@ import {
   protocolText as getProtocolText,
 } from "./protocol.ts";
 import FaFileBrowserDialog from "./FaFileBrowserDialog.vue";
+
+const { t } = useI18n();
 
 interface Props {
   node?: Record<string, any>;
@@ -135,9 +150,9 @@ watch(
 );
 
 const pathHint = computed(() => {
-  if (objectStorage.includes(protocol.value)) return "Key 前缀，如 dir/sub（目录以 / 结尾）";
-  if (protocol.value === "local") return "本地目录，如 /data/source";
-  return "目录，如 /source";
+  if (objectStorage.includes(protocol.value)) return t("module_task.workflow.node.pathHintKey");
+  if (protocol.value === "local") return t("module_task.workflow.node.pathHintLocal");
+  return t("module_task.workflow.node.pathHintDefault");
 });
 
 // ── 默认源目录选择 ────────────────────────────────────────────────
@@ -151,7 +166,7 @@ const browserRootPath = ref("");
 async function openPicker() {
   const sid = props.node?.data?.source_id as number | undefined;
   if (sid == null) {
-    ElMessage.warning("节点未关联存储源，无法选择目录");
+    ElMessage.warning(t("module_task.workflow.msg.nodeNoSource"));
     return;
   }
   const current = (sourcePath.value || "").trim().replace(/^\/+|\/+$/g, "");

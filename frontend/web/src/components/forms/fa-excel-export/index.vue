@@ -25,8 +25,11 @@ import { ref, computed, nextTick } from "vue";
 import { Loading } from "@element-plus/icons-vue";
 import type { ButtonType } from "element-plus";
 import { useThrottleFn } from "@vueuse/core";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaExcelExport" });
+
+const { t } = useI18n();
 
 /** 导出数据类型 */
 type ExportValue = string | number | boolean | null | undefined | Date;
@@ -96,10 +99,10 @@ const props = withDefaults(defineProps<Props>(), {
   type: "primary",
   size: undefined,
   disabled: false,
-  buttonText: "导出 Excel",
-  loadingText: "导出中...",
+  buttonText: $t("shared.forms.exportExcel"),
+  loadingText: $t("shared.forms.exporting"),
   autoIndex: false,
-  indexColumnTitle: "序号",
+  indexColumnTitle: $t("table.column.index"),
   columns: () => ({}),
   headers: () => ({}),
   maxRows: 100000,
@@ -137,18 +140,22 @@ const hasData = computed(() => Array.isArray(props.data) && props.data.length > 
 /** 验证导出数据 */
 const validateData = (data: ExportData[]): void => {
   if (!Array.isArray(data)) {
-    throw new ExportError("数据必须是数组格式", "INVALID_DATA_TYPE");
+    throw new ExportError(t("shared.forms.exportDataMustBeArray"), "INVALID_DATA_TYPE");
   }
 
   if (data.length === 0) {
-    throw new ExportError("没有可导出的数据", "NO_DATA");
+    throw new ExportError(t("shared.forms.exportNoData"), "NO_DATA");
   }
 
   if (data.length > props.maxRows) {
-    throw new ExportError(`数据行数超过限制（${props.maxRows}行）`, "EXCEED_MAX_ROWS", {
-      currentRows: data.length,
-      maxRows: props.maxRows,
-    });
+    throw new ExportError(
+      t("shared.forms.exportExceedMaxRows", { maxRows: props.maxRows }),
+      "EXCEED_MAX_ROWS",
+      {
+        currentRows: data.length,
+        maxRows: props.maxRows,
+      }
+    );
   }
 };
 
@@ -175,7 +182,7 @@ const formatCellValue = (
   }
 
   if (typeof value === "boolean") {
-    return value ? "是" : "否";
+    return value ? t("shared.forms.yes") : t("shared.forms.no");
   }
 
   return String(value);
@@ -258,13 +265,13 @@ const exportToExcel = async (
     if (props.workbookOptions) {
       workbook.Props = {
         Title: filename,
-        Subject: "数据导出",
+        Subject: t("shared.forms.workbookSubject"),
         Author: props.workbookOptions.creator || "Art Design Pro",
         Manager: props.workbookOptions.lastModifiedBy || "",
-        Company: "系统导出",
-        Category: "数据",
+        Company: t("shared.forms.workbookCompany"),
+        Category: t("shared.forms.workbookCategory"),
         Keywords: "excel,export,data",
-        Comments: "由系统自动生成",
+        Comments: t("shared.forms.workbookComments"),
         CreatedDate: props.workbookOptions.created || new Date(),
         ModifiedDate: props.workbookOptions.modified || new Date(),
       };
@@ -312,7 +319,11 @@ const exportToExcel = async (
 
     return Promise.resolve();
   } catch (error) {
-    throw new ExportError(`Excel 导出失败: ${(error as Error).message}`, "EXPORT_FAILED", error);
+    throw new ExportError(
+      t("shared.forms.excelExportFailed", { reason: (error as Error).message }),
+      "EXPORT_FAILED",
+      error
+    );
   }
 };
 
@@ -338,7 +349,7 @@ const handleExport = useThrottleFn(async () => {
     // 显示成功消息
     if (props.showSuccessMessage) {
       ElMessage.success({
-        message: `成功导出 ${props.data.length} 条数据`,
+        message: t("shared.forms.exportSuccessCount", { count: props.data.length }),
         duration: 3000,
       });
     }
@@ -346,7 +357,11 @@ const handleExport = useThrottleFn(async () => {
     const exportError =
       error instanceof ExportError
         ? error
-        : new ExportError(`导出失败: ${(error as Error).message}`, "UNKNOWN_ERROR", error);
+        : new ExportError(
+            t("shared.forms.exportFailed", { reason: (error as Error).message }),
+            "UNKNOWN_ERROR",
+            error
+          );
 
     // 触发错误事件
     emit("export-error", exportError);

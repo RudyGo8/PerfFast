@@ -12,10 +12,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import Select, and_, func, or_, select, true, tuple_
 from sqlalchemy.exc import IntegrityError
@@ -35,6 +37,7 @@ from app.modules.perf.constants import (
     ROLE_PRESIDENT_OFFICE_OPS,
     ROLE_STRATEGY_ADMIN,
 )
+from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.index.library_service import usable_index_conditions
 from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.org.model import DeptProfileModel
@@ -52,19 +55,31 @@ from app.modules.perf.strategy.model import (
 from app.modules.perf.strategy.strategy_schema import (
     DEPT_RELATION_CONTRACT,
     DEPT_RELATION_HOST,
-    DashboardNodeLevel,
-    DashboardState,
+    DashboardLight,
+    ImportAction,
+    ImportSheet,
+    StrategyAlertThresholds,
+    StrategyCloneResultOut,
+    StrategyCloneSchema,
     StrategyContractOptionSchema,
     StrategyCreateSchema,
-    StrategyDashboardDetail,
+    StrategyDashboardAlert,
+    StrategyDashboardDept,
     StrategyDashboardOptions,
     StrategyDashboardOut,
+    StrategyDashboardQuarter,
     StrategyDashboardQuery,
-    StrategyDashboardRow,
-    StrategyDashboardTheme,
-    StrategyDashboardTrend,
+    StrategyDashboardSummary,
     StrategyDeptOptionSchema,
     StrategyDeptRefSchema,
+    StrategyImportCheckOut,
+    StrategyImportCounts,
+    StrategyImportL1Item,
+    StrategyImportL2Item,
+    StrategyImportResultOut,
+    StrategyImportRowResult,
+    StrategyImportSchema,
+    StrategyImportStrategyItem,
     StrategyIndexRefSchema,
     StrategyL1CreateSchema,
     StrategyL1OutSchema,
@@ -78,26 +93,39 @@ from app.modules.perf.strategy.strategy_schema import (
     StrategySupportOutSchema,
     StrategySupportQueryParam,
     StrategySupportSaveSchema,
+    StrategySyncItem,
+    StrategySyncPeriodOption,
+    StrategySyncPreviewOut,
+    StrategySyncResultOut,
+    StrategySyncSchema,
     StrategyTrackingFieldChangeSchema,
     StrategyTrackingHistorySchema,
     StrategyTrackingOutSchema,
     StrategyTrackingQueryParam,
     StrategyTrackingSaveSchema,
     StrategyTrackingSnapshotSchema,
+    StrategyTrackingStatsOut,
     StrategyTreeQueryParam,
     StrategyUpdateSchema,
     StrategyUserOptionSchema,
+    SyncAction,
     TrackedQuarter,
     TrackingBriefOutSchema,
     strategy_period_year,
 )
 from app.modules.system.dept.model import DeptModel
+from app.modules.system.params.model import ParamsModel
 from app.modules.system.user.model import UserModel
 
 # 战略进度档位阈值（summary.service.ts:1130-1136，逐字复刻）
 DASHBOARD_QUARTERS: tuple[TrackedQuarter, ...] = ("q1", "q2", "q3", "q4")
-DASHBOARD_COMPLETE_GRADES = ("completed", "exceeded")
-DASHBOARD_RISK_STATES = ("attention", "warning", "risk")
+# 季度时间基准（P4.1 原型）：Q1 25 / Q2 50 / Q3 75 / Q4 100
+DASHBOARD_BENCHMARKS: dict[str, int] = {"q1": 25, "q2": 50, "q3": 75, "q4": 100, "year": 100}
+# 预警阈值存 sys_param，避免为两个整数单建业务表
+ALERT_YELLOW_KEY = "perf_strategy_alert_yellow"
+ALERT_RED_KEY = "perf_strategy_alert_red"
+ALERT_DEFAULT_YELLOW, ALERT_DEFAULT_RED = 5, 15
+DASHBOARD_UNASSIGNED_DEPT = "未分配部门"
 
 PROGRESS_GRADE_THRESHOLDS: tuple[tuple[int, str], ...] = (
     (110, "exceeded"),
@@ -139,10 +167,35 @@ STRATEGY_MASTER_DATA_ROLES = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_STRATEGY
 # 指定填写人字段尚未入库（Excel 一列填 35/35，为多人员文本），无法按人授权；
 # 在字段与授权规则确认前维持「主数据维护角色可填报」，不放宽到承接人/编辑者。
 STRATEGY_TRACKING_FILL_ROLES = STRATEGY_MASTER_DATA_ROLES
+# 年度生命周期操作（一键导入 / 复制上年 / 同步经营合约）只对系统管理员与战略管理角色开放，
+# 总裁办运营在本页只读（1211 文档角色矩阵）。
+STRATEGY_YEAR_ROLES = frozenset({ROLE_STRATEGY_ADMIN})
 TRACKING_VALUES = tuple(StrategyTrackingSnapshotSchema.model_fields)
 UNIQUE_STRATEGY_NAMES = frozenset({
     "uq_strategy_year_name_active", "uq_strategy_l1_parent_name_active", "uq_strategy_l2_parent_name_active",
 })
+UNIQUE_STRATEGY_CODES = frozenset({
+    "uq_strategy_year_code_active", "uq_strategy_l1_parent_code_active", "uq_strategy_l2_parent_code_active",
+})
+# 合约目标行的年度目标值列长（`biz_contract_target.annual_target`），超长无法写入
+CONTRACT_TARGET_MAX = 200
+# 二级策略可编辑字段（手工维护与导入共用）
+L2_EDITABLE_FIELDS = (
+    "level1_id", "index_id", "code", "name", "annual_target",
+    "q1_target", "q2_target", "q3_target", "q4_target",
+    "measurement_dimension", "sort_order", "status",
+)
+
+
+def rows_by_code(rows: list[Any]) -> tuple[dict[str, Any], set[str]]:
+    """按编号定位已有行；同年度内编号挂在不同上级下重复时记为歧义（无法唯一定位）。"""
+    mapping: dict[str, Any] = {}
+    ambiguous: set[str] = set()
+    for row in rows:
+        if row.code in mapping:
+            ambiguous.add(row.code)
+        mapping[row.code] = row
+    return mapping, ambiguous
 
 
 def contract_strategy_rows(dept_id: int, dept_name: str, year: int | None = None):
@@ -178,6 +231,27 @@ def contract_strategy_rows(dept_id: int, dept_name: str, year: int | None = None
     return stmt
 
 
+@dataclass
+class _ImportPlan:
+    """导入校验后的写入计划：已有行按编号定位，新行在写入阶段创建。"""
+
+    results: list[StrategyImportRowResult]
+    strategies: dict[str, StrategyModel]
+    level1: dict[str, StrategyL1Model]
+    strategy_items: list[tuple[StrategyImportStrategyItem, StrategyModel | None, int | None, str | None]]
+    level1_items: list[tuple[StrategyImportL1Item, StrategyL1Model | None, str, int | None, str | None]]
+    level2_items: list[tuple[StrategyImportL2Item, StrategyL2Model | None, str, int | None, list[int]]]
+
+
+@dataclass
+class _SyncPlan:
+    """同步计划：预览结果 + 每个部门待写入的 {二级策略ID: 目标值}。"""
+
+    period: PeriodModel
+    preview: StrategySyncPreviewOut
+    values: dict[int, dict[str, str | None]]
+
+
 class StrategyService:
     """战略域服务：三级树、统计、季度跟踪、战略支撑度。"""
 
@@ -208,6 +282,11 @@ class StrategyService:
         if not await self._can_maintain():
             raise CustomException(msg="当前身份仅可查看战略数据", code=RET.FORBIDDEN.code)
 
+    async def _require_strategy_manager(self) -> None:
+        """年度生命周期操作（导入 / 克隆 / 同步）：仅系统管理员与战略管理角色。"""
+        if not await self._has_role(STRATEGY_YEAR_ROLES):
+            raise CustomException(msg="仅系统管理员与战略管理角色可执行该操作", code=RET.FORBIDDEN.code)
+
     async def _require_tracking_writer(self) -> None:
         if not await self._can_fill_tracking():
             raise CustomException(msg="当前身份不可填报季度进度", code=RET.FORBIDDEN.code)
@@ -217,14 +296,64 @@ class StrategyService:
             await self.db.flush()
         except IntegrityError as exc:
             origin = getattr(exc.orig, "__cause__", None)
-            if getattr(origin, "constraint_name", None) in UNIQUE_STRATEGY_NAMES:
+            constraint = getattr(origin, "constraint_name", None)
+            if constraint in UNIQUE_STRATEGY_NAMES:
                 raise CustomException(msg="同一年度或上级下已存在同名策略", code=RET.CONFLICT.code) from exc
+            if constraint in UNIQUE_STRATEGY_CODES:
+                raise CustomException(msg="同一年度或上级下已存在相同编号的策略", code=RET.CONFLICT.code) from exc
             raise
 
     @staticmethod
     def _active_year(model, year: int | None):
         """选定年度时严格按战略年度隔离；未指定年度才返回全部。"""
         return () if year is None else (model.year == year,)
+
+    async def _current_year(self) -> int:
+        """当前考核周期所在年度；没有当前周期时取自然年。"""
+        start_date = await self.db.scalar(
+            select(PeriodModel.start_date).where(
+                PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False), PeriodModel.status == 0,
+            ).order_by(PeriodModel.id).limit(1)
+        )
+        return start_date.year if start_date else datetime.now(UTC).year
+
+    async def _assert_year_writable(self, year: int | None) -> None:
+        """历史归档年度（早于当前考核年度）全表只读。"""
+        if year is not None and year < await self._current_year():
+            raise CustomException(msg="历史归档年度只读，不可维护", code=RET.CONFLICT.code)
+
+    async def _l1_year(self, l1_id: int) -> int | None:
+        return await self.db.scalar(
+            select(StrategyModel.year)
+            .join(StrategyL1Model, StrategyL1Model.strategy_id == StrategyModel.id)
+            .where(StrategyL1Model.id == l1_id)
+        )
+
+    async def _next_code(self, prefix: str, year: int | None) -> str | None:
+        """年度内顺延编号（S-26-01 / L1-26-01 / L2-26-01）；年度未知的存量行不生成。"""
+        if year is None:
+            return None
+        if prefix == "S":
+            stmt = select(StrategyModel.code).where(
+                StrategyModel.year == year, StrategyModel.is_deleted.is_(False),
+            )
+        elif prefix == "L1":
+            stmt = (
+                select(StrategyL1Model.code)
+                .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+                .where(StrategyModel.year == year, StrategyL1Model.is_deleted.is_(False))
+            )
+        else:
+            stmt = (
+                select(StrategyL2Model.code)
+                .join(StrategyL1Model, StrategyL1Model.id == StrategyL2Model.level1_id)
+                .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+                .where(StrategyModel.year == year, StrategyL2Model.is_deleted.is_(False))
+            )
+        pattern = re.compile(rf"^{prefix}-\d{{2,4}}-(\d+)$")
+        codes = (await self.db.scalars(stmt)).all()
+        seq = max((int(match.group(1)) for code in codes if (match := pattern.fullmatch(code or ""))), default=0) + 1
+        return f"{prefix}-{year % 100:02d}-{seq:02d}"
 
     # ==================== 战略树 / 统计 ====================
 
@@ -313,6 +442,7 @@ class StrategyService:
             l2_by_l1[row.level1_id].append(row)
         dept_map = await self._l2_dept_map([row.id for row in l2_rows])
         index_map = await self._l2_index_map([row.id for row in l2_rows])
+        sync_map = await self._l2_sync_map(l2_rows)
 
         return [
             self._build_strategy_node(
@@ -322,6 +452,7 @@ class StrategyService:
                 l2_by_l1=l2_by_l1,
                 dept_map=dept_map,
                 index_map=index_map,
+                sync_map=sync_map,
             )
             for row in strategies
         ]
@@ -351,134 +482,224 @@ class StrategyService:
         )
 
     async def dashboard(self, query: StrategyDashboardQuery) -> StrategyDashboardOut:
-        """总览只查询计数所需字段与根节点，执行状态筛选只作用于明细树。"""
+        """P4.1 战略仪表盘：按季度时间基准与配置阈值计算一级策略健康灯态、部门进度与预警清单。"""
         period, quarter, periods = await self._dashboard_period(query)
-        themes = (await self.db.execute(
-            select(StrategyModel.id, StrategyModel.name, StrategyModel.leader_id, StrategyModel.leader_name)
-            .where(*self._dashboard_theme_filters(query, period))
-            .order_by(StrategyModel.sort_order, StrategyModel.id)
-        )).all()
-        strategies = (await self.db.execute(self._dashboard_l1(query, period, quarter))).all()
-        by_theme = defaultdict(list)
-        states: dict[DashboardState, int] = {}
-        owners = set()
-        for row in strategies:
-            by_theme[row.strategy_id].append(row)
-            state = self._dashboard_state(row.tracking_id, row.risk_status)
-            states[state] = states.get(state, 0) + 1
-            if row.owner_id or row.owner_name:
-                owners.add((row.owner_id, None if row.owner_id else row.owner_name))
-
-        roots, theme_totals = [], []
-        for theme in themes:
-            children = by_theme[theme.id]
-            if not children and (query.level1_owner or query.dept_name):
-                continue
-            if theme.leader_id or theme.leader_name:
-                owners.add((theme.leader_id, None if theme.leader_id else theme.leader_name))
-            theme_totals.append(StrategyDashboardTheme(
-                id=theme.id, name=theme.name, total=len(children),
-                reported=sum(row.tracking_id is not None for row in children),
-                completed=sum(row.progress_grade in DASHBOARD_COMPLETE_GRADES for row in children),
-            ))
-            visible_count = sum(self._dashboard_matches(row, query.state) for row in children)
-            if visible_count or query.state is None:
-                roots.append(StrategyDashboardRow(
-                    id=theme.id, level="theme", name=theme.name, owner_name=theme.leader_name,
-                    child_count=visible_count,
-                ))
+        thresholds = await self.alert_thresholds()
+        benchmark = DASHBOARD_BENCHMARKS.get(quarter, 0)
+        alert_rows = await self._dashboard_alert_rows(period, quarter, thresholds, benchmark)
+        all_depts = sorted({row.dept for row in alert_rows})
+        if query.dept_name:
+            alert_rows = [row for row in alert_rows if row.dept == query.dept_name]
+        options = await self._dashboard_options(periods) if query.include_options else None
+        if options is not None:
+            # 仪表盘的主责部门取「一级策略 → 二级策略承接部门」的多数归属，与地图的承接部门筛选口径不同
+            options.depts = all_depts
 
         return StrategyDashboardOut(
-            period=period, quarter=quarter,
-            stats=StrategyStatsOutSchema(
-                strategy_count=len(theme_totals), level1_count=len(strategies),
-                level2_count=sum(row.child_count for row in strategies), owner_count=len(owners),
-            ),
-            states=states,
-            unassigned=sum(not (row.owner_id or row.owner_name) for row in strategies),
-            themes=theme_totals,
-            trend=await self._dashboard_trend(period, [row.id for row in strategies]),
-            roots=roots,
-            options=await self._dashboard_options(periods) if query.include_options else None,
+            period=period,
+            quarter=quarter,
+            benchmark=benchmark,
+            thresholds=thresholds,
+            summary=self._dashboard_summary(alert_rows),
+            depts=self._dashboard_dept_rows(alert_rows),
+            rows=alert_rows,
+            options=options,
         )
 
-    async def dashboard_children(
-        self, query: StrategyDashboardQuery, level: DashboardNodeLevel, id: int
-    ) -> list[StrategyDashboardRow]:
-        if level == "l2" or query.level == "strategy_only" or (level == "l1" and query.level != "full"):
-            return []
-        period, quarter, _ = await self._dashboard_period(query)
-        stmt = self._dashboard_l1(query, period, quarter, include_summary=level == "theme")
-        if level == "theme":
-            rows = (await self.db.execute(stmt.where(StrategyL1Model.strategy_id == id))).all()
-            return [
-                StrategyDashboardRow(
-                    id=row.id, level="l1", name=row.name, owner_name=row.owner_name,
-                    dept_name=row.dept_name, child_count=row.child_count,
-                    state=self._dashboard_state(row.tracking_id, row.risk_status),
-                    progress_percent=row.progress_percent,
-                    summary=row.quarterly_actual,
-                )
-                for row in rows if self._dashboard_matches(row, query.state)
-            ]
+    # ==================== 仪表盘健康灯态（P4.1 原型） ====================
 
-        parent = (await self.db.execute(stmt.where(StrategyL1Model.id == id))).one_or_none()
-        if parent is None or not self._dashboard_matches(parent, query.state):
-            return []
+    async def alert_thresholds(self) -> StrategyAlertThresholds:
+        """读取预警阈值；未配置或脏数据回落到默认 5 / 15，并保证红灯阈值大于黄灯。"""
         rows = (await self.db.execute(
-            select(StrategyL2Model.id, StrategyL2Model.name, StrategyL2Model.dept_name)
-            .where(StrategyL2Model.level1_id == id, *self._active_l2_filters(query))
-            .order_by(StrategyL2Model.sort_order, StrategyL2Model.id)
+            select(ParamsModel.config_key, ParamsModel.config_value).where(
+                ParamsModel.config_key.in_((ALERT_YELLOW_KEY, ALERT_RED_KEY)),
+                ParamsModel.is_deleted.is_(False),
+            )
         )).all()
-        dept_map = await self._l2_dept_map([row.id for row in rows])
-        return [
-            StrategyDashboardRow(
-                id=row.id, level="l2", name=row.name,
-                dept_name="、".join(
-                    ref.dept_name for ref in dept_map.get(row.id, []) if ref.relation == DEPT_RELATION_HOST
-                ) or row.dept_name,
-            )
-            for row in rows
-        ]
+        values = dict(rows)
 
-    async def dashboard_detail(
-        self, query: StrategyDashboardQuery, level: DashboardNodeLevel, id: int
-    ) -> StrategyDashboardDetail:
-        if level == "theme":
-            theme = await self._get_strategy_or_404(id)
-            return StrategyDashboardDetail(
-                id=id, level=level, name=theme.name, owner_name=theme.leader_name, summary=theme.overview,
-            )
-        period, quarter, _ = await self._dashboard_period(query)
-        target_name = f"{quarter}_target" if quarter != "year" else "annual_target"
-        if level == "l2":
-            row = await self._get_l2_or_404(id)
-            dept_refs = (await self._l2_dept_map([id])).get(id, [])
-            host_names = [dept.dept_name for dept in dept_refs if dept.relation == DEPT_RELATION_HOST]
-            return StrategyDashboardDetail(
-                id=id, level=level, name=row.name, annual_target=row.annual_target,
-                quarterly_target=getattr(row, target_name), dept_name="、".join(host_names) or row.dept_name,
-                measurement_dimension=row.measurement_dimension,
-            )
+        def parse(value: str | None, default: int, low: int, high: int) -> int:
+            try:
+                number = int(str(value).strip())
+            except (TypeError, ValueError):
+                return default
+            return min(max(number, low), high)
 
-        row = await self._get_l1_or_404(id)
-        tracking = await self.db.scalar(select(StrategyL1TrackingModel).where(
-            StrategyL1TrackingModel.strategy_l1_id == id,
-            StrategyL1TrackingModel.period == period,
-            StrategyL1TrackingModel.quarter == quarter,
-            StrategyL1TrackingModel.is_deleted.is_(False),
-        ))
-        return StrategyDashboardDetail(
-            id=id, level=level, name=row.name, owner_name=row.owner_name, annual_target=row.annual_target,
-            state=self._dashboard_state(tracking.id, tracking.risk_status) if tracking else "not_reported",
-            progress_percent=tracking.progress_percent if tracking else None,
-            progress_grade=tracking.progress_grade if tracking else None,
-            dept_name=tracking.dept_name if tracking else None,
-            quarterly_target=(tracking.quarterly_target if tracking else None) or getattr(row, target_name),
-            quarterly_actual=tracking.quarterly_actual if tracking else None,
-            risk_description=tracking.risk_description if tracking else None,
-            milestone_note=tracking.milestone_note if tracking else None,
+        yellow = parse(values.get(ALERT_YELLOW_KEY), ALERT_DEFAULT_YELLOW, 1, 30)
+        red = parse(values.get(ALERT_RED_KEY), ALERT_DEFAULT_RED, 5, 50)
+        if red <= yellow:
+            return StrategyAlertThresholds()
+        return StrategyAlertThresholds(yellow=yellow, red=red)
+
+    async def save_alert_thresholds(self, data: StrategyAlertThresholds) -> StrategyAlertThresholds:
+        await self._require_strategy_manager()
+        if data.red <= data.yellow:
+            raise CustomException(msg="红灯阈值需大于黄灯阈值", code=RET.PARAMERR.code)
+        for key, value in ((ALERT_YELLOW_KEY, data.yellow), (ALERT_RED_KEY, data.red)):
+            row = await self.db.scalar(select(ParamsModel).where(
+                ParamsModel.config_key == key, ParamsModel.is_deleted.is_(False),
+            ))
+            if row is None:
+                self.db.add(ParamsModel(
+                    config_name="战略仪表盘预警阈值", config_key=key, config_value=str(value),
+                    config_type=False, status=0,
+                    description="P4.1 战略仪表盘健康灯态阈值（落后季度时间基准的百分点）",
+                ))
+            else:
+                row.config_value = str(value)
+        await self.db.flush()
+        return data
+
+    @staticmethod
+    def _dashboard_light(
+        percent: int | None, benchmark: int, thresholds: StrategyAlertThresholds,
+    ) -> tuple[DashboardLight, int | None]:
+        if percent is None:
+            return "unreported", None
+        lag = percent - benchmark
+        if lag <= -thresholds.red:
+            return "red", lag
+        if lag <= -thresholds.yellow:
+            return "yellow", lag
+        return "green", lag
+
+    async def _dashboard_alert_rows(
+        self, period: str | None, quarter: TrackedQuarter,
+        thresholds: StrategyAlertThresholds, benchmark: int,
+    ) -> list[StrategyDashboardAlert]:
+        year = strategy_period_year(period)
+        l1_rows = (await self.db.execute(
+            select(
+                StrategyL1Model.id, StrategyL1Model.code, StrategyL1Model.name,
+                StrategyL1Model.owner_name, StrategyL1Model.leader_name,
+                StrategyModel.name.label("strategy_name"),
+            )
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .where(
+                StrategyL1Model.is_deleted.is_(False), StrategyL1Model.status == "active",
+                StrategyModel.is_deleted.is_(False), *self._active_year(StrategyModel, year),
+            )
+            .order_by(StrategyL1Model.sort_order, StrategyL1Model.id)
+        )).all()
+        if not l1_rows:
+            return []
+        ids = [row.id for row in l1_rows]
+
+        tracking: dict[int, dict[str, Any]] = defaultdict(dict)
+        for row in (await self.db.execute(
+            select(
+                StrategyL1TrackingModel.strategy_l1_id, StrategyL1TrackingModel.quarter,
+                StrategyL1TrackingModel.progress_percent, StrategyL1TrackingModel.quarterly_actual,
+                StrategyL1TrackingModel.risk_description,
+            ).where(
+                StrategyL1TrackingModel.period == period,
+                StrategyL1TrackingModel.is_deleted.is_(False),
+                StrategyL1TrackingModel.strategy_l1_id.in_(ids),
+            )
+        )).all():
+            tracking[row.strategy_l1_id][row.quarter] = row
+
+        l2 = StrategyL2Model
+        l2_total = dict((await self.db.execute(
+            select(l2.level1_id, func.count()).where(
+                l2.is_deleted.is_(False), l2.status == "active", l2.level1_id.in_(ids),
+            ).group_by(l2.level1_id)
+        )).all())
+        l2_linked = dict((await self.db.execute(
+            select(l2.level1_id, func.count(func.distinct(l2.id)))
+            .join(StrategyL2DeptModel, StrategyL2DeptModel.strategy_l2_id == l2.id)
+            .where(
+                l2.is_deleted.is_(False), l2.status == "active",
+                StrategyL2DeptModel.is_deleted.is_(False),
+                StrategyL2DeptModel.relation == DEPT_RELATION_CONTRACT,
+                l2.level1_id.in_(ids),
+            ).group_by(l2.level1_id)
+        )).all())
+
+        # 主责部门：一级策略下属二级策略承接部门的多数归属（并列取名称靠前者）
+        dept_totals: dict[int, dict[str, int]] = defaultdict(dict)
+        for level1_id, dept_name, count in (await self.db.execute(
+            select(l2.level1_id, DeptModel.name, func.count())
+            .join(StrategyL2DeptModel, StrategyL2DeptModel.strategy_l2_id == l2.id)
+            .join(DeptModel, DeptModel.id == StrategyL2DeptModel.dept_id)
+            .where(
+                l2.is_deleted.is_(False), l2.status == "active",
+                StrategyL2DeptModel.is_deleted.is_(False), DeptModel.is_deleted.is_(False),
+                l2.level1_id.in_(ids),
+            ).group_by(l2.level1_id, DeptModel.name)
+        )).all():
+            dept_totals[level1_id][dept_name] = count
+        dept_of = {
+            level1_id: sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+            for level1_id, counts in dept_totals.items()
+        }
+
+        result: list[StrategyDashboardAlert] = []
+        for row in l1_rows:
+            points = {
+                item: tracking[row.id].get(item)
+                for item in (*DASHBOARD_QUARTERS, "year")
+            }
+            current = points.get(quarter)
+            percent = int(current.progress_percent) if current is not None else None
+            light, lag = self._dashboard_light(percent, benchmark, thresholds)
+            quarters = []
+            for item in DASHBOARD_QUARTERS:
+                point = points.get(item)
+                value = int(point.progress_percent) if point is not None else None
+                quarters.append(StrategyDashboardQuarter(
+                    quarter=item,
+                    percent=value,
+                    light=self._dashboard_light(value, DASHBOARD_BENCHMARKS[item], thresholds)[0],
+                    actual=point.quarterly_actual if point is not None else None,
+                    risk=point.risk_description if point is not None else None,
+                ))
+            result.append(StrategyDashboardAlert(
+                id=row.id, code=row.code, name=row.name, strategy_name=row.strategy_name,
+                dept=dept_of.get(row.id, DASHBOARD_UNASSIGNED_DEPT),
+                emt=row.leader_name, owner_name=row.owner_name,
+                percent=percent, light=light, lag=lag,
+                actual=current.quarterly_actual if current is not None else None,
+                risk=current.risk_description if current is not None else None,
+                l2_total=int(l2_total.get(row.id, 0)),
+                l2_linked=int(l2_linked.get(row.id, 0)),
+                quarters=quarters,
+            ))
+        return result
+
+    @staticmethod
+    def _dashboard_summary(rows: list[StrategyDashboardAlert]) -> StrategyDashboardSummary:
+        reported = [row for row in rows if row.percent is not None]
+        return StrategyDashboardSummary(
+            total=len(rows),
+            reported=len(reported),
+            unreported=len(rows) - len(reported),
+            avg_progress=round(sum(row.percent or 0 for row in reported) / len(reported)) if reported else 0,
+            green=sum(row.light == "green" for row in rows),
+            yellow=sum(row.light == "yellow" for row in rows),
+            red=sum(row.light == "red" for row in rows),
+            contract_total=sum(row.l2_total for row in rows),
+            contract_linked=sum(row.l2_linked for row in rows),
         )
+
+    @staticmethod
+    def _dashboard_dept_rows(rows: list[StrategyDashboardAlert]) -> list[StrategyDashboardDept]:
+        grouped: dict[str, list[StrategyDashboardAlert]] = defaultdict(list)
+        for row in rows:
+            grouped[row.dept].append(row)
+        result = []
+        for dept, items in grouped.items():
+            reported = [item for item in items if item.percent is not None]
+            result.append(StrategyDashboardDept(
+                dept=dept,
+                total=len(items),
+                green=sum(item.light == "green" for item in items),
+                yellow=sum(item.light == "yellow" for item in items),
+                red=sum(item.light == "red" for item in items),
+                unreported=sum(item.light == "unreported" for item in items),
+                avg_progress=round(sum(item.percent or 0 for item in reported) / len(reported)) if reported else 0,
+            ))
+        return sorted(result, key=lambda item: (-item.avg_progress, item.dept))
 
     async def _dashboard_period(self, query: StrategyDashboardQuery) -> tuple[str | None, TrackedQuarter, list[str]]:
         if query.period and query.quarter and not query.include_options:
@@ -498,15 +719,6 @@ class StrategyService:
         return period, quarter, periods
 
     @staticmethod
-    def _dashboard_theme_filters(query: StrategyDashboardQuery, period: str | None):
-        filters = [StrategyModel.is_deleted.is_(False), StrategyModel.status == "active"]
-        if year := strategy_period_year(period):
-            filters.extend(StrategyService._active_year(StrategyModel, year))
-        if query.strategy_owner:
-            filters.append(StrategyModel.leader_name.ilike(f"%{query.strategy_owner.strip()}%"))
-        return filters
-
-    @staticmethod
     def _status_filter(model, include_inactive: bool):
         """启用过滤：维护入口可带出已停用记录以便重新启用。"""
         return () if include_inactive else (model.status == "active",)
@@ -524,72 +736,6 @@ class StrategyService:
             filters.append(or_(StrategyL2Model.dept_name.ilike(keyword), StrategyL2Model.id.in_(mapped_ids)))
         return filters
 
-    def _dashboard_l1(self, query: StrategyDashboardQuery, period: str | None, quarter: str, *, include_summary=False):
-        l1, tracking = StrategyL1Model, StrategyL1TrackingModel
-        counts = (
-            select(StrategyL2Model.level1_id, func.count().label("size"))
-            .where(*self._active_l2_filters(query))
-            .group_by(StrategyL2Model.level1_id)
-            .subquery()
-        )
-        stmt = (
-            select(
-                l1.id, l1.strategy_id, l1.name, l1.owner_id, l1.owner_name,
-                tracking.id.label("tracking_id"), tracking.risk_status, tracking.progress_percent,
-                tracking.progress_grade, tracking.dept_name,
-                func.coalesce(counts.c.size, 0).label("child_count"),
-            )
-            .join(StrategyModel, StrategyModel.id == l1.strategy_id)
-            .outerjoin(counts, counts.c.level1_id == l1.id)
-            .outerjoin(tracking, and_(
-                tracking.strategy_l1_id == l1.id, tracking.period == period,
-                tracking.quarter == quarter, tracking.is_deleted.is_(False),
-            ))
-            .where(l1.is_deleted.is_(False), l1.status == "active", *self._dashboard_theme_filters(query, period))
-            .order_by(l1.sort_order, l1.id)
-        )
-        if query.level1_owner:
-            stmt = stmt.where(l1.owner_name.ilike(f"%{query.level1_owner.strip()}%"))
-        if query.dept_name:
-            stmt = stmt.where(counts.c.size.is_not(None))
-        if include_summary:
-            stmt = stmt.add_columns(func.substr(tracking.quarterly_actual, 1, 240).label("quarterly_actual"))
-        return stmt
-
-    @staticmethod
-    def _dashboard_state(tracking_id: int | None, risk_status: str | None) -> DashboardState:
-        if tracking_id is None:
-            return "not_reported"
-        return cast(DashboardState, normalize_risk_status(risk_status))
-
-    def _dashboard_matches(self, row, state: str | None) -> bool:
-        if state is None:
-            return True
-        if state == "no_owner":
-            return not (row.owner_id or row.owner_name)
-        actual = self._dashboard_state(row.tracking_id, row.risk_status)
-        return actual in DASHBOARD_RISK_STATES if state == "at_risk" else actual == state
-
-    async def _dashboard_trend(self, period: str | None, l1_ids: list[int]) -> list[StrategyDashboardTrend]:
-        tracking = StrategyL1TrackingModel
-        points = {quarter: StrategyDashboardTrend(quarter=quarter) for quarter in DASHBOARD_QUARTERS}
-        if period and l1_ids:
-            rows = (await self.db.execute(
-                select(
-                    tracking.quarter, func.count(),
-                    func.count().filter(tracking.progress_grade.in_(DASHBOARD_COMPLETE_GRADES)),
-                )
-                .where(
-                    tracking.is_deleted.is_(False), tracking.period == period,
-                    tracking.quarter.in_(DASHBOARD_QUARTERS), tracking.strategy_l1_id.in_(l1_ids),
-                )
-                .group_by(tracking.quarter)
-            )).all()
-            for quarter, reported, completed in rows:
-                points[quarter].reported = reported
-                points[quarter].completed = completed
-        return list(points.values())
-
     async def _dashboard_options(self, periods: list[str]) -> StrategyDashboardOptions:
         def names(model, column):
             return select(column).where(
@@ -605,10 +751,67 @@ class StrategyService:
             .where(StrategyL2DeptModel.is_deleted.is_(False), *self._active_l2_filters(StrategyDashboardQuery()))
         )
         depts = await self.db.scalars(dept_names.order_by(dept_names.selected_columns[0]))
-        return StrategyDashboardOptions(periods=periods, strategy_owners=list(leaders), level1_owners=list(owners), depts=list(depts))
+        return StrategyDashboardOptions(
+            periods=periods,
+            current_period=periods[0] if periods else None,
+            current_year=await self._current_year(),
+            strategy_owners=list(leaders),
+            level1_owners=list(owners),
+            depts=list(depts),
+        )
 
     async def stats(self, year: int | None = None) -> StrategyStatsOutSchema:
-        return (await self.dashboard(StrategyDashboardQuery(year=year, include_options=False))).stats
+        strategy_rows = (
+            await self.db.execute(
+                select(StrategyModel.id, StrategyModel.leader_id, StrategyModel.leader_name).where(
+                    StrategyModel.is_deleted.is_(False),
+                    StrategyModel.status == "active",
+                    *self._active_year(StrategyModel, year),
+                )
+            )
+        ).all()
+        if not strategy_rows:
+            return StrategyStatsOutSchema()
+        strategy_ids = [row.id for row in strategy_rows]
+        l1_rows = (
+            await self.db.execute(
+                select(StrategyL1Model.id, StrategyL1Model.owner_id, StrategyL1Model.owner_name).where(
+                    StrategyL1Model.strategy_id.in_(strategy_ids),
+                    StrategyL1Model.is_deleted.is_(False),
+                    StrategyL1Model.status == "active",
+                )
+            )
+        ).all()
+        l1_ids = [row.id for row in l1_rows]
+        level2_count = 0
+        if l1_ids:
+            level2_count = int(
+                await self.db.scalar(
+                    select(func.count())
+                    .select_from(StrategyL2Model)
+                    .where(
+                        StrategyL2Model.level1_id.in_(l1_ids),
+                        StrategyL2Model.is_deleted.is_(False),
+                        StrategyL2Model.status == "active",
+                    )
+                )
+                or 0
+            )
+        owners = {
+            (row.leader_id, None if row.leader_id else row.leader_name)
+            for row in strategy_rows
+            if row.leader_id or row.leader_name
+        } | {
+            (row.owner_id, None if row.owner_id else row.owner_name)
+            for row in l1_rows
+            if row.owner_id or row.owner_name
+        }
+        return StrategyStatsOutSchema(
+            strategy_count=len(strategy_rows),
+            level1_count=len(l1_rows),
+            level2_count=level2_count,
+            owner_count=len(owners),
+        )
 
     async def _tracking_map(
         self, l1_ids: list[int], period: str | None, quarter: str,
@@ -632,6 +835,7 @@ class StrategyService:
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
         index_map: dict[int, StrategyIndexRefSchema] | None = None,
         child_counts: dict[int, int] | None = None,
+        sync_map: dict[int, list[str]] | None = None,
     ) -> StrategyOutSchema:
         """组装战略节点：进度取下属一级策略平均，风险取最高严重度（妙搭同口径）。"""
         percents = [latest_tracking[item.id].progress_percent if item.id in latest_tracking else 0 for item in own_l1]
@@ -651,7 +855,7 @@ class StrategyService:
         node.children = [
             self._build_l1_node(
                 item, (l2_by_l1 or {}).get(item.id, []), latest_tracking.get(item.id), dept_map, index_map,
-                child_count=(child_counts or {}).get(item.id, 0),
+                child_count=(child_counts or {}).get(item.id, 0), sync_map=sync_map,
             )
             for item in own_l1
         ]
@@ -665,6 +869,7 @@ class StrategyService:
         dept_map: dict[int, list[StrategyDeptRefSchema]] | None = None,
         index_map: dict[int, StrategyIndexRefSchema] | None = None,
         child_count: int = 0,
+        sync_map: dict[int, list[str]] | None = None,
     ) -> StrategyL1OutSchema:
         node = self._l1_out(row)
         node.reported = latest is not None
@@ -682,7 +887,7 @@ class StrategyService:
                 quarterly_actual=latest.quarterly_actual,
             )
         node.child_count = child_count or len(l2_rows)
-        node.children = self._l2_nodes(l2_rows, dept_map or {}, index_map or {})
+        node.children = self._l2_nodes(l2_rows, dept_map or {}, index_map or {}, sync_map)
         return node
 
     @staticmethod
@@ -690,15 +895,50 @@ class StrategyService:
         rows: list[StrategyL2Model],
         dept_map: dict[int, list[StrategyDeptRefSchema]],
         index_map: dict[int, StrategyIndexRefSchema],
+        sync_map: dict[int, list[str]] | None = None,
     ) -> list[StrategyL2OutSchema]:
-        """二级策略行 → 响应节点（补承接部门与已绑定指标）；树接口与按需加载接口共用。"""
+        """二级策略行 → 响应节点（补承接部门、已绑定指标与 P5 同步状态）；树接口与按需加载接口共用。"""
         nodes: list[StrategyL2OutSchema] = []
         for item in rows:
             child = StrategyL2OutSchema.model_validate(item)
             child.depts = dept_map.get(item.id, [])
             child.index = index_map.get(item.id)
+            child.synced_periods = (sync_map or {}).get(item.id, [])
             nodes.append(child)
         return nodes
+
+    async def _l2_sync_map(self, rows: list[StrategyL2Model]) -> dict[int, list[str]]:
+        """二级策略 → 已同步的经营合约周期编码。
+
+        以合约目标行为唯一事实来源（`source='strategy'` 且锚定 `strategy_level2_id`），
+        不另存同步标记，避免与 P5 编制结果漂移。
+        """
+        if not rows:
+            return {}
+        from app.modules.perf.contract.contract_service import SOURCE_STRATEGY
+
+        keys = {str(row.id) for row in rows} | {row.uuid for row in rows}
+        synced = (
+            await self.db.execute(
+                select(ContractTargetModel.strategy_level2_id, PeriodModel.period_code)
+                .join(ContractModel, ContractModel.id == ContractTargetModel.contract_id)
+                .join(PeriodModel, PeriodModel.id == ContractModel.period_id)
+                .where(
+                    ContractTargetModel.source == SOURCE_STRATEGY,
+                    ContractTargetModel.is_deleted.is_(False),
+                    ContractTargetModel.strategy_level2_id.in_(keys),
+                    ContractModel.is_deleted.is_(False),
+                )
+                .distinct()
+            )
+        ).all()
+        by_key: dict[str, set[str]] = defaultdict(set)
+        for key, period_code in synced:
+            by_key[key].add(period_code)
+        return {
+            row.id: sorted(by_key.get(str(row.id), set()) | by_key.get(row.uuid, set()))
+            for row in rows
+        }
 
     async def _l2_child_counts(self, l1_ids: list[int], query: StrategyTreeQueryParam) -> dict[int, int]:
         """一级策略 → 下属二级策略数；筛选口径与 full 层级完全一致。"""
@@ -736,7 +976,7 @@ class StrategyService:
             )
         ).all()
         ids = [row.id for row in rows]
-        nodes = self._l2_nodes(rows, await self._l2_dept_map(ids), await self._l2_index_map(ids))
+        nodes = self._l2_nodes(rows, await self._l2_dept_map(ids), await self._l2_index_map(ids), await self._l2_sync_map(rows))
         result: dict[int, list[StrategyL2OutSchema]] = {l1_id: [] for l1_id in l1_ids}
         for node in nodes:
             result[node.level1_id].append(node)
@@ -850,37 +1090,9 @@ class StrategyService:
         分页与数据范围过滤全部下推到 SQL，避免先全量装载再在内存切片。
         季度省略时按仪表盘同一口径回落到本周期最近填报季度，保证三个页面打开时看到同一份数据。
         """
-        maintainer = await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
-        editor_depts = set() if maintainer else await self._tracking_editor_depts()
-        scope = None if maintainer else await resolve_scope_dept_ids(
-            self.auth, self.db, MODULE_QUARTERLY_TRACKING
+        maintainer, editor_depts, quarter, join_conditions, conditions = await self._tracking_scope(
+            search
         )
-        user_id = self.auth.user.id
-        quarter = search.quarter or await self._latest_quarter(search.period)
-
-        join_conditions = (
-            StrategyL1TrackingModel.strategy_l1_id == StrategyL1Model.id,
-            StrategyL1TrackingModel.period == search.period,
-            StrategyL1TrackingModel.quarter == quarter,
-            StrategyL1TrackingModel.is_deleted.is_(False),
-        )
-        conditions = [
-            StrategyL1Model.is_deleted.is_(False),
-            StrategyL1Model.status == "active",
-            StrategyModel.is_deleted.is_(False), StrategyModel.status == "active",
-            *self._active_year(StrategyModel, strategy_period_year(search.period)),
-        ]
-        if search.dept_id is not None:
-            conditions.append(or_(
-                StrategyL1TrackingModel.dept_id == search.dept_id,
-                and_(StrategyL1TrackingModel.dept_id.is_(None), self._host_dept_matches([search.dept_id])),
-            ))
-        if scope is not None:
-            conditions.append(or_(
-                StrategyL1Model.owner_id == user_id,
-                StrategyL1TrackingModel.dept_id.in_(scope),
-                and_(StrategyL1TrackingModel.dept_id.is_(None), self._host_dept_matches(scope)),
-            ))
 
         base_stmt = (
             select(StrategyL1Model.id)
@@ -981,6 +1193,93 @@ class StrategyService:
             total=total,
             has_next=offset + page_size < total,
             items=items,
+        )
+
+
+    async def _tracking_scope(self, search: StrategyTrackingQueryParam):
+        """列表与统计卡共用的数据范围与筛选条件，保证两处口径完全一致。"""
+        maintainer = await self._has_role(STRATEGY_TRACKING_FILL_ROLES)
+        editor_depts = set() if maintainer else await self._tracking_editor_depts()
+        scope = None if maintainer else await resolve_scope_dept_ids(
+            self.auth, self.db, MODULE_QUARTERLY_TRACKING
+        )
+        user_id = self.auth.user.id
+        quarter = search.quarter or await self._latest_quarter(search.period)
+
+        join_conditions = (
+            StrategyL1TrackingModel.strategy_l1_id == StrategyL1Model.id,
+            StrategyL1TrackingModel.period == search.period,
+            StrategyL1TrackingModel.quarter == quarter,
+            StrategyL1TrackingModel.is_deleted.is_(False),
+        )
+        conditions = [
+            StrategyL1Model.is_deleted.is_(False),
+            StrategyL1Model.status == "active",
+            StrategyModel.is_deleted.is_(False), StrategyModel.status == "active",
+            *self._active_year(StrategyModel, strategy_period_year(search.period)),
+        ]
+        if search.dept_id is not None:
+            conditions.append(or_(
+                StrategyL1TrackingModel.dept_id == search.dept_id,
+                and_(StrategyL1TrackingModel.dept_id.is_(None), self._host_dept_matches([search.dept_id])),
+            ))
+        if search.l1_id:
+            conditions.append(StrategyL1Model.id == search.l1_id)
+        if search.owner_name:
+            conditions.append(StrategyL1Model.owner_name.ilike(f"%{search.owner_name.strip()}%"))
+        if search.risk_status:
+            if search.risk_status == "not_reported":
+                conditions.append(StrategyL1TrackingModel.id.is_(None))
+            else:
+                conditions.append(StrategyL1TrackingModel.risk_status == search.risk_status)
+        if search.keyword:
+            keyword = f"%{search.keyword.strip()}%"
+            conditions.append(or_(
+                StrategyL1Model.name.ilike(keyword),
+                StrategyModel.name.ilike(keyword),
+                StrategyL1Model.owner_name.ilike(keyword),
+                StrategyL1TrackingModel.quarterly_actual.ilike(keyword),
+            ))
+        if scope is not None:
+            conditions.append(or_(
+                StrategyL1Model.owner_id == user_id,
+                StrategyL1TrackingModel.dept_id.in_(scope),
+                and_(StrategyL1TrackingModel.dept_id.is_(None), self._host_dept_matches(scope)),
+            ))
+        return maintainer, editor_depts, quarter, join_conditions, conditions
+
+    async def tracking_stats(self, search: StrategyTrackingQueryParam) -> StrategyTrackingStatsOut:
+        """季度监控 4 张统计卡：全量口径，不受分页影响。"""
+        _maintainer, _editor_depts, _quarter, join_conditions, conditions = await self._tracking_scope(search)
+        total_stmt = (
+            select(
+                func.count().label("total"),
+                func.count().filter(StrategyL1TrackingModel.id.is_not(None)).label("recorded"),
+            )
+            .select_from(StrategyL1Model)
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .outerjoin(StrategyL1TrackingModel, and_(*join_conditions))
+            .where(*conditions)
+        )
+        total, recorded = (await self.db.execute(total_stmt)).one()
+        risk_rows = (await self.db.execute(
+            select(StrategyL1TrackingModel.risk_status, func.count())
+            .select_from(StrategyL1Model)
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .join(StrategyL1TrackingModel, and_(*join_conditions))
+            .where(*conditions)
+            .group_by(StrategyL1TrackingModel.risk_status)
+        )).all()
+        counts = {"normal": 0, "closed": 0, "attention": 0, "warning": 0, "risk": 0, "severe": 0}
+        for status, count in risk_rows:
+            normalized = normalize_risk_status(status)
+            if normalized in counts:
+                counts[normalized] += int(count)
+        return StrategyTrackingStatsOut(
+            total=int(total or 0),
+            recorded=int(recorded or 0),
+            pending=max(0, int(total or 0) - int(recorded or 0)),
+            **counts,
         )
 
     async def tracking_save(self, data: StrategyTrackingSaveSchema) -> int:
@@ -1242,13 +1541,10 @@ class StrategyService:
     async def create_strategy(self, data: StrategyCreateSchema) -> StrategyOutSchema:
         await self._require_maintainer()
         leader_name = await self._user_name_or_404(data.leader_id)
-        year = data.year
-        if year is None:
-            start_date = await self.db.scalar(select(PeriodModel.start_date).where(
-                PeriodModel.is_current.is_(True), PeriodModel.is_deleted.is_(False), PeriodModel.status == 0,
-            ).order_by(PeriodModel.id).limit(1))
-            year = start_date.year if start_date else datetime.now(UTC).year
+        year = data.year if data.year is not None else await self._current_year()
+        await self._assert_year_writable(year)
         row = StrategyModel(
+            code=data.code or await self._next_code("S", year),
             name=data.name, year=year,
             theme=data.theme,
             overview=data.overview,
@@ -1267,15 +1563,17 @@ class StrategyService:
     async def update_strategy(self, id: int, data: StrategyUpdateSchema) -> StrategyOutSchema:
         await self._require_maintainer()
         row = await self._get_strategy_or_404(id, lock=True)
+        await self._assert_year_writable(row.year)
         payload = data.model_dump(exclude_unset=True)
         self._reject_null_patch(payload, "name", "status", "sort_order", "year", "strategy_id", "level1_id", "host_dept_ids", "contract_dept_ids")
         if "year" in payload and payload["year"] != row.year:
             if row.year is not None:
                 raise CustomException(msg="已归档的战略年度不可更改", code=RET.CONFLICT.code)
+            await self._assert_year_writable(payload["year"])
             row.year = payload["year"]
         if "leader_id" in payload:
             row.leader_name = await self._user_name_or_404(payload["leader_id"])
-        for field in ("name", "theme", "overview", "leader_id", "sort_order", "status"):
+        for field in ("code", "name", "theme", "overview", "leader_id", "sort_order", "status"):
             if field in payload:
                 setattr(row, field, payload[field])
         row.updated_id = self.auth.user.id
@@ -1286,6 +1584,7 @@ class StrategyService:
     async def delete_strategy(self, id: int) -> None:
         await self._require_maintainer()
         row = await self._get_strategy_or_404(id, lock=True)
+        await self._assert_year_writable(row.year)
         children = await self.db.scalar(
             select(func.count(StrategyL1Model.id)).where(
                 StrategyL1Model.strategy_id == row.id,
@@ -1299,11 +1598,13 @@ class StrategyService:
 
     async def create_l1(self, data: StrategyL1CreateSchema) -> StrategyL1OutSchema:
         await self._require_maintainer()
-        await self._get_strategy_or_404(data.strategy_id, lock=True)
+        strategy = await self._get_strategy_or_404(data.strategy_id, lock=True)
+        await self._assert_year_writable(strategy.year)
         owner_name = await self._user_name_or_404(data.owner_id)
         leader_name = await self._user_name_or_404(data.leader_id)
         row = StrategyL1Model(
-            **data.model_dump(exclude={"owner_id", "leader_id"}),
+            **data.model_dump(exclude={"code", "owner_id", "leader_id"}),
+            code=data.code or await self._next_code("L1", strategy.year),
             owner_id=data.owner_id,
             owner_name=owner_name,
             leader_id=data.leader_id,
@@ -1319,6 +1620,7 @@ class StrategyService:
     async def update_l1(self, id: int, data: StrategyL1UpdateSchema) -> StrategyL1OutSchema:
         await self._require_maintainer()
         row = await self._get_l1_or_404(id, lock=True)
+        await self._assert_year_writable(await self._l1_year(row.id))
         payload = data.model_dump(exclude_unset=True)
         self._reject_null_patch(payload, "name", "status", "sort_order", "year", "strategy_id", "level1_id", "host_dept_ids", "contract_dept_ids")
         if "strategy_id" in payload and payload["strategy_id"] != row.strategy_id:
@@ -1332,6 +1634,7 @@ class StrategyService:
             row.leader_name = await self._user_name_or_404(payload["leader_id"])
         for field in (
             "strategy_id",
+            "code",
             "name",
             "measurement_dimension",
             "annual_target",
@@ -1360,6 +1663,7 @@ class StrategyService:
     async def delete_l1(self, id: int) -> None:
         await self._require_maintainer()
         row = await self._get_l1_or_404(id, lock=True)
+        await self._assert_year_writable(await self._l1_year(row.id))
         children = await self.db.scalar(
             select(func.count(StrategyL2Model.id)).where(
                 StrategyL2Model.level1_id == row.id,
@@ -1374,9 +1678,12 @@ class StrategyService:
     async def create_l2(self, data: StrategyL2CreateSchema) -> StrategyL2OutSchema:
         await self._require_maintainer()
         await self._get_l1_or_404(data.level1_id, lock=True)
+        year = await self._l1_year(data.level1_id)
+        await self._assert_year_writable(year)
         await self._validate_strategy_index(data.index_id)
         row = StrategyL2Model(
-            **data.model_dump(exclude={"host_dept_ids", "contract_dept_ids"}),
+            **data.model_dump(exclude={"code", "host_dept_ids", "contract_dept_ids"}),
+            code=data.code or await self._next_code("L2", year),
             created_id=self.auth.user.id,
             updated_id=self.auth.user.id,
         )
@@ -1390,6 +1697,7 @@ class StrategyService:
     async def update_l2(self, id: int, data: StrategyL2UpdateSchema) -> StrategyL2OutSchema:
         await self._require_maintainer()
         row = await self._get_l2_or_404(id, lock=True)
+        await self._assert_year_writable(await self._l1_year(row.level1_id))
         payload = data.model_dump(exclude_unset=True)
         self._reject_null_patch(payload, "name", "status", "sort_order", "year", "strategy_id", "level1_id", "host_dept_ids", "contract_dept_ids")
         if "level1_id" in payload and payload["level1_id"] != row.level1_id:
@@ -1403,37 +1711,13 @@ class StrategyService:
                     raise CustomException(msg="二级策略不可跨年度转移", code=RET.CONFLICT.code)
         if "index_id" in payload and payload["index_id"] != row.index_id:
             await self._validate_strategy_index(payload["index_id"])
-        changed = False
-        for field in (
-            "level1_id",
-            "index_id",
-            "name",
-            "annual_target",
-            "q1_target",
-            "q2_target",
-            "q3_target",
-            "q4_target",
-            "measurement_dimension",
-            "sort_order",
-            "status",
-        ):
-            if field in payload and getattr(row, field) != payload[field]:
-                setattr(row, field, payload[field])
-                changed = True
-        if "host_dept_ids" in payload or "contract_dept_ids" in payload:
-            current = await self._l2_dept_ids(row.id)
-            host_ids = payload["host_dept_ids"] if "host_dept_ids" in payload else current[DEPT_RELATION_HOST]
-            contract_ids = (
-                payload["contract_dept_ids"] if "contract_dept_ids" in payload else current[DEPT_RELATION_CONTRACT]
-            )
-            if (
-                set(host_ids) != set(current[DEPT_RELATION_HOST])
-                or set(contract_ids) != set(current[DEPT_RELATION_CONTRACT])
-            ):
-                await self._sync_l2_depts(row, host_ids, contract_ids)
-                changed = True
+        changed = await self._apply_l2(
+            row,
+            {field: payload[field] for field in L2_EDITABLE_FIELDS if field in payload},
+            payload.get("host_dept_ids"),
+            payload.get("contract_dept_ids"),
+        )
         if changed:
-            row.version += 1
             row.updated_id = self.auth.user.id
         await self._flush_strategy()
         await self.db.refresh(row)
@@ -1442,6 +1726,9 @@ class StrategyService:
     async def delete_l2(self, id: int) -> None:
         await self._require_maintainer()
         row = await self._get_l2_or_404(id, lock=True)
+        await self._assert_year_writable(await self._l1_year(row.level1_id))
+        if (await self._l2_sync_map([row])).get(row.id):
+            raise CustomException(msg="该二级策略已同步至经营合约，不可删除", code=RET.CONFLICT.code)
         self._soft_delete(row)
         await self._flush_strategy()
 
@@ -1462,7 +1749,38 @@ class StrategyService:
         out = StrategyL2OutSchema.model_validate(row)
         out.depts = (await self._l2_dept_map([row.id])).get(row.id, [])
         out.index = (await self._l2_index_map([row.id])).get(row.id)
+        out.synced_periods = (await self._l2_sync_map([row])).get(row.id, [])
         return out
+
+    async def _apply_l2(
+        self,
+        row: StrategyL2Model,
+        values: dict[str, Any],
+        host_ids: list[int] | None,
+        contract_ids: list[int] | None,
+    ) -> bool:
+        """写入二级策略字段与承接部门（提交哪一侧就全量替换哪一侧）；返回是否有变更。
+
+        有变更时策略版本 +1，合约模块按 `uuid + version` 识别引用内容变化。
+        """
+        changed = False
+        for name, value in values.items():
+            if getattr(row, name) != value:
+                setattr(row, name, value)
+                changed = True
+        if host_ids is not None or contract_ids is not None:
+            current = await self._l2_dept_ids(row.id)
+            host = host_ids if host_ids is not None else current[DEPT_RELATION_HOST]
+            contract = contract_ids if contract_ids is not None else current[DEPT_RELATION_CONTRACT]
+            if (
+                set(host) != set(current[DEPT_RELATION_HOST])
+                or set(contract) != set(current[DEPT_RELATION_CONTRACT])
+            ):
+                await self._sync_l2_depts(row, host, contract)
+                changed = True
+        if changed:
+            row.version += 1
+        return changed
 
     async def _l2_dept_ids(self, l2_id: int) -> dict[str, list[int]]:
         rows = (
@@ -1553,6 +1871,454 @@ class StrategyService:
         if user is None:
             raise CustomException(msg="所选人员不存在", code=RET.NOT_FOUND.code)
         return user.name
+
+    # ==================== 年度生命周期：一键导入 / 复制上年 / 同步经营合约 ====================
+
+    async def import_check(self, data: StrategyImportSchema) -> StrategyImportCheckOut:
+        """导入前校验预览：逐行给出新增 / 更新 / 异常，不写库。"""
+        await self._require_strategy_manager()
+        await self._assert_year_writable(data.year)
+        plan = await self._import_plan(data)
+        return StrategyImportCheckOut(
+            year=data.year,
+            valid=not any(row.action == "error" for row in plan.results),
+            rows=plan.results,
+        )
+
+    async def import_strategy(self, data: StrategyImportSchema) -> StrategyImportResultOut:
+        """三表联动导入：按编号新增或更新，同一事务内写入三张主表。"""
+        await self._require_strategy_manager()
+        await self._assert_year_writable(data.year)
+        plan = await self._import_plan(data)
+        errors = [row.message for row in plan.results if row.action == "error"]
+        if errors:
+            suffix = f" 等 {len(errors)} 处异常" if len(errors) > 5 else ""
+            raise CustomException(msg="；".join(errors[:5]) + suffix, code=RET.PARAMERR.code)
+
+        user_id = self.auth.user.id
+        created, updated = StrategyImportCounts(), StrategyImportCounts()
+        for item, row, leader_id, leader_name in plan.strategy_items:
+            if row is None:
+                row = StrategyModel(
+                    code=item.code, name=item.name, year=data.year, overview=item.overview,
+                    leader_id=leader_id, leader_name=leader_name, created_id=user_id, updated_id=user_id,
+                )
+                self.db.add(row)
+                created.strategy += 1
+            else:
+                row.name, row.overview = item.name, item.overview
+                row.leader_id, row.leader_name = leader_id, leader_name
+                row.updated_id = user_id
+                updated.strategy += 1
+            plan.strategies[item.code] = row
+        await self._flush_strategy()
+
+        for item, row, strategy_code, owner_id, owner_name in plan.level1_items:
+            values = {
+                "strategy_id": plan.strategies[strategy_code].id,
+                "name": item.name,
+                "annual_target": item.annual_target,
+                "q1_target": item.q1_target,
+                "q2_target": item.q2_target,
+                "q3_target": item.q3_target,
+                "q4_target": item.q4_target,
+                "owner_id": owner_id,
+                "owner_name": owner_name,
+            }
+            if row is None:
+                row = StrategyL1Model(code=item.code, created_id=user_id, updated_id=user_id, **values)
+                self.db.add(row)
+                created.level1 += 1
+            else:
+                for name, value in values.items():
+                    setattr(row, name, value)
+                row.updated_id = user_id
+                updated.level1 += 1
+            plan.level1[item.code] = row
+        await self._flush_strategy()
+
+        new_l2: list[tuple[StrategyL2Model, list[int]]] = []
+        for item, row, level1_code, index_id, dept_ids in plan.level2_items:
+            values = {
+                "level1_id": plan.level1[level1_code].id,
+                "index_id": index_id,
+                "name": item.name,
+                "annual_target": item.annual_target,
+                "q1_target": item.q1_target,
+                "q2_target": item.q2_target,
+                "q3_target": item.q3_target,
+                "q4_target": item.q4_target,
+            }
+            if row is None:
+                row = StrategyL2Model(code=item.code, created_id=user_id, updated_id=user_id, **values)
+                self.db.add(row)
+                created.level2 += 1
+                new_l2.append((row, dept_ids))
+            else:
+                if await self._apply_l2(row, values, dept_ids, dept_ids):
+                    row.updated_id = user_id
+                updated.level2 += 1
+        await self._flush_strategy()
+        for row, dept_ids in new_l2:
+            await self._sync_l2_depts(row, dept_ids, dept_ids)
+        await self._flush_strategy()
+        return StrategyImportResultOut(year=data.year, created=created, updated=updated)
+
+    async def _import_plan(self, data: StrategyImportSchema) -> _ImportPlan:
+        """校验导入数据并解析人员 / 部门 / 指标引用；异常只记录到逐行结果里，不抛错。"""
+        year = data.year
+        results: list[StrategyImportRowResult] = []
+
+        def record(sheet: ImportSheet, item: Any, action: ImportAction, message: str | None = None) -> None:
+            results.append(StrategyImportRowResult(
+                sheet=sheet, row=item.row, code=item.code, name=item.name, action=action, message=message,
+            ))
+
+        strategies = {
+            row.code: row
+            for row in (await self.db.scalars(select(StrategyModel).where(
+                StrategyModel.year == year, StrategyModel.is_deleted.is_(False), StrategyModel.code.is_not(None),
+            ))).all()
+        }
+        level1, ambiguous_l1 = rows_by_code(list((await self.db.scalars(
+            select(StrategyL1Model)
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .where(StrategyModel.year == year, StrategyL1Model.is_deleted.is_(False), StrategyL1Model.code.is_not(None))
+        )).all()))
+        level2, ambiguous_l2 = rows_by_code(list((await self.db.scalars(
+            select(StrategyL2Model)
+            .join(StrategyL1Model, StrategyL1Model.id == StrategyL2Model.level1_id)
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .where(StrategyModel.year == year, StrategyL2Model.is_deleted.is_(False), StrategyL2Model.code.is_not(None))
+        )).all()))
+
+        person_names = {item.leader_name for item in data.strategies if item.leader_name} | {
+            item.owner_name for item in data.level1 if item.owner_name
+        }
+        users: dict[str, list[int]] = defaultdict(list)
+        if person_names:
+            for user_id, name in (await self.db.execute(
+                select(UserModel.id, UserModel.name).where(
+                    UserModel.name.in_(person_names), UserModel.is_deleted.is_(False), UserModel.status == 0,
+                )
+            )).all():
+                users[name].append(user_id)
+        dept_names = {name for item in data.level2 for name in item.dept_names}
+        depts: dict[str, int] = {}
+        if dept_names:
+            depts = dict((await self.db.execute(
+                select(DeptModel.name, DeptModel.id)
+                .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
+                .where(DeptModel.name.in_(dept_names), DeptModel.is_deleted.is_(False), DeptModel.status == 0)
+            )).all())
+        indicator_codes = {item.indicator_code for item in data.level2 if item.indicator_code}
+        indexes: dict[str, int] = {}
+        if indicator_codes:
+            indexes = dict((await self.db.execute(
+                select(IndexLibraryModel.code, IndexLibraryModel.id).where(
+                    IndexLibraryModel.code.in_(indicator_codes), IndexLibraryModel.index_type == INDEX_TYPE_STRATEGY,
+                    *usable_index_conditions(datetime.now(UTC)),
+                )
+            )).all())
+
+        def person(name: str | None) -> tuple[int | None, str | None, str | None]:
+            """姓名 → (用户ID, 姓名, 错误原因)。"""
+            if not name:
+                return None, None, None
+            ids = users.get(name, [])
+            if not ids:
+                return None, None, f"人员「{name}」不存在或已停用"
+            if len(ids) > 1:
+                return None, None, f"人员「{name}」存在多名同名用户，无法唯一定位"
+            return ids[0], name, None
+
+        seen: dict[ImportSheet, set[str]] = {"strategy": set(), "level1": set(), "level2": set()}
+        file_codes = {
+            "strategy": {item.code for item in data.strategies if item.code},
+            "level1": {item.code for item in data.level1 if item.code},
+            "level2": {item.code for item in data.level2 if item.code},
+        }
+        strategy_items: list[tuple[StrategyImportStrategyItem, StrategyModel | None, int | None, str | None]] = []
+        level1_items: list[tuple[StrategyImportL1Item, StrategyL1Model | None, str, int | None, str | None]] = []
+        level2_items: list[tuple[StrategyImportL2Item, StrategyL2Model | None, str, int | None, list[int]]] = []
+
+        for item in data.strategies:
+            leader_id, leader_name, error = person(item.leader_name)
+            if not item.code:
+                error = error or "战略编号不能为空"
+            elif not item.name:
+                error = error or "公司战略名称不能为空"
+            elif item.year is not None and item.year != year:
+                error = error or f"年度须为 {year}"
+            elif item.code in seen["strategy"]:
+                error = error or "战略编号在导入文件中重复"
+            if error:
+                record("strategy", item, "error", error)
+                continue
+            seen["strategy"].add(item.code)
+            existing = strategies.get(item.code)
+            record("strategy", item, "update" if existing else "create")
+            strategy_items.append((item, existing, leader_id, leader_name))
+
+        for item in data.level1:
+            owner_id, owner_name, error = person(item.owner_name)
+            if not item.code:
+                error = error or "一级策略编号不能为空"
+            elif not item.name:
+                error = error or "一级策略名称不能为空"
+            elif item.code in seen["level1"]:
+                error = error or "一级策略编号在导入文件中重复"
+            elif item.code in ambiguous_l1:
+                error = error or "一级策略编号在现有数据中重复，无法定位"
+            elif not item.strategy_code:
+                error = error or "所属战略编号不能为空"
+            elif item.strategy_code not in strategies and item.strategy_code not in file_codes["strategy"]:
+                error = error or f"所属战略编号「{item.strategy_code}」不存在"
+            if error:
+                record("level1", item, "error", error)
+                continue
+            seen["level1"].add(item.code)
+            existing = level1.get(item.code)
+            record("level1", item, "update" if existing else "create")
+            level1_items.append((item, existing, item.strategy_code, owner_id, owner_name))
+
+        for item in data.level2:
+            error = None
+            if not item.code:
+                error = "二级策略编号不能为空"
+            elif not item.name:
+                error = "二级策略名称不能为空"
+            elif item.code in seen["level2"]:
+                error = "二级策略编号在导入文件中重复"
+            elif item.code in ambiguous_l2:
+                error = "二级策略编号在现有数据中重复，无法定位"
+            elif not item.level1_code:
+                error = "上级一级策略编号不能为空"
+            elif item.level1_code not in level1 and item.level1_code not in file_codes["level1"]:
+                error = f"上级一级策略编号「{item.level1_code}」不存在"
+            elif not item.dept_names:
+                error = "承接部门不能为空"
+            else:
+                missing = [name for name in item.dept_names if name not in depts]
+                if missing:
+                    error = f"承接部门不存在或未启用：{'、'.join(missing)}"
+            index_id = None
+            if not error and item.indicator_code:
+                index_id = indexes.get(item.indicator_code)
+                if index_id is None:
+                    error = f"指标编号「{item.indicator_code}」不在已生效的战略指标库中"
+            if error:
+                record("level2", item, "error", error)
+                continue
+            seen["level2"].add(item.code)
+            existing = level2.get(item.code)
+            record("level2", item, "update" if existing else "create")
+            level2_items.append((
+                item, existing, item.level1_code, index_id,
+                [depts[name] for name in dict.fromkeys(item.dept_names)],
+            ))
+
+        return _ImportPlan(
+            results=results, strategies=strategies, level1=level1,
+            strategy_items=strategy_items, level1_items=level1_items, level2_items=level2_items,
+        )
+
+    async def clone_year(self, data: StrategyCloneSchema) -> StrategyCloneResultOut:
+        """把源年度的三层战略树（含年度与 Q1–Q4 目标）克隆到空的新年度，并重新生成编号。
+
+        新年度的二级策略没有合约目标行，P5 同步状态与季度监控进度自然回到初始。
+        """
+        await self._require_strategy_manager()
+        await self._assert_year_writable(data.target_year)
+        if data.source_year == data.target_year:
+            raise CustomException(msg="源年度与目标年度不能相同", code=RET.PARAMERR.code)
+        if await self.db.scalar(select(func.count(StrategyModel.id)).where(
+            StrategyModel.year == data.target_year, StrategyModel.is_deleted.is_(False),
+        )):
+            raise CustomException(msg="目标年度已存在战略数据，无法重复初始化", code=RET.CONFLICT.code)
+        source = await self.tree(StrategyTreeQueryParam(year=data.source_year, level="full"))
+        if not source:
+            raise CustomException(msg="源年度没有可克隆的战略", code=RET.NOT_FOUND.code)
+
+        user_id = self.auth.user.id
+        suffix = f"{data.target_year % 100:02d}"
+        l1_nodes: list[tuple[StrategyModel, Any]] = []
+        l2_nodes: list[tuple[StrategyL1Model, Any]] = []
+        for seq, node in enumerate(source, start=1):
+            strategy = StrategyModel(
+                year=data.target_year, code=f"S-{suffix}-{seq:02d}", name=node.name, theme=node.theme,
+                overview=node.overview, leader_id=node.leader_id, leader_name=node.leader_name,
+                sort_order=node.sort_order, status=node.status, created_id=user_id, updated_id=user_id,
+            )
+            self.db.add(strategy)
+            l1_nodes.extend((strategy, child) for child in node.children)
+        await self._flush_strategy()
+
+        for seq, (strategy, node) in enumerate(l1_nodes, start=1):
+            row = StrategyL1Model(
+                strategy_id=strategy.id, code=f"L1-{suffix}-{seq:02d}", name=node.name,
+                measurement_dimension=node.measurement_dimension, annual_target=node.annual_target,
+                q1_target=node.q1_target, q2_target=node.q2_target, q3_target=node.q3_target, q4_target=node.q4_target,
+                owner_id=node.owner_id, owner_name=node.owner_name, leader_id=node.leader_id, leader_name=node.leader_name,
+                sort_order=node.sort_order, status=node.status, created_id=user_id, updated_id=user_id,
+            )
+            self.db.add(row)
+            l2_nodes.extend((row, child) for child in node.children)
+        await self._flush_strategy()
+
+        new_l2: list[tuple[StrategyL2Model, list[int], list[int]]] = []
+        for seq, (l1, node) in enumerate(l2_nodes, start=1):
+            row = StrategyL2Model(
+                level1_id=l1.id, code=f"L2-{suffix}-{seq:02d}", index_id=node.index_id, name=node.name,
+                annual_target=node.annual_target, q1_target=node.q1_target, q2_target=node.q2_target,
+                q3_target=node.q3_target, q4_target=node.q4_target, measurement_dimension=node.measurement_dimension,
+                sort_order=node.sort_order, status=node.status, created_id=user_id, updated_id=user_id,
+            )
+            self.db.add(row)
+            new_l2.append((
+                row,
+                [ref.dept_id for ref in node.depts if ref.relation == DEPT_RELATION_HOST],
+                [ref.dept_id for ref in node.depts if ref.relation == DEPT_RELATION_CONTRACT],
+            ))
+        await self._flush_strategy()
+        for row, host_ids, contract_ids in new_l2:
+            await self._sync_l2_depts(row, host_ids, contract_ids)
+        await self._flush_strategy()
+        return StrategyCloneResultOut(
+            source_year=data.source_year, target_year=data.target_year,
+            strategies=len(source), level1=len(l1_nodes), level2=len(l2_nodes),
+        )
+
+    async def sync_periods(self, year: int) -> list[StrategySyncPeriodOption]:
+        """年度内可用于同步的半年度合约周期（26H1 / 26H2）。"""
+        await self._require_strategy_manager()
+        periods = await self.db.scalars(select(PeriodModel).where(
+            PeriodModel.is_deleted.is_(False), PeriodModel.status == 0,
+        ).order_by(PeriodModel.start_date, PeriodModel.id))
+        options = []
+        for period in periods:
+            half, period_year = self._half_year(period)
+            if half is not None and period_year == year:
+                options.append(StrategySyncPeriodOption(period_code=period.period_code, name=period.name, half=half))
+        return options
+
+    async def sync_preview(self, year: int, period_code: str) -> StrategySyncPreviewOut:
+        """同步前预览：待同步条数、覆盖部门、新增 / 覆盖数与逐条明细。"""
+        await self._require_strategy_manager()
+        await self._assert_year_writable(year)
+        return (await self._sync_plan(year, period_code)).preview
+
+    async def sync_contracts(self, data: StrategySyncSchema) -> StrategySyncResultOut:
+        """把二级策略目标幂等写入各部门经营合约：H1 取 Q2 目标，H2 取年度目标。"""
+        await self._require_strategy_manager()
+        await self._assert_year_writable(data.year)
+        plan = await self._sync_plan(data.year, data.period_code)
+        if plan.preview.blocked:
+            raise CustomException(
+                msg=f"存在 {plan.preview.blocked} 条二级策略的目标值为空或超长，请修正后再同步",
+                code=RET.PARAMERR.code,
+            )
+
+        from app.modules.perf.contract.contract_service import SOURCE_STRATEGY, ContractService
+
+        contracts = ContractService(self.auth, self.db)
+        for dept_id, values in plan.values.items():
+            contract = await contracts._find_contract(dept_id=dept_id, period_id=plan.period.id, for_update=True)
+            if contract is None:
+                contract = await contracts._create_contract(dept=await self._get_dept_or_404(dept_id), period=plan.period)
+            # 复用合约侧的战略承接补齐逻辑：缺失行按同一字段口径新建；已有行只更新目标值，
+            # 不删旧建新，因此 item_uuid 与 strategy_level2_id 永久稳定。
+            for row in await contracts._ensure_strategy_targets(contract):
+                if row.source == SOURCE_STRATEGY and row.strategy_level2_id in values:
+                    row.annual_target = values[row.strategy_level2_id]
+        await self.db.flush()
+        return StrategySyncResultOut(
+            year=data.year, period_code=plan.preview.period_code, half=plan.preview.half,
+            created=plan.preview.created, updated=plan.preview.updated, skipped=plan.preview.skipped,
+        )
+
+    async def _sync_period(self, year: int, period_code: str) -> tuple[PeriodModel, Literal["H1", "H2"]]:
+        """定位目标合约周期并校验它与战略年度一致；只支持半年度周期（H1 / H2）。"""
+        period = await self.db.scalar(select(PeriodModel).where(
+            PeriodModel.period_code == period_code.strip(),
+            PeriodModel.is_deleted.is_(False), PeriodModel.status == 0,
+        ))
+        if period is None:
+            raise CustomException(msg="考核周期不存在或未启用", code=RET.NOT_FOUND.code)
+        half, period_year = self._half_year(period)
+        if half is None or period_year != year:
+            raise CustomException(msg="请选择与战略年度一致的半年度合约周期", code=RET.PARAMERR.code)
+        return period, half
+
+    @staticmethod
+    def _half_year(period: PeriodModel) -> tuple[Literal["H1", "H2"] | None, int | None]:
+        """周期 → (H1 / H2, 所属年度)；非半年度周期返回 (None, None)。"""
+        code = period.period_code.upper()
+        if not code.endswith(("H1", "H2")):
+            return None, None
+        year = period.start_date.year if period.start_date else (2000 + int(code[:2]) if code[:2].isdigit() else None)
+        return cast("Literal['H1', 'H2']", code[-2:]), year
+
+    async def _sync_plan(self, year: int, period_code: str) -> _SyncPlan:
+        """按部门承接关系生成同步计划；幂等键 = (年度, 合约周期, 部门, 二级策略)。"""
+        period, half = await self._sync_period(year, period_code)
+        from app.modules.perf.contract.contract_service import EDITABLE_STATUSES, SOURCE_STRATEGY
+
+        items: list[StrategySyncItem] = []
+        values: dict[int, dict[str, str | None]] = {}
+        for dept in await self.dept_options():
+            rows = (await self.db.execute(contract_strategy_rows(dept.value, dept.label, year))).all()
+            if not rows:
+                continue
+            contract = await self.db.scalar(select(ContractModel).where(
+                ContractModel.dept_id == dept.value, ContractModel.period_id == period.id,
+                ContractModel.is_deleted.is_(False),
+            ))
+            locked = contract is not None and (
+                contract.approval_status not in EDITABLE_STATUSES or contract.archived_at is not None
+            )
+            existing: set[str] = set()
+            if contract is not None and not locked:
+                existing = set(await self.db.scalars(select(ContractTargetModel.strategy_level2_id).where(
+                    ContractTargetModel.contract_id == contract.id,
+                    ContractTargetModel.source == SOURCE_STRATEGY,
+                    ContractTargetModel.is_deleted.is_(False),
+                )))
+            index_map = await self._l2_index_map([row.id for row, _ in rows])
+            for row, _level1_name in rows:
+                target = row.q2_target if half == "H1" else row.annual_target
+                action: SyncAction = "create"
+                message = None
+                if locked:
+                    action, message = "skip", "合约已提交审批或已归档，不覆盖目标"
+                elif half == "H1" and not (target or "").strip():
+                    action, message = "blocked", "Q2目标为空"
+                elif len(target or "") > CONTRACT_TARGET_MAX:
+                    action, message = "blocked", f"目标值超过 {CONTRACT_TARGET_MAX} 字，无法写入合约"
+                elif str(row.id) in existing or row.uuid in existing:
+                    action = "update"
+                index = index_map.get(row.id)
+                items.append(StrategySyncItem(
+                    strategy_l2_id=row.id, code=row.code, indicator_code=index.code if index else None,
+                    name=row.name, dept_id=dept.value, dept_name=dept.label, target_value=target,
+                    action=action, message=message,
+                ))
+                if action in ("create", "update"):
+                    # 数字 ID 与稳定 UUID 都可作为合约目标行的锚点（历史行按 UUID 写入）
+                    values.setdefault(dept.value, {}).update({str(row.id): target, row.uuid: target})
+
+        pending = [item for item in items if item.action != "skip"]
+        rule: Literal["q2_target", "annual_target"] = "q2_target" if half == "H1" else "annual_target"
+        preview = StrategySyncPreviewOut(
+            year=year, period_code=period.period_code, half=half, rule=rule,
+            total=len(pending), dept_count=len({item.dept_id for item in pending}),
+            created=sum(item.action == "create" for item in items),
+            updated=sum(item.action == "update" for item in items),
+            skipped=sum(item.action == "skip" for item in items),
+            blocked=sum(item.action == "blocked" for item in items),
+            items=items,
+        )
+        return _SyncPlan(period=period, preview=preview, values=values)
 
     # ==================== 战略支撑度（G1） ====================
 

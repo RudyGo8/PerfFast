@@ -18,6 +18,7 @@
 <script setup lang="ts">
 import * as XLSX from "xlsx";
 import type { UploadFile } from "element-plus";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaExcelImport" });
 
@@ -34,7 +35,7 @@ interface Props {
 
 withDefaults(defineProps<Props>(), {
   accept: ".xlsx, .xls",
-  buttonText: "导入 Excel",
+  buttonText: $t("shared.forms.importExcel"),
   loading: false,
   disabled: false,
 });

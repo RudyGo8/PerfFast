@@ -49,6 +49,7 @@ import { useTimeoutFn, useIntervalFn, useDateFormat } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 import { computed } from "vue";
 import { useSettingsStore } from "@stores";
+import { $t } from "@/locales";
 import { mittBus, formatToDate } from "@utils";
 import { festivalConfigList } from "@/config/modules/festival";
 import { buildBuiltinSolarFestivals } from "@/config/modules/festival.builtin";
@@ -123,12 +124,10 @@ export function useCeremony() {
     const w = new Date(dateStr).getDay();
     const isSat = w === 6;
     return {
-      name: isSat ? "周六愉快" : "周日愉快",
+      name: isSat ? $t("ceremony.saturday.name") : $t("ceremony.sunday.name"),
       date: dateStr,
       image: "",
-      scrollText: isSat
-        ? "🌤️ 周末到啦，适当放松，记得分支与构建状态也要照顾好～"
-        : "🌅 周日休整好，新一周迭代加油。",
+      scrollText: isSat ? $t("ceremony.saturday.text") : $t("ceremony.sunday.text"),
       skipFireworks: true,
       count: 3,
     };

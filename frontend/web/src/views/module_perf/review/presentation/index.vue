@@ -6,21 +6,59 @@
 -->
 <template>
   <div class="review-page presentation-page">
-    <div class="page-header">
-      <div>
-        <h1>
-          {{ t("module_perf.presentationScore.title") }}
-          <span class="role-pill" :class="isAdmin ? 'admin' : 'readonly'">
-            {{
-              isAdmin
-                ? t("module_perf.presentationScore.rolePillAdmin")
-                : t("module_perf.presentationScore.rolePillReadonly")
-            }}
-          </span>
-        </h1>
-        <p>{{ t("module_perf.presentationScore.desc") }}</p>
-      </div>
-      <div class="header-actions">
+    <FaSearchBar class="shrink-0" :items="searchItems" :show-search="false" :show-reset="false">
+      <template #period_code>
+        <ElSelect v-model="periodCode" :loading="optionsLoading">
+          <ElOption
+            v-for="item in periods"
+            :key="item.period_code"
+            :label="periodLabel(item)"
+            :value="item.period_code"
+          />
+        </ElSelect>
+      </template>
+      <template #org_type>
+        <ElSelect
+          v-model="orgType"
+          clearable
+          :placeholder="t('module_perf.presentationScore.filterOrgType')"
+        >
+          <ElOption
+            v-for="type in orgTypes"
+            :key="type.value"
+            :label="type.label"
+            :value="type.value"
+          />
+        </ElSelect>
+      </template>
+      <template #dept_id>
+        <ElSelect
+          v-model="deptId"
+          clearable
+          :placeholder="t('module_perf.presentationScore.filterOrg')"
+        >
+          <ElOption v-for="dept in depts" :key="dept.id" :label="dept.name" :value="dept.id" />
+        </ElSelect>
+      </template>
+      <template #keyword>
+        <ElInput
+          v-model="keyword"
+          clearable
+          :placeholder="t('module_perf.presentationScore.searchPlaceholder')"
+          @keyup.enter="loadAll"
+          @clear="loadAll"
+        />
+      </template>
+      <template #actions>
+        <span class="role-pill" :class="isAdmin ? 'admin' : 'readonly'">
+          {{
+            isAdmin
+              ? t("module_perf.presentationScore.rolePillAdmin")
+              : t("module_perf.presentationScore.rolePillReadonly")
+          }}
+        </span>
+        <FaInfoTip :content="t('module_perf.presentationScore.syncTip')" />
+
         <template v-if="isAdmin">
           <ElButton :icon="Upload" @click="importVisible = true">
             {{ t("module_perf.presentationScore.import") }}
@@ -46,66 +84,20 @@
         >
           {{ t("module_perf.presentationScore.exportReadonly") }}
         </ElButton>
-      </div>
-    </div>
+      </template>
+    </FaSearchBar>
 
     <div class="stats-grid">
       <FaStatsCard
         v-for="card in statCards"
         :key="card.key"
+        compact
         :title="card.title"
         :description="card.description"
         :value="card.value"
-        :style="{ '--review-value': card.color }"
+        :tone="card.tone"
       />
     </div>
-
-    <FaCard compact class="filter-card">
-      <div class="filter-bar">
-        <ElSelect
-          v-model="periodCode"
-          class="filter-select period-select"
-          :loading="optionsLoading"
-        >
-          <ElOption
-            v-for="item in periods"
-            :key="item.period_code"
-            :label="periodLabel(item)"
-            :value="item.period_code"
-          />
-        </ElSelect>
-        <ElSelect
-          v-model="orgType"
-          class="filter-select"
-          clearable
-          :placeholder="t('module_perf.presentationScore.filterOrgType')"
-        >
-          <ElOption
-            v-for="type in orgTypes"
-            :key="type.value"
-            :label="type.label"
-            :value="type.value"
-          />
-        </ElSelect>
-        <ElSelect
-          v-model="deptId"
-          class="filter-select wide"
-          clearable
-          :placeholder="t('module_perf.presentationScore.filterOrg')"
-        >
-          <ElOption v-for="dept in depts" :key="dept.id" :label="dept.name" :value="dept.id" />
-        </ElSelect>
-        <ElInput
-          v-model="keyword"
-          clearable
-          class="filter-search"
-          :placeholder="t('module_perf.presentationScore.searchPlaceholder')"
-          @keyup.enter="loadAll"
-          @clear="loadAll"
-        />
-        <span class="sync-tip">{{ t("module_perf.presentationScore.syncTip") }}</span>
-      </div>
-    </FaCard>
 
     <FaCard class="table-card">
       <div v-loading="loading" class="table-wrap">
@@ -118,7 +110,7 @@
         <div v-else-if="!loading && list.length === 0" class="empty-cell">
           {{ t("module_perf.presentationScore.empty") }}
         </div>
-        <table v-else>
+        <FaMatrixTable v-else>
           <thead>
             <tr>
               <th>{{ t("module_perf.presentationScore.col.presenter") }}</th>
@@ -186,7 +178,7 @@
               </td>
             </tr>
           </tbody>
-        </table>
+        </FaMatrixTable>
       </div>
       <div class="table-footer">
         <span>{{ t("module_perf.presentationScore.tableFooter", { count: list.length }) }}</span>
@@ -393,7 +385,14 @@
             <b>{{ formatScore(detailItem.overall_avg_score) }}</b>
           </ElDescriptionsItem>
         </ElDescriptions>
-        <ElTable :data="detailRows(detailItem)" size="small" border>
+        <FaTable
+          disable-row-drag
+          empty-height="auto"
+          height="auto"
+          :data="detailRows(detailItem)"
+          size="small"
+          border
+        >
           <ElTableColumn
             prop="dimension"
             :label="t('module_perf.presentationScore.detail.dimension')"
@@ -411,7 +410,7 @@
             width="110"
             align="right"
           />
-        </ElTable>
+        </FaTable>
         <div class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.presentationScore.detail.formula") }}
         </div>
@@ -436,6 +435,7 @@
 import "../review-layout.scss";
 import FaCard from "@/components/cards/fa-card/index.vue";
 import FaStatsCard from "@/components/cards/fa-stats-card/index.vue";
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
 
 defineOptions({
   name: "ModulePerfPresentationScore",
@@ -457,6 +457,7 @@ import PerfReviewAPI, {
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { orgTypeLabel } from "../org-type";
 import { useReviewOptions } from "../useReviewOptions";
+import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -474,6 +475,12 @@ const periodCode = ref("");
 const orgType = ref("");
 const deptId = ref<number>();
 const keyword = ref("");
+const searchItems = computed<SearchFormItem[]>(() => [
+  { key: "period_code", label: t("module_perf.presentationScore.filterPeriod") },
+  { key: "org_type", label: t("module_perf.presentationScore.form.orgType") },
+  { key: "dept_id", label: t("module_perf.presentationScore.col.org") },
+  { key: "keyword", label: t("module_perf.presentationScore.keywordLabel") },
+]);
 const initialized = ref(false);
 const list = ref<PerfPresentationScoreItem[]>([]);
 const stats = ref<PerfPresentationStats>({
@@ -542,21 +549,20 @@ const statCards = computed(() => [
     title: t("module_perf.presentationScore.statTotal"),
     value: stats.value.total_orgs,
     description: t("module_perf.presentationScore.statTotalHint"),
-    color: "",
   },
   {
     key: "recorded",
     title: t("module_perf.presentationScore.statRecorded"),
     value: stats.value.recorded,
     description: t("module_perf.presentationScore.statRecordedRate", { rate: recordRate.value }),
-    color: "var(--review-green)",
+    tone: "success" as const,
   },
   {
     key: "average",
     title: t("module_perf.presentationScore.statAverage"),
     value: formatScore(stats.value.average_score),
     description: t("module_perf.presentationScore.statAverageHint"),
-    color: "var(--review-blue)",
+    tone: "primary" as const,
   },
   {
     key: "missing",
@@ -566,7 +572,7 @@ const statCards = computed(() => [
       stats.value.missing > 0
         ? t("module_perf.presentationScore.statMissingPending")
         : t("module_perf.presentationScore.statMissingDone"),
-    color: stats.value.missing > 0 ? "var(--review-amber)" : "var(--review-green)",
+    tone: stats.value.missing > 0 ? ("warning" as const) : ("success" as const),
   },
 ]);
 
@@ -675,7 +681,7 @@ function handleDownloadTemplate() {
   const sheet = XLSX.utils.aoa_to_sheet(rows);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "述职得分");
-  XLSX.writeFile(book, "述职得分导入模板.xlsx");
+  XLSX.writeFile(book, t("module_perf.presentationScore.templateFileName"));
 }
 
 async function loadList() {
@@ -780,7 +786,10 @@ async function handleExport() {
       keyword: keyword.value || undefined,
     });
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-    download.saveAs(new Blob([res.data]), `述职情况汇总_${stamp}.xlsx`);
+    download.saveAs(
+      new Blob([res.data]),
+      t("module_perf.presentationScore.exportFileName", { stamp })
+    );
     ElMessage.success(t("module_perf.presentationScore.exportSuccess"));
   } catch {
     ElMessage.error(t("module_perf.presentationScore.exportFailed"));
@@ -809,33 +818,9 @@ watch(keyword, () => {
 </script>
 
 <style scoped>
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
-.page-header h1 {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.page-header p {
-  max-width: 1100px;
-  margin: 2px 0 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary, #909399);
-}
-
 .role-pill {
   padding: 2px 8px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   border-radius: 999px;
 }
@@ -850,66 +835,12 @@ watch(keyword, () => {
   background: var(--review-muted);
 }
 
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.filter-select {
-  width: 170px;
-}
-
-.period-select {
-  width: 210px;
-}
-
-.filter-select.wide {
-  width: 220px;
-}
-
-.filter-search {
-  width: 220px;
-}
-
-.sync-tip {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--el-text-color-secondary, #909399);
-}
-
 .table-card {
   overflow: hidden;
 }
 
 .table-wrap {
   overflow-x: auto;
-}
-
-table {
-  width: 100%;
-  font-size: 13px;
-  border-collapse: collapse;
-}
-
-th {
-  padding: 10px;
-  font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  text-align: left;
-  white-space: nowrap;
-  background: var(--review-header);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
-}
-
-td {
-  padding: 10px;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-tbody tr:hover td {
-  background: var(--review-header);
 }
 
 tbody tr.pending-row td {
@@ -929,14 +860,14 @@ tbody tr.pending-row td {
 }
 
 .avg-col strong {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   color: var(--review-blue);
 }
 
 .org-chip {
   display: inline-block;
   padding: 1px 7px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-regular);
   white-space: nowrap;
   background: var(--review-muted);
@@ -947,7 +878,7 @@ tbody tr.pending-row td {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #606266);
   white-space: nowrap;
 }
@@ -968,7 +899,7 @@ tbody tr.pending-row td {
   gap: 12px;
   justify-content: space-between;
   padding: 9px 14px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary, #909399);
   background: var(--review-header);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
@@ -1023,12 +954,12 @@ tbody tr.pending-row td {
 
 .formula {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   color: var(--review-blue);
 }
 
 .auto-avg-value {
-  font-size: 24px;
+  font-size: var(--font-size-h1);
   font-weight: 700;
   color: var(--review-blue);
 }
@@ -1036,7 +967,7 @@ tbody tr.pending-row td {
 .tag {
   display: inline-block;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 500;
   border-radius: 4px;
 }
@@ -1044,11 +975,5 @@ tbody tr.pending-row td {
 .tag-wait {
   color: var(--review-amber);
   background: var(--review-amber-bg);
-}
-
-@media (width <= 1200px) {
-  .sync-tip {
-    margin-left: 0;
-  }
 }
 </style>

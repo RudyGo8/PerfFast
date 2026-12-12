@@ -66,7 +66,14 @@
         </ElDescriptions>
         <div v-for="group in groups" :key="group.key" class="mb-3">
           <div class="mb-1 text-body font-medium">{{ metricLabel(group.key) }}</div>
-          <ElTable :data="groupRows(group.value)" size="small" border>
+          <FaTable
+            disable-row-drag
+            empty-height="auto"
+            height="auto"
+            :data="groupRows(group.value)"
+            size="small"
+            border
+          >
             <ElTableColumn
               prop="name"
               :label="t('module_perf.dataCenter.snapshot.metrics')"
@@ -78,7 +85,7 @@
               width="120"
               align="right"
             />
-          </ElTable>
+          </FaTable>
         </div>
       </section>
 
@@ -91,7 +98,15 @@
           :image-size="56"
           :description="t('module_perf.dataCenter.snapshot.diffEmpty')"
         />
-        <ElTable v-else :data="snapshot.diff_json" size="small" border>
+        <FaTable
+          disable-row-drag
+          empty-height="auto"
+          height="auto"
+          v-else
+          :data="snapshot.diff_json"
+          size="small"
+          border
+        >
           <ElTableColumn
             prop="key"
             :label="t('module_perf.dataCenter.snapshot.metrics')"
@@ -117,7 +132,7 @@
           >
             <template #default="{ row }">{{ row.delta == null ? "—" : row.delta }}</template>
           </ElTableColumn>
-        </ElTable>
+        </FaTable>
       </section>
     </template>
   </FaDrawer>

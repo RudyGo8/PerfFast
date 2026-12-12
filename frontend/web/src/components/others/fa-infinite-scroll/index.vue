@@ -24,6 +24,7 @@
 
 <script setup lang="ts">
 import { Loading } from "@element-plus/icons-vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaInfiniteScroll" });
 
@@ -54,7 +55,7 @@ withDefaults(defineProps<Props>(), {
   loading: false,
   noMore: false,
   showNoMore: true,
-  noMoreText: "没有更多了",
+  noMoreText: $t("shared.others.infinite.noMore"),
 });
 
 interface Emits {

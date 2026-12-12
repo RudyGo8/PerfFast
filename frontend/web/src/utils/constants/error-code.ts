@@ -1,10 +1,12 @@
 /** Error code map (flattened). */
 
+import { $t } from "@/locales";
+
 const errorCode: Record<string, string> = {
-  "401": "认证失败，无法访问系统资源",
-  "403": "当前操作没有权限",
-  "404": "访问资源不存在",
-  default: "系统未知错误，请反馈给管理员",
+  "401": $t("shared.utils.errorCode.unauthorized"),
+  "403": $t("shared.utils.errorCode.forbidden"),
+  "404": $t("shared.utils.errorCode.notFound"),
+  default: $t("shared.utils.errorCode.unknown"),
 };
 
 export default errorCode;

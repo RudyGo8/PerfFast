@@ -187,4 +187,12 @@ class EditorAuthModel(ModelMixin, UserMixin):
         nullable=True,
         comment="授权操作人ID",
     )
-    status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="状态（0:启用 1:停用）")
+    mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="inherit", comment="授权方式（custom 自定义权限 / inherit 同被考核人编辑权限）"
+    )
+    custom_perms: Mapped[list | None] = mapped_column(
+        JSONType, default=list, nullable=True, comment="自定义可编辑权限范围（指标类型，inherit 时为空）"
+    )
+    status: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, comment="状态（0:生效 1:手动停用 2:调岗/离职自动失效）"
+    )

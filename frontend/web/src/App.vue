@@ -26,6 +26,7 @@ import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { router } from "@/router";
 import { ElNotification } from "element-plus";
 
+const { t } = useI18n();
 const appStore = useAppStore();
 const { width } = useWindowSize();
 
@@ -103,15 +104,15 @@ window.addEventListener("keydown", handleGlobalKeydown);
 
 const handleOffline = () => {
   ElNotification({
-    title: "网络已断开",
-    message: "请检查您的网络连接",
+    title: t("shared.layouts.networkOffline"),
+    message: t("shared.layouts.networkOfflineHint"),
     type: "error",
     duration: 0,
   });
 };
 
 const handleOnline = () => {
-  ElMessage.success("网络已恢复");
+  ElMessage.success(t("shared.layouts.networkOnline"));
 };
 
 onMounted(() => {
@@ -138,7 +139,7 @@ onErrorCaptured((err, _instance, info) => {
   // 开发环境弹窗提示，生产环境静默上报
   if (import.meta.env.DEV) {
     ElNotification({
-      title: "组件渲染异常",
+      title: t("shared.layouts.renderError"),
       message: `${info}: ${err instanceof Error ? err.message : String(err)}`,
       type: "error",
       duration: 5000,

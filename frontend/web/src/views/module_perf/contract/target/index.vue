@@ -2,45 +2,45 @@
   <div class="fa-full-height" style="flex: 1 0 auto">
     <!-- 整页按内容撑高、由 #app-content 滚动：底部操作栏才能随滚动固定在视口底部 -->
     <!-- 顶部基础信息条：标签与取值左右排列（1207 原型口径），窄屏自动折行 -->
-    <ElCard class="fa-card-xs mt-0 shrink-0" :body-style="{ padding: '10px 16px' }">
-      <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.period") }}
-          </span>
-          <ElSelect
-            v-model="periodId"
-            filterable
-            style="width: 11.5rem"
-            :placeholder="t('module_perf.contractTarget.period')"
-          >
-            <ElOption
-              v-for="item in options.periods"
-              :key="item.id"
-              :label="`${item.period_code} · ${item.name}`"
-              :value="item.id"
-            />
-          </ElSelect>
-        </div>
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.dept") }}
-          </span>
-          <ElSelect
-            v-model="deptId"
-            filterable
-            style="width: 10.5rem"
-            :disabled="options.depts.length <= 1"
-            :placeholder="t('module_perf.contractTarget.dept')"
-          >
-            <ElOption
-              v-for="item in options.depts"
-              :key="item.dept_id"
-              :label="item.dept_name"
-              :value="item.dept_id"
-            />
-          </ElSelect>
-        </div>
+    <FaSearchBar
+      :items="[
+        { key: 'period', label: t('module_perf.contractTarget.period') },
+        { key: 'dept', label: t('module_perf.contractTarget.dept') },
+      ]"
+      :show-search="false"
+      :show-reset="false"
+      :show-expand="false"
+    >
+      <template #period>
+        <ElSelect
+          v-model="periodId"
+          filterable
+          :placeholder="t('module_perf.contractTarget.period')"
+        >
+          <ElOption
+            v-for="item in options.periods"
+            :key="item.id"
+            :label="`${item.period_code} · ${item.name}`"
+            :value="item.id"
+          />
+        </ElSelect>
+      </template>
+      <template #dept>
+        <ElSelect
+          v-model="deptId"
+          filterable
+          :disabled="options.depts.length <= 1"
+          :placeholder="t('module_perf.contractTarget.dept')"
+        >
+          <ElOption
+            v-for="item in options.depts"
+            :key="item.dept_id"
+            :label="item.dept_name"
+            :value="item.dept_id"
+          />
+        </ElSelect>
+      </template>
+      <template #extra>
         <div class="flex min-w-0 items-center gap-2">
           <span class="shrink-0 text-sm text-(--el-text-color-secondary)">
             {{ t("module_perf.contractTarget.emt") }}
@@ -71,9 +71,8 @@
             </ElTag>
           </div>
         </div>
-      </div>
-    </ElCard>
-
+      </template>
+    </FaSearchBar>
     <ElAlert v-if="rejectNotice" class="mt-3 shrink-0" type="error" :closable="false" show-icon>
       <template #title>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -103,7 +102,7 @@
       </div>
     </div>
 
-    <ElCard class="mt-3 shrink-0" :body-style="{ padding: '0 0 16px' }">
+    <FaCard class="mt-3 shrink-0">
       <!-- 卡片头：标题 / 共 N 项 -->
       <div class="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
         <b class="text-sm">{{ t("module_perf.contractTarget.targetsTitle") }}</b>
@@ -140,12 +139,9 @@
         >
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
-        <ElButton
-          :icon="MagicStick"
-          :disabled="!deptId || !periodId"
-          @click="aiPanel.visible = true"
-        >
-          {{ t("module_perf.contractTarget.aiAssistant") }}
+        <ElButton :disabled="!deptId || !periodId" @click="aiPanel.visible = true">
+          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"><AgentAvatar scene="embedded" /></span>
+          <span>{{ t("module_perf.contractTarget.aiAssistant") }}</span>
         </ElButton>
       </div>
 
@@ -371,7 +367,7 @@
           </ElTableColumn>
         </FaTable>
       </div>
-    </ElCard>
+    </FaCard>
 
     <FaSummaryBar class="mt-3" :sticky="canSaveDraft || canSubmit || canSubmitSection">
       <div v-if="fieldVisible('weight')">
@@ -410,7 +406,7 @@
           {{ t("module_perf.contractTarget.saveDraft") }}
         </ElButton>
         <!-- 财务/人力BP/战略管理：提交本人负责的部分给乙方，不直接进审批流 -->
-        <ElTooltip
+        <FaInfoTip
           v-if="canSubmitSection"
           :content="t('module_perf.contractTarget.sectionSubmitTip')"
           placement="top"
@@ -423,7 +419,7 @@
           >
             {{ t("module_perf.contractTarget.sectionSubmit") }}
           </ElButton>
-        </ElTooltip>
+        </FaInfoTip>
         <ElButton
           v-if="canSubmit"
           type="primary"
@@ -457,34 +453,50 @@
     </FaDrawer>
 
     <!-- 指标库选择（右侧抽屉）：本部门推荐应用组织 + 全公司通用，支持类型筛选、关键词检索与分页 -->
-    <ElDrawer
+    <FaDrawer
       v-model="library.visible"
       :title="t('module_perf.contractTarget.libraryTitle')"
       size="900px"
       append-to-body
       destroy-on-close
     >
-      <div class="mb-3 flex flex-wrap items-center gap-2">
-        <ElSelect
-          v-model="library.indexType"
-          style="width: 12rem"
-          clearable
-          :placeholder="t('module_perf.contractTarget.libraryType')"
-        >
-          <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
-        </ElSelect>
-        <ElInput
-          v-model="library.keyword"
-          style="width: 16rem"
-          clearable
-          :placeholder="t('module_perf.contractTarget.librarySearch')"
-          @keyup.enter="loadLibrary"
-        />
-        <ElButton type="primary" plain @click="loadLibrary">{{
-          t("module_perf.contractTarget.search")
-        }}</ElButton>
-      </div>
-      <ElTable
+      <FaSearchBar
+        bare
+        class="mb-3"
+        :items="[
+          { key: 'indexType', label: t('module_perf.contractTarget.libraryType') },
+          { key: 'keyword', label: t('table.searchBar.keyword') },
+        ]"
+        :show-search="false"
+        :show-reset="false"
+        :show-expand="false"
+      >
+        <template #indexType>
+          <ElSelect
+            v-model="library.indexType"
+            clearable
+            :placeholder="t('module_perf.contractTarget.libraryType')"
+          >
+            <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
+          </ElSelect>
+        </template>
+        <template #keyword>
+          <ElInput
+            v-model="library.keyword"
+            clearable
+            :placeholder="t('module_perf.contractTarget.librarySearch')"
+            @keyup.enter="loadLibrary"
+          />
+        </template>
+        <template #actions>
+          <ElButton type="primary" plain @click="loadLibrary">{{
+            t("module_perf.contractTarget.search")
+          }}</ElButton>
+        </template>
+      </FaSearchBar>
+      <FaTable
+        disable-row-drag
+        empty-height="auto"
         ref="libraryTableRef"
         v-loading="library.loading"
         :data="pagedLibraryItems"
@@ -525,7 +537,7 @@
         <template #empty>
           <ElEmpty :image-size="60" :description="t('module_perf.contractTarget.libraryEmpty')" />
         </template>
-      </ElTable>
+      </FaTable>
       <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs text-(--el-text-color-secondary)">
           {{ t("module_perf.contractTarget.librarySelected", { count: library.selected.length }) }}
@@ -549,7 +561,7 @@
           }}</ElButton>
         </div>
       </template>
-    </ElDrawer>
+    </FaDrawer>
 
     <!-- P7.1/P7.2 编制顾问：推荐、检查与文档导入；采纳只写入本地草稿 -->
     <PerfContractAiPanel
@@ -571,7 +583,7 @@
     />
 
     <!-- 自主新增非库指标：弹窗录入，保存后来源为「手工新增」并自动沉淀至 P3 待确认指标库 -->
-    <ElDialog
+    <FaDialog
       v-model="manual.visible"
       :title="t('module_perf.contractTarget.addTarget')"
       width="560px"
@@ -643,7 +655,7 @@
           t("module_perf.contractTarget.confirm")
         }}</ElButton>
       </template>
-    </ElDialog>
+    </FaDialog>
   </div>
 </template>
 
@@ -654,12 +666,12 @@ defineOptions({
   inheritAttrs: false,
 });
 
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import {
   Collection,
   Delete,
   DocumentChecked,
   Lock,
-  MagicStick,
   Promotion,
   Share,
 } from "@element-plus/icons-vue";
@@ -889,7 +901,7 @@ const library = reactive({
   items: [] as PerfContractLibraryOption[],
   selected: [] as PerfContractLibraryOption[],
 });
-const libraryTableRef = ref<TableInstance | null>(null);
+const libraryTableRef = ref<{ elTableRef: TableInstance | null } | null>(null);
 const pagedLibraryItems = computed(() =>
   library.items.slice((library.page - 1) * LIBRARY_PAGE_SIZE, library.page * LIBRARY_PAGE_SIZE)
 );
@@ -1456,7 +1468,7 @@ async function loadLibrary(): Promise<void> {
     // 重新检索后旧勾选可能已不在结果里，清掉跨页保留的选择
     library.page = 1;
     library.selected = [];
-    libraryTableRef.value?.clearSelection();
+    libraryTableRef.value?.elTableRef?.clearSelection();
   } catch {
     library.items = [];
     ElMessage.error(t("module_perf.pageState.errorDesc"));

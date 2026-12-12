@@ -17,7 +17,7 @@
           class="ml-5 text-xs text-g-700 cursor-pointer select-none hover:text-theme"
           @click="toggleReply(comment.id)"
         >
-          回复
+          {{ t("shared.others.comment.reply") }}
         </div>
       </div>
     </div>
@@ -36,12 +36,16 @@
 
     <ElForm v-if="showReplyForm === comment.id" @submit.prevent="handleSubmit" class="mt-4">
       <ElFormItem prop="author">
-        <ElInput v-model="replyAuthor" placeholder="你的名称" clearable />
+        <ElInput
+          v-model="replyAuthor"
+          :placeholder="t('shared.others.comment.namePlaceholder')"
+          clearable
+        />
       </ElFormItem>
       <ElFormItem prop="content">
         <ElInput
           v-model="replyContent"
-          placeholder="你的回复..."
+          :placeholder="t('shared.others.comment.replyPlaceholder')"
           type="textarea"
           :rows="3"
           clearable
@@ -49,8 +53,10 @@
       </ElFormItem>
       <ElFormItem>
         <div class="flex justify-end gap-2 w-full">
-          <ElButton @click="toggleReply(comment.id)">取消</ElButton>
-          <ElButton type="primary" @click="handleSubmit">发布</ElButton>
+          <ElButton @click="toggleReply(comment.id)">{{ t("common.cancel") }}</ElButton>
+          <ElButton type="primary" @click="handleSubmit">{{
+            t("shared.others.comment.publish")
+          }}</ElButton>
         </div>
       </ElFormItem>
     </ElForm>
@@ -60,6 +66,8 @@
 <script setup lang="ts">
 import AppConfig from "@/config";
 import { ref } from "vue";
+
+const { t } = useI18n();
 
 defineOptions({ name: "FaCommentItem" });
 

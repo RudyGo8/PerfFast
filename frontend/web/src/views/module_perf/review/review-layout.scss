@@ -44,16 +44,8 @@ html.dark {
   font-size: var(--font-size-data);
   color: var(--el-text-color-primary);
 
-  .stats-grid > :is(.fa-stats-card, .stat-card) {
+  .stats-grid > .fa-stats-card {
     --fa-card-padding: var(--fa-stat-padding);
-    --fa-stat-size: var(--font-size-h1);
-
-    align-content: center;
-    align-items: center;
-  }
-
-  .stats-grid > .stat-card {
-    align-items: stretch;
   }
 
   .stats-grid {
@@ -68,38 +60,16 @@ html.dark {
     min-width: 0;
   }
 
-  /* 页面自绘的统计卡：与 FaStatsCard 同一套品牌蓝光圈 */
-  .fa-card.stat-card {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    justify-content: center;
-    min-height: var(--fa-stat-min-height);
-    background: var(--fa-card-halo-bg);
-
-    --fa-card-surface-border: var(--fa-card-halo-border);
-  }
-
-  .fa-stat-value {
-    color: var(--review-value, var(--el-text-color-primary));
-  }
-
+  /* 选中的统计卡：描边与浅底跟随卡片强调色 */
   .fa-stats-card[aria-pressed="true"] {
-    --fa-card-surface-border: var(--el-color-primary);
+    --fa-card-surface-border: var(--fa-stat-tone);
 
-    background: var(--el-color-primary-light-9);
+    background: color-mix(in srgb, var(--fa-stat-tone) 8%, var(--default-box-color));
   }
 
   .fa-card:is(.left-pane, .right-pane, .table-card, .panel, .wide-table-card) {
     padding: 0;
     overflow: hidden;
-  }
-
-  .filter-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
   }
 
   .page-header {

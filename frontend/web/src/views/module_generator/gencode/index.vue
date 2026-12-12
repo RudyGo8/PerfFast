@@ -17,7 +17,7 @@
       @reset="onResetSearch"
     />
 
-    <ElCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
+    <FaCard class="fa-table-card" :style="{ 'margin-top': showSearchBar ? '12px' : '0' }">
       <FaTableHeader
         v-model:columns="columnChecks"
         v-model:showSearchBar="showSearchBar"
@@ -33,7 +33,7 @@
               :icon="Plus"
               @click="createTableVisible = true"
             >
-              创建
+              {{ t("module_generator.gencode.create") }}
             </ElButton>
             <ElButton
               v-hasPerm="['module_generator:gencode:import']"
@@ -42,7 +42,7 @@
               :icon="Upload"
               @click="handleImportClick"
             >
-              导入
+              {{ t("common.import") }}
             </ElButton>
             <ElButton
               v-hasPerm="['module_generator:gencode:delete']"
@@ -52,7 +52,7 @@
               :disabled="ids.length === 0"
               @click="handleDelete()"
             >
-              批量删除
+              {{ t("module_generator.gencode.batchDelete") }}
             </ElButton>
             <ElButton
               v-hasPerm="['module_generator:gencode:operate']"
@@ -62,7 +62,7 @@
               :disabled="tableNames.length === 0"
               @click="handleGenTable('0')"
             >
-              批量生成
+              {{ t("module_generator.gencode.batchGenerate") }}
             </ElButton>
           </ElSpace>
         </template>
@@ -79,7 +79,7 @@
         @pagination:size-change="handleSizeChange"
         @pagination:current-change="handleCurrentChange"
       />
-    </ElCard>
+    </FaCard>
 
     <FaCreateTableDialog
       v-model="createTableVisible"
@@ -165,6 +165,8 @@ import type { TreeNode } from "./types";
 import type { ColumnOption } from "@/types/component";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 
+const { t } = useI18n();
+
 // 文件数据接口
 interface FileData {
   path: string;
@@ -238,7 +240,7 @@ async function handleImportClick() {
 // 预览相关数据
 const preview = reactive({
   open: false,
-  title: "代码预览",
+  title: t("module_generator.gencode.previewTitle"),
   data: {},
   active_name: "controller.py",
 });
@@ -335,9 +337,9 @@ const handleCopyCode = () => {
 
   if (content) {
     copy(content);
-    ElMessage.success("代码复制成功");
+    ElMessage.success(t("module_generator.gencode.copySuccess"));
   } else {
-    ElMessage.warning("没有可复制的代码");
+    ElMessage.warning(t("module_generator.gencode.noCodeToCopy"));
   }
 };
 
@@ -352,7 +354,7 @@ function handleFileTreeNodeClick(data: TreeNode): void {
 /** 递归构建树形结构 */
 function buildTree(data: FileData[]): TreeNode {
   // 创建根节点
-  const root: TreeNode = { label: "前后端代码", children: [] };
+  const root: TreeNode = { label: t("module_generator.gencode.treeRoot"), children: [] };
 
   data.forEach((item) => {
     // 将路径分成数组（确保使用正斜杠）
@@ -408,7 +410,7 @@ function applyPreviewEditorMode(fileLabel: string) {
 /** 获取生成预览 */
 async function handlePreview(row: GenTableSchema): Promise<void> {
   if (!row.id) {
-    ElMessage.warning("无效的表ID");
+    ElMessage.warning(t("module_generator.gencode.invalidTableId"));
     return;
   }
 
@@ -417,7 +419,7 @@ async function handlePreview(row: GenTableSchema): Promise<void> {
     const response = await GencodeAPI.previewTable(row.id!);
     const raw = response.data?.data;
     if (!raw || typeof raw !== "object" || Object.keys(raw).length === 0) {
-      ElMessage.warning("预览内容为空，请先保存配置并检查字段与主子表设置");
+      ElMessage.warning(t("module_generator.gencode.previewEmpty"));
       treeData.value = [];
       code.value = "";
       preview.data = {};
@@ -484,7 +486,7 @@ async function handleGenTable(targetGenType: string, row?: GenTableSchema): Prom
   } else if (tableNames.value.length > 0) {
     tbNames = tableNames.value;
   } else {
-    ElMessage.error("请选择要生成的数据");
+    ElMessage.error(t("module_generator.gencode.selectGenData"));
     return;
   }
 
@@ -492,7 +494,7 @@ async function handleGenTable(targetGenType: string, row?: GenTableSchema): Prom
   try {
     if (targetGenType === "1") {
       if (!Array.isArray(tbNames) || tbNames.length !== 1 || !tbNames[0]) {
-        ElMessage.error("自定义路径只能生成单表代码");
+        ElMessage.error(t("module_generator.gencode.customPathSingleOnly"));
         loading.value = false;
         return;
       }
@@ -506,7 +508,7 @@ async function handleGenTable(targetGenType: string, row?: GenTableSchema): Prom
         const text = await raw.text();
         try {
           const json = JSON.parse(text) as { msg?: string };
-          ElMessage.error(json.msg || "批量生成失败");
+          ElMessage.error(json.msg || t("module_generator.gencode.batchGenFailed"));
           return;
         } catch {
           /* 非 JSON 小文件仍尝试下载 */
@@ -532,7 +534,7 @@ async function handleSynchDb(row: GenTableSchema): Promise<void> {
   const tableName = row.table_name || "";
 
   if (!tableName) {
-    ElMessage.error("表名不能为空");
+    ElMessage.error(t("module_generator.gencode.tableNameEmpty"));
     return;
   }
 
@@ -546,15 +548,16 @@ async function handleSynchDb(row: GenTableSchema): Promise<void> {
 
   const renderHtml = (title: string, p: any) => {
     const s = renderSummary(p);
-    const list = (xs: string[]) => (xs?.length ? xs.slice(0, 20).join(", ") : "无");
+    const list = (xs: string[]) =>
+      xs?.length ? xs.slice(0, 20).join(", ") : t("module_generator.gencode.syncNone");
     return `
       <div :style="'line-height:1.6'">
         <div :style="'font-weight:var(--font-weight-semibold);margin-bottom:6px'">${title}</div>
-        <div>新增：<b>${s.added}</b>；删除：<b>${s.removed}</b>；变更：<b>${s.changed}</b>；未变：${s.unchanged}</div>
-        <div :style="'margin-top:6px'">新增列：${list(p.added || [])}</div>
-        <div>删除列：${list(p.removed || [])}</div>
-        <div>变更列：${list((p.changed || []).map((c: any) => c.column_name))}</div>
-        <div :style="'margin-top:8px;color:var(--el-text-color-secondary)'">提示：同步会尽量保留你已配置的 dict/html/query 等生成项，仅以数据库结构为准更新元信息。</div>
+        <div>${t("module_generator.gencode.syncAdded")}<b>${s.added}</b>${t("module_generator.gencode.syncRemoved")}<b>${s.removed}</b>${t("module_generator.gencode.syncChanged")}<b>${s.changed}</b>${t("module_generator.gencode.syncUnchanged")}${s.unchanged}</div>
+        <div :style="'margin-top:6px'">${t("module_generator.gencode.syncAddedCols")}${list(p.added || [])}</div>
+        <div>${t("module_generator.gencode.syncRemovedCols")}${list(p.removed || [])}</div>
+        <div>${t("module_generator.gencode.syncChangedCols")}${list((p.changed || []).map((c: any) => c.column_name))}</div>
+        <div :style="'margin-top:8px;color:var(--el-text-color-secondary)'">${t("module_generator.gencode.syncHint")}</div>
       </div>
     `;
   };
@@ -563,15 +566,21 @@ async function handleSynchDb(row: GenTableSchema): Promise<void> {
     loading.value = true;
     const previewRes = await GencodeAPI.syncDbPreview(tableName);
     const preview = previewRes.data?.data as Record<string, any>;
-    const mainHtml = renderHtml(`主表：${tableName}`, preview);
+    const mainHtml = renderHtml(
+      t("module_generator.gencode.syncMainTable", { name: tableName }),
+      preview
+    );
     const subHtml =
       preview?.sub_table_name && preview?.sub
-        ? renderHtml(`子表：${preview.sub_table_name}`, preview.sub)
+        ? renderHtml(
+            t("module_generator.gencode.syncSubTable", { name: preview.sub_table_name }),
+            preview.sub
+          )
         : "";
 
-    await ElMessageBox.confirm(`${mainHtml}${subHtml}`, "同步差异预览", {
-      confirmButtonText: "确认同步",
-      cancelButtonText: "取消",
+    await ElMessageBox.confirm(`${mainHtml}${subHtml}`, t("module_generator.gencode.syncTitle"), {
+      confirmButtonText: t("module_generator.gencode.syncConfirm"),
+      cancelButtonText: t("common.cancel"),
       type: "warning",
       dangerouslyUseHTMLString: true,
     });
@@ -636,7 +645,7 @@ function formatMenuTreeWithMeta(nodes: MenuTable[]): MenuTreeOption[] {
 async function handlePreviewTable(row?: GenTableSchema): Promise<void> {
   const selectedTableId = row?.id ?? ids.value[0];
   if (selectedTableId === undefined || selectedTableId === null) {
-    ElMessage.error("请选择要修改的数据");
+    ElMessage.error(t("module_generator.gencode.selectUpdateData"));
     return;
   }
 
@@ -664,7 +673,7 @@ async function handlePreviewTable(row?: GenTableSchema): Promise<void> {
     await loadTableDetail(selectedTableId);
   } catch (e) {
     console.error("获取表详情失败:", e);
-    ElMessage.error("获取表详情失败，请稍后重试");
+    ElMessage.error(t("module_generator.gencode.tableDetailFailed"));
     // 保持抽屉打开，便于重试或关闭；勿因接口失败整抽屉被关掉像「点不动」
     return;
   }
@@ -687,12 +696,12 @@ async function handleDelete(row?: GenTableSchema): Promise<void> {
   const tableIds = row?.id ? [row.id] : ids.value;
 
   if (tableIds.length === 0) {
-    ElMessage.error("请选择要删除的数据");
+    ElMessage.error(t("module_generator.gencode.selectDeleteData"));
     return;
   }
 
   try {
-    await confirmDelete(`是否确认删除选中的${tableIds.length}条数据？`);
+    await confirmDelete(t("module_generator.gencode.deleteConfirm", { count: tableIds.length }));
 
     await GencodeAPI.deleteTable(tableIds);
     faTableRef.value?.elTableRef?.clearSelection();
@@ -717,7 +726,7 @@ function buildGencodeRowActions(row: GenTableSchema): TableOperationAction[] {
   const all: TableOperationAction[] = [
     {
       key: "preview",
-      label: "代码生成",
+      label: t("module_generator.gencode.generateCode"),
       artType: "edit",
       icon: "ri:magic-line",
       iconColor: "var(--el-color-primary)",
@@ -726,7 +735,7 @@ function buildGencodeRowActions(row: GenTableSchema): TableOperationAction[] {
     },
     {
       key: "delete",
-      label: "删除",
+      label: t("common.delete"),
       artType: "delete",
       icon: "ri:delete-bin-4-line",
       perm: "module_generator:gencode:delete",
@@ -734,7 +743,7 @@ function buildGencodeRowActions(row: GenTableSchema): TableOperationAction[] {
     },
     {
       key: "sync",
-      label: "同步",
+      label: t("module_generator.gencode.sync"),
       artType: "view",
       icon: "ri:refresh-line",
       iconColor: "var(--el-color-primary)",
@@ -766,30 +775,30 @@ const searchBarRules: Record<string, unknown> = {};
 
 const gencodeSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "表名称",
+    label: t("module_generator.gencode.tableName"),
     key: "table_name",
     type: "input",
-    placeholder: "请输入表名称",
+    placeholder: t("module_generator.gencode.tableNamePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "表描述",
+    label: t("module_generator.gencode.tableDesc"),
     key: "table_comment",
     type: "input",
-    placeholder: "请输入表描述",
+    placeholder: t("module_generator.gencode.tableDescPlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_generator.gencode.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_generator.gencode.statusPlaceholder"),
       options: [
-        { label: "未生成", value: 0 },
-        { label: "已生成", value: 1 },
+        { label: t("module_generator.gencode.notGenerated"), value: 0 },
+        { label: t("module_generator.gencode.generated"), value: 1 },
       ],
       clearable: true,
     },
@@ -806,42 +815,42 @@ const useTableResult = useTable({
     },
     columnsFactory: (): ColumnOption<GenTableSchema>[] => [
       { type: "selection", width: 48, fixed: "left" },
-      { type: "globalIndex", width: 56, label: "序号" },
+      { type: "globalIndex", width: 56, label: t("module_generator.gencode.seq") },
       {
         prop: "table_name",
-        label: "表名称",
+        label: t("module_generator.gencode.tableName"),
         minWidth: 160,
         showOverflowTooltip: true,
       },
       {
         prop: "table_comment",
-        label: "表描述",
+        label: t("module_generator.gencode.tableDesc"),
         minWidth: 160,
         showOverflowTooltip: true,
       },
       {
         prop: "class_name",
-        label: "实体",
+        label: t("module_generator.gencode.entity"),
         minWidth: 120,
         showOverflowTooltip: true,
       },
       {
         prop: "created_time",
-        label: "创建时间",
+        label: t("module_generator.gencode.createdAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "updated_time",
-        label: "更新时间",
+        label: t("module_generator.gencode.updatedAt"),
         width: 168,
         sortable: true,
         showOverflowTooltip: true,
       },
       {
         prop: "operation",
-        label: "操作",
+        label: t("module_generator.gencode.actions"),
         width: 220,
         fixed: "right",
         align: "center",
@@ -921,7 +930,7 @@ onActivated(async () => {
 /** 创建表 */
 async function handleCreateTableSubmit(sql: string): Promise<void> {
   if (!sql || sql.trim() === "") {
-    ElMessage.error("请输入创建表SQL语句");
+    ElMessage.error(t("module_generator.gencode.sqlRequired"));
     return;
   }
 
@@ -940,7 +949,7 @@ async function handleCreateTableSubmit(sql: string): Promise<void> {
 /** 导入表操作 */
 async function handleImportTable(): Promise<void> {
   if (tables.value.length === 0) {
-    ElMessage.error("请选择要导入的表");
+    ElMessage.error(t("module_generator.gencode.selectImportTables"));
     return;
   }
 
@@ -1017,11 +1026,11 @@ function validateMasterSubPair(_rule: unknown, _value: unknown, callback: (e?: E
   const sn = (info.sub_table_name || "").trim();
   const fk = (info.sub_table_fk_name || "").trim();
   if (Boolean(sn) !== Boolean(fk)) {
-    callback(new Error("子表表名与外键列须同时填写或同时留空"));
+    callback(new Error(t("module_generator.gencode.subPairRule")));
     return;
   }
   if (sn && fk && sn === (info.table_name || "").trim()) {
-    callback(new Error("子表表名不能与主表表名相同"));
+    callback(new Error(t("module_generator.gencode.subNameSameAsMain")));
     return;
   }
   callback();
@@ -1055,7 +1064,7 @@ function validateBusinessName(_rule: unknown, value: unknown, callback: (e?: Err
     return;
   }
   if (value == null || !String(value).trim()) {
-    callback(new Error("业务名不能为空"));
+    callback(new Error(t("module_generator.gencode.businessNameEmpty")));
     return;
   }
   callback();
@@ -1063,12 +1072,22 @@ function validateBusinessName(_rule: unknown, value: unknown, callback: (e?: Err
 
 // 校验规则
 const rules = {
-  table_name: [{ required: true, message: "表名称不能为空", trigger: "blur" }],
-  class_name: [{ required: true, message: "实体名称不能为空", trigger: "blur" }],
-  package_name: [{ required: true, message: "生成包路径不能为空", trigger: "blur" }],
-  module_name: [{ required: true, message: "生成模块名不能为空", trigger: "blur" }],
+  table_name: [
+    { required: true, message: t("module_generator.gencode.tableNameRule"), trigger: "blur" },
+  ],
+  class_name: [
+    { required: true, message: t("module_generator.gencode.entityNameRule"), trigger: "blur" },
+  ],
+  package_name: [
+    { required: true, message: t("module_generator.gencode.packagePathRule"), trigger: "blur" },
+  ],
+  module_name: [
+    { required: true, message: t("module_generator.gencode.moduleNameRule"), trigger: "blur" },
+  ],
   business_name: [{ validator: validateBusinessName, trigger: "blur" }],
-  function_name: [{ required: true, message: "生成功能名不能为空", trigger: "blur" }],
+  function_name: [
+    { required: true, message: t("module_generator.gencode.funcNameRule"), trigger: "blur" },
+  ],
   /** 与后端一致：可选；不选时写入本地会按包名自动建目录菜单 */
   sub_table_name: [{ validator: validateMasterSubPair, trigger: "blur" }],
   sub_table_fk_name: [{ validator: validateMasterSubPair, trigger: "blur" }],
@@ -1081,7 +1100,7 @@ async function submitForm(options?: { requireColumns?: boolean }) {
 
   // 检查是否有表ID
   if (!info.id) {
-    ElMessage.error("无效的表ID");
+    ElMessage.error(t("module_generator.gencode.invalidTableId"));
     return;
   }
 
@@ -1089,7 +1108,7 @@ async function submitForm(options?: { requireColumns?: boolean }) {
     loading.value = true;
 
     if (requireColumns && (!info.columns || info.columns.length === 0)) {
-      ElMessage.error("请配置字段信息");
+      ElMessage.error(t("module_generator.gencode.columnsRequired"));
       return;
     }
 
@@ -1136,7 +1155,7 @@ async function nextStep(): Promise<void> {
         if (!basicInfoValid) return;
       } else if (activeStep.value === 1) {
         if (!info.columns || info.columns.length === 0) {
-          ElMessage.error("请配置字段信息");
+          ElMessage.error(t("module_generator.gencode.columnsRequired"));
           return;
         }
       }

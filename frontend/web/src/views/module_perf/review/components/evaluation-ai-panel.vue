@@ -5,14 +5,19 @@
   - 用户已有说明时不自动覆盖，必须逐项点击采纳，可撤销。
 -->
 <template>
-  <ElDrawer
+  <FaDrawer
     :model-value="modelValue"
-    :title="t('module_perf.evaluationAi.title')"
     size="820px"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
+    <template #header="{ titleId, titleClass }">
+      <div class="flex items-center gap-2">
+        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span :id="titleId" :class="titleClass">{{ t("module_perf.evaluationAi.title") }}</span>
+      </div>
+    </template>
     <ElTabs v-model="tab">
       <ElTabPane :label="t('module_perf.evaluationAi.tabDraft')" name="draft">
         <div class="mb-3 flex flex-wrap items-center gap-2">
@@ -54,10 +59,11 @@
           :image-size="60"
           :description="t('module_perf.evaluationAi.noItems')"
         />
-        <div
+        <FaCard
+          compact
           v-for="item in items"
           :key="item.contract_target_id ?? item.index_name"
-          class="ai-card"
+          class="mb-(--fa-card-gap)"
         >
           <div class="flex flex-wrap items-center gap-2">
             <b class="text-sm">{{ item.index_name }}</b>
@@ -182,7 +188,7 @@
               </ElButton>
             </div>
           </div>
-        </div>
+        </FaCard>
       </ElTabPane>
 
       <ElTabPane :label="t('module_perf.evaluationAi.tabEvidence')" name="evidence">
@@ -230,7 +236,15 @@
               })
             }}</ElTag>
           </div>
-          <ElTable :data="evidence.rows" size="small" border max-height="360">
+          <FaTable
+            disable-row-drag
+            empty-height="auto"
+            height="auto"
+            :data="evidence.rows"
+            size="small"
+            border
+            max-height="360"
+          >
             <ElTableColumn
               prop="index_name"
               :label="t('module_perf.evaluationAi.indexName')"
@@ -283,15 +297,16 @@
                 </div>
               </template>
             </ElTableColumn>
-          </ElTable>
+          </FaTable>
         </template>
       </ElTabPane>
     </ElTabs>
-  </ElDrawer>
+  </FaDrawer>
 </template>
 
 <script setup lang="ts">
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import PerfEvaluationAiAPI, {
@@ -466,13 +481,3 @@ watch([() => props.periodCode, () => props.deptId], () => {
   if (props.modelValue) void loadBasics();
 });
 </script>
-
-<style scoped>
-.ai-card {
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-}
-</style>

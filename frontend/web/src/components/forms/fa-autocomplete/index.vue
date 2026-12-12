@@ -15,6 +15,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { $t } from "@/locales";
 
 defineOptions({ name: "FaAutocomplete" });
 
@@ -29,7 +30,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: "",
-  placeholder: "请输入",
+  placeholder: $t("common.inputText"),
   debounce: 300,
   clearable: true,
   valueKey: "value",

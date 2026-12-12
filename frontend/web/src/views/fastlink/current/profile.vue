@@ -4,7 +4,7 @@
     <div class="relative flex justify-between mt-2.5 max-md:block max-md:mt-1">
       <!-- 左侧卡片 -->
       <div class="w-md mr-5 max-md:w-full max-md:mr-0">
-        <div class="fa-card-sm relative p-9 pb-6 overflow-hidden text-center">
+        <FaCard class="relative p-9 pb-6 overflow-hidden text-center">
           <img
             class="absolute top-0 left-0 w-full h-50 object-cover"
             src="@imgs/user/bg.webp"
@@ -64,7 +64,11 @@
             <div class="mt-2.5 flex items-start">
               <FaSvgIcon icon="ri:checkbox-circle-line" class="text-g-700 shrink-0 mt-0.5" />
               <ElTag :type="infoFormState.status === 0 ? 'success' : 'danger'" size="small">
-                {{ infoFormState.status === 0 ? "启用" : "停用" }}
+                {{
+                  infoFormState.status === 0
+                    ? t("shared.profile.statusEnabled")
+                    : t("shared.profile.statusDisabled")
+                }}
               </ElTag>
             </div>
             <div class="mt-2.5 flex items-start">
@@ -84,20 +88,20 @@
             <div class="mt-2.5 flex items-start">
               <FaSvgIcon icon="ri:calendar-line" class="text-g-700 shrink-0 mt-0.5" />
               <span class="ml-2 text-sm">
-                注册:
+                {{ t("shared.profile.registered") }}
                 {{ infoFormState.created_time ? formatDate(infoFormState.created_time) : "—" }}
               </span>
             </div>
             <div class="mt-2.5 flex items-start">
               <FaSvgIcon icon="ri:time-line" class="text-g-700 shrink-0 mt-0.5" />
               <span class="ml-2 text-sm">
-                更新:
+                {{ t("shared.profile.updated") }}
                 {{ infoFormState.updated_time ? formatDate(infoFormState.updated_time) : "—" }}
               </span>
             </div>
           </div>
           <div v-if="roleTagList.length" class="relative z-10 mt-10">
-            <h3 class="text-sm font-medium">角色</h3>
+            <h3 class="text-sm font-medium">{{ t("shared.profile.roles") }}</h3>
             <div class="flex flex-wrap justify-center mt-3.5">
               <div
                 v-for="item in roleTagList"
@@ -110,7 +114,7 @@
           </div>
 
           <div v-if="hasThirdPartyBindings" class="relative z-10 mt-10">
-            <h3 class="text-sm font-medium">第三方账号</h3>
+            <h3 class="text-sm font-medium">{{ t("shared.profile.thirdParty") }}</h3>
             <div class="flex flex-wrap justify-center mt-3.5 gap-3">
               <div v-if="infoFormState.github_login" class="flex items-center text-xs text-g-600">
                 <FaSvgIcon icon="ri:github-fill" class="mr-1" />
@@ -130,12 +134,12 @@
               </div>
             </div>
           </div>
-        </div>
+        </FaCard>
       </div>
 
       <FaDialog
         v-model="avatarCropVisible"
-        title="裁剪头像"
+        :title="t('shared.profile.cropAvatar')"
         width="960px"
         :draggable="false"
         @closed="onAvatarCropDialogClosed"
@@ -152,8 +156,8 @@
           :tool="true"
           :showPreview="true"
           :originalGraph="false"
-          title="调整头像"
-          previewTitle="预览"
+          :title="t('shared.profile.adjustAvatar')"
+          :previewTitle="t('shared.profile.preview')"
           @update:img-url="onAvatarCropConfirm"
           @error="onAvatarCropImgError"
         />
@@ -161,8 +165,10 @@
 
       <!-- 右侧表单 -->
       <div class="flex-1 overflow-hidden max-md:w-full max-md:mt-3.5">
-        <div class="fa-card-sm">
-          <h1 class="p-4 text-xl font-normal border-b border-g-300">基本设置</h1>
+        <FaCard>
+          <h1 class="p-4 text-xl font-normal border-b border-g-300">
+            {{ t("shared.profile.basicSettings") }}
+          </h1>
 
           <ElForm
             ref="infoFormRef"
@@ -173,17 +179,17 @@
             label-position="top"
           >
             <ElRow>
-              <ElFormItem label="姓名" prop="name">
+              <ElFormItem :label="t('shared.profile.form.name')" prop="name">
                 <ElInput
                   v-model="infoFormState.name"
                   :disabled="!isEdit"
-                  placeholder="请输入姓名"
+                  :placeholder="t('shared.profile.form.namePlaceholder')"
                 />
               </ElFormItem>
-              <ElFormItem label="性别" prop="gender" class="ml-5">
+              <ElFormItem :label="t('shared.profile.form.gender')" prop="gender" class="ml-5">
                 <ElSelect
                   v-model="infoFormState.gender"
-                  placeholder="请选择"
+                  :placeholder="t('common.selectText')"
                   :disabled="!isEdit"
                   class="w-full"
                 >
@@ -198,30 +204,34 @@
             </ElRow>
 
             <ElRow>
-              <ElFormItem label="邮箱" prop="email">
+              <ElFormItem :label="t('shared.profile.form.email')" prop="email">
                 <ElInput
                   v-model="infoFormState.email"
                   :disabled="!isEdit"
-                  placeholder="请输入邮箱"
+                  :placeholder="t('shared.profile.form.emailPlaceholder')"
                 />
               </ElFormItem>
-              <ElFormItem label="手机" prop="mobile" class="ml-5">
+              <ElFormItem :label="t('shared.profile.form.mobile')" prop="mobile" class="ml-5">
                 <ElInput
                   v-model="infoFormState.mobile"
                   :disabled="!isEdit"
-                  placeholder="请输入手机号码"
+                  :placeholder="t('shared.profile.form.mobilePlaceholder')"
                 />
               </ElFormItem>
             </ElRow>
 
             <ElRow class="mb-4">
-              <ElFormItem label="描述" prop="description" class="w-full!">
+              <ElFormItem
+                :label="t('shared.profile.form.description')"
+                prop="description"
+                class="w-full!"
+              >
                 <ElInput
                   v-model="infoFormState.description"
                   :disabled="!isEdit"
                   type="textarea"
                   :rows="4"
-                  placeholder="请输入描述"
+                  :placeholder="t('shared.profile.form.descriptionPlaceholder')"
                 />
               </ElFormItem>
             </ElRow>
@@ -234,14 +244,16 @@
                 v-ripple
                 @click="onBasicToggleSave"
               >
-                {{ isEdit ? "保存" : "编辑" }}
+                {{ isEdit ? t("common.save") : t("common.edit") }}
               </ElButton>
             </div>
           </ElForm>
-        </div>
+        </FaCard>
 
-        <div class="fa-card-sm my-5">
-          <h1 class="p-4 text-xl font-normal border-b border-g-300">登录会话</h1>
+        <FaCard class="my-5">
+          <h1 class="p-4 text-xl font-normal border-b border-g-300">
+            {{ t("shared.profile.sessions") }}
+          </h1>
 
           <div v-if="loadingSessions" class="flex justify-center py-6">
             <ElIcon class="is-loading" :size="20">
@@ -250,35 +262,50 @@
           </div>
 
           <div v-else-if="currentSessions.length === 0" class="p-5 text-sm text-g-400 text-center">
-            暂无活跃会话
+            {{ t("shared.profile.noActiveSessions") }}
           </div>
 
-          <ElTable v-else :data="currentSessions" stripe class="p-4" size="small">
+          <FaTable
+            disable-row-drag
+            empty-height="auto"
+            height="auto"
+            v-else
+            :data="currentSessions"
+            stripe
+            class="p-4"
+            size="small"
+          >
             <ElTableColumn type="index" label="#" width="50" />
-            <ElTableColumn label="浏览器" min-width="110">
+            <ElTableColumn :label="t('shared.profile.col.browser')" min-width="110">
               <template #default="{ row }">
                 <FaSvgIcon :icon="getBrowserIcon(row.browser)" class="mr-1" />{{
                   row.browser || "—"
                 }}
               </template>
             </ElTableColumn>
-            <ElTableColumn label="操作系统" min-width="110">
+            <ElTableColumn :label="t('shared.profile.col.os')" min-width="110">
               <template #default="{ row }">
                 <FaSvgIcon :icon="getOsIcon(row.os)" class="mr-1" />{{ row.os || "—" }}
               </template>
             </ElTableColumn>
-            <ElTableColumn prop="ipaddr" label="IP 地址" min-width="130" />
-            <ElTableColumn prop="login_location" label="登录位置" min-width="120" />
-            <ElTableColumn label="登录时间" min-width="160">
+            <ElTableColumn prop="ipaddr" :label="t('shared.profile.col.ip')" min-width="130" />
+            <ElTableColumn
+              prop="login_location"
+              :label="t('shared.profile.col.loginLocation')"
+              min-width="120"
+            />
+            <ElTableColumn :label="t('shared.profile.col.loginTime')" min-width="160">
               <template #default="{ row }">
                 {{ row.login_time ? formatDate(row.login_time) : "—" }}
               </template>
             </ElTableColumn>
-          </ElTable>
-        </div>
+          </FaTable>
+        </FaCard>
 
-        <div class="fa-card-sm my-5">
-          <h1 class="p-4 text-xl font-normal border-b border-g-300">更改密码</h1>
+        <FaCard class="my-5">
+          <h1 class="p-4 text-xl font-normal border-b border-g-300">
+            {{ t("shared.profile.changePassword") }}
+          </h1>
 
           <ElForm
             ref="passwordFormRef"
@@ -288,7 +315,7 @@
             label-width="86px"
             label-position="top"
           >
-            <ElFormItem label="当前密码" prop="old_password">
+            <ElFormItem :label="t('shared.profile.form.currentPassword')" prop="old_password">
               <ElInput
                 v-model="passwordFormState.old_password"
                 type="password"
@@ -297,7 +324,7 @@
               />
             </ElFormItem>
 
-            <ElFormItem label="新密码" prop="new_password">
+            <ElFormItem :label="t('shared.profile.form.newPassword')" prop="new_password">
               <ElInput
                 v-model="passwordFormState.new_password"
                 type="password"
@@ -306,7 +333,10 @@
               />
             </ElFormItem>
 
-            <ElFormItem label="确认新密码" prop="confirm_password">
+            <ElFormItem
+              :label="t('shared.profile.form.confirmNewPassword')"
+              prop="confirm_password"
+            >
               <ElInput
                 v-model="passwordFormState.confirm_password"
                 type="password"
@@ -323,11 +353,11 @@
                 v-ripple
                 @click="onPasswordToggleSave"
               >
-                {{ isEditPwd ? "保存" : "编辑" }}
+                {{ isEditPwd ? t("common.save") : t("common.edit") }}
               </ElButton>
             </div>
           </ElForm>
-        </div>
+        </FaCard>
       </div>
     </div>
   </div>
@@ -478,7 +508,7 @@ function onAvatarCropDialogClosed() {
 }
 
 function onAvatarCropImgError() {
-  ElMessage.error("图片加载失败，请换一张图重试");
+  ElMessage.error(t("shared.profile.msg.imageLoadFailed"));
 }
 
 async function onAvatarCropConfirm(dataURL: string) {
@@ -493,13 +523,13 @@ async function onAvatarCropConfirm(dataURL: string) {
       updateAvatar(fileUrl);
       uploadRef.value?.clearFiles();
       fileList.value = [];
-      ElMessage.success("头像已更新，请保存基本设置以同步资料（如需）");
+      ElMessage.success(t("shared.profile.msg.avatarUpdated"));
       avatarCropVisible.value = false;
     } else {
-      ElMessage.error(response.data.msg || "上传失败");
+      ElMessage.error(response.data.msg || t("shared.profile.msg.uploadFailed"));
     }
   } catch {
-    ElMessage.error("头像上传失败，请重试");
+    ElMessage.error(t("shared.profile.msg.avatarUploadFailed"));
   }
 }
 
@@ -524,14 +554,14 @@ const getOptions = async () => {
 };
 
 const rules = {
-  name: [{ required: true, message: "请输入姓名", trigger: "blur" }],
+  name: [{ required: true, message: t("shared.profile.form.namePlaceholder"), trigger: "blur" }],
   mobile: [
     {
       validator: (_: unknown, v: string, cb: (e?: Error) => void) => {
         const s = v != null ? String(v).trim() : "";
         if (!s) return cb();
         if (!/^1[3-9]\d{9}$/.test(s)) {
-          cb(new Error("请输入有效的手机号格式"));
+          cb(new Error(t("shared.profile.msg.mobileInvalid")));
           return;
         }
         cb();
@@ -545,7 +575,7 @@ const rules = {
         const s = v != null ? String(v).trim() : "";
         if (!s) return cb();
         if (!/\w[-\w.+]*@([A-Za-z0-9][-A-Za-z0-9]+\.)+[A-Za-z]{2,14}/.test(s)) {
-          cb(new Error("请输入有效的邮箱格式"));
+          cb(new Error(t("shared.profile.msg.emailInvalid")));
           return;
         }
         cb();
@@ -598,12 +628,12 @@ const resetPasswordRules = {
 
 function refreshGreeting() {
   const h = new Date().getHours();
-  if (h >= 6 && h < 9) greeting.value = "早上好";
-  else if (h >= 9 && h < 11) greeting.value = "上午好";
-  else if (h >= 11 && h < 13) greeting.value = "中午好";
-  else if (h >= 13 && h < 18) greeting.value = "下午好";
-  else if (h >= 18 && h < 24) greeting.value = "晚上好";
-  else greeting.value = "很晚了，早点休息";
+  if (h >= 6 && h < 9) greeting.value = t("home.greetings.morning");
+  else if (h >= 9 && h < 11) greeting.value = t("home.greetings.forenoon");
+  else if (h >= 11 && h < 13) greeting.value = t("home.greetings.noon");
+  else if (h >= 13 && h < 18) greeting.value = t("home.greetings.afternoon");
+  else if (h >= 18 && h < 24) greeting.value = t("home.greetings.evening");
+  else greeting.value = t("shared.profile.lateNight");
 }
 
 const handleBeforeUpload = (file: File) => {
@@ -611,11 +641,11 @@ const handleBeforeUpload = (file: File) => {
   const isLt2M = file.size / 1024 / 1024 < 2;
 
   if (!isImage) {
-    ElMessage.error("只能上传图片文件");
+    ElMessage.error(t("shared.profile.msg.imageOnly"));
     return false;
   }
   if (!isLt2M) {
-    ElMessage.error("上传图片大小不能超过 2MB!");
+    ElMessage.error(t("shared.profile.msg.imageSizeLimit"));
     return false;
   }
   return true;
@@ -635,9 +665,9 @@ const handleUpload = async (options: UploadRequestOptions) => {
       options.onSuccess(response);
       uploadRef.value?.clearFiles();
       fileList.value = [];
-      ElMessage.success("头像已更新，请保存基本设置以同步资料（如需）");
+      ElMessage.success(t("shared.profile.msg.avatarUpdated"));
     } else {
-      const errorMsg = response.data.msg || "上传失败";
+      const errorMsg = response.data.msg || t("shared.profile.msg.uploadFailed");
       ElMessage.error(errorMsg);
       options.onError({
         ...new Error(errorMsg),
@@ -647,7 +677,7 @@ const handleUpload = async (options: UploadRequestOptions) => {
       });
     }
   } catch (error) {
-    ElMessage.error("头像上传失败，请重试");
+    ElMessage.error(t("shared.profile.msg.avatarUploadFailed"));
     const errorObj = error instanceof Error ? error : new Error(String(error));
     options.onError({
       ...errorObj,
@@ -688,7 +718,7 @@ const updateAvatar = (fileUrl: string) => {
   if (fileUrl) {
     infoFormState.avatar = fileUrl.trim();
   } else {
-    ElMessage.error("无效的头像URL");
+    ElMessage.error(t("shared.profile.msg.invalidAvatarUrl"));
   }
 };
 
@@ -718,7 +748,7 @@ const handleSave = async () => {
     });
     await userStore.setUserInfo(response.data.data);
     initInfoForm();
-    ElMessage.success("个人资料已保存");
+    ElMessage.success(t("shared.profile.msg.profileSaved"));
     return true;
   } catch (e) {
     console.error(e);

@@ -26,7 +26,7 @@
       @change="handleMenuClientTabChange"
     />
 
-    <ElCard
+    <FaCard
       class="fa-table-card"
       :style="{ 'margin-top': showSearchBar ? '12px' : '0', transition: 'margin-top 0.2s ease' }"
     >
@@ -50,7 +50,9 @@
               @delete="handleBatchDelete"
               @more="handleMoreClick"
             />
-            <ElButton @click="toggleExpand" v-ripple>{{ isExpanded ? "收起" : "展开" }}</ElButton>
+            <ElButton @click="toggleExpand" v-ripple>{{
+              isExpanded ? t("common.shrink") : t("common.expand")
+            }}</ElButton>
           </div>
         </template>
       </FaTableHeader>
@@ -66,7 +68,7 @@
         @selection-change="onTableSelectionChange"
         @row-click="handleRowClick"
       />
-    </ElCard>
+    </FaCard>
 
     <FaDrawer
       v-model="dialogVisible.visible"
@@ -87,10 +89,26 @@
           :scrollbar="false"
         >
           <template #type="{ row }">
-            <FaStatusTag v-if="row?.type === MenuTypeEnum.CATALOG" type="warning" label="目录" />
-            <FaStatusTag v-if="row?.type === MenuTypeEnum.MENU" type="success" label="菜单" />
-            <FaStatusTag v-if="row?.type === MenuTypeEnum.BUTTON" type="danger" label="按钮" />
-            <FaStatusTag v-if="row?.type === MenuTypeEnum.EXTLINK" type="info" label="外链" />
+            <FaStatusTag
+              v-if="row?.type === MenuTypeEnum.CATALOG"
+              type="warning"
+              :label="t('module_system.menu.type.catalog')"
+            />
+            <FaStatusTag
+              v-if="row?.type === MenuTypeEnum.MENU"
+              type="success"
+              :label="t('common.menu')"
+            />
+            <FaStatusTag
+              v-if="row?.type === MenuTypeEnum.BUTTON"
+              type="danger"
+              :label="t('module_system.menu.type.button')"
+            />
+            <FaStatusTag
+              v-if="row?.type === MenuTypeEnum.EXTLINK"
+              type="info"
+              :label="t('module_system.menu.type.link')"
+            />
           </template>
           <template #scope="{ row }">
             <FaStatusTag v-if="row?.scope === MenuClientEnum.PC" type="primary" label="PC" />
@@ -126,7 +144,7 @@
           <template #parent_id>
             <ElTreeSelect
               v-model="formData.parent_id"
-              placeholder="选择上级菜单"
+              :placeholder="t('module_system.menu.form.parentPlaceholder')"
               :data="menuOptions"
               node-key="value"
               filterable
@@ -135,7 +153,7 @@
               :disabled="createParentLocked"
             />
             <ElText v-if="createParentLocked" type="info" size="small" class="block mt-1">
-              在菜单下仅可新增按钮，父级已固定
+              {{ t("module_system.menu.tip.parentLocked") }}
             </ElText>
           </template>
 
@@ -146,25 +164,25 @@
                 v-if="allowedMenuTypeValues.includes(MenuTypeEnum.CATALOG)"
                 :value="MenuTypeEnum.CATALOG"
               >
-                目录
+                {{ t("module_system.menu.type.catalog") }}
               </ElRadio>
               <ElRadio
                 v-if="allowedMenuTypeValues.includes(MenuTypeEnum.MENU)"
                 :value="MenuTypeEnum.MENU"
               >
-                菜单
+                {{ t("common.menu") }}
               </ElRadio>
               <ElRadio
                 v-if="allowedMenuTypeValues.includes(MenuTypeEnum.BUTTON)"
                 :value="MenuTypeEnum.BUTTON"
               >
-                按钮
+                {{ t("module_system.menu.type.button") }}
               </ElRadio>
               <ElRadio
                 v-if="allowedMenuTypeValues.includes(MenuTypeEnum.EXTLINK)"
                 :value="MenuTypeEnum.EXTLINK"
               >
-                外链
+                {{ t("module_system.menu.type.link") }}
               </ElRadio>
             </ElRadioGroup>
           </template>
@@ -174,14 +192,14 @@
             <ElSelect
               v-model="formData.scope"
               :disabled="createParentLocked"
-              placeholder="请选择终端"
+              :placeholder="t('module_system.menu.form.scopePlaceholder')"
               style="width: 100%"
             >
-              <ElOption :value="MenuClientEnum.PC" label="PC 桌面" />
-              <ElOption :value="MenuClientEnum.APP" label="APP 移动" />
+              <ElOption :value="MenuClientEnum.PC" :label="t('module_system.menu.scope.pc')" />
+              <ElOption :value="MenuClientEnum.APP" :label="t('module_system.menu.scope.app')" />
             </ElSelect>
             <ElText v-if="createParentLocked" type="info" size="small" class="block mt-1">
-              子级终端与父菜单一致
+              {{ t("module_system.menu.tip.scopeInherit") }}
             </ElText>
           </template>
 
@@ -189,7 +207,7 @@
           <template #component_path>
             <ElInput
               v-model="formData.component_path"
-              placeholder="请输入组件路径，如system/user/index"
+              :placeholder="t('module_system.menu.form.componentPathPlaceholder')"
               :style="'width: 95%'"
             >
               <template #prepend>src/views/</template>
@@ -205,14 +223,22 @@
               "
             >
               <ElButton type="success" plain @click="formData.params = [{ key: '', value: '' }]">
-                添加路由参数
+                {{ t("module_system.menu.action.addParam") }}
               </ElButton>
             </template>
             <template v-else>
               <div v-for="item in formData.params" :key="item.key">
-                <ElInput v-model="item.key" placeholder="参数名" :style="'width: 100px'" />
+                <ElInput
+                  v-model="item.key"
+                  :placeholder="t('module_system.menu.form.paramKeyPlaceholder')"
+                  :style="'width: 100px'"
+                />
                 <span class="mx-1">=</span>
-                <ElInput v-model="item.value" placeholder="参数值" :style="'width: 100px'" />
+                <ElInput
+                  v-model="item.value"
+                  :placeholder="t('module_system.menu.form.paramValuePlaceholder')"
+                  :style="'width: 100px'"
+                />
                 <ElIcon
                   v-if="formData.params.indexOf(item) === formData.params.length - 1"
                   class="ml-2 cursor-pointer color-[var(--el-color-success)]"
@@ -242,8 +268,8 @@
               v-model="formData.redirect"
               :placeholder="
                 formData.type === MenuTypeEnum.CATALOG
-                  ? '目录必填，一般为默认子路由 path，如 /system/user'
-                  : '可选，请输入重定向路由'
+                  ? t('module_system.menu.form.redirectCatalogPlaceholder')
+                  : t('module_system.menu.form.redirectPlaceholder')
               "
             />
           </template>
@@ -282,6 +308,8 @@ import { ElMessage } from "element-plus";
 import FaDescriptions from "@/components/display/fa-descriptions/index.vue";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 
+const { t } = useI18n();
+
 const userStore = useUserStore();
 
 type MenuSearchForm = {
@@ -315,7 +343,7 @@ function buildMenuRowActions(
   if (ctx.onAdd && (row.type === MenuTypeEnum.CATALOG || row.type === MenuTypeEnum.MENU)) {
     actions.push({
       key: "add",
-      label: "新增",
+      label: t("module_system.menu.action.add"),
       artType: "add",
       perm: "module_system:menu:create",
       run: () => ctx.onAdd!(row),
@@ -323,21 +351,21 @@ function buildMenuRowActions(
   }
   actions.push({
     key: "detail",
-    label: "详情",
+    label: t("module_system.menu.action.detail"),
     artType: "view",
     perm: "module_system:menu:detail",
     run: () => ctx.onDetail(row.id!),
   });
   actions.push({
     key: "edit",
-    label: "编辑",
+    label: t("common.edit"),
     artType: "edit",
     perm: "module_system:menu:update",
     run: () => ctx.onEdit(row.id!),
   });
   actions.push({
     key: "delete",
-    label: "删除",
+    label: t("common.delete"),
     artType: "delete",
     perm: "module_system:menu:delete",
     run: () => ctx.onDelete(row.id!, row.title ?? row.name ?? ""),
@@ -354,8 +382,8 @@ function formatMenuOperationCell(row: MenuTable, ctx: Parameters<typeof buildMen
 }
 const menuClientTab = ref<"pc" | "app">("pc");
 const menuSegmentedOptions = [
-  { label: "Web 菜单", value: "pc" },
-  { label: "APP 菜单", value: "app" },
+  { label: t("module_system.menu.tab.web"), value: "pc" },
+  { label: t("module_system.menu.tab.app"), value: "app" },
 ];
 const searchForm = ref<MenuSearchForm>({
   name: undefined,
@@ -368,25 +396,25 @@ const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};
 
 const STATUS_OPTIONS = [
-  { label: "启用", value: 0 },
-  { label: "停用", value: 1 },
+  { label: t("module_system.menu.status.enabled"), value: 0 },
+  { label: t("module_system.menu.status.disabled"), value: 1 },
 ] as const;
 
 const menuSearchItems = computed<SearchFormItem[]>(() => [
   {
-    label: "菜单名称",
+    label: t("module_system.menu.col.name"),
     key: "name",
     type: "input",
-    placeholder: "请输入菜单名称",
+    placeholder: t("module_system.menu.form.namePlaceholder"),
     clearable: true,
     span: 6,
   },
   {
-    label: "状态",
+    label: t("module_system.menu.col.status"),
     key: "status",
     type: "select",
     props: {
-      placeholder: "请选择状态",
+      placeholder: t("module_system.menu.form.statusPlaceholder"),
       options: STATUS_OPTIONS,
       clearable: true,
     },
@@ -417,260 +445,309 @@ const detailFormData = ref<MenuTable>({});
 
 const menuDetailItems: import("@/components/display/fa-descriptions/index.vue").DescriptionsItem[] =
   [
-    { label: "编号", prop: "id" },
-    { label: "菜单名称", prop: "name" },
-    { label: "菜单类型", prop: "type", slot: "type" },
-    { label: "终端", prop: "scope", slot: "scope" },
-    { label: "图标", prop: "icon", slot: "icon" },
-    { label: "权限标识", prop: "permission" },
-    { label: "路由名称", prop: "route_name" },
-    { label: "路由路径", prop: "route_path" },
-    { label: "组件路径", prop: "component_path" },
-    { label: "激活菜单路径", prop: "active_path" },
-    { label: "重定向", prop: "redirect" },
-    { label: "外链地址", prop: "link" },
-    { label: "父级编号", prop: "parent_id" },
-    { label: "父级菜单", prop: "parent_name" },
+    { label: t("module_system.menu.detail.id"), prop: "id" },
+    { label: t("module_system.menu.col.name"), prop: "name" },
+    { label: t("module_system.menu.col.menuType"), prop: "type", slot: "type" },
+    { label: t("module_system.menu.col.scope"), prop: "scope", slot: "scope" },
+    { label: t("module_system.menu.col.icon"), prop: "icon", slot: "icon" },
+    { label: t("module_system.menu.col.permission"), prop: "permission" },
+    { label: t("module_system.menu.col.routeName"), prop: "route_name" },
+    { label: t("module_system.menu.col.routePath"), prop: "route_path" },
+    { label: t("module_system.menu.col.componentPath"), prop: "component_path" },
+    { label: t("module_system.menu.col.activeMenuPath"), prop: "active_path" },
+    { label: t("module_system.menu.col.redirect"), prop: "redirect" },
+    { label: t("module_system.menu.col.link"), prop: "link" },
+    { label: t("module_system.menu.detail.parentId"), prop: "parent_id" },
+    { label: t("module_system.menu.col.parent"), prop: "parent_name" },
     {
-      label: "是否缓存",
+      label: t("module_system.menu.detail.keepAlive"),
       prop: "keep_alive",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
     {
-      label: "是否显示",
+      label: t("module_system.menu.detail.visible"),
       prop: "hidden",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
     {
-      label: "是否显示根路由",
+      label: t("module_system.menu.detail.alwaysShow"),
       prop: "always_show",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
-    { label: "菜单标题", prop: "title" },
-    { label: "路由参数", prop: "params" },
+    { label: t("module_system.menu.col.title"), prop: "title" },
+    { label: t("module_system.menu.col.params"), prop: "params" },
     {
-      label: "是否固定路由",
+      label: t("module_system.menu.detail.affix"),
       prop: "affix",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
     {
-      label: "嵌入iframe",
+      label: t("module_system.menu.col.isIframe"),
       prop: "is_iframe",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
     {
-      label: "隐藏标签页",
+      label: t("module_system.menu.col.hideTabPage"),
       prop: "is_hide_tab",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
     {
-      label: "显示红点角标",
+      label: t("module_system.menu.col.showBadge"),
       prop: "show_badge",
       tag: {
-        map: { true: { type: "success", text: "是" }, false: { type: "danger", text: "否" } },
+        map: {
+          true: { type: "success", text: t("module_system.menu.bool.yes") },
+          false: { type: "danger", text: t("module_system.menu.bool.no") },
+        },
       },
     },
-    { label: "文字角标内容", prop: "show_text_badge" },
+    { label: t("module_system.menu.col.textBadge"), prop: "show_text_badge" },
     {
-      label: "状态",
+      label: t("module_system.menu.col.status"),
       prop: "status",
       tag: {
-        map: { 0: { type: "success", text: "启用" }, 1: { type: "danger", text: "停用" } },
+        map: {
+          0: { type: "success", text: t("module_system.menu.status.enabled") },
+          1: { type: "danger", text: t("module_system.menu.status.disabled") },
+        },
       },
     },
-    { label: "排序", prop: "order" },
-    { label: "创建时间", prop: "created_time" },
-    { label: "更新时间", prop: "updated_time" },
-    { label: "描述", prop: "description", span: 4 },
+    { label: t("module_system.menu.col.order"), prop: "order" },
+    { label: t("module_system.menu.col.createdAt"), prop: "created_time" },
+    { label: t("module_system.menu.col.updatedAt"), prop: "updated_time" },
+    { label: t("module_system.menu.col.description"), prop: "description", span: 4 },
   ];
 
 // 菜单新增/编辑表单 —— 条件控制走 hidden，布局走 span:12(半宽)/24(全宽)
 const menuDialogFormItems = computed<FormItem[]>(() => {
-  const t = formData.value.type as MenuTypeEnum;
+  const menuType = formData.value.type as MenuTypeEnum;
   return [
-    { key: "type", label: "菜单类型", type: "radiogroup" },
+    { key: "type", label: t("module_system.menu.col.menuType"), type: "radiogroup" },
     {
       key: "parent_id",
-      label: "父级菜单",
+      label: t("module_system.menu.col.parent"),
       type: "input",
-      hidden: t === MenuTypeEnum.CATALOG,
+      hidden: menuType === MenuTypeEnum.CATALOG,
     },
-    { key: "name", label: "菜单名称", type: "input", props: { placeholder: "请输入菜单名称" } },
-    { key: "title", label: "菜单标题", type: "input", props: { placeholder: "请输入菜单标题" } },
-    { key: "icon", label: "图标", type: "input", hidden: t === MenuTypeEnum.BUTTON },
+    {
+      key: "name",
+      label: t("module_system.menu.col.name"),
+      type: "input",
+      props: { placeholder: t("module_system.menu.form.namePlaceholder") },
+    },
+    {
+      key: "title",
+      label: t("module_system.menu.col.title"),
+      type: "input",
+      props: { placeholder: t("module_system.menu.form.titlePlaceholder") },
+    },
+    {
+      key: "icon",
+      label: t("module_system.menu.col.icon"),
+      type: "input",
+      hidden: menuType === MenuTypeEnum.BUTTON,
+    },
     {
       key: "link",
-      label: "外链地址",
+      label: t("module_system.menu.col.link"),
       type: "input",
-      hidden: t !== MenuTypeEnum.EXTLINK,
-      props: { placeholder: "请输入外链完整路径" },
+      hidden: menuType !== MenuTypeEnum.EXTLINK,
+      props: { placeholder: t("module_system.menu.form.linkPlaceholder") },
     },
     {
       key: "route_name",
-      label: "路由名称",
+      label: t("module_system.menu.col.routeName"),
       type: "input",
-      hidden: t === MenuTypeEnum.BUTTON,
-      props: { placeholder: "请输入路由名称" },
+      hidden: menuType === MenuTypeEnum.BUTTON,
+      props: { placeholder: t("module_system.menu.form.routeNamePlaceholder") },
     },
     {
       key: "permission",
-      label: "权限标识",
+      label: t("module_system.menu.col.permission"),
       type: "input",
-      hidden: t !== MenuTypeEnum.BUTTON && t !== MenuTypeEnum.MENU,
-      props: { placeholder: "请输入权限标识，如sys:user:add" },
+      hidden: menuType !== MenuTypeEnum.BUTTON && menuType !== MenuTypeEnum.MENU,
+      props: { placeholder: t("module_system.menu.form.permissionPlaceholder") },
     },
     {
       key: "route_path",
-      label: "路由路径",
+      label: t("module_system.menu.col.routePath"),
       type: "input",
-      hidden: t !== MenuTypeEnum.CATALOG && t !== MenuTypeEnum.MENU,
-      props: { placeholder: "请输入路由路径，如 system" },
+      hidden: menuType !== MenuTypeEnum.CATALOG && menuType !== MenuTypeEnum.MENU,
+      props: { placeholder: t("module_system.menu.form.routePathPlaceholder") },
     },
     {
       key: "component_path",
-      label: "组件路径",
+      label: t("module_system.menu.col.componentPath"),
       type: "input",
-      hidden: t !== MenuTypeEnum.MENU,
+      hidden: menuType !== MenuTypeEnum.MENU,
     },
     {
       key: "active_path",
-      label: "激活菜单路径",
+      label: t("module_system.menu.col.activeMenuPath"),
       type: "input",
-      hidden: t !== MenuTypeEnum.CATALOG && t !== MenuTypeEnum.MENU,
-      props: { placeholder: "请输入激活菜单路径，用于高亮父级菜单" },
+      hidden: menuType !== MenuTypeEnum.CATALOG && menuType !== MenuTypeEnum.MENU,
+      props: { placeholder: t("module_system.menu.form.activePathPlaceholder") },
     },
     {
       key: "redirect",
-      label: "重定向",
+      label: t("module_system.menu.col.redirect"),
       type: "input",
-      hidden: t !== MenuTypeEnum.CATALOG && t !== MenuTypeEnum.MENU,
+      hidden: menuType !== MenuTypeEnum.CATALOG && menuType !== MenuTypeEnum.MENU,
     },
-    { key: "scope", label: "终端", type: "select", props: { options: MenuClientEnum } },
-    { key: "order", label: "排序", type: "number", props: { controlsPosition: "right", min: 1 } },
+    {
+      key: "scope",
+      label: t("module_system.menu.col.scope"),
+      type: "select",
+      props: { options: MenuClientEnum },
+    },
+    {
+      key: "order",
+      label: t("module_system.menu.col.order"),
+      type: "number",
+      props: { controlsPosition: "right", min: 1 },
+    },
     {
       key: "is_iframe",
-      label: "嵌入iframe",
+      label: t("module_system.menu.col.isIframe"),
       type: "radiogroup",
-      hidden: t !== MenuTypeEnum.EXTLINK,
+      hidden: menuType !== MenuTypeEnum.EXTLINK,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "status",
-      label: "状态",
+      label: t("module_system.menu.col.status"),
       type: "radiogroup",
       props: {
         options: [
-          { label: "启用", value: 0 },
-          { label: "禁用", value: 1 },
+          { label: t("module_system.menu.status.enabled"), value: 0 },
+          { label: t("module_system.menu.status.forbidden"), value: 1 },
         ],
       },
     },
     {
       key: "hidden",
-      label: "是否隐藏",
+      label: t("module_system.menu.form.hidden"),
       type: "radiogroup",
-      hidden: t === MenuTypeEnum.BUTTON,
+      hidden: menuType === MenuTypeEnum.BUTTON,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "always_show",
-      label: "始终显示",
+      label: t("module_system.menu.form.alwaysShow"),
       type: "radiogroup",
-      hidden: t !== MenuTypeEnum.CATALOG && t !== MenuTypeEnum.MENU,
+      hidden: menuType !== MenuTypeEnum.CATALOG && menuType !== MenuTypeEnum.MENU,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "keep_alive",
-      label: "缓存页面",
+      label: t("module_system.menu.form.keepAlive"),
       type: "radiogroup",
-      hidden: t !== MenuTypeEnum.MENU,
+      hidden: menuType !== MenuTypeEnum.MENU,
       props: {
         options: [
-          { label: "开启", value: true },
-          { label: "关闭", value: false },
+          { label: t("module_system.menu.switch.on"), value: true },
+          { label: t("module_system.menu.switch.off"), value: false },
         ],
       },
     },
     {
       key: "affix",
-      label: "常驻标签栏",
+      label: t("module_system.menu.form.affix"),
       type: "radiogroup",
-      hidden: t === MenuTypeEnum.BUTTON,
+      hidden: menuType === MenuTypeEnum.BUTTON,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "is_hide_tab",
-      label: "隐藏标签页",
+      label: t("module_system.menu.col.hideTabPage"),
       type: "radiogroup",
-      hidden: t === MenuTypeEnum.BUTTON,
+      hidden: menuType === MenuTypeEnum.BUTTON,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "show_badge",
-      label: "显示红点角标",
+      label: t("module_system.menu.col.showBadge"),
       type: "radiogroup",
-      hidden: t === MenuTypeEnum.BUTTON,
+      hidden: menuType === MenuTypeEnum.BUTTON,
       props: {
         options: [
-          { label: "是", value: true },
-          { label: "否", value: false },
+          { label: t("module_system.menu.bool.yes"), value: true },
+          { label: t("module_system.menu.bool.no"), value: false },
         ],
       },
     },
     {
       key: "show_text_badge",
-      label: "文字角标内容",
+      label: t("module_system.menu.col.textBadge"),
       type: "input",
-      hidden: t === MenuTypeEnum.BUTTON || !formData.value.show_badge,
-      props: { placeholder: "请输入文字角标内容" },
+      hidden: menuType === MenuTypeEnum.BUTTON || !formData.value.show_badge,
+      props: { placeholder: t("module_system.menu.form.textBadgePlaceholder") },
     },
     {
       key: "params",
-      label: "路由参数",
+      label: t("module_system.menu.col.params"),
       type: "input",
       span: 24,
-      hidden: t !== MenuTypeEnum.MENU,
+      hidden: menuType !== MenuTypeEnum.MENU,
     },
     {
       key: "description",
-      label: "描述",
+      label: t("module_system.menu.col.description"),
       type: "input",
       span: 24,
       props: {
@@ -678,7 +755,7 @@ const menuDialogFormItems = computed<FormItem[]>(() => {
         rows: 4,
         maxlength: 100,
         showWordLimit: true,
-        placeholder: "请输入描述",
+        placeholder: t("module_system.menu.form.descriptionPlaceholder"),
       },
     },
   ];
@@ -822,7 +899,7 @@ function toggleExpand() {
 
 async function deleteMenuRow(id: number, name: string) {
   try {
-    await confirmDelete(`确定删除「${name}」吗？`);
+    await confirmDelete(t("module_system.menu.msg.deleteConfirm", { name }));
     await MenuAPI.deleteMenu([id]);
     await userStore.refreshPermissions();
     selectedRows.value = [];
@@ -836,7 +913,7 @@ async function deleteMenuRow(id: number, name: string) {
  * 打开菜单详情弹窗：先加载数据再打开对话框，避免抖动
  */
 async function handleOpenMenuDetail(id: number) {
-  dialogVisible.title = "菜单详情";
+  dialogVisible.title = t("module_system.menu.title.detail");
   dialogVisible.type = "detail";
   const response = await MenuAPI.detailMenu(id);
   const data = response.data.data;
@@ -856,11 +933,11 @@ const opCtx = {
 const { columnChecks, columns } = useTableColumns<MenuTable>(
   resolveStatusColumns(() => [
     { type: "selection", width: 48, fixed: "left" },
-    { type: "globalIndex", width: 56, label: "序号", align: "right" },
+    { type: "globalIndex", width: 56, label: t("table.column.index"), align: "right" },
     // ─── 基础信息 ───
     {
       prop: "name",
-      label: "菜单名称",
+      label: t("module_system.menu.col.name"),
       minWidth: 220,
       showOverflowTooltip: true,
       formatter: (row: MenuTable) => {
@@ -875,21 +952,31 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     },
     {
       prop: "type",
-      label: "类型",
+      label: t("module_system.menu.col.type"),
       width: 80,
       align: "center",
       status: {
-        1: { type: "warning", text: "目录" },
-        2: { type: "success", text: "菜单" },
-        3: { type: "danger", text: "按钮" },
-        4: { type: "info", text: "外链" },
+        1: { type: "warning", text: t("module_system.menu.type.catalog") },
+        2: { type: "success", text: t("common.menu") },
+        3: { type: "danger", text: t("module_system.menu.type.button") },
+        4: { type: "info", text: t("module_system.menu.type.link") },
       },
     },
-    { prop: "title", label: "菜单标题", minWidth: 120, showOverflowTooltip: true },
-    { prop: "permission", label: "权限标识", minWidth: 160, showOverflowTooltip: true },
+    {
+      prop: "title",
+      label: t("module_system.menu.col.title"),
+      minWidth: 120,
+      showOverflowTooltip: true,
+    },
+    {
+      prop: "permission",
+      label: t("module_system.menu.col.permission"),
+      minWidth: 160,
+      showOverflowTooltip: true,
+    },
     {
       prop: "scope",
-      label: "终端",
+      label: t("module_system.menu.col.scope"),
       width: 80,
       align: "center",
       status: {
@@ -899,36 +986,58 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     },
     {
       prop: "status",
-      label: "状态",
+      label: t("module_system.menu.col.status"),
       width: 80,
       status: {
-        0: { type: "success", text: "启用" },
-        1: { type: "danger", text: "停用" },
+        0: { type: "success", text: t("module_system.menu.status.enabled") },
+        1: { type: "danger", text: t("module_system.menu.status.disabled") },
       },
     },
-    { prop: "order", label: "排序", width: 72, align: "right" },
+    { prop: "order", label: t("module_system.menu.col.order"), width: 72, align: "right" },
     // ─── 路由配置 ───
-    { prop: "route_name", label: "路由名称", minWidth: 100, showOverflowTooltip: true },
-    { prop: "route_path", label: "路由路径", minWidth: 140, showOverflowTooltip: true },
+    {
+      prop: "route_name",
+      label: t("module_system.menu.col.routeName"),
+      minWidth: 100,
+      showOverflowTooltip: true,
+    },
+    {
+      prop: "route_path",
+      label: t("module_system.menu.col.routePath"),
+      minWidth: 140,
+      showOverflowTooltip: true,
+    },
     {
       prop: "component_path",
-      label: "组件路径",
+      label: t("module_system.menu.col.componentPath"),
       minWidth: 140,
       showOverflowTooltip: true,
       visible: false,
     },
     {
       prop: "active_path",
-      label: "激活路径",
+      label: t("module_system.menu.col.activePath"),
       minWidth: 110,
       showOverflowTooltip: true,
       visible: false,
     },
-    { prop: "redirect", label: "重定向", minWidth: 110, showOverflowTooltip: true, visible: false },
-    { prop: "link", label: "外链地址", minWidth: 140, showOverflowTooltip: true, visible: false },
+    {
+      prop: "redirect",
+      label: t("module_system.menu.col.redirect"),
+      minWidth: 110,
+      showOverflowTooltip: true,
+      visible: false,
+    },
+    {
+      prop: "link",
+      label: t("module_system.menu.col.link"),
+      minWidth: 140,
+      showOverflowTooltip: true,
+      visible: false,
+    },
     {
       prop: "params",
-      label: "路由参数",
+      label: t("module_system.menu.col.params"),
       minWidth: 100,
       showOverflowTooltip: true,
       visible: false,
@@ -942,46 +1051,46 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     // ─── 功能开关 ───
     {
       prop: "keep_alive",
-      label: "缓存",
+      label: t("module_system.menu.col.keepAlive"),
       width: 72,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "hidden",
-      label: "隐藏",
+      label: t("module_system.menu.col.hidden"),
       width: 72,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "always_show",
-      label: "常显",
+      label: t("module_system.menu.col.alwaysShow"),
       width: 72,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "affix",
-      label: "固定标签",
+      label: t("module_system.menu.col.affix"),
       width: 88,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
@@ -991,35 +1100,35 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "is_hide_tab",
-      label: "隐藏标签",
+      label: t("module_system.menu.col.hideTab"),
       width: 88,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "show_badge",
-      label: "红点",
+      label: t("module_system.menu.col.redDot"),
       width: 72,
       align: "center",
       visible: false,
       status: {
-        true: { type: "success", text: "是" },
-        false: { type: "danger", text: "否" },
+        true: { type: "success", text: t("module_system.menu.bool.yes") },
+        false: { type: "danger", text: t("module_system.menu.bool.no") },
       },
     },
     {
       prop: "show_text_badge",
-      label: "角标文字",
+      label: t("module_system.menu.col.badgeText"),
       width: 90,
       showOverflowTooltip: true,
       visible: false,
@@ -1027,14 +1136,14 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     // ─── 元信息 ───
     {
       prop: "description",
-      label: "描述",
+      label: t("module_system.menu.col.description"),
       minWidth: 140,
       showOverflowTooltip: true,
       visible: false,
     },
     {
       prop: "created_time",
-      label: "创建时间",
+      label: t("module_system.menu.col.createdAt"),
       width: 168,
       sortable: true,
       showOverflowTooltip: true,
@@ -1042,7 +1151,7 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     },
     {
       prop: "updated_time",
-      label: "更新时间",
+      label: t("module_system.menu.col.updatedAt"),
       width: 168,
       sortable: true,
       showOverflowTooltip: true,
@@ -1051,7 +1160,7 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
     // ─── 操作 ───
     {
       prop: "operation",
-      label: "操作",
+      label: t("module_system.menu.col.operation"),
       width: 220,
       fixed: "right",
       align: "center",
@@ -1062,19 +1171,22 @@ const { columnChecks, columns } = useTableColumns<MenuTable>(
 
 const rules = reactive({
   name: [
-    { required: true, message: "请输入菜单名称", trigger: "blur" },
-    { min: 2, max: 50, message: "长度 2 到 50 个字符", trigger: "blur" },
+    { required: true, message: t("module_system.menu.form.namePlaceholder"), trigger: "blur" },
+    { min: 2, max: 50, message: t("module_system.menu.rule.length"), trigger: "blur" },
   ],
   // 父级菜单：顶级节点允许为空（后端 parent_id 可空），无需强制必填
-  type: [{ required: true, message: "请选择菜单类型", trigger: "blur" }],
-  order: [{ required: true, message: "请输入排序", trigger: "blur" }],
+  type: [{ required: true, message: t("module_system.menu.rule.typeRequired"), trigger: "blur" }],
+  order: [{ required: true, message: t("module_system.menu.rule.orderRequired"), trigger: "blur" }],
   permission: [
     {
       validator: (_rule: unknown, value: string | undefined, callback: (e?: Error) => void) => {
         // 仅按钮/菜单类型需要权限标识，目录/外链不校验（与表单 hidden 条件一致）
-        const t = formData.value.type as MenuTypeEnum;
-        if ((t === MenuTypeEnum.BUTTON || t === MenuTypeEnum.MENU) && !String(value ?? "").trim()) {
-          callback(new Error("请输入权限标识"));
+        const menuType = formData.value.type as MenuTypeEnum;
+        if (
+          (menuType === MenuTypeEnum.BUTTON || menuType === MenuTypeEnum.MENU) &&
+          !String(value ?? "").trim()
+        ) {
+          callback(new Error(t("module_system.menu.rule.permissionRequired")));
           return;
         }
         callback();
@@ -1082,15 +1194,27 @@ const rules = reactive({
       trigger: "blur",
     },
   ],
-  route_name: [{ required: true, message: "请输入路由名称", trigger: "blur" }],
-  route_path: [{ required: true, message: "请输入路由路径", trigger: "blur" }],
+  route_name: [
+    {
+      required: true,
+      message: t("module_system.menu.form.routeNamePlaceholder"),
+      trigger: "blur",
+    },
+  ],
+  route_path: [
+    {
+      required: true,
+      message: t("module_system.menu.rule.routePathRequired"),
+      trigger: "blur",
+    },
+  ],
   component_path: [
     {
       validator: (_rule: unknown, value: string | undefined, callback: (e?: Error) => void) => {
         // 仅菜单类型需要组件路径，目录/按钮/外链不校验（与表单 hidden 条件一致）
-        const t = formData.value.type as MenuTypeEnum;
-        if (t === MenuTypeEnum.MENU && !String(value ?? "").trim()) {
-          callback(new Error("请输入组件路径"));
+        const menuType = formData.value.type as MenuTypeEnum;
+        if (menuType === MenuTypeEnum.MENU && !String(value ?? "").trim()) {
+          callback(new Error(t("module_system.menu.rule.componentPathRequired")));
           return;
         }
         callback();
@@ -1099,19 +1223,27 @@ const rules = reactive({
     },
   ],
   title: [
-    { required: true, message: "请输入菜单标题", trigger: "blur" },
-    { min: 2, max: 50, message: "长度 2 到 50 个字符", trigger: "blur" },
+    { required: true, message: t("module_system.menu.form.titlePlaceholder"), trigger: "blur" },
+    { min: 2, max: 50, message: t("module_system.menu.rule.length"), trigger: "blur" },
   ],
-  keep_alive: [{ required: true, message: "请选择是否缓存", trigger: "change" }],
-  hidden: [{ required: true, message: "请选择是否隐藏", trigger: "change" }],
-  always_show: [{ required: true, message: "请选择始终显示", trigger: "change" }],
-  status: [{ required: true, message: "请选择状态", trigger: "change" }],
+  keep_alive: [
+    { required: true, message: t("module_system.menu.rule.keepAliveRequired"), trigger: "change" },
+  ],
+  hidden: [
+    { required: true, message: t("module_system.menu.rule.hiddenRequired"), trigger: "change" },
+  ],
+  always_show: [
+    { required: true, message: t("module_system.menu.rule.alwaysShowRequired"), trigger: "change" },
+  ],
+  status: [
+    { required: true, message: t("module_system.menu.form.statusPlaceholder"), trigger: "change" },
+  ],
   redirect: [
     {
       validator: (_rule: unknown, value: string | undefined, callback: (e?: Error) => void) => {
         if (formData.value.type === MenuTypeEnum.CATALOG) {
           if (value === undefined || value === null || String(value).trim() === "") {
-            callback(new Error("目录类型必须填写重定向地址"));
+            callback(new Error(t("module_system.menu.rule.redirectRequired")));
             return;
           }
         }
@@ -1202,14 +1334,14 @@ async function handleOpenDialog(
   if (id) {
     const response = await MenuAPI.detailMenu(id);
     if (type === "detail") {
-      dialogVisible.title = "菜单详情";
+      dialogVisible.title = t("module_system.menu.title.detail");
       Object.assign(detailFormData.value, response.data.data ?? {});
     } else if (type === "update") {
-      dialogVisible.title = "修改菜单";
+      dialogVisible.title = t("module_system.menu.title.update");
       Object.assign(formData.value, response.data.data ?? {});
     }
   } else {
-    dialogVisible.title = "新增菜单";
+    dialogVisible.title = t("module_system.menu.title.create");
     formData.value = { ...initialFormData };
     menuFormRenderKey.value += 1;
     if (parentRow?.id != null) {
@@ -1297,7 +1429,7 @@ async function handleBatchDelete() {
 async function handleMoreClick(value: "enable" | "disable") {
   const ids = selectedIds.value;
   if (!ids.length) {
-    ElMessage.warning("请先选择要操作的数据");
+    ElMessage.warning(t("module_system.menu.msg.selectData"));
     return;
   }
   try {
