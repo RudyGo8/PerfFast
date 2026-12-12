@@ -1,5 +1,6 @@
 <template>
-  <FaCard :title="title" :heading="heading" compact class="fa-stat-group">
+  <section class="fa-stat-group">
+    <component :is="heading || 'h3'" v-if="title" class="fa-card-title">{{ title }}</component>
     <div class="fa-stat-group-items">
       <component
         :is="item.active === undefined ? 'div' : 'button'"
@@ -17,11 +18,10 @@
         <span v-if="item.description" class="fa-stat-caption">{{ item.description }}</span>
       </component>
     </div>
-  </FaCard>
+  </section>
 </template>
 
 <script setup lang="ts" generic="Key extends string">
-import FaCard from "../fa-card/index.vue";
 import type { StatGroupItem } from "../card.types";
 
 defineOptions({ name: "FaStatGroup" });
@@ -37,29 +37,31 @@ const emit = defineEmits<{ select: [key: Key] }>();
 
 <style scoped>
 .fa-stat-group {
-  min-height: var(--fa-stat-compact-min-height);
+  min-width: 0;
 }
 
+.fa-card-title {
+  margin-bottom: 8px;
+}
+
+/* 每项统计一张带品牌蓝光圈的小卡片，与 FaStatsCard 同一套光圈 */
 .fa-stat-group-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: var(--fa-card-gap);
 }
 
 .fa-stat-group-item {
   display: grid;
-  flex: 1 1 106px;
   gap: 2px;
   align-content: center;
   min-width: 0;
-  min-height: 54px;
-  padding-inline: var(--fa-card-gap);
+  min-height: var(--fa-stat-min-height);
+  padding: var(--fa-stat-padding);
   text-align: start;
-  border-inline-end: 1px solid var(--el-border-color-lighter);
-}
-
-.fa-stat-group-item:last-child {
-  border-inline-end: none;
+  background: var(--fa-card-halo-bg);
+  border: 1px solid var(--fa-card-halo-border);
+  border-radius: var(--fa-card-radius);
 }
 
 .fa-stat-group-item .fa-stat-value {
@@ -74,20 +76,23 @@ button.fa-stat-group-item {
   cursor: pointer;
 }
 
-button.fa-stat-group-item:hover:not(:disabled),
+button.fa-stat-group-item:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fa-stat-tone) 70%, var(--fa-card-border));
+}
+
 button.fa-stat-group-item[aria-pressed="true"] {
-  background: var(--brand-nav-soft);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--fa-stat-tone) 8%, var(--default-box-color));
+  border-color: var(--fa-stat-tone);
 }
 
 button.fa-stat-group-item[aria-pressed="true"] .fa-stat-label {
   font-weight: var(--font-weight-semibold);
-  color: var(--brand-nav-color);
+  color: var(--brand-blue-ink);
 }
 
 button.fa-stat-group-item:focus-visible {
   outline: 2px solid var(--el-color-primary);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 button.fa-stat-group-item:disabled {

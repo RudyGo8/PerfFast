@@ -38,7 +38,8 @@ def tool_auth() -> AuthSchema:
         permissions=list(ctx.principal.permissions),
         # 菜单授权范围随执行身份一起传递：导航类工具据此只返回可进入的页面。
         menu_ids=list(ctx.principal.menu_ids),
-        identity=identity,
+        identity=None if scope.get("identity", {}) is None else identity,
+        allowed_role_codes=scope.get("allowed_role_codes"),
     )
 
 

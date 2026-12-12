@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
@@ -18,6 +20,7 @@ from app.core.logger import logger
 from app.modules.ai.harness.artifact import Artifact, register_artifact_extractor
 from app.modules.ai.harness.evidence import EXTRACTORS, register_evidence_extractor
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
+from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract_ai.schema import (
     ContractAiBriefRequest,
     ContractAiDraftRequest,
@@ -36,6 +39,7 @@ _COMPARE_TOOL = "perf_contract_compare"
 
 
 class ContractContextInput(BaseModel):
+    target_question: Literal["guide", "count"] | None = Field(default=None, description="当前目标制定页面的填写说明或指标数量")
     contract_id: int | None = Field(default=None, ge=1, description="合约ID；缺省按部门+周期读取草稿")
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID；缺省用页面上下文或当前身份")
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID；缺省用当前周期")
@@ -58,6 +62,23 @@ async def _context(**kwargs) -> dict:
     scope = resolve_scope(dept_id=data.dept_id, period_id=data.period_id)
     try:
         async with async_db_session() as db:
+            if data.target_question:
+                if not scope["dept_id"] or not scope["period_id"]:
+                    return ok_payload(scope, {}, source_table="biz_contract", answer="请先选择考核周期和部门。")
+                sheet = await ContractService(tool_auth(), db).target_sheet(None, scope["dept_id"], scope["period_id"])
+                if data.target_question == "count":
+                    return ok_payload(
+                        scope, {"count": len(sheet.targets)}, source_table="biz_contract_target",
+                        facts=[fact("已保存指标", sheet.dept.dept_name, len(sheet.targets), "项", sheet.period.period_code)],
+                    )
+                guide = "核对自动带入的战略指标，补充负责的指标，填写定义与公式、目标值和取数源。"
+                if sheet.can_submit_section:
+                    guide += "保存后提交给乙方汇总。"
+                else:
+                    guide += "由部门负责人核对总权重为 100%，保存草稿后提交审批。"
+                if not sheet.can_edit:
+                    guide = "当前合约只读。可编辑时，" + guide
+                return ok_payload(scope, {}, source_table="biz_contract", answer=guide)
             result = await ContractAiService(tool_auth(), db).context(
                 ContractAiDraftRequest(contract_id=data.contract_id, dept_id=scope["dept_id"], period_id=scope["period_id"])
             )

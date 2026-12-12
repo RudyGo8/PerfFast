@@ -87,6 +87,11 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.find(".agent-evidence-table").exists()).toBe(false);
   });
 
+  it("hides empty knowledge placeholders", () => {
+    const wrapper = mountRenderer({ knowledge: [{}, { filename: "  " }] });
+    expect(wrapper.find(".agent-result").exists()).toBe(false);
+  });
+
   it("renders nothing without evidence or knowledge", () => {
     const wrapper = mountRenderer({});
     expect(wrapper.find(".agent-result").exists()).toBe(false);

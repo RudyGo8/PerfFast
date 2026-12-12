@@ -873,8 +873,11 @@
     }
   },
   "workbench": {
+    "analysisTitle": "AI brief and analysis",
+    "openAnalysis": "View analysis",
+    "askBrief": "Continue in assistant",
     "aiBrief": "AI brief",
-    "aiBriefDesc": "Analyzes business risks and actions from the current cycle, strategy execution, contract progress and todos.",
+    "aiBriefDesc": "Summarizes todos, approvals, overdue tasks and the contract signing rate, with suggested priorities.",
     "generateBrief": "Generate brief",
     "viewBrief": "View brief",
     "title": "Workbench",
@@ -1120,6 +1123,18 @@
         "boundary": "Correlation hints and hypotheses are not causal conclusions."
       },
       "risk": {
+        "all": "All",
+        "filter": "Filter by status",
+        "empty": "No checks",
+        "blocking": "Blocks submission",
+        "fact": "Evidence",
+        "action": "Action",
+        "code": "Rule ID",
+        "more": "Show {count} more findings",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "Info",
         "fail": "Fail",
         "warn": "Warn",
         "unassessed": "Unassessed",
@@ -2271,6 +2286,8 @@
         "excessScore": "Excess score",
         "teamWeight": "Team weight total"
       },
+      "weightPassed": "✓ Weight validated",
+      "records": "Approval history",
       "footerTotal": "Total weight",
       "readOnly": "Read-only (not editable in current status)",
       "statusReadOnly": "Current status: {status}. This contract is read-only.",

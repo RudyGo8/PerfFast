@@ -47,7 +47,7 @@
             <FaSvgIcon icon="ri:arrow-right-s-line" />
           </button>
         </div>
-        <div v-else class="workbench-empty workbench-recent-empty">
+        <div v-else class="workbench-empty workbench-empty-state">
           <FaSvgIcon icon="ri:history-line" />
           <span>{{ t("workbench.noRecent") }}</span>
         </div>

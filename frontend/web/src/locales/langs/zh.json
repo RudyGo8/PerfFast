@@ -873,8 +873,11 @@
     }
   },
   "workbench": {
+    "analysisTitle": "AI 简报与分析",
+    "openAnalysis": "查看分析",
+    "askBrief": "在助手中继续追问",
     "aiBrief": "AI 智能简报",
-    "aiBriefDesc": "结合当前考核周期、战略执行、合约进度与待办事项，智能分析业务风险及处理建议。",
+    "aiBriefDesc": "汇总待办、待审批、逾期任务和合约签约率，提示优先处理事项。",
     "generateBrief": "生成简报",
     "viewBrief": "查看简报",
     "title": "工作台",
@@ -1120,6 +1123,18 @@
         "boundary": "相关性提示与待核查假设不构成因果结论。"
       },
       "risk": {
+        "all": "全部",
+        "filter": "筛选诊断状态",
+        "empty": "暂无检查项",
+        "blocking": "阻断提交",
+        "fact": "依据",
+        "action": "建议",
+        "code": "规则编号",
+        "more": "展开其余 {count} 条依据",
+        "high": "高",
+        "medium": "中",
+        "low": "低",
+        "info": "信息",
         "fail": "失败",
         "warn": "提示",
         "unassessed": "未评估",
@@ -2271,6 +2286,8 @@
         "excessScore": "超额赋分",
         "teamWeight": "团队管理权重合计"
       },
+      "weightPassed": "✓ 权重校验通过",
+      "records": "审批记录",
       "footerTotal": "权重合计",
       "readOnly": "只读（当前状态不可编辑）",
       "statusReadOnly": "当前状态：{status}，仅可查看本合约。",

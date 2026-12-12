@@ -72,6 +72,7 @@
             v-for="item in trackingStats"
             :key="item.key"
             layout="kpi"
+            compact
             :title="item.label"
             :value="item.value"
             :description="item.desc"

@@ -1,3 +1,4 @@
+import type { ContractAiCheck } from "@/api/module_perf/contract-ai";
 import type { AnalyticsReport } from "@/api/module_perf/analytics-ai";
 
 export type TagType = "success" | "warning" | "danger" | "info" | "primary";
@@ -71,4 +72,8 @@ export function reportToMarkdown(report: AnalyticsReport, allScopeLabel: string)
   }
   lines.push(`_数据快照 ${report.scope.data_version}；规则 ${report.scope.rule_version}_`);
   return lines.join("\n");
+}
+
+export function checkAsRule(check: ContractAiCheck) {
+  return { ...check, name: check.label, facts: [check.detail, check.basis].filter(Boolean) };
 }

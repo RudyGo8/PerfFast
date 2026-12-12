@@ -254,9 +254,9 @@ onMounted(() => {
 }
 
 .agent-chat__suggestion:hover:not(:disabled) {
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  border-color: var(--el-color-primary-light-5);
+  color: var(--brand-orange-ink);
+  background: var(--brand-orange-soft);
+  border-color: var(--brand-orange);
 }
 
 .agent-chat__suggestion:disabled {
@@ -273,7 +273,7 @@ onMounted(() => {
   line-height: 1.6;
   color: var(--el-color-white);
   white-space: pre-wrap;
-  background: var(--el-color-primary);
+  background: var(--brand-orange-strong);
   border-radius: 12px 12px 3px;
 }
 
@@ -303,7 +303,7 @@ onMounted(() => {
 }
 
 .agent-chat__message-actions :deep(.el-button:hover) {
-  color: var(--el-color-primary);
+  color: var(--brand-orange-ink);
 }
 
 .agent-chat__error {
@@ -319,7 +319,7 @@ onMounted(() => {
 .agent-chat__typing span {
   width: 6px;
   height: 6px;
-  background: var(--el-color-primary);
+  background: var(--brand-orange);
   border-radius: 50%;
   animation: agent-typing 1.2s ease-in-out infinite;
 }
@@ -364,7 +364,7 @@ onMounted(() => {
 }
 
 .agent-chat__composer-box:focus-within {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--brand-orange);
   box-shadow: 0 4px 20px rgb(15 23 42 / 9%);
 }
 
@@ -423,11 +423,11 @@ onMounted(() => {
 
 .agent-chat__btn--send.is-ready {
   color: var(--el-color-white);
-  background: var(--el-color-primary);
+  background: var(--brand-orange-strong);
 }
 
 .agent-chat__btn--send.is-ready:hover {
-  background: var(--el-color-primary-light-3);
+  background: var(--brand-orange-hover);
 }
 
 .agent-chat__btn--stop {

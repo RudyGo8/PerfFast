@@ -1,8 +1,26 @@
 # P12.1 多模型路由与响应性能
 
-## 配置
+## Env-First 配置
 
-在 **AI 助手 → 模型配置** 中创建或编辑配置，保存后从模型行操作选择 **用途绑定**。每种用途最多绑定一个启用的配置，同一配置可绑定多种用途。重新绑定会替换该用途的上一条绑定。停用或删除配置会释放对应绑定。每轮问答和后台任务启动时读取最新配置。
+本地后端使用 [backend/env/.env.example](../../backend/env/.env.example) 对应的 `backend/env/.env.dev`，容器使用 [docker/.env.example](../../docker/.env.example) 对应的 `PERFFAST_ENV_FILE`。同名进程变量优先于文件。把百炼密钥写入未跟踪的环境文件或由部署环境注入，切勿提交密钥。修改后重启后端及任务 Worker，容器需重建以重新读取环境。前端无需保存密钥。
+
+公共配置为 `OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、`OPENAI_API_KEY` 和 `OPENAI_MODEL=qwen3.8-flash`。下表每一列的后缀拼接在用途前缀之后，例如 `AI_MAIN_TIMEOUT=90`。表中是模板建议值，旧安装不自动启用。
+
+| 前缀 | MODEL | THINKING | TEMPERATURE | MAX_TOKENS | TIMEOUT（秒） |
+| --- | --- | --- | --- | --- | --- |
+| AI_FAST_ | qwen3.8-flash | false | 0.1 | 4096 | 20 |
+| AI_MAIN_ | qwen4-max | true | 0.2 | 16384 | 90 |
+| AI_FALLBACK_ | glm-5.3 | true | 0.2 | 8192 | 60 |
+| AI_VISION_ | qwen3.8-flash | false | 0.2 | 4096 | 30 |
+
+1. 显式配置用途模型后，客户端使用公共环境连接与该用途的参数，忽略历史绑定。密钥缺失时该模型不可用。后台不可重绑已接管的用途。
+2. 未指定用途模型时，依次使用启用的用途绑定、启用的数据库全局默认、`OPENAI_MODEL`。Vision 在最后一步优先使用旧的 `KNOWLEDGE_VISION_MODEL`。Fallback 仅在明确配置用途模型或绑定时启用。数据库中不同端点保留自身凭据，OpenAI 同端点优先使用环境密钥。
+3. 单独设置的用途参数优先于数据库参数。空白代表未设置，`false` 和温度 `0` 有效。温度范围为 0 至 2，输出上限为正整数，超时为 1 至 180 秒。删除相应用途的全部变量并重启即可恢复原有绑定及参数。
+4. Embedding 继续使用现有绑定和 `RAG_EMBEDDING_*`。如旧部署复用公共端点，切换供应商前先在嵌入专用变量中固定原端点和凭据，保留模型、维度与索引。
+
+**AI 助手 → 模型配置** 上方展示各用途生效模型、配置来源和参数。卡片测试生效模型，下方行测试数据库候选配置。数据库的创建、编辑、默认设置仅影响未接管的配置。连通性测试最长 12 秒，日常调用独立使用用途超时。
+
+## 路由与预算
 
 | 用途 | 执行规则 |
 | --- | --- |
@@ -14,15 +32,26 @@
 
 L0 通过现有规则和确定性计划匹配，执行工具、证据核验，再直接呈现核验结果。该等级禁用 Chat 和 Embedding 模型调用。
 
-对话用途未绑定时查找全局默认，再读取 `OPENAI_*`。未显式绑定不同的 Fallback 时返回原调用错误。备用模型仅对超时、连接问题和 HTTP 408、429、500、502、503、504 生效。每次尝试独立计入调用次数、Token 和剩余时长。已经向浏览器发送正文的流式调用保留现有流中断处理，避免将两个模型的正文混在一起。结构化输出为空时，原有自动工具选择兼容路径仍在预算内执行。
+未显式绑定不同的 Fallback 时返回原调用错误。备用模型仅对超时、连接问题和 HTTP 408、429、500、502、503、504 生效。每次尝试独立计入调用次数、Token 和剩余时长。已经向浏览器发送正文的流式调用保留现有流中断处理，避免将两个模型的正文混在一起。结构化输出为空时，原有自动工具选择兼容路径仍在预算内执行。
 
-单次尝试的默认上限是 `AI_MODEL_ATTEMPT_TIMEOUT_SECONDS`，默认 45 秒。模型配置可覆盖该值，任务总时长仍受 Harness 总预算约束。用量缺失会保留预算预留，Trace 区分供应商已报告用量和未知用量。
+单次尝试的默认上限是 `AI_MODEL_ATTEMPT_TIMEOUT_SECONDS`，默认 45 秒。用途超时可覆盖该值。Harness 仍取调用限制、用途上限与任务剩余预算中的较小值。默认单次输出预算 `AI_HARNESS_OUTPUT_TOKENS=2048`，模型上限不会扩大这个预算。用量缺失会保留预算预留，Trace 区分供应商已报告用量和未知用量。
 
-思考模式默认为关闭。Anthropic 默认省略扩展思考配置，开启时支持固定预算和自适应协议。DeepSeek 原生端点自动使用其思考开关。共享的 OpenAI 兼容网关可以同时服务普通、可关闭思考和强制思考的模型，因此需要在模型配置里声明兼容协议。DashScope 可设为 **通义 enable_thinking**，强制思考模型可选 **由供应商决定**。本地基准中的 GLM-5.3 属于后者。 [阿里云 OpenAI 兼容接口](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions) · [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [LangChain Anthropic 集成](https://docs.langchain.com/oss/python/integrations/chat/anthropic)
+在百炼端点设置用途 THINKING 后，按 [OpenAI 兼容接口](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions) 传递 `enable_thinking`。模板按 [GLM 思考模式说明](https://help.aliyun.com/zh/model-studio/glm-zhipu) 为 GLM-5.3 开启思考。未设置时沿用原协议。Anthropic 默认省略扩展思考配置，开启时支持固定预算和自适应协议。DeepSeek 原生端点自动使用其思考开关。共享的 OpenAI 兼容网关可以同时服务普通、可关闭思考和强制思考的模型，因此需要在模型配置里声明兼容协议。DashScope 可设为 **通义 enable_thinking**，强制思考模型可选 **由供应商决定**。 [阿里云 OpenAI 兼容接口](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions) · [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [LangChain Anthropic 集成](https://docs.langchain.com/oss/python/integrations/chat/anthropic)
 
 **连通性测试**使用固定测试输入，按用途走对话、嵌入或图片请求。模型配置返回密钥的配置状态。错误详情仅显示归类后的原因。**模型调用统计**读取近 1、7 或 30 天保存在助手消息中的调用 Trace，按模型和请求用途汇总调用量、成功量、备用调用量、P50/P95 耗时和已报告 Token。独立的连通性测试和未落库的会话调用不计入该统计。问答页高级 Trace 可以查看模型、选择原因、耗时、Token 和切换原因。
 
-## 升级与验证
+## 回归验证
+
+在 backend 目录执行以下命令。真实模型基准使用合成问题和工具数据，触发供应商计费。执行前确认本地凭据和用途模型已配置。
+
+```bash
+.venv/bin/python -m pytest -q tests/test_ai_config.py tests/test_ai_config_api.py tests/test_ai_model_routing.py
+ENVIRONMENT=dev .venv/bin/python scripts/bench_agent.py --model real --tag env-first --cases simple_org,general,clarify,rule_evidence,cross_domain,complex_parallel --repeat 2
+```
+
+基准输出按各轮的 `models` 和 Trace 核对实际路由。规则命中可能为零调用。超时测试仅在测试上下文中缩短首次尝试时间，检查第二次调用的 `fallback_reason` 和 `total_tokens`。
+
+## 历史升级与验证
 
 本地开发 PostgreSQL 已执行 `7301311bdbf8`，迁移新增 `ai_model_binding`。既有向量数据仍是知识库 17 个向量、指标库 59 个向量，实际嵌入请求验证维度为 1536。基准绑定只写入临时 SQLite。全局默认模型回退另外使用 2 个真实供应商样本验证，两轮都成功。
 

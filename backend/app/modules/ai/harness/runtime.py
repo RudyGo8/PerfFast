@@ -438,6 +438,7 @@ def page_hint(scope: dict | None) -> str:
 
 def answer_messages(system: str, human: str, history: list[BaseMessage] | None) -> list[BaseMessage]:
     """回答上下文统一预算：系统指令独立，历史按 Token 裁剪，当前问题与证据优先保留。"""
+    system += "\n用简洁、专业的中文直接回答，先给结论，按需补充关键依据或操作。不要重复问题、罗列无关信息或输出工具名、错误代码。"
     overhead = count_tokens_approximately([SystemMessage(content=system)])
     budget = max(512, settings.AI_HARNESS_CONTEXT_TOKENS - overhead)
     try:
@@ -1163,11 +1164,10 @@ def build_planned_workflow(
         # 缺失与空结果说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
         tail = ""
         if missing:
-            tail += "\n部分步骤未完成，不能据此判断对应结论：" + "；".join(
-                f"{step['tool']}：{step.get('error') or '未完成'}" for step in missing
-            )
-        if empty_tools:
-            tail += "\n本次查询已成功执行，但没有命中任何记录：" + "、".join(empty_tools) + "。"
+            denied = any(step.get("error_type") == "permission_denied" for step in missing)
+            tail = "\n当前账号无权查看所请求的部分数据。" if denied else "\n部分数据暂未获取，无法核实完整结果。"
+        elif empty_tools:
+            tail = "\n当前范围内未查到相关记录。"
         await _stage(ctx, "synthesize", "running")
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
         version = next((item.version for item in book.items if item.version), {})
@@ -1190,6 +1190,11 @@ def build_planned_workflow(
         answer = simple_answer(state, book) or direct_answer(state)
         trace["grounding"] = "deterministic"
         emitted = False
+        if answer is None and not book.items and not artifacts and not any(item.get("text") for item in book.knowledge):
+            if tail:
+                answer, tail = tail.strip(), ""
+            elif book.knowledge:
+                answer = "未找到相关原文，请提供文件名或条款关键词。"
         if answer is None:
             evidence_text = book.render()
             # 记忆与页面信息只放在用户消息里：不进入系统指令层，不改变工具授权与计划边界。

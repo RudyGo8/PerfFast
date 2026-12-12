@@ -94,6 +94,7 @@ export interface WorkbenchDetails {
 /** 工作台聚合数据 */
 export interface PerfDashboard {
   welcome: PerfDashboardWelcome;
+  brief?: string;
   kpis: PerfDashboardKpi[];
   quick_links: PerfDashboardQuickLink[];
   todos: PerfDashboardTodos;

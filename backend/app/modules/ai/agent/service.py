@@ -20,7 +20,7 @@ from app.modules.ai.agent.crud import AgentMessageCRUD, AgentSessionCRUD, utcnow
 from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 from app.modules.ai.agent.model_runtime import load_chat_models, load_system_prompt
-from app.modules.ai.agent.runner import AgentRunner, assert_session_identity, identity_key
+from app.modules.ai.agent.runner import AgentRunner, assert_session_identity, history_messages, identity_key
 from app.modules.ai.agent.schema import (
     AgentMessageOutSchema,
     AgentSessionCreateSchema,
@@ -277,7 +277,7 @@ class AgentChatService:
                     await self._finish_stream(session_id, message, result)
 
                 async for frame in runner.stream_turn(
-                    snapshot, message, page_context=page_context, history=history, on_result=persist
+                    snapshot, message, page_context=page_context, history=history_messages(history), on_result=persist
                 ):
                     yield frame
             finally:

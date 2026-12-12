@@ -25,9 +25,10 @@
         </ElButton>
       </li>
     </ul>
-    <p v-else class="workbench-empty">
-      {{ t(todos ? "workbench.noTodos" : "workbench.sourceUnavailable") }}
-    </p>
+    <div v-else class="workbench-empty workbench-empty-state">
+      <FaSvgIcon icon="ri:clipboard-line" aria-hidden="true" />
+      <span>{{ t(todos ? "workbench.noTodos" : "workbench.sourceUnavailable") }}</span>
+    </div>
     <ElDrawer v-model="showAll" :title="title" size="min(540px, 100vw)">
       <ElSkeleton v-if="loading" :rows="5" animated />
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">

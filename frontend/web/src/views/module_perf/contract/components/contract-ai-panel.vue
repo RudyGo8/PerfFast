@@ -219,25 +219,7 @@
               show-icon
               :title="warning"
             />
-            <div
-              v-for="check in visibleChecks"
-              :key="`${check.code}-${check.location}`"
-              class="ai-check"
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <ElTag size="small" :type="statusTag(check.status)">{{
-                  statusLabel(check.status)
-                }}</ElTag>
-                <b class="text-sm">{{ check.label }}</b>
-                <span v-if="check.location" class="text-xs text-(--el-text-color-secondary)">
-                  {{ check.location }}
-                </span>
-              </div>
-              <div class="mt-1 text-xs">{{ check.detail }}</div>
-              <div v-if="check.suggestion" class="mt-1 text-xs text-(--el-text-color-secondary)">
-                {{ check.suggestion }}
-              </div>
-            </div>
+            <AiRuleList :items="visibleChecks" compact />
             <div v-if="analyze.history_comparison.length" class="mt-4">
               <b class="text-sm">{{ t("module_perf.contractAi.historyCompare") }}</b>
               <ElTable :data="analyze.history_comparison" size="small" border class="mt-2">
@@ -572,6 +554,8 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import { checkAsRule } from "../../components/insight-ai";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { UploadRawFile } from "element-plus";
@@ -583,7 +567,6 @@ import PerfContractAiAPI, {
   type ContractAiExtractedItem,
   type ContractAiRecommend,
   type ContractAiRecommendItem,
-  type ContractAiRuleStatus,
 } from "@/api/module_perf/contract-ai";
 import PerfProfileAPI, {
   type PerfProfile,
@@ -673,7 +656,9 @@ const isPendingDocument = computed(
 );
 
 const visibleChecks = computed(() =>
-  (analyze.value?.checks ?? []).filter((check) => showPass.value || check.status !== "pass")
+  (analyze.value?.checks ?? [])
+    .filter((check) => showPass.value || check.status !== "pass")
+    .map(checkAsRule)
 );
 
 const draftTargets = computed(() =>
@@ -770,21 +755,6 @@ function adoptAll() {
   }
   emit("adopt", rows);
   (recommend.value?.items ?? []).forEach((item) => adopted.value.add(item.index_id));
-}
-
-function statusTag(status: ContractAiRuleStatus): "success" | "warning" | "danger" | "info" {
-  return status === "fail"
-    ? "danger"
-    : status === "warn"
-      ? "warning"
-      : status === "unassessed"
-        ? "info"
-        : "success";
-}
-
-function statusLabel(status: ContractAiRuleStatus) {
-  const key = `module_perf.contractAi.status.${status}`;
-  return t(key);
 }
 
 function basisLabel(source: ContractAiBasisSource) {

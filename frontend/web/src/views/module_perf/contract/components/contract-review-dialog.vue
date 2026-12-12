@@ -23,15 +23,6 @@
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <ElTag :type="overallType" size="small">{{ overallLabel }}</ElTag>
           <ElTag size="small" type="info">{{ review.rule_version }}</ElTag>
-          <ElTag size="small" type="success" effect="plain">
-            {{ t("module_perf.contractAi.passCount", { count: review.summary.pass ?? 0 }) }}
-          </ElTag>
-          <ElTag size="small" type="warning" effect="plain">
-            {{ t("module_perf.contractAi.warnCount", { count: review.summary.warn ?? 0 }) }}
-          </ElTag>
-          <ElTag size="small" type="danger" effect="plain">
-            {{ t("module_perf.contractAi.failCount", { count: review.summary.fail ?? 0 }) }}
-          </ElTag>
           <ElTag v-if="review.cached" size="small" type="info" effect="plain">
             {{ t("module_perf.contractAi.cached") }}
           </ElTag>
@@ -55,45 +46,7 @@
           :title="warning"
         />
 
-        <ElTable :data="issues" size="small" border max-height="360">
-          <ElTableColumn :label="t('module_perf.contractAi.result')" width="86">
-            <template #default="{ row }">
-              <ElTag size="small" :type="statusTag(row.status)">{{
-                statusLabel(row.status)
-              }}</ElTag>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.contractAi.rule')" min-width="150">
-            <template #default="{ row }">
-              <div class="text-xs">
-                <b>{{ row.name }}</b>
-                <div class="text-(--el-text-color-secondary)">{{ row.code }}</div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.contractAi.object')" min-width="150">
-            <template #default="{ row }">
-              <div class="text-xs">
-                {{ row.object || "—" }}
-                <div v-if="row.location" class="text-(--el-text-color-secondary)">
-                  {{ row.location }}
-                </div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.contractAi.facts')" min-width="220">
-            <template #default="{ row }">
-              <div class="text-xs whitespace-normal">
-                <div v-for="fact in row.facts" :key="fact">{{ fact }}</div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.contractAi.suggestion')" min-width="200">
-            <template #default="{ row }">
-              <span class="text-xs whitespace-normal">{{ row.suggestion }}</span>
-            </template>
-          </ElTableColumn>
-        </ElTable>
+        <AiRuleList :items="review.rules" />
 
         <div v-if="review.semantic.length" class="mt-4">
           <b class="text-sm">{{ t("module_perf.contractAi.semanticTitle") }}</b>
@@ -134,12 +87,9 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import { computed } from "vue";
-import type {
-  ContractAiReview,
-  ContractAiRule,
-  ContractAiRuleStatus,
-} from "@/api/module_perf/contract-ai";
+import type { ContractAiReview, ContractAiRule } from "@/api/module_perf/contract-ai";
 
 defineOptions({ name: "PerfContractReviewDialog" });
 
@@ -161,7 +111,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const issues = computed(() => (props.review?.rules ?? []).filter((rule) => rule.status !== "pass"));
 const blockingItems = computed(() =>
   (props.review?.rules ?? []).filter(
     (rule: ContractAiRule) => rule.blocking && rule.status === "fail"
@@ -175,18 +124,4 @@ const overallLabel = computed(() => {
   const key = `module_perf.contractAi.overall.${props.review?.status ?? "pass"}`;
   return t(key);
 });
-
-function statusTag(status: ContractAiRuleStatus): "success" | "warning" | "danger" | "info" {
-  return status === "fail"
-    ? "danger"
-    : status === "warn"
-      ? "warning"
-      : status === "unassessed"
-        ? "info"
-        : "success";
-}
-
-function statusLabel(status: ContractAiRuleStatus) {
-  return t(`module_perf.contractAi.status.${status}`);
-}
 </script>

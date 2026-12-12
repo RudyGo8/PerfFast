@@ -30,6 +30,7 @@ from app.modules.perf.review.schema import (
     SelfEvalUploadSchema,
 )
 from app.modules.perf.review.service import ReviewService, _parse_indicator_details
+from app.modules.perf.review.workflow import pending_review_instance
 from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel, UserRolesModel
 from tests.test_review_self_eval_p72 import _auth, _item, _seed
@@ -220,12 +221,56 @@ async def test_calibration_updates_total_and_result_contract(db, auths) -> None:
         row.id, CalibrationUpdateSchema(calibration_delta=Decimal("2.5"), calibration_note="横向平衡")
     )
     assert saved.calibrated_score == Decimal("92.50")
+    assert await pending_review_instance(db, row.period_id, row.dept_id) is not None
     finalized = await emt.submit_calibration(row.id)
     assert finalized.calibration_status == "calibrated"
+    # EMT 提交校准即推进流程的 EMT 校准节点，待办随之关闭
+    assert await pending_review_instance(db, row.period_id, row.dept_id) is None
     await db.refresh(row)
     assert row.status == "finalized"
     result = await ops.evaluation_result(period_code="TEST-H2", dept_id=row.dept_id)
     assert result.depts[0].final_score == Decimal("92.50")
+
+
+def _admin(db) -> ReviewService:
+    return ReviewService(
+        AuthSchema(is_admin=True, user=CoreUserSchema(id=99, name="管理员", is_superuser=True)),
+        db,
+    )
+
+
+async def test_calibration_admin_keeps_emt_task(db, auths) -> None:
+    """管理员兜底校准不占用 EMT 的流程待办：业务定稿，实例仍停在 EMT 校准节点。"""
+    row = await _initial_approved(db, auths)
+    await ReviewService(auths["ops"], db).submit_initial_calibration(
+        InitialReviewSubmitCalibrationSchema(period_code="TEST-H2", audit_ids=[row.id])
+    )
+    admin = _admin(db)
+    await admin.update_calibration(
+        row.id, CalibrationUpdateSchema(calibration_delta=Decimal("1"), calibration_note="")
+    )
+    finalized = await admin.submit_calibration(row.id)
+    assert finalized.calibration_status == "calibrated"
+    assert await pending_review_instance(db, row.period_id, row.dept_id) is not None
+
+
+async def test_calibration_emt_not_blocked_without_task(db, auths) -> None:
+    """初审由管理员兜底时实例停在运营节点，EMT 提交校准不应被流程待办拦住。"""
+    ids = await _submitted(db, auths)
+    admin = _admin(db)
+    await admin.approve_initial_review(
+        data=InitialReviewApproveSchema(period_code="TEST-H2", dept_id=ids["dept_id"], scores=SCORES)
+    )
+    row = (await db.execute(select(ScoreReviewModel))).scalars().one()
+    await admin.submit_initial_calibration(
+        InitialReviewSubmitCalibrationSchema(period_code="TEST-H2", audit_ids=[row.id])
+    )
+    emt = ReviewService(_auth(6, "分管EMT", "emt"), db)
+    await emt.update_calibration(
+        row.id, CalibrationUpdateSchema(calibration_delta=Decimal("0"), calibration_note="")
+    )
+    finalized = await emt.submit_calibration(row.id)
+    assert finalized.calibration_status == "calibrated"
 
 
 async def test_initial_review_admin_can_approve(db, auths) -> None:

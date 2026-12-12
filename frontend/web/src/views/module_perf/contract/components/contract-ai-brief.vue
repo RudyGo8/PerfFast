@@ -168,16 +168,7 @@
       </div>
 
       <div v-if="brief.risks.length" class="mt-2">
-        <div
-          v-for="risk in brief.risks"
-          :key="`${risk.code}-${risk.location}`"
-          class="mt-1 text-xs"
-        >
-          <ElTag size="small" :type="risk.status === 'fail' ? 'danger' : 'warning'">
-            {{ risk.label }}
-          </ElTag>
-          <span class="ml-2">{{ risk.detail }}</span>
-        </div>
+        <AiRuleList :items="brief.risks.map(checkAsRule)" compact />
       </div>
 
       <div v-if="historyRows > 0" class="mt-3">
@@ -383,6 +374,8 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import { checkAsRule } from "../../components/insight-ai";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import PerfContractAiAPI, { type ContractAiBrief } from "@/api/module_perf/contract-ai";
 

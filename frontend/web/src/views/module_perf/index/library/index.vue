@@ -381,8 +381,8 @@ const kpiCards = computed(() => {
       value: total,
       caption: t("module_perf.index.library.kpiTotalCaption"),
       icon: "ri:stack-line",
-      color: "var(--library-total)",
-      soft: "var(--library-total-soft)",
+      color: "var(--brand-blue-ink)",
+      soft: "var(--brand-blue-soft)",
       selected: !selected,
     },
     ...typeStats.value.map((item, index) => {
@@ -918,9 +918,7 @@ const tableWidth = computed(
   /* 正文 14px；表格字号在下方单独收窄 */
   font-size: var(--font-size-body);
 
-  /* 指标类型标签色（战略紫 / 财务绿 / 业务蓝 / 团队橙）+ 卡片浅底，深浅主题各取一档 */
-  --library-total: #334155;
-  --library-total-soft: #f1f5f9;
+  /* 指标类型标签色（战略紫 / 财务绿 / 业务蓝 / 团队橙）+ 图标芯片浅底，深浅主题各取一档 */
   --library-strategy: #8b5cf6;
   --library-strategy-soft: #f3e8ff;
   --library-finance: #059669;
@@ -932,8 +930,6 @@ const tableWidth = computed(
 }
 
 html.dark .library-page {
-  --library-total: #cbd5e1;
-  --library-total-soft: color-mix(in srgb, #cbd5e1 12%, transparent);
   --library-strategy: #a78bfa;
   --library-strategy-soft: color-mix(in srgb, #a78bfa 16%, transparent);
   --library-finance: #34d399;
@@ -956,12 +952,13 @@ html.dark .library-page {
   transition: border-color 0.15s ease;
 }
 
+/* 卡片默认已有品牌蓝光圈，悬停与选中在此基础上加深描边，保证状态可分辨 */
 .library-kpi:hover {
-  border-color: color-mix(in srgb, var(--fa-stat-tone) 42%, var(--fa-card-border)) !important;
+  border-color: color-mix(in srgb, var(--fa-stat-tone) 70%, var(--fa-card-border)) !important;
 }
 
 .library-kpi.is-selected {
-  border-color: color-mix(in srgb, var(--fa-stat-tone) 70%, var(--fa-card-border)) !important;
+  border-color: var(--fa-stat-tone) !important;
 }
 
 @media (width < 1280px) {

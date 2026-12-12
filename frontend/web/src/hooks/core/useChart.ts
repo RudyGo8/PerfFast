@@ -55,27 +55,44 @@ import { useSettingsStore } from "@stores";
 import { getCssVar } from "@utils";
 import type { ChartThemeConfig } from "@/types/component/chart";
 import type { UseChartOptions, BaseChartProps } from "@/types/component/chart";
+// 图表调色板：品牌色 Token（styles/core/_brand.scss），深浅主题各一档。
+// 数组引用保持稳定，主题切换时原地刷新，图表 props 的默认值与 generateOptions 都能读到最新色。
+const CHART_VARS = [
+  "--brand-chart-1",
+  "--brand-chart-2",
+  "--brand-chart-3",
+  "--brand-chart-4",
+  "--brand-chart-5",
+];
+const chartColors: string[] = [];
+let chartColorsDark: boolean | null = null;
+
+/** 主题切换后原地刷新调色板 */
+const syncChartColors = () => {
+  const dark = document.documentElement.classList.contains("dark");
+  if (dark === chartColorsDark) return;
+  chartColorsDark = dark;
+  CHART_VARS.forEach((name, index) => {
+    chartColors[index] = getCssVar(name).trim();
+  });
+};
+
 // 图表主题配置
-export const useChartOps = (): ChartThemeConfig => ({
-  /** */
-  chartHeight: "16rem",
-  /** 字体大小 */
-  fontSize: 13,
-  /** 字体颜色 */
-  fontColor: "#999",
-  /** 主题颜色 */
-  themeColor: getCssVar("--el-color-primary-light-1"),
-  /** 颜色组 */
-  colors: [
-    getCssVar("--el-color-primary-light-1"),
-    "#4ABEFF",
-    "#EDF2FF",
-    "#14DEBA",
-    "#FFAF20",
-    "#FA8A6C",
-    "#FFAF20",
-  ],
-});
+export const useChartOps = (): ChartThemeConfig => {
+  syncChartColors();
+  return {
+    /** */
+    chartHeight: "16rem",
+    /** 字体大小 */
+    fontSize: 13,
+    /** 字体颜色 */
+    fontColor: "#999",
+    /** 主题颜色（单系列图表的默认色） */
+    themeColor: chartColors[0]!,
+    /** 颜色组 */
+    colors: chartColors,
+  };
+};
 
 // 常量定义
 const RESIZE_DELAYS = [50, 100, 200, 350] as const;
@@ -723,8 +740,9 @@ export function useChartComponent<T extends BaseChartProps>(options: UseChartCom
       stopHandles.push(stopHandle);
     }
 
-    // 监听主题变化
+    // 监听主题变化：先刷新调色板，再按新主题重新生成配置
     const themeStopHandle = watch(isDark, () => {
+      syncChartColors();
       emptyStateManager.updateStyle();
       updateChart();
     });

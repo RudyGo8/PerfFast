@@ -142,7 +142,8 @@ def test_session_api_crud(test_client, auth_headers):
     created = test_client.post("/ai/agent/session/create", headers=auth_headers, json={"title": "接口会话"})
     assert created.status_code == 200, created.text
     session = created.json()["data"]
-    assert session["title"] == "接口会话" and session["identity"]["kind"] == "admin"
+    # 默认登录按当前角色授权，只有显式切换旧版身份才产生单角色快照。
+    assert session["title"] == "接口会话" and session["identity"] == {}
 
     detail = test_client.get(f"/ai/agent/session/detail/{session['session_id']}", headers=auth_headers)
     assert detail.status_code == 200 and detail.json()["data"]["messages"] == []
@@ -394,6 +395,13 @@ def test_stream_endpoint_returns_sse(test_client, auth_headers, monkeypatch):
     events = [json.loads(frame.removeprefix("data: ")) for frame in frames[:-1]]
     assert any(event["type"] == "content" and event["content"] == "答" for event in events)
     assert events[-1]["type"] == "done"
+    followup = test_client.post(
+        "/ai/agent/chat/stream", headers=auth_headers,
+        json={"session_id": session["session_id"], "message": "再查 A1"},
+    )
+    frames = [json.loads(line[6:]) for line in followup.text.splitlines() if line.startswith("data: {")]
+    assert frames[-1]["type"] == "done"
+    assert "".join(item["content"] for item in frames if item["type"] == "content") == "答案"
 
 
 def test_rag_tool_reports_unavailable_when_disabled(monkeypatch):

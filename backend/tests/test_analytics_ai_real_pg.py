@@ -19,13 +19,14 @@ import pytest
 from ai_integration_support import auth_for
 from sqlalchemy import func, select, text
 
+from app.modules.perf.review.service import SUMMARY_VIEW_ROLES
+
 pytestmark = pytest.mark.skipif(
     os.getenv("AI_INTEGRATION_PG") != "1",
     reason="集成测试需要真实 PostgreSQL：设置 AI_INTEGRATION_PG=1 后运行",
 )
 
 PERIOD_CODE = "26H2"
-ANALYTICS_ROLES = ("president_office_ops", "coo", "ceo", "finance")
 
 
 async def _analytics_subject(db):
@@ -40,7 +41,7 @@ async def _analytics_subject(db):
                 "and u.is_deleted = false and r.is_deleted = false "
                 "order by u.id limit 1"
             ),
-            {"codes": list(ANALYTICS_ROLES)},
+            {"codes": list(SUMMARY_VIEW_ROLES)},
         )
     ).first()
     if row is None:
@@ -202,7 +203,7 @@ def test_report_cache_is_isolated_by_identity():
                         "where r.code = any(:codes) and u.status = 0 and u.id <> :uid "
                         "and u.is_deleted = false order by u.id limit 1"
                     ),
-                    {"codes": list(ANALYTICS_ROLES), "uid": int(auth.user.id)},
+                    {"codes": list(SUMMARY_VIEW_ROLES), "uid": int(auth.user.id)},
                 )
             ).first()
             other = None
@@ -255,7 +256,7 @@ def test_data_ai_entrypoints_on_real_data():
         "traceability",
     }
     assert quality.summary["findings"] == len(quality.findings)
-    assert all(item.severity in {"high", "medium", "low"} for item in quality.findings)
+    assert all(item.severity in {"high", "medium", "low", "info"} for item in quality.findings)
     # 覆盖统计必须满足自身恒等式，不能出现「已确认 > 指标数」
     assert (
         coverage.summary["confirmed"] + coverage.summary["pending"] + coverage.summary["none"]

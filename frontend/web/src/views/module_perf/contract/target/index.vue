@@ -103,7 +103,7 @@
       </div>
     </div>
 
-    <ElCard class="fa-table-card" :body-style="{ padding: '0' }">
+    <ElCard class="mt-3 shrink-0" :body-style="{ padding: '0 0 16px' }">
       <!-- 卡片头：标题 / 共 N 项 -->
       <div class="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
         <b class="text-sm">{{ t("module_perf.contractTarget.targetsTitle") }}</b>
@@ -113,7 +113,7 @@
       </div>
 
       <!-- 指标来源入口：四种来源统一放在表格工具栏 -->
-      <div class="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3">
+      <div v-if="canSaveDraft" class="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3">
         <ElButton
           v-hasPerm="'module_perf:contract:edit'"
           type="primary"
@@ -140,19 +140,7 @@
         >
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
-        <ElTooltip
-          v-if="!editable"
-          :content="t('module_perf.contractAi.readOnlyHint')"
-          placement="top"
-        >
-          <span>
-            <ElButton disabled :icon="MagicStick">
-              {{ t("module_perf.contractTarget.aiAssistant") }}
-            </ElButton>
-          </span>
-        </ElTooltip>
         <ElButton
-          v-else
           :icon="MagicStick"
           :disabled="!deptId || !periodId"
           @click="aiPanel.visible = true"
@@ -174,7 +162,7 @@
       <div
         v-for="group in groups"
         :key="group.key"
-        class="mx-4 mb-3 overflow-hidden rounded-md border border-(--el-border-color-lighter)"
+        class="mx-4 mb-3 last:mb-0 overflow-hidden rounded-md border border-(--el-border-color-lighter)"
       >
         <div
           class="flex flex-wrap items-center justify-between gap-2 bg-(--el-fill-color-light) px-3 py-2"
@@ -186,7 +174,7 @@
             </span>
             <span class="text-xs text-(--el-text-color-secondary)">{{ t(group.hintKey) }}</span>
           </div>
-          <div class="text-xs">
+          <div v-if="fieldVisible('weight')" class="text-xs">
             {{ t("module_perf.contractTarget.group.weightSubtotal") }}
             <b
               :class="
@@ -200,6 +188,7 @@
           </div>
         </div>
         <FaTable
+          v-if="loading || group.rows.length"
           :loading="loading"
           :data="group.rows"
           row-key="row_key"
@@ -207,7 +196,6 @@
           disable-row-drag
           :size="tableStore.tableSize"
           :row-class-name="rowClassName"
-          :empty-text="t('module_perf.contractTarget.group.empty')"
         >
           <ElTableColumn
             v-if="fieldVisible('index')"
@@ -385,28 +373,39 @@
       </div>
     </ElCard>
 
-    <!-- 底部固定操作栏：权重合计 + 校验提示 + 保存/提交（随滚动固定在页面底部） -->
-    <div
-      class="sticky bottom-0 z-10 mt-3 flex shrink-0 flex-wrap items-center gap-4 rounded-md border border-(--el-border-color-lighter) bg-(--el-bg-color) px-4 py-2 shadow-sm"
-    >
-      <div class="min-w-0">
-        <div class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.contractTarget.footerTotal") }}
+    <FaSummaryBar class="mt-3" :sticky="canSaveDraft || canSubmit || canSubmitSection">
+      <div v-if="fieldVisible('weight')">
+        <div class="text-xs" :class="weightTotalClass">
+          {{
+            weightOk
+              ? t("module_perf.contractTarget.weightPassed")
+              : t("module_perf.contractTarget.footerTotal")
+          }}
         </div>
-        <div class="text-lg leading-tight font-semibold" :class="weightTotalClass">
-          {{ fieldVisible("weight") ? `${weightTotalStr} / 100%` : "—" }}
-        </div>
+        <strong class="text-lg tabular-nums">{{ weightTotalStr }} / 100%</strong>
       </div>
-      <div class="min-w-[160px] flex-1">
+      <div v-if="fieldVisible('weight')" class="weight-breakdown">
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <span v-for="group in groups" :key="group.key">
+            {{ t(group.labelKey) }} <b>{{ group.weightSubtotal }}%</b>
+          </span>
+        </div>
         <ElProgress
-          :percentage="Math.min(weightTotal, 100)"
+          class="mt-2"
+          :percentage="Math.max(0, Math.min(weightTotal, 100))"
           :show-text="false"
           :stroke-width="6"
           :status="weightOk ? 'success' : undefined"
         />
-        <div class="mt-1 text-xs" :class="footerHintClass">{{ footerHint }}</div>
+        <div v-if="canSaveDraft && !weightOk" class="mt-1 text-xs text-(--el-color-danger)">
+          {{ footerHint }}
+        </div>
       </div>
-      <div v-if="canSaveDraft || canSubmit || canSubmitSection" class="flex shrink-0 gap-2">
+      <template #actions>
+        <ElTag :type="statusMeta.type" effect="light">{{ t(statusMeta.labelKey) }}</ElTag>
+        <ElButton v-if="contract?.approval_records?.length" @click="recordsVisible = true">
+          {{ t("module_perf.contractTarget.records") }}
+        </ElButton>
         <ElButton v-if="canSaveDraft" :loading="saving" :icon="DocumentChecked" @click="handleSave">
           {{ t("module_perf.contractTarget.saveDraft") }}
         </ElButton>
@@ -447,8 +446,15 @@
         >
           {{ t("module_perf.contractTarget.draftOnlyHint") }}
         </ElTag>
-      </div>
-    </div>
+      </template>
+    </FaSummaryBar>
+    <FaDrawer
+      v-model="recordsVisible"
+      :title="t('module_perf.contractTarget.records')"
+      size="560px"
+    >
+      <PerfContractApprovalRecords :records="contract?.approval_records ?? []" />
+    </FaDrawer>
 
     <!-- 指标库选择（右侧抽屉）：本部门推荐应用组织 + 全公司通用，支持类型筛选、关键词检索与分页 -->
     <ElDrawer
@@ -642,6 +648,7 @@
 </template>
 
 <script setup lang="ts">
+import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 defineOptions({
   name: "ModulePerfContractTarget",
   inheritAttrs: false,
@@ -659,6 +666,9 @@ import {
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { FormInstance, FormRules, TableInstance } from "element-plus";
 import { useTableStore } from "@stores";
+import { useAgentPageContext } from "@/components/ai-agent/context";
+import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import PerfContractApprovalRecords from "../components/contract-approval-records.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
 import PerfContractAiPanel from "@/views/module_perf/contract/components/contract-ai-panel.vue";
@@ -1034,6 +1044,13 @@ const sheetKey = computed(() =>
  * 身份、部门范围、指标类型收窄都在服务端解析，前端不再读 `basicInfo.roles[].duty_code`
  * （该字段并不存在，曾导致真实被考核人看不到提交按钮）。
  */
+const recordsVisible = ref(false);
+useAgentPageContext(() => ({
+  filters:
+    sheetKey.value && loadedKey.value === sheetKey.value && !loadError.value
+      ? { dept_id: String(deptId.value), period_id: String(periodId.value) }
+      : undefined,
+}));
 const canEditSheet = ref(false);
 const canSubmitSheet = ref(false);
 /** 财务/人力BP/战略管理：可把本人负责的部分提交给乙方（不直接进审批流） */
@@ -1198,24 +1215,10 @@ const weightOk = computed(
 const weightTotalClass = computed(() =>
   weightOk.value ? "text-(--el-color-success)" : "text-(--el-color-danger)"
 );
-const footerHint = computed(() => {
-  if (!editable.value) {
-    return t("module_perf.contractTarget.statusReadOnly", {
-      status: t(statusMeta.value.labelKey),
-    });
-  }
-  if (!fieldVisible("weight")) return "";
-  if (missingWeightRows.value.length)
-    return t("module_perf.contractTarget.weightMissing", {
-      rows: missingWeightRows.value.join(", "),
-    });
-  if (weightWarning.value) return weightDiffText.value;
-  return t("module_perf.contractTarget.matrixHint");
-});
-const footerHintClass = computed(() =>
-  !editable.value || weightOk.value
-    ? "text-(--el-text-color-secondary)"
-    : "text-(--el-color-danger)"
+const footerHint = computed(() =>
+  missingWeightRows.value.length
+    ? t("module_perf.contractTarget.weightMissing", { rows: missingWeightRows.value.join(", ") })
+    : weightDiffText.value
 );
 
 function newRow(source: ContractTargetSource, extra: Partial<TargetRow> = {}): TargetRow {
@@ -1715,3 +1718,11 @@ onMounted(async () => {
   await loadSheet();
 });
 </script>
+
+<style scoped>
+.weight-breakdown {
+  flex: 1 1 380px;
+  min-width: 0;
+  max-width: 560px;
+}
+</style>

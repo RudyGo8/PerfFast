@@ -4,7 +4,7 @@
   - 暴露 `elTableRef`、`scrollToTop`；formatter 列见 TableFormatterOutlet 注释。
 -->
 <template>
-  <div class="fa-table" :class="{ 'is-empty': isEmpty }">
+  <div class="fa-table" :class="{ 'is-empty': isEmpty, 'is-compact': compactEmpty }">
     <div class="fa-table__main">
       <!-- 初始加载骨架屏：仅在 loading 且无数据时显示 -->
       <div v-if="loading && isEmpty" class="fa-table-skeleton">
@@ -88,6 +88,7 @@
             <slot v-if="$slots.default" />
             <template #empty>
               <div v-if="loading"></div>
+              <span v-else-if="compactEmpty">{{ emptyText }}</span>
               <ElEmpty v-else :description="emptyText" :image-size="80" />
             </template>
           </ElTable>
@@ -344,6 +345,16 @@ const stripe = computed(() => props.stripe ?? isZebra.value);
 const size = computed(() => props.size ?? tableSize.value);
 // 数据是否为空
 const isEmpty = computed(() => props.data?.length === 0);
+// 明细表留一行提示，分页列表与显式指定高度的表格沿用原布局。
+const compactEmpty = computed(
+  () =>
+    isEmpty.value &&
+    !props.loading &&
+    !props.pagination &&
+    !props.height &&
+    props.emptyHeight === "100%" &&
+    !isFullScreen.value
+);
 
 const paginationHeight = ref(0);
 const tableHeaderHeight = ref(0);
@@ -386,6 +397,7 @@ const height = computed(() => {
   // 全屏模式下占满全屏
   if (isFullScreen.value) return "100%";
   // 空数据且非加载状态时固定高度
+  if (compactEmpty.value) return "auto";
   if (isEmpty.value && !props.loading) return props.emptyHeight;
   // 使用传入的高度
   if (props.height) return props.height;
@@ -906,6 +918,19 @@ defineExpose({
           color: var(--fa-gray-500);
         }
       }
+    }
+  }
+
+  &.is-compact {
+    flex: none;
+
+    :deep(.el-table__empty-block) {
+      min-height: 44px;
+    }
+
+    :deep(.el-table__empty-text) {
+      padding: 10px 0;
+      line-height: 1.5;
     }
   }
 

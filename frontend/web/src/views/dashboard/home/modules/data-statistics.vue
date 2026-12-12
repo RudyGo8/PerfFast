@@ -9,6 +9,7 @@
       :description="item.meta"
       :icon="item.icon"
       :tone="item.tone"
+      :halo="false"
     />
   </div>
 </template>

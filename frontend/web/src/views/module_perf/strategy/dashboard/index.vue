@@ -35,6 +35,7 @@
           v-for="item in cards"
           :key="item.key"
           layout="kpi"
+          compact
           :title="item.label"
           :value="item.value"
           :description="item.meta"

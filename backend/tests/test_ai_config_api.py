@@ -47,10 +47,11 @@ def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, 
             return AIMessage(content="OK")
 
     monkeypatch.setattr("app.modules.ai.config.service.build_chat_client", lambda *_args, **_kw: ProbeModel())
+    before = test_client.get("/ai/model/usage", headers=auth_headers).json()["data"]
     probe = test_client.post(f"/ai/model/probe/{data['id']}", headers=auth_headers)
     assert probe.status_code == 200 and probe.json()["data"]["ok"] is True
     assert "sk-api-test" not in probe.text
-    assert test_client.get("/ai/model/usage", headers=auth_headers).json()["data"] == []
+    assert test_client.get("/ai/model/usage", headers=auth_headers).json()["data"] == before
 
     deleted = test_client.request(
         "DELETE", "/ai/model/delete", headers=auth_headers, json=[data["id"]]

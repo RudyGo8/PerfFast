@@ -210,6 +210,29 @@ async def act_review_initial(
     raise CustomException(msg="您没有该批次当前节点的待办", code=RET.FORBIDDEN.code)
 
 
+async def has_review_task(
+    db: AsyncSession, *, period_id: int, dept_id: int, user_id: int | None
+) -> bool:
+    """当前用户在在途初审流程里是否有待办；业务入口据此决定是否推进流程。"""
+    instance = await pending_review_instance(db, period_id, dept_id)
+    if instance is None or user_id is None:
+        return False
+    return (
+        await db.scalar(
+            select(WorkflowTaskModel.id)
+            .where(
+                WorkflowTaskModel.instance_id == instance.id,
+                WorkflowTaskModel.round == instance.round,
+                WorkflowTaskModel.status == TASK_PENDING,
+                WorkflowTaskModel.assignee_id == user_id,
+                WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 # ==================== 业务适配器 ====================
 
 
@@ -344,6 +367,7 @@ __all__ = [
     "ReviewInitialWorkflowAdapter",
     "act_review_initial",
     "ensure_review_instance",
+    "has_review_task",
     "batch_biz_id",
     "parse_batch_biz_id",
     "pending_review_instance",

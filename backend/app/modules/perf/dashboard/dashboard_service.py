@@ -158,6 +158,27 @@ def _build_process(
     return process
 
 
+def workbench_brief(period: str, kpis: list[KpiItemSchema]) -> str:
+    """工作台与助手共用同一组授权 KPI，空值不计为零。"""
+    values = {row.key: row.value for row in kpis}
+    lines = []
+    for row in kpis:
+        if row.value is None:
+            continue
+        value = round(row.value, 1)
+        lines.append(f"{row.label} {value:g}{row.unit}")
+    answer = (f"{period}｜" if period else "") + ("，".join(lines) or "暂无工作台数据") + "。"
+    if values.get("pending_review"):
+        answer += "请优先处理待审批事项。"
+    elif values.get("overdue"):
+        answer += "请在考核排期中核对逾期任务。"
+    elif values.get("my_todos"):
+        answer += "请查看我的待办。"
+    elif values.get("signing_rate") is not None and values["signing_rate"] < 100:
+        answer += "可在合约总表查看未签约部门。"
+    return answer
+
+
 class DashboardService:
     """绩效工作台服务：聚合 5 区块数据与待办列表。"""
 
@@ -208,6 +229,7 @@ class DashboardService:
                 period_name=period_name,
             ),
             kpis=kpis,
+            brief=workbench_brief(period_code or "", kpis),
             quick_links=self._build_quick_links(),
             todos=TodoListSchema(total=todo_total, items=todo_items),
             process=_build_process(

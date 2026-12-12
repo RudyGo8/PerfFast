@@ -8,20 +8,24 @@
   <ElDrawer
     :model-value="modelValue"
     :title="
-      mode === 'data' ? t('module_perf.insightAi.dataTitle') : t('module_perf.insightAi.title')
+      $slots.brief
+        ? t('workbench.analysisTitle')
+        : mode === 'data'
+          ? t('module_perf.insightAi.dataTitle')
+          : t('module_perf.insightAi.title')
     "
-    size="920px"
+    size="min(920px, 100vw)"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <ElTag v-if="scope" type="info">{{ scope.period_code }}</ElTag>
-      <ElTag v-if="scope?.dept_name">{{ scope.dept_name }}</ElTag>
-      <ElTag v-if="scope?.field_restricted" type="warning" effect="plain">
+      <ElTag v-if="tab !== 'brief' && scope" type="info">{{ scope.period_code }}</ElTag>
+      <ElTag v-if="tab !== 'brief' && scope?.dept_name">{{ scope.dept_name }}</ElTag>
+      <ElTag v-if="tab !== 'brief' && scope?.field_restricted" type="warning" effect="plain">
         {{ t("module_perf.insightAi.restricted") }}
       </ElTag>
-      <span v-if="scope" class="text-xs text-(--el-text-color-secondary)">
+      <span v-if="tab !== 'brief' && scope" class="text-xs text-(--el-text-color-secondary)">
         {{ t("module_perf.insightAi.dataVersion", { value: scope.data_version }) }} ·
         {{ scope.rule_version }}
       </span>
@@ -31,7 +35,7 @@
     </div>
 
     <ElAlert
-      v-if="warnings.length"
+      v-if="tab !== 'brief' && warnings.length"
       class="mb-3"
       type="warning"
       :closable="false"
@@ -39,7 +43,7 @@
       :title="warnings.join('；')"
     />
     <ElAlert
-      v-if="failed"
+      v-if="tab !== 'brief' && failed"
       class="mb-3"
       type="error"
       :closable="false"
@@ -48,7 +52,10 @@
     />
 
     <ElTabs v-model="tab" @tab-change="onTabChange">
-      <template v-if="mode === 'performance'">
+      <ElTabPane v-if="$slots.brief" :label="t('workbench.aiBrief')" name="brief">
+        <slot name="brief" />
+      </ElTabPane>
+      <template v-if="mode === 'performance' && !briefOnly">
         <ElTabPane :label="t('module_perf.insightAi.tabs.overview')" name="overview">
           <ElEmpty
             v-if="!overview"
@@ -279,7 +286,7 @@
                     item.status === 'pass' ? 'success' : item.status === 'warn' ? 'warning' : 'info'
                   "
                 >
-                  {{ item.status }}
+                  {{ t(`module_perf.insightAi.risk.${item.status}`) }}
                 </ElTag>
                 <span class="ml-1">{{ item.check }}：{{ item.note }}</span>
               </div>
@@ -411,48 +418,7 @@
 
         <ElTabPane :label="t('module_perf.insightAi.tabs.risk')" name="risk">
           <ElEmpty v-if="!risk" :image-size="60" :description="t('module_perf.insightAi.empty')" />
-          <template v-else>
-            <div class="mb-2 flex flex-wrap gap-2">
-              <ElTag type="danger"
-                >{{ t("module_perf.insightAi.risk.fail") }} {{ risk.summary.fail ?? 0 }}</ElTag
-              >
-              <ElTag type="warning"
-                >{{ t("module_perf.insightAi.risk.warn") }} {{ risk.summary.warn ?? 0 }}</ElTag
-              >
-              <ElTag type="info"
-                >{{ t("module_perf.insightAi.risk.unassessed") }}
-                {{ risk.summary.unassessed ?? 0 }}</ElTag
-              >
-              <ElTag type="success"
-                >{{ t("module_perf.insightAi.risk.pass") }} {{ risk.summary.pass ?? 0 }}</ElTag
-              >
-              <span class="text-xs text-(--el-text-color-secondary)">{{ risk.rule_version }}</span>
-            </div>
-            <div v-for="item in risk.results" :key="item.code" class="insight-rule">
-              <div class="flex flex-wrap items-center gap-2">
-                <ElTag size="small" :type="ruleTagType(item.status)">{{ item.status }}</ElTag>
-                <b class="text-sm">{{ item.name }}</b>
-                <span v-if="item.object" class="text-xs text-(--el-text-color-secondary)">{{
-                  item.object
-                }}</span>
-                <ElTag
-                  v-if="item.parameter_source === 'auxiliary'"
-                  size="small"
-                  type="info"
-                  effect="plain"
-                >
-                  {{ t("module_perf.insightAi.risk.auxiliary") }}
-                </ElTag>
-                <span class="ml-auto font-mono text-xs text-(--el-text-color-secondary)">{{
-                  item.code
-                }}</span>
-              </div>
-              <div class="mt-1 text-xs">{{ item.facts.join("；") }}</div>
-              <div v-if="item.suggestion" class="mt-1 text-xs text-(--el-text-color-secondary)">
-                {{ item.suggestion }}
-              </div>
-            </div>
-          </template>
+          <AiRuleList v-else :items="risk.results" />
         </ElTabPane>
 
         <ElTabPane :label="t('module_perf.insightAi.tabs.report')" name="report">
@@ -525,7 +491,7 @@
         </ElTabPane>
       </template>
 
-      <template v-else>
+      <template v-else-if="mode === 'data'">
         <ElTabPane :label="t('module_perf.insightAi.tabs.quality')" name="quality">
           <ElEmpty
             v-if="!quality"
@@ -537,20 +503,23 @@
               <div v-for="item in quality.dimensions" :key="item.code" class="insight-card">
                 <div class="flex items-center justify-between">
                   <span class="insight-label">{{ item.name }}</span>
-                  <ElTag size="small" :type="ruleTagType(item.status)">{{ item.status }}</ElTag>
+                  <ElTag size="small" :type="ruleTagType(item.status)">{{
+                    t(`module_perf.insightAi.risk.${item.status}`)
+                  }}</ElTag>
                 </div>
                 <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-                  {{ item.facts.join("；") }}
+                  <div v-for="(fact, i) in item.facts" :key="i">{{ fact }}</div>
                 </div>
               </div>
             </div>
             <ElTable :data="quality.findings" size="small" border max-height="420">
-              <ElTableColumn
-                prop="code"
-                :label="t('module_perf.insightAi.quality.code')"
-                width="190"
-                show-overflow-tooltip
-              />
+              <ElTableColumn :label="t('module_perf.insightAi.risk.fact')" min-width="150">
+                <template #default="{ row }">
+                  <ElTooltip :content="row.code"
+                    ><span>{{ row.name || row.code }}</span></ElTooltip
+                  >
+                </template>
+              </ElTableColumn>
               <ElTableColumn :label="t('module_perf.insightAi.quality.severity')" width="90">
                 <template #default="{ row }">
                   <ElTag
@@ -563,7 +532,7 @@
                           : 'warning'
                     "
                   >
-                    {{ row.severity }}
+                    {{ t(`module_perf.insightAi.risk.${row.severity}`) }}
                   </ElTag>
                 </template>
               </ElTableColumn>
@@ -639,7 +608,10 @@
               <ElTableColumn :label="t('module_perf.insightAi.coverage.indicators')" width="100">
                 <template #default="{ row }">
                   <ElTag size="small" :type="coverageTagType(row.demand_status)">{{
-                    row.demand_status
+                    t(
+                      `module_perf.evaluationAi.evidenceStatus.${row.demand_status}`,
+                      row.demand_status
+                    )
                   }}</ElTag>
                 </template>
               </ElTableColumn>
@@ -780,11 +752,7 @@
               <div class="mb-1 text-sm font-medium">
                 {{ t("module_perf.insightAi.demand.checksTitle") }}
               </div>
-              <div v-for="item in demand.checks" :key="item.code" class="mb-1 text-xs">
-                <ElTag size="small" type="warning">{{ item.object }}</ElTag>
-                <b class="ml-1">{{ item.name }}</b>
-                <span class="ml-1">{{ item.facts.join("；") }}</span>
-              </div>
+              <AiRuleList :items="demand.checks" compact />
             </div>
           </template>
         </ElTabPane>
@@ -794,7 +762,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import { useSlots, computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import PerfAnalyticsAiAPI, {
@@ -823,6 +792,7 @@ defineOptions({ name: "PerfInsightAiDrawer" });
 const props = withDefaults(
   defineProps<{
     modelValue: boolean;
+    briefOnly?: boolean;
     mode?: "performance" | "data";
     periodCode?: string;
     deptId?: number;
@@ -831,11 +801,13 @@ const props = withDefaults(
   { mode: "performance", periodCode: "", deptId: undefined, orgType: "" }
 );
 
-const emit = defineEmits<{ "update:modelValue": [boolean] }>();
+const slots = useSlots();
+const emit = defineEmits<{ "update:modelValue": [boolean]; refreshBrief: [] }>();
 const { t } = useI18n();
 
 const mode = computed(() => props.mode);
-const tab = ref(mode.value === "data" ? "quality" : "overview");
+const initialTab = () => (slots.brief ? "brief" : mode.value === "data" ? "quality" : "overview");
+const tab = ref(initialTab());
 const loading = ref<"" | "refresh" | "report">("");
 const failed = ref(false);
 
@@ -941,6 +913,7 @@ async function loadDemand() {
 }
 
 async function loadTab(name: string) {
+  if (name === "brief" || props.briefOnly) return;
   if (mode.value === "data") {
     if (name === "quality" && !quality.value) await loadQuality();
     if (name === "coverage" && !coverage.value) await loadCoverage();
@@ -964,6 +937,7 @@ async function onTabChange(name: string | number) {
 }
 
 async function refresh() {
+  if (tab.value === "brief") emit("refreshBrief");
   loading.value = "refresh";
   failed.value = false;
   overview.value = null;
@@ -1010,7 +984,7 @@ watch(
   () => props.modelValue,
   (visible) => {
     if (!visible) return;
-    tab.value = mode.value === "data" ? "quality" : "overview";
+    tab.value = initialTab();
     if (!scope.value) void loadInitial();
   }
 );
@@ -1025,7 +999,7 @@ watch([() => props.periodCode, () => props.deptId, () => props.orgType, () => pr
   quality.value = null;
   coverage.value = null;
   demand.value = null;
-  tab.value = mode.value === "data" ? "quality" : "overview";
+  tab.value = initialTab();
   if (props.modelValue) void loadInitial();
 });
 </script>

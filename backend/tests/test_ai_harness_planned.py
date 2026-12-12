@@ -625,7 +625,7 @@ def test_empty_tool_result_is_not_a_failure(monkeypatch):
     assert result["outcome"] == "completed"
     assert result["verification"] == []
     assert result["trace"]["verification_status"] == "insufficient"
-    assert "没有命中任何记录：lookup_empty" in result["answer"]
+    assert result["answer"] == "当前范围内未查到相关记录。"
     tool_event = next(event for event in events if event["type"] == "tool" and event["status"] == "completed")
     assert tool_event["empty"] is True
 

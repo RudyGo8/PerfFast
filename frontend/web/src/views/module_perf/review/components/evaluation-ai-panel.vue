@@ -264,7 +264,9 @@
                   >
                     <div class="flex flex-wrap items-center gap-2">
                       <b>#{{ ref.demand_id }} {{ ref.demand_content }}</b>
-                      <ElTag size="small" type="info">{{ ref.status }}</ElTag>
+                      <ElTag size="small" type="info">{{
+                        t(`module_perf.evaluationAi.evidenceStatus.${ref.status}`, ref.status)
+                      }}</ElTag>
                       <ElTag size="small">{{ ref.match_method }}</ElTag>
                     </div>
                     <div class="mt-1 text-(--el-text-color-secondary)">
@@ -276,10 +278,7 @@
                     </div>
                   </div>
                   <div v-if="row.quality.length" class="mt-2">
-                    <div v-for="rule in row.quality" :key="rule.code" class="text-xs">
-                      <ElTag size="small" :type="statusTag(rule.status)">{{ rule.status }}</ElTag>
-                      {{ rule.name }}：{{ rule.facts.join("；") }}
-                    </div>
+                    <AiRuleList :items="row.quality" compact />
                   </div>
                 </div>
               </template>
@@ -292,6 +291,7 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import PerfEvaluationAiAPI, {
@@ -300,7 +300,7 @@ import PerfEvaluationAiAPI, {
   type EvaluationEvidence,
   type EvaluationSelfDraftItem,
 } from "@/api/module_perf/evaluation-ai";
-import type { ContractAiRuleStatus } from "@/api/module_perf/contract-ai";
+
 import { suggestionHasUserContent } from "../evaluation-ai";
 
 defineOptions({ name: "PerfEvaluationAiPanel" });
@@ -439,16 +439,6 @@ function suggestionFor(item: EvaluationAiItem): EvaluationSelfDraftItem {
 
 function hasSuggestion(item: EvaluationAiItem): boolean {
   return item.contract_target_id != null && Boolean(suggestions.value[item.contract_target_id]);
-}
-
-function statusTag(status: ContractAiRuleStatus): "success" | "warning" | "danger" | "info" {
-  return status === "fail"
-    ? "danger"
-    : status === "warn"
-      ? "warning"
-      : status === "unassessed"
-        ? "info"
-        : "success";
 }
 
 function evidenceTag(status: string): "success" | "warning" | "danger" | "info" {

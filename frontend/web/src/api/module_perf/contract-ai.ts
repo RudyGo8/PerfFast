@@ -1,4 +1,5 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf/contract/ai";
 
@@ -438,7 +439,8 @@ export const PerfContractAiAPI = {
       url: `${API_PATH}/brief`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   briefTask(taskId: string) {

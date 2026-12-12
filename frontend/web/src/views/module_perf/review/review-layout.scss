@@ -44,6 +44,18 @@ html.dark {
   font-size: var(--font-size-data);
   color: var(--el-text-color-primary);
 
+  .stats-grid > :is(.fa-stats-card, .stat-card) {
+    --fa-card-padding: var(--fa-stat-padding);
+    --fa-stat-size: var(--font-size-h1);
+
+    align-content: center;
+    align-items: center;
+  }
+
+  .stats-grid > .stat-card {
+    align-items: stretch;
+  }
+
   .stats-grid {
     display: grid;
     flex: none;
@@ -56,12 +68,16 @@ html.dark {
     min-width: 0;
   }
 
-  .stat-card {
+  /* 页面自绘的统计卡：与 FaStatsCard 同一套品牌蓝光圈 */
+  .fa-card.stat-card {
     display: flex;
     flex-direction: column;
     gap: 4px;
     justify-content: center;
     min-height: var(--fa-stat-min-height);
+    background: var(--fa-card-halo-bg);
+
+    --fa-card-surface-border: var(--fa-card-halo-border);
   }
 
   .fa-stat-value {

@@ -120,6 +120,7 @@ class DashboardOutSchema(BaseModel):
     """工作台聚合响应。"""
 
     welcome: WelcomeSchema = Field(..., description="欢迎区")
+    brief: str = Field(default="", description="工作台简报")
     kpis: list[KpiItemSchema] = Field(default_factory=list, description="KPI 卡片")
     quick_links: list[QuickLinkSchema] = Field(default_factory=list, description="快捷入口（已按权限过滤）")
     todos: TodoListSchema = Field(..., description="待办清单")

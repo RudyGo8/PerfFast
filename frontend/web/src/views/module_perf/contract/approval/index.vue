@@ -87,7 +87,7 @@
       </ElButton>
     </div>
 
-    <ElRow :gutter="12" class="mt-3 min-h-0 flex-1">
+    <ElRow :gutter="12" class="approval-panes mt-3 flex-1">
       <ElCol v-if="!taskId" :xs="24" :lg="7" class="h-full min-h-0">
         <ElCard class="fa-table-card mt-0 h-full">
           <template #header>
@@ -185,7 +185,7 @@
               </div>
             </div>
           </ElScrollbar>
-          <div class="flex justify-end px-3 pb-2">
+          <div class="flex shrink-0 justify-end px-3">
             <ElPagination
               v-model:current-page="pageNo"
               v-model:page-size="pageSize"
@@ -430,6 +430,7 @@
                     </span>
                   </div>
                   <FaTable
+                    v-if="group.rows.length"
                     :data="group.rows"
                     :columns="groupColumns"
                     row-key="uuid"
@@ -437,7 +438,6 @@
                     size="small"
                     :show-table-header="true"
                     disable-row-drag
-                    :empty-text="t('module_perf.contractTarget.group.empty')"
                   >
                     <template #index_name="{ row }">
                       <div class="flex min-w-0 items-center gap-1">
@@ -631,11 +631,8 @@
               </div>
 
               <!-- 底部审批决策区 -->
-              <div
-                v-if="isPending && canApprove"
-                class="sticky bottom-0 mt-3 rounded-md border border-(--el-border-color) bg-(--el-bg-color) p-3 shadow-sm"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
+              <FaSummaryBar v-if="isPending && canApprove" sticky class="mt-3">
+                <div class="flex w-full flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-3">
                     <span
                       class="text-sm font-semibold"
@@ -665,7 +662,7 @@
                   show-word-limit
                   :placeholder="t('module_perf.contractApproval.commentPlaceholder')"
                 />
-                <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
+                <template #actions>
                   <ElButton
                     type="danger"
                     plain
@@ -677,10 +674,21 @@
                   <ElButton type="primary" :loading="acting === 'approve'" @click="handleApprove">
                     {{ approveLabel }}
                   </ElButton>
-                </div>
-              </div>
+                </template>
+              </FaSummaryBar>
+              <FaSummaryBar v-else class="mt-3">
+                <strong
+                  >{{ t("module_perf.contractApproval.decisionWeight") }}
+                  {{ currentWeightTotal }}%</strong
+                >
+                <template #actions>
+                  <ElTag :type="statusMeta(detail.approval_status).type">{{
+                    t(statusMeta(detail.approval_status).labelKey)
+                  }}</ElTag>
+                </template>
+              </FaSummaryBar>
               <ElAlert
-                v-else-if="detail.legacy_in_flight"
+                v-if="!(isPending && canApprove) && detail.legacy_in_flight"
                 class="mt-3"
                 type="warning"
                 :closable="false"
@@ -688,7 +696,7 @@
                 :title="t('module_perf.contractVersion.legacyHint')"
               />
               <ElAlert
-                v-else-if="isPending"
+                v-else-if="isPending && !canApprove"
                 class="mt-3"
                 type="info"
                 :closable="false"
@@ -713,6 +721,7 @@
 </template>
 
 <script setup lang="ts">
+import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import type { CardTone } from "@/components/cards/card.types";
 defineOptions({
   name: "ModulePerfContractApproval",
@@ -1670,3 +1679,24 @@ onMounted(async () => {
   await Promise.all([loadList(), loadStats()]);
 });
 </script>
+
+<style scoped>
+.approval-panes {
+  min-height: var(--fa-list-min-height);
+}
+
+.approval-panes .fa-table-card {
+  margin-top: 0;
+}
+
+@media (width < 1200px) {
+  .approval-panes {
+    flex: none;
+    row-gap: var(--fa-card-gap);
+  }
+
+  .approval-panes > .el-col:not(:only-child) {
+    height: max(var(--fa-list-min-height), 45vh);
+  }
+}
+</style>

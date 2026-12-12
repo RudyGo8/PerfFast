@@ -51,7 +51,7 @@ def assert_session_identity(session, auth: AuthSchema) -> None:
         raise CustomException(msg="会话身份已变更，请新建会话后重试", code=RET.CONFLICT.code)
 
 
-def _history_messages(rows) -> list[BaseMessage]:
+def history_messages(rows) -> list[BaseMessage]:
     messages: list[BaseMessage] = []
     for row in rows:
         if row.role == "user":
@@ -107,7 +107,7 @@ class AgentRunner:
 
     async def history(self, session) -> list[BaseMessage]:
         rows = await AgentMessageCRUD(self.auth, self.db).history(session.session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES)
-        return _history_messages(rows)
+        return history_messages(rows)
 
     async def run_turn(
         self,
@@ -129,7 +129,9 @@ class AgentRunner:
         principal = Principal.from_auth(self.auth)
         allowed = self.allowed_tools if self.allowed_tools is not None else set(self.gateway.registry.authorized_names(principal))
         scope = {
-            "identity": dict(session.identity or {}),
+            # 聚合登录没有单角色身份。显式空字典属于无效身份，不能回退至聚合授权。
+            "identity": None if self.auth.identity is None else dict(self.auth.identity),
+            "allowed_role_codes": sorted(self.auth.allowed_role_codes) if self.auth.allowed_role_codes is not None else None,
             "page_context": dict(page_context if page_context is not None else (session.page_context or {})),
             "session_id": session.session_id,
             "pending": dict((session.context or {}).get("pending") or {}),

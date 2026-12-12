@@ -25,6 +25,7 @@
           v-for="card in statCards"
           :key="card.key"
           layout="kpi"
+          compact
           :title="t(`module_perf.index.pending.stats${card.label}`)"
           :description="t(`module_perf.index.pending.stats${card.label}Caption`)"
           :value="pendingStats?.[card.key]"

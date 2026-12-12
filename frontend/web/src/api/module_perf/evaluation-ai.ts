@@ -351,7 +351,8 @@ export const PerfEvaluationAiAPI = {
       url: `${API_PATH}/brief`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   briefTask(taskId: string) {

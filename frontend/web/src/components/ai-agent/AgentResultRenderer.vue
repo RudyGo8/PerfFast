@@ -53,11 +53,11 @@
       </ElTable>
     </template>
 
-    <div v-if="knowledge.length" class="agent-knowledge">
+    <div v-if="citations.length" class="agent-knowledge">
       <strong>知识引用</strong>
       <ul>
-        <li v-for="item in knowledge" :key="item.evidence_id || item.chunk_id">
-          <span>{{ item.filename || "文件名缺失" }}</span>
+        <li v-for="item in citations" :key="item.evidence_id || item.chunk_id">
+          <span>{{ item.filename }}</span>
           <span v-if="item.page_number">第 {{ item.page_number }} 页</span>
           <ElTag
             v-if="item.verification_status"
@@ -94,8 +94,11 @@ const items = computed(() =>
   props.evidence?.length ? props.evidence : (props.verification ?? [])
 );
 const artifacts = computed(() => props.artifacts ?? []);
+const citations = computed(() =>
+  props.knowledge.filter((item) => typeof item.filename === "string" && item.filename.trim())
+);
 const visible = computed(
-  () => artifacts.value.length > 0 || items.value.length > 0 || (props.knowledge?.length ?? 0) > 0
+  () => artifacts.value.length > 0 || items.value.length > 0 || citations.value.length > 0
 );
 
 const status = computed(() => {

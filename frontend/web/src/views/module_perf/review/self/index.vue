@@ -166,9 +166,13 @@
       </div>
     </FaCard>
 
-    <FaCard v-if="roleView !== 'readonly'" class="footer-bar">
-      <div class="footer-hint">{{ footerHint }}</div>
-      <div class="footer-actions">
+    <FaSummaryBar
+      v-if="data"
+      :sticky="canActState && Boolean(data.can_save || data.can_submit || canUpload)"
+    >
+      <strong>{{ statusLabel }}</strong>
+      <div v-if="roleView !== 'readonly'" class="footer-hint">{{ footerHint }}</div>
+      <template v-if="roleView !== 'readonly' && canActState" #actions>
         <ElButton v-if="canActState && data?.can_save" :loading="saving" @click="handleSave">
           {{ t("module_perf.selfEvaluation.saveDraft") }}
         </ElButton>
@@ -205,8 +209,8 @@
         >
           {{ t("module_perf.selfEvaluation.submit") }}
         </ElButton>
-      </div>
-    </FaCard>
+      </template>
+    </FaSummaryBar>
 
     <FaDrawer v-model="proofVisible" :title="proofTitle" size="520px" @close="proofVisible = false">
       <div v-if="selectedRow" class="proof-drawer">
@@ -345,6 +349,7 @@
 </template>
 
 <script setup lang="ts">
+import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import "../review-layout.scss";
 import FaCard from "@/components/cards/fa-card/index.vue";
 
@@ -1042,26 +1047,9 @@ tr.row-locked td {
   text-align: center;
 }
 
-.footer-bar {
-  position: sticky;
-  bottom: 12px;
-  z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
 .footer-hint {
   font-size: 13px;
   color: var(--el-text-color-secondary, #606266);
-}
-
-.footer-actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
 }
 
 .tag {

@@ -665,7 +665,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .knowledge-library {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-height: var(--fa-list-min-height);
 }
 
 .search-input {

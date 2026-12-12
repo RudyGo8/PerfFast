@@ -168,34 +168,25 @@
 
           <div class="ai-box">
             <div class="ai-box-title">
-              <span>🤖 {{ t("module_perf.initialReview.aiTitle") }}（P9 预留 · T3-02）</span>
+              <span>🤖 {{ t("module_perf.initialReview.aiTitle") }}</span>
               <ElButton size="small" :loading="aiLoading" @click="openAiReview">
                 {{ t("module_perf.initialReview.aiRefresh") }}
               </ElButton>
             </div>
             <template v-if="aiReview">
-              <div v-if="aiFindings.length" class="ai-list">
-                <div v-for="finding in aiFindings" :key="finding.code" class="ai-item">
-                  <div>
-                    <span
-                      class="tag"
-                      :class="finding.status === 'fail' ? 'tag-ai-high' : 'tag-ai-warn'"
-                    >
-                      {{ finding.name }}
-                    </span>
-                    <span class="ml-2">{{ finding.suggestion }}</span>
-                  </div>
+              <AiRuleList v-if="aiFindings.length" :items="aiFindings" compact>
+                <template #action="{ item }">
                   <ElButton
                     v-if="activeGroup.audit_status === 'pending' || modifyMode"
                     link
                     type="primary"
                     size="small"
-                    @click="appendOpinion(finding)"
+                    @click="appendOpinion(item)"
                   >
                     {{ t("module_perf.initialReview.aiApply") }}
                   </ElButton>
-                </div>
-              </div>
+                </template>
+              </AiRuleList>
               <div v-else class="ai-ok">
                 ✓ {{ t("module_perf.initialReview.aiNoFindingsPass") }}
               </div>
@@ -336,7 +327,10 @@
           </div>
         </div>
 
-        <div class="decision-bar">
+        <FaSummaryBar
+          inset
+          :sticky="canWrite && (activeGroup.audit_status === 'pending' || modifyMode)"
+        >
           <div class="decision-summary">
             <div class="decision-total">
               {{ t("module_perf.initialReview.totalScore") }}：<strong
@@ -362,12 +356,14 @@
               }}
             </span>
           </div>
-          <div class="decision-form">
+          <div
+            v-if="canWrite && (activeGroup.audit_status === 'pending' || modifyMode)"
+            class="decision-form"
+          >
             <ElInput
               v-model="auditComment"
               type="textarea"
               :rows="2"
-              :disabled="!(canWrite && (activeGroup.audit_status === 'pending' || modifyMode))"
               :placeholder="t('module_perf.initialReview.auditCommentPlaceholder')"
             />
             <div v-if="modifyMode" class="decision-btns">
@@ -390,7 +386,10 @@
               </ElButton>
             </div>
           </div>
-        </div>
+          <div v-else-if="activeGroup.audit_comment" class="muted">
+            {{ activeGroup.audit_comment }}
+          </div>
+        </FaSummaryBar>
       </FaCard>
 
       <FaCard v-else class="right-pane empty-detail">
@@ -498,6 +497,8 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import "../review-layout.scss";
 import FaCard from "@/components/cards/fa-card/index.vue";
 import FaStatsCard from "@/components/cards/fa-stats-card/index.vue";
@@ -1062,11 +1063,11 @@ watch(keyword, () => {
   text-align: center;
 }
 
-.right-pane {
+.right-pane.fa-card {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .right-head {
@@ -1144,24 +1145,6 @@ watch(keyword, () => {
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 600;
-}
-
-.ai-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ai-item {
-  display: flex;
-  gap: 8px;
-  justify-content: space-between;
-  padding: 6px 8px;
-  font-size: 12.5px;
-  color: var(--el-text-color-regular, #606266);
-  background: var(--review-surface);
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-radius: 6px;
 }
 
 .ai-ok {
@@ -1279,16 +1262,6 @@ tfoot td {
   color: var(--review-blue);
 }
 
-.decision-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--fa-card-gap);
-  justify-content: space-between;
-  padding: 12px 18px;
-  background: var(--review-surface);
-  border-top: 1px solid var(--el-border-color, #e4e7ed);
-}
-
 .decision-summary {
   display: flex;
   flex-direction: column;
@@ -1377,16 +1350,6 @@ tfoot td {
 .tag-submitted {
   color: var(--review-purple);
   background: var(--review-purple-bg);
-}
-
-.tag-ai-high {
-  color: var(--review-red);
-  background: var(--review-red-bg);
-}
-
-.tag-ai-warn {
-  color: var(--review-amber);
-  background: var(--review-amber-bg);
 }
 
 .tag-ai-ok {

@@ -9,6 +9,7 @@
         <h4 class="home-chart-title">{{ t("home.typeDistribution") }}</h4>
         <FaRingChart
           :data="operationStats.type_distribution"
+          :colors="legacyColors"
           height="260px"
           :show-legend="true"
           legend-position="bottom"
@@ -18,6 +19,7 @@
         <h4 class="home-chart-title">{{ t("home.moduleTop") }}</h4>
         <FaRingChart
           :data="operationStats.module_distribution"
+          :colors="legacyColors"
           height="260px"
           :show-legend="true"
           legend-position="bottom"
@@ -28,6 +30,7 @@
         <FaLineChart
           :data="operationStats.daily_trend"
           :x-axis-data="operationStats.dates"
+          :colors="legacyColors"
           height="260px"
           :show-area-color="true"
         />
@@ -40,8 +43,10 @@
 import { onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import DashboardAPI, { type OperationStatistics } from "@/api/module_monitor/dashboard";
+import { legacyChartColors } from "../workbench";
 
 const { t } = useI18n();
+const legacyColors = legacyChartColors();
 
 const operationStats = ref<OperationStatistics>({
   dates: [],

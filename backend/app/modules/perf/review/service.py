@@ -146,6 +146,7 @@ from .schema import (
 from .workflow import (
     act_review_initial,
     ensure_review_instance,
+    has_review_task,
     pending_review_instance,
 )
 
@@ -2356,6 +2357,16 @@ class ReviewService:
         await self._assert_review_dept_scope(row.dept_id, period.id, "无权限校准该部门")
         if row.calibration_delta is None:
             raise CustomException(msg="请先填写校准调分值（维持原分填 0）", code=RET.PARAMERR.code)
+        # 图 3.1.2 的 EMT 校准节点：EMT 本人提交时推进在途实例；管理员兜底或流程不在本节点时不占用待办。
+        if await has_review_task(self.db, period_id=row.period_id, dept_id=row.dept_id, user_id=self._user_id):
+            await act_review_initial(
+                self.db,
+                self.auth,
+                period_id=row.period_id,
+                dept_id=row.dept_id,
+                action=ACTION_APPROVE,
+                comment="校准提交",
+            )
         row.calibrated_score = quantize(row.final_score + row.calibration_delta)
         row.calibration_status = "calibrated"
         row.calibrated_by = self._user_id

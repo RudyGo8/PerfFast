@@ -252,3 +252,94 @@ def test_tools_file_contains_no_direct_sql():
     source = Path(inspect.getsourcefile(perf_tools)).read_text(encoding="utf-8")
     for forbidden in ("select(", "db.execute(", "op.execute(", "text("):
         assert forbidden not in source, forbidden
+
+
+def test_target_page_questions_follow_selected_sheet(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.ai.agent.rules import build_intent_router
+    from app.modules.perf.ai_tools import contract
+
+    register_perf_tools()
+    router = build_intent_router()
+
+    class Sheet:
+        def __init__(self, auth, db):
+            assert auth.identity is None
+
+        async def target_sheet(self, contract_id, dept_id, period_id):
+            assert period_id == 3
+            if dept_id == 9:
+                raise CustomException(msg="无权访问", code=RET.FORBIDDEN.code)
+            return SimpleNamespace(
+                targets=[_Item()] * (5 if dept_id == 7 else 0), dept=_Item(), period=_Item(),
+                can_submit_section=False, can_edit=False,
+            )
+
+    monkeypatch.setattr(contract, "ContractService", Sheet)
+    monkeypatch.setattr(contract, "async_db_session", _DummyDb)
+    ctx = _context(filters={"dept_id": "7", "period_id": "3"})
+    ctx.resolved_scope["identity"] = None
+    page = ctx.resolved_scope["page_context"]
+    page["path"] = "/contract/target"
+
+    async def ask(text):
+        decision = await router.route(text, context=ctx.resolved_scope)
+        assert decision.tools == ["perf_contract_context"]
+        return await TOOL_REGISTRY.get(decision.tools[0]).tool.ainvoke(decision.parameters)
+
+    assert "只读" in _run(ask("经营合约编制怎么填嗯"), ctx)["answer"]
+    assert _run(ask("目标制定有多少个"), ctx)["facts"][0]["value"] == "5"
+    page["filters"]["dept_id"] = "8"
+    assert _run(ask("当前有多少项指标？"), ctx)["facts"][0]["value"] == "0"
+    page["filters"]["dept_id"] = "9"
+    assert _run(ask("目标制定有多少个"), ctx)["error_type"] == "permission_denied"
+
+
+def test_tool_auth_preserves_restricted_scope():
+    from app.modules.perf.ai_tools.context import tool_auth
+
+    ctx = _context()
+    ctx.resolved_scope.update(identity=None, allowed_role_codes=[])
+    token = current_run.set(ctx)
+    try:
+        assert tool_auth().allowed_role_codes == frozenset()
+        ctx.resolved_scope["identity"] = {}
+        assert tool_auth().identity == {}
+    finally:
+        current_run.reset(token)
+
+
+def test_workbench_brief_uses_dashboard_kpis(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.ai.agent.rules import build_intent_router
+    from app.modules.perf.dashboard.dashboard_schema import KpiItemSchema
+    from app.modules.perf.dashboard.dashboard_service import workbench_brief
+
+    register_perf_tools()
+    ctx = _context(filters={"pending_review": "99"})
+    decision = _run(build_intent_router().route("生成工作台简报", context=ctx.resolved_scope), ctx)
+    assert decision.tools == ["perf_workbench_brief"]
+    spec = TOOL_REGISTRY.get(decision.tools[0])
+    assert spec.required_permissions == {"module_perf:dashboard:query"}
+
+    async def dashboard(self):
+        data = SimpleNamespace(
+            welcome=SimpleNamespace(period_code="26H2"),
+            kpis=[
+                KpiItemSchema(key="pending_review", label="待我审批", value=0, unit="项"),
+                KpiItemSchema(key="signing_rate", label="合约签约率", value=66.7, unit="%"),
+                KpiItemSchema(key="overdue", label="逾期任务", value=None),
+            ],
+        )
+
+        data.brief = workbench_brief(data.welcome.period_code, data.kpis)
+        return data
+
+    monkeypatch.setattr(perf_tools, "async_db_session", _DummyDb)
+    monkeypatch.setattr(perf_tools.DashboardService, "get_dashboard", dashboard)
+    payload = _run(spec.tool.ainvoke({}), ctx)
+    assert "待我审批 0项" in payload["answer"] and "66.7%" in payload["answer"]
+    assert "逾期任务" not in payload["answer"]
+    assert len(payload["facts"]) == 2

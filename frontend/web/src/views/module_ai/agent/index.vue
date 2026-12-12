@@ -387,7 +387,7 @@ onMounted(async () => {
 
 .agent-session.is-active .agent-session__icon,
 .agent-session.is-active .agent-session__title {
-  color: var(--el-color-primary);
+  color: var(--brand-orange-ink);
 }
 
 .agent-session__body {
@@ -418,8 +418,8 @@ onMounted(async () => {
   padding: 0 5px;
   margin-right: 4px;
   font-size: var(--font-size-caption);
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  color: var(--brand-orange-ink);
+  background: var(--brand-orange-soft);
   border-radius: 4px;
 }
 

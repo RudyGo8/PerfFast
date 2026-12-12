@@ -1,7 +1,26 @@
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useMenuStore } from "@stores";
+import { getCssVar } from "@utils";
 import type { AppRouteRecord } from "@/types/router";
+
+/** 首页监控统计沿用品牌升级前的图表配色，不接入品牌调色板 */
+export function legacyChartColors() {
+  return [
+    getCssVar("--el-color-primary-light-1").trim(),
+    "#4ABEFF",
+    "#EDF2FF",
+    "#14DEBA",
+    "#FFAF20",
+    "#FA8A6C",
+    "#FFAF20",
+  ];
+}
+
+/** 首页横向柱状图沿用品牌升级前的单系列渐变：EP 主色到浅色 */
+export function legacyBarColors() {
+  return [getCssVar("--el-color-primary").trim()];
+}
 
 export function percentage(part: number, total: number) {
   return total ? `${((part / total) * 100).toFixed(1)}%` : "—";

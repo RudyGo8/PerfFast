@@ -51,6 +51,12 @@ class PerfToolResult(BaseModel):
     answer: str | None = None
 
 
+class WorkbenchBriefInput(BaseModel):
+    """当前工作台按登录身份和系统周期读取，不接受客户端传入的统计值。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class _Limit(BaseModel):
     limit: int = Field(default=10, ge=1, le=20, description="返回条数上限")
 

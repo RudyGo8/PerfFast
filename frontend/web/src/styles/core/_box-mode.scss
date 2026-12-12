@@ -104,9 +104,15 @@
   --fa-card-gap: 12px;
   --fa-card-padding: 16px;
   --fa-stat-size: 28px;
-  --fa-stat-min-height: 100px;
+  --fa-stat-min-height: 108px;
+  --fa-stat-padding: 10px 14px;
   --fa-stat-compact-min-height: 76px;
-  --fa-stat-tone: var(--brand-nav-color);
+  --fa-stat-tone: var(--brand-blue-ink);
+
+  /* 统计卡光圈：浅品牌蓝底 + 品牌蓝描边，统计卡与统计条统一使用 */
+  --fa-card-halo-bg: color-mix(in srgb, var(--brand-blue-ink) 5%, var(--default-box-color));
+  --fa-card-halo-bg-hover: color-mix(in srgb, var(--brand-blue-ink) 9%, var(--default-box-color));
+  --fa-card-halo-border: color-mix(in srgb, var(--brand-blue-ink) 50%, transparent);
 }
 
 .fa-card.fa-card-surface,
@@ -184,6 +190,10 @@
   line-height: 1.15;
   color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
+}
+
+.fa-card-tone-primary {
+  --fa-stat-tone: var(--brand-blue-ink);
 }
 
 .fa-card-tone-emphasis {

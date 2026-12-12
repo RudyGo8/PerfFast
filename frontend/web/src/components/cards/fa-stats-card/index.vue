@@ -4,7 +4,12 @@
     :type="clickable ? 'button' : undefined"
     :disabled="clickable && (disabled || loading) ? true : undefined"
     :aria-busy="loading || undefined"
-    :class="[boxStyle, tone && `fa-card-tone-${tone}`, `is-${layout}`, { 'is-plain': plain }]"
+    :class="[
+      boxStyle,
+      tone && `fa-card-tone-${tone}`,
+      `is-${layout}`,
+      { 'is-plain': plain, 'has-halo': halo && !plain },
+    ]"
     :compact="compact"
     class="fa-stats-card"
     @click="clickable && emit('activate', $event)"
@@ -56,6 +61,8 @@ const props = withDefaults(
     layout?: "default" | "hero" | "kpi";
     /** 去掉卡片底色与边框，用于已经处在卡片内部的统计区 */
     plain?: boolean;
+    /** 品牌蓝光圈（浅蓝底 + 蓝灰描边）；首页统计卡传 false 保持原有外观 */
+    halo?: boolean;
     trend?: { label: string; tone?: CardTone };
     compact?: boolean;
     loading?: boolean;
@@ -71,7 +78,7 @@ const props = withDefaults(
     iconSize?: number;
     iconBgRadius?: number;
   }>(),
-  { decimals: 0, separator: ",", layout: "default" }
+  { decimals: 0, separator: ",", layout: "default", halo: true }
 );
 
 const emit = defineEmits<{ activate: [event: MouseEvent] }>();
@@ -103,6 +110,13 @@ const displayValue = computed(() => {
   text-align: start;
 }
 
+/* 统计卡统一带品牌蓝光圈：浅蓝底 + 蓝灰描边；plain（已处在卡片内部）与 halo=false 除外 */
+.fa-stats-card.has-halo {
+  background: var(--fa-card-halo-bg);
+
+  --fa-card-surface-border: var(--fa-card-halo-border);
+}
+
 .fa-stats-card.fa-card-compact {
   align-items: center;
   min-height: var(--fa-stat-compact-min-height);
@@ -124,6 +138,10 @@ button.fa-stats-card:focus-visible {
 
 button.fa-stats-card:hover:not(:disabled) {
   background: var(--el-fill-color-light);
+}
+
+button.fa-stats-card.has-halo:hover:not(:disabled) {
+  background: var(--fa-card-halo-bg-hover);
 }
 
 .fa-stats-copy {
@@ -208,7 +226,8 @@ button.fa-stats-card:hover:not(:disabled) {
   border-radius: 12px;
 }
 
-/* 工作台 KPI 卡：浅色小图标 + 彩色核心数字 + 底部辅助色带。 */
+/* 工作台 KPI 卡：浅色小图标 + 核心数字 + 底部辅助色带。
+   数字与色带是卡片主体，统一用性能蓝；图标芯片保留调用方的语义色或分类色。 */
 .fa-stats-card.is-kpi {
   display: grid;
   grid-template-rows: auto 1fr auto;
@@ -246,8 +265,7 @@ button.fa-stats-card:hover:not(:disabled) {
   align-self: center;
   font-size: var(--font-size-h1);
   font-weight: var(--font-weight-bold);
-  color: var(--fa-stat-tone);
-  color: color-mix(in srgb, var(--fa-stat-tone) 80%, var(--el-text-color-primary));
+  color: var(--brand-blue-ink);
 }
 
 /* 缺值保持中性色，避免把占位符当成预警色读。 */
@@ -259,16 +277,16 @@ button.fa-stats-card:hover:not(:disabled) {
   grid-area: 3 / 1 / auto / -1;
   align-self: end;
   padding: 6px 10px;
-  background: var(--fa-stat-soft, color-mix(in srgb, var(--fa-stat-tone) 9%, transparent));
+  background: var(--brand-blue-soft);
   border-radius: 6px;
 }
 
-/* 紧凑版 KPI：指标库这类一行多张的统计组用，高度压到 100px 上下。 */
+/* 业务页 KPI 与评价页统计卡共用尺寸。 */
 .fa-stats-card.is-kpi.fa-card-compact {
   row-gap: 4px;
-  min-height: 100px;
+  min-height: var(--fa-stat-min-height);
 
-  --fa-card-padding: 12px 14px;
+  --fa-card-padding: var(--fa-stat-padding);
 }
 
 .fa-stats-card.is-kpi.fa-card-compact .fa-stat-value {

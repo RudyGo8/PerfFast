@@ -5,7 +5,12 @@
       <ElAlert v-else-if="failed" :title="t('workbench.loadFailed')" type="error" :closable="false">
         <ElButton link type="primary" @click="load(true)">{{ t("workbench.retry") }}</ElButton>
       </ElAlert>
-      <AdminWorkbench v-else-if="data" :data="data" />
+      <AdminWorkbench
+        v-else-if="data"
+        :data="data"
+        :can-analyze="canAnalyze"
+        @refresh="load(true)"
+      />
       <FaCard v-else compact
         ><p class="fa-stat-caption">{{ t("workbench.noAccess") }}</p></FaCard
       >
@@ -21,7 +26,7 @@
     </BusinessPortal>
 
     <ElButton
-      v-if="canAnalyze"
+      v-if="!isAdmin && canAnalyze"
       class="insight-fab"
       type="primary"
       round
@@ -30,7 +35,11 @@
     >
       {{ t("module_perf.insightAi.open") }}
     </ElButton>
-    <PerfInsightAiDrawer v-model="insightVisible" :period-code="data?.welcome.period_code ?? ''" />
+    <PerfInsightAiDrawer
+      v-if="!isAdmin && canAnalyze"
+      v-model="insightVisible"
+      :period-code="data?.welcome.period_code ?? ''"
+    />
   </div>
 </template>
 
@@ -112,6 +121,11 @@ onActivated(() => {
 </script>
 
 <style scoped>
+/* 助手停靠时避免浮动按钮遮挡输入框。 */
+:global(.agent-ai-workspace.is-docked .perf-workbench .insight-fab) {
+  display: none;
+}
+
 .insight-fab {
   position: fixed;
   right: 24px;

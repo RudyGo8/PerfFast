@@ -21,41 +21,54 @@
     />
   </div>
 
-  <FaCard as="section" class="workbench-brief" compact>
-    <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
-    <div class="workbench-brief__text">
-      <h3>{{ t("workbench.aiBrief") }}</h3>
-      <p>{{ t("workbench.aiBriefDesc") }}</p>
-    </div>
-    <ElButton
-      link
-      class="workbench-brief__action"
-      :loading="briefRunning"
-      :disabled="briefRunning"
-      @click="generateBrief"
-    >
-      {{ briefActionLabel }}
-      <FaSvgIcon v-if="!briefRunning" icon="ri:arrow-right-line" />
-    </ElButton>
-  </FaCard>
+  <PerfInsightAiDrawer
+    v-model="insightVisible"
+    :period-code="data.welcome.period_code"
+    :brief-only="!canAnalyze"
+    @refresh-brief="emit('refresh')"
+  >
+    <template #brief>
+      <p class="mb-4 leading-relaxed">{{ data.brief || t("module_perf.insightAi.empty") }}</p>
+      <ElButton
+        v-if="checkPerm('module_ai:agent:query')"
+        :disabled="briefRunning"
+        @click="generateBrief"
+      >
+        {{ t("workbench.askBrief") }}
+      </ElButton>
+    </template>
+  </PerfInsightAiDrawer>
 
   <div class="workbench-split">
     <WorkbenchTodos :title="t('workbench.myTodos')" :todos="data.todos" />
-    <WorkbenchSection :title="t('workbench.quickLinks')" icon="ri:grid-line">
-      <div v-if="shortcuts.length" class="workbench-shortcut-grid">
-        <button
-          v-for="item in shortcuts"
-          :key="item.title"
-          type="button"
-          class="workbench-shortcut"
-          @click="openPage(item.page)"
-        >
-          <FaSvgIcon :icon="item.icon" />
-          <span>{{ item.title }}</span>
-        </button>
-      </div>
-      <p v-else class="workbench-empty">{{ t("workbench.noShortcuts") }}</p>
-    </WorkbenchSection>
+    <div class="workbench-split__side">
+      <FaCard as="section" class="workbench-brief" compact>
+        <div class="workbench-brief__head">
+          <span class="workbench-brief__icon"><FaSvgIcon icon="ri:sparkling-2-line" /></span>
+          <h3>{{ t("workbench.analysisTitle") }}</h3>
+        </div>
+        <p class="workbench-brief__desc">{{ t("workbench.aiBriefDesc") }}</p>
+        <ElButton link class="workbench-brief__action" @click="insightVisible = true">
+          {{ t("workbench.openAnalysis") }}
+          <FaSvgIcon icon="ri:arrow-right-line" />
+        </ElButton>
+      </FaCard>
+      <WorkbenchSection :title="t('workbench.quickLinks')" icon="ri:grid-line">
+        <div v-if="shortcuts.length" class="workbench-shortcut-grid">
+          <button
+            v-for="item in shortcuts"
+            :key="item.title"
+            type="button"
+            class="workbench-shortcut"
+            @click="openPage(item.page)"
+          >
+            <FaSvgIcon :icon="item.icon" />
+            <span>{{ item.title }}</span>
+          </button>
+        </div>
+        <p v-else class="workbench-empty">{{ t("workbench.noShortcuts") }}</p>
+      </WorkbenchSection>
+    </div>
   </div>
 
   <WorkbenchSection :title="t('workbench.cycle')" icon="ri:git-commit-line">
@@ -66,10 +79,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PerfDashboard } from "@/api/module_perf/dashboard";
 import type { AppRouteRecord } from "@/types/router";
+import { checkPerm } from "@/utils/checkPerm";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import { useAgentStore } from "@stores";
 import { requestAgentOpen } from "@/components/ai-agent/open";
 import { getDataRevision } from "@/utils/data-revision";
@@ -81,7 +96,9 @@ import WorkbenchTodos from "./WorkbenchTodos.vue";
 // 统计分析图表推迟到核心区块之后加载，避免首屏被图表初始化阻塞。
 const AdminStats = defineAsyncComponent(() => import("./AdminStats.vue"));
 
-const props = defineProps<{ data: PerfDashboard }>();
+const props = defineProps<{ data: PerfDashboard; canAnalyze: boolean }>();
+const emit = defineEmits<{ refresh: [] }>();
+const insightVisible = ref(false);
 const { t, te } = useI18n();
 const { pages, openPage } = useWorkbenchNavigation();
 const store = useAgentStore();
@@ -170,12 +187,6 @@ const briefKey = computed(
   () => `${props.data.welcome.period_code}|${props.data.workbench?.audience ?? "admin"}`
 );
 const briefRunning = computed(() => store.busy);
-const briefActionLabel = computed(() =>
-  store.brief && store.brief.key === briefKey.value
-    ? t("workbench.viewBrief")
-    : t("workbench.generateBrief")
-);
-
 // 只有成功拿到回答才写入缓存（修订号取完成时刻，含本次会话创建），失败或取消不命中。
 let pendingBriefKey: string | null = null;
 
@@ -194,21 +205,8 @@ function briefContext(): Record<string, unknown> {
   };
 }
 
-function briefPrompt(): string {
-  const scope = props.data.workbench?.audience === "admin" ? "全局（权限范围内）" : "个人工作台";
-  return [
-    "请生成工作台「AI 智能简报」，只使用工具返回并经证据核验的真实数据，按以下结构输出：",
-    "1. 业务概况：当前考核周期的整体运行情况；",
-    "2. 战略执行：策略与季度跟踪的进度、执行偏差；",
-    "3. 合约进度：编制、审批、签约与评价环节的进展；",
-    "4. 风险预警：逾期任务、流程阻塞与异常事项；",
-    "5. 行动建议：按优先级列出可执行事项，并说明可在哪个业务页面处理。",
-    "约束：缺少数据源的内容写“暂无数据”，不要推测；区分「我的待办」与权限范围内的全局风险，不要把他人待办当作我的任务。",
-    `当前周期：${props.data.welcome.period_name || "未配置"}（${props.data.welcome.period_code || "—"}）；数据范围：${scope}。`,
-  ].join("\n");
-}
-
 function generateBrief() {
+  insightVisible.value = false;
   // 分析进行中：只展开窗口，避免重复点击产生并发分析任务。
   if (store.busy) {
     requestAgentOpen();
@@ -221,7 +219,7 @@ function generateBrief() {
     return;
   }
   pendingBriefKey = briefKey.value;
-  requestAgentOpen({ prompt: briefPrompt(), context: briefContext() });
+  requestAgentOpen({ prompt: "生成工作台简报", context: briefContext() });
 }
 
 watch(
@@ -229,7 +227,12 @@ watch(
   (busy, wasBusy) => {
     if (busy || !wasBusy || !pendingBriefKey) return;
     const last = store.messages[store.messages.length - 1];
-    if (last?.role === "assistant" && !last.error && String(last.content || "").trim()) {
+    if (
+      last?.role === "assistant" &&
+      !last.error &&
+      last.evidence?.length &&
+      last.content?.trim()
+    ) {
       store.setBrief(pendingBriefKey, getDataRevision());
     }
     pendingBriefKey = null;

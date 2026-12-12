@@ -4,12 +4,40 @@
  * 六级字号按 system-ui 规范固定为 24/20/16/14/13/12，Element Plus 档位同步跟随。
  */
 :root {
-  --brand-orange: #de491d;
-  --brand-blue: #0f3e4d;
+  /* ── 品牌主色 ── */
+  --brand-orange: #de491e; /* 能量橙：局部视觉强调 */
+  --brand-blue: #0f3f4d; /* 性能蓝：核心概览、导航 */
+  --brand-green: #9cdfc0; /* 荧光绿：辅助展示、科技感 */
   --brand-black: #000;
   --brand-white: #fff;
   --brand-gray: #f5f5f5;
   --brand-border: #e3e3e3;
+
+  /* ── 品牌衍生色 ──
+     ink   文字与小图标用，保证在卡片底色上达到 WCAG AA（4.5:1）；
+     soft  浅底、图标芯片等半透明底色；
+     strong / hover / active  能量橙实心控件：白字小字号、悬停、按下。
+     业务状态（success / warning / danger / info）不在此列，继续用 --el-color-*。 */
+  --brand-orange-ink: color-mix(in srgb, var(--brand-orange) 85%, #000);
+  --brand-blue-ink: var(--brand-blue);
+  --brand-green-ink: color-mix(in srgb, var(--brand-green) 30%, var(--brand-blue));
+  --brand-orange-soft: color-mix(in srgb, var(--brand-orange) 10%, transparent);
+  --brand-blue-soft: color-mix(in srgb, var(--brand-blue-ink) 12%, transparent);
+  --brand-green-soft: color-mix(in srgb, var(--brand-green) 14%, transparent);
+  --brand-orange-strong: color-mix(in srgb, var(--brand-orange) 85%, #000);
+  --brand-orange-hover: color-mix(in srgb, var(--brand-orange) 78%, #000);
+  --brand-orange-active: color-mix(in srgb, var(--brand-orange) 70%, #000);
+
+  /* ── 图表调色板 ──
+     ECharts 需要可解析的 hex，按品牌色相排序，各档在卡片底色上不低于 3:1。
+     浅底上的荧光绿过浅（1.5:1），第三档改用「荧光绿 + 性能蓝」的深一档。 */
+  --brand-chart-1: #0f3f4d; /* 性能蓝 */
+  --brand-chart-2: #de491e; /* 能量橙 */
+  --brand-chart-3: #5d978c; /* 荧光绿 55% + 性能蓝 45% */
+  --brand-chart-4: #6f8c94; /* 性能蓝 60% + 白 */
+  --brand-chart-5: #e56d4b; /* 能量橙 80% + 白 */
+
+  /* ── 字体 ── */
   --brand-font:
     "Inter", "Glow Sans SC", "Glow Sans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei",
     sans-serif;
@@ -45,6 +73,15 @@
 }
 
 html.dark {
+  /* 深底上品牌色反向提亮：性能蓝原色只有 1.6:1，能量橙 4.4:1，都不够做文字 */
+  --brand-orange-ink: color-mix(in srgb, var(--brand-orange) 80%, #fff);
+  --brand-blue-ink: color-mix(in srgb, var(--brand-blue) 55%, #fff);
+  --brand-green-ink: var(--brand-green);
+  --brand-chart-1: #6f8c94; /* 性能蓝 60% + 白 */
+  --brand-chart-2: #de491e;
+  --brand-chart-3: #9cdfc0; /* 荧光绿 */
+  --brand-chart-4: #93a9af; /* 性能蓝 45% + 白 */
+  --brand-chart-5: #e56d4b;
   --brand-nav-color: #cfd8db;
   --brand-nav-soft: #26363c;
 }

@@ -86,6 +86,7 @@ _AGENTS: tuple[tuple[str, str, str, frozenset[str], frozenset[str], str], ...] =
         "数据需求草稿建议、数据质量诊断、证据覆盖、缺失数据分析、自然语言受控查询与统计口径问答；只读，不创建需求、不清洗数据。",
         frozenset(
             {
+                "perf_workbench_brief",
                 "perf_query_periods",
                 "perf_query_org",
                 "perf_query_users",

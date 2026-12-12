@@ -90,9 +90,9 @@
   margin-top: 12px;
   border-radius: calc(var(--custom-radius) / 2 + 2px) !important;
 
-  .el-card__body {
+  > .el-card__body {
     display: flex;
-    // flex: 1 1 0;
+    flex: 1 1 auto;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
@@ -132,6 +132,8 @@
 // 容器全高：沿布局 flex 链填满 `#app-content` 内剩余高度。
 // H5 端 #app-main 已用 100dvh 有明确高度，flex 链路同样能撑满，无需单独兼容
 .fa-full-height {
+  --fa-list-min-height: 320px;
+
   box-sizing: border-box;
   display: flex;
   flex: 1;
@@ -139,6 +141,11 @@
   width: 100%;
   min-width: 0;
   min-height: 0;
+
+  // 筛选项换行时保留表头、数据行和分页空间，超出视口由页面滚动。
+  > .fa-table-card {
+    min-height: var(--fa-list-min-height);
+  }
 
   @media (width <= 640px) {
     height: auto;

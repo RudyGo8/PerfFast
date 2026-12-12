@@ -9,6 +9,11 @@
 
 /* 首页统计与图表区：统计卡舒展排布，图表共用一张卡，避免卡片套卡片。 */
 .home-stats {
+  /* 首页保持品牌升级前的配色：主色卡沿用导航蓝（光圈由 data-statistics 传 halo=false 关闭） */
+  .fa-card-tone-primary {
+    --fa-stat-tone: var(--brand-nav-color);
+  }
+
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
@@ -121,8 +126,10 @@
   color: var(--el-text-color-secondary);
 }
 
-.workbench-recent-empty {
+/* 列表为空时的居中空状态（最近访问、我的待办共用） */
+.workbench-empty-state {
   display: grid;
+  flex: 1;
   gap: 10px;
   place-content: center;
   justify-items: center;
@@ -130,7 +137,7 @@
   text-align: center;
 }
 
-.workbench-recent-empty svg {
+.workbench-empty-state svg {
   font-size: 30px;
   color: var(--el-text-color-placeholder);
 }
@@ -276,18 +283,34 @@
   color: var(--el-text-color-secondary);
 }
 
-/* AI 智能简报：紧凑横向卡片；仅 AI 元素用科技紫，业务元素保持品牌色 */
+/* AI 智能简报：低饱和荧光绿浅底；仅 AI 元素用荧光绿表达科技感，业务元素保持品牌色 */
 .workbench-brief {
-  --workbench-ai: #7c3aed;
-
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  min-height: 76px;
+  --fa-card-surface-border: color-mix(in srgb, var(--brand-green) 35%, var(--fa-card-border));
 }
 
-html.dark .workbench-brief {
-  --workbench-ai: #a78bfa;
+/* 卡片表面样式在全局样式里带类名限定，这里补足特异性才能覆盖背景 */
+.fa-card.fa-card-surface.workbench-brief {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  background: color-mix(in srgb, var(--brand-green) 12%, var(--default-box-color));
+}
+
+.workbench-brief__head {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.workbench-brief__head h3 {
+  margin: 0;
+  font-size: var(--font-size-h3);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  color: var(--el-text-color-primary);
 }
 
 .workbench-brief__icon {
@@ -296,38 +319,24 @@ html.dark .workbench-brief {
   place-items: center;
   height: 36px;
   font-size: 18px;
-  color: var(--workbench-ai);
-  background: color-mix(in srgb, var(--workbench-ai) 12%, transparent);
+  color: var(--brand-green-ink);
+  background: var(--brand-green-soft);
   border-radius: 10px;
 }
 
-.workbench-brief__text {
-  flex: 1;
-  min-width: 0;
-}
-
-.workbench-brief__text h3 {
+.workbench-brief__desc {
+  grid-column: 1 / -1;
   margin: 0;
-  font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-title);
-  color: var(--el-text-color-primary);
-}
-
-.workbench-brief__text p {
-  margin: 4px 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--font-size-data);
   color: var(--el-text-color-secondary);
-  white-space: nowrap;
 }
 
 .workbench-brief__action {
-  --el-button-text-color: var(--workbench-ai);
-  --el-button-hover-text-color: var(--workbench-ai);
+  --el-button-text-color: var(--brand-green-ink);
+  --el-button-hover-text-color: var(--brand-green-ink);
 
-  flex: none;
+  grid-column: 2;
+  justify-self: end;
   height: auto;
   padding: 0;
   font-size: var(--font-size-data);
@@ -338,12 +347,26 @@ html.dark .workbench-brief {
   font-size: var(--font-size-body);
 }
 
-/* 我的待办 + 快捷入口 */
+/* 任务工作区：左 65% 我的待办，右 35% AI 简报 + 快捷入口；两栏等高，最小高度 240px */
 .workbench-split {
   display: grid;
   grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
-  gap: 16px;
+  gap: 12px;
   align-items: stretch;
+  min-height: 240px;
+}
+
+/* 左栏卡片撑满行高，空状态在卡片内垂直居中 */
+.workbench-split > .fa-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench-split__side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
 }
 
 .workbench-todos {
@@ -438,13 +461,6 @@ html.dark .workbench-brief {
 }
 
 @media (width < 1000px) {
-  .workbench-brief__text p {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-  }
-
   .workbench-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

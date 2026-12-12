@@ -16,6 +16,7 @@ from app.modules.ai.harness.evidence import EXTRACTORS, register_evidence_extrac
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
 from app.modules.perf.contract.contract_schema import ContractQueryParam
 from app.modules.perf.contract.contract_service import ContractService
+from app.modules.perf.dashboard.dashboard_service import DashboardService
 from app.modules.perf.inbox.schema import InboxQueryParam
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.index.library_service import IndexLibraryService
@@ -54,6 +55,7 @@ from .schemas import (
     StrategyQueryInput,
     SummaryQueryInput,
     UserQueryInput,
+    WorkbenchBriefInput,
 )
 from .todo import TODO_BRIEF_TOOL, register_todo_tool
 
@@ -317,10 +319,37 @@ async def _query_inbox(**kwargs) -> dict:
         return error_payload(exc)
 
 
+async def _workbench_brief() -> dict:
+    try:
+        async with async_db_session() as db:
+            dashboard = await DashboardService(tool_auth(), db).get_dashboard()
+        period = dashboard.welcome.period_code or ""
+        values = {row.key: row.value for row in dashboard.kpis}
+        facts = []
+        for row in dashboard.kpis:
+            if row.value is not None:
+                facts.append(fact(row.label, "工作台", round(row.value, 1), row.unit, period))
+        return ok_payload(
+            resolve_scope(period_code=period), {"kpis": values}, source_table="dashboard",
+            facts=facts, answer=dashboard.brief,
+        )
+    except Exception as exc:
+        return error_payload(exc)
+
+
 _FACTS_EXTRACTOR = None
 
 
 _TOOL_DEFS: tuple[tuple[str, str, type, type, frozenset[str], Any, list[str]], ...] = (
+    (
+        "perf_workbench_brief",
+        "读取当前工作台简报，包括个人待办、待审批、逾期任务和合约签约率。",
+        WorkbenchBriefInput,
+        PerfToolResult,
+        frozenset({"module_perf:dashboard:query"}),
+        _workbench_brief,
+        ["绩效", "工作台", "只读"],
+    ),
     (
         "perf_query_periods",
         "只读查询考核周期列表（编码、名称、当前周期）。不修改周期。",

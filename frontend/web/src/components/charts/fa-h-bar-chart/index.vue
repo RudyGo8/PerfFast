@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
-import { getCssVar } from "@utils";
+import { colourBlend } from "@utils";
 import { graphic, type EChartsOption } from "@/plugins/echarts";
 import type { BarChartProps, BarDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaHBarChart" });
@@ -57,15 +57,16 @@ const getColor = (customColor?: string, index?: number) => {
     return props.colors![index % props.colors!.length];
   }
 
-  // 默认渐变色
+  // 单系列默认渐变：品牌主色到浅色
+  const base = props.colors![0]!;
   return new graphic.LinearGradient(0, 0, 1, 0, [
     {
       offset: 0,
-      color: getCssVar("--el-color-primary"),
+      color: base,
     },
     {
       offset: 1,
-      color: getCssVar("--el-color-primary-light-4"),
+      color: colourBlend(base, "#ffffff", 0.4),
     },
   ]);
 };

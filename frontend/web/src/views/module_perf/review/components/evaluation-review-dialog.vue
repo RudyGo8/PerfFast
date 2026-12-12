@@ -22,22 +22,6 @@
         <div class="mb-3 flex flex-wrap items-center gap-2">
           <ElTag :type="overallType" size="small">{{ overallLabel }}</ElTag>
           <ElTag size="small" type="info">{{ review.rule_version }}</ElTag>
-          <ElTag size="small" type="success" effect="plain">
-            {{ t("module_perf.evaluationAi.passCount", { count: review.summary.pass ?? 0 }) }}
-          </ElTag>
-          <ElTag size="small" type="warning" effect="plain">
-            {{ t("module_perf.evaluationAi.warnCount", { count: review.summary.warn ?? 0 }) }}
-          </ElTag>
-          <ElTag size="small" type="danger" effect="plain">
-            {{ t("module_perf.evaluationAi.failCount", { count: review.summary.fail ?? 0 }) }}
-          </ElTag>
-          <ElTag size="small" type="info" effect="plain">
-            {{
-              t("module_perf.evaluationAi.unassessedCount", {
-                count: review.summary.unassessed ?? 0,
-              })
-            }}
-          </ElTag>
           <ElTag v-if="review.cached" size="small" type="info" effect="plain">
             {{ t("module_perf.evaluationAi.cached") }}
           </ElTag>
@@ -61,45 +45,7 @@
           :title="warning"
         />
 
-        <ElTable :data="issues" size="small" border max-height="380">
-          <ElTableColumn :label="t('module_perf.evaluationAi.result')" width="86">
-            <template #default="{ row }">
-              <ElTag size="small" :type="statusTag(row.status)">{{
-                statusLabel(row.status)
-              }}</ElTag>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.evaluationAi.rule')" min-width="160">
-            <template #default="{ row }">
-              <div class="text-xs">
-                <b>{{ row.name }}</b>
-                <div class="text-(--el-text-color-secondary)">{{ row.code }}</div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.evaluationAi.object')" min-width="150">
-            <template #default="{ row }">
-              <div class="text-xs">
-                {{ row.object || "—" }}
-                <div v-if="row.location" class="text-(--el-text-color-secondary)">
-                  {{ row.location }}
-                </div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.evaluationAi.facts')" min-width="240">
-            <template #default="{ row }">
-              <div class="text-xs whitespace-normal">
-                <div v-for="fact in row.facts" :key="fact">{{ fact }}</div>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('module_perf.evaluationAi.suggestion')" min-width="200">
-            <template #default="{ row }">
-              <span class="text-xs whitespace-normal">{{ row.suggestion }}</span>
-            </template>
-          </ElTableColumn>
-        </ElTable>
+        <AiRuleList :items="review.rules" />
 
         <div v-if="review.semantic.length" class="mt-4">
           <b class="text-sm">{{ t("module_perf.evaluationAi.semanticTitle") }}</b>
@@ -125,8 +71,9 @@
 </template>
 
 <script setup lang="ts">
+import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import { computed } from "vue";
-import type { ContractAiRule, ContractAiRuleStatus } from "@/api/module_perf/contract-ai";
+import type { ContractAiRule } from "@/api/module_perf/contract-ai";
 import type { EvaluationReview } from "@/api/module_perf/evaluation-ai";
 
 defineOptions({ name: "PerfEvaluationReviewDialog" });
@@ -143,7 +90,6 @@ const props = withDefaults(
 const emit = defineEmits<{ "update:modelValue": [boolean] }>();
 const { t } = useI18n();
 
-const issues = computed(() => (props.review?.rules ?? []).filter((rule) => rule.status !== "pass"));
 const blockingItems = computed(() =>
   (props.review?.rules ?? []).filter(
     (rule: ContractAiRule) => rule.blocking && rule.status === "fail"
@@ -156,18 +102,4 @@ const overallType = computed(() => {
 const overallLabel = computed(() =>
   t(`module_perf.evaluationAi.overall.${props.review?.status ?? "pass"}`)
 );
-
-function statusTag(status: ContractAiRuleStatus): "success" | "warning" | "danger" | "info" {
-  return status === "fail"
-    ? "danger"
-    : status === "warn"
-      ? "warning"
-      : status === "unassessed"
-        ? "info"
-        : "success";
-}
-
-function statusLabel(status: ContractAiRuleStatus) {
-  return t(`module_perf.evaluationAi.status.${status}`);
-}
 </script>

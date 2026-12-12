@@ -110,15 +110,15 @@ const percentFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigit
 }
 
 .fa-dist-shade-1 {
-  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 72%, var(--el-bg-color));
+  --fa-stat-tone: color-mix(in srgb, var(--brand-blue-ink) 72%, var(--el-bg-color));
 }
 
 .fa-dist-shade-2 {
-  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 50%, var(--el-bg-color));
+  --fa-stat-tone: color-mix(in srgb, var(--brand-blue-ink) 50%, var(--el-bg-color));
 }
 
 .fa-dist-shade-3 {
-  --fa-stat-tone: color-mix(in srgb, var(--brand-nav-color) 32%, var(--el-bg-color));
+  --fa-stat-tone: color-mix(in srgb, var(--brand-blue-ink) 32%, var(--el-bg-color));
 }
 
 .fa-distribution-legend {

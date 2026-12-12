@@ -193,21 +193,6 @@
             >
           </div>
 
-          <div class="score-strip">
-            <div class="score-box">
-              <div class="k">{{ t("module_perf.scoreReview.col.initialScore") }}</div>
-              <div class="v">{{ formatScore(activeItem.initial_score) }}</div>
-            </div>
-            <div class="score-box">
-              <div class="k">{{ t("module_perf.scoreReview.col.delta") }}</div>
-              <div class="v delta">{{ deltaText(activeItem.calibration_delta) }}</div>
-            </div>
-            <div class="score-box">
-              <div class="k">{{ t("module_perf.scoreReview.col.calibratedScore") }}</div>
-              <div class="v final">{{ formatScore(calibratedScore(activeItem)) }}</div>
-            </div>
-          </div>
-
           <div class="detail-section-title">{{ t("module_perf.scoreReview.indicatorTitle") }}</div>
           <div class="detail-table-wrap">
             <table>
@@ -251,6 +236,29 @@
             </div>
           </div>
         </div>
+        <FaSummaryBar inset :sticky="canWrite">
+          <div class="score-box">
+            <div class="k">{{ t("module_perf.scoreReview.col.initialScore") }}</div>
+            <div class="v">{{ formatScore(activeItem.initial_score) }}</div>
+          </div>
+          <div class="score-box">
+            <div class="k">{{ t("module_perf.scoreReview.col.delta") }}</div>
+            <div class="v delta">{{ deltaText(activeItem.calibration_delta) }}</div>
+          </div>
+          <div class="score-box">
+            <div class="k">{{ t("module_perf.scoreReview.col.calibratedScore") }}</div>
+            <div class="v final">{{ formatScore(calibratedScore(activeItem)) }}</div>
+          </div>
+          <template v-if="canWrite" #actions>
+            <ElButton
+              type="primary"
+              :loading="submittingIds.has(activeItem.id)"
+              @click="handleSubmit(activeItem)"
+            >
+              {{ t("module_perf.scoreReview.submit") }}
+            </ElButton>
+          </template>
+        </FaSummaryBar>
       </FaCard>
       <FaCard v-else class="panel detail-pane empty-detail">
         {{ t("module_perf.scoreReview.emptyDetail") }}
@@ -260,6 +268,7 @@
 </template>
 
 <script setup lang="ts">
+import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import "../review-layout.scss";
 import FaCard from "@/components/cards/fa-card/index.vue";
 
@@ -588,6 +597,10 @@ tbody tr.row-active td {
   padding: 14px;
 }
 
+.panel.detail-pane {
+  overflow: clip;
+}
+
 .detail-meta {
   display: flex;
   flex-wrap: wrap;
@@ -596,18 +609,8 @@ tbody tr.row-active td {
   color: var(--el-text-color-secondary, #606266);
 }
 
-.score-strip {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  margin: 12px 0;
-}
-
 .score-box {
-  padding: 10px 12px;
-  background: var(--review-header);
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-radius: 6px;
+  flex: 1 1 96px;
 }
 
 .score-box .k {
