@@ -667,12 +667,13 @@ async function handleSign() {
   try {
     if (type === "coo") await PerfReviewAPI.cooReviewSummary(periodCode.value, signRemark.value);
     else await PerfReviewAPI.ceoReviewSummary(periodCode.value, [], signRemark.value);
-    ElMessage.success(t("module_perf.perfSummary.signSuccess"));
     signVisible.value = false;
     await loadList();
-    if (!error.value && archived.value) {
-      ElMessage.success(t("module_perf.perfSummary.autoArchiveSuccess"));
-    }
+    ElMessage.success(
+      !error.value && archived.value
+        ? t("module_perf.perfSummary.autoArchiveSuccess")
+        : t("module_perf.perfSummary.signSuccess")
+    );
   } finally {
     submitting.value = false;
   }
@@ -745,18 +746,18 @@ watch(keyword, () => {
 }
 
 .role-pill.coo {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .role-pill.ceo {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .role-pill.admin {
-  color: #475569;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 .signoff-bar {
@@ -808,19 +809,19 @@ watch(keyword, () => {
   width: 30px;
   height: 30px;
   font-weight: 700;
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
   border-radius: 50%;
 }
 
 .sign-node.done .sign-dot {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .sign-node.archived .sign-dot {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .sign-meta .name {
@@ -835,7 +836,7 @@ watch(keyword, () => {
 
 .sign-sep {
   font-weight: 700;
-  color: #94a3b8;
+  color: var(--el-text-color-regular);
 }
 
 .signoff-actions {
@@ -845,11 +846,11 @@ watch(keyword, () => {
 }
 
 .stat-card .fa-stat-value.purple {
-  color: #7c3aed;
+  color: var(--review-purple);
 }
 
 .stat-card .fa-stat-value.green {
-  color: #16a34a;
+  color: var(--review-green);
 }
 
 .pbc-dist {
@@ -868,28 +869,28 @@ watch(keyword, () => {
 }
 
 .pbc-s {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .pbc-a {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .pbc-bp {
-  color: #2563eb;
-  background: #dbeafe;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .pbc-b {
-  color: #475569;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 .pbc-c {
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--review-red);
+  background: var(--review-red-bg);
 }
 
 .filter-select {
@@ -958,15 +959,15 @@ watch(keyword, () => {
   padding: 8px 9px;
   vertical-align: middle;
   white-space: nowrap;
-  border-right: 1px solid #f8fafc;
-  border-bottom: 1px solid #f1f5f9;
+  border-right: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .summary-table thead th {
   font-weight: 600;
   color: var(--el-text-color-secondary, #606266);
   text-align: left;
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 .summary-table th.num,
@@ -979,37 +980,37 @@ watch(keyword, () => {
   text-align: center;
 }
 
-.grp-base {
-  background: #f8fafc;
+.summary-table .group-row .grp-base {
+  background: var(--review-header);
 }
 
-.grp-coo {
-  color: #1d4ed8;
-  background: #eff6ff;
+.summary-table .group-row .grp-coo {
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
-.grp-ceo {
-  color: #6d28d9;
-  background: #f5f3ff;
+.summary-table .group-row .grp-ceo {
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
-.grp-pbc {
-  color: #c2410c;
-  background: #fff7ed;
+.summary-table .group-row .grp-pbc {
+  color: var(--review-orange);
+  background: var(--review-orange-bg);
 }
 
 .sticky-1 {
   position: sticky;
   left: 0;
   z-index: 3;
-  background: #fff;
+  background: var(--review-surface);
 }
 
 .sticky-2 {
   position: sticky;
   left: 132px;
   z-index: 3;
-  background: #fff;
+  background: var(--review-surface);
 }
 
 thead .sticky-1,
@@ -1018,17 +1019,17 @@ thead .sticky-2 {
 }
 
 tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 tbody tr:hover .sticky-1,
 tbody tr:hover .sticky-2 {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 .overall-avg {
   font-weight: 600;
-  color: #0369a1;
+  color: var(--review-blue);
 }
 
 .cell-note {
@@ -1050,26 +1051,26 @@ tbody tr:hover .sticky-2 {
   display: inline-block;
   padding: 1px 6px;
   font-size: 11.5px;
-  color: #475569;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
   border-radius: 4px;
 }
 
 .type-badge.bu {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .col-coo {
-  background: #f8fbff;
+  background: color-mix(in srgb, var(--review-blue) 5%, var(--review-surface));
 }
 
 .col-ceo {
-  background: #fcfbff;
+  background: color-mix(in srgb, var(--review-purple) 5%, var(--review-surface));
 }
 
 .col-pbc {
-  background: #fffcf8;
+  background: color-mix(in srgb, var(--review-orange) 5%, var(--review-surface));
 }
 
 .calc-strong {
@@ -1077,11 +1078,11 @@ tbody tr:hover .sticky-2 {
 }
 
 .calc-coo {
-  color: #1d4ed8;
+  color: var(--review-blue);
 }
 
 .calc-ceo {
-  color: #6d28d9;
+  color: var(--review-purple);
 }
 
 .cap-tag {
@@ -1089,8 +1090,8 @@ tbody tr:hover .sticky-2 {
   padding: 0 4px;
   margin-left: 3px;
   font-size: 10px;
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--review-red);
+  background: var(--review-red-bg);
   border-radius: 3px;
 }
 
@@ -1104,7 +1105,7 @@ tbody tr:hover .sticky-2 {
 
 .ceo-input :deep(.el-input__inner) {
   font-weight: 600;
-  color: #6d28d9;
+  color: var(--review-purple);
 }
 
 .cell-select {
@@ -1125,7 +1126,7 @@ tbody tr:hover .sticky-2 {
   padding: 9px 14px;
   font-size: 12px;
   color: var(--el-text-color-secondary, #909399);
-  background: #f8fafc;
+  background: var(--review-header);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
 }
 

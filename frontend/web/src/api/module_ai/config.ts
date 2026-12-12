@@ -11,6 +11,17 @@ export interface AiModelBinding {
   name: string;
   model_name: string;
 }
+export interface EffectiveModel {
+  purpose: AiModelPurpose;
+  model_name: string;
+  model_id: number | null;
+  source: "environment" | "environment_default" | "binding" | "global_default";
+  env_fields: string[];
+  thinking_mode: "on" | "off" | null;
+  temperature: number | null;
+  max_tokens: number | null;
+  timeout_seconds: number | null;
+}
 export interface AiModelUsage {
   model_id: number | null;
   model: string;
@@ -107,11 +118,17 @@ const AiConfigAPI = {
       data: { purposes },
     });
   },
-  probeModel(id: number, purpose: AiModelPurpose) {
+  effectiveModels() {
+    return request<ApiResponse<EffectiveModel[]>>({
+      url: `${MODEL_PATH}/effective`,
+      method: "get",
+    });
+  },
+  probeModel(id: number | null, purpose: AiModelPurpose) {
     return request<
       ApiResponse<{ ok: boolean; model_name: string; duration_ms: number; reason: string }>
     >({
-      url: `${MODEL_PATH}/probe/${id}`,
+      url: id === null ? `${MODEL_PATH}/probe` : `${MODEL_PATH}/probe/${id}`,
       method: "post",
       params: { purpose },
       showSuccessMessage: false,

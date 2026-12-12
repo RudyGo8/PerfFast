@@ -549,14 +549,14 @@ const statCards = computed(() => [
     title: t("module_perf.presentationScore.statRecorded"),
     value: stats.value.recorded,
     description: t("module_perf.presentationScore.statRecordedRate", { rate: recordRate.value }),
-    color: "#16a34a",
+    color: "var(--review-green)",
   },
   {
     key: "average",
     title: t("module_perf.presentationScore.statAverage"),
     value: formatScore(stats.value.average_score),
     description: t("module_perf.presentationScore.statAverageHint"),
-    color: "#2563eb",
+    color: "var(--review-blue)",
   },
   {
     key: "missing",
@@ -566,7 +566,7 @@ const statCards = computed(() => [
       stats.value.missing > 0
         ? t("module_perf.presentationScore.statMissingPending")
         : t("module_perf.presentationScore.statMissingDone"),
-    color: stats.value.missing > 0 ? "#d97706" : "#16a34a",
+    color: stats.value.missing > 0 ? "var(--review-amber)" : "var(--review-green)",
   },
 ]);
 
@@ -841,13 +841,13 @@ watch(keyword, () => {
 }
 
 .role-pill.admin {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .role-pill.readonly {
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 .header-actions {
@@ -898,22 +898,22 @@ th {
   color: var(--el-text-color-secondary, #606266);
   text-align: left;
   white-space: nowrap;
-  background: #f8fafc;
+  background: var(--review-header);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
 }
 
 td {
   padding: 10px;
   vertical-align: middle;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 tbody tr.pending-row td {
-  background: #fffbeb;
+  background: var(--review-amber-bg);
 }
 
 .num {
@@ -921,25 +921,25 @@ tbody tr.pending-row td {
 }
 
 .raw {
-  color: #64748b;
+  color: var(--el-text-color-regular);
 }
 
 .trimmed {
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .avg-col strong {
   font-size: 14px;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .org-chip {
   display: inline-block;
   padding: 1px 7px;
   font-size: 12px;
-  color: #475569;
+  color: var(--el-text-color-regular);
   white-space: nowrap;
-  background: #f1f5f9;
+  background: var(--review-muted);
   border-radius: 4px;
 }
 
@@ -970,7 +970,7 @@ tbody tr.pending-row td {
   padding: 9px 14px;
   font-size: 12px;
   color: var(--el-text-color-secondary, #909399);
-  background: #f8fafc;
+  background: var(--review-header);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
 }
 
@@ -1011,9 +1011,9 @@ tbody tr.pending-row td {
   justify-content: space-between;
   padding: 12px 16px;
   margin: 4px 0 14px;
-  color: #1e3a8a;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
+  border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
   border-radius: 8px;
 }
 
@@ -1024,13 +1024,13 @@ tbody tr.pending-row td {
 .formula {
   margin-top: 2px;
   font-size: 12px;
-  color: #3b82f6;
+  color: var(--review-blue);
 }
 
 .auto-avg-value {
   font-size: 24px;
   font-weight: 700;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .tag {
@@ -1042,8 +1042,8 @@ tbody tr.pending-row td {
 }
 
 .tag-wait {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 @media (width <= 1200px) {

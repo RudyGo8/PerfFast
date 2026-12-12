@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.common.enums import EnvironmentEnum
@@ -269,6 +269,38 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = ""
     OPENAI_BASE_URL: str = ""  # API Base URL，如 https://api.minimax.chat/v1
+
+    AI_FAST_MODEL: str = ""
+    AI_FAST_THINKING: bool | None = None
+    AI_FAST_TEMPERATURE: float | None = Field(None, ge=0, le=2)
+    AI_FAST_MAX_TOKENS: int | None = Field(None, gt=0)
+    AI_FAST_TIMEOUT: float | None = Field(None, ge=1, le=180)
+
+    AI_MAIN_MODEL: str = ""
+    AI_MAIN_THINKING: bool | None = None
+    AI_MAIN_TEMPERATURE: float | None = Field(None, ge=0, le=2)
+    AI_MAIN_MAX_TOKENS: int | None = Field(None, gt=0)
+    AI_MAIN_TIMEOUT: float | None = Field(None, ge=1, le=180)
+
+    AI_FALLBACK_MODEL: str = ""
+    AI_FALLBACK_THINKING: bool | None = None
+    AI_FALLBACK_TEMPERATURE: float | None = Field(None, ge=0, le=2)
+    AI_FALLBACK_MAX_TOKENS: int | None = Field(None, gt=0)
+    AI_FALLBACK_TIMEOUT: float | None = Field(None, ge=1, le=180)
+
+    AI_VISION_MODEL: str = ""
+    AI_VISION_THINKING: bool | None = None
+    AI_VISION_TEMPERATURE: float | None = Field(None, ge=0, le=2)
+    AI_VISION_MAX_TOKENS: int | None = Field(None, gt=0)
+    AI_VISION_TIMEOUT: float | None = Field(None, ge=1, le=180)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _normalize_model_env(cls, value, info):
+        if info.field_name.startswith(("AI_FAST_", "AI_MAIN_", "AI_FALLBACK_", "AI_VISION_")) and isinstance(value, str):
+            return value.strip() or ("" if info.field_name.endswith("_MODEL") else None)
+        return value
+
 
     # ================================================= #
     # ************** LangGraph Agent Harness ************** #

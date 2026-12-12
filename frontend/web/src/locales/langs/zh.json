@@ -1,5 +1,6 @@
 {
   "modelRouting": {
+    "effective": "生效模型",
     "purposes": {
       "fast": "Fast",
       "main": "Main",
@@ -12,7 +13,7 @@
     "model": "实际模型",
     "lastDays": "最近 {days} 天",
     "noUsage": "暂无已记录的模型调用",
-    "bindingHelp": "勾选用途会替换该用途的现有绑定。Embedding 绑定沿用当前嵌入模型和服务地址。",
+    "bindingHelp": "环境变量接管的用途不可重新绑定。其他用途沿用数据库配置，环境参数优先。勾选用途会替换该用途的现有绑定。Embedding 绑定沿用当前嵌入模型和服务地址。",
     "calls": "调用",
     "successes": "成功",
     "fallbacks": "备用",
@@ -51,6 +52,7 @@
       "direct": "直接调用"
     },
     "sources": {
+      "environment": "环境变量 · 只读",
       "binding": "用途绑定",
       "global_default": "全局默认",
       "environment_default": "环境默认",

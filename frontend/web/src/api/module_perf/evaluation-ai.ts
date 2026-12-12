@@ -7,6 +7,7 @@ import type {
 } from "./contract-ai";
 import type { PerfDemandAttachment, PerfDemandDataLink, PerfDemandIndexRef } from "./demand";
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/perf/evaluation/ai";
 
@@ -333,7 +334,8 @@ export const PerfEvaluationAiAPI = {
       url: `${API_PATH}/review`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   diff(body: EvaluationAiQuery) {

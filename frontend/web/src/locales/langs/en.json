@@ -1,5 +1,6 @@
 {
   "modelRouting": {
+    "effective": "Effective models",
     "purposes": {
       "fast": "Fast",
       "main": "Main",
@@ -12,7 +13,7 @@
     "model": "Actual model",
     "lastDays": "Last {days} days",
     "noUsage": "No recorded model calls",
-    "bindingHelp": "Selecting a purpose replaces its current binding. Embedding keeps the current model and endpoint.",
+    "bindingHelp": "Environment-managed purposes cannot be rebound. Environment parameters take precedence over database values. Selecting a purpose replaces its current binding. Embedding keeps the current model and endpoint.",
     "calls": "Calls",
     "successes": "Succeeded",
     "fallbacks": "Fallback",
@@ -51,6 +52,7 @@
       "direct": "Direct call"
     },
     "sources": {
+      "environment": "Environment · read only",
       "binding": "Purpose binding",
       "global_default": "Global default",
       "environment_default": "Environment default",

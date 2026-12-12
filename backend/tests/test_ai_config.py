@@ -96,7 +96,7 @@ async def test_model_config_page_filters(db, auth):
     assert [item.name for item in by_keyword.items] == ["GPT 主"]
 
 
-async def test_model_bindings_resolve_defaults_and_protect_embedding_space(db, auth, monkeypatch):
+async def test_model_bindings_resolve_defaults_and_protect_embedding_space(db, auth, monkeypatch, legacy_model_env):
     monkeypatch.setattr(settings, "RAG_EMBEDDING_BASE_URL", "https://embedding.invalid/v1")
     monkeypatch.setattr(settings, "RAG_EMBEDDING_API_KEY", "emb-secret")
     service = AiModelConfigService(auth, db)
@@ -168,3 +168,55 @@ async def test_prompt_template_crud_and_unique_code(db, auth):
     assert listing.total == 1
     await service.delete([created.id])
     assert (await service.page(search=AiPromptTemplateQueryParam(scene="chat"))).total == 0
+
+
+async def test_env_first_routes_and_binding_restore(db, auth, monkeypatch, legacy_model_env):
+    service = AiModelConfigService(auth, db)
+    monkeypatch.setattr(settings, "OPENAI_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "synthetic")
+    monkeypatch.setattr(settings, "OPENAI_MODEL", "legacy")
+    row = await service.create(AiModelConfigCreateSchema(
+        name="old", model_name="bound", params={"temperature": 0.9, "max_tokens": 25},
+    ))
+    await service.bind(row.id, {"fast"})
+    monkeypatch.setattr(settings, "AI_FAST_MODEL", "new")
+    monkeypatch.setattr(settings, "AI_FAST_THINKING", False)
+    monkeypatch.setattr(settings, "AI_FAST_TEMPERATURE", 0.0)
+    monkeypatch.setattr(settings, "AI_FAST_MAX_TOKENS", 123)
+    monkeypatch.setattr(settings, "AI_FAST_TIMEOUT", 7)
+    monkeypatch.setattr(settings, "AI_VISION_MODEL", "image")
+    monkeypatch.setattr(settings, "AI_MAIN_THINKING", True)
+    models = await load_chat_models(db)
+    assert "fallback" not in models
+    assert models["main"].source == "environment_default" and models["main"].name == "legacy"
+    assert models["main"].client.extra_body == {"enable_thinking": True}
+    fast = models["fast"]
+    assert fast.source == "environment" and fast.config_id is None and fast.name == "new"
+    assert (fast.timeout_seconds, fast.max_output_tokens) == (7, 123)
+    assert fast.client.temperature == 0 and fast.client.extra_body == {"enable_thinking": False}
+    direct, name = await load_chat_model(db, "fast", timeout=12)
+    assert direct.request_timeout == 7 and name == fast.name
+    assert (await load_chat_model(db, "vision"))[1] == "image"
+    with pytest.raises(CustomException, match="环境变量"):
+        await service.bind(row.id, {"fast"})
+    await service.bind(row.id, set())
+    monkeypatch.setattr(settings, "AI_FAST_MODEL", "")
+    restored = (await load_chat_models(db))["fast"]
+    assert restored.name == "bound" and restored.client.temperature == 0
+    assert restored.max_output_tokens == 123
+    monkeypatch.setattr(settings, "AI_FALLBACK_MODEL", "spare")
+    assert chat_route(await load_chat_models(db), None, "main", "test").fallback.name == "spare"
+
+
+def test_env_settings_normalization_and_limits(monkeypatch):
+    from app.config.setting import Settings
+
+    monkeypatch.setenv("AI_MAIN_MODEL", "  runtime  ")
+    monkeypatch.setenv("AI_FAST_TIMEOUT", "")
+    monkeypatch.setenv("AI_MAIN_THINKING", "false")
+    config = Settings(_env_file=None)
+    assert config.AI_MAIN_MODEL == "runtime" and config.AI_FAST_TIMEOUT is None
+    assert config.AI_MAIN_THINKING is False
+    for field in ("AI_VISION_MAX_TOKENS", "AI_FALLBACK_TIMEOUT", "AI_FAST_TEMPERATURE"):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{field: -1})

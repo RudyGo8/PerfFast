@@ -614,21 +614,21 @@ const statCards = computed(() => [
     title: t("module_perf.initialReview.statPending"),
     value: stats.value.pending,
     description: t("module_perf.initialReview.statPendingHint"),
-    color: "#d97706",
+    color: "var(--review-amber)",
   },
   {
     key: "audit_passed_pending_submit",
     title: t("module_perf.initialReview.statPassed"),
     value: stats.value.audit_passed_pending_submit,
     description: t("module_perf.initialReview.statPassedHint"),
-    color: "#16a34a",
+    color: "var(--review-green)",
   },
   {
     key: "rejected",
     title: t("module_perf.initialReview.statRejected"),
     value: stats.value.rejected,
     description: t("module_perf.initialReview.statRejectedHint"),
-    color: "#dc2626",
+    color: "var(--review-red)",
   },
 ]);
 
@@ -712,8 +712,6 @@ function selectGroup(group: PerfInitialReviewGroup) {
   auditComment.value = group.audit_comment ?? "";
   modifyMode.value = false;
   rejectReason.value = "";
-  aiReview.value = null;
-  void loadAiReview(false);
 }
 
 function startModify(group: PerfInitialReviewGroup) {
@@ -755,7 +753,6 @@ async function loadList() {
     } else {
       auditComment.value = active.audit_comment ?? "";
     }
-    if (groups.value.length) void loadAiReview(false);
   } catch {
     error.value = true;
   } finally {
@@ -885,25 +882,34 @@ async function handleBatchCalibration() {
   }
 }
 
+// 列表重新加载或选中另一份合约时更新报告，重复点击当前合约不再请求。
+let reviewSeq = 0;
+watch(activeGroup, () => {
+  aiVisible.value = false;
+  aiReview.value = null;
+  void loadAiReview(false);
+});
+
 async function loadAiReview(showDialog: boolean) {
   const group = activeGroup.value;
-  if (!group || aiLoading.value) return;
+  const seq = ++reviewSeq;
+  aiLoading.value = Boolean(group);
+  if (!group) return;
   if (showDialog) aiVisible.value = true;
-  aiLoading.value = true;
-  const deptId = group.dept_id;
   try {
     const res = await PerfEvaluationAiAPI.review({
       period_code: group.period_code,
       dept_id: group.dept_id,
       semantic: false,
+      refresh: showDialog,
     });
-    if (activeGroup.value?.dept_id !== deptId) return;
+    if (seq !== reviewSeq) return;
     aiReview.value = res.data.data;
-    aiReviewed.value.add(deptId);
+    aiReviewed.value.add(group.dept_id);
   } catch {
-    if (activeGroup.value?.dept_id === deptId) aiReview.value = null;
+    if (seq === reviewSeq) aiReview.value = null;
   } finally {
-    aiLoading.value = false;
+    if (seq === reviewSeq) aiLoading.value = false;
   }
 }
 
@@ -921,6 +927,8 @@ onMounted(async () => {
 });
 
 const debouncedLoad = useDebounceFn(loadAll, 300);
+
+watch(periodCode, () => aiReviewed.value.clear());
 
 watch([periodCode, statusFilter], () => {
   if (initialized.value) void loadAll();
@@ -965,7 +973,7 @@ watch(keyword, () => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: #f8fafc;
+  background: var(--review-header);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
 }
 
@@ -994,18 +1002,18 @@ watch(keyword, () => {
 .contract-card {
   padding: 12px 14px;
   cursor: pointer;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
   border-left: 3px solid transparent;
   transition: background 0.12s;
 }
 
 .contract-card:hover {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 .contract-card.selected {
-  background: #eff6ff;
-  border-left-color: #2563eb;
+  background: var(--review-blue-bg);
+  border-left-color: var(--review-blue);
 }
 
 .dept-row {
@@ -1095,15 +1103,15 @@ watch(keyword, () => {
   padding: 6px 14px;
   font-size: 12.5px;
   color: var(--el-text-color-secondary, #606266);
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--review-blue-bg);
+  border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
   border-radius: 8px;
 }
 
 .total-score-pill .num {
   font-size: 24px;
   font-weight: 700;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .right-body {
@@ -1114,16 +1122,16 @@ watch(keyword, () => {
   padding: 8px 12px;
   margin-bottom: 10px;
   font-size: 12.5px;
-  color: #92400e;
-  background: #fef3c7;
-  border: 1px solid #fde68a;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
+  border: 1px solid color-mix(in srgb, var(--review-amber) 35%, var(--review-surface));
   border-radius: 6px;
 }
 
 .ai-box {
   padding: 12px;
   margin-bottom: 12px;
-  background: #f8fafc;
+  background: var(--review-header);
   border: 1px solid var(--el-border-color-lighter, #ebeef5);
   border-radius: 8px;
 }
@@ -1151,14 +1159,14 @@ watch(keyword, () => {
   padding: 6px 8px;
   font-size: 12.5px;
   color: var(--el-text-color-regular, #606266);
-  background: #fff;
+  background: var(--review-surface);
   border: 1px solid var(--el-border-color-lighter, #ebeef5);
   border-radius: 6px;
 }
 
 .ai-ok {
   font-size: 12.5px;
-  color: #16a34a;
+  color: var(--review-green);
 }
 
 .ai-empty {
@@ -1200,18 +1208,18 @@ th {
   color: var(--el-text-color-secondary, #606266);
   text-align: left;
   white-space: nowrap;
-  background: #f8fafc;
+  background: var(--review-header);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
 }
 
 td {
   padding: 9px 10px;
   vertical-align: middle;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .row-missing td {
-  background: #fff7ed;
+  background: var(--review-orange-bg);
 }
 
 .score-input {
@@ -1219,20 +1227,20 @@ td {
 }
 
 .score-input.missing :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px #dc2626 inset;
+  box-shadow: 0 0 0 1px var(--review-red) inset;
 }
 
 .calc-missing {
   font-size: 12px;
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 .text-danger {
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 .text-primary {
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .formula-hint {
@@ -1241,12 +1249,12 @@ td {
 }
 
 .required {
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 tfoot td {
   padding: 9px 10px;
-  background: #f8fafc;
+  background: var(--review-header);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
 }
 
@@ -1257,18 +1265,18 @@ tfoot td {
 
 .tfoot-ok {
   font-size: 12px;
-  color: #16a34a;
+  color: var(--review-green);
 }
 
 .tfoot-missing {
   font-size: 12px;
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 .tfoot-total {
   font-size: 15px;
   font-weight: 700;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .decision-bar {
@@ -1277,7 +1285,7 @@ tfoot td {
   gap: var(--fa-card-gap);
   justify-content: space-between;
   padding: 12px 18px;
-  background: #fff;
+  background: var(--review-surface);
   border-top: 1px solid var(--el-border-color, #e4e7ed);
 }
 
@@ -1300,7 +1308,7 @@ tfoot td {
 
 .decision-total strong {
   font-size: 16px;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .decision-form {
@@ -1332,63 +1340,63 @@ tfoot td {
 }
 
 .tag-strategy {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .tag-finance {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-business {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .tag-team {
-  color: #0f766e;
-  background: #ccfbf1;
+  color: var(--review-teal);
+  background: var(--review-teal-bg);
 }
 
 .tag-pending {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-passed {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .tag-rejected {
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--review-red);
+  background: var(--review-red-bg);
 }
 
 .tag-submitted {
-  color: #4338ca;
-  background: #e0e7ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .tag-ai-high {
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--review-red);
+  background: var(--review-red-bg);
 }
 
 .tag-ai-warn {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-ai-ok {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .tag-gray {
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 @container (width < 940px) {

@@ -994,7 +994,7 @@ watch(periodCode, () => {
   align-items: center;
   justify-content: space-between;
   padding: 10px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .rule-row:last-child {
@@ -1080,8 +1080,8 @@ watch(periodCode, () => {
   padding: 8px 10px;
   text-align: center;
   white-space: nowrap;
-  border-right: 1px solid #f8fafc;
-  border-bottom: 1px solid #f1f5f9;
+  border-right: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .matrix-table thead th {
@@ -1089,8 +1089,8 @@ watch(periodCode, () => {
   top: 0;
   z-index: 1;
   font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  background: #f8fafc;
+  color: var(--el-text-color-regular);
+  background: var(--review-header);
 }
 
 .matrix-table .sticky-col {
@@ -1099,21 +1099,21 @@ watch(periodCode, () => {
   z-index: 2;
   min-width: 180px;
   text-align: left;
-  background: #fff;
+  background: var(--review-surface);
 }
 
 .matrix-table thead .sticky-col {
   z-index: 3;
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
-.matrix-table tbody tr:hover td {
-  background: #f8fafc;
+.matrix-table tbody tr:hover td:not(.self-cell) {
+  background: var(--review-header);
 }
 
 .matrix-table .self-cell {
   color: var(--el-text-color-secondary, #909399);
-  background: #f1f5f9;
+  background: var(--el-fill-color-darker);
 }
 
 .matrix-table input[type="checkbox"] {
@@ -1135,7 +1135,7 @@ watch(periodCode, () => {
   gap: 12px;
   align-items: center;
   padding: 8px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .score-input {
@@ -1147,15 +1147,15 @@ watch(periodCode, () => {
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  color: #1e3a8a;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
+  border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
   border-radius: 8px;
 }
 
 .total-preview b {
   font-size: 22px;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 @media (width <= 1100px) {

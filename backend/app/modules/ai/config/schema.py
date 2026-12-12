@@ -95,6 +95,18 @@ class ModelBindingOut(BaseModel):
     model_name: str
 
 
+class EffectiveModelOut(BaseModel):
+    purpose: ModelPurpose
+    model_name: str
+    source: str
+    model_id: int | None
+    env_fields: list[str]
+    thinking_mode: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    timeout_seconds: float | None = None
+
+
 class ModelProbeOut(BaseModel):
     ok: bool
     model_name: str

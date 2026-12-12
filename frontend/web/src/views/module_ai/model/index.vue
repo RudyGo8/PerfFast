@@ -1,6 +1,43 @@
 <!-- AI 模型配置：多提供方接入、默认模型唯一、密钥只写不回读 -->
 <template>
   <div class="fa-full-height">
+    <section class="runtime-models" :aria-label="t('modelRouting.effective')">
+      <ElCard v-for="item in effective" :key="item.purpose" shadow="never">
+        <div class="flex items-center justify-between gap-2">
+          <strong>{{ t(`modelRouting.purposes.${item.purpose}`) }}</strong>
+          <ElButton
+            link
+            type="primary"
+            :disabled="!item.model_name"
+            :loading="probing.has(item.purpose)"
+            @click="testModel(null, item.purpose)"
+          >
+            {{ t("modelRouting.probe") }}
+          </ElButton>
+        </div>
+        <div class="truncate my-1" :title="item.model_name">{{ item.model_name || "—" }}</div>
+        <div class="runtime-caption">
+          {{ t(`modelRouting.sources.${item.source}`) }}
+          <span v-if="item.env_fields.length && item.source !== 'environment'">
+            · ENV ({{ item.env_fields.join(", ") }})
+          </span>
+        </div>
+        <div v-if="item.purpose !== 'embedding'" class="runtime-caption">
+          {{ t("modelRouting.thinkingMode") }}
+          {{
+            t(
+              item.thinking_mode === "on"
+                ? "modelRouting.thinkingOn"
+                : item.thinking_mode === "off"
+                  ? "modelRouting.thinkingOff"
+                  : "modelRouting.auto"
+            )
+          }}
+          · T {{ item.temperature ?? "—" }} · {{ item.max_tokens ?? "—" }} tokens ·
+          {{ item.timeout_seconds }}s
+        </div>
+      </ElCard>
+    </section>
     <ElCard class="fa-table-card">
       <FaTableHeader
         v-model:columns="columnChecks"
@@ -122,6 +159,7 @@ import AiConfigAPI, {
   type AiModelConfigItem,
   type AiModelPurpose,
   type AiModelUsage,
+  type EffectiveModel,
 } from "@/api/module_ai/config";
 import { useCrudForm } from "@/hooks/core/useCrudForm";
 import { renderTableOperationCell, type TableOperationAction } from "@utils";
@@ -140,6 +178,13 @@ const purposeLabels = computed(() =>
   PURPOSES.map((value) => ({ value, label: t(`modelRouting.purposes.${value}`) }))
 );
 const bindings = ref<AiModelBinding[]>([]);
+const effective = ref<EffectiveModel[]>([]);
+const managed = computed(
+  () =>
+    new Set(
+      effective.value.filter((item) => item.source === "environment").map((item) => item.purpose)
+    )
+);
 const {
   dialogVisible: bindingDialog,
   openDialog: openBindingDialog,
@@ -148,7 +193,7 @@ const {
 const bindingForm = ref<{ purposes: AiModelPurpose[] }>({ purposes: [] });
 const bindingModelId = ref<number>();
 const savingBindings = ref(false);
-const probing = ref(new Set<number>());
+const probing = ref(new Set<number | AiModelPurpose>());
 const usageVisible = ref(false);
 const usageLoading = ref(false);
 const usageDays = ref(7);
@@ -161,16 +206,18 @@ const bindingItems = computed<FormItem[]>(() => [
     type: "select",
     props: {
       multiple: true,
-      options: purposeLabels.value.map((item) => {
-        const owner = bindings.value.find((entry) => entry.purpose === item.value);
-        return {
-          ...item,
-          label:
-            owner && owner.model_id !== bindingModelId.value
-              ? `${item.label} · ${owner.name}`
-              : item.label,
-        };
-      }),
+      options: purposeLabels.value
+        .filter((item) => !managed.value.has(item.value))
+        .map((item) => {
+          const owner = bindings.value.find((entry) => entry.purpose === item.value);
+          return {
+            ...item,
+            label:
+              owner && owner.model_id !== bindingModelId.value
+                ? `${item.label} · ${owner.name}`
+                : item.label,
+          };
+        }),
     },
   },
 ]);
@@ -197,7 +244,12 @@ const usageColumns = computed<ColumnOption<AiModelUsage>[]>(() => [
 ]);
 
 async function loadBindings() {
-  bindings.value = (await AiConfigAPI.listModelBindings()).data.data;
+  const [stored, runtime] = await Promise.all([
+    AiConfigAPI.listModelBindings(),
+    AiConfigAPI.effectiveModels(),
+  ]);
+  effective.value = runtime.data.data;
+  bindings.value = stored.data.data.filter((item) => !managed.value.has(item.purpose));
 }
 
 async function editBindings(row: AiModelConfigItem) {
@@ -213,9 +265,8 @@ async function saveBindings() {
   if (!bindingModelId.value) return;
   savingBindings.value = true;
   try {
-    bindings.value = (
-      await AiConfigAPI.setModelBindings(bindingModelId.value, bindingForm.value.purposes)
-    ).data.data;
+    await AiConfigAPI.setModelBindings(bindingModelId.value, bindingForm.value.purposes);
+    await loadBindings();
     closeBindings();
   } finally {
     savingBindings.value = false;
@@ -225,19 +276,25 @@ async function saveBindings() {
 async function probe(row: AiModelConfigItem) {
   if (!row.id || probing.value.has(row.id)) return;
   const id = row.id;
-  probing.value.add(id);
+  const roles = bindings.value.filter((item) => item.model_id === id).map((item) => item.purpose);
+  const purpose = roles.includes("embedding")
+    ? "embedding"
+    : roles.includes("vision")
+      ? "vision"
+      : "main";
+  await testModel(id, purpose);
+}
+
+async function testModel(id: number | null, purpose: AiModelPurpose) {
+  const key = id ?? purpose;
+  if (probing.value.has(key)) return;
+  probing.value.add(key);
   try {
-    const roles = bindings.value.filter((item) => item.model_id === id).map((item) => item.purpose);
-    const purpose = roles.includes("embedding")
-      ? "embedding"
-      : roles.includes("vision")
-        ? "vision"
-        : "main";
     const { data } = await AiConfigAPI.probeModel(id, purpose);
     if (data.data.ok) ElMessage.success(t("modelRouting.probeOk", data.data));
     else ElMessage.error(t("modelRouting.probeFailed", data.data));
   } finally {
-    probing.value.delete(id);
+    probing.value.delete(key);
   }
 }
 
@@ -538,7 +595,10 @@ const { submitLoading, handleCloseDialog, handleOpenDialog, handleSubmit } =
       AiConfigAPI.updateModel(id, toPayload(form)) as never,
     titles: { create: "新增模型配置", update: "修改模型配置", detail: "模型配置详情" },
     detailFormData: detailFormData as never,
-    onCreateSuccess: refreshCreate,
+    onCreateSuccess: async () => {
+      await refreshCreate();
+      await loadBindings();
+    },
     onUpdateSuccess: async () => {
       await refreshUpdate();
       await loadBindings();
@@ -558,7 +618,7 @@ async function handleSetDefault(row: AiModelConfigItem) {
   if (!row.id) return;
   await AiConfigAPI.setDefaultModel(row.id);
   ElMessage.success("已设为默认模型");
-  await refreshData();
+  await refreshModels();
 }
 
 async function handleDelete(row: AiModelConfigItem) {
@@ -636,3 +696,22 @@ function formatRowActions(row: AiModelConfigItem) {
   return renderTableOperationCell(actions);
 }
 </script>
+
+<style scoped>
+.runtime-models {
+  display: grid;
+  flex-shrink: 0;
+  grid-auto-columns: minmax(225px, 1fr);
+  grid-auto-flow: column;
+  gap: 12px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+
+  --el-card-padding: 14px;
+}
+
+.runtime-caption {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+</style>

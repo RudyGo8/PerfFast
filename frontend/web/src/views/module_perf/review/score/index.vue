@@ -148,6 +148,7 @@
                       v-if="canWrite"
                       size="small"
                       type="primary"
+                      :loading="submittingIds.has(row.id)"
                       @click="handleSubmit(row)"
                     >
                       {{ t("module_perf.scoreReview.submit") }}
@@ -302,6 +303,7 @@ const activeId = ref<number>();
 const loading = ref(false);
 const error = ref(false);
 const exporting = ref(false);
+const submittingIds = ref(new Set<number>());
 
 const roleCodes = computed(() =>
   (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
@@ -374,23 +376,28 @@ async function loadList() {
 }
 
 async function handleSubmit(row: PerfCalibrationItem) {
-  if (!canWrite.value) return;
+  if (!canWrite.value || submittingIds.value.has(row.id)) return;
   if (row.calibration_delta == null) {
     ElMessage.warning(t("module_perf.scoreReview.deltaRequired"));
     return;
   }
+  submittingIds.value.add(row.id);
   try {
-    await confirmAction(t("module_perf.scoreReview.submitConfirm", { dept: row.dept_name }));
-  } catch {
-    return;
+    try {
+      await confirmAction(t("module_perf.scoreReview.submitConfirm", { dept: row.dept_name }));
+    } catch {
+      return;
+    }
+    await PerfReviewAPI.updateCalibration(row.id, {
+      calibration_delta: row.calibration_delta,
+      calibration_note: row.calibration_note ?? "",
+    });
+    await PerfReviewAPI.submitCalibration(row.id);
+    ElMessage.success(t("module_perf.scoreReview.submitSuccess"));
+    await loadList();
+  } finally {
+    submittingIds.value.delete(row.id);
   }
-  await PerfReviewAPI.updateCalibration(row.id, {
-    calibration_delta: row.calibration_delta,
-    calibration_note: row.calibration_note ?? "",
-  });
-  await PerfReviewAPI.submitCalibration(row.id);
-  ElMessage.success(t("module_perf.scoreReview.submitSuccess"));
-  await loadList();
 }
 
 async function handleExport() {
@@ -504,14 +511,14 @@ th {
   color: var(--el-text-color-secondary, #606266);
   text-align: left;
   white-space: nowrap;
-  background: #f8fafc;
+  background: var(--review-header);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
 }
 
 td {
   padding: 9px 10px;
   vertical-align: middle;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 tbody tr {
@@ -519,11 +526,11 @@ tbody tr {
 }
 
 tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 tbody tr.row-active td {
-  background: #eff6ff;
+  background: var(--review-blue-bg);
 }
 
 .num {
@@ -531,7 +538,7 @@ tbody tr.row-active td {
 }
 
 .required {
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 .delta-input {
@@ -539,7 +546,7 @@ tbody tr.row-active td {
 }
 
 .delta-input.missing :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px #dc2626 inset;
+  box-shadow: 0 0 0 1px var(--review-red) inset;
 }
 
 .note-input {
@@ -548,15 +555,15 @@ tbody tr.row-active td {
 
 .final-score {
   font-size: 14px;
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .delta-positive {
-  color: #16a34a;
+  color: var(--review-green);
 }
 
 .delta-negative {
-  color: #dc2626;
+  color: var(--review-red);
 }
 
 .delta-zero {
@@ -598,7 +605,7 @@ tbody tr.row-active td {
 
 .score-box {
   padding: 10px 12px;
-  background: #f8fafc;
+  background: var(--review-header);
   border: 1px solid var(--el-border-color-lighter, #ebeef5);
   border-radius: 6px;
 }
@@ -615,11 +622,11 @@ tbody tr.row-active td {
 }
 
 .score-box .v.delta {
-  color: #d97706;
+  color: var(--review-amber);
 }
 
 .score-box .v.final {
-  color: #2563eb;
+  color: var(--review-blue);
 }
 
 .detail-section-title {
@@ -644,38 +651,38 @@ tbody tr.row-active td {
 }
 
 .tag-strategy {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .tag-finance {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-business {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .tag-team {
-  color: #0f766e;
-  background: #ccfbf1;
+  color: var(--review-teal);
+  background: var(--review-teal-bg);
 }
 
 .tag-done {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .tag-wait {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-gray {
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 @container (width < 1020px) {

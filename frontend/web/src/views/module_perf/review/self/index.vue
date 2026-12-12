@@ -921,21 +921,21 @@ watch([periodCode, deptId], () => {
 }
 
 .banner-warn {
-  color: #92400e;
-  background: #fef3c7;
-  border: 1px solid #fde68a;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
+  border: 1px solid color-mix(in srgb, var(--review-amber) 35%, var(--review-surface));
 }
 
 .banner-danger {
-  color: #991b1b;
-  background: #fee2e2;
-  border: 1px solid #fecaca;
+  color: var(--review-red);
+  background: var(--review-red-bg);
+  border: 1px solid color-mix(in srgb, var(--review-red) 35%, var(--review-surface));
 }
 
 .banner-info {
-  color: #1e40af;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
+  border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
 }
 
 .table-card {
@@ -959,22 +959,22 @@ th {
   color: var(--el-text-color-secondary, #606266);
   text-align: left;
   white-space: nowrap;
-  background: #f8fafc;
+  background: var(--review-header);
   border-bottom: 1px solid var(--el-border-color, #e4e7ed);
 }
 
 td {
   padding: 12px 10px;
   vertical-align: middle;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--review-header);
 }
 
 tr.row-locked td {
-  background: #fafafa;
+  background: var(--review-header);
 }
 
 .cap-cell {
@@ -1028,12 +1028,12 @@ tr.row-locked td {
 
 .attachment-count {
   font-size: 11.5px;
-  color: #2563eb;
+  color: var(--review-blue);
   white-space: nowrap;
 }
 
 .attachment-count.missing {
-  color: #d97706;
+  color: var(--review-amber);
 }
 
 .empty-cell {
@@ -1074,43 +1074,43 @@ tr.row-locked td {
 }
 
 .tag-strategy {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--review-purple);
+  background: var(--review-purple-bg);
 }
 
 .tag-finance {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-business {
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--review-blue);
+  background: var(--review-blue-bg);
 }
 
 .tag-team {
-  color: #0f766e;
-  background: #ccfbf1;
+  color: var(--review-teal);
+  background: var(--review-teal-bg);
 }
 
 .tag-ok {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--review-green);
+  background: var(--review-green-bg);
 }
 
 .tag-warn {
-  color: #d97706;
-  background: #fef3c7;
+  color: var(--review-amber);
+  background: var(--review-amber-bg);
 }
 
 .tag-danger {
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--review-red);
+  background: var(--review-red-bg);
 }
 
 .tag-gray {
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--el-text-color-regular);
+  background: var(--review-muted);
 }
 
 .proof-drawer .form-group {
@@ -1137,7 +1137,7 @@ tr.row-locked td {
 
 .proof-drawer input:disabled {
   color: var(--el-text-color-secondary, #909399);
-  background: #f1f5f9;
+  background: var(--review-muted);
 }
 
 .file-list {
@@ -1152,14 +1152,14 @@ tr.row-locked td {
   align-items: center;
   padding: 4px 10px;
   font-size: 12px;
-  background: #f8fafc;
+  background: var(--review-header);
   border: 1px solid var(--el-border-color, #e4e7ed);
   border-radius: 6px;
 }
 
 .proof-empty {
   font-size: 12px;
-  color: #d97706;
+  color: var(--review-amber);
 }
 
 @media (width <= 1100px) {

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 
-def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, str], monkeypatch) -> None:
+def test_model_config_api_flow(test_client: TestClient, auth_headers: dict[str, str], monkeypatch, legacy_model_env) -> None:
     created = test_client.post(
         "/ai/model/create",
         headers=auth_headers,
@@ -96,3 +96,27 @@ def test_prompt_template_api_flow(test_client: TestClient, auth_headers: dict[st
         "DELETE", "/ai/prompt/delete", headers=auth_headers, json=[template["id"]]
     )
     assert deleted.status_code == 200, deleted.text
+
+
+def test_effective_model_api(test_client, auth_headers, monkeypatch, legacy_model_env):
+    from app.config.setting import settings
+
+    monkeypatch.setattr(settings, "AI_MAIN_MODEL", "env-only")
+    monkeypatch.setattr(settings, "AI_MAIN_THINKING", True)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "private-test-value")
+    assert test_client.get("/ai/model/effective").status_code in {401, 403}
+    result = test_client.get("/ai/model/effective", headers=auth_headers)
+    assert "private-test-value" not in result.text
+    models = {item["purpose"]: item for item in result.json()["data"]}
+    assert models["main"]["source"] == "environment"
+    assert models["main"]["model_name"] == "env-only"
+    assert models["main"]["thinking_mode"] == "on"
+    assert models["embedding"]["model_name"] == settings.RAG_EMBEDDING_MODEL
+
+    class Probe:
+        async def ainvoke(self, messages):
+            return AIMessage(content="OK")
+
+    monkeypatch.setattr("app.modules.ai.config.service.build_chat_client", lambda *_args, **_kw: Probe())
+    probe = test_client.post("/ai/model/probe?purpose=main", headers=auth_headers)
+    assert probe.json()["data"]["ok"] and probe.json()["data"]["model_name"] == "env-only"

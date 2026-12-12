@@ -1,3 +1,38 @@
+// 弹窗和抽屉挂在 body 下，与页面共享评价域的主题色。
+:root {
+  --review-blue: #2563eb;
+  --review-purple: #6d28d9;
+  --review-green: #15803d;
+  --review-amber: #92400e;
+  --review-red: #b91c1c;
+  --review-teal: #0f766e;
+  --review-orange: #c2410c;
+}
+
+html.dark {
+  --review-blue: #93c5fd;
+  --review-purple: #c4b5fd;
+  --review-green: #86efac;
+  --review-amber: #fcd34d;
+  --review-red: #fca5a5;
+  --review-teal: #5eead4;
+  --review-orange: #fdba74;
+}
+
+// 固定列和表头使用不透明底色，避免滚动时透出下层文字。
+:root {
+  --review-header: var(--el-fill-color-light);
+  --review-muted: var(--el-fill-color);
+  --review-surface: var(--el-bg-color);
+  --review-blue-bg: color-mix(in srgb, var(--review-blue) 10%, var(--review-surface));
+  --review-purple-bg: color-mix(in srgb, var(--review-purple) 10%, var(--review-surface));
+  --review-green-bg: color-mix(in srgb, var(--review-green) 10%, var(--review-surface));
+  --review-amber-bg: color-mix(in srgb, var(--review-amber) 10%, var(--review-surface));
+  --review-red-bg: color-mix(in srgb, var(--review-red) 10%, var(--review-surface));
+  --review-teal-bg: color-mix(in srgb, var(--review-teal) 10%, var(--review-surface));
+  --review-orange-bg: color-mix(in srgb, var(--review-orange) 10%, var(--review-surface));
+}
+
 .review-page {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 """运行时模型与提示词加载，配置按轮读取，调用仍由 Harness 统一计量。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from sqlalchemy import or_, select
@@ -28,7 +28,7 @@ class ModelConnection:
     name: str
     provider: str
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
 
 
 def embedding_defaults() -> ModelConnection:
@@ -40,12 +40,41 @@ def embedding_defaults() -> ModelConnection:
     )
 
 
-def model_connection(row: AiModelConfigModel | None, purpose: ModelPurpose) -> ModelConnection:
+def env_model(purpose: ModelPurpose) -> str:
+    if purpose == "embedding":
+        return ""
+    return getattr(settings, f"AI_{purpose.upper()}_MODEL")
+
+
+def env_params(purpose: ModelPurpose) -> dict:
+    if purpose == "embedding":
+        return {}
+    prefix = f"AI_{purpose.upper()}_"
+    params = {}
+    for key, suffix in (("temperature", "TEMPERATURE"), ("max_tokens", "MAX_TOKENS"), ("timeout_seconds", "TIMEOUT")):
+        value = getattr(settings, prefix + suffix)
+        if value is not None:
+            params[key] = value
+    thinking = getattr(settings, prefix + "THINKING")
+    if thinking is not None:
+        params["thinking_mode"] = "on" if thinking else "off"
+    return params
+
+
+def model_params(row: AiModelConfigModel | None, purpose: ModelPurpose) -> dict:
+    params = dict(row.params or {}) if row is not None else {}
+    params.update(env_params(purpose))
+    return params
+
+
+def model_connection(row: AiModelConfigModel | None, purpose: ModelPurpose, *, use_env: bool = True) -> ModelConnection:
+    if use_env and env_model(purpose):
+        row = None
     if purpose == "embedding":
         default = embedding_defaults()
     else:
         default = ModelConnection(
-            (settings.KNOWLEDGE_VISION_MODEL if purpose == "vision" else "") or settings.OPENAI_MODEL,
+            env_model(purpose) or (settings.KNOWLEDGE_VISION_MODEL if purpose == "vision" else "") or settings.OPENAI_MODEL,
             "openai", (settings.OPENAI_BASE_URL or "").rstrip("/"), settings.OPENAI_API_KEY,
         )
     if row is None:
@@ -57,6 +86,9 @@ def model_connection(row: AiModelConfigModel | None, purpose: ModelPurpose) -> M
         ):
             raise CustomException(msg="Embedding 绑定必须使用现有嵌入模型及服务地址", code=RET.PARAMERR.code)
     url = (row.base_url or ("" if row.provider == "anthropic" else default.base_url)).rstrip("/")
+    # 不把环境密钥发给数据库指定的其他端点，Embedding 保留原来的密钥轮换方式。
+    if use_env and purpose != "embedding" and row.provider == "openai" and url == default.base_url and default.api_key:
+        return ModelConnection(row.model_name, row.provider, url, default.api_key)
     key = CryptoUtil.decrypt(row.api_key_encrypted)
     if not key and row.provider != "anthropic" and url == default.base_url:
         key = default.api_key
@@ -89,12 +121,22 @@ def thinking_options(connection: ModelConnection, params: dict) -> dict:
     return {}
 
 
-def build_chat_client(row: AiModelConfigModel | None, purpose: ModelPurpose = "main", *, timeout: float | None = None):
-    connection = model_connection(row, purpose)
+def build_chat_client(
+    row: AiModelConfigModel | None, purpose: ModelPurpose = "main", *, timeout: float | None = None, use_env: bool = True,
+):
+    if use_env and env_model(purpose):
+        row = None
+    connection = model_connection(row, purpose, use_env=use_env)
     if not connection.name or not connection.api_key:
         raise CustomException(msg="未配置可用的 AI 模型或 API Key，请检查模型配置", code=RET.BAD_REQUEST.code)
-    params = (row.params or {}) if row is not None else {}
-    timeout = timeout if timeout is not None else attempt_timeout(params)
+    params = model_params(row, purpose) if use_env else dict(row.params or {})
+    if timeout is None:
+        timeout = attempt_timeout(params)
+    elif params.get("timeout_seconds") is not None:
+        timeout = min(timeout, attempt_timeout(params))
+    host = urlsplit(connection.base_url).hostname or ""
+    if use_env and "thinking_mode" in env_params(purpose) and host.startswith("dashscope") and host.endswith(".aliyuncs.com"):
+        params["thinking_protocol"] = "enable_thinking"
     thinking = thinking_options(connection, params)
     options = {
         "model": connection.name, "api_key": connection.api_key,
@@ -127,34 +169,60 @@ async def bound_model(db: AsyncSession, purpose: ModelPurpose) -> AiModelConfigM
     )
 
 
+async def resolved_models(db: AsyncSession, purposes: tuple[ModelPurpose, ...]):
+    """共同解析页面、探测、业务单次调用与 Harness 的用途配置。备用用途必须显式启用。"""
+    pending = [purpose for purpose in purposes if not env_model(purpose)]
+    bindings = {}
+    default = None
+    if pending:
+        rows = (await db.execute(
+            select(AiModelConfigModel, AiModelBindingModel.purpose)
+            .outerjoin(AiModelBindingModel, AiModelBindingModel.model_id == AiModelConfigModel.id)
+            .where(AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False),
+                   or_(AiModelConfigModel.is_default.is_(True), AiModelBindingModel.purpose.in_(pending)))
+        )).all()
+        for row, purpose in rows:
+            if row.is_default:
+                default = row
+            if purpose in pending:
+                bindings[purpose] = row
+    result = {}
+    for purpose in purposes:
+        if env_model(purpose):
+            result[purpose] = (None, "environment")
+        elif purpose in bindings:
+            result[purpose] = (bindings[purpose], "binding")
+        elif purpose == "fallback":
+            continue
+        elif purpose != "embedding" and default is not None:
+            result[purpose] = (default, "global_default")
+        else:
+            result[purpose] = (None, "environment_default")
+    return result
+
+
 async def load_chat_model(db: AsyncSession, purpose: ModelPurpose = "main", *, timeout: float | None = None):
-    """返回 (ChatModel, 模型标识)。用途未绑定时使用全局默认，再回退环境配置。"""
     if purpose == "embedding":
         raise ValueError("Embedding 请走现有向量服务")
-    row = await bound_model(db, purpose)
-    if row is None:
-        row = await db.scalar(select(AiModelConfigModel).where(
-            AiModelConfigModel.is_default.is_(True), AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False),
-        ))
+    selected = await resolved_models(db, (purpose,))
+    if purpose not in selected:
+        raise CustomException(msg="未配置备用模型", code=RET.BAD_REQUEST.code)
+    row, _ = selected[purpose]
     model = build_chat_client(row, purpose, timeout=timeout)
-    return model, row.model_name if row is not None else model_connection(None, purpose).name
+    return model, model_connection(row, purpose).name
 
 
-def _target(row: AiModelConfigModel | None, source: str) -> ModelTarget | None:
-    name = row.model_name if row is not None else settings.OPENAI_MODEL
-    if not name or (row is None and not settings.OPENAI_API_KEY):
+def _target(row: AiModelConfigModel | None, source: str, purpose: ModelPurpose) -> ModelTarget | None:
+    connection = model_connection(row, purpose)
+    if not connection.name or (row is None and not connection.api_key):
         return None
-    provider = row.provider if row is not None else "openai"
-    endpoint = row.base_url if row is not None else ""
-    if not endpoint and provider != "anthropic":
-        endpoint = settings.OPENAI_BASE_URL
-    params = (row.params or {}) if row is not None else {}
+    params = model_params(row, purpose)
     return ModelTarget(
-        name=name,
-        provider=provider,
+        name=connection.name,
+        provider=connection.provider,
         config_id=row.id if row is not None else None,
-        endpoint=endpoint.rstrip("/"),
-        build=lambda: build_chat_client(row),
+        endpoint=connection.base_url,
+        build=lambda: build_chat_client(row, purpose),
         timeout_seconds=attempt_timeout(params),
         source=source,
         max_output_tokens=int(params["max_tokens"]) if params.get("max_tokens") is not None else None,
@@ -171,23 +239,11 @@ def chat_route(models: dict[str, ModelTarget] | None, model, purpose: str, reaso
 
 
 async def load_chat_models(db: AsyncSession) -> dict[str, ModelTarget]:
-    """一条查询加载对话用途与默认配置，连接释放后按需创建模型客户端。"""
-    rows = (await db.execute(
-        select(AiModelConfigModel, AiModelBindingModel.purpose)
-        .outerjoin(AiModelBindingModel, AiModelBindingModel.model_id == AiModelConfigModel.id)
-        .where(AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False),
-               or_(AiModelConfigModel.is_default.is_(True), AiModelBindingModel.purpose.in_(CHAT_PURPOSES)))
-    )).all()
     models = {}
-    for row, purpose in rows:
-        if row.is_default and "default" not in models:
-            models["default"] = _target(row, "global_default")
-        if purpose in CHAT_PURPOSES:
-            models[purpose] = _target(row, "binding")
-    if "default" not in models:
-        default = _target(None, "environment_default")
-        if default is not None:
-            models["default"] = default
+    for purpose, (row, source) in (await resolved_models(db, CHAT_PURPOSES)).items():
+        target = _target(row, source, purpose)
+        if target is not None:
+            models[purpose] = target
     return models
 
 

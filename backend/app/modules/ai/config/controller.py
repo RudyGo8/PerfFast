@@ -27,6 +27,7 @@ from .schema import (
     AiPromptTemplateOutSchema,
     AiPromptTemplateQueryParam,
     AiPromptTemplateUpdateSchema,
+    EffectiveModelOut,
     ModelBindingIn,
     ModelBindingOut,
     ModelProbeOut,
@@ -55,6 +56,23 @@ async def update_model_bindings_controller(
     data: ModelBindingIn,
 ) -> JSONResponse:
     return SuccessResponse(data=await AiModelConfigService(auth, db).bind(id, data.purposes), msg="已保存模型用途")
+
+
+@AiModelConfigRouter.get("/effective", summary="查询生效模型", response_model=ResponseSchema[list[EffectiveModelOut]])
+async def effective_models_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).effective_models())
+
+
+@AiModelConfigRouter.post("/probe", summary="测试生效模型", response_model=ResponseSchema[ModelProbeOut])
+async def probe_effective_model_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_ai:model:config"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    purpose: ModelPurpose,
+) -> JSONResponse:
+    return SuccessResponse(data=await AiModelConfigService(auth, db).probe(None, purpose))
 
 
 @AiModelConfigRouter.post("/probe/{id}", summary="测试模型连通性", response_model=ResponseSchema[ModelProbeOut])

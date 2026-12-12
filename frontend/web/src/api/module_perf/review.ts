@@ -1,6 +1,9 @@
 import type { PerfDemandAttachment, PerfDemandDataLink, PerfDemandIndexRef } from "./demand";
 import { request } from "@utils";
 
+// 这些操作由页面在整个流程完成后统一提示，保留请求层的错误提示。
+const pageFeedback = { showSuccessMessage: false };
+
 const API_PATH = "/perf/review";
 const SUMMARY_PATH = "/perf/summary";
 
@@ -770,6 +773,7 @@ const PerfReviewAPI = {
 
   saveSelfEvaluation(body: PerfSelfEvalPayload) {
     return request<ApiResponse<{ saved_count: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/self-evaluation/save`,
       method: "post",
       data: body,
@@ -778,6 +782,7 @@ const PerfReviewAPI = {
 
   submitSelfEvaluation(body: PerfSelfEvalPayload) {
     return request<ApiResponse<{ submitted_count: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/self-evaluation/submit`,
       method: "post",
       data: body,
@@ -786,6 +791,7 @@ const PerfReviewAPI = {
 
   uploadSelfEvaluation(body: PerfSelfEvalUploadPayload) {
     return request<ApiResponse<{ uploaded_count: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/self-evaluation/upload`,
       method: "post",
       data: body,
@@ -821,6 +827,7 @@ const PerfReviewAPI = {
     body: Omit<PerfInitialReviewPayload, "dept_id" | "period_code">
   ) {
     return request<ApiResponse<{ success: boolean }>>({
+      ...pageFeedback,
       url: `${API_PATH}/initial-review/${auditId}`,
       method: "patch",
       data: { ...body, audit_id: auditId },
@@ -829,6 +836,7 @@ const PerfReviewAPI = {
 
   submitInitialCalibration(body: { period_code: string; audit_ids?: number[] }) {
     return request<ApiResponse<{ submitted_count: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/initial-review/submit-calibration`,
       method: "post",
       data: body,
@@ -837,6 +845,7 @@ const PerfReviewAPI = {
 
   approveInitialReview(body: PerfInitialReviewPayload) {
     return request<ApiResponse<{ success: boolean }>>({
+      ...pageFeedback,
       url: `${API_PATH}/initial-review/approve`,
       method: "post",
       data: body,
@@ -845,6 +854,7 @@ const PerfReviewAPI = {
 
   rejectInitialReview(body: { dept_id: number; period_code: string; reason: string }) {
     return request<ApiResponse<{ rejected_count: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/initial-review/reject`,
       method: "post",
       data: body,
@@ -861,6 +871,7 @@ const PerfReviewAPI = {
 
   updateCalibration(id: number, body: PerfCalibrationUpdate) {
     return request<ApiResponse<PerfCalibrationItem>>({
+      ...pageFeedback,
       url: `${API_PATH}/calibration/${id}`,
       method: "patch",
       data: body,
@@ -869,6 +880,7 @@ const PerfReviewAPI = {
 
   submitCalibration(id: number) {
     return request<ApiResponse<PerfCalibrationItem>>({
+      ...pageFeedback,
       url: `${API_PATH}/calibration/${id}/submit`,
       method: "post",
     });
@@ -938,6 +950,7 @@ const PerfReviewAPI = {
 
   savePresentationScore(body: PerfPresentationScorePayload) {
     return request<ApiResponse<PerfPresentationScoreItem>>({
+      ...pageFeedback,
       url: `${API_PATH}/presentation-score/save`,
       method: "post",
       data: body,
@@ -954,6 +967,7 @@ const PerfReviewAPI = {
 
   deletePresentationScore(id: number) {
     return request<ApiResponse<{ success: boolean }>>({
+      ...pageFeedback,
       url: `${API_PATH}/presentation-score/${id}`,
       method: "delete",
     });
@@ -964,6 +978,7 @@ const PerfReviewAPI = {
     formData.append("period_code", periodCode);
     formData.append("file", file);
     return request<ApiResponse<PerfPresentationImportResult>>({
+      ...pageFeedback,
       url: `${API_PATH}/presentation-score/import`,
       method: "post",
       data: formData,
@@ -990,6 +1005,7 @@ const PerfReviewAPI = {
 
   saveCrossReviewConfig(body: PerfCrossReviewConfigPayload) {
     return request<ApiResponse<PerfCrossReviewConfig>>({
+      ...pageFeedback,
       url: `${API_PATH}/cross-review/config`,
       method: "put",
       data: body,
@@ -1006,6 +1022,7 @@ const PerfReviewAPI = {
 
   submitCrossReview(body: PerfCrossReviewPayload) {
     return request<ApiResponse<{ success: boolean; id: number; score: number }>>({
+      ...pageFeedback,
       url: `${API_PATH}/cross-review/submit`,
       method: "post",
       data: body,
@@ -1054,6 +1071,7 @@ const PerfReviewAPI = {
 
   cooReviewSummary(periodCode: string, remark = "") {
     return request<ApiResponse<{ coo_reviewed_count: number }>>({
+      ...pageFeedback,
       url: `${SUMMARY_PATH}/coo-review`,
       method: "post",
       data: { period_code: periodCode, remark },
@@ -1062,6 +1080,7 @@ const PerfReviewAPI = {
 
   ceoReviewSummary(periodCode: string, items: PerfSummaryCeoItem[] = [], remark = "") {
     return request<ApiResponse<{ ceo_reviewed_count: number }>>({
+      ...pageFeedback,
       url: `${SUMMARY_PATH}/ceo-review`,
       method: "post",
       data: { period_code: periodCode, items, remark },
@@ -1070,6 +1089,7 @@ const PerfReviewAPI = {
 
   calibrateSummary(id: number, body: PerfSummaryCalibratePayload) {
     return request<ApiResponse<PerfSummaryItem>>({
+      ...pageFeedback,
       url: `${SUMMARY_PATH}/${id}/calibrate`,
       method: "patch",
       data: body,

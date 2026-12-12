@@ -382,3 +382,11 @@ def pytest_sessionfinish(session, exitstatus) -> None:
         print(f"  - {label}: +{count}")
     print("  cleanup: cd backend && uv run python -m scripts.cleanup_test_data --dry-run")
     session.exitstatus = 1
+
+
+@pytest.fixture
+def legacy_model_env(monkeypatch):
+    """隔离开发机的用途配置，回归历史数据库绑定与 OPENAI_MODEL。"""
+    for role in ("FAST", "MAIN", "FALLBACK", "VISION"):
+        for suffix in ("MODEL", "THINKING", "TEMPERATURE", "MAX_TOKENS", "TIMEOUT"):
+            monkeypatch.setattr(settings, f"AI_{role}_{suffix}", "" if suffix == "MODEL" else None)

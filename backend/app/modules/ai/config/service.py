@@ -21,7 +21,16 @@ from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
 from app.modules.ai.agent.model import AiAgentMessageModel
-from app.modules.ai.agent.model_runtime import build_chat_client, model_connection
+from app.modules.ai.agent.model_runtime import (
+    CHAT_PURPOSES,
+    attempt_timeout,
+    build_chat_client,
+    env_model,
+    env_params,
+    model_connection,
+    model_params,
+    resolved_models,
+)
 from app.modules.ai.harness.middleware import model_error_reason
 from app.utils.crypto_util import CryptoUtil
 
@@ -36,6 +45,7 @@ from .schema import (
     AiPromptTemplateOutSchema,
     AiPromptTemplateQueryParam,
     AiPromptTemplateUpdateSchema,
+    EffectiveModelOut,
     ModelBindingOut,
     ModelProbeOut,
     ModelPurpose,
@@ -204,21 +214,48 @@ class AiModelConfigService:
             raise CustomException(msg="模型配置不存在", code=RET.NOT_FOUND.code)
         if purposes and row.status != 0:
             raise CustomException(msg="停用的配置不能绑定用途", code=RET.PARAMERR.code)
+        locked = {purpose for purpose in CHAT_PURPOSES + ("vision",) if env_model(purpose)}
+        if purposes & locked:
+            raise CustomException(msg="该用途已由环境变量接管，不能重新绑定", code=RET.PARAMERR.code)
         for purpose in purposes:
             if not model_connection(row, purpose).api_key:
                 raise CustomException(msg="请为该模型配置 API Key", code=RET.PARAMERR.code)
         await self.db.execute(delete(AiModelBindingModel).where(or_(
-            AiModelBindingModel.model_id == id, AiModelBindingModel.purpose.in_(purposes),
+            (AiModelBindingModel.model_id == id) & AiModelBindingModel.purpose.not_in(locked),
+            AiModelBindingModel.purpose.in_(purposes),
         )))
         self.db.add_all(AiModelBindingModel(purpose=purpose, model_id=id) for purpose in purposes)
         await self.db.flush()
         return await self.bindings()
 
-    async def probe(self, id: int, purpose: ModelPurpose) -> ModelProbeOut:
-        row = await self.crud.get(id=id)
-        if row is None:
-            raise CustomException(msg="模型配置不存在", code=RET.NOT_FOUND.code)
-        name = row.model_name
+    async def effective_models(self) -> list[EffectiveModelOut]:
+        selected = await resolved_models(self.db, (*CHAT_PURPOSES, "vision", "embedding"))
+        result = []
+        for purpose, (row, source) in selected.items():
+            connection = model_connection(row, purpose)
+            params = model_params(row, purpose)
+            result.append(EffectiveModelOut(
+                purpose=purpose, model_name=connection.name, source=source,
+                model_id=row.id if row else None, env_fields=list(env_params(purpose)),
+                thinking_mode=params.get("thinking_mode"),
+                temperature=params.get("temperature", 0.2) if purpose != "embedding" else None,
+                max_tokens=params.get("max_tokens"),
+                timeout_seconds=attempt_timeout(params) if purpose != "embedding" else None,
+            ))
+        return result
+
+    async def probe(self, id: int | None, purpose: ModelPurpose) -> ModelProbeOut:
+        if id is None:
+            selection = await resolved_models(self.db, (purpose,))
+            if purpose not in selection:
+                raise CustomException(msg="该用途尚未配置", code=RET.PARAMERR.code)
+            row, _ = selection[purpose]
+            name = model_connection(row, purpose).name
+        else:
+            row = await self.crud.get(id=id)
+            if row is None:
+                raise CustomException(msg="模型配置不存在", code=RET.NOT_FOUND.code)
+            name = row.model_name
         await release_db_session(self.db)
         started = perf_counter()
         reason = ""
@@ -229,13 +266,13 @@ class AiModelConfigService:
 
                     await embed_texts(["Connectivity check"], connection=model_connection(row, purpose))
                 else:
-                    model = build_chat_client(row, purpose, timeout=12)
+                    model = build_chat_client(row, purpose, timeout=12, use_env=id is None)
                     content = "Reply OK."
                     if purpose == "vision":
                         content = [
                             {"type": "text", "text": "Confirm you received the image. Reply OK."},
                             {"type": "image_url", "image_url": {"url": "data:image/png;base64,"
-                                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}},
+                                "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC"}},
                         ]
                     result = await model.ainvoke([HumanMessage(content=content)])
                     if not str(result.text).strip():
