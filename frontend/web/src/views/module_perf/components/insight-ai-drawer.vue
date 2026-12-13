@@ -9,7 +9,7 @@
   <FaDrawer
     :model-value="modelValue"
     :title="drawerTitle"
-    :size="insightMode ? 'min(1000px, 100vw)' : 'min(920px, 100vw)'"
+    size="min(920px, 100vw)"
     :header-class="insightMode ? 'insight-drawer-header' : ''"
     :body-class="insightMode || canChat ? 'insight-drawer-body' : ''"
     :show-close="!insightMode"
@@ -1803,8 +1803,8 @@ watch(
 .insight-head__avatar {
   display: block;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
 }
 
 .insight-head__copy {
@@ -2019,7 +2019,6 @@ watch(
   font-size: 13px;
 }
 
-.insight-chat :deep(.agent-chat__done),
 .insight-chat :deep(.agent-chat__message-actions),
 .insight-chat :deep(.agent-result__hint),
 .insight-chat :deep(.agent-metric__label),

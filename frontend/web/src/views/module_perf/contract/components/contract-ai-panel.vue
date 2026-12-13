@@ -1,208 +1,186 @@
-<!--
-  经营合约 AI 编制顾问（P7.1 / P7.2 / P7.3）。
-
-  - 只读：推荐、检查、文档解析都不写正式合约；「加入草稿」由父页面写入本地草稿；
-  - 推荐复用智标推荐结果（编号/定义/历史使用/来源），不在这里重算；
-  - 文档解析明确展示来源定位、警告与失败原因，识别结果必须人工确认后才加入草稿；
-  - 默认收起，按需展开；权限以服务端返回为准，adopt 仅在前端做可用性提示。
--->
 <template>
   <FaDrawer
     :model-value="modelValue"
-    size="760px"
+    size="min(660px, 100vw)"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
-    @closed="handleClosed"
   >
     <template #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-[30px] w-[30px] shrink-0"
-          ><AgentAvatar scene="contract" :state="avatarState"
-        /></span>
-        <span :id="titleId" :class="titleClass">{{ t("module_perf.contractAi.title") }}</span>
+        <AgentAvatar scene="contract" :state="avatarState" :size="30" />
+        <span :id="titleId" :class="titleClass">{{ t(base + "titleCompose") }}</span>
+        <ElTag v-if="readOnly" type="info" size="small">{{ t(base + "readOnly") }}</ElTag>
       </div>
     </template>
     <div class="contract-ai">
+      <div class="scope">
+        <span v-if="scope">{{ scope.dept_name }} · {{ scope.period_code }}</span>
+        <span>{{ t(base + "inheritedTargets", { count: targets.length }) }}</span>
+        <span>{{ t(base + "weightTotal", { total: weightTotal }) }}</span>
+        <strong>{{ t(base + "remainingWeight", { total: remaining }) }}</strong>
+      </div>
       <ElTabs v-model="tab">
-        <ElTabPane :label="t('module_perf.contractAi.tabRecommend')" name="recommend">
-          <FaSearchBar
-            bare
-            class="mb-3"
-            :items="[{ key: 'keyword', label: t('table.searchBar.keyword') }]"
-            :show-search="false"
-            :show-reset="false"
-            :show-expand="false"
-          >
-            <template #keyword>
+        <ElTabPane :label="t(base + 'tabRecommend')" name="recommend">
+          <template v-if="optimize">
+            <p class="hint">{{ t(base + (readOnly ? "readOnlyHint" : "optimizeHint")) }}</p>
+            <div v-for="item in suggestions" :key="item.code + item.location" class="suggestion">
+              <b>{{ item.label }}</b>
+              <p>{{ item.suggestion || item.detail }}</p>
+              <ElButton
+                v-for="seq in locations(item.location)"
+                :key="seq"
+                link
+                type="primary"
+                @click="locate(seq)"
+                >{{ t(base + "locate", { name: targets[seq - 1]?.index_name || seq }) }}</ElButton
+              >
+            </div>
+            <p v-if="analyze && !suggestions.length" class="hint">{{ t(base + "noIssues") }}</p>
+            <ElButton text type="primary" @click="tab = 'check'">{{
+              t(base + "tabCheck")
+            }}</ElButton>
+          </template>
+          <template v-else>
+            <form class="flex items-center gap-2" @submit.prevent="runRecommend">
               <ElInput
                 v-model="keyword"
+                :disabled="busy"
+                maxlength="500"
                 clearable
-                :placeholder="t('module_perf.contractAi.keywordPlaceholder')"
-                @keyup.enter="runRecommend"
+                :placeholder="t(base + 'keywordPlaceholder')"
               />
-            </template>
-            <template #actions>
-              <ElButton type="primary" :loading="loading === 'recommend'" @click="runRecommend">
-                {{ t("module_perf.contractAi.recommend") }}
-              </ElButton>
-            </template>
-          </FaSearchBar>
-          <ElAlert
-            v-if="recommend?.warnings?.length"
-            class="mb-3"
-            type="info"
-            :closable="false"
-            show-icon
-            :title="recommend.warnings.join('；')"
-          />
-
-          <div v-if="recommend" class="mb-3 flex flex-wrap items-center gap-2 text-xs">
-            <ElTag size="small" type="info">
+              <ElButton
+                native-type="submit"
+                type="primary"
+                :loading="loading === 'recommend'"
+                :disabled="busy"
+                >{{ t(base + "recommend") }}</ElButton
+              >
+              <FaInfoTip :content="t(base + 'rerankHint')" />
+            </form>
+            <div class="attachment">
+              <ElUpload
+                :show-file-list="false"
+                accept=".pdf,.docx,.xlsx"
+                :before-upload="handleUpload"
+                :disabled="busy"
+              >
+                <ElButton link type="primary" :loading="uploading" :disabled="busy">
+                  <FaSvgIcon icon="ri:attachment-line" />{{ t(base + "attach") }}
+                </ElButton>
+              </ElUpload>
+              <span>{{ parsed?.file_name || t(base + "documentLimit") }}</span>
+              <ElButton v-if="isPendingDocument" link @click="cancelDocument">{{
+                t(base + "cancelTask")
+              }}</ElButton>
+              <ElButton v-else-if="parsed" link @click="removeFile">{{
+                t(base + "removeFile")
+              }}</ElButton>
+            </div>
+            <p v-if="parsed?.error || parsed?.warnings?.length" class="warning">
+              {{ parsed.error || parsed.warnings.join("；") }}
+            </p>
+            <p v-if="parsed?.status === 'completed' && !parsed.items.length" class="hint">
+              {{ t(base + "emptyFile") }}
+            </p>
+            <p v-if="recommend?.missing_dimensions.length" class="hint">
               {{
-                t("module_perf.contractAi.draftCount", { count: recommend.stats.target_count ?? 0 })
-              }}
-            </ElTag>
-            <ElTag size="small" type="info">
-              {{
-                t("module_perf.contractAi.weightTotal", {
-                  total: recommend.stats.weight_total ?? "0",
-                })
-              }}
-            </ElTag>
-            <ElTag
-              v-if="recommend.missing_dimensions.length"
-              size="small"
-              type="warning"
-              effect="plain"
-            >
-              {{
-                t("module_perf.contractAi.missingDimensions", {
+                t(base + "gapTag", {
                   names: recommend.missing_dimensions.map((item) => item.category).join("、"),
                 })
               }}
-            </ElTag>
-          </div>
-
-          <ElEmpty
-            v-if="recommend && !recommend.items.length"
-            :image-size="60"
-            :description="t('module_perf.contractAi.noRecommend')"
-          />
-          <FaCard
-            compact
-            v-for="item in recommend?.items ?? []"
-            :key="item.index_id"
-            class="mb-(--fa-card-gap)"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <b class="text-sm">{{ item.name }}</b>
-              <ElTag v-if="item.code" size="small" type="info">{{ item.code }}</ElTag>
-              <ElTag size="small">{{ item.index_type }}</ElTag>
-              <ElTag size="small" type="success" effect="plain">{{ item.source }}</ElTag>
-              <span class="text-xs text-(--el-text-color-secondary)">
-                {{ t("module_perf.contractAi.matchScore", { score: Math.round(item.score) }) }}
-              </span>
-              <span class="ml-auto">
-                <ElButton
-                  v-if="item.present_in_draft || adopted.has(item.index_id)"
+            </p>
+            <p v-if="warnings.length" class="warning">{{ warnings.join("；") }}</p>
+            <div v-for="item in candidates" :key="item.key" class="candidate">
+              <ElCheckbox
+                :model-value="selected.includes(item.key)"
+                @change="
+                  (checked) =>
+                    (selected = checked
+                      ? [...selected, item.key]
+                      : selected.filter((key) => key !== item.key))
+                "
+                :disabled="!!item.issue || busy"
+                :aria-label="item.row.index_name || item.key"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <strong>{{ item.row.index_name }}</strong>
+                  <ElTag size="small" type="info" effect="plain">{{ item.source }}</ElTag>
+                  <span class="meta">{{
+                    [
+                      item.row.index_type,
+                      item.row.attribute,
+                      item.row.weight ? item.row.weight + "%" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  }}</span>
+                </div>
+                <p v-if="item.row.measure_dimension">{{ item.row.measure_dimension }}</p>
+                <p v-if="item.row.annual_target">
+                  {{ t(base + "target") }} · {{ item.row.annual_target }}
+                </p>
+                <p v-if="item.reason" class="meta">
+                  {{ t(base + "reasonLabel") }}{{ item.reason }}
+                </p>
+                <details v-if="item.original">
+                  <summary>{{ item.location }}</summary>
+                  {{ item.original }}
+                </details>
+                <ElSelect
+                  v-if="item.missingType && policy.manual"
+                  v-model="fileTypes[item.key]"
+                  :placeholder="t(base + 'chooseType')"
+                  :disabled="busy"
                   size="small"
-                  disabled
+                  class="mt-2"
                 >
-                  {{ t("module_perf.contractAi.adopted") }}
-                </ElButton>
-                <FaInfoTip
-                  v-else-if="!typeAllowed(item.index_type)"
-                  :content="t('module_perf.contractAi.typeNotAllowed', { type: item.index_type })"
-                >
-                  <span>
-                    <ElButton size="small" disabled>
-                      {{ t("module_perf.contractAi.adopt") }}
-                    </ElButton>
-                  </span>
-                </FaInfoTip>
-                <ElButton
-                  v-else
-                  size="small"
-                  type="primary"
-                  plain
-                  :disabled="!canApply"
-                  @click="adoptItem(item)"
-                >
-                  {{ t("module_perf.contractAi.adopt") }}
-                </ElButton>
-              </span>
+                  <ElOption v-for="kind in policy.types" :key="kind" :value="kind" :label="kind" />
+                </ElSelect>
+                <p v-else-if="item.issue" class="warning">{{ t(base + item.issue) }}</p>
+              </div>
             </div>
-            <div
-              v-if="item.definition"
-              class="mt-1 text-xs leading-5 text-(--el-text-color-regular)"
+            <p v-if="recommend && !candidates.length && !loading" class="hint">
+              {{ t(base + "noRecommend") }}
+            </p>
+            <ElButton
+              v-if="recommend && policy.manual && !generated"
+              class="mt-2"
+              link
+              type="primary"
+              :disabled="busy || keyword.trim().length < 2"
+              :loading="loading === 'draft'"
+              @click="generate"
+              >{{ t(base + "generateManual") }}</ElButton
             >
-              {{ item.definition }}
-            </div>
-            <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-              {{ item.reason }}
-            </div>
-            <div
-              v-if="item.basis.length"
-              class="mt-1 flex flex-wrap items-center gap-1 text-xs text-(--el-text-color-secondary)"
-            >
-              <span>{{ t("module_perf.contractAi.basisLabel") }}</span>
-              <ElTag
-                v-for="(basis, index) in item.basis"
-                :key="`${basis.source}-${index}`"
-                size="small"
-                type="info"
-                effect="plain"
-                :title="basis.detail"
+            <footer v-if="candidates.length">
+              <span :class="{ warning: selectionIssue }">{{
+                selectionIssue ? t(base + selectionIssue) : t(base + "localOnly")
+              }}</span>
+              <ElButton
+                type="primary"
+                :disabled="busy || !picked.length || !!selectionIssue"
+                @click="adopt"
               >
-                {{ basisLabel(basis.source) }}
-              </ElTag>
-            </div>
-            <div v-if="item.risks.length" class="mt-1 text-xs text-(--el-color-warning)">
-              {{ t("module_perf.contractAi.riskLabel", { values: item.risks.join("；") }) }}
-            </div>
-            <div
-              class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--el-text-color-secondary)"
-            >
-              <span>
-                {{ t("module_perf.contractAi.historyUsage", { count: item.historical_usage }) }}
-              </span>
-              <span v-if="item.historical_weights.length">
-                {{
-                  t("module_perf.contractAi.historyWeight", {
-                    values: item.historical_weights.join(" / "),
-                  })
-                }}
-              </span>
-              <span v-if="item.historical_targets.length">
-                {{
-                  t("module_perf.contractAi.historyTarget", {
-                    values: item.historical_targets.join(" / "),
-                  })
-                }}
-              </span>
-              <span v-if="item.strategy_refs.length">
-                {{
-                  t("module_perf.contractAi.strategyRefs", {
-                    values: item.strategy_refs.join("、"),
-                  })
-                }}
-              </span>
-            </div>
-          </FaCard>
-          <div v-if="recommend && recommend.items.length" class="mt-3 flex justify-end">
-            <ElButton type="primary" :disabled="!canApply" @click="adoptAll">
-              {{ t("module_perf.contractAi.adoptAll") }}
-            </ElButton>
-          </div>
+                {{ t(base + "adoptSelected", { count: picked.length }) }}
+              </ElButton>
+            </footer>
+          </template>
+          <p v-if="loading" role="status" class="hint">{{ t(base + "working") }}</p>
         </ElTabPane>
-
         <ElTabPane :label="t('module_perf.contractAi.tabCheck')" name="check">
           <div class="mb-3 flex items-center justify-between gap-2">
             <span class="text-xs text-(--el-text-color-secondary)">
               {{ t("module_perf.contractAi.checkHint") }}
             </span>
-            <ElButton type="primary" :loading="loading === 'analyze'" @click="runAnalyze">
+            <ElButton
+              type="primary"
+              :disabled="!!loading"
+              :loading="loading === 'analyze'"
+              @click="runAnalyze"
+            >
               {{ t("module_perf.contractAi.runCheck") }}
             </ElButton>
           </div>
@@ -240,7 +218,20 @@
               show-icon
               :title="warning"
             />
-            <AiRuleList :items="visibleChecks" compact />
+            <AiRuleList :items="visibleChecks" compact>
+              <template #action="{ item }">
+                <ElButton
+                  v-for="seq in locations(item.location)"
+                  :key="seq"
+                  type="primary"
+                  link
+                  size="small"
+                  @click="locate(seq)"
+                >
+                  {{ t(base + "locate", { name: targets[seq - 1]?.index_name || seq }) }}
+                </ElButton>
+              </template>
+            </AiRuleList>
             <div v-if="analyze.history_comparison.length" class="mt-4">
               <b class="text-sm">{{ t("module_perf.contractAi.historyCompare") }}</b>
               <FaTable
@@ -290,417 +281,100 @@
             </div>
           </template>
         </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.contractAi.tabDocument')" name="document">
-          <ElAlert
-            class="mb-3"
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="t('module_perf.contractAi.documentHint')"
-          />
-          <div class="flex flex-wrap items-center gap-2">
-            <ElUpload
-              :show-file-list="false"
-              accept=".pdf,.docx,.xlsx"
-              :before-upload="handleUpload"
-              :disabled="uploading"
-            >
-              <ElButton type="primary" :loading="uploading">
-                {{ t("module_perf.contractAi.upload") }}
-              </ElButton>
-            </ElUpload>
-            <span class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractAi.documentLimit") }}
-            </span>
-            <ElButton v-if="parsed && isPendingDocument" size="small" @click="cancelDocument">
-              {{ t("module_perf.contractAi.cancelTask") }}
-            </ElButton>
-          </div>
-
-          <ElAlert
-            v-if="parsed?.warnings?.length"
-            class="mt-3"
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="parsed.warnings.join('；')"
-          />
-          <ElAlert
-            v-if="parsed && parsed.status === 'failed'"
-            class="mt-3"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="parsed.error || t('module_perf.contractAi.parseFailed')"
-          />
-          <div v-if="parsed && parsed.status === 'completed'" class="mt-3">
-            <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
-              <ElTag size="small" type="info">{{ parsed.file_name }}</ElTag>
-              <ElTag size="small">{{ parsed.parser || parsed.file_type }}</ElTag>
-              <ElTag size="small" type="info">
-                {{
-                  t("module_perf.contractAi.documentStats", {
-                    sections: parsed.sections.length,
-                    tables: parsed.tables.length,
-                    items: parsed.items.length,
-                  })
-                }}
-              </ElTag>
-            </div>
-            <FaTable
-              disable-row-drag
-              empty-height="auto"
-              height="auto"
-              ref="documentTable"
-              :data="parsed.items"
-              row-key="location"
-              size="small"
-              border
-              max-height="320"
-              @selection-change="onDocumentSelection"
-            >
-              <ElTableColumn
-                type="selection"
-                width="42"
-                :selectable="(row: ContractAiExtractedItem) => row.kind !== 'unrecognized'"
-              />
-              <ElTableColumn
-                prop="index_name"
-                :label="t('module_perf.contractAi.indexName')"
-                min-width="150"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="annual_target"
-                :label="t('module_perf.contractAi.target')"
-                width="100"
-                align="right"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="weight"
-                :label="t('module_perf.contractAi.weight')"
-                width="80"
-                align="right"
-              />
-              <ElTableColumn prop="kind" :label="t('module_perf.contractAi.kind')" width="90" />
-              <ElTableColumn
-                prop="location"
-                :label="t('module_perf.contractAi.location')"
-                min-width="120"
-                show-overflow-tooltip
-              />
-              <ElTableColumn
-                prop="source_text"
-                :label="t('module_perf.contractAi.sourceText')"
-                min-width="180"
-                show-overflow-tooltip
-              />
-            </FaTable>
-            <div class="mt-3 flex justify-end">
-              <ElButton
-                type="primary"
-                :disabled="!canApply || !selectedItems.length"
-                @click="adoptDocument"
-              >
-                {{ t("module_perf.contractAi.adoptSelected", { count: selectedItems.length }) }}
-              </ElButton>
-            </div>
-          </div>
-        </ElTabPane>
-
-        <ElTabPane :label="t('module_perf.contractAi.tabProfile')" name="profile">
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <ElRadioGroup v-model="profileScope" size="small" @change="loadProfiles">
-              <ElRadioButton value="">
-                {{ t("module_perf.contractAi.scopeAll") }}
-              </ElRadioButton>
-              <ElRadioButton value="personal">
-                {{ t("module_perf.contractAi.scopePersonal") }}
-              </ElRadioButton>
-              <ElRadioButton value="dept">
-                {{ t("module_perf.contractAi.scopeDept") }}
-              </ElRadioButton>
-            </ElRadioGroup>
-            <ElButton size="small" :loading="profileLoading" @click="loadProfiles">
-              {{ t("common.refresh") }}
-            </ElButton>
-            <ElButton
-              v-hasPerm="'module_perf:contract:edit'"
-              class="ml-auto"
-              size="small"
-              type="primary"
-              @click="openProfileForm()"
-            >
-              {{ t("module_perf.contractAi.profileCreate") }}
-            </ElButton>
-          </div>
-
-          <ElEmpty
-            v-if="!profileLoading && !profiles.length"
-            :image-size="60"
-            :description="t('module_perf.contractAi.profileEmpty')"
-          />
-          <FaCard
-            compact
-            v-for="profile in profiles"
-            :key="profile.profile_id"
-            class="mb-(--fa-card-gap)"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <b class="text-sm">{{ profile.title }}</b>
-              <ElTag size="small" :type="profile.scope_type === 'dept' ? 'primary' : 'info'">
-                {{ scopeLabel(profile.scope_type) }}
-              </ElTag>
-              <ElTag size="small" type="info" effect="plain">
-                {{ t("module_perf.contractAi.profileVersion", { version: profile.version }) }}
-              </ElTag>
-              <ElTag size="small" :type="profileStatusTag(profile.status)">
-                {{ profileStatusLabel(profile.status) }}
-              </ElTag>
-              <span class="ml-auto flex flex-wrap items-center gap-1">
-                <ElButton
-                  v-hasPerm="'module_perf:contract:edit'"
-                  size="small"
-                  @click="openProfileForm(profile)"
-                >
-                  {{ t("module_perf.contractAi.profileEdit") }}
-                </ElButton>
-                <ElButton
-                  v-hasPerm="'module_perf:contract:edit'"
-                  size="small"
-                  :disabled="profile.status === 'archived'"
-                  @click="archiveProfile(profile)"
-                >
-                  {{ t("module_perf.contractAi.profileArchive") }}
-                </ElButton>
-                <ElButton
-                  v-hasPerm="'module_perf:contract:edit'"
-                  size="small"
-                  type="danger"
-                  plain
-                  @click="deleteProfile(profile)"
-                >
-                  {{ t("module_perf.contractAi.profileDelete") }}
-                </ElButton>
-              </span>
-            </div>
-            <div
-              v-if="profile.summary"
-              class="mt-1 text-xs leading-5 text-(--el-text-color-regular)"
-            >
-              {{ profile.summary }}
-            </div>
-            <div
-              class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--el-text-color-secondary)"
-            >
-              <span>
-                {{
-                  t("module_perf.contractAi.profileUpdated", {
-                    by: profile.created_by,
-                    time: formatTime(profile.updated_time),
-                  })
-                }}
-              </span>
-              <span>
-                {{
-                  t("module_perf.contractAi.profileAttachments", {
-                    count: profile.document_ids.length,
-                  })
-                }}
-              </span>
-            </div>
-          </FaCard>
-        </ElTabPane>
       </ElTabs>
-
-      <FaDialog
-        v-model="profileDialog.visible"
-        :title="
-          profileDialog.profileId
-            ? t('module_perf.contractAi.profileEdit')
-            : t('module_perf.contractAi.profileCreate')
-        "
-        width="640px"
-        append-to-body
-        destroy-on-close
-      >
-        <ElForm
-          :model="profileForm"
-          label-width="120px"
-          class="max-h-[60vh] overflow-y-auto"
-          @submit.prevent
-        >
-          <ElFormItem :label="t('module_perf.contractAi.profileScope')">
-            <ElRadioGroup v-model="profileForm.scope_type" :disabled="!!profileDialog.profileId">
-              <ElRadio value="personal">
-                {{ t("module_perf.contractAi.scopePersonal") }}
-              </ElRadio>
-              <ElRadio value="dept">{{ t("module_perf.contractAi.scopeDept") }}</ElRadio>
-            </ElRadioGroup>
-          </ElFormItem>
-          <ElFormItem
-            v-if="profileForm.scope_type === 'dept'"
-            :label="t('module_perf.contractAi.profileDept')"
-          >
-            <ElInputNumber
-              v-model="profileForm.dept_id"
-              :min="1"
-              :controls="false"
-              class="w-full"
-            />
-          </ElFormItem>
-          <ElFormItem :label="t('module_perf.contractAi.profileTitle')">
-            <ElInput v-model="profileForm.title" maxlength="200" clearable />
-          </ElFormItem>
-          <ElFormItem :label="t('module_perf.contractAi.profileSummary')">
-            <ElInput v-model="profileForm.summary" type="textarea" :rows="2" maxlength="2000" />
-          </ElFormItem>
-          <ElFormItem
-            v-for="field in PROFILE_CONTENT_FIELDS"
-            :key="field.key"
-            :label="t(`module_perf.contractAi.${field.label}`)"
-          >
-            <ElInput v-model="profileForm.content[field.key]" type="textarea" :rows="3" />
-          </ElFormItem>
-          <ElFormItem :label="t('module_perf.contractAi.profileEffectiveDate')">
-            <ElDatePicker
-              v-model="profileForm.effective_date"
-              type="date"
-              value-format="YYYY-MM-DD"
-            />
-          </ElFormItem>
-          <ElFormItem :label="t('module_perf.contractAi.profileExpiresAt')">
-            <ElDatePicker
-              v-model="profileForm.expires_at"
-              type="datetime"
-              value-format="YYYY-MM-DD HH:mm:ss"
-            />
-          </ElFormItem>
-        </ElForm>
-        <template #footer>
-          <ElButton @click="profileDialog.visible = false">{{ t("common.cancel") }}</ElButton>
-          <ElButton type="primary" :loading="profileSaving" @click="saveProfile">
-            {{ t("common.confirm") }}
-          </ElButton>
-        </template>
-      </FaDialog>
+      <ElAlert
+        v-if="requestFailed"
+        type="error"
+        :closable="false"
+        :title="t(base + 'advisorFailed')"
+      />
     </div>
   </FaDrawer>
 </template>
 
 <script setup lang="ts">
-import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
+import AiRuleList from "../../components/ai-rule-list.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { requestState, taskState } from "@/components/ai-agent/state";
 import { checkAsRule } from "../../components/insight-ai";
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
-import type { UploadRawFile } from "element-plus";
-import { formatToDateTime } from "@utils";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { ElMessage, type UploadRawFile } from "element-plus";
 import PerfContractAiAPI, {
   type ContractAiAnalyze,
-  type ContractAiBasisSource,
   type ContractAiDocument,
-  type ContractAiExtractedItem,
+  type ContractAiDraftFill,
   type ContractAiRecommend,
-  type ContractAiRecommendItem,
 } from "@/api/module_perf/contract-ai";
-import PerfProfileAPI, {
-  type PerfProfile,
-  type PerfProfileContent,
-  type PerfProfileScope,
-  type PerfProfileStatus,
-} from "@/api/module_perf/profile";
-import type { PerfContractTargetItem } from "@/api/module_perf/contract";
+import type { PerfContractTargetItem, ContractTargetAttribute } from "@/api/module_perf/contract";
+import { adoptionIssue, normalizedName, type AdoptionPolicy } from "./advisor";
 
 defineOptions({ name: "PerfContractAiPanel" });
-
 const props = defineProps<{
   modelValue: boolean;
   deptId?: number;
   periodId?: number;
   contractId?: number | null;
   targets: PerfContractTargetItem[];
-  /** 当前身份可写的指标类型；null/undefined 表示不限 */
-  allowedTypes?: string[] | null;
+  policy: AdoptionPolicy;
+  weightTotal: number;
   canApply: boolean;
 }>();
-
+type Row = Partial<PerfContractTargetItem>;
 const emit = defineEmits<{
   "update:modelValue": [boolean];
-  adopt: [Partial<PerfContractTargetItem>[]];
+  adopt: [Row[]];
+  locate: [number];
 }>();
-
 const { t } = useI18n();
-
-/** 档案 6 个结构化字段与 i18n 词条后缀（module_perf.contractAi.fieldXxx） */
-const PROFILE_CONTENT_FIELDS = [
-  { key: "duty", label: "fieldDuty" },
-  { key: "goals", label: "fieldGoals" },
-  { key: "focus", label: "fieldFocus" },
-  { key: "experience", label: "fieldExperience" },
-  { key: "processes", label: "fieldProcesses" },
-  { key: "strategy", label: "fieldStrategy" },
-] satisfies { key: keyof PerfProfileContent; label: string }[];
-
-interface ProfileForm {
-  scope_type: PerfProfileScope;
-  dept_id: number | undefined;
-  title: string;
-  summary: string;
-  content: PerfProfileContent;
-  effective_date: string | null;
-  expires_at: string | null;
-}
-
-function emptyProfileForm(): ProfileForm {
-  return {
-    scope_type: "personal",
-    dept_id: undefined,
-    title: "",
-    summary: "",
-    content: { duty: "", goals: "", focus: "", experience: "", processes: "", strategy: "" },
-    effective_date: null,
-    expires_at: null,
-  };
-}
-
-const tab = ref<"recommend" | "check" | "document" | "profile">("recommend");
+const base = "module_perf.contractAi.";
+const tab = ref("recommend");
 const keyword = ref("");
+const loading = ref<"" | "recommend" | "analyze" | "draft">("");
 const requestFailed = ref(false);
-const loading = ref<"" | "recommend" | "analyze">("");
 const recommend = ref<ContractAiRecommend | null>(null);
 const analyze = ref<ContractAiAnalyze | null>(null);
-const adopted = ref(new Set<number>());
-const showPass = ref(false);
-
-const uploading = ref(false);
+const generated = ref<ContractAiDraftFill | null>(null);
+const selected = ref<string[]>([]);
+const fileTypes = ref<Record<string, string>>({});
 const parsed = ref<ContractAiDocument | null>(null);
-const selectedItems = ref<ContractAiExtractedItem[]>([]);
-const documentTable = ref();
+const uploading = ref(false);
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let pollStarted = 0;
-
-// 个人与部门档案：切到「档案」页签才加载，不影响首屏推荐
-const profiles = ref<PerfProfile[]>([]);
-const profileScope = ref<"" | PerfProfileScope>("");
-const profileLoading = ref(false);
-const profileSaving = ref(false);
-const profileDialog = reactive({ visible: false, profileId: "" });
-const profileForm = reactive<ProfileForm>(emptyProfileForm());
-
-const isPendingDocument = computed(
-  () => parsed.value?.status === "queued" || parsed.value?.status === "running"
+let version = 0;
+const scope = computed(() => analyze.value?.scope ?? recommend.value?.scope);
+const remaining = computed(() => Math.max(0, Math.round((100 - props.weightTotal) * 100) / 100));
+const readOnly = computed(
+  () =>
+    !props.canApply ||
+    recommend.value?.scope.editable === false ||
+    analyze.value?.scope.editable === false
 );
+const optimize = computed(() => readOnly.value || !remaining.value);
+const isPendingDocument = computed(() =>
+  ["queued", "running"].includes(parsed.value?.status ?? "")
+);
+const busy = computed(() => !!loading.value || uploading.value || isPendingDocument.value);
+const avatarState = computed(() =>
+  isPendingDocument.value
+    ? taskState(parsed.value?.status)
+    : requestState(!!busy.value, requestFailed.value, !!(recommend.value || analyze.value))
+);
+defineExpose({ avatarState });
 
 const visibleChecks = computed(() =>
-  (analyze.value?.checks ?? [])
-    .filter((check) => showPass.value || check.status !== "pass")
-    .map(checkAsRule)
+  (analyze.value?.checks ?? []).filter((c) => c.status !== "pass").map(checkAsRule)
 );
-
+const suggestions = computed(() =>
+  visibleChecks.value.filter((c) => c.status === "fail" || c.status === "warn").slice(0, 4)
+);
+function locations(location?: string) {
+  return Array.from((location || "").matchAll(/第\s*(\d+)\s*条/g), (match) =>
+    Number(match[1])
+  ).filter((seq) => props.targets[seq - 1]);
+}
+function locate(seq: number) {
+  emit("locate", seq);
+}
 const draftTargets = computed(() =>
   props.targets.map((row, index) => ({
     seq: index + 1,
@@ -708,6 +382,7 @@ const draftTargets = computed(() =>
     strategy_name: row.strategy_name ?? "",
     index_name: row.index_name ?? "",
     index_type: row.index_type ?? "",
+    attribute: row.attribute ?? "",
     measure_dimension: row.measure_dimension ?? "",
     annual_target: row.annual_target ?? "",
     weight: row.weight == null ? "" : String(row.weight),
@@ -719,337 +394,378 @@ const draftTargets = computed(() =>
   }))
 );
 
-const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"];
-
-const documentFailed = ref(false);
-const avatarState = computed(() => {
-  if (uploading.value || loading.value) return "thinking";
-  if (tab.value === "document")
-    return documentFailed.value ? "failed" : taskState(parsed.value?.status);
-  return requestState(false, requestFailed.value, !!(recommend.value || analyze.value));
-});
-
-defineExpose({ avatarState });
-
 function query() {
   return {
     contract_id: props.contractId ?? undefined,
     dept_id: props.deptId,
     period_id: props.periodId,
-    keyword: keyword.value.trim(),
     targets: draftTargets.value,
   };
 }
 
-async function runRecommend() {
-  if (!props.deptId || !props.periodId) return;
-  requestFailed.value = false;
-  loading.value = "recommend";
-  try {
-    const res = await PerfContractAiAPI.recommend({ ...query(), limit: 6 });
-    recommend.value = res.data.data;
-    adopted.value = new Set();
-  } catch {
-    requestFailed.value = true;
-  } finally {
-    loading.value = "";
-  }
-}
-
-async function runAnalyze() {
-  if (!props.deptId || !props.periodId) return;
-  requestFailed.value = false;
-  loading.value = "analyze";
-  try {
-    const res = await PerfContractAiAPI.analyze(query());
-    analyze.value = res.data.data;
-  } catch {
-    requestFailed.value = true;
-  } finally {
-    loading.value = "";
-  }
-}
-
-function typeAllowed(indexType?: string | null) {
-  if (!indexType || !props.allowedTypes) return true;
-  return props.allowedTypes.includes(indexType);
-}
-
-function toLibraryRow(item: ContractAiRecommendItem): Partial<PerfContractTargetItem> {
-  return {
-    source: "library",
-    index_name: item.name,
-    index_type: item.index_type,
-    measure_dimension: item.definition ?? "",
-    annual_target: "",
-    weight: "",
-    cap_score: "100",
-    index_library_id: String(item.index_id),
+const candidates = computed(() => {
+  const items: {
+    key: string;
+    row: Row;
+    source: string;
+    reason?: string;
+    original?: string;
+    location?: string;
+    issue: string;
+    missingType: boolean;
+  }[] = [];
+  const names = new Set(props.targets.map((row) => normalizedName(row.index_name)));
+  const add = (
+    key: string,
+    row: Row,
+    source: string,
+    reason?: string,
+    original?: string,
+    location?: string
+  ) => {
+    const name = normalizedName(row.index_name);
+    if (!name || names.has(name)) return;
+    const missingType = key.startsWith("file-") && !row.index_type;
+    if (missingType) row.index_type = fileTypes.value[key] || "";
+    const issue = adoptionIssue(props.targets, [row], props.policy);
+    if (issue && row.source === "library") return;
+    names.add(name);
+    items.push({ key, row, source, reason, original, location, issue, missingType });
   };
-}
-
-function adoptItem(item: ContractAiRecommendItem) {
-  if (!props.canApply || item.present_in_draft || adopted.value.has(item.index_id)) return;
-  emit("adopt", [toLibraryRow(item)]);
-  adopted.value.add(item.index_id);
-}
-
-function adoptAll() {
-  const rows = (recommend.value?.items ?? [])
-    .filter(
-      (item) =>
-        !item.present_in_draft && !adopted.value.has(item.index_id) && typeAllowed(item.index_type)
-    )
-    .map(toLibraryRow);
-  if (!rows.length) {
-    ElMessage.info(t("module_perf.contractAi.nothingToAdopt"));
-    return;
+  for (const item of recommend.value?.items ?? []) {
+    if (item.present_in_draft) continue;
+    add(
+      "lib-" + item.index_id,
+      {
+        source: "library",
+        index_name: item.name,
+        index_type: item.index_type,
+        attribute: (item.attribute ?? "权重指标") as ContractTargetAttribute,
+        measure_dimension: item.measure_dimension || item.definition || "",
+        data_source_dept: item.source_dept_name || "",
+        index_library_id: String(item.index_id),
+      },
+      t(base + "library"),
+      item.reason
+    );
   }
-  emit("adopt", rows);
-  (recommend.value?.items ?? []).forEach((item) => adopted.value.add(item.index_id));
+  if (parsed.value?.status === "completed") {
+    for (const [i, item] of parsed.value.items.entries()) {
+      if (item.kind === "unrecognized") continue;
+      add(
+        "file-" + i,
+        {
+          source: "manual",
+          index_name: item.index_name,
+          index_type: item.index_type,
+          attribute: (item.attribute || "权重指标") as ContractTargetAttribute,
+          annual_target: item.annual_target,
+          weight: item.weight,
+          measure_dimension:
+            [item.definition, item.formula].filter(Boolean).join("\n") || item.measure_dimension,
+        },
+        t(base + "fileCandidate"),
+        "",
+        item.source_text,
+        item.location
+      );
+    }
+  }
+  const draft = generated.value?.draft;
+  if (draft)
+    add(
+      "draft",
+      {
+        source: "manual",
+        index_name: draft.index_name,
+        index_type: draft.index_type,
+        attribute: draft.attribute as ContractTargetAttribute,
+        measure_dimension: draft.measure_dimension,
+        annual_target: draft.annual_target,
+        data_source_dept: draft.data_source_dept,
+      },
+      t(base + "manual"),
+      generated.value?.reason
+    );
+  return items;
+});
+const picked = computed(() =>
+  candidates.value.filter((item) => selected.value.includes(item.key)).map((item) => item.row)
+);
+const selectionIssue = computed(() => adoptionIssue(props.targets, picked.value, props.policy));
+const warnings = computed(() => [
+  ...new Set(
+    [
+      ...(recommend.value?.warnings ?? []),
+      ...(generated.value?.warnings ?? []),
+      ...(recommend.value?.items ?? []).flatMap((item) => item.risks ?? []),
+    ].filter(Boolean)
+  ),
+]);
+function adopt() {
+  if (optimize.value || busy.value || !picked.value.length || selectionIssue.value) return;
+  emit("adopt", picked.value);
+  selected.value = [];
 }
-
-function basisLabel(source: ContractAiBasisSource) {
-  const key = `module_perf.contractAi.basisSource.${source}`;
-  return t(key);
+async function request(kind: "recommend" | "analyze" | "draft") {
+  if (!props.deptId || !props.periodId || loading.value) return;
+  const id = ++version;
+  requestFailed.value = false;
+  loading.value = kind;
+  try {
+    if (kind === "recommend") {
+      selected.value = [];
+      generated.value = null;
+      const terms =
+        parsed.value?.items
+          .map((i) => i.index_name)
+          .filter(Boolean)
+          .slice(0, 6) ?? [];
+      recommend.value = null;
+      const res = await PerfContractAiAPI.recommend({
+        ...query(),
+        keyword: [keyword.value.trim(), ...terms].filter(Boolean).join(" ").slice(0, 500),
+        limit: 5,
+      });
+      if (id === version) recommend.value = res.data.data;
+    } else if (kind === "analyze") {
+      const res = await PerfContractAiAPI.analyze(query());
+      if (id === version) analyze.value = res.data.data;
+    } else {
+      const res = await PerfContractAiAPI.fillDraft({
+        ...query(),
+        description: keyword.value.trim(),
+        allowed_types: [...props.policy.types],
+      });
+      if (id === version) {
+        generated.value = res.data.data;
+        if (!candidates.value.some((c) => c.key === "draft"))
+          ElMessage.info(t(base + "duplicateDraft"));
+      }
+    }
+  } catch {
+    if (id === version) requestFailed.value = true;
+  } finally {
+    if (id === version) loading.value = "";
+  }
 }
-
-function scopeLabel(scope: PerfProfileScope) {
-  return scope === "dept"
-    ? t("module_perf.contractAi.scopeDept")
-    : t("module_perf.contractAi.scopePersonal");
+function runRecommend() {
+  return request(optimize.value ? "analyze" : "recommend");
 }
-
-function profileStatusLabel(status: PerfProfileStatus) {
-  const key = `module_perf.contractAi.profileStatus.${status}`;
-  return t(key);
+function runAnalyze() {
+  return request("analyze");
 }
-
-function profileStatusTag(status: PerfProfileStatus): "success" | "warning" | "info" {
-  return status === "active" ? "success" : status === "expired" ? "warning" : "info";
+function generate() {
+  if (!optimize.value && props.policy.manual && keyword.value.trim().length >= 2)
+    return request("draft");
 }
-
-function formatTime(value?: string | null) {
-  return value ? formatToDateTime(value) : "—";
+function clearPoll() {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = null;
 }
-
+function removeFile() {
+  clearPoll();
+  parsed.value = null;
+  selected.value = [];
+  if (props.modelValue && !busy.value) void runRecommend();
+}
 async function handleUpload(file: UploadRawFile) {
-  if (uploading.value) return false;
-  documentFailed.value = false;
+  if (busy.value || optimize.value) return false;
+  const id = version;
   uploading.value = true;
+  selected.value = [];
   try {
     const res = await PerfContractAiAPI.uploadDocument(file);
-    parsed.value = res.data.data;
-    selectedItems.value = [];
-    if (isPendingDocument.value) schedulePoll();
+    if (id === version) {
+      uploading.value = false;
+      fileTypes.value = {};
+      parsed.value = res.data.data;
+      pollStarted = Date.now();
+      onDocument();
+    }
   } catch {
-    documentFailed.value = true;
+    if (id === version) requestFailed.value = true;
   } finally {
-    uploading.value = false;
+    if (id === version) uploading.value = false;
   }
   return false;
 }
-
-function schedulePoll() {
+function onDocument() {
   clearPoll();
-  pollStarted = Date.now();
-  pollTimer = setTimeout(pollDocument, 1500);
+  if (parsed.value?.status === "completed") void runRecommend();
+  else if (isPendingDocument.value) pollTimer = setTimeout(pollDocument, 1500);
 }
-
-function clearPoll() {
-  if (pollTimer) {
-    clearTimeout(pollTimer);
-    pollTimer = null;
-  }
-}
-
 async function pollDocument() {
   const taskId = parsed.value?.task_id;
   if (!taskId) return;
-  if (Date.now() - pollStarted > 60_000) {
-    documentFailed.value = true;
-    clearPoll();
-    ElMessage.warning(t("module_perf.contractAi.taskTimeout"));
+  if (Date.now() - pollStarted > 60000) {
+    ElMessage.warning(t(base + "taskTimeout"));
+    removeFile();
     return;
   }
   try {
     const res = await PerfContractAiAPI.documentTask(taskId);
-    parsed.value = res.data.data;
-    if (isPendingDocument.value) schedulePoll();
-  } catch {
-    documentFailed.value = true;
-  }
-}
-
-async function cancelDocument() {
-  const taskId = parsed.value?.task_id;
-  if (!taskId) return;
-  await PerfContractAiAPI.cancelDocumentTask(taskId);
-  clearPoll();
-  const res = await PerfContractAiAPI.documentTask(taskId);
-  documentFailed.value = false;
-  parsed.value = res.data.data;
-}
-
-function onDocumentSelection(rows: ContractAiExtractedItem[]) {
-  selectedItems.value = rows;
-}
-
-function adoptDocument() {
-  const rows = selectedItems.value
-    .filter((item) => item.index_name && item.kind !== "unrecognized")
-    .map((item) => ({
-      source: "manual" as const,
-      index_name: item.index_name,
-      index_type: TYPE_OPTIONS.includes(item.index_type) ? item.index_type : "",
-      measure_dimension:
-        [item.definition, item.formula].filter(Boolean).join("\n") || item.measure_dimension,
-      annual_target: item.annual_target,
-      weight: item.weight,
-      cap_score: "100",
-    }));
-  if (!rows.length) return;
-  emit("adopt", rows);
-  selectedItems.value = [];
-  documentTable.value?.elTableRef?.clearSelection();
-}
-
-async function loadProfiles() {
-  profileLoading.value = true;
-  try {
-    const res = await PerfProfileAPI.list({
-      page_no: 1,
-      page_size: 100,
-      scope_type: profileScope.value || undefined,
-    });
-    profiles.value = res.data.data.items;
-  } catch {
-    // 请求拦截器统一提示服务端原因
-  } finally {
-    profileLoading.value = false;
-  }
-}
-
-function openProfileForm(profile?: PerfProfile) {
-  Object.assign(
-    profileForm,
-    profile
-      ? {
-          scope_type: profile.scope_type,
-          dept_id: profile.dept_id ?? undefined,
-          title: profile.title,
-          summary: profile.summary,
-          content: { ...profile.content },
-          effective_date: profile.effective_date,
-          // 后端返回 ISO 时间，转换成日期选择器的 value-format
-          expires_at: profile.expires_at ? formatToDateTime(profile.expires_at) : null,
-        }
-      : emptyProfileForm()
-  );
-  profileDialog.profileId = profile?.profile_id ?? "";
-  profileDialog.visible = true;
-}
-
-async function saveProfile() {
-  profileSaving.value = true;
-  try {
-    const body = {
-      title: profileForm.title,
-      summary: profileForm.summary,
-      content: { ...profileForm.content },
-      effective_date: profileForm.effective_date ?? undefined,
-      expires_at: profileForm.expires_at ?? undefined,
-    };
-    if (profileDialog.profileId) {
-      await PerfProfileAPI.update(profileDialog.profileId, body);
-    } else {
-      await PerfProfileAPI.create({
-        ...body,
-        scope_type: profileForm.scope_type,
-        dept_id: profileForm.scope_type === "dept" ? profileForm.dept_id : undefined,
-      });
+    if (parsed.value?.task_id === taskId) {
+      parsed.value = res.data.data;
+      onDocument();
     }
-    ElMessage.success(t("module_perf.contractAi.saved"));
-    profileDialog.visible = false;
-    await loadProfiles();
   } catch {
-    // 请求拦截器统一提示服务端原因
-  } finally {
-    profileSaving.value = false;
+    if (parsed.value?.task_id === taskId) {
+      requestFailed.value = true;
+      parsed.value = null;
+    }
   }
 }
-
-/** 档案破坏性操作的二次确认；用户取消返回 false */
-async function confirmProfile(message: string, title: string) {
-  try {
-    await ElMessageBox.confirm(message, title, {
-      type: "warning",
-      confirmButtonText: t("common.confirm"),
-      cancelButtonText: t("common.cancel"),
-    });
-    return true;
-  } catch {
-    return false;
-  }
+async function cancelDocument() {
+  const id = parsed.value?.task_id;
+  if (!id) return;
+  await PerfContractAiAPI.cancelDocumentTask(id);
+  if (parsed.value?.task_id === id) removeFile();
 }
-
-async function archiveProfile(profile: PerfProfile) {
-  const confirmed = await confirmProfile(
-    t("module_perf.contractAi.confirmArchive", { title: profile.title }),
-    t("module_perf.contractAi.profileArchive")
-  );
-  if (!confirmed) return;
-  try {
-    await PerfProfileAPI.archive(profile.profile_id);
-    ElMessage.success(t("module_perf.contractAi.archived"));
-    await loadProfiles();
-  } catch {
-    // 请求拦截器统一提示服务端原因
-  }
-}
-
-async function deleteProfile(profile: PerfProfile) {
-  const confirmed = await confirmProfile(
-    t("module_perf.contractAi.confirmDelete", { title: profile.title }),
-    t("module_perf.contractAi.profileDelete")
-  );
-  if (!confirmed) return;
-  try {
-    await PerfProfileAPI.deleteProfile(profile.profile_id);
-    ElMessage.success(t("module_perf.contractAi.deleted"));
-    await loadProfiles();
-  } catch {
-    // 请求拦截器统一提示服务端原因
-  }
-}
-
-function handleClosed() {
-  clearPoll();
-}
-
+watch(keyword, () => {
+  generated.value = null;
+  selected.value = selected.value.filter((key) => key !== "draft");
+});
+watch(tab, (name) => {
+  if (name === "check" && !analyze.value && !busy.value) void runAnalyze();
+});
+watch(loading, (value) => {
+  if (
+    !value &&
+    props.modelValue &&
+    !requestFailed.value &&
+    (tab.value === "check" || optimize.value) &&
+    !analyze.value &&
+    !busy.value
+  )
+    void runAnalyze();
+});
 watch(
   () => props.modelValue,
-  (visible) => {
-    if (visible && !recommend.value && props.deptId && props.periodId) void runRecommend();
-    if (!visible) clearPoll();
-  }
+  (open) => {
+    version++;
+    clearPoll();
+    requestFailed.value = false;
+    recommend.value = null;
+    analyze.value = null;
+    generated.value = null;
+    selected.value = [];
+    parsed.value = null;
+    uploading.value = false;
+    keyword.value = "";
+    tab.value = "recommend";
+    loading.value = "";
+    if (open) void runRecommend();
+  },
+  { immediate: true }
 );
-
-watch(tab, (name) => {
-  if (name === "profile") void loadProfiles();
+watch(draftTargets, () => {
+  analyze.value = null;
+  if (props.modelValue && optimize.value) void runAnalyze();
 });
-
-onBeforeUnmount(clearPoll);
+onBeforeUnmount(() => {
+  version++;
+  clearPoll();
+  parsed.value = null;
+});
 </script>
 
 <style scoped>
-.contract-ai :deep(.el-tabs__content) {
-  overflow: visible;
+.contract-ai {
+  font-size: var(--font-size-data);
+  line-height: 1.6;
+  color: var(--el-text-color-primary);
 }
 
-.ai-check {
-  padding: 6px 10px;
+.scope,
+.attachment,
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.scope {
+  padding: 10px 12px;
   margin-bottom: 8px;
-  border-left: 3px solid var(--el-border-color);
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+
+.scope strong {
+  margin-left: auto;
+}
+
+.attachment,
+.hint,
+.warning {
+  margin: 10px 0;
+  font-size: var(--font-size-caption);
+}
+
+.hint,
+.attachment,
+.meta,
+details {
+  color: var(--el-text-color-regular);
+}
+
+.warning {
+  color: var(--el-color-warning-dark-2);
+}
+
+.candidate,
+.suggestion {
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.candidate {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.candidate :deep(.el-checkbox) {
+  height: 23px;
+  margin: 0;
+}
+
+.candidate strong {
+  font-size: var(--font-size-body);
+}
+
+.candidate p,
+.suggestion p {
+  margin: 4px 0 0;
+}
+
+.meta,
+details,
+footer {
+  font-size: var(--font-size-caption);
+}
+
+summary {
+  cursor: pointer;
+}
+
+footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  justify-content: space-between;
+  padding: 12px 0;
+  background: var(--el-bg-color);
+}
+
+footer span:not(.warning) {
+  color: var(--el-text-color-secondary);
+}
+
+.contract-ai :deep(.el-tabs__content) {
+  overflow: visible;
 }
 </style>

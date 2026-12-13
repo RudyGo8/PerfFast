@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import perf_counter
@@ -51,6 +52,7 @@ from .schema import (
     IndexDraftOut,
     IndexDraftRequest,
     IndexDraftReview,
+    IndexDraftTimings,
     IndexDuplicateCheckOut,
     IndexDuplicateCheckRequest,
     IndexQualityCheckRequest,
@@ -107,6 +109,9 @@ def _evidence_payload(scope: dict, facts: list[dict], *, tool_name: str) -> tupl
     book.add(tool_name, payload)
     return payload, book.report(), book.dump()
 
+
+# 草稿依据的最低语义相关度：低于该值的候选只留在推荐列表，不作为草稿依据展示。
+DRAFT_BASIS_MIN_SEMANTIC = 0.55
 
 DEFAULT_WEIGHTS = {
     "base": 0.2,
@@ -204,12 +209,14 @@ class IndexAdvisorService:
         profiles, memories, knowledge, trace = await enrich(
             self.auth,
             self.db,
-            keyword=data.keyword,
+            # 智约用页面上下文（部门/战略/草稿名称）检索档案，而不是要求用户再输关键词。
+            keyword=data.context_query or data.keyword,
             dept_id=dept_id,
             include_profiles=enabled,
-            include_memory=enabled,
-            # 制度检索在开启向量时会调用嵌入服务，与语义召回保持同一个开关。
-            include_knowledge=enabled and data.semantic,
+            include_dept_profile=enabled and data.include_dept_profile,
+            include_memory=enabled and data.include_memory,
+            # 制度检索在开启向量时会调用嵌入服务；由调用方决定是否需要，草稿填充默认关闭。
+            include_knowledge=enabled and data.include_knowledge,
         )
         return RecommendationContext(
             keyword=data.keyword,
@@ -227,7 +234,10 @@ class IndexAdvisorService:
             trace=trace,
         )
 
-    async def recommend(self, data: IndexRecommendRequest, *, use_llm: bool = True) -> IndexRecommendOut:
+    async def recommend(
+        self, data: IndexRecommendRequest, *, use_llm: bool = True,
+        candidate_filter: Callable[[IndexRecommendation], bool] | None = None,
+    ) -> IndexRecommendOut:
         weights = recommend_weights()
         context = await self.context(data)
         dept_id, dept_name, period_id = context.dept_id, context.dept_name, context.period_id
@@ -251,6 +261,11 @@ class IndexAdvisorService:
             1,
             settings.INDEX_SEARCH_CANDIDATE_LIMIT,
             IndexQueryParam(status=0, usable=True, dept_id=dept_id),
+        )
+        # 候选分类只有拿到指标库后才能计算；缺口用于奖励补齐草稿未覆盖的分类。
+        context.gaps = gap_categories(
+            [str(item) for item in (data.categories or [])],
+            [item.category for item in library.items],
         )
         warnings = (
             [f"候选指标超过 {settings.INDEX_SEARCH_CANDIDATE_LIMIT} 条，已按当前候选集排序，可收窄部门或关键词"]
@@ -280,15 +295,16 @@ class IndexAdvisorService:
                 gaps=gap_set,
                 weights=weights,
                 context=context,
+                keyword_required=data.keyword_required,
             )
-            if candidate is not None:
+            if candidate is not None and (candidate_filter is None or candidate_filter(candidate)):
                 scored.append(candidate)
 
         recommendations = sorted(scored, key=lambda item: (-item.score, -item.historical_usage, item.id))[
             : data.limit
         ]
-        if data.keyword:
-            exact, semantic = await self._duplicate_checks(data.keyword)
+        if data.keyword and data.check_duplicates:
+            exact, semantic = await self._duplicate_checks(data.keyword, semantic=data.semantic)
         else:
             exact, semantic = [], []
 
@@ -353,6 +369,7 @@ class IndexAdvisorService:
                 "profiles": context.profiles,
                 "memories": context.memories,
                 "knowledge": context.knowledge,
+                "strategies": context.strategies[:8],
                 "gaps": context.gaps,
                 "trace": context.trace,
             },
@@ -376,6 +393,7 @@ class IndexAdvisorService:
         gaps: set[str] | None = None,
         weights: dict[str, float] | None = None,
         context: RecommendationContext | None = None,
+        keyword_required: bool = True,
     ) -> IndexRecommendation | None:
         weights = weights or recommend_weights()
         haystack = " ".join(
@@ -404,9 +422,10 @@ class IndexAdvisorService:
         )[:4]
         semantic = max(0.0, float(semantic_score or 0))
         keyword_score = len(name_matches) * 3 + len(matched) * 1.2
-        if keyword and not matched and semantic < 0.62:
+        # 智约把关键词当补充条件：有关键词只加分，不把未命中的候选直接丢掉。
+        if keyword_required and keyword and not matched and semantic < 0.62:
             return None
-        if keyword and not matched and not dept_match and semantic < 0.7:
+        if keyword_required and keyword and not matched and not dept_match and semantic < 0.7:
             return None
         profile_hits = matched_terms(haystack, set(profile_terms or ()))
         memory_hits = matched_terms(haystack, set(memory_terms or ()))
@@ -426,7 +445,9 @@ class IndexAdvisorService:
         )
         reason_parts = []
         basis: list[dict] = []
-        if matched:
+        # 只有用户真的输入了关键词才写「命中关键词」；否则命中的词项来自部门/战略/历史上下文，
+        # 由下面的部门、战略、历史依据分别解释，避免把上下文命中误报成关键词命中。
+        if keyword and matched:
             reason_parts.append(f"命中关键词：{'、'.join(matched[:4])}")
             basis.append({"source": "keyword", "detail": "、".join(matched[:4]), "ref": ""})
         if dept_match and dept_name:
@@ -478,6 +499,7 @@ class IndexAdvisorService:
             target_ref=item.target_ref,
             depts=item.depts,
             source_dept_id=item.source_dept_id,
+            source_dept_name=item.source_dept_name or "",
             score=round(score, 2),
             reason="；".join(reason_parts) or "指标库候选",
             matched_on=matched,
@@ -931,71 +953,137 @@ class IndexAdvisorService:
 
     async def generate_draft(self, data: IndexDraftRequest) -> IndexDraftOut:
         """把自然语言描述变成新增表单草稿；只在内存返回，不落库、不提交。"""
+        started = perf_counter()
+        retrieval_started = perf_counter()
         recommendation = await self.recommend(
             IndexRecommendRequest(
                 keyword=data.description,
                 dept_id=data.dept_id,
                 period_id=data.period_id,
-                limit=3,
-                semantic=True,
+                limit=5,
+                semantic=data.semantic,
+                include_memory=data.include_memory,
+                include_knowledge=False,
+                check_duplicates=False,
+                categories=data.categories,
+                include_dept_profile=True,
             ),
             use_llm=False,
         )
-        basis = recommendation.recommendations[0] if recommendation.recommendations else None
+        db_ms = int((perf_counter() - retrieval_started) * 1000)
+        queue_started = perf_counter()
+        excluded = {(name or "").strip().lower() for name in data.exclude_names if (name or "").strip()}
+        candidates = [
+            item
+            for item in recommendation.recommendations
+            if (item.name or "").strip().lower() not in excluded
+        ]
+        # 语义召回低于阈值时宁可不展示依据，也不把不相关候选写成草稿依据。
+        semantic_candidates = [item for item in candidates if item.semantic_score is not None]
+        if semantic_candidates:
+            basis = next(
+                (
+                    item
+                    for item in semantic_candidates
+                    if (item.semantic_score or 0) >= DRAFT_BASIS_MIN_SEMANTIC
+                ),
+                None,
+            )
+        else:
+            basis = candidates[0] if candidates else None
+        source_dept_name = basis.source_dept_name if basis else ""
         draft = IndexDraftFields(
             name=basis.name if basis and basis.name else _fallback_name(data.description),
             index_type=(basis.index_type if basis else "") or "业务指标",
             category=(basis.category if basis else "") or "通用业务",
             attribute=(basis.attribute if basis else None) or "权重指标",
-            definition=(basis.definition if basis else "") or data.description.strip(),
-            target_ref=(basis.target_ref if basis else "") or "",
+            # 候选定义可能是另一个口径；草稿定义先从业务描述起步，由模型按描述重写。
+            definition=data.description.strip(),
+            target_ref="",
             measure_dimension="",
             source_dept_id=basis.source_dept_id if basis else None,
+            source_dept_name=source_dept_name,
         )
+        queue_ms = 0
         model_name = ""
-        warnings = list(recommendation.warnings)
+        model_ms = 0
+        model_started = 0.0
+        validate_ms = 0
+        warnings = [item for item in recommendation.warnings if "超过" not in item]
         try:
-            model, model_name = await load_chat_model(self.db)
+            model, model_name = await load_chat_model(self.db, "fast")
             await release_db_session(self.db)
             context = {
                 "description": data.description,
                 "dept_name": recommendation.scope.get("dept_name", ""),
+                "dept_profile": [
+                    {"title": item.get("title", ""), "text": item.get("text", "")}
+                    for item in (recommendation.context.get("profiles") or [])[:2]
+                ],
+                "strategies": (recommendation.context.get("strategies") or [])[:5],
+                "existing_indexes": [str(name)[:200] for name in data.exclude_names[:10]],
+                "allowed_types": data.allowed_types,
+                "source_depts": data.source_depts,
                 "candidates": [
                     {
                         "name": item.name,
                         "index_type": item.index_type,
                         "category": item.category,
                         "attribute": item.attribute,
-                        "definition": item.definition,
-                        "target_ref": item.target_ref,
+                        "source_dept_name": item.source_dept_name,
                     }
-                    for item in recommendation.recommendations
+                    for item in candidates
                 ],
             }
             messages = [
                 SystemMessage(
                     content=(
-                        "你是企业指标治理助手。只基于业务描述和候选指标生成草稿，"
-                        "不编造数据来源，不生成申请责任部门。"
+                        "你是企业指标治理助手。只基于业务描述、部门职责档案、战略目标、已有指标和候选指标生成草稿，"
+                        "不编造目标值或数据来源，不生成申请责任部门。候选指标只作命名、类型与分类参考；"
+                        "definition 必须围绕业务描述重新撰写，不得照抄与描述不匹配的候选定义。"
+                        "source_dept_name 只能从 source_depts 中选择；"
+                        "index_type 只能从 allowed_types 中选择；没有依据的字段留空。"
                     )
                 ),
                 HumanMessage(
                     content=(
                         "根据业务描述生成新增指标草稿，必须填写 name、index_type、category、attribute、definition 五个字段；"
-                        "target_ref 在无法给出可验证目标时留空；measure_dimension 写清衡量维度。"
-                        "只返回结构化结果。\n"
+                        "target_ref 在无法给出可验证目标时留空；measure_dimension 写清衡量维度；"
+                        "不要重复 existing_indexes 中已有的指标。只返回结构化结果。\n"
                         + json.dumps(context, ensure_ascii=False)
                     )
                 ),
             ]
+            queue_ms = int((perf_counter() - queue_started) * 1000)
+            model_started = perf_counter()
             parsed: IndexDraftReview = await budgeted_call(
-                model, messages, schema=IndexDraftReview, output_tokens=3000
+                model, messages, schema=IndexDraftReview, output_tokens=1200
             )
-            for field in ("name", "index_type", "category", "attribute", "definition", "target_ref", "measure_dimension"):
+            model_ms = int((perf_counter() - model_started) * 1000)
+            validate_started = perf_counter()
+            for field in (
+                "name",
+                "index_type",
+                "category",
+                "attribute",
+                "definition",
+                "target_ref",
+                "measure_dimension",
+                "source_dept_name",
+            ):
                 value = str(getattr(parsed, field, "") or "").strip()
                 if value:
                     setattr(draft, field, value)
+            if data.allowed_types and draft.index_type not in data.allowed_types:
+                draft.index_type = data.allowed_types[0]
+            if data.source_depts and draft.source_dept_name not in data.source_depts:
+                draft.source_dept_name = ""
+            validate_ms = int((perf_counter() - validate_started) * 1000)
         except Exception as exc:
+            if not queue_ms:
+                queue_ms = int((perf_counter() - queue_started) * 1000)
+            if model_started and not model_ms:
+                model_ms = int((perf_counter() - model_started) * 1000)
             logger.warning(f"AI 辅助填写模型失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
             warnings.append("模型不可用，已使用指标库候选和业务描述生成草稿")
         if basis is None:
@@ -1014,6 +1102,16 @@ class IndexAdvisorService:
             facts,
             tool_name="index_draft",
         )
+        timings = IndexDraftTimings(
+            db_ms=db_ms,
+            queue_ms=queue_ms,
+            model_ms=model_ms,
+            validate_ms=validate_ms,
+            total_ms=int((perf_counter() - started) * 1000),
+        )
+        logger.info(
+            f"指标智能填充耗时 db={timings.db_ms}ms queue={timings.queue_ms}ms model={timings.model_ms}ms validate={timings.validate_ms}ms total={timings.total_ms}ms"
+        )
         return IndexDraftOut(
             draft=draft,
             basis_id=basis.id if basis else None,
@@ -1024,6 +1122,7 @@ class IndexAdvisorService:
             facts=facts,
             evidence=report,
             provenance=recommendation.provenance,
+            timings=timings,
             generated_at=datetime.now(UTC).isoformat(),
         )
 
@@ -1085,8 +1184,13 @@ class IndexAdvisorService:
             elapsed_ms=int((perf_counter() - started) * 1000),
         )
 
-    async def _duplicate_checks(self, name: str) -> tuple[list[IndexDuplicateItem], list[IndexDuplicateItem]]:
+    async def _duplicate_checks(
+        self, name: str, *, semantic: bool = True
+    ) -> tuple[list[IndexDuplicateItem], list[IndexDuplicateItem]]:
         service = IndexLibraryService(self.auth, self.db)
+        if not semantic:
+            # 关闭语义召回时只做精确查重，避免为一次推荐额外调用外部嵌入服务。
+            return (await service.exact_duplicates(name)).matches, []
         exact = await service.check_duplicate(name)
         return exact.matches, exact.semantic_matches
 

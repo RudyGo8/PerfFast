@@ -90,7 +90,13 @@ export interface WorkbenchPersonalStats {
 
 export interface WorkbenchDetails {
   audience: "admin" | "personal";
-  cycle: (PerfDashboardProcessStage & { deadline: string | null; available: boolean })[];
+  cycle: (PerfDashboardProcessStage & {
+    deadline: string | null;
+    available: boolean;
+    overdue?: boolean;
+    completed_count?: number;
+    total_count?: number;
+  })[];
   departments: string[];
   admin: WorkbenchAdminStats | null;
   personal: WorkbenchPersonalStats | null;

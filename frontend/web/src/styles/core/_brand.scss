@@ -37,37 +37,62 @@
   --brand-chart-4: #6f8c94; /* 性能蓝 60% + 白 */
   --brand-chart-5: #e56d4b; /* 能量橙 80% + 白 */
 
-  /* ── AI 头像场景配色 ──
-     六种入口场景各三档：deep 用于描边与五官，mid 是玻璃球中调，light 是高光与浅底。
-     唯一来源，业务页面不得再写死场景色；AgentAvatar 只消费这些 Token。 */
-  --ai-avatar-floating-deep: #de491e; /* 全局悬浮：能量橙 */
-  --ai-avatar-floating-mid: #ff956a;
-  --ai-avatar-floating-light: #ffe2d2;
-  --ai-avatar-assistant-deep: #0f3f4d; /* 问答页：性能蓝 */
-  --ai-avatar-assistant-mid: #68b7cc;
-  --ai-avatar-assistant-light: #d5eef5;
-  /* 智析统一科技蓝：工作台洞察、策略分析、业务页内嵌同属分析智能体 */
-  --ai-avatar-workbench-deep: var(--ai-avatar-strategy-deep);
-  --ai-avatar-workbench-mid: var(--ai-avatar-strategy-mid);
-  --ai-avatar-workbench-light: var(--ai-avatar-strategy-light);
-  --ai-avatar-embedded-deep: var(--ai-avatar-strategy-deep);
-  --ai-avatar-embedded-mid: var(--ai-avatar-strategy-mid);
-  --ai-avatar-embedded-light: var(--ai-avatar-strategy-light);
-  --ai-avatar-strategy-deep: #3568d4; /* 智析（分析）：科技蓝 */
-  --ai-avatar-strategy-mid: #90ace7;
-  --ai-avatar-strategy-light: #eaf0fc;
-  --ai-avatar-data-deep: #7957c8; /* 智数（数据）：智慧紫 */
-  --ai-avatar-data-mid: #b5a3e1;
-  --ai-avatar-data-light: #f0ebfa;
-  --ai-avatar-index-deep: #b45309; /* 智标（指标）：琥珀金 */
-  --ai-avatar-index-mid: #f0b45c;
-  --ai-avatar-index-light: #fdf1dd;
-  --ai-avatar-contract-deep: #318e72; /* 智约（合约）：荧光绿 */
-  --ai-avatar-contract-mid: #9cdfc0;
-  --ai-avatar-contract-light: #dff8eb;
-  --ai-avatar-evaluation-deep: #b03a6e; /* 智评（评价）：玫红 */
-  --ai-avatar-evaluation-mid: #e3a1bd;
-  --ai-avatar-evaluation-light: #fbeaf2;
+  /* ── AI 智能体身份配色（唯一来源） ──
+     八种 Agent 各三档：deep 是身份主色，mid 是玻璃球中调，light 是高光与浅底。
+     头像、按钮、面板标题与 Trace 一律按 Agent 身份取色，不按入口场景取色。 */
+  --ai-agent-manager-deep: #de491e; /* 智汇（Manager）：能量橙 */
+  --ai-agent-manager-mid: #ff956a;
+  --ai-agent-manager-light: #ffe2d2;
+  --ai-agent-knowledge-deep: #0f3f4d; /* 智识（知识）：性能蓝 */
+  --ai-agent-knowledge-mid: #68b7cc;
+  --ai-agent-knowledge-light: #d5eef5;
+  --ai-agent-index-deep: #b7791f; /* 智标（指标）：琥珀金 */
+  --ai-agent-index-mid: #f0b45c;
+  --ai-agent-index-light: #fdf1dd;
+  --ai-agent-contract-deep: #318e72; /* 智约（合约）：荧光绿 */
+  --ai-agent-contract-mid: #9cdfc0;
+  --ai-agent-contract-light: #dff8eb;
+  --ai-agent-evaluation-deep: #c04b78; /* 智评（评价）：玫红 */
+  --ai-agent-evaluation-mid: #e3a1bd;
+  --ai-agent-evaluation-light: #fbeaf2;
+  --ai-agent-analytics-deep: #3568d4; /* 智析（分析）：科技蓝 */
+  --ai-agent-analytics-mid: #90ace7;
+  --ai-agent-analytics-light: #eaf0fc;
+  --ai-agent-data-deep: #7957c8; /* 智数（数据）：智慧紫 */
+  --ai-agent-data-mid: #b5a3e1;
+  --ai-agent-data-light: #f0ebfa;
+  --ai-agent-navigator-deep: #64748b; /* 智导（导航）：石板灰 */
+  --ai-agent-navigator-mid: #a9b4c3;
+  --ai-agent-navigator-light: #eef1f5;
+
+  /* 入口场景 Token 只作兼容别名：共用同一 Agent 的入口自动同色。 */
+  --ai-avatar-floating-deep: var(--ai-agent-manager-deep);
+  --ai-avatar-floating-mid: var(--ai-agent-manager-mid);
+  --ai-avatar-floating-light: var(--ai-agent-manager-light);
+  --ai-avatar-assistant-deep: var(--ai-agent-manager-deep);
+  --ai-avatar-assistant-mid: var(--ai-agent-manager-mid);
+  --ai-avatar-assistant-light: var(--ai-agent-manager-light);
+  --ai-avatar-workbench-deep: var(--ai-agent-analytics-deep);
+  --ai-avatar-workbench-mid: var(--ai-agent-analytics-mid);
+  --ai-avatar-workbench-light: var(--ai-agent-analytics-light);
+  --ai-avatar-embedded-deep: var(--ai-agent-analytics-deep);
+  --ai-avatar-embedded-mid: var(--ai-agent-analytics-mid);
+  --ai-avatar-embedded-light: var(--ai-agent-analytics-light);
+  --ai-avatar-strategy-deep: var(--ai-agent-analytics-deep);
+  --ai-avatar-strategy-mid: var(--ai-agent-analytics-mid);
+  --ai-avatar-strategy-light: var(--ai-agent-analytics-light);
+  --ai-avatar-data-deep: var(--ai-agent-data-deep);
+  --ai-avatar-data-mid: var(--ai-agent-data-mid);
+  --ai-avatar-data-light: var(--ai-agent-data-light);
+  --ai-avatar-index-deep: var(--ai-agent-index-deep);
+  --ai-avatar-index-mid: var(--ai-agent-index-mid);
+  --ai-avatar-index-light: var(--ai-agent-index-light);
+  --ai-avatar-contract-deep: var(--ai-agent-contract-deep);
+  --ai-avatar-contract-mid: var(--ai-agent-contract-mid);
+  --ai-avatar-contract-light: var(--ai-agent-contract-light);
+  --ai-avatar-evaluation-deep: var(--ai-agent-evaluation-deep);
+  --ai-avatar-evaluation-mid: var(--ai-agent-evaluation-mid);
+  --ai-avatar-evaluation-light: var(--ai-agent-evaluation-light);
 
   /* ── 字体 ── */
   --brand-font:

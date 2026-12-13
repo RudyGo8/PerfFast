@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.modules.perf.index_ai.schema import IndexDraftTimings
+
 RuleStatus = Literal["pass", "warn", "fail", "unassessed"]
 
 # ==================== 编制上下文 ====================
@@ -75,14 +77,46 @@ class ContractAiDraftRequest(BaseModel):
     period_id: int | None = Field(default=None, ge=1)
     contract_id: int | None = Field(default=None, ge=1)
     keyword: str = Field(default="", max_length=500)
-    limit: int = Field(default=6, ge=1, le=10)
+    limit: int = Field(default=5, ge=1, le=10)
     targets: list[ContractAiTargetIn] = Field(default_factory=list, max_length=100)
+
+
+class ContractAiDraftFillRequest(ContractAiDraftRequest):
+    """自主新增指标弹窗的智能填充：复用推荐引擎，一次模型调用生成结构化字段。"""
+
+    description: str = Field(..., min_length=2, max_length=2000, description="用户的考核意图")
+    allowed_types: list[str] = Field(default_factory=list, max_length=10, description="当前身份可维护的指标类型")
+
+
+class ContractAiDraftFillFields(BaseModel):
+    """可直接回填「自主新增非库指标」表单的字段。"""
+
+    index_type: str = Field(default="", max_length=50)
+    index_name: str = Field(default="", max_length=500)
+    measure_dimension: str = Field(default="", max_length=500)
+    attribute: str = Field(default="", max_length=20)
+    annual_target: str = Field(default="", max_length=200)
+    data_source_dept: str = Field(default="", max_length=200)
+    category: str = Field(default="", max_length=100)
+
+
+class ContractAiDraftFillOut(BaseModel):
+    """智能填充结果：只回填表单草稿，不保存、不提交。"""
+
+    draft: ContractAiDraftFillFields = Field(default_factory=ContractAiDraftFillFields)
+    basis_name: str = ""
+    reason: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    model: str = ""
+    timings: IndexDraftTimings = Field(default_factory=IndexDraftTimings)
 
 
 class ContractAiRecommendItem(BaseModel):
     """一条真实指标推荐；编号/名称/定义/历史使用与来源均来自业务数据。"""
 
     index_id: int
+    attribute: str = ""
+    source_dept_name: str = ""
     code: str | None = None
     name: str
     index_type: str = ""
@@ -335,6 +369,7 @@ class ContractExtractedItem(BaseModel):
     formula: str = ""
     annual_target: str = ""
     weight: str = ""
+    attribute: str = ""
     index_type: str = ""
     measure_dimension: str = ""
     dept_name: str = ""

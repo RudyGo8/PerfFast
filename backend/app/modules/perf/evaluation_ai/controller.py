@@ -26,6 +26,8 @@ from .schema import (
     EvaluationBriefOut,
     EvaluationBriefRequest,
     EvaluationEvidenceOut,
+    EvaluationInitialOpinionOut,
+    EvaluationInitialOpinionRequest,
     EvaluationReviewOut,
     EvaluationReviewRequest,
     EvaluationScoreDiffOut,
@@ -199,6 +201,22 @@ async def evaluation_ai_self_batch_retry_controller(
     return SuccessResponse(
         data=batch_from_task(await retry_batch(_principal(auth), task)), msg="已重新提交"
     )
+
+
+@EvaluationAiRouter.post(
+    "/initial-opinion",
+    summary="初审意见草稿（确定性核查 + 快模型改写，不保存）",
+    response_model=ResponseSchema[EvaluationInitialOpinionOut],
+)
+async def evaluation_ai_initial_opinion_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[
+        EvaluationInitialOpinionRequest, Body(description="周期、部门与页面当前初审分")
+    ],
+) -> JSONResponse:
+    result = await EvaluationAiService(auth, db).initial_opinion(data)
+    return SuccessResponse(data=result, msg="初审意见生成完成")
 
 
 # ==================== RulePack / 差异 ====================

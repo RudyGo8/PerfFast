@@ -15,6 +15,13 @@ class IndexRecommendRequest(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     limit: int = Field(default=5, ge=1, le=10, description="返回候选数")
     semantic: bool = Field(default=True, description="是否启用向量语义召回")
+    # 供智约复用的两个开关：关键词只做加分项；部门档案不依赖关键词也能进入上下文。
+    keyword_required: bool = Field(default=True, description="关键词是否作为硬过滤条件")
+    context_query: str = Field(default="", max_length=2000, description="上下文检索文本；缺省用 keyword")
+    include_dept_profile: bool = Field(default=False, description="是否读取目标部门的有效档案")
+    include_memory: bool = Field(default=True, description="是否读取组织记忆")
+    include_knowledge: bool = Field(default=True, description="是否检索制度知识；草稿填充默认关闭")
+    check_duplicates: bool = Field(default=True, description="是否返回精确/语义查重；草稿填充默认关闭")
     # 当前业务页面与草稿类别：只参与相关性判断与结构缺口提示，不改动业务数据。
     page: dict = Field(default_factory=dict, description="页面上下文（页面名/筛选）")
     categories: list[str] = Field(default_factory=list, max_length=30, description="当前草稿已覆盖的指标类别")
@@ -61,6 +68,7 @@ class IndexRecommendation(BaseModel):
     target_ref: str | None = None
     depts: str | None = None
     source_dept_id: int | None = None
+    source_dept_name: str = ""
     score: float = 0
     reason: str = ""
     matched_on: list[str] = Field(default_factory=list)
@@ -177,11 +185,17 @@ class DuplicateReview(BaseModel):
 
 
 class IndexDraftRequest(BaseModel):
-    """新增指标弹窗的 AI 辅助填写输入。"""
+    """新增指标弹窗的 AI 辅助填写输入；智约复用时补充草稿与取数源约束。"""
 
     description: str = Field(..., min_length=2, max_length=2000, description="自然语言业务描述")
     dept_id: int | None = Field(default=None, ge=1)
     period_id: int | None = Field(default=None, ge=1)
+    semantic: bool = Field(default=True, description="是否启用向量语义召回")
+    include_memory: bool = Field(default=False, description="是否读取组织记忆")
+    categories: list[str] = Field(default_factory=list, max_length=30, description="当前草稿已覆盖的指标类别")
+    exclude_names: list[str] = Field(default_factory=list, max_length=100, description="已有指标名称；不重复推荐")
+    allowed_types: list[str] = Field(default_factory=list, max_length=10, description="当前身份可维护的指标类型")
+    source_depts: list[str] = Field(default_factory=list, max_length=100, description="系统真实取数源部门名称")
 
 
 class IndexDraftFields(BaseModel):
@@ -195,6 +209,17 @@ class IndexDraftFields(BaseModel):
     target_ref: str = Field(default="", max_length=5000)
     measure_dimension: str = Field(default="", max_length=2000)
     source_dept_id: int | None = Field(default=None, ge=1)
+    source_dept_name: str = Field(default="", max_length=200)
+
+
+class IndexDraftTimings(BaseModel):
+    """智能填充耗时拆分（毫秒）：数据库/检索、上下文组装、模型推理、结果校验。"""
+
+    db_ms: int = 0
+    queue_ms: int = 0
+    model_ms: int = 0
+    validate_ms: int = 0
+    total_ms: int = 0
 
 
 class IndexDraftOut(BaseModel):
@@ -209,6 +234,7 @@ class IndexDraftOut(BaseModel):
     facts: list[dict] = Field(default_factory=list)
     evidence: list[dict] = Field(default_factory=list)
     provenance: list[dict] = Field(default_factory=list)
+    timings: IndexDraftTimings = Field(default_factory=IndexDraftTimings)
     generated_at: str = ""
 
 
@@ -251,6 +277,7 @@ class IndexDraftReview(BaseModel):
     definition: str = ""
     target_ref: str = ""
     measure_dimension: str = ""
+    source_dept_name: str = ""
 
 
 # ─────────────────────────── 指标健康度（P6.3） ───────────────────────────

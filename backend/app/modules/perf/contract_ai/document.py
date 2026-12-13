@@ -56,6 +56,7 @@ _COLUMN_HINTS: tuple[tuple[str, str], ...] = (
     ("计算公式", "formula"),
     ("计算方式", "formula"),
     ("指标类型", "index_type"),
+    ("指标属性", "attribute"),
     ("责任部门", "dept_name"),
     ("责任单位", "dept_name"),
     ("承接部门", "dept_name"),
@@ -67,7 +68,7 @@ _COLUMN_HINTS: tuple[tuple[str, str], ...] = (
 )
 
 _FIELD_RE = re.compile(
-    r"(指标名称|指标名|指标定义|指标口径|计算公式|计算方式|目标值|年度目标值|年度目标|权重|指标类型|责任部门|考核周期)"
+    r"(指标名称|指标名|指标定义|指标口径|计算公式|计算方式|目标值|年度目标值|年度目标|权重|指标属性|指标类型|责任部门|考核周期)"
     r"\s*[:：]\s*([^\n；;]{1,200})"
 )
 
@@ -218,6 +219,7 @@ def _table_items(table: ContractDocumentTable) -> list[ContractExtractedItem]:
                 formula=values.get("formula", "")[:2000],
                 annual_target=values.get("annual_target", "")[:200],
                 weight=weight[:20],
+                attribute=values.get("attribute", "")[:20],
                 index_type=values.get("index_type", "")[:50],
                 measure_dimension=values.get("measure_dimension", "")[:2000],
                 dept_name=values.get("dept_name", "")[:200],
@@ -249,6 +251,7 @@ def _paragraph_items(sections: list[ContractDocumentSection]) -> list[ContractEx
                     formula=values.get("formula", "")[:2000],
                     annual_target=values.get("annual_target", "")[:200],
                     weight=_normalize_weight(values.get("weight", ""))[0][:20],
+                    attribute=values.get("attribute", "")[:20],
                     index_type=values.get("index_type", "")[:50],
                     measure_dimension=values.get("measure_dimension", "")[:2000],
                     dept_name=values.get("dept_name", "")[:200],

@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 DEFAULT_SYSTEM_PROMPT = (
-    "你是 PerfFast 企业战略与绩效管理智能助手，"
+    "你是 AI驱动战略绩效平台智能助手，由AI创新部开发~"
     "服务于战略管理、指标治理、经营合约、绩效评价、"
     "数据分析及管理决策辅助。"
     "准确理解用户意图，充分利用当前页面、筛选条件、"

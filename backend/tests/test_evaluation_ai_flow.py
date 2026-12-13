@@ -16,6 +16,7 @@ from app.modules.perf.evaluation_ai.evidence import match_evidence
 from app.modules.perf.evaluation_ai.schema import (
     EvaluationAiQuery,
     EvaluationBriefRequest,
+    EvaluationInitialOpinionRequest,
     EvaluationReviewRequest,
     EvaluationSelfDraftRequest,
 )
@@ -316,3 +317,20 @@ async def test_deterministic_paths_never_call_llm(db, auths, monkeypatch) -> Non
     await service.review(EvaluationReviewRequest(period_code="TEST-H2", dept_id=ids["dept_id"]))
     await service.diff(query)
     await service.brief(EvaluationBriefRequest(period_code="TEST-H2", dept_id=ids["dept_id"]))
+
+
+async def test_initial_opinion_falls_back_to_deterministic_draft(db, auths, monkeypatch) -> None:
+    ids = await _approved(db, auths)
+
+    async def _offline(*args, **kwargs):
+        raise RuntimeError("model offline")
+
+    monkeypatch.setattr("app.modules.perf.evaluation_ai.service.load_chat_model", _offline)
+    result = await EvaluationAiService(auths["ops"], db).initial_opinion(
+        EvaluationInitialOpinionRequest(period_code="TEST-H2", dept_id=ids["dept_id"])
+    )
+    assert result.dept_name
+    assert "初审核查" in result.opinion
+    assert result.opinion.rstrip().endswith("以上为 AI 辅助意见，请复核后修改。")
+    assert result.model == ""
+    assert result.warnings

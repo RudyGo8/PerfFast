@@ -69,246 +69,117 @@
       <p v-else class="index-version-preview__empty">{{ labels.versionNoDiff }}</p>
     </section>
 
-    <section v-if="dialog.type === 'create'" class="index-ai-assist">
-      <div class="index-ai-assist__head">
-        <strong class="index-ai-assist__title">
-          {{ t("module_perf.index.ai.createAssistTitle") }}
-          <FaInfoTip :content="t('module_perf.index.ai.createAssistHint')" />
-        </strong>
-      </div>
-      <div class="index-ai-assist__body">
-        <div class="index-ai-assist__input">
-          <span class="index-ai-assist__avatar"
-            ><AgentAvatar
-              scene="index"
-              :state="
-                aiTab === 'generation'
-                  ? requestState(aiLoading, !!aiError, !!aiResult)
-                  : requestState(duplicateLoading, !!duplicateError, !!duplicateResult)
-              "
-          /></span>
-          <ElInput
-            v-model="aiDescription"
-            :aria-label="t('module_perf.index.ai.createAssistTitle')"
-            :placeholder="t('module_perf.index.ai.createAssistPlaceholder')"
-            :disabled="aiLoading || duplicateLoading"
-            maxlength="500"
-            @keydown.enter.stop.prevent="generateDraft"
-          />
-          <ElButton
-            color="var(--ai-avatar-index-deep)"
-            :loading="aiLoading"
-            :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
-            @click="generateDraft"
-          >
-            {{ t("module_perf.index.ai.createAssistGenerate") }}
-          </ElButton>
-        </div>
-        <ElAlert v-if="aiError" type="error" :closable="false" show-icon class="mt-2">
-          {{ aiError }}
-        </ElAlert>
-        <ElAlert v-if="duplicateError" type="error" :closable="false" show-icon class="mt-2">
-          {{ duplicateError }}
-        </ElAlert>
+    <PerfAiDraftAssist
+      v-if="dialog.type === 'create'"
+      ref="aiAssistRef"
+      scene="index"
+      :title="t('module_perf.index.ai.createAssistTitle')"
+      :hint="t('module_perf.index.ai.createAssistHint')"
+      :placeholder="t('module_perf.index.ai.createAssistPlaceholder')"
+      :generate-label="t('module_perf.index.ai.createAssistGenerate')"
+      :values="formData"
+      :initial-values="initialForm"
+      :fields="aiAssistFields"
+      :generate="generateIndexDraft"
+      @generated="onAiGenerated"
+      @adopt="adoptAiValue"
+      @undo="undoAiValue"
+    />
 
-        <div
-          v-if="aiHasContent"
-          class="index-ai-tabs"
-          role="tablist"
-          :aria-label="t('module_perf.index.ai.aiResultAria')"
+    <section v-if="dialog.type === 'create' && hasDuplicateContent" class="index-ai-duplicate">
+      <div class="index-ai-duplicate__head">
+        <strong>{{ t("module_perf.index.ai.tabSimilar") }}</strong>
+        <span v-if="duplicateLoading" class="index-ai-duplicate__hint">
+          {{ t("module_perf.index.ai.searching") }}
+        </span>
+        <ElTag v-else-if="duplicateResult?.similar?.length" size="small" type="info" effect="plain">
+          {{ duplicateResult.similar.length }}
+        </ElTag>
+      </div>
+      <ElAlert v-if="duplicateError" type="error" :closable="false" show-icon class="mt-2">
+        {{ duplicateError }}
+      </ElAlert>
+      <div v-if="duplicateLoading" class="index-ai-empty">
+        {{ t("module_perf.index.ai.searching") }}
+      </div>
+      <template v-else-if="duplicateResult">
+        <p class="index-ai-similar__summary">
+          <template v-if="duplicateResult.similar.length">
+            {{ t("module_perf.index.ai.similarFound", { count: duplicateResult.similar.length }) }}
+          </template>
+          <span class="index-ai-similar__meta">
+            {{ duplicateSourceLabel }} · {{ (duplicateResult.elapsed_ms / 1000).toFixed(1) }}s
+          </span>
+        </p>
+        <ElAlert
+          v-if="duplicateResult.warnings?.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mb-2"
         >
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="aiTab === 'generation'"
-            :class="{ 'is-active': aiTab === 'generation' }"
-            @click="aiTab = 'generation'"
-          >
-            {{ t("module_perf.index.ai.tabGeneration") }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="aiTab === 'similar'"
-            :class="{ 'is-active': aiTab === 'similar' }"
-            @click="aiTab = 'similar'"
-          >
-            {{ t("module_perf.index.ai.tabSimilar") }}
-            <span v-if="duplicateResult?.similar?.length" class="index-ai-tabs__count">
-              {{ duplicateResult.similar.length }}
-            </span>
-          </button>
-        </div>
-
-        <div v-show="aiTab === 'generation' && aiHasContent" class="index-ai-pane">
-          <div v-if="aiResult" class="index-ai-assist__result">
-            <span>
-              {{
-                t("module_perf.index.ai.basis", {
-                  name: aiResult.basis_name || t("module_perf.index.ai.noDirectMatch"),
-                })
-              }}
-              <template v-if="aiResult.reason"> · {{ aiResult.reason }}</template>
-            </span>
-            <ElTag v-if="aiResult.model" size="small" effect="plain">{{ aiResult.model }}</ElTag>
-          </div>
-          <template v-if="aiResult">
-            <div class="index-ai-adopt__bar">
-              <span class="index-ai-adopt__title">{{ t("module_perf.index.ai.adoptTitle") }}</span>
-              <div class="index-ai-adopt__bulk">
-                <ElButton size="small" :disabled="!aiFieldRows.length" @click="adoptAllFields">
-                  {{ t("module_perf.index.ai.adoptAll") }}
-                </ElButton>
-                <ElButton size="small" :disabled="!adoptedCount" @click="undoAllFields">
-                  {{ t("module_perf.index.ai.adoptUndoAll") }}
-                </ElButton>
-              </div>
-            </div>
-            <ul class="index-ai-adopt">
-              <li v-for="row in aiFieldRows" :key="row.key" class="index-ai-adopt__item">
-                <div class="index-ai-adopt__head">
-                  <strong>{{ row.label }}</strong>
-                  <ElTag v-if="row.adopted" size="small" type="success" effect="plain">{{
-                    t("module_perf.index.ai.adopted")
-                  }}</ElTag>
-                  <ElTag v-else-if="row.edited" size="small" type="info" effect="plain">
-                    {{ t("module_perf.index.ai.adoptKeepEdited") }}
-                  </ElTag>
-                  <span class="index-ai-adopt__action">
-                    <ElButton
-                      v-if="!row.adopted"
-                      link
-                      type="primary"
-                      size="small"
-                      @click="adoptField(row.key)"
-                    >
-                      {{ t("module_perf.index.ai.adoptField") }}
-                    </ElButton>
-                    <ElButton v-else link type="warning" size="small" @click="undoField(row.key)">
-                      {{ t("module_perf.index.ai.adoptUndo") }}
-                    </ElButton>
-                  </span>
-                </div>
-                <div class="index-ai-adopt__values">
-                  <span class="index-ai-adopt__label">{{
-                    t("module_perf.index.ai.adoptOriginal")
-                  }}</span>
-                  <span class="index-ai-adopt__value">
-                    {{ row.current || t("module_perf.index.ai.adoptEmpty") }}
-                  </span>
-                </div>
-                <div class="index-ai-adopt__values">
-                  <span class="index-ai-adopt__label">{{
-                    t("module_perf.index.ai.adoptSuggested")
-                  }}</span>
-                  <span class="index-ai-adopt__value is-suggested">{{ row.suggested }}</span>
-                </div>
-              </li>
-            </ul>
-            <p class="index-ai-adopt__hint">{{ t("module_perf.index.ai.adoptHint") }}</p>
-          </template>
-          <p v-else class="index-ai-empty">{{ t("module_perf.index.ai.draftEmptyHint") }}</p>
-          <ElAlert
-            v-if="aiResult?.warnings?.length"
+          {{ duplicateResult.warnings.join("；") }}
+        </ElAlert>
+        <div v-if="duplicateResult.has_risk" class="index-ai-risk">
+          <span>{{ t("module_perf.index.ai.riskHint") }}</span>
+          <ElButton
+            v-if="!aiDuplicateAccepted"
             type="warning"
-            :closable="false"
-            show-icon
-            class="mt-2"
+            size="small"
+            @click="confirmContinue"
           >
-            {{ aiResult.warnings.join("；") }}
-          </ElAlert>
+            {{ t("module_perf.index.ai.confirmContinue") }}
+          </ElButton>
+          <ElTag v-else type="success" size="small" effect="plain">
+            {{ t("module_perf.index.ai.confirmedContinue") }}
+          </ElTag>
         </div>
-
-        <div v-show="aiTab === 'similar' && aiHasContent" class="index-ai-pane">
-          <div v-if="duplicateLoading" class="index-ai-empty">
-            {{ t("module_perf.index.ai.searching") }}
-          </div>
-          <template v-else-if="duplicateResult">
-            <p class="index-ai-similar__summary">
-              <template v-if="duplicateResult.similar.length">
-                {{
-                  t("module_perf.index.ai.similarFound", { count: duplicateResult.similar.length })
-                }}
-              </template>
-              <span class="index-ai-similar__meta">
-                {{ duplicateSourceLabel }} · {{ (duplicateResult.elapsed_ms / 1000).toFixed(1) }}s
-              </span>
-            </p>
-            <ElAlert
-              v-if="duplicateResult.warnings?.length"
-              type="warning"
-              :closable="false"
-              show-icon
-              class="mb-2"
-            >
-              {{ duplicateResult.warnings.join("；") }}
-            </ElAlert>
-            <div v-if="duplicateResult.has_risk" class="index-ai-risk">
-              <span>{{ t("module_perf.index.ai.riskHint") }}</span>
-              <ElButton
-                v-if="!aiDuplicateAccepted"
-                type="warning"
-                size="small"
-                @click="confirmContinue"
-              >
-                {{ t("module_perf.index.ai.confirmContinue") }}
-              </ElButton>
-              <ElTag v-else type="success" size="small" effect="plain">{{
-                t("module_perf.index.ai.confirmedContinue")
-              }}</ElTag>
+        <ul v-if="duplicateResult.similar.length" class="index-ai-similar">
+          <li v-for="item in duplicateResult.similar" :key="item.id" class="index-ai-similar__item">
+            <div class="index-ai-similar__head">
+              <FaSvgIcon
+                class="index-ai-similar__icon"
+                :icon="
+                  item.match_type === 'exact' ? 'ri:error-warning-line' : 'ri:file-search-line'
+                "
+              />
+              <strong>{{ item.name }}</strong>
+              <span v-if="item.code" class="index-ai-similar__code">{{ item.code }}</span>
+              <span class="index-ai-similar__score">{{ similarityLabel(item) }}</span>
+              <ElTag size="small" effect="plain" :type="similarityTagType(item)">
+                {{ similarityLevelLabel(item) }}
+              </ElTag>
             </div>
-            <ul v-if="duplicateResult.similar.length" class="index-ai-similar">
-              <li
-                v-for="item in duplicateResult.similar"
-                :key="item.id"
-                class="index-ai-similar__item"
+            <p class="index-ai-similar__definition">
+              {{ item.definition || t("module_perf.index.ai.noDefinition") }}
+            </p>
+            <p v-if="item.difference" class="index-ai-similar__difference">
+              {{ t("module_perf.index.ai.difference", { text: item.difference }) }}
+            </p>
+            <p v-if="item.suggestion" class="index-ai-similar__suggestion">
+              {{ t("module_perf.index.ai.suggestion", { text: item.suggestion }) }}
+            </p>
+            <div class="index-ai-similar__actions">
+              <ElButton link type="primary" size="small" @click="viewSimilar(item)">
+                {{ t("module_perf.index.ai.viewOriginal") }}
+              </ElButton>
+              <ElButton
+                v-if="canChangeExisting"
+                link
+                type="primary"
+                size="small"
+                @click="changeSimilar(item)"
               >
-                <div class="index-ai-similar__head">
-                  <FaSvgIcon
-                    class="index-ai-similar__icon"
-                    :icon="
-                      item.match_type === 'exact' ? 'ri:error-warning-line' : 'ri:file-search-line'
-                    "
-                  />
-                  <strong>{{ item.name }}</strong>
-                  <span v-if="item.code" class="index-ai-similar__code">{{ item.code }}</span>
-                  <span class="index-ai-similar__score">{{ similarityLabel(item) }}</span>
-                  <ElTag size="small" effect="plain" :type="similarityTagType(item)">
-                    {{ similarityLevelLabel(item) }}
-                  </ElTag>
-                </div>
-                <p class="index-ai-similar__definition">
-                  {{ item.definition || t("module_perf.index.ai.noDefinition") }}
-                </p>
-                <p v-if="item.difference" class="index-ai-similar__difference">
-                  {{ t("module_perf.index.ai.difference", { text: item.difference }) }}
-                </p>
-                <p v-if="item.suggestion" class="index-ai-similar__suggestion">
-                  {{ t("module_perf.index.ai.suggestion", { text: item.suggestion }) }}
-                </p>
-                <div class="index-ai-similar__actions">
-                  <ElButton link type="primary" size="small" @click="viewSimilar(item)">
-                    {{ t("module_perf.index.ai.viewOriginal") }}
-                  </ElButton>
-                  <ElButton
-                    v-if="canChangeExisting"
-                    link
-                    type="primary"
-                    size="small"
-                    @click="changeSimilar(item)"
-                  >
-                    {{ t("module_perf.index.ai.requestChange") }}
-                  </ElButton>
-                </div>
-              </li>
-            </ul>
-            <p v-else class="index-ai-empty">{{ t("module_perf.index.ai.noSimilar") }}</p>
-          </template>
-          <p v-else class="index-ai-empty">
-            {{ t("module_perf.index.ai.createDuplicateHint") }}
-          </p>
-        </div>
-      </div>
+                {{ t("module_perf.index.ai.requestChange") }}
+              </ElButton>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="index-ai-empty">{{ t("module_perf.index.ai.noSimilar") }}</p>
+      </template>
+      <p v-else class="index-ai-empty">
+        {{ t("module_perf.index.ai.createDuplicateHint") }}
+      </p>
     </section>
 
     <FaForm
@@ -349,7 +220,7 @@
       <div class="index-create-footer">
         <ElButton
           :loading="duplicateLoading"
-          :disabled="!formData.name?.trim() || aiLoading || duplicateLoading || submitting"
+          :disabled="!formData.name?.trim() || duplicateLoading || submitting"
           @click="checkDuplicates()"
         >
           <AgentAvatar
@@ -365,7 +236,7 @@
         <ElButton
           color="#2563eb"
           :loading="submitting"
-          :disabled="aiLoading || duplicateLoading"
+          :disabled="duplicateLoading"
           @click="handleFormSubmit()"
         >
           {{ confirmText }}
@@ -386,16 +257,20 @@ import PerfIndexAPI, {
 } from "@/api/module_perf/index";
 import PerfIdentityAPI from "@/api/module_perf/identity";
 import IndexAIAPI, {
-  type IndexAiDraftResult,
   type IndexAiDuplicateResult,
   type IndexAiSimilarItem,
 } from "@/api/module_perf/index-ai";
 import type { FormItem } from "@/components/forms/fa-form/index.vue";
 import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
-import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { requestState } from "@/components/ai-agent/state";
+import PerfAiDraftAssist from "@/views/module_perf/components/ai-draft-assist.vue";
+import type {
+  AiDraftAssistField,
+  AiDraftAssistResult,
+} from "@/views/module_perf/components/ai-draft-assist";
+import { nextTick } from "vue";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
 import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTableColumn } from "element-plus";
@@ -574,11 +449,7 @@ const changeDiffRows = computed(() => {
     .filter((row) => row.before !== row.after)
     .map((row) => ({ ...row, before: row.before || "—", after: row.after || "—" }));
 });
-const aiDescription = ref("");
-const aiLoading = ref(false);
-const aiError = ref("");
-const aiResult = ref<IndexAiDraftResult | null>(null);
-const aiTab = ref<"generation" | "similar">("generation");
+const aiAssistRef = ref<InstanceType<typeof PerfAiDraftAssist> | null>(null);
 const duplicateLoading = ref(false);
 const duplicateError = ref("");
 const duplicateResult = ref<IndexAiDuplicateResult | null>(null);
@@ -586,90 +457,52 @@ const duplicateSignature = ref("");
 const aiDuplicateAccepted = ref(false);
 let applyingAi = false;
 
-// 逐字段采纳：adopted 记录每个字段「采纳前」的内容，用于单字段撤销。
-const AI_FIELD_KEYS = ["name", "index_type", "attribute", "definition", "source_dept_id"] as const;
-type AiFieldKey = (typeof AI_FIELD_KEYS)[number];
-const aiAdopted = ref<Record<string, string>>({});
-
-const aiHasContent = computed(
-  () =>
-    !!aiResult.value || !!duplicateResult.value || duplicateLoading.value || !!duplicateError.value
+const hasDuplicateContent = computed(
+  () => duplicateLoading.value || !!duplicateError.value || !!duplicateResult.value
 );
-function fieldText(key: AiFieldKey, value: unknown): string {
-  if (value == null || value === "") return "";
-  if (key === "source_dept_id") {
-    return (
-      deptOptions.value.find((option) => option.value === Number(value))?.label ?? String(value)
-    );
-  }
-  return String(value);
-}
 
-/** 待采纳字段：只包含表单里真实存在、且 AI 给出非空建议的字段。 */
-const aiFieldRows = computed(() => {
-  const draft = aiResult.value?.draft;
-  if (!draft) return [];
-  return AI_FIELD_KEYS.flatMap((key) => {
-    const suggested = fieldText(key, (draft as unknown as Record<string, unknown>)[key]);
-    if (!suggested) return [];
-    const current = fieldText(key, formData.value[key as keyof PerfIndexForm]);
-    // 用户已填且与建议不同的字段：标记为保留，「全部采纳」不会覆盖人工内容。
-    const edited = Boolean(current) && current !== suggested;
-    return [
-      {
-        key,
-        label: aiFieldLabels[key] || key,
-        current,
-        suggested,
-        edited,
-        adopted: key in aiAdopted.value,
-      },
-    ];
+const aiAssistFields = computed<AiDraftAssistField[]>(() => [
+  { key: "name", label: t("module_perf.index.common.name") },
+  { key: "index_type", label: t("module_perf.index.common.indexType") },
+  { key: "attribute", label: labels.value.attribute },
+  { key: "definition", label: t("module_perf.index.common.definition") },
+  {
+    key: "source_dept_id",
+    label: labels.value.sourceDept,
+    format: (value) =>
+      deptOptions.value.find((option) => Number(option.value) === Number(value))?.label ??
+      String(value),
+  },
+]);
+
+function generateIndexDraft(description: string): Promise<AiDraftAssistResult> {
+  return IndexAIAPI.generateDraft({
+    description,
+    // 优先使用已选的推荐应用组织；未选时才用当前身份部门。
+    dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
+  }).then((response) => {
+    const result = response.data?.data;
+    if (!result) throw new Error(t("module_perf.index.ai.noDraft"));
+    return result;
   });
-});
+}
 
-const adoptedCount = computed(() => Object.keys(aiAdopted.value).length);
+function onAiGenerated() {
+  if (formData.value.name?.trim()) void checkDuplicates(true);
+}
 
-function adoptField(key: AiFieldKey) {
-  const draft = aiResult.value?.draft;
-  if (!draft) return;
-  const suggested = (draft as unknown as Record<string, unknown>)[key];
-  if (suggested == null || String(suggested).trim() === "") return;
-  if (!(key in aiAdopted.value)) {
-    aiAdopted.value[key] = String(formData.value[key as keyof PerfIndexForm] ?? "");
-  }
+function adoptAiValue(key: string, value: unknown) {
   applyingAi = true;
-  (formData.value as unknown as Record<string, unknown>)[key] =
-    key === "source_dept_id" ? Number(suggested) : String(suggested);
+  (formData.value as unknown as Record<string, unknown>)[key] = value;
   applyingAi = false;
   scheduleDuplicateCheck();
 }
 
-function undoField(key: AiFieldKey) {
-  if (!(key in aiAdopted.value)) return;
-  const before = aiAdopted.value[key];
+function undoAiValue(key: string, value: unknown) {
   applyingAi = true;
-  (formData.value as unknown as Record<string, unknown>)[key] =
-    before === "" ? undefined : key === "source_dept_id" ? Number(before) : before;
+  (formData.value as unknown as Record<string, unknown>)[key] = value === "" ? undefined : value;
   applyingAi = false;
-  delete aiAdopted.value[key];
   scheduleDuplicateCheck();
-}
-
-/** 全部采纳：保留用户已编辑的非空字段，避免覆盖人工内容。 */
-function adoptAllFields() {
-  for (const row of aiFieldRows.value) {
-    if (row.adopted || (row.edited && row.current)) continue;
-    adoptField(row.key);
-  }
-}
-
-function undoAllFields() {
-  for (const key of Object.keys(aiAdopted.value) as AiFieldKey[]) undoField(key);
-}
-
-function resetAiAdoption() {
-  aiAdopted.value = {};
 }
 
 const duplicateSourceLabel = computed(() => {
@@ -845,30 +678,18 @@ async function openCreate() {
   resetDuplicateState();
   originalItem.value = null;
   loadedResponsibleDeptName.value = null;
-  aiDescription.value = "";
-  aiLoading.value = false;
-  aiError.value = "";
-  aiResult.value = null;
-  aiTab.value = "generation";
   duplicateLoading.value = false;
   duplicateError.value = "";
   duplicateResult.value = null;
   duplicateSignature.value = "";
   aiDuplicateAccepted.value = false;
-  resetAiAdoption();
   await Promise.all([loadIdentityDept(), loadMeta()]);
   await handleOpenDialog("create");
   formData.value.request_id = newRequestId();
   formData.value.responsible_dept_id = autoResponsibleDept.value?.id;
+  await nextTick();
+  aiAssistRef.value?.reset();
 }
-
-const aiFieldLabels: Record<string, string> = {
-  name: t("module_perf.index.common.name"),
-  index_type: t("module_perf.index.common.indexType"),
-  attribute: labels.value.attribute,
-  definition: t("module_perf.index.common.definition"),
-  source_dept_id: labels.value.sourceDept,
-};
 
 /** 把 AI 草稿写入现有表单；申请责任部门与审批字段不参与回填。 */
 function duplicateInputSignature(): string {
@@ -922,7 +743,6 @@ async function checkDuplicates(auto = false): Promise<boolean> {
     duplicateResult.value = result;
     duplicateSignature.value = signature;
     aiDuplicateAccepted.value = false;
-    if (!auto || result.similar.length) aiTab.value = "similar";
     return true;
   } catch (exc: any) {
     duplicateError.value = exc?.message || t("module_perf.index.ai.checkFailed");
@@ -969,38 +789,11 @@ watch(
       duplicateResult.value = null;
       duplicateSignature.value = "";
       aiDuplicateAccepted.value = false;
-      if (aiTab.value === "similar") aiTab.value = "generation";
     }
     scheduleDuplicateCheck();
   },
   { flush: "sync" }
 );
-
-async function generateDraft() {
-  const description = aiDescription.value.trim();
-  if (!description || aiLoading.value || duplicateLoading.value) return;
-  aiLoading.value = true;
-  aiError.value = "";
-  try {
-    const response = await IndexAIAPI.generateDraft({
-      description,
-      // 优先使用已选的推荐应用组织；未选时才用当前身份部门。
-      dept_id: formData.value.dept_ids?.[0] || autoResponsibleDept.value?.id,
-    });
-    const result = response.data?.data;
-    if (!result) throw new Error(t("module_perf.index.ai.noDraft"));
-    // 生成只产生建议：不直接改写表单，失败也不影响已填内容。
-    aiResult.value = result;
-    aiAdopted.value = {};
-    aiTab.value = "generation";
-    ElMessage.success(t("module_perf.index.ai.draftGenerated"));
-    if (formData.value.name?.trim()) void checkDuplicates(true);
-  } catch (exc: any) {
-    aiError.value = exc?.message || t("module_perf.index.ai.generateFailed");
-  } finally {
-    aiLoading.value = false;
-  }
-}
 
 async function openEdit(row: Pick<PerfIndexItem, "id">) {
   if (row.id == null) return;
@@ -1291,8 +1084,7 @@ defineExpose({ openCreate, openEdit });
 }
 
 .index-create-form :deep(.el-input__wrapper),
-.index-create-form :deep(.el-select__wrapper),
-.index-ai-assist__input :deep(.el-input__wrapper) {
+.index-create-form :deep(.el-select__wrapper) {
   min-height: 40px;
 }
 
@@ -1307,112 +1099,26 @@ defineExpose({ openCreate, openEdit });
   margin-left: 0;
 }
 
-.index-ai-assist {
-  padding: 12px 14px;
+.index-ai-duplicate {
+  padding: 10px 12px;
   margin-bottom: 18px;
-  color: color-mix(in srgb, var(--ai-avatar-index-deep) 75%, var(--el-text-color-primary));
-  background: color-mix(in srgb, var(--ai-avatar-index-deep) 6%, var(--el-bg-color));
-  border: 1px solid color-mix(in srgb, var(--ai-avatar-index-deep) 32%, var(--el-bg-color));
-  border-radius: 8px;
-}
-
-.index-ai-assist__head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font-size: var(--font-size-body);
-}
-
-.index-ai-assist__title {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-}
-
-.index-ai-assist__input {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-}
-
-.index-ai-assist__avatar {
-  display: block;
-  flex: none;
-  width: 40px;
-  height: 40px;
-}
-
-.index-ai-assist__input :deep(.el-button) {
-  flex-shrink: 0;
-  height: auto;
-}
-
-.index-ai-assist__result {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 8px 10px;
-  margin-top: 10px;
-  font-size: var(--font-size-caption);
-  line-height: 1.5;
-  color: var(--el-text-color-regular);
-  background: var(--el-bg-color);
+  background: var(--el-fill-color-lighter);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
 
-@media (width < 480px) {
-  .index-ai-assist__input {
-    flex-direction: column;
-  }
-
-  .index-ai-assist__input :deep(.el-button) {
-    min-height: 34px;
-  }
-}
-
-.index-ai-tabs {
+.index-ai-duplicate__head {
   display: flex;
-  gap: 18px;
-  margin-top: 10px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-.index-ai-tabs button {
-  padding: 5px 0;
-  font: inherit;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
   font-size: var(--font-size-data);
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
+  color: var(--el-text-color-primary);
 }
 
-.index-ai-tabs button.is-active {
-  font-weight: var(--font-weight-semibold);
-  color: var(--el-color-primary);
-  border-bottom-color: var(--el-color-primary);
-}
-
-.index-ai-tabs__count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  height: 16px;
-  margin-left: 4px;
+.index-ai-duplicate__hint {
   font-size: var(--font-size-caption);
-  color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
-  border-radius: 8px;
-}
-
-.index-ai-pane {
-  padding-top: 10px;
+  color: var(--el-text-color-secondary);
 }
 
 .index-ai-empty {
@@ -1509,89 +1215,6 @@ defineExpose({ openCreate, openEdit });
   display: flex;
   justify-content: flex-end;
   margin-top: 2px;
-}
-
-.index-ai-adopt__bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 10px;
-}
-
-.index-ai-adopt__title {
-  font-size: var(--font-size-data);
-  font-weight: var(--font-weight-semibold);
-  color: var(--el-text-color-primary);
-}
-
-.index-ai-adopt__bulk {
-  display: flex;
-  gap: 8px;
-}
-
-.index-ai-adopt {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  margin: 8px 0 0;
-  list-style: none;
-}
-
-.index-ai-adopt__item {
-  padding: 8px 10px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-}
-
-.index-ai-adopt__head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.index-ai-adopt__head strong {
-  font-size: var(--font-size-data);
-  color: var(--el-text-color-primary);
-}
-
-.index-ai-adopt__action {
-  margin-left: auto;
-}
-
-.index-ai-adopt__values {
-  display: flex;
-  gap: 6px;
-  margin-top: 3px;
-  font-size: var(--font-size-caption);
-  line-height: 1.5;
-}
-
-.index-ai-adopt__label {
-  flex: none;
-  color: var(--el-text-color-placeholder);
-}
-
-.index-ai-adopt__value {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  color: var(--el-text-color-regular);
-  -webkit-box-orient: vertical;
-}
-
-.index-ai-adopt__value.is-suggested {
-  color: var(--el-color-primary);
-}
-
-.index-ai-adopt__hint {
-  margin: 6px 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
 }
 
 .index-version-preview {

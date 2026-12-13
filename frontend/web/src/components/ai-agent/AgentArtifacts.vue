@@ -1,18 +1,33 @@
 <template>
   <div class="agent-artifacts">
     <section
-      v-for="artifact in artifacts"
+      v-for="(artifact, index) in artifacts"
       :key="artifact.artifact_id"
       class="agent-artifact"
       :class="`is-${artifact.type}`"
     >
-      <header class="agent-artifact__head">
-        <h5>{{ artifact.title }}</h5>
+      <header
+        v-if="artifact.type !== 'evidence_list' && artifact.type !== 'navigation'"
+        class="agent-artifact__head"
+      >
+        <h5>
+          <ElIcon v-if="artifact.type === 'metric_cards'"><Tickets /></ElIcon>{{ artifact.title }}
+        </h5>
         <div class="agent-artifact__head-right">
           <span v-if="artifact.type === 'brief'" title="复制报告内容">
             <FaCopyButton :text="briefText(artifact)" />
           </span>
-          <ElTag size="small" effect="plain" :type="statusType(artifact.status)">
+          <ElTag
+            v-if="
+              !artifacts
+                .slice(0, index)
+                .some((a) => a.type !== 'navigation' && a.status === artifact.status)
+            "
+            size="small"
+            effect="light"
+            :type="statusType(artifact.status)"
+          >
+            <ElIcon v-if="artifact.status === 'verified'"><CircleCheckFilled /></ElIcon>
             {{ statusLabel(artifact.status) }}
           </ElTag>
         </div>
@@ -25,65 +40,50 @@
           class="agent-metric"
           role="listitem"
         >
-          <span class="agent-metric__label">{{ item.label }}</span>
+          <ElIcon class="agent-metric__icon"><component :is="metricIcon(item.label)" /></ElIcon
+          ><span class="agent-metric__label">{{ item.label }}</span>
           <strong class="agent-metric__value"
             >{{ item.value }}<small>{{ item.unit }}</small></strong
           >
-          <span class="agent-metric__meta">{{
+          <span v-if="item.subject || item.period" class="agent-metric__meta">{{
             [item.subject, item.period].filter(Boolean).join(" · ")
           }}</span>
         </div>
       </div>
 
-      <details
+      <div
         v-else-if="artifact.type === 'table' || artifact.type === 'evidence_list'"
-        class="agent-artifact__details"
-        :open="!compact && artifact.type === 'table'"
+        class="agent-table-scroll"
+        tabindex="0"
       >
-        <summary>
-          {{ artifact.type === "table" ? "数据表格" : "查看引用依据" }} ·
-          {{ (artifact.data.rows ?? artifact.data.items)?.length }} 条
-        </summary>
-        <div class="agent-table-scroll">
-          <ElTable
-            v-if="artifact.type === 'table'"
-            :data="artifact.data.rows"
-            size="small"
-            class="agent-artifact__table"
-          >
-            <ElTableColumn
-              v-for="column in artifact.data.columns"
-              :key="column.key"
-              :prop="column.key"
-              :label="column.label"
-              :align="column.align || 'left'"
-              min-width="100"
-              show-overflow-tooltip
-            >
-              <template #default="{ row }">{{
-                column.key === "status" ? statusLabel(row.status) : row[column.key]
-              }}</template>
-            </ElTableColumn>
-          </ElTable>
-
-          <ElTable v-else :data="artifact.data.items" size="small" class="agent-artifact__table">
-            <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
-            <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
-            <ElTableColumn prop="period" label="期间" width="100" />
-            <ElTableColumn prop="value" label="数值" width="110" align="right" />
-            <ElTableColumn prop="unit" label="单位" width="70" />
-            <ElTableColumn prop="status" label="核验" width="90" align="center"
-              ><template #default="{ row }">{{ statusLabel(row.status) }}</template></ElTableColumn
-            >
-            <ElTableColumn
-              prop="evidence_id"
-              label="依据编号"
-              min-width="135"
-              show-overflow-tooltip
-            />
-          </ElTable>
-        </div>
-      </details>
+        <table
+          class="agent-artifact__table"
+          :class="{ 'agent-evidence-table': artifact.type === 'evidence_list' }"
+        >
+          <thead>
+            <tr>
+              <th
+                v-for="column in artifact.data.columns || evidenceColumns"
+                :key="column.key"
+                :style="{ textAlign: column.align }"
+              >
+                {{ column.label }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, i) in artifact.data.rows || artifact.data.items" :key="i">
+              <td
+                v-for="column in artifact.data.columns || evidenceColumns"
+                :key="column.key"
+                :style="{ textAlign: column.align }"
+              >
+                {{ column.key === "status" ? statusLabel(row.status) : row[column.key] }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <FaECharts
         v-else-if="isChart(artifact)"
@@ -111,11 +111,21 @@
 
       <ul v-else-if="artifact.type === 'navigation'" class="agent-artifact__nav">
         <li v-for="item in artifact.data.items" :key="item.path">
-          <span class="agent-artifact__nav-main">
+          <ElIcon class="nav-icon"><Menu /></ElIcon
+          ><span class="agent-artifact__nav-main">
             <strong>{{ item.title }}</strong>
-            <small>{{ [item.subtitle, item.path].filter(Boolean).join(" · ") }}</small>
+            <small :title="item.path">{{
+              item.subtitle ? [item.subtitle, item.title].join(" / ") : item.reason || item.path
+            }}</small>
           </span>
-          <ElButton size="small" type="primary" plain @click="openPage(item.path)"> 打开 </ElButton>
+          <ElButton
+            size="small"
+            type="primary"
+            :disabled="!isLocal(item.path)"
+            @click="openPage(item.path)"
+          >
+            打开页面 <ElIcon><TopRight /></ElIcon>
+          </ElButton>
         </li>
       </ul>
 
@@ -123,15 +133,21 @@
       <p v-else class="agent-artifact__unsupported">
         暂不支持展示该产物类型（{{ artifact.type }}），请查看上方回答正文。
       </p>
-
-      <p v-if="artifactSource(artifact)" class="agent-artifact__source">
-        {{ artifactSource(artifact) }}
-      </p>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import {
+  CircleCheckFilled,
+  Menu,
+  TopRight,
+  Tickets,
+  DataAnalysis,
+  Calendar,
+  Flag,
+  Clock,
+} from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 import type { EChartsOption } from "@/plugins/echarts";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
@@ -146,8 +162,11 @@ withDefaults(defineProps<{ artifacts?: AgentArtifact[]; compact?: boolean }>(), 
 const router = useRouter();
 
 /** 跳转动作只消费后端下发的站内路径，前端不拼路由、不判断权限。 */
+function isLocal(path: string) {
+  return /^\/(?![/\\])/.test(path);
+}
 function openPage(path: string) {
-  if (!path.startsWith("/")) return;
+  if (!isLocal(path)) return;
   void router.push(path);
 }
 
@@ -158,18 +177,20 @@ function briefText(artifact: AgentArtifact) {
     .join("\n\n");
 }
 
-/** 产物来源：证据条数与规则/数据版本，便于回溯到证据册。 */
-function artifactSource(artifact: AgentArtifact) {
-  const parts: string[] = [];
-  if (artifact.evidence_ids?.length) parts.push(`依据 ${artifact.evidence_ids.length} 条证据`);
-  if (artifact.version && Object.keys(artifact.version).length) {
-    parts.push(
-      Object.entries(artifact.version)
-        .map(([key, value]) => `${key} ${value}`)
-        .join(" · ")
-    );
-  }
-  return parts.join(" · ");
+const evidenceColumns = [
+  { key: "metric", label: "指标" },
+  { key: "value", label: "数值", align: "right" },
+  { key: "unit", label: "单位" },
+  { key: "status", label: "核验" },
+  { key: "subject", label: "对象" },
+  { key: "period", label: "期间" },
+  { key: "evidence_id", label: "依据编号" },
+];
+function metricIcon(label: string) {
+  if (/逾期|超时/.test(label)) return Clock;
+  if (/到期|日期/.test(label)) return Calendar;
+  if (/优先|目标/.test(label)) return Flag;
+  return DataAnalysis;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -179,7 +200,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function statusLabel(status?: string) {
-  return STATUS_LABEL[status || ""] || "证据";
+  return STATUS_LABEL[status || ""] || status || "—";
 }
 
 function statusType(status?: string) {
@@ -205,19 +226,25 @@ function severityType(severity?: string) {
 function chartOptions(artifact: AgentArtifact): EChartsOption {
   const categories: string[] = artifact.data.categories ?? [];
   const series: { name: string; values: number[] }[] = artifact.data.series ?? [];
-  const isBar = artifact.type === "bar_chart";
+  const isBar = artifact.type === "bar_chart" || categories.length === 1;
   return {
     animation: false,
     grid: { left: 8, right: 16, top: series.length > 1 ? 36 : 20, bottom: 8, containLabel: true },
     tooltip: { trigger: "axis", renderMode: "richText" },
-    legend: { show: series.length > 1, top: 0, itemHeight: 8, textStyle: { fontSize: 11 } },
+    legend: {
+      type: "scroll",
+      show: series.length > 1,
+      top: 0,
+      itemHeight: 8,
+      textStyle: { fontSize: 12 },
+    },
     xAxis: {
       type: "category",
       data: categories,
       boundaryGap: isBar,
-      axisLabel: { hideOverlap: true, fontSize: 11 },
+      axisLabel: { hideOverlap: true, fontSize: 12 },
     },
-    yAxis: { type: "value", axisLabel: { fontSize: 11 } },
+    yAxis: { type: "value", axisLabel: { fontSize: 12 } },
     series: series.map((item) => ({
       name: item.name,
       type: isBar ? "bar" : "line",
@@ -236,19 +263,8 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   gap: var(--ai-gap-card);
 }
 
-.agent-artifact__details > summary {
-  padding: 2px 0;
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-regular);
-  cursor: pointer;
-}
-
 .agent-artifact {
   min-width: 0;
-  padding: var(--ai-pad-card);
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--ai-radius-card);
 }
 
 .agent-artifact__head {
@@ -266,100 +282,151 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   align-items: center;
 }
 
-.agent-artifact__source {
-  margin: 8px 0 0;
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-placeholder);
-  text-align: right;
-}
-
 .agent-artifact__head h5 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
   margin: 0;
-  font-size: var(--ai-font-title);
+  font-size: 14px;
   font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
+.agent-artifact__head h5 .el-icon {
+  font-size: 17px;
+  color: var(--el-color-primary);
+}
+
+.agent-artifact__head .el-tag--success {
+  --el-tag-text-color: color-mix(
+    in srgb,
+    var(--el-color-success) 47%,
+    var(--el-text-color-primary)
+  );
+
+  border: none;
+  border-radius: 8px;
+}
+
+.agent-artifact__head .el-tag .el-icon {
+  margin-right: 2px;
+  vertical-align: -1px;
+}
+
 .agent-metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ai-gap-card);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
-
-/* 与 AgentResultRenderer 同一口径：按结果容器宽度 1 / 2 / 4 列。 */
-@container (min-width: 300px) {
+@container (width < 260px) {
   .agent-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 }
-
-@container (min-width: 640px) {
+@container (width >= 624px) {
   .agent-metrics {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 .agent-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: var(--ai-pad-card);
-  background: var(--el-fill-color-lighter);
-  border-radius: var(--ai-radius-card);
+  --tone: #4785f5;
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  align-items: center;
+  padding: 10px;
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--tone) 3%, var(--el-bg-color)),
+    color-mix(in srgb, var(--tone) 9%, var(--el-bg-color))
+  );
+  border: 1px solid color-mix(in srgb, var(--tone) 12%, transparent);
+  border-radius: 10px;
+}
+
+.agent-metric:only-child {
+  grid-column: 1/-1;
+}
+
+.agent-metric:nth-child(4n + 2) {
+  --tone: #ed5565;
+}
+
+.agent-metric:nth-child(4n + 3) {
+  --tone: #e68b18;
+}
+
+.agent-metric:nth-child(4n) {
+  --tone: #9360e9;
+}
+
+.agent-metric__icon {
+  font-size: 18px;
+  color: var(--tone);
 }
 
 .agent-metric__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
+  font-size: var(--ai-font-body);
+}
+
+.agent-metric__value,
+.agent-metric__meta {
+  grid-column: 2;
+  overflow-wrap: anywhere;
 }
 
 .agent-metric__value {
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--ai-font-metric);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-title);
-  color: var(--el-text-color-primary);
-  white-space: nowrap;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.agent-metric__meta,
+.agent-metric__value small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-regular);
 }
 
 .agent-metric__value small {
-  margin-left: 4px;
-  font-size: var(--ai-font-meta);
-  font-weight: var(--font-weight-regular);
-  color: var(--el-text-color-secondary);
+  margin-left: 5px;
 }
 
-.agent-metric__meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-
-/* 宽表局部横向滚动，避免把对话容器撑开。 */
 .agent-table-scroll {
-  max-width: 100%;
   overflow-x: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
 }
 
-.agent-table-scroll :deep(.el-table) {
-  min-width: 520px;
-  font-size: var(--ai-font-table-body);
+.agent-artifact__table {
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+  border-collapse: collapse;
 }
 
-.agent-table-scroll :deep(th.el-table__cell) {
-  font-size: var(--ai-font-table-head);
-  font-weight: var(--font-weight-semibold);
+th,
+td {
+  padding: 6px 8px;
 }
 
-.agent-table-scroll :deep(td.el-table__cell) {
-  font-weight: var(--font-weight-regular);
+th {
+  font-weight: 600;
+  text-align: inherit;
+  background: var(--el-fill-color-light);
+}
+
+td {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+tbody tr:hover {
+  background: var(--el-fill-color-lighter);
 }
 
 .agent-artifact__list {
@@ -407,15 +474,45 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0;
+  padding: 10px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+}
+
+.agent-artifact__nav .el-button {
+  flex: none;
+  gap: 4px;
+  border-radius: 6px;
+}
+
+.agent-artifacts:has(.is-metric_cards) .agent-artifact__nav .el-button {
+  color: color-mix(in srgb, var(--brand-orange) 65%, var(--el-text-color-primary));
+  background: var(--brand-orange-soft);
+  border-color: transparent;
+}
+
+.agent-artifacts:has(.is-metric_cards) .agent-artifact__nav .el-button:hover {
+  background: color-mix(in srgb, var(--brand-orange) 18%, transparent);
 }
 
 .agent-artifact__nav li + li {
-  border-top: 1px dashed var(--el-border-color-lighter);
+  margin-top: 8px;
+}
+
+.nav-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 17px;
+  color: var(--brand-orange);
+  background: var(--brand-orange-soft);
+  border-radius: 10px;
 }
 
 .agent-artifact__nav-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -432,7 +529,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   text-overflow: ellipsis;
   font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .agent-artifact__unsupported {

@@ -5,6 +5,7 @@
 不以 0 或 PASS 冒充。
 """
 
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -234,6 +235,39 @@ class EvaluationReviewOut(BaseModel):
     elapsed_ms: int = 0
 
 
+# ==================== 初审意见 ====================
+
+
+class EvaluationInitialScoreInput(BaseModel):
+    """页面当前录入的初审分；只用于本次意见生成，不落库。"""
+
+    contract_target_id: int | None = None
+    index_name: str = Field(default="", max_length=500)
+    review_score: Decimal | None = Field(default=None, ge=-100, le=150)
+    review_note: str = Field(default="", max_length=2000)
+
+
+class EvaluationInitialOpinionRequest(EvaluationAiQuery):
+    scores: list[EvaluationInitialScoreInput] = Field(
+        default_factory=list, max_length=200, description="页面未保存的初审分；空表示按已保存数据"
+    )
+
+
+class EvaluationInitialOpinionOut(BaseModel):
+    """初审意见草稿：确定性核查事实 + 可选快模型改写；只读、不保存、不审批。"""
+
+    period_code: str = ""
+    dept_id: int
+    dept_name: str = ""
+    opinion: str = ""
+    draft: str = ""
+    basis: list[str] = Field(default_factory=list)
+    model: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    generated_at: str = ""
+    elapsed_ms: int = 0
+
+
 # ==================== 评分差异 ====================
 
 
@@ -319,6 +353,9 @@ __all__ = [
     "EvaluationEvidenceOut",
     "EvaluationEvidenceRef",
     "EvaluationEvidenceRow",
+    "EvaluationInitialOpinionOut",
+    "EvaluationInitialOpinionRequest",
+    "EvaluationInitialScoreInput",
     "EvaluationReviewOut",
     "EvaluationReviewRequest",
     "EvaluationRuleResult",

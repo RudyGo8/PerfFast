@@ -206,7 +206,7 @@ def test_fast_navigation_runs_without_model_and_emits_artifact(monkeypatch):
     assert [item["type"] for item in result["artifacts"]] == ["navigation"]
     assert result["trace"]["plan_mode"] == "fast"
     assert result["trace"]["grounding"] == "deterministic"
-    assert result["trace"]["agents"] == ["manager"]
+    assert result["trace"]["agents"] == ["manager", "navigator"]
 
 
 def test_navigation_artifact_only_from_successful_payload():

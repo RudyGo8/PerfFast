@@ -216,6 +216,39 @@ class ProfileService:
     # ── 推荐上下文读取 ──
 
     @classmethod
+    async def retrieve_dept(
+        cls,
+        db: AsyncSession,
+        access: KnowledgeAccess,
+        dept_id: int | None,
+        *,
+        limit: int = 3,
+    ) -> list[dict]:
+        """读取目标部门的有效档案；不依赖关键词，供智约在空关键词时继承部门职责。"""
+        if dept_id is None:
+            return []
+        rows = list(
+            (
+                await db.scalars(
+                    select(ProfileModel)
+                    .where(
+                        *_active_condition(_now()),
+                        ProfileModel.scope_type == SCOPE_DEPT,
+                        ProfileModel.dept_id == dept_id,
+                    )
+                    .order_by(ProfileModel.updated_time.desc())
+                    .limit(RETRIEVE_SCAN_LIMIT)
+                )
+            ).all()
+        )
+        visible = [
+            row
+            for row in rows
+            if access.is_admin or set(row.required_permissions or []).issubset(access.permissions)
+        ]
+        return [_summary(row, 0, {}) for row in visible[: max(1, limit)]]
+
+    @classmethod
     async def retrieve(
         cls,
         db: AsyncSession,
@@ -300,4 +333,8 @@ def _summary(row: ProfileModel, score: float, query_terms: dict[str, float]) -> 
         "version": row.version,
         "score": round(score, 4),
         "matched": matched,
+        # 推荐引擎按该文本计算词项命中；空关键词的部门档案用职责摘要兜底。
+        "text": " ".join(item["text"] for item in matched)[: SNIPPET_CHARS * 2]
+        if matched
+        else profile_text(row)[: SNIPPET_CHARS * 3],
     }

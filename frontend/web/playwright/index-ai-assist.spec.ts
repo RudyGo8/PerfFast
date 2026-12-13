@@ -108,7 +108,7 @@ test.describe("P4.2.1 AI 辅助填写", () => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
     await injectAuth(page);
     const dialog = await openCreateDialog(page);
-    const panel = dialog.locator(".index-ai-assist");
+    const panel = dialog.locator(".ai-draft-assist");
     await expect(panel).toBeVisible();
     const fields = dialog.locator(".el-form-item__label");
     await expect(fields).toHaveText([
@@ -120,7 +120,7 @@ test.describe("P4.2.1 AI 辅助填写", () => {
       /取数源/,
     ]);
     await expect(dialog.locator(".el-dialog__footer").getByRole("button")).toHaveText([
-      "AI 语义查重",
+      /智标查重/,
       "取消",
       "提交新增审批",
     ]);
@@ -131,12 +131,12 @@ test.describe("P4.2.1 AI 辅助填写", () => {
     await expect(sourceField).toBeInViewport({ ratio: 1 });
     await input.fill("我想衡量研发部门的项目交付效率，要求按季度统计按时交付的项目占比");
     await panel.getByRole("button", { name: "AI 推荐填充" }).click();
-    await expect(panel.locator(".index-ai-assist__result")).toBeVisible();
+    await expect(panel.locator(".ai-draft-assist__result")).toBeVisible();
 
     const nameInput = dialog.locator('input[placeholder="请输入规范的指标名称"]');
     // 生成不直接改写表单，先给字段建议。
     await expect(nameInput).toHaveValue("");
-    const nameRow = panel.locator(".index-ai-adopt__item").filter({ hasText: "指标名称" });
+    const nameRow = panel.locator(".ai-draft-adopt__item").filter({ hasText: "指标名称" });
     await expect(nameRow).toContainText("研发项目按时交付率");
 
     await panel.getByRole("button", { name: "全部采纳" }).click();
@@ -150,16 +150,16 @@ test.describe("P4.2.1 AI 辅助填写", () => {
     test.skip(test.info().project.name !== "operations", "页面验收只需要跑一次");
     await injectAuth(page);
     const dialog = await openCreateDialog(page);
-    const panel = dialog.locator(".index-ai-assist");
+    const panel = dialog.locator(".ai-draft-assist");
     const nameInput = dialog.locator('input[placeholder="请输入规范的指标名称"]');
     await nameInput.fill("我手工填写的指标名称");
     await panel.getByRole("textbox").fill("衡量研发部门项目按时交付的比例");
     await panel.getByRole("button", { name: "AI 推荐填充" }).click();
 
     // 生成失败也不影响表单；成功时同样只给建议。
-    await expect(panel.locator(".index-ai-assist__result")).toBeVisible();
+    await expect(panel.locator(".ai-draft-assist__result")).toBeVisible();
     await expect(nameInput).toHaveValue("我手工填写的指标名称");
-    const nameRow = panel.locator(".index-ai-adopt__item").filter({ hasText: "指标名称" });
+    const nameRow = panel.locator(".ai-draft-adopt__item").filter({ hasText: "指标名称" });
     await expect(nameRow).toContainText("已手动编辑，保留");
 
     await panel.getByRole("button", { name: "全部采纳" }).click();

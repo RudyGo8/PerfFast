@@ -10,7 +10,11 @@
     />
     <div v-else class="agent-chat__messages is-empty">
       <div class="agent-chat__welcome">
-        <AgentAvatar class="agent-chat__welcome-avatar" :scene="scene" />
+        <AgentAvatar
+          :size="scene === 'assistant' ? undefined : 30"
+          class="agent-chat__welcome-avatar"
+          :scene="scene"
+        />
         <h2>我们从哪里开始？</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
         <div v-if="channel.suggestions.length" class="agent-chat__suggestions">

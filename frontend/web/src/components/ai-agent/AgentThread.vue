@@ -12,7 +12,8 @@
       <template v-for="message in messages" :key="message.id">
         <div v-if="message.role === 'user'" class="agent-thread__question">
           <div class="agent-chat__user">
-            {{ message.content }}
+            <ElIcon class="agent-thread__sender" aria-hidden="true"><User /></ElIcon>
+            <span>{{ message.content }}</span>
             <div
               v-if="message.question && message === messages.at(-1)"
               class="agent-thread__resend"
@@ -23,44 +24,46 @@
               >
             </div>
           </div>
-          <ElAvatar class="agent-thread__avatar" :size="30" :src="user.info.avatar || undefined">
-            {{ initial }}
-          </ElAvatar>
         </div>
         <article v-else class="agent-chat__assistant">
-          <AgentAvatar class="agent-thread__avatar" :scene="scene" :state="message.state" />
           <div class="agent-thread__answer">
-            <AgentTrace :message="message" />
-            <FaMarkdownRenderer
-              v-if="message.content"
-              :content="message.content"
-              class="agent-chat__markdown"
-            />
-            <AgentResultRenderer
-              v-if="
-                message.artifacts?.length ||
-                message.evidence?.length ||
-                message.verification?.length ||
-                message.knowledge?.length
-              "
-              :compact="compact"
-              :collapse-details="collapseDetails"
-              :focus-artifacts="focusArtifacts"
-              :question="message.question"
-              :pending="message.pending"
-              :evidence="message.evidence"
-              :verification="message.verification"
-              :knowledge="message.knowledge"
-              :artifacts="message.artifacts"
-            />
+            <AgentTrace :message="message" :focus-artifacts="focusArtifacts">
+              <template #avatar>
+                <AgentAvatar
+                  :size="scene === 'floating' || scene === 'assistant' ? 32 : 30"
+                  class="agent-thread__avatar"
+                  :scene="scene"
+                  :agent="messageAgent(message)"
+                  :state="message.state"
+                />
+              </template>
+              <template #default="{ body }">
+                <FaMarkdownRenderer v-if="body" :content="body" class="agent-chat__markdown" />
+              </template>
+              <template #result
+                ><AgentResultRenderer
+                  v-if="
+                    message.artifacts?.length ||
+                    message.evidence?.length ||
+                    message.verification?.length ||
+                    message.knowledge?.length
+                  "
+                  :compact="compact"
+                  :collapse-details="collapseDetails"
+                  :focus-artifacts="focusArtifacts"
+                  :question="message.question"
+                  :pending="message.pending"
+                  :evidence="message.evidence"
+                  :verification="message.verification"
+                  :knowledge="message.knowledge"
+                  :artifacts="message.artifacts"
+                /> </template
+            ></AgentTrace>
             <div v-if="!message.pending" class="agent-chat__message-actions">
-              <!-- 默认只展示入口视角的完成状态，执行智能体身份放在 Trace 里。 -->
-              <span v-if="message.content && !message.error" class="agent-chat__done">{{
-                doneLabel
-              }}</span>
               <span v-if="message.content" title="复制回答"
                 ><FaCopyButton :text="message.content"
-              /></span>
+                  ><ElIcon aria-label="复制回答"><DocumentCopy /></ElIcon></FaCopyButton
+              ></span>
               <span v-if="message.error" role="status" :class="{ 'is-error': !message.stopped }">{{
                 message.error
               }}</span>
@@ -83,14 +86,15 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useAgentStore, useUserStore, type AgentChatMessage } from "@stores";
+import { useAgentStore, type AgentChatMessage } from "@stores";
+import { User, DocumentCopy } from "@element-plus/icons-vue";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import FaMarkdownRenderer from "@/components/display/fa-markdown-renderer/index.vue";
 import AgentAvatar from "./AgentAvatar.vue";
 import AgentTrace from "./AgentTrace.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import type { AgentScene } from "./context";
-import { sceneMeta } from "./scenes";
+import { resolveRunIdentity } from "./identity";
 
 const props = defineProps<{
   scene: AgentScene;
@@ -104,11 +108,18 @@ const store = useAgentStore();
 const channel = computed(() => store.channel(props.scene));
 const messages = computed(() => channel.value.messages);
 const busy = computed(() => channel.value.busy);
-const doneLabel = computed(() => sceneMeta(props.scene).doneLabel);
-const user = useUserStore();
-const initial = computed(
-  () => Array.from((user.info.name || user.info.username || "我").trim())[0]
-);
+// 回答头像按真实执行主体取，不把专业 Agent 的回答统一归给智汇；完成状态由 Trace 展示。
+function messageIdentity(message: AgentChatMessage) {
+  return resolveRunIdentity({
+    agents: message.trace?.agents,
+    tasks: message.tasks,
+    steps: message.steps,
+  });
+}
+
+function messageAgent(message: AgentChatMessage) {
+  return messageIdentity(message).primary;
+}
 const scroller = ref<HTMLElement>();
 const thread = ref<HTMLElement>();
 let follow = true;
@@ -134,11 +145,15 @@ function trackScroll() {
 function scrollToEnd() {
   const el = scroller.value;
   if (!el || !follow) return;
-  // 产物在正文之后。跟随正文末行，防止长表格把正在生成的回答挤出视口。
-  const result = thread.value?.lastElementChild?.querySelector(".agent-result");
-  if (result) {
-    const top = result.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
-    el.scrollTop = Math.max(0, top - el.clientHeight + Math.min(el.clientHeight / 3, 160));
+  // 长表格和图表不应把本轮结论推离视口。正文很长时仍跟随最后一行。
+  const answer = thread.value?.lastElementChild;
+  const result = answer?.querySelector(".agent-result");
+  if (answer && result) {
+    const origin = el.getBoundingClientRect().top - el.scrollTop;
+    const start = answer.getBoundingClientRect().top - origin - 12;
+    const bodyEnd = result.getBoundingClientRect().top - origin;
+    const preview = Math.min(el.clientHeight / 3, 160);
+    el.scrollTop = Math.max(0, start, bodyEnd - el.clientHeight + preview);
   } else el.scrollTop = el.scrollHeight;
   autoTop = el.scrollTop;
 }
@@ -150,6 +165,8 @@ onMounted(() => {
   scrollToEnd();
 });
 onBeforeUnmount(() => observer?.disconnect());
+// 最后一帧可能只更新状态，不改变内容高度。
+watch(() => messages.value.at(-1)?.pending, scrollToEnd, { flush: "post" });
 watch(
   () => messages.value.at(-1)?.id,
   () => {
@@ -162,7 +179,7 @@ watch(
 
 <style scoped>
 .agent-chat__messages {
-  --avatar-size: 30px;
+  --avatar-size: 32px;
 
   flex: 1 1 auto;
   min-height: 0;
@@ -174,15 +191,14 @@ watch(
 }
 
 .agent-chat__messages.is-compact {
-  --avatar-size: 30px;
-
-  padding: 10px 12px;
+  padding: 16px;
   scrollbar-gutter: auto;
 }
 
 .agent-thread {
   max-width: 960px;
   margin-inline: auto;
+  container-type: inline-size;
   font-size: var(--ai-font-body);
   line-height: var(--ai-line-body);
   color: var(--el-text-color-primary);
@@ -212,20 +228,26 @@ watch(
   height: var(--avatar-size);
 }
 
-.el-avatar.agent-thread__avatar {
-  color: var(--el-text-color-regular);
-  background: var(--el-fill-color-dark);
+.agent-chat__user {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 10px;
+  max-width: 90%;
+  padding: 9px 13px;
+  white-space: pre-wrap;
+  background: color-mix(in srgb, var(--brand-orange) 9%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, var(--brand-orange) 15%, transparent);
+  border-radius: 12px;
 }
 
-.agent-chat__user {
-  max-width: 84%;
-  padding: 6px 13px;
-  white-space: pre-wrap;
-  background: var(--el-fill-color-light);
-  border-radius: 14px 4px 14px 14px;
+.agent-thread__sender {
+  margin-top: 3px;
+  font-size: 17px;
+  color: var(--brand-orange);
 }
 
 .agent-thread__resend {
+  grid-column: 2;
   font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
@@ -235,7 +257,7 @@ watch(
 }
 
 .is-compact .agent-thread__question {
-  margin-bottom: 12px;
+  margin-bottom: 20px;
 }
 
 .is-compact .agent-chat__assistant:not(:last-child) {
@@ -248,6 +270,12 @@ watch(
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
+}
+
+@container (width >= 370px) {
+  .agent-thread__answer > :not(.agent-byline) {
+    margin-inline-start: 24px;
+  }
 }
 
 .agent-chat__markdown.markdown-content {
@@ -280,11 +308,6 @@ watch(
   overflow-wrap: anywhere;
 }
 
-.agent-chat__done {
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-placeholder);
-}
-
 .agent-chat__message-actions {
   display: flex;
   flex-wrap: wrap;
@@ -296,6 +319,7 @@ watch(
 
 .agent-chat__message-actions :deep(.el-button) {
   padding: 4px;
+  font-size: 16px;
   color: var(--el-text-color-regular);
 }
 

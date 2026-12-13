@@ -225,13 +225,16 @@ test.describe("P3 AI 交互体系", () => {
     await page.locator(".agent-chat__composer textarea").fill("本月销售额是多少？");
     await page.getByRole("button", { name: "发送" }).click();
 
-    await expect(page.locator(".agent-chat__assistant")).toContainText("根据已核验证据", {
-      timeout: 20_000,
-    });
     await expect(page.locator(".agent-metric").first()).toContainText("销售额");
     await expect(page.locator(".agent-metrics")).toContainText("150");
     await expect(page.locator(".agent-chart")).toBeVisible();
-    await expect(page.locator(".agent-trace")).toContainText("执行过程");
+    await expect(page.locator(".agent-chat__assistant .agent-chat__markdown")).toHaveCount(0);
+    await expect(page.locator(".agent-trace summary").first()).toContainText("执行详情");
+    await expect(page.locator(".agent-trace__steps")).toBeHidden();
+    await page.locator(".agent-trace summary").first().click();
+    await expect(page.locator(".agent-trace__steps")).toBeVisible();
+    await page.locator(".agent-trace summary").first().click();
+    await expect(page.locator(".agent-result__details:not([open])")).toBeVisible();
     await expect(page.locator(".agent-knowledge")).toContainText("经营口径.pdf");
     // 等本轮结束后再截图，避免停留在「正在分析」的瞬时状态。
     await expect(page.locator(".agent-trace__live")).toHaveCount(0);
@@ -255,7 +258,8 @@ test.describe("P3 AI 交互体系", () => {
     await launcher.click();
     const floating = page.getByTestId("agent-floating");
     await expect(floating).toBeVisible();
-    await expect(floating).toContainText("AI 智能分析");
+    await expect(floating.getByRole("heading", { name: "智汇 · 全局助手" })).toBeVisible();
+    await expect(floating.getByTestId("open-full-assistant")).toBeVisible();
     await expect(page.getByTestId("agent-dock")).toBeVisible();
     await page.screenshot({ path: join(SHOT_DIR, "02-floating-assistant.png") });
 
@@ -265,6 +269,29 @@ test.describe("P3 AI 交互体系", () => {
     await expect(launcher).toBeVisible();
     await launcher.click();
     await expect(floating).toBeVisible();
+
+    const thread = floating.locator(".agent-chat__messages");
+    const input = floating.locator("textarea");
+    for (let i = 1; i <= 5; i++) {
+      await input.fill("本月销售额是多少？");
+      await input.press("Enter");
+      await expect(thread.locator(".agent-chart")).toHaveCount(i);
+      await expect(floating.getByRole("button", { name: "发送" })).toBeVisible();
+    }
+    const header = floating.locator("header.ai-head");
+    const footer = floating.locator(".ai-composer");
+    const top = await header.boundingBox();
+    const bottom = await footer.boundingBox();
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await thread.evaluate((el) => el.scrollTo(0, 0));
+    await expect(thread.locator(".agent-thread__question").first()).toBeInViewport();
+    expect(await header.boundingBox()).toEqual(top);
+    expect(await footer.boundingBox()).toEqual(bottom);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(floating).toBeInViewport();
+    await expect.poll(() => thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await input.fill("第一行\n第二行\n第三行");
+    await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(48);
   });
 
   test("会话列表与后台任务页面", async ({ page }) => {

@@ -185,37 +185,96 @@
 
           <div class="ai-box">
             <div class="ai-box-title">
-              <span class="inline-flex items-center gap-1">
+              <button
+                type="button"
+                class="ai-box-trigger"
+                :aria-expanded="aiExpanded"
+                :aria-label="
+                  aiExpanded
+                    ? t('module_perf.initialReview.aiCollapse')
+                    : t('module_perf.initialReview.aiExpand')
+                "
+                @click="aiExpanded = !aiExpanded"
+              >
                 <AgentAvatar
                   scene="evaluation"
                   :size="30"
                   :state="requestState(aiLoading, aiFailed, !!aiReview)"
                 />
-                {{ t("module_perf.initialReview.aiTitle") }}</span
-              >
-              <ElButton size="small" :loading="aiLoading" @click="openAiReview">
-                {{ t("module_perf.initialReview.aiRefresh") }}
-              </ElButton>
-            </div>
-            <template v-if="aiReview">
-              <AiRuleList v-if="aiFindings.length" :items="aiFindings" compact>
-                <template #action="{ item }">
-                  <ElButton
-                    v-if="activeGroup.audit_status === 'pending' || modifyMode"
-                    link
-                    type="primary"
-                    size="small"
-                    @click="appendOpinion(item)"
-                  >
-                    {{ t("module_perf.initialReview.aiApply") }}
-                  </ElButton>
-                </template>
-              </AiRuleList>
-              <div v-else class="ai-ok">
-                ✓ {{ t("module_perf.initialReview.aiNoFindingsPass") }}
+                <span>{{ t("module_perf.initialReview.aiTitle") }}</span>
+                <ElTag v-if="aiTag" size="small" :type="aiTag.type" effect="plain">
+                  {{ aiTag.text }}
+                </ElTag>
+                <ElIcon class="ai-box-chevron" :class="{ 'is-open': aiExpanded }">
+                  <ArrowDown />
+                </ElIcon>
+              </button>
+              <div class="ai-box-actions">
+                <ElButton
+                  v-if="canScore"
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="opinionLoading"
+                  @click.stop="generateInitialOpinion"
+                >
+                  {{ t("module_perf.initialReview.aiGenerate") }}
+                </ElButton>
+                <ElButton size="small" :loading="aiLoading" @click.stop="openAiReview">
+                  {{ t("module_perf.initialReview.aiRefresh") }}
+                </ElButton>
               </div>
-            </template>
-            <div v-else class="ai-empty">{{ t("module_perf.initialReview.aiEmpty") }}</div>
+            </div>
+            <div v-show="aiExpanded" class="ai-box-body">
+              <template v-if="aiReview">
+                <AiRuleList v-if="aiFindings.length" :items="aiFindings" compact>
+                  <template #action="{ item }">
+                    <ElButton
+                      v-if="canScore"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="appendOpinion(item)"
+                    >
+                      {{ t("module_perf.initialReview.aiApply") }}
+                    </ElButton>
+                  </template>
+                </AiRuleList>
+                <div v-else class="ai-ok">
+                  ✓ {{ t("module_perf.initialReview.aiNoFindingsPass") }}
+                </div>
+              </template>
+              <div v-else class="ai-empty">{{ t("module_perf.initialReview.aiEmpty") }}</div>
+
+              <ElAlert
+                v-if="opinionError"
+                class="mt-2"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="opinionError"
+              />
+              <ElAlert
+                v-if="aiOpinion?.warnings.length"
+                class="mt-2"
+                type="warning"
+                :closable="false"
+                show-icon
+                :title="aiOpinion.warnings.join('；')"
+              />
+              <div v-if="opinionSnapshot !== null" class="ai-opinion-status">
+                <span>{{ t("module_perf.initialReview.aiFilled") }}</span>
+                <ElTag v-if="aiOpinion?.model" size="small" type="info" effect="plain">
+                  {{ aiOpinion.model }}
+                </ElTag>
+                <ElButton link type="warning" size="small" @click="undoInitialOpinion">
+                  {{ t("module_perf.initialReview.aiUndo") }}
+                </ElButton>
+              </div>
+              <div v-if="opinionBasis.length" class="ai-opinion-basis">
+                {{ t("module_perf.initialReview.aiBasis") }}：{{ opinionBasis.join("；") }}
+              </div>
+            </div>
           </div>
 
           <div class="section-title">
@@ -525,6 +584,11 @@
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useDebounceFn } from "@vueuse/core";
+import { useAuth } from "@/hooks/core/useAuth";
+import { confirmAction } from "@/hooks/core/useConfirm";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { requestState } from "@/components/ai-agent/state";
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
@@ -542,7 +606,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { Document } from "@element-plus/icons-vue";
+import { ArrowDown, Document } from "@element-plus/icons-vue";
 import { formatToDateTime } from "@utils";
 import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
@@ -552,7 +616,7 @@ import PerfReviewAPI, {
   type PerfSelfEvalHistory,
   type InitialReviewStatus,
 } from "@/api/module_perf/review";
-import type { EvaluationReview } from "@/api/module_perf/evaluation-ai";
+import type { EvaluationInitialOpinion, EvaluationReview } from "@/api/module_perf/evaluation-ai";
 import type { ContractAiRule } from "@/api/module_perf/contract-ai";
 import PerfEvaluationAiAPI from "@/api/module_perf/evaluation-ai";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
@@ -616,6 +680,11 @@ const aiFailed = ref(false);
 const aiLoading = ref(false);
 const aiReview = ref<EvaluationReview | null>(null);
 const aiReviewed = ref(new Set<number>());
+const aiExpanded = ref(false);
+const aiOpinion = ref<EvaluationInitialOpinion | null>(null);
+const opinionLoading = ref(false);
+const opinionError = ref("");
+const opinionSnapshot = ref<string | null>(null);
 
 const canWrite = computed(() => hasAuth("module_perf:review:approve"));
 const activeGroup = computed(() =>
@@ -645,6 +714,29 @@ const totalScore = computed(() =>
 const aiFindings = computed(() =>
   (aiReview.value?.rules ?? []).filter((rule) => rule.status !== "pass")
 );
+const aiTag = computed<{
+  type: "success" | "warning" | "danger";
+  text: string;
+} | null>(() => {
+  const summary = aiReview.value?.summary;
+  if (!summary) return null;
+  const fail = Number(summary.fail ?? 0);
+  const warn = Number(summary.warn ?? 0);
+  if (fail) {
+    return {
+      type: "danger",
+      text: t("module_perf.initialReview.aiTagFail", { count: fail }),
+    };
+  }
+  if (warn) {
+    return {
+      type: "warning",
+      text: t("module_perf.initialReview.aiTagWarn", { count: warn }),
+    };
+  }
+  return { type: "success", text: t("module_perf.initialReview.aiTagPass") };
+});
+const opinionBasis = computed(() => aiOpinion.value?.basis ?? []);
 const statCards = computed(() => [
   {
     key: "pending",
@@ -924,6 +1016,8 @@ let reviewSeq = 0;
 watch(activeGroup, () => {
   aiVisible.value = false;
   aiReview.value = null;
+  aiExpanded.value = false;
+  resetInitialOpinion();
   void loadAiReview(false);
 });
 
@@ -956,6 +1050,62 @@ async function loadAiReview(showDialog: boolean) {
 
 function openAiReview() {
   void loadAiReview(true);
+}
+
+function resetInitialOpinion() {
+  aiOpinion.value = null;
+  opinionSnapshot.value = null;
+  opinionError.value = "";
+}
+
+// AI 初审意见：只填充本页总初审意见框，不保存、不提交、不改评分。
+async function generateInitialOpinion() {
+  const group = activeGroup.value;
+  if (!group || opinionLoading.value || !canScore.value) return;
+  if (auditComment.value.trim()) {
+    try {
+      await confirmAction(t("module_perf.initialReview.aiOverwriteConfirm"));
+    } catch {
+      return;
+    }
+  }
+  opinionLoading.value = true;
+  opinionError.value = "";
+  const previous = auditComment.value;
+  try {
+    const res = await PerfEvaluationAiAPI.initialOpinion({
+      period_code: group.period_code,
+      dept_id: group.dept_id,
+      // 页面当前录入但未保存的初审分随请求发送，后端只用于本次意见，不落库。
+      scores: group.items.map((item) => ({
+        contract_target_id: item.contract_target_id,
+        index_name: item.index_name,
+        review_score: item.review_score,
+        review_note: item.review_note,
+      })),
+    });
+    if (activeGroup.value !== group) return;
+    const data = res.data.data;
+    aiOpinion.value = data;
+    opinionSnapshot.value = previous;
+    auditComment.value = data.opinion;
+    aiExpanded.value = true;
+    ElMessage.success(t("module_perf.initialReview.aiFilled"));
+  } catch (exc: any) {
+    if (activeGroup.value === group) {
+      opinionError.value = exc?.message || t("module_perf.initialReview.aiGenerateFailed");
+    }
+  } finally {
+    opinionLoading.value = false;
+  }
+}
+
+function undoInitialOpinion() {
+  if (opinionSnapshot.value === null) return;
+  auditComment.value = opinionSnapshot.value;
+  opinionSnapshot.value = null;
+  aiOpinion.value = null;
+  ElMessage.success(t("module_perf.initialReview.aiUndoDone"));
 }
 
 onMounted(async () => {
@@ -1164,9 +1314,62 @@ watch(keyword, () => {
   gap: 8px;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
   font-size: var(--font-size-data);
   font-weight: 600;
+}
+
+.ai-box-trigger {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.ai-box-trigger:focus-visible {
+  outline: 2px solid var(--review-blue);
+  outline-offset: 2px;
+}
+
+.ai-box-chevron {
+  color: var(--el-text-color-secondary, #909399);
+  transition: transform 0.18s ease;
+}
+
+.ai-box-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.ai-box-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ai-box-body {
+  padding-top: 10px;
+}
+
+.ai-opinion-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: var(--font-size-caption);
+  color: var(--review-green);
+}
+
+.ai-opinion-basis {
+  margin-top: 4px;
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  color: var(--el-text-color-secondary, #909399);
 }
 
 .ai-ok {

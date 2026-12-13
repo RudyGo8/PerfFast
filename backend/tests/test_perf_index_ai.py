@@ -174,7 +174,7 @@ async def test_draft_falls_back_to_library_when_model_unavailable(monkeypatch):
             warnings=[],
         )
 
-    async def no_model(_db):
+    async def no_model(*_args, **_kwargs):
         raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(advisor, "recommend", fake_recommend)
@@ -184,6 +184,72 @@ async def test_draft_falls_back_to_library_when_model_unavailable(monkeypatch):
     assert result.draft.name == "AI建设与成果"
     assert result.draft.source_dept_id == 22
     assert result.warnings
+
+
+async def test_draft_uses_fast_model_once_and_light_context(monkeypatch):
+    from app.modules.perf.index_ai import service as service_module
+    from app.modules.perf.index_ai.schema import (
+        IndexDraftRequest,
+        IndexDraftReview,
+        IndexRecommendation,
+        IndexRecommendOut,
+    )
+
+    advisor = _service()
+    captured: dict[str, object] = {"calls": 0}
+
+    async def fake_recommend(data, **_kwargs):
+        captured["request"] = data
+        return IndexRecommendOut(
+            scope={"dept_id": 22, "dept_name": "AI创新中心", "period_code": "26H2"},
+            recommendations=[
+                IndexRecommendation(
+                    id=5,
+                    name="AI建设与成果",
+                    index_type="业务指标",
+                    category="通用业务",
+                    attribute="权重指标",
+                    definition="衡量部门AI应用成果产出量",
+                    score=8.5,
+                )
+            ],
+            warnings=[],
+        )
+
+    async def fake_model(_db, purpose="main", **_kwargs):
+        captured["purpose"] = purpose
+        return SimpleNamespace(), "fast-model"
+
+    async def fake_call(*_args, **_kwargs):
+        captured["calls"] = int(captured["calls"]) + 1
+        return IndexDraftReview(
+            name="AI应用成果",
+            index_type="业务指标",
+            category="通用业务",
+            attribute="权重指标",
+            definition="衡量AI应用成果产出量",
+            source_dept_name="交付计划履约中心",
+        )
+
+    async def noop_release(_db):
+        return None
+
+    monkeypatch.setattr(advisor, "recommend", fake_recommend)
+    monkeypatch.setattr(service_module, "load_chat_model", fake_model)
+    monkeypatch.setattr(service_module, "budgeted_call", fake_call)
+    monkeypatch.setattr(service_module, "release_db_session", noop_release)
+    result = await advisor.generate_draft(
+        IndexDraftRequest(description="衡量AI应用成果", source_depts=["交付计划履约中心"])
+    )
+
+    request = captured["request"]
+    assert request.semantic is True
+    assert request.include_memory is False
+    assert request.include_knowledge is False
+    assert captured["purpose"] == "fast"
+    assert captured["calls"] == 1
+    assert result.model == "fast-model"
+    assert result.timings.total_ms >= 0
 
 
 def test_evidence_book_verifies_recommendation_fact():
@@ -225,7 +291,7 @@ async def test_duplicates_uses_real_vector_score_and_evidence(monkeypatch):
             )
         ]
 
-    async def no_model(_db):
+    async def no_model(*_args, **_kwargs):
         raise RuntimeError("model unavailable")
 
     import app.modules.perf.index.library_service as library_module
@@ -265,7 +331,7 @@ async def test_duplicates_falls_back_to_keyword_without_fake_similarity(monkeypa
 
         return PageResultSchema(page_no=1, page_size=8, total=1, has_next=False, items=[item])
 
-    async def no_model(_db):
+    async def no_model(*_args, **_kwargs):
         raise RuntimeError("model unavailable")
 
     import app.modules.perf.index.library_service as library_module

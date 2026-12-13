@@ -3,6 +3,7 @@
     class="agent-ai-avatar"
     :class="[
       `is-${scene}`,
+      `is-agent-${identity}`,
       {
         'is-complete': smiling,
         'is-running': isAgentRunning(state),
@@ -178,14 +179,17 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onDeactivated, ref, useId, watch } from "vue";
+import { computed, onActivated, onDeactivated, ref, useId, watch } from "vue";
 import type { AgentScene } from "./context";
+import { sceneMeta, type AgentIdentity } from "./scenes";
 import { isAgentRunning, type AgentState } from "./state";
 
 defineOptions({ name: "AgentAvatar" });
 const props = withDefaults(
   defineProps<{
     scene?: AgentScene;
+    /** 真实执行身份；不传时按入口归属的 Agent 取色，传了则覆盖入口场景。 */
+    agent?: AgentIdentity;
     state?: AgentState;
     /** 未指定时填充已有头像容器。 */
     size?: number;
@@ -193,6 +197,7 @@ const props = withDefaults(
   }>(),
   { state: "idle", scene: "floating" }
 );
+const identity = computed<AgentIdentity>(() => props.agent ?? sceneMeta(props.scene).agent);
 
 // 只响应当前实例观察到的运行 → 成功边沿，历史回放和重新挂载不触发。
 const smiling = ref(false);
@@ -252,12 +257,12 @@ const auraId = `agent-ai-aura-${uid}`;
 </script>
 
 <style scoped>
-/* 默认场景 floating；其余场景只覆盖深/中/浅三档基色，角色色全部由基色派生。
-   三档颜色统一取 styles/core/_brand.scss 的 --ai-avatar-* Token，组件内不再写死。 */
+/* 颜色只按 Agent 身份覆盖深/中/浅三档，入口场景不参与取色。
+   三档颜色统一取 styles/core/_brand.scss 的 --ai-agent-* Token，组件内不再写死。 */
 .agent-ai-avatar {
-  --agent-ai-deep: var(--ai-avatar-floating-deep);
-  --agent-ai-mid: var(--ai-avatar-floating-mid);
-  --agent-ai-light: var(--ai-avatar-floating-light);
+  --agent-ai-deep: var(--ai-agent-manager-deep);
+  --agent-ai-mid: var(--ai-agent-manager-mid);
+  --agent-ai-light: var(--ai-agent-manager-light);
 
   /* 玻璃球保持浅 → 中的通透感，深色留给描边与五官 */
   --agent-ai-glass-top: var(--agent-ai-light);
@@ -281,53 +286,52 @@ const auraId = `agent-ai-aura-${uid}`;
   isolation: isolate;
 }
 
-.agent-ai-avatar.is-assistant {
-  --agent-ai-deep: var(--ai-avatar-assistant-deep);
-  --agent-ai-mid: var(--ai-avatar-assistant-mid);
-  --agent-ai-light: var(--ai-avatar-assistant-light);
+.agent-ai-avatar.is-agent-manager {
+  --agent-ai-deep: var(--ai-agent-manager-deep);
+  --agent-ai-mid: var(--ai-agent-manager-mid);
+  --agent-ai-light: var(--ai-agent-manager-light);
 }
 
-.agent-ai-avatar.is-workbench {
-  --agent-ai-deep: var(--ai-avatar-workbench-deep);
-  --agent-ai-mid: var(--ai-avatar-workbench-mid);
-  --agent-ai-light: var(--ai-avatar-workbench-light);
+.agent-ai-avatar.is-agent-knowledge {
+  --agent-ai-deep: var(--ai-agent-knowledge-deep);
+  --agent-ai-mid: var(--ai-agent-knowledge-mid);
+  --agent-ai-light: var(--ai-agent-knowledge-light);
 }
 
-.agent-ai-avatar.is-embedded {
-  --agent-ai-deep: var(--ai-avatar-embedded-deep);
-  --agent-ai-mid: var(--ai-avatar-embedded-mid);
-  --agent-ai-light: var(--ai-avatar-embedded-light);
+.agent-ai-avatar.is-agent-index {
+  --agent-ai-deep: var(--ai-agent-index-deep);
+  --agent-ai-mid: var(--ai-agent-index-mid);
+  --agent-ai-light: var(--ai-agent-index-light);
 }
 
-/* 智析（科技蓝）与智数（智慧紫） */
-.agent-ai-avatar.is-strategy {
-  --agent-ai-deep: var(--ai-avatar-strategy-deep);
-  --agent-ai-mid: var(--ai-avatar-strategy-mid);
-  --agent-ai-light: var(--ai-avatar-strategy-light);
+.agent-ai-avatar.is-agent-contract {
+  --agent-ai-deep: var(--ai-agent-contract-deep);
+  --agent-ai-mid: var(--ai-agent-contract-mid);
+  --agent-ai-light: var(--ai-agent-contract-light);
 }
 
-.agent-ai-avatar.is-data {
-  --agent-ai-deep: var(--ai-avatar-data-deep);
-  --agent-ai-mid: var(--ai-avatar-data-mid);
-  --agent-ai-light: var(--ai-avatar-data-light);
+.agent-ai-avatar.is-agent-evaluation {
+  --agent-ai-deep: var(--ai-agent-evaluation-deep);
+  --agent-ai-mid: var(--ai-agent-evaluation-mid);
+  --agent-ai-light: var(--ai-agent-evaluation-light);
 }
 
-.agent-ai-avatar.is-index {
-  --agent-ai-deep: var(--ai-avatar-index-deep);
-  --agent-ai-mid: var(--ai-avatar-index-mid);
-  --agent-ai-light: var(--ai-avatar-index-light);
+.agent-ai-avatar.is-agent-analytics {
+  --agent-ai-deep: var(--ai-agent-analytics-deep);
+  --agent-ai-mid: var(--ai-agent-analytics-mid);
+  --agent-ai-light: var(--ai-agent-analytics-light);
 }
 
-.agent-ai-avatar.is-contract {
-  --agent-ai-deep: var(--ai-avatar-contract-deep);
-  --agent-ai-mid: var(--ai-avatar-contract-mid);
-  --agent-ai-light: var(--ai-avatar-contract-light);
+.agent-ai-avatar.is-agent-data {
+  --agent-ai-deep: var(--ai-agent-data-deep);
+  --agent-ai-mid: var(--ai-agent-data-mid);
+  --agent-ai-light: var(--ai-agent-data-light);
 }
 
-.agent-ai-avatar.is-evaluation {
-  --agent-ai-deep: var(--ai-avatar-evaluation-deep);
-  --agent-ai-mid: var(--ai-avatar-evaluation-mid);
-  --agent-ai-light: var(--ai-avatar-evaluation-light);
+.agent-ai-avatar.is-agent-navigator {
+  --agent-ai-deep: var(--ai-agent-navigator-deep);
+  --agent-ai-mid: var(--ai-agent-navigator-mid);
+  --agent-ai-light: var(--ai-agent-navigator-light);
 }
 
 :global(html.dark .agent-ai-avatar) {

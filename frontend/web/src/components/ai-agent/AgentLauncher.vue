@@ -87,7 +87,7 @@ const launcherLabel = computed(() => {
   const label = sceneMeta(props.scene).label;
   return minimized.value ? `恢复${label}` : label;
 });
-// Tooltip 保留具体功能说明；无障碍名称仍是外部入口名称。
+// Tooltip 取场景提示文案；无障碍名称仍是外部入口名称。
 const launcherTip = computed(() =>
   minimized.value ? `恢复${sceneMeta(props.scene).label}` : sceneMeta(props.scene).hint
 );
@@ -201,8 +201,8 @@ watch(
   right: 16px;
   z-index: 1800;
   box-sizing: border-box;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   cursor: pointer;
   background: transparent;
@@ -291,8 +291,6 @@ watch(
 @media (width < 600px) {
   .agent-ai-launcher {
     right: 10px;
-    width: 40px;
-    height: 40px;
   }
 
   .agent-ai-tip {

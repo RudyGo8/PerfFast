@@ -1285,8 +1285,8 @@ tr.row-locked td {
 .self-ai__avatar {
   display: block;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
 }
 
 .self-ai__undo {

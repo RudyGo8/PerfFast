@@ -3,20 +3,36 @@
     <section
       v-if="visible"
       class="agent-ai-window agent-ai-compact"
-      :style="sceneAccentStyle(scene)"
+      ref="panel"
+      :class="{ 'is-free': position }"
+      :style="[sceneAccentStyle(scene), position]"
       data-testid="agent-floating"
       role="dialog"
       aria-modal="false"
       aria-labelledby="agent-ai-title"
       @keydown.esc="emit('minimize')"
     >
-      <header class="ai-head">
+      <div class="ai-resize" @pointerdown="beginMove($event, true)" />
+      <header class="ai-head" @pointerdown="beginMove($event, false)">
         <span class="ai-head__avatar" aria-hidden="true"
-          ><AgentAvatar :scene="scene" :state="store.stateForScene(scene)"
+          ><AgentAvatar :size="32" :scene="scene" :state="store.stateForScene(scene)"
         /></span>
-        <h2 id="agent-ai-title">{{ sceneMeta(scene).panelTitle }}</h2>
-        <span class="ai-page">当前页面</span>
+        <div class="ai-title">
+          <h2 id="agent-ai-title">{{ sceneMeta(scene).panelTitle }}</h2>
+          <div class="ai-scope" :title="scope">
+            <ElIcon><Monitor /></ElIcon><span>当前页面：{{ scope }}</span>
+          </div>
+        </div>
         <div class="ai-controls">
+          <button
+            type="button"
+            data-testid="open-full-assistant"
+            title="在完整助手中继续"
+            aria-label="在完整助手中继续"
+            @click="openFullAssistant"
+          >
+            <FullScreen />
+          </button>
           <button type="button" aria-label="最小化" title="最小化" @click="emit('minimize')">
             <Minus />
           </button>
@@ -25,125 +41,91 @@
           </button>
         </div>
       </header>
-      <div class="ai-scope">
-        <strong>{{ scopeTitle }}</strong>
-        <span v-if="scopeEntity">{{ scopeEntity }}</span>
-        <span v-if="filterSummary">{{ filterSummary }}</span>
-      </div>
-      <nav class="ai-tabs" aria-label="分析内容">
-        <button type="button" :aria-pressed="!showEvidence" @click="showEvidence = false">
-          分析结果
-        </button>
-        <button type="button" :aria-pressed="showEvidence" @click="showEvidence = true">
-          分析依据
-        </button>
-        <button
-          v-if="hasConversation"
-          type="button"
-          class="ai-handoff"
-          data-testid="open-full-assistant"
-          title="在完整助手中继续"
-          aria-label="在完整助手中继续"
-          @click="openFullAssistant"
-        >
-          <span class="ai-handoff__avatar" aria-hidden="true"
-            ><AgentAvatar scene="assistant"
-          /></span>
-          完整助手
-        </button>
-      </nav>
-      <AgentThread v-if="!showEvidence && messages.length" compact :scene="scene" @retry="retry" />
+      <AgentThread v-if="messages.length" compact :scene="scene" @retry="retry" />
       <div v-else class="ai-body" :aria-busy="busy">
-        <template v-if="showEvidence">
-          <AgentTrace v-if="traceMessage" :message="traceMessage" />
-          <AgentResultRenderer
-            v-if="evidenceMessage"
-            compact
-            evidence-only
-            :pending="evidenceMessage.pending"
-            :evidence="evidenceMessage.evidence"
-            :verification="evidenceMessage.verification"
-            :knowledge="evidenceMessage.knowledge"
-            :artifacts="evidenceMessage.artifacts"
-          />
-          <p v-if="!traceMessage && !evidenceMessage" class="ai-notice">
-            {{ busy ? "正在核验分析依据…" : "暂无实际分析依据。证据不足时无法确认业务结论。" }}
-          </p>
-        </template>
-        <template v-else>
-          <div v-if="!messages.length" class="ai-intro">
-            <h3>从当前业务开始</h3>
-            <button
-              v-for="item in quickPrompts"
-              :key="item.id"
-              type="button"
-              class="ai-question"
-              :disabled="busy"
-              @click="analyze(item.prompt)"
-            >
-              {{ item.label }} <span aria-hidden="true">↗</span>
-            </button>
-            <button
-              v-if="!busy"
-              type="button"
-              class="ai-primary ai-start"
-              data-testid="start-analysis"
-              @click="analyze()"
-            >
-              开始分析
-            </button>
-            <p v-else role="status" class="ai-status">正在分析当前业务数据…</p>
-          </div>
-        </template>
+        <div class="ai-intro">
+          <h3>从当前业务开始</h3>
+          <button
+            v-for="item in quickPrompts"
+            :key="item.id"
+            type="button"
+            class="ai-question"
+            :disabled="busy"
+            @click="analyze(item.prompt)"
+          >
+            {{ item.label }} <span aria-hidden="true">↗</span>
+          </button>
+          <button
+            v-if="!busy"
+            type="button"
+            class="ai-primary ai-start"
+            data-testid="start-analysis"
+            @click="analyze()"
+          >
+            开始分析
+          </button>
+          <p v-else role="status" class="ai-status">正在分析当前业务数据…</p>
+        </div>
       </div>
       <footer class="ai-composer">
         <form @submit.prevent="sendFollowup">
-          <input
+          <ElInput
             ref="inputRef"
             v-model="input"
+            type="textarea"
+            resize="none"
+            :autosize="{ minRows: 1, maxRows: 5 }"
             aria-label="继续追问"
-            placeholder="继续询问当前页面的信息…"
+            placeholder="继续提问，或输入业务指令…"
             maxlength="6000"
             :disabled="busy"
+            @keydown.enter.exact="onEnter"
           />
-          <button
-            v-if="busy"
-            type="button"
-            class="ai-primary"
-            aria-label="停止生成"
-            @click="emitStop"
-          >
-            <Close />
-          </button>
-          <button
-            v-else
-            type="submit"
-            class="ai-primary"
-            aria-label="发送"
-            :disabled="!input.trim()"
-          >
-            <Promotion />
-          </button>
+          <div class="ai-tools">
+            <button
+              v-if="messages.length"
+              type="button"
+              class="ai-again"
+              title="重新分析"
+              aria-label="重新分析"
+              :disabled="busy"
+              @click="reanalyze"
+            >
+              <Refresh />
+            </button>
+            <button
+              v-if="busy"
+              type="button"
+              class="ai-primary"
+              aria-label="停止生成"
+              @click="emitStop"
+            >
+              <Close />
+            </button>
+            <button
+              v-else
+              type="submit"
+              class="ai-primary"
+              aria-label="发送"
+              :disabled="!input.trim()"
+            >
+              <Promotion />
+            </button>
+          </div>
         </form>
-        <div class="ai-footnote">
-          <span>结论请结合实际分析依据核对</span>
-          <button v-if="messages.length" type="button" :disabled="busy" @click="reanalyze">
-            重新分析
-          </button>
-        </div>
       </footer>
     </section>
   </Teleport>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Minus, Close, Promotion } from "@element-plus/icons-vue";
+import { Minus, Close, Promotion, FullScreen, Monitor, Refresh } from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 
 import AgentThread from "./AgentThread.vue";
 import AgentAvatar from "./AgentAvatar.vue";
-import AgentResultRenderer from "./AgentResultRenderer.vue";
-import AgentTrace from "./AgentTrace.vue";
+import type { InputInstance } from "element-plus";
+import { useEventListener } from "@vueuse/core";
 import { agentPageContext, type AgentScene } from "./context";
 import { sceneAccentStyle, sceneMeta } from "./scenes";
 import { useAgentStore } from "@stores";
@@ -157,36 +139,50 @@ const emit = defineEmits<{ minimize: []; close: [] }>();
 const store = useAgentStore();
 const router = useRouter();
 const input = ref("");
-const showEvidence = ref(false);
-const inputRef = ref<HTMLInputElement>();
-
+const inputRef = ref<InputInstance>();
+const panel = ref<HTMLElement>();
+const position = ref<{ left: string; top: string; width: string; height: string }>();
+function place(x: number, y: number, w: number, h: number) {
+  const width = Math.min(innerWidth - 16, Math.max(300, w));
+  const height = Math.min(innerHeight - 16, Math.max(320, h));
+  position.value = {
+    left: Math.max(8, Math.min(x, innerWidth - width - 8)) + "px",
+    top: Math.max(8, Math.min(y, innerHeight - height - 8)) + "px",
+    width: width + "px",
+    height: height + "px",
+  };
+}
+function beginMove(event: PointerEvent, resize: boolean) {
+  if (event.button !== 0 || (event.target as Element).closest("button") || !panel.value) return;
+  const handle = event.currentTarget as HTMLElement;
+  const box = panel.value.getBoundingClientRect();
+  handle.setPointerCapture(event.pointerId);
+  handle.onpointermove = (e) => {
+    const dx = e.clientX - event.clientX,
+      dy = e.clientY - event.clientY;
+    if (resize) {
+      const left = Math.max(8, Math.min(box.right - 300, box.left + dx));
+      place(left, box.top, box.right - left, box.height);
+    } else place(box.left + dx, box.top + dy, box.width, box.height);
+  };
+  handle.onlostpointercapture = () => {
+    handle.onpointermove = null;
+  };
+}
+useEventListener("resize", () => {
+  const box = panel.value?.getBoundingClientRect();
+  if (position.value && box) place(box.left, box.top, box.width, box.height);
+});
+function onEnter(event: Event) {
+  if (!(event instanceof KeyboardEvent)) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  sendFollowup();
+}
 // 悬浮入口只消费自己的会话频道：切页、最小化、恢复都沿用同一份记录。
 const channel = computed(() => store.channel(props.scene));
 const messages = computed(() => channel.value.messages);
 const busy = computed(() => channel.value.busy);
-const lastAssistant = computed<AgentChatMessage | undefined>(() =>
-  [...messages.value].reverse().find((message) => message.role === "assistant")
-);
-const traceMessage = computed(() => {
-  const message = lastAssistant.value;
-  if (!message) return null;
-  return message.pending || message.trace || (message.steps ?? []).length ? message : null;
-});
-const evidenceMessage = computed(() => {
-  const message = lastAssistant.value;
-  if (!message) return null;
-  return message.artifacts?.length ||
-    message.evidence?.length ||
-    message.verification?.length ||
-    message.knowledge?.length
-    ? message
-    : null;
-});
-const hasConversation = computed(() =>
-  messages.value.some(
-    (message) => message.role === "assistant" && (message.content || message.trace)
-  )
-);
 const context = computed(() => agentPageContext as Record<string, any>);
 const scopeTitle = computed(() => String(context.value.title || context.value.page || "当前页面"));
 const scopeEntity = computed(() => String(context.value.entity || ""));
@@ -198,6 +194,9 @@ const filterSummary = computed(() => {
     .map(([key, value]) => `${key}: ${value}`)
     .join(" · ");
 });
+const scope = computed(() =>
+  [scopeTitle.value, scopeEntity.value, filterSummary.value].filter(Boolean).join(" · ")
+);
 // 优先使用后端按当前身份与页面生成的快捷提问；不可用时退回通用引导。
 const quickPrompts = computed(() => {
   if (channel.value.suggestions.length) {
@@ -229,7 +228,6 @@ const quickPrompts = computed(() => {
 
 function analyze(question = "请分析当前页面最值得关注的业务变化及其依据。") {
   if (busy.value) return;
-  showEvidence.value = false;
   void store.send(props.scene, question, { scene: props.scene });
 }
 
@@ -242,7 +240,6 @@ function sendFollowup() {
 
 function retry(message: AgentChatMessage) {
   if (busy.value) return;
-  showEvidence.value = false;
   void store.retry(props.scene, message.id);
 }
 
@@ -260,7 +257,6 @@ function reanalyze() {
     analyze();
     return;
   }
-  showEvidence.value = false;
   void store.send(props.scene, lastHuman.content);
 }
 
@@ -272,7 +268,7 @@ let handingOff = false;
 // 只有用户主动点击才转交：带必要问答与当前范围，不复制原始聊天历史。
 function openFullAssistant() {
   handingOff = true;
-  const handoff = store.handoffTo(props.scene, "assistant");
+  const handoff = messages.value.length && store.handoffTo(props.scene, "assistant");
   void router.push({ name: "AiAgent", query: handoff ? { handoff: "1" } : {} });
 }
 
@@ -292,7 +288,9 @@ watch(
       // 每次展开都按当前页面刷新快捷提问；同一页面由 store 去重。
       void store.loadSuggestions(props.scene);
       await nextTick();
-      inputRef.value?.focus({ preventScroll: true });
+      const box = panel.value?.getBoundingClientRect();
+      if (position.value && box) place(box.left, box.top, box.width, box.height);
+      inputRef.value?.textarea?.focus({ preventScroll: true });
     }
   },
   { immediate: true }
@@ -352,29 +350,59 @@ input:focus-visible {
   flex-shrink: 0;
   gap: 8px;
   align-items: center;
-  padding: 10px var(--ai-pad) 6px;
+  padding: 12px 16px;
+  touch-action: none;
+  cursor: move;
+  user-select: none;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.ai-head__avatar {
+  display: flex;
 }
 
 .ai-head h2 {
   margin: 0;
-  font-size: var(--ai-font-title);
+  font-size: 16px;
   font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
 }
 
-.ai-head__avatar {
-  display: block;
+.agent-ai-window.is-free {
+  position: fixed;
+  z-index: 2000;
   flex: none;
-  width: 28px;
-  height: 28px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
 }
 
-.ai-page {
-  padding: 2px 6px;
-  font-size: var(--ai-font-meta);
-  font-weight: var(--font-weight-regular);
-  color: var(--brand-orange);
-  background: color-mix(in srgb, var(--brand-orange) 10%, transparent);
-  border-radius: 10px;
+.ai-resize {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 6px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.ai-title {
+  min-width: 0;
+}
+
+.ai-scope {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-regular);
+}
+
+.ai-scope span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-controls {
@@ -386,9 +414,9 @@ input:focus-visible {
 .ai-controls button {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 4px;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
   color: inherit;
   background: transparent;
   border: 0;
@@ -399,68 +427,10 @@ input:focus-visible {
   background: var(--el-fill-color-light);
 }
 
-.ai-scope {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  padding: 4px 8px;
-  margin: 0 var(--ai-pad);
-  font-size: var(--ai-font-meta);
-  font-weight: var(--font-weight-regular);
-  background: var(--agent-primary-soft);
-  border-radius: 8px;
-}
-
-.ai-scope span:last-child {
-  width: 100%;
-  color: var(--el-text-color-regular);
-}
-
-.ai-tabs {
-  display: flex;
-  flex-shrink: 0;
-  gap: 4px;
-  padding: 6px var(--ai-pad) 4px;
-}
-
-.ai-tabs button {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  font-size: var(--ai-font-table-body);
-  font-weight: var(--font-weight-medium);
-  color: inherit;
-  background: var(--el-fill-color-light);
-  border: 0;
-  border-radius: 8px;
-}
-
-.ai-tabs button[aria-pressed="true"] {
-  color: var(--brand-orange);
-  background: color-mix(in srgb, var(--brand-orange) 10%, transparent);
-}
-
-.ai-tabs .ai-handoff {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: 4px;
-  align-items: center;
-  padding-inline: 6px;
-  white-space: nowrap;
-}
-
-.ai-handoff__avatar {
-  display: block;
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
 .ai-body {
   flex: 1;
   min-height: 0;
-  padding: 0 var(--ai-pad) 12px;
+  padding: 14px var(--ai-pad);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -479,9 +449,9 @@ input:focus-visible {
   justify-content: space-between;
   width: 100%;
   min-height: 32px;
-  padding: 6px 10px;
+  padding: 10px;
   margin: 6px 0;
-  font-size: var(--font-size-caption, 12px);
+  font-size: 14px;
   font-weight: var(--font-weight-regular);
   color: inherit;
   text-align: left;
@@ -505,7 +475,7 @@ input:focus-visible {
   width: 32px;
   height: 32px;
   padding: 0;
-  font-size: var(--font-size-caption, 12px);
+  font-size: 14px;
   font-weight: var(--font-weight-medium);
   color: white;
   background: var(--brand-orange);
@@ -531,15 +501,12 @@ input:focus-visible {
 .ai-composer {
   flex-shrink: 0;
   padding: 8px var(--ai-pad) 10px;
-  border-top: 1px solid var(--brand-border);
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .ai-composer form {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 4px;
-  border: 1px solid var(--brand-border);
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color);
   border-radius: 10px;
 }
 
@@ -547,68 +514,38 @@ input:focus-visible {
   border-color: var(--brand-orange);
 }
 
-.ai-composer input {
-  width: 100%;
-  min-width: 0;
-  padding: 0 6px;
-  font: inherit;
-  font-size: var(--font-size-caption, 12px);
-  color: inherit;
-  outline: none;
+.ai-composer :deep(textarea.el-textarea__inner) {
+  padding: 0;
+  font-size: 14px;
   background: transparent;
-  border: 0;
+  box-shadow: none;
 }
 
-.ai-footnote {
+.ai-tools {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: var(--ai-font-meta);
-  color: var(--el-text-color-secondary);
 }
 
-.ai-footnote button {
-  padding: 0;
-  font-size: var(--ai-font-meta);
-  font-weight: var(--font-weight-medium);
-  color: var(--brand-orange);
+.ai-tools button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+}
+
+.ai-tools .ai-primary {
+  margin-left: auto;
+}
+
+.ai-again {
+  color: var(--el-text-color-regular);
   background: none;
-  border: 0;
+  border: none;
 }
 
-.ai-body :deep(.agent-result) {
-  padding: 10px;
-}
-
-.ai-body :deep(.agent-metrics) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.ai-body :deep(.agent-result__head h4) {
-  font-size: var(--font-size-data, 13px);
-}
-
-.ai-body :deep(.agent-result__hint) {
-  display: none;
-}
-
-@media (width <= 1100px) {
-  .ai-body {
-    /* 窄屏保留一小段滚动区，长回复不参与下方停靠栏的最小高度计算。 */
-    min-height: 2lh;
-    contain: size;
-  }
-}
-
-@media (width < 600px) {
-  .ai-head {
-    gap: 6px;
-    padding: 10px 12px 6px;
-  }
-
-  .ai-page {
-    display: none;
-  }
+.ai-tools svg {
+  width: 18px;
 }
 </style>

@@ -43,7 +43,7 @@ const dockId = `agent-ai-dock-${useId()}`;
 .agent-ai-dock {
   box-sizing: border-box;
   display: flex;
-  flex: 0 0 clamp(300px, 28vw, 340px);
+  flex: 0 0 452px;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -59,9 +59,21 @@ const dockId = `agent-ai-dock-${useId()}`;
   .agent-ai-dock {
     flex: 0 0 52%;
     width: 100%;
-    min-height: min-content;
+    min-height: 0;
     padding-inline: 8px;
     border-top: 1px solid var(--brand-border);
+  }
+}
+
+.agent-ai-dock:has(:deep(.is-free)) {
+  flex-basis: 0;
+  padding: 0;
+  border: none;
+}
+@media (width <= 600px) {
+  .agent-ai-dock {
+    flex-basis: 90%;
+    padding: 8px;
   }
 }
 </style>

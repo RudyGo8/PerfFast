@@ -70,6 +70,7 @@ async def enrich(
     keyword: str,
     dept_id: int | None,
     include_profiles: bool = True,
+    include_dept_profile: bool = False,
     include_memory: bool = True,
     include_knowledge: bool = True,
 ) -> tuple[list[dict], list[dict], list[dict], dict]:
@@ -79,21 +80,29 @@ async def enrich(
     profiles: list[dict] = []
     memories: list[dict] = []
     knowledge: list[dict] = []
-    if not query:
+    if not query and not include_dept_profile:
         return profiles, memories, knowledge, {"reason": "empty_keyword"}
 
     if include_profiles:
         started = perf_counter()
         try:
-            profiles = await ProfileService.retrieve(
-                db, KnowledgeAccess.from_auth(auth), query, dept_id=dept_id, limit=MAX_PROFILES
-            )
+            if query:
+                profiles = await ProfileService.retrieve(
+                    db, KnowledgeAccess.from_auth(auth), query, dept_id=dept_id, limit=MAX_PROFILES
+                )
+            if include_dept_profile:
+                # 智约在关键词为空时也要继承部门职责：按目标部门读取有效档案并去重。
+                dept_profiles = await ProfileService.retrieve_dept(
+                    db, KnowledgeAccess.from_auth(auth), dept_id, limit=MAX_PROFILES
+                )
+                known = {item["profile_id"] for item in profiles}
+                profiles.extend(item for item in dept_profiles if item["profile_id"] not in known)
             trace["profiles"] = {"count": len(profiles), "ms": round((perf_counter() - started) * 1000, 1)}
         except Exception as exc:  # noqa: BLE001 - 档案不可用不影响推荐
             logger.warning(f"推荐上下文读取档案失败 错误类型={type(exc).__name__}")
             trace["profiles"] = {"count": 0, "error": type(exc).__name__}
 
-    if include_memory:
+    if include_memory and query:
         started = perf_counter()
         try:
             pack = await MemoryRetriever(auth, db).retrieve(query, limit=MAX_MEMORIES, touch=False)
@@ -113,7 +122,7 @@ async def enrich(
             logger.warning(f"推荐上下文读取记忆失败 错误类型={type(exc).__name__}")
             trace["memory"] = {"count": 0, "error": type(exc).__name__}
 
-    if include_knowledge and settings.KNOWLEDGE_ENABLE:
+    if include_knowledge and query and settings.KNOWLEDGE_ENABLE:
         started = perf_counter()
         try:
             result = await search_knowledge(db, KnowledgeAccess.from_auth(auth), query, top_k=MAX_CLAUSES)

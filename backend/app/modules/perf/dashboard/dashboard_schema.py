@@ -79,6 +79,9 @@ class ProcessStageSchema(BaseModel):
 class DashboardCycleStageSchema(ProcessStageSchema):
     deadline: date | None = None
     available: bool = True
+    completed_count: int = Field(default=0, ge=0, description="阶段已完成数")
+    total_count: int = Field(default=0, ge=0, description="阶段总数")
+    overdue: bool = Field(default=False, description="未完成阶段存在逾期排期任务")
 
 
 class CountByNameSchema(BaseModel):

@@ -57,6 +57,17 @@
       </template>
       <template #actions>
         <ElButton
+          v-if="checkPerm('module_perf:review:query')"
+          plain
+          :title="t('module_perf.insightAi.openHint')"
+          @click="insightVisible = true"
+        >
+          <span class="mr-1.5 inline-block h-[30px] w-[30px] shrink-0"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="embedded"
+          /></span>
+          <span>{{ t("module_perf.insightAi.open") }}</span>
+        </ElButton>
+        <ElButton
           :icon="Download"
           :loading="exporting"
           :disabled="loading || !list.length"
@@ -404,10 +415,23 @@
         </ElButton>
       </template>
     </FaDialog>
+
+    <PerfInsightAiDrawer
+      ref="assistantPanel"
+      v-model="insightVisible"
+      variant="insight"
+      :period-code="periodCode"
+      :period-name="periodName"
+      :org-type="orgType"
+      :agent-context="insightAgentContext"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useDebounceFn } from "@vueuse/core";
 import "../review-layout.scss";
 import FaCard from "@/components/cards/fa-card/index.vue";
 
@@ -429,6 +453,9 @@ import { orgTypeLabel, orgTypeOptions } from "../org-type";
 import { useReviewOptions } from "../useReviewOptions";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { useAgentBusinessContext } from "@/components/ai-agent/context";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
+import { checkPerm } from "@/utils/checkPerm";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -457,14 +484,29 @@ const {
   periodLabel,
 } = useReviewOptions();
 const periodCode = ref("");
-
-useAgentBusinessContext(() => ({
-  period_code: periodCode.value || undefined,
-}));
+const periodName = computed(
+  () => periods.value.find((item) => item.period_code === periodCode.value)?.name ?? ""
+);
 const orgType = ref("");
 const emtName = ref("");
 const pbcFilter = ref("");
 const keyword = ref("");
+
+const insightAgentContext = computed(() => ({
+  emt_name: emtName.value || undefined,
+  pbc_grade: pbcFilter.value || undefined,
+  keyword: keyword.value.trim() || undefined,
+}));
+
+useAgentBusinessContext(() => ({
+  period_code: periodCode.value || undefined,
+  filters: {
+    ...(orgType.value ? { org_type: orgType.value } : {}),
+    ...(emtName.value ? { emt_name: emtName.value } : {}),
+    ...(pbcFilter.value ? { pbc_grade: pbcFilter.value } : {}),
+    ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}),
+  },
+}));
 const searchItems = computed<SearchFormItem[]>(() => [
   { key: "period_code", label: t("module_perf.perfSummary.filterPeriod") },
   { key: "org_type", label: t("module_perf.perfSummary.col.deptType") },
@@ -478,6 +520,8 @@ const loading = ref(false);
 const error = ref(false);
 const exporting = ref(false);
 const submitting = ref(false);
+const insightVisible = ref(false);
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const signing = ref<"coo" | "ceo" | "">("");
 const signVisible = ref(false);
 const signRemark = ref("");

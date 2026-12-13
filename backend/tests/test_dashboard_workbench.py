@@ -30,6 +30,10 @@ def test_cycle_uses_contract_approval_and_waits_for_all_eligible_signatures():
 
     assert stages["contract_approval"].status == "done"
     assert stages["contract_signing"].status == "current"
+    assert stages["contract_approval"].completed_count == stages["contract_approval"].total_count == 2
+    assert stages["contract_signing"].completed_count == 1
+    assert stages["contract_signing"].total_count == 2
+    assert stages["evaluation"].total_count == 0
 
 
 def test_approval_subtask_is_separate_from_target_setting_deadline():
@@ -44,6 +48,23 @@ def test_approval_subtask_is_separate_from_target_setting_deadline():
     assert stages["target_setting"].deadline == date(2026, 1, 22)
     assert stages["contract_approval"].deadline == date(2026, 2, 3)
     assert stages["contract_approval"].status == "current"
+
+
+def test_cycle_overdue_uses_each_unfinished_task_and_excludes_today():
+    def task(phase, status, day):
+        return SimpleNamespace(phase=phase, task_name=phase, status=status, end_date=date(2026, 1, day))
+
+    schedule = [
+        task("目标制定", "completed", 1),
+        task("审批", "in_progress", 2),
+        task("审批", "not_started", 5),
+        task("签约", "not_started", 3),
+    ]
+    stages = DashboardService._workbench_cycle(schedule, [], today=date(2026, 1, 3))
+    assert [stage.code for stage in stages if stage.overdue] == ["contract_approval"]
+    assert stages[1].deadline == date(2026, 1, 5)
+    assert stages[1].status == "current"
+    assert (stages[1].completed_count, stages[1].total_count) == (0, 2)
 
 
 @pytest.fixture

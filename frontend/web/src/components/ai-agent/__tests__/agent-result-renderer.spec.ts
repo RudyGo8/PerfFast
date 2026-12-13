@@ -98,14 +98,14 @@ describe("AgentResultRenderer", () => {
     const trend = mountRenderer({ artifacts, focusArtifacts: true, question: "得分趋势如何？" });
     expect(trend.find(".chart-stub").exists()).toBe(true);
     expect(trend.text()).not.toContain("风险诊断");
-    expect(trend.findAll(".agent-artifact")).toHaveLength(4);
+    expect(trend.findAll(".agent-artifact")).toHaveLength(3);
+    expect(trend.find(".agent-result__details").exists()).toBe(false);
   });
 
-  it("keeps evidence details collapsed when collapseDetails is set", () => {
-    // 只有部分核验事实时没有指标卡，默认会展开明细；洞察对话要求默认折叠。
+  it("keeps evidence collapsed even when only partial facts are available", () => {
     const partialOnly = [evidence[2]];
-    const expanded = mountRenderer({ evidence: partialOnly });
-    expect(expanded.find(".agent-result__details").attributes("open")).toBeDefined();
+    const standard = mountRenderer({ evidence: partialOnly });
+    expect(standard.find(".agent-result__details").attributes("open")).toBeUndefined();
 
     const collapsed = mountRenderer({ evidence: partialOnly, collapseDetails: true });
     expect(collapsed.find(".agent-result__details").attributes("open")).toBeUndefined();
@@ -143,7 +143,42 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).toContain("得分趋势");
     expect(wrapper.find(".chart-stub").exists()).toBe(true);
     // 有后端产物时不再用 evidence 反推旧卡片，避免重复展示。
-    expect(wrapper.find(".agent-evidence-table").exists()).toBe(false);
+    expect(wrapper.findAll(".agent-metric")).toHaveLength(1);
+    expect(wrapper.get(".agent-result__details").attributes("open")).toBeUndefined();
+    expect(wrapper.get(".agent-evidence-table").text()).toContain("销售额");
+  });
+
+  it("keeps zero statistics, omits redundant rows and empty charts, and preserves distinct details", () => {
+    const row = { metric: "数量", value: "0", unit: "条" };
+    const base = { status: "verified", title: "结果" };
+    const table = {
+      ...base,
+      type: "table",
+      data: { columns: [{ key: "metric" }, { key: "value" }, { key: "unit" }], rows: [row] },
+    };
+    const detail = {
+      ...base,
+      type: "table",
+      data: { columns: [{ key: "name" }], rows: [{ name: "对象" }] },
+    };
+    const wrapper = mountRenderer({
+      artifacts: [
+        {
+          ...base,
+          type: "metric_cards",
+          data: { items: [{ label: "数量", value: "0", unit: "条" }] },
+        },
+        table,
+        detail,
+        detail,
+        { ...base, type: "bar_chart", data: { categories: ["甲"], series: [{ values: [0] }] } },
+      ].map((a, i) => ({ ...a, artifact_id: String(i) })),
+    });
+    expect(wrapper.get(".agent-metric").text()).toContain("0");
+    expect(wrapper.findAll("table")).toHaveLength(1);
+    expect(wrapper.get("table").text()).toContain("对象");
+    expect(wrapper.find(".chart-stub").exists()).toBe(false);
+    expect(wrapper.findAll(".agent-artifact__head .el-tag")).toHaveLength(1);
   });
 
   it("hides empty knowledge placeholders", () => {
@@ -173,7 +208,7 @@ describe("AgentResultRenderer", () => {
     const text = wrapper.text();
     expect(text).toContain("数值冲突");
     expect(text).toContain("未展示确定数值");
-    expect(text).not.toContain("120");
+    expect(wrapper.get(".agent-evidence-table tbody td:nth-child(2)").text()).toBe("—");
     expect(wrapper.find(".agent-metrics").exists()).toBe(false);
     expect(wrapper.find(".chart-stub").exists()).toBe(false);
   });
@@ -238,14 +273,14 @@ describe("AgentResultRenderer", () => {
           type: "metric_cards",
           status: "verified",
           title: "实时结果",
-          data: { items: [] },
+          data: { items: [{ label: "数量", value: "1" }] },
         },
         {
           artifact_id: "2",
           type: "metric_cards",
           status: "partial",
           title: "部分结果",
-          data: { items: [] },
+          data: { items: [{ label: "数量", value: "1" }] },
         },
       ],
     });
@@ -284,7 +319,7 @@ describe("AgentResultRenderer compact density", () => {
     });
     const openDetails = withoutCards.find(".agent-result__details");
     expect(openDetails.exists()).toBe(true);
-    expect(openDetails.attributes("open")).toBeDefined();
+    expect(openDetails.attributes("open")).toBeUndefined();
   });
 
   it("keeps wide tables inside a local scroll container", () => {

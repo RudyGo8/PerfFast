@@ -283,6 +283,8 @@ def test_single_step_plan_keeps_fast_path_without_subagents(monkeypatch):
     assert not any(event["type"] == "subtask" for event in events)
     assert {event["agent"] for event in events if event["type"] == "agent"} == {"manager"}
     assert result["trace"]["tasks"] == []
+    # 没有子任务也要记录步骤归属，前端才能显示「智标」而不是「智汇」。
+    assert result["trace"]["agents"] == ["manager", "index"]
     assert model.calls == 1
 
 

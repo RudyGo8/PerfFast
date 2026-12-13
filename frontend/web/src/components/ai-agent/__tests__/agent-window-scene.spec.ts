@@ -42,6 +42,7 @@ describe("悬浮助手场景身份", () => {
     const wrapper = mountWindow({ scene: "strategy" });
     const headAvatar = wrapper.find(".ai-head__avatar .agent-ai-avatar");
     expect(headAvatar.classes()).toContain("is-strategy");
+    expect(headAvatar.classes()).toContain("is-agent-analytics");
     expect(wrapper.find("#agent-ai-title").text()).toBe(sceneMeta("strategy").panelTitle);
     expect(wrapper.find(".thread-stub").attributes("data-scene")).toBe("strategy");
   });
@@ -49,6 +50,7 @@ describe("悬浮助手场景身份", () => {
   it("不再按挂载位置推断场景：teleport 到 body 也不强制 floating", () => {
     const wrapper = mountWindow({ scene: "data", target: "body" });
     expect(wrapper.find(".ai-head__avatar .agent-ai-avatar").classes()).toContain("is-data");
+    expect(wrapper.find(".ai-head__avatar .agent-ai-avatar").classes()).toContain("is-agent-data");
     expect(wrapper.find(".ai-head__avatar .agent-ai-avatar").classes()).not.toContain(
       "is-floating"
     );
@@ -57,5 +59,8 @@ describe("悬浮助手场景身份", () => {
   it("默认入口仍是悬浮场景", () => {
     const wrapper = mountWindow({});
     expect(wrapper.find(".ai-head__avatar .agent-ai-avatar").classes()).toContain("is-floating");
+    expect(wrapper.find(".ai-head__avatar .agent-ai-avatar").classes()).toContain(
+      "is-agent-manager"
+    );
   });
 });

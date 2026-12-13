@@ -30,7 +30,8 @@ describe("AgentArtifacts navigation", () => {
       { title: "指标库", path: "/index/library", subtitle: "指标管理", reason: "菜单名称匹配" },
     ]);
     expect(wrapper.text()).toContain("指标库");
-    expect(wrapper.text()).toContain("/index/library");
+    expect(wrapper.text()).toContain("指标管理 / 指标库");
+    expect(wrapper.get("small").attributes("title")).toBe("/index/library");
     await wrapper.find("button").trigger("click");
     expect(push).toHaveBeenCalledWith("/index/library");
   });

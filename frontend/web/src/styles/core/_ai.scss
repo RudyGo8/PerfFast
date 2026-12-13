@@ -1,14 +1,9 @@
-/* AI 交互密度 Token：只作用于 Agent 对话与结构化结果表面，不改 Element Plus 全局字号。
- * 完整模式沿用现有视觉规格；`.agent-ai-compact` 覆盖为紧凑档（悬浮助手 / 抽屉内嵌 / 分析依据）。
- * 紧凑档口径：正文 13px、表头 12px/600、表格正文 12px/400、辅助文字 11px、指标数值 20px、
- * 卡片内边距 10px、卡片间距 8px。
- */
 :root {
-  --ai-font-body: var(--font-size-body);
+  --ai-font-body: 14px;
   --ai-font-title: var(--font-size-h3);
   --ai-font-table-head: var(--font-size-data);
   --ai-font-table-body: var(--font-size-data);
-  --ai-font-meta: var(--font-size-caption);
+  --ai-font-meta: 12px;
   --ai-font-metric: var(--font-size-h2);
   --ai-line-body: 1.75;
   --ai-line-tight: 1.6;
@@ -20,26 +15,16 @@
 }
 
 .agent-ai-compact {
-  --ai-font-body: 13px;
+  --ai-font-body: 14px;
   --ai-font-table-head: 12px;
   --ai-font-table-body: 12px;
-  --ai-font-meta: 11px;
-  --ai-font-metric: 20px;
+  --ai-font-meta: 12px;
+  --ai-font-metric: 22px;
   --ai-line-body: 1.55;
   --ai-line-tight: 1.45;
   --ai-gap-card: 8px;
   --ai-gap-section: 8px;
   --ai-pad-card: 10px;
   --ai-pad-cell: 4px 8px;
-  --ai-radius-card: 8px;
-}
-
-/* 悬浮窗常驻 300–340px：比抽屉再收一档，卡片标题不再沿用 16px 的页面级字号。
- * 对话与结果组件自身也带 .agent-ai-compact，必须一并覆盖，否则它们会重置回 13px。 */
-.agent-ai-window.agent-ai-compact,
-.agent-ai-window.agent-ai-compact .agent-ai-compact {
-  --ai-font-body: 12px;
-  --ai-font-title: 13px;
-  --ai-font-metric: 18px;
-  --ai-line-body: 1.5;
+  --ai-radius-card: 10px;
 }

@@ -37,7 +37,7 @@ function mountThread(compact: boolean) {
       plugins: [ElementPlus],
       stubs: {
         FaMarkdownRenderer: { template: '<div class="markdown-stub" />' },
-        AgentTrace: { template: '<div class="trace-stub" />' },
+
         FaECharts: { template: '<div class="chart-stub" />' },
       },
     },
@@ -68,5 +68,38 @@ describe("AgentThread compact propagation", () => {
     const wrapper = mountThread(false);
     expect(wrapper.classes()).not.toContain("agent-ai-compact");
     expect(wrapper.findComponent({ name: "AgentResultRenderer" }).props("compact")).toBe(false);
+  });
+
+  it("uses the real executing agent for the answer avatar and completion label", () => {
+    const store = useAgentStore();
+    store.channel("floating").messages = [
+      { id: "m1", role: "user", content: "当前有什么风险", session_id: "s1", extra: {} },
+      {
+        id: "m2",
+        role: "assistant",
+        content: "风险如下",
+        pending: false,
+        session_id: "s1",
+        extra: {},
+        trace: { agents: ["manager", "analytics"] },
+        steps: [{ type: "tool", step_id: "s1", agent: "analytics", status: "completed" }],
+      },
+    ];
+    const wrapper = mount(AgentThread, {
+      props: { compact: true, scene: "floating" },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          FaMarkdownRenderer: { template: '<div class="markdown-stub" />' },
+
+          FaECharts: { template: '<div class="chart-stub" />' },
+        },
+      },
+    });
+    const avatar = wrapper.find(".agent-chat__assistant .agent-thread__avatar");
+    expect(avatar.classes()).toContain("is-agent-analytics");
+    expect(avatar.classes()).not.toContain("is-agent-manager");
+    // 完成状态由 Trace 摘要展示，避免回答底部重复一份身份文案。
+    expect(wrapper.find(".agent-chat__done").exists()).toBe(false);
   });
 });

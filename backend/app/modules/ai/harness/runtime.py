@@ -786,7 +786,11 @@ def build_planned_workflow(
         )
         tasks = dispatch_plan(plan, agents=agents)
         trace["skills"] = loaded
-        trace["agents"] = [MANAGER, *dict.fromkeys(task.agent for task in tasks)]
+        # 单步/规则快路径没有子任务，但步骤仍属于专业 Agent；Trace 如实记录实际执行主体。
+        step_agents = [agents.owner_of(step.tool) for step in plan.steps]
+        trace["agents"] = list(
+            dict.fromkeys([MANAGER, *(task.agent for task in tasks), *step_agents])
+        )
         trace["tasks"] = [task.model_dump() for task in tasks]
         trace["plan"] = plan.model_dump()
         level = execution_level(decision, plan, tasks, trace["plan_mode"], persistent=checkpointer is not None)
@@ -1257,6 +1261,11 @@ def build_planned_workflow(
                     artifacts.append(artifact)
         trace["artifacts"] = [artifact.artifact_id for artifact in artifacts]
         instructions = system_prompt + (f"\n业务方法：\n{ctx.skill_instructions}" if ctx.skill_instructions else "")
+        if any(item.type == "metric_cards" for item in artifacts):
+            instructions += (
+                "\n指标卡和明细将单独展示。纯查询无需复述数值或添加引导语；"
+                "分析仅补充结论、风险和建议。保留数据缺失、冲突、权限限制等必要说明。"
+            )
         if tail:
             instructions += "\n存在未完成步骤或空结果：只陈述已核验事实，不推测缺失部分。"
         if ctx.emit is not None:

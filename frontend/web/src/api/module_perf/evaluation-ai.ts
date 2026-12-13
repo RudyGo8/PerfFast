@@ -196,6 +196,30 @@ export interface EvaluationReview {
   elapsed_ms: number;
 }
 
+export interface EvaluationInitialScore {
+  contract_target_id?: number | null;
+  index_name?: string;
+  review_score?: number | string | null;
+  review_note?: string;
+}
+
+export interface EvaluationInitialOpinionQuery extends EvaluationAiQuery {
+  scores?: EvaluationInitialScore[];
+}
+
+export interface EvaluationInitialOpinion {
+  period_code: string;
+  dept_id: number;
+  dept_name: string;
+  opinion: string;
+  draft: string;
+  basis: string[];
+  model: string;
+  warnings: string[];
+  generated_at: string;
+  elapsed_ms: number;
+}
+
 export interface EvaluationScoreDiffItem {
   contract_target_id: number | null;
   index_name: string;
@@ -337,6 +361,15 @@ export const PerfEvaluationAiAPI = {
   review(body: EvaluationAiQuery & { semantic?: boolean; refresh?: boolean }) {
     return request<ApiResponse<EvaluationReview>>({
       url: `${API_PATH}/review`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  initialOpinion(body: EvaluationInitialOpinionQuery) {
+    return request<ApiResponse<EvaluationInitialOpinion>>({
+      url: `${API_PATH}/initial-opinion`,
       method: "post",
       data: body,
       showSuccessMessage: false,

@@ -147,6 +147,45 @@ def test_gap_categories_only_reports_missing():
     assert gaps["missing_categories"] == ["交付", "效率"]
 
 
+def test_keyword_can_be_soft_signal_for_contract_recommendation():
+    service = IndexAdvisorService(_auth(), db=None)  # type: ignore[arg-type]
+    kwargs = {
+        "terms": _terms("AI工具"),
+        "keyword": "AI工具",
+        "dept_id": 3,
+        "dept_name": "运营部",
+        "strategy_names": [],
+        "history_names": [],
+        "semantic_score": None,
+    }
+    assert service._score_candidate(_candidate(), keyword_required=True, **kwargs) is None
+    soft = service._score_candidate(_candidate(), keyword_required=False, **kwargs)
+    assert soft is not None and soft.name == "供应链成本下降率"
+
+
+def test_enrich_reads_dept_profile_without_keyword_when_requested():
+    async def scenario(db):
+        auth = _auth()
+        await ProfileService(auth, db).create(
+            ProfileCreateSchema(
+                scope_type="dept",
+                dept_id=3,
+                title="运营部档案",
+                content=ProfileContent(duty="负责供应链成本下降与交付周期管理", strategy="承接降本增效"),
+            )
+        )
+        profiles, memories, knowledge, trace = await enrich(
+            auth, db, keyword="", dept_id=3, include_dept_profile=True
+        )
+        assert profiles and profiles[0]["scope_type"] == "dept"
+        assert "供应链成本下降" in profiles[0]["text"]
+        assert memories == [] and knowledge == []
+        assert trace["profiles"]["count"] == 1
+
+    _run(scenario)
+
+
+
 # ==================== 上下文装配 ====================
 
 

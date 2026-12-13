@@ -26,6 +26,8 @@ from .schema import (
     ContractAiBriefOut,
     ContractAiBriefRequest,
     ContractAiContextOut,
+    ContractAiDraftFillOut,
+    ContractAiDraftFillRequest,
     ContractAiDraftRequest,
     ContractAiRecommendOut,
     ContractAiReviewOut,
@@ -82,6 +84,16 @@ async def contract_ai_recommend_controller(
 ) -> JSONResponse:
     result = await ContractAiService(auth, db).recommend(data)
     return SuccessResponse(data=result, msg="指标推荐完成")
+
+
+@ContractAiRouter.post("/draft", summary="自主新增指标的智能填充（单次模型调用）", response_model=ResponseSchema[ContractAiDraftFillOut])
+async def contract_ai_draft_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(EDIT_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractAiDraftFillRequest, Body(description="考核意图、部门/周期与当前草稿")],
+) -> JSONResponse:
+    result = await ContractAiService(auth, db).fill_draft(data)
+    return SuccessResponse(data=result, msg="智能填充完成")
 
 
 @ContractAiRouter.post("/analyze", summary="草稿结构与规则检查（确定性）", response_model=ResponseSchema[ContractAiAnalyzeOut])

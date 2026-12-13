@@ -25,6 +25,7 @@ export interface ContractAiTarget {
   strategy_name?: string | null;
   index_name?: string | null;
   index_type?: string | null;
+  attribute?: string | null;
   measure_dimension?: string | null;
   annual_target?: string | null;
   weight?: string | null;
@@ -87,6 +88,8 @@ export interface ContractAiBasis {
 }
 
 export interface ContractAiRecommendItem {
+  attribute?: string;
+  source_dept_name?: string;
   index_id: number;
   code?: string | null;
   name: string;
@@ -120,9 +123,13 @@ export interface ContractAiSummary {
 export interface ContractAiRecommendStats {
   target_count?: number;
   weight_total?: string;
+  remaining_weight?: string;
   strategy_count?: number;
+  strategy_available?: number;
   history_contracts?: number;
   recommendation_count?: number;
+  dept_profile?: number;
+  rerank?: "ai" | "rule";
 }
 
 export interface ContractAiAnalyzeStats {
@@ -148,6 +155,34 @@ export interface ContractAiRecommend {
   model: string;
   generated_at: string;
   elapsed_ms: number;
+}
+
+/** 自主新增非库指标：AI 智能填充返回的字段建议 */
+export interface ContractAiDraftFillFields {
+  index_type: string;
+  index_name: string;
+  measure_dimension: string;
+  attribute: string;
+  annual_target: string;
+  data_source_dept: string;
+  category: string;
+}
+
+export interface ContractAiDraftFill {
+  draft: ContractAiDraftFillFields;
+  basis_name: string;
+  reason: string;
+  warnings: string[];
+  model: string;
+}
+
+export interface ContractAiDraftFillQuery {
+  description: string;
+  dept_id?: number;
+  period_id?: number;
+  contract_id?: number;
+  targets?: ContractAiTarget[];
+  allowed_types?: string[];
 }
 
 export interface ContractAiCheck {
@@ -369,6 +404,7 @@ export interface ContractAiDocumentTable {
 }
 
 export interface ContractAiExtractedItem {
+  attribute?: string;
   index_name: string;
   definition: string;
   formula: string;
@@ -415,6 +451,16 @@ export const PerfContractAiAPI = {
       url: `${API_PATH}/recommend`,
       method: "post",
       data: body,
+    });
+  },
+
+  /** 自主新增指标弹窗：单次模型调用生成结构化字段，只回填草稿不保存 */
+  fillDraft(body: ContractAiDraftFillQuery) {
+    return request<ApiResponse<ContractAiDraftFill>>({
+      url: `${API_PATH}/draft`,
+      method: "post",
+      data: body,
+      timeout: 120_000,
     });
   },
 

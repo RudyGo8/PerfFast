@@ -23,7 +23,7 @@
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -109,6 +109,11 @@ PROCESS_STAGES: Final[tuple[tuple[str, str, tuple[str, ...] | None], ...]] = (
 
 # 未登记详情页的待办（引擎实例等）回落到工作台
 DEFAULT_TODO_PATH: Final = "/dashboard"
+
+
+def _schedule_overdue(row: Row, today: date) -> bool:
+    return bool(row.end_date and row.end_date < today and row.status != SCHEDULE_COMPLETED)
+
 
 def _derive_process_status(statuses: list[str]) -> ProcessStatus:
     """由阶段下所有排期任务状态推导阶段状态。
@@ -323,19 +328,12 @@ class DashboardService:
                     )
                 query = query.where(dept_access)
             contracts = (await db.execute(query)).all()
-        result.cycle = self._workbench_cycle(schedule_rows, contracts)
+        today = datetime.now(ZoneInfo(settings.TIMEZONE)).date()
+        result.cycle = self._workbench_cycle(schedule_rows, contracts, today=today)
         if is_admin:
-            today = datetime.now(ZoneInfo(settings.TIMEZONE)).date()
             result.admin = WorkbenchAdminSchema(
                 overdue_schedule=(
-                    sum(
-                        bool(
-                            row.end_date
-                            and row.end_date < today
-                            and row.status != SCHEDULE_COMPLETED
-                        )
-                        for row in schedule_rows
-                    )
+                    sum(_schedule_overdue(row, today) for row in schedule_rows)
                     if can_schedule
                     else None
                 ),
@@ -488,8 +486,9 @@ class DashboardService:
 
     @staticmethod
     def _workbench_cycle(
-        schedule_rows: Sequence[Row], contracts: Sequence[Row]
+        schedule_rows: Sequence[Row], contracts: Sequence[Row], *, today: date | None = None
     ) -> list[DashboardCycleStageSchema]:
+        today = today or datetime.now(ZoneInfo(settings.TIMEZONE)).date()
         stages = (
             ("target_setting", "目标制定", ("目标制定",)),
             ("contract_approval", "审批", ("审批",)),
@@ -519,20 +518,24 @@ class DashboardService:
                     and any(term in row.task_name for term in ("审批", "初审"))
                 ]
             status = _derive_process_status([row.status for row in rows])
-            available = bool(rows)
+            completed = sum(row.status == SCHEDULE_COMPLETED for row in rows)
+            total = len(rows)
             if code == "contract_approval":
                 approvals = [
                     row.approval_status
                     for row in contracts
                     if row.approval_status != STATUS_DRAFT
                 ]
-                available = available or bool(approvals)
-                if any(value in IN_APPROVAL_STATUSES for value in approvals):
-                    status = "current"
-                elif approvals and all(
-                    value == STATUS_CEO_APPROVED for value in approvals
-                ):
-                    status = "done"
+                # 合约状态覆盖排期进度时，分子与分母同步切到同一批合约。
+                if approvals:
+                    approved = approvals.count(STATUS_CEO_APPROVED)
+                    in_review = any(value in IN_APPROVAL_STATUSES for value in approvals)
+                    if in_review or approved == len(approvals) or not rows:
+                        completed, total = approved, len(approvals)
+                    if in_review:
+                        status = "current"
+                    elif approved == len(approvals):
+                        status = "done"
             if code == "contract_signing":
                 signing = [
                     row.sign_status
@@ -540,9 +543,9 @@ class DashboardService:
                     if row.approval_status == STATUS_CEO_APPROVED
                     or row.sign_status != SIGN_UNSIGNED
                 ]
-                available = available or bool(signing)
                 if signing:
-                    if all(value == SIGN_BOTH for value in signing):
+                    completed, total = signing.count(SIGN_BOTH), len(signing)
+                    if completed == total:
                         status = "done"
                     elif any(value != SIGN_UNSIGNED for value in signing):
                         status = "current"
@@ -553,7 +556,10 @@ class DashboardService:
                     code=code,
                     name=name,
                     status=status,
-                    available=available,
+                    available=total > 0,
+                    completed_count=completed,
+                    total_count=total,
+                    overdue=status != "done" and any(_schedule_overdue(row, today) for row in rows),
                     deadline=max(
                         (row.end_date for row in rows if row.end_date), default=None
                     ),

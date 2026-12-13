@@ -631,6 +631,10 @@ class ContractService:
         )
         return [name for (name,) in rows.all()]
 
+    async def source_dept_names(self) -> list[str]:
+        """公开的取数源候选；AI 填充与目标页使用同一口径。"""
+        return await self._source_dept_names()
+
     async def strategy_options(self, dept_id: int, period_id: int | None = None) -> list[ContractStrategyOptionSchema]:
         """战略承接选项：部门对应的 active 二级策略（旧库 dept_id 全空，按展示名称精确匹配）。"""
         dept = await self._get_dept(dept_id)
