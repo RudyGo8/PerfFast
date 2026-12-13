@@ -103,7 +103,7 @@ const allowed = computed(
 watch(
   () => [allowed.value, agentPageContext.path, JSON.stringify(agentPageContext.filters ?? {})],
   ([isAllowed]) => {
-    if (isAllowed) void store.loadSuggestions();
+    if (isAllowed) void store.loadSuggestions(props.scene);
   },
   { immediate: true }
 );
@@ -171,7 +171,9 @@ watch(
 watch(agentOpenRequest, (request) => {
   if (!request || !allowed.value) return;
   open();
-  if (request.prompt && !store.busy) void store.send(request.prompt, request.context);
+  if (request.prompt && !store.channel(props.scene).busy) {
+    void store.send(props.scene, request.prompt, request.context);
+  }
 });
 
 // 权限撤回、账号更换或进入完整问答页时关闭私有窗口。

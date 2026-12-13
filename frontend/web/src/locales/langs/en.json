@@ -1235,6 +1235,7 @@
         "blocking": "Blocks submission",
         "fact": "Evidence",
         "action": "Action",
+        "askAi": "Ask AI",
         "code": "Rule ID",
         "more": "Show {count} more findings",
         "high": "High",

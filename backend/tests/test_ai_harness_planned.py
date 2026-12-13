@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config.setting import settings
 from app.modules.ai.harness.agents import AgentRegistry, AgentSpec
@@ -22,7 +22,15 @@ from app.modules.ai.harness.evidence import (
 )
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarification_message
 from app.modules.ai.harness.middleware import budgeted_call
-from app.modules.ai.harness.planning import Plan, ResultBinding, Step, propose_plan, validate_plan
+from app.modules.ai.harness.planning import (
+    Plan,
+    ResultBinding,
+    Step,
+    plan_from_tools,
+    propose_plan,
+    tool_contracts,
+    validate_plan,
+)
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import ToolRegistry, ToolSpec
@@ -126,6 +134,108 @@ def _read_spec(name: str, **kwargs) -> ToolSpec:
     return ToolSpec(name=name, tool=_noop, description=name, side_effect="read", **kwargs)
 
 
+class _KeywordArgs(BaseModel):
+    keyword: str
+    period_code: str | None = None
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+async def _needs_keyword(**kwargs):
+    return {"status": "ok", "data": {}}
+
+
+_needs_keyword.args_schema = _KeywordArgs
+
+
+def _keyword_spec(name: str = "definition") -> ToolSpec:
+    return ToolSpec(name=name, tool=_needs_keyword, description=name, side_effect="read")
+
+
+def test_tool_contracts_exposes_argument_names_and_required_fields():
+    registry = _registry(_keyword_spec())
+    contracts = tool_contracts(registry, {"definition"})
+    arguments = contracts["definition"]["arguments"]
+    assert "keyword" in arguments
+    assert arguments["limit"]["maximum"] == 20
+    assert contracts["definition"]["required"] == ["keyword"]
+
+
+def test_fast_plan_skips_tool_with_missing_required_argument():
+    # 意图只给了周期：缺 keyword 的工具不可能成功，不进入快路径计划。
+    registry = _registry(_read_spec("quality"), _keyword_spec())
+    plan = plan_from_tools(
+        ["quality", "definition"],
+        registry=registry,
+        allowed_tools={"quality", "definition"},
+        parameters={"period_code": "26H2"},
+    )
+    assert [step.tool for step in plan.steps] == ["quality"]
+
+
+def test_fast_plan_uses_required_argument_from_intent_parameters():
+    registry = _registry(_keyword_spec())
+    plan = plan_from_tools(
+        ["definition"],
+        registry=registry,
+        allowed_tools={"definition"},
+        parameters={"keyword": "汇总校验", "period_code": "26H2"},
+    )
+    assert plan.steps[0].arguments == {"keyword": "汇总校验", "period_code": "26H2"}
+
+
+def test_fast_plan_rejects_when_no_tool_has_required_arguments():
+    registry = _registry(_keyword_spec())
+    with pytest.raises(ValueError, match="必填参数"):
+        plan_from_tools(
+            ["definition"],
+            registry=registry,
+            allowed_tools={"definition"},
+            parameters={"period_code": "26H2"},
+        )
+
+
+class _QuestionArgs(BaseModel):
+    question: str
+    period_code: str | None = None
+
+
+async def _needs_question(**kwargs):
+    return {"status": "ok", "data": {}}
+
+
+_needs_question.args_schema = _QuestionArgs
+
+
+def test_fast_plan_fills_question_argument_from_user_text():
+    registry = _registry(ToolSpec(name="ask", tool=_needs_question, description="ask", side_effect="read"))
+    plan = plan_from_tools(
+        ["ask"],
+        registry=registry,
+        allowed_tools={"ask"},
+        parameters={"period_code": "26H2"},
+        question="本周期有哪些逾期需求？",
+    )
+    assert plan.steps[0].arguments == {"question": "本周期有哪些逾期需求？", "period_code": "26H2"}
+
+
+def test_fast_plan_skips_question_tool_without_user_text():
+    registry = _registry(ToolSpec(name="ask", tool=_needs_question, description="ask", side_effect="read"))
+    with pytest.raises(ValueError, match="必填参数"):
+        plan_from_tools(["ask"], registry=registry, allowed_tools={"ask"}, parameters={})
+
+
+def test_fallback_plan_keeps_incomplete_tools_for_graceful_failure():
+    registry = _registry(_keyword_spec())
+    plan = plan_from_tools(
+        ["definition"],
+        registry=registry,
+        allowed_tools={"definition"},
+        parameters={"period_code": "26H2"},
+        allow_incomplete=True,
+    )
+    assert [step.tool for step in plan.steps] == ["definition"]
+
+
 def test_plan_rejects_unauthorized_tool():
     registry = _registry(_read_spec("allowed"))
     plan = Plan(steps=[Step(step_id="s1", tool="other")])
@@ -221,6 +331,21 @@ def test_evidence_extracts_and_verifies_fact():
     claim = Claim(metric="value", subject="A1", period="2026-11", value=Decimal("10"), unit="件", evidence_ids=[added[0].evidence_id])
     assert book.verify(claim) == "verified"
     assert "已核验的事实" in book.render()
+
+
+def test_evidence_render_can_hide_sources_and_prioritize_question():
+    book = EvidenceBook("t1")
+    book.add("t_lookup", _lookup_payload(value=10, next_id="A1"))
+    book.add("t_lookup", _lookup_payload(value=20, next_id="B2"))
+
+    text = book.render(question="B2 的数值", include_sources=False)
+    assert text.index("B2") < text.index("A1")
+    assert "依据" not in text
+    assert "来源时点" not in text
+
+    # 默认口径保持原样：证据编号与同步时点仍可核对。
+    default = book.render()
+    assert "依据" in default and "来源时点" in default
 
 
 def test_evidence_rejects_value_mismatch():

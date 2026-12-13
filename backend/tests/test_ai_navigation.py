@@ -17,6 +17,19 @@ from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import ToolRegistry, ToolSpec
 from app.modules.perf.ai_tools import navigation as nav
+from app.modules.perf.ai_tools.rules import _match_navigation
+
+
+def test_page_data_question_is_not_navigation() -> None:
+    # 问「当前页面有哪些数据」是在问数据，不是找页面位置。
+    assert _match_navigation("当前页面有哪些需要关注的数据？", [], {}) is False
+    assert _match_navigation("这个页面本季度完成情况如何？", [], {}) is False
+
+
+def test_page_location_question_is_navigation() -> None:
+    assert _match_navigation("指标库页面在哪里？", [], {}) is True
+    assert _match_navigation("带我去指标库页面", [], {}) is True
+    assert _match_navigation("菜单位置在哪", [], {}) is True
 
 
 class _Menu:

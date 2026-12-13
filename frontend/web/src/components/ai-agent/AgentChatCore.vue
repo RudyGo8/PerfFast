@@ -1,23 +1,24 @@
 <template>
   <div class="agent-chat" :class="{ 'is-compact': compact }" :style="accentStyle">
     <AgentThread
-      v-if="store.messages.length"
+      v-if="channel.messages.length"
       :compact="compact"
+      :collapse-details="collapseDetails"
       :scene="scene"
-      @retry="store.retry($event.id)"
+      @retry="store.retry(scene, $event.id)"
     />
     <div v-else class="agent-chat__messages is-empty">
       <div class="agent-chat__welcome">
         <AgentAvatar class="agent-chat__welcome-avatar" :scene="scene" />
         <h2>我们从哪里开始？</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
-        <div v-if="store.suggestions.length" class="agent-chat__suggestions">
+        <div v-if="channel.suggestions.length" class="agent-chat__suggestions">
           <button
-            v-for="item in store.suggestions"
+            v-for="item in channel.suggestions"
             :key="item.id"
             type="button"
             class="agent-chat__suggestion"
-            :disabled="store.busy"
+            :disabled="channel.busy"
             @click="ask(item.prompt)"
           >
             {{ item.label }}
@@ -26,14 +27,14 @@
       </div>
     </div>
 
-    <footer class="agent-chat__composer" :class="{ 'is-empty': !store.messages.length }">
+    <footer class="agent-chat__composer" :class="{ 'is-empty': !channel.messages.length }">
       <div class="agent-chat__composer-box">
         <ElInput
           v-model="draft"
           type="textarea"
           :autosize="compact ? { minRows: 1, maxRows: 4 } : { minRows: 2, maxRows: 6 }"
           resize="none"
-          :disabled="store.busy"
+          :disabled="channel.busy"
           :placeholder="
             placeholder || '输入业务问题，例如：总结当前页面的关键信息、有哪些需要关注的风险…'
           "
@@ -45,11 +46,11 @@
           >
           <div class="agent-chat__composer-actions">
             <button
-              v-if="store.busy"
+              v-if="channel.busy"
               type="button"
               class="agent-chat__btn agent-chat__btn--stop"
               aria-label="停止生成"
-              @click="store.stop()"
+              @click="store.stop(scene)"
             >
               <ElIcon><Close /></ElIcon>
               <span>停止</span>
@@ -92,15 +93,25 @@ const props = withDefaults(
   defineProps<{
     /** 嵌入抽屉等窄容器：收起欢迎区与提示文案，只保留一问一答和输入框 */
     compact?: boolean;
+    /** 完整证据默认折叠，回答正文优先 */
+    collapseDetails?: boolean;
     scene?: AgentScene;
     placeholder?: string;
     /** 随问题发送的业务上下文（周期、部门、范围等），仍以服务端权限为准 */
     context?: Record<string, unknown>;
   }>(),
-  { compact: false, scene: "assistant", placeholder: "", context: undefined }
+  {
+    compact: false,
+    collapseDetails: false,
+    scene: "assistant",
+    placeholder: "",
+    context: undefined,
+  }
 );
 
 const store = useAgentStore();
+// 每个入口只消费自己的会话频道；切换入口不继承其他入口的聊天记录。
+const channel = computed(() => store.channel(props.scene));
 const draft = ref("");
 const accentStyle = computed(() => sceneAccentStyle(props.scene));
 
@@ -113,18 +124,18 @@ function handleEnter(event: Event) {
 
 async function submit() {
   const text = draft.value.trim();
-  if (!text || store.busy) return;
+  if (!text || channel.value.busy) return;
   draft.value = "";
   // 发送前按当前入口声明场景，避免上一个入口的全局场景串到这次会话。
   setAgentScene(props.scene);
-  await store.send(text, props.context);
+  await store.send(props.scene, text, props.context);
 }
 
 /** 快捷提问与手动输入走同一条 SSE 链路，不额外增加模型调用。 */
 async function ask(prompt: string) {
-  if (store.busy || !prompt) return;
+  if (channel.value.busy || !prompt) return;
   setAgentScene(props.scene);
-  await store.send(prompt, props.context);
+  await store.send(props.scene, prompt, props.context);
 }
 
 defineExpose({ ask });
@@ -134,12 +145,12 @@ defineExpose({ ask });
 watch(
   () => `${agentPageContext.path ?? ""}|${JSON.stringify(agentPageContext.filters ?? {})}`,
   () => {
-    if (!props.compact) void store.loadSuggestions();
+    if (!props.compact) void store.loadSuggestions(props.scene);
   }
 );
 
 onMounted(() => {
-  if (!props.compact) void store.loadSuggestions();
+  if (!props.compact) void store.loadSuggestions(props.scene);
 });
 </script>
 

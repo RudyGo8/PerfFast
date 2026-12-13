@@ -18,6 +18,69 @@ export interface AgentPageContext {
   path?: string;
   entity?: string;
   filters?: Record<string, string>;
+  /** 业务范围：页面当前选择的考核周期 / 年度季度 / 部门 / 多部门范围。 */
+  period_code?: string;
+  period_id?: number | string;
+  period_name?: string;
+  year?: number | string;
+  quarter?: string;
+  dept_id?: number | string;
+  dept_name?: string;
+  org_scope?: Array<number | string>;
+}
+
+/** 业务页面可发布的动态范围；每次发送消息时由 store 重新取快照。 */
+export type AgentBusinessContext = Pick<
+  AgentPageContext,
+  | "entity"
+  | "filters"
+  | "period_code"
+  | "period_id"
+  | "period_name"
+  | "year"
+  | "quarter"
+  | "dept_id"
+  | "dept_name"
+  | "org_scope"
+>;
+
+const BUSINESS_KEYS = [
+  "entity",
+  "filters",
+  "period_code",
+  "period_id",
+  "period_name",
+  "year",
+  "quarter",
+  "dept_id",
+  "dept_name",
+  "org_scope",
+] as const satisfies readonly (keyof AgentPageContext)[];
+
+/** 统一动态业务上下文入口：页面把当前筛选发布到这里，AI 每次提问重新取最新值。 */
+export function useAgentBusinessContext(getter: () => AgentBusinessContext): void {
+  const publish = () => {
+    const value = getter();
+    const clean: Partial<AgentPageContext> = {};
+    for (const key of BUSINESS_KEYS) {
+      let item = value[key];
+      if (typeof item === "string") item = item.trim() as typeof item;
+      if (item === undefined || item === null || item === "") continue;
+      if (Array.isArray(item) && !item.length) continue;
+      (clean as Record<string, unknown>)[key] = item;
+    }
+    setAgentPageContext(clean);
+  };
+  const clear = () => {
+    // 离开页面即清空业务范围，防止旧筛选被带到下一个页面。
+    const cleared = Object.fromEntries(BUSINESS_KEYS.map((key) => [key, undefined]));
+    setAgentPageContext(cleared as Partial<AgentPageContext>);
+  };
+  watch(getter, publish, { immediate: true, flush: "sync", deep: true });
+  // 页面被 KeepAlive 缓存时不会重新挂载：失活清空、激活重新发布，保证上下文跟着当前页。
+  onDeactivated(clear);
+  onActivated(publish);
+  onBeforeUnmount(clear);
 }
 
 const scene = ref<AgentScene>("assistant");
@@ -74,11 +137,19 @@ export function useRouteAgentContext(): void {
     const rawTitle = String(route.meta?.title ?? "");
     // 菜单标题是 i18n key（如 menu.home.title），先翻译再发布；翻译缺失时保留原值。
     const title = /^[a-z][a-z0-9_.]*$/.test(rawTitle) ? t(rawTitle) : rawTitle;
+    // 路由里带的范围字段同时提升为扁平字段，后端按同一 Schema 读取。
+    const lift = (key: string) =>
+      typeof route.query[key] === "string" ? String(route.query[key]) : undefined;
     setAgentPageContext({
       page: String(route.name ?? route.path),
       title: title === rawTitle && rawTitle.includes(".") ? "" : title,
       path: route.path,
       filters: Object.keys(filters).length ? filters : undefined,
+      period_code: lift("period_code"),
+      period_id: lift("period_id"),
+      year: lift("year"),
+      quarter: lift("quarter"),
+      dept_id: lift("dept_id"),
     });
   };
   watch(() => route.fullPath, publish, { immediate: true, flush: "sync" });

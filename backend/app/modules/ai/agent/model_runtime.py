@@ -3,20 +3,38 @@
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.exceptions import CustomException
-from app.modules.ai.config.model import AiModelBindingModel, AiModelConfigModel, AiPromptTemplateModel
+from app.modules.ai.config.model import (
+    AiModelBindingModel,
+    AiModelConfigModel,
+    AiPromptTemplateModel,
+)
 from app.modules.ai.config.schema import ModelPurpose
 from app.modules.ai.harness.middleware import ModelRoute, ModelTarget
 from app.utils.crypto_util import CryptoUtil
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 DEFAULT_SYSTEM_PROMPT = (
-    "你是企业智能助手。回答只能基于本轮工具返回并经证据册核验的事实；"
-    "证据不足时明确说明缺少什么，不要编造数字、来源或结论。"
+    "你是 PerfFast 企业战略与绩效管理智能助手，"
+    "服务于战略管理、指标治理、经营合约、绩效评价、"
+    "数据分析及管理决策辅助。"
+    "准确理解用户意图，充分利用当前页面、筛选条件、"
+    "业务周期、组织范围及有效会话上下文。"
+    "优先采用用户本轮明确指定的业务条件，"
+    "其次采用当前页面上下文，最后参考有效历史上下文。"
+    "已有明确条件时不重复询问，缺少必要条件时使用自然业务语言澄清。"
+    "涉及企业业务数据、制度规则及事实性结论时，"
+    "必须基于本轮工具返回并经证据册核验的事实。"
+    "严格区分已确认事实、分析判断、风险提示和行动建议。"
+    "不得编造数据、来源、业务规则或结论。"
+    "证据不足时明确说明缺失信息及分析边界。"
+    "普通交流和通用知识问答无需强制调用业务工具。"
+    "不得越权访问数据、擅自修改业务数据或替代正式审批决策。"
+    "回答应专业、准确、自然、简洁，"
+    "优先提供核心结论、关键依据及可执行建议。"
 )
 
 OPENAI_COMPATIBLE_PROVIDERS = frozenset({"openai", "custom", "local"})
@@ -51,7 +69,11 @@ def env_params(purpose: ModelPurpose) -> dict:
         return {}
     prefix = f"AI_{purpose.upper()}_"
     params = {}
-    for key, suffix in (("temperature", "TEMPERATURE"), ("max_tokens", "MAX_TOKENS"), ("timeout_seconds", "TIMEOUT")):
+    for key, suffix in (
+        ("temperature", "TEMPERATURE"),
+        ("max_tokens", "MAX_TOKENS"),
+        ("timeout_seconds", "TIMEOUT"),
+    ):
         value = getattr(settings, prefix + suffix)
         if value is not None:
             params[key] = value
@@ -67,27 +89,45 @@ def model_params(row: AiModelConfigModel | None, purpose: ModelPurpose) -> dict:
     return params
 
 
-def model_connection(row: AiModelConfigModel | None, purpose: ModelPurpose, *, use_env: bool = True) -> ModelConnection:
+def model_connection(
+    row: AiModelConfigModel | None, purpose: ModelPurpose, *, use_env: bool = True
+) -> ModelConnection:
     if use_env and env_model(purpose):
         row = None
     if purpose == "embedding":
         default = embedding_defaults()
     else:
         default = ModelConnection(
-            env_model(purpose) or (settings.KNOWLEDGE_VISION_MODEL if purpose == "vision" else "") or settings.OPENAI_MODEL,
-            "openai", (settings.OPENAI_BASE_URL or "").rstrip("/"), settings.OPENAI_API_KEY,
+            env_model(purpose)
+            or (settings.KNOWLEDGE_VISION_MODEL if purpose == "vision" else "")
+            or settings.OPENAI_MODEL,
+            "openai",
+            (settings.OPENAI_BASE_URL or "").rstrip("/"),
+            settings.OPENAI_API_KEY,
         )
     if row is None:
         return default
     if purpose == "embedding":
         # 向量空间绑定既有模型和服务端点；后台可以绑定同一服务并独立轮换密钥。
         if row.provider not in OPENAI_COMPATIBLE_PROVIDERS or (
-            row.model_name != default.name or (row.base_url or default.base_url).rstrip("/") != default.base_url
+            row.model_name != default.name
+            or (row.base_url or default.base_url).rstrip("/") != default.base_url
         ):
-            raise CustomException(msg="Embedding 绑定必须使用现有嵌入模型及服务地址", code=RET.PARAMERR.code)
-    url = (row.base_url or ("" if row.provider == "anthropic" else default.base_url)).rstrip("/")
+            raise CustomException(
+                msg="Embedding 绑定必须使用现有嵌入模型及服务地址",
+                code=RET.PARAMERR.code,
+            )
+    url = (
+        row.base_url or ("" if row.provider == "anthropic" else default.base_url)
+    ).rstrip("/")
     # 不把环境密钥发给数据库指定的其他端点，Embedding 保留原来的密钥轮换方式。
-    if use_env and purpose != "embedding" and row.provider == "openai" and url == default.base_url and default.api_key:
+    if (
+        use_env
+        and purpose != "embedding"
+        and row.provider == "openai"
+        and url == default.base_url
+        and default.api_key
+    ):
         return ModelConnection(row.model_name, row.provider, url, default.api_key)
     key = CryptoUtil.decrypt(row.api_key_encrypted)
     if not key and row.provider != "anthropic" and url == default.base_url:
@@ -115,57 +155,101 @@ def thinking_options(connection: ModelConnection, params: dict) -> dict:
     if protocol == "enable_thinking":
         return {"extra_body": {"enable_thinking": enabled}}
     if protocol == "deepseek":
-        return {"extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}}
+        return {
+            "extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}
+        }
     if protocol == "reasoning_effort":
         return {"reasoning_effort": "high" if enabled else "none"}
     return {}
 
 
 def build_chat_client(
-    row: AiModelConfigModel | None, purpose: ModelPurpose = "main", *, timeout: float | None = None, use_env: bool = True,
+    row: AiModelConfigModel | None,
+    purpose: ModelPurpose = "main",
+    *,
+    timeout: float | None = None,
+    use_env: bool = True,
 ):
     if use_env and env_model(purpose):
         row = None
     connection = model_connection(row, purpose, use_env=use_env)
     if not connection.name or not connection.api_key:
-        raise CustomException(msg="未配置可用的 AI 模型或 API Key，请检查模型配置", code=RET.BAD_REQUEST.code)
+        raise CustomException(
+            msg="未配置可用的 AI 模型或 API Key，请检查模型配置",
+            code=RET.BAD_REQUEST.code,
+        )
     params = model_params(row, purpose) if use_env else dict(row.params or {})
     if timeout is None:
         timeout = attempt_timeout(params)
     elif params.get("timeout_seconds") is not None:
         timeout = min(timeout, attempt_timeout(params))
     host = urlsplit(connection.base_url).hostname or ""
-    if use_env and "thinking_mode" in env_params(purpose) and host.startswith("dashscope") and host.endswith(".aliyuncs.com"):
+    if (
+        use_env
+        and "thinking_mode" in env_params(purpose)
+        and host.startswith("dashscope")
+        and host.endswith(".aliyuncs.com")
+    ):
         params["thinking_protocol"] = "enable_thinking"
     thinking = thinking_options(connection, params)
     options = {
-        "model": connection.name, "api_key": connection.api_key,
-        "base_url": connection.base_url or None, "timeout": timeout, "max_retries": 0,
+        "model": connection.name,
+        "api_key": connection.api_key,
+        "base_url": connection.base_url or None,
+        "timeout": timeout,
+        "max_retries": 0,
     }
     if connection.provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(
-            **options, **thinking, max_tokens=int(params.get("max_tokens") or settings.AI_HARNESS_OUTPUT_TOKENS),
-            **({} if thinking else {"temperature": float(params.get("temperature", 0.2))}),
+            **options,
+            **thinking,
+            max_tokens=int(
+                params.get("max_tokens") or settings.AI_HARNESS_OUTPUT_TOKENS
+            ),
+            **(
+                {}
+                if thinking
+                else {"temperature": float(params.get("temperature", 0.2))}
+            ),
         )
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(
-        **options, **thinking, temperature=None if "reasoning_effort" in thinking else float(params.get("temperature", 0.2)),
-        max_tokens=int(params["max_tokens"]) if params.get("max_tokens") is not None else None,
+        **options,
+        **thinking,
+        temperature=(
+            None
+            if "reasoning_effort" in thinking
+            else float(params.get("temperature", 0.2))
+        ),
+        max_tokens=(
+            int(params["max_tokens"]) if params.get("max_tokens") is not None else None
+        ),
         stream_usage=params.get("stream_usage", connection.provider == "openai"),
     )
 
 
 def attempt_timeout(params: dict) -> float:
-    return float(params.get("timeout_seconds") or settings.AI_MODEL_ATTEMPT_TIMEOUT_SECONDS)
+    return float(
+        params.get("timeout_seconds") or settings.AI_MODEL_ATTEMPT_TIMEOUT_SECONDS
+    )
 
 
-async def bound_model(db: AsyncSession, purpose: ModelPurpose) -> AiModelConfigModel | None:
+async def bound_model(
+    db: AsyncSession, purpose: ModelPurpose
+) -> AiModelConfigModel | None:
     return await db.scalar(
-        select(AiModelConfigModel).join(AiModelBindingModel, AiModelBindingModel.model_id == AiModelConfigModel.id)
-        .where(AiModelBindingModel.purpose == purpose, AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False))
+        select(AiModelConfigModel)
+        .join(
+            AiModelBindingModel, AiModelBindingModel.model_id == AiModelConfigModel.id
+        )
+        .where(
+            AiModelBindingModel.purpose == purpose,
+            AiModelConfigModel.status == 0,
+            AiModelConfigModel.is_deleted.is_(False),
+        )
     )
 
 
@@ -175,12 +259,23 @@ async def resolved_models(db: AsyncSession, purposes: tuple[ModelPurpose, ...]):
     bindings = {}
     default = None
     if pending:
-        rows = (await db.execute(
-            select(AiModelConfigModel, AiModelBindingModel.purpose)
-            .outerjoin(AiModelBindingModel, AiModelBindingModel.model_id == AiModelConfigModel.id)
-            .where(AiModelConfigModel.status == 0, AiModelConfigModel.is_deleted.is_(False),
-                   or_(AiModelConfigModel.is_default.is_(True), AiModelBindingModel.purpose.in_(pending)))
-        )).all()
+        rows = (
+            await db.execute(
+                select(AiModelConfigModel, AiModelBindingModel.purpose)
+                .outerjoin(
+                    AiModelBindingModel,
+                    AiModelBindingModel.model_id == AiModelConfigModel.id,
+                )
+                .where(
+                    AiModelConfigModel.status == 0,
+                    AiModelConfigModel.is_deleted.is_(False),
+                    or_(
+                        AiModelConfigModel.is_default.is_(True),
+                        AiModelBindingModel.purpose.in_(pending),
+                    ),
+                )
+            )
+        ).all()
         for row, purpose in rows:
             if row.is_default:
                 default = row
@@ -201,7 +296,9 @@ async def resolved_models(db: AsyncSession, purposes: tuple[ModelPurpose, ...]):
     return result
 
 
-async def load_chat_model(db: AsyncSession, purpose: ModelPurpose = "main", *, timeout: float | None = None):
+async def load_chat_model(
+    db: AsyncSession, purpose: ModelPurpose = "main", *, timeout: float | None = None
+):
     if purpose == "embedding":
         raise ValueError("Embedding 请走现有向量服务")
     selected = await resolved_models(db, (purpose,))
@@ -212,7 +309,9 @@ async def load_chat_model(db: AsyncSession, purpose: ModelPurpose = "main", *, t
     return model, model_connection(row, purpose).name
 
 
-def _target(row: AiModelConfigModel | None, source: str, purpose: ModelPurpose) -> ModelTarget | None:
+def _target(
+    row: AiModelConfigModel | None, source: str, purpose: ModelPurpose
+) -> ModelTarget | None:
     connection = model_connection(row, purpose)
     if not connection.name or (row is None and not connection.api_key):
         return None
@@ -225,7 +324,9 @@ def _target(row: AiModelConfigModel | None, source: str, purpose: ModelPurpose) 
         build=lambda: build_chat_client(row, purpose),
         timeout_seconds=attempt_timeout(params),
         source=source,
-        max_output_tokens=int(params["max_tokens"]) if params.get("max_tokens") is not None else None,
+        max_output_tokens=(
+            int(params["max_tokens"]) if params.get("max_tokens") is not None else None
+        ),
     )
 
 

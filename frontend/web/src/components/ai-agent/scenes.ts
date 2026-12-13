@@ -14,15 +14,47 @@ export interface AgentSceneMeta {
   avatar: AgentScene;
   /** 强调色 Token 前缀（同一组 Token 的 deep / mid / light 三档） */
   accent: string;
+  /** 默认完成文案：回答完成 / 分析完成 / 洞察完成等，不展示执行智能体身份 */
+  doneLabel: string;
 }
 
 export const AGENT_SCENES = {
-  floating: { label: "AI 智能分析", avatar: "floating", accent: "--ai-avatar-floating" },
-  assistant: { label: "智能问答", avatar: "assistant", accent: "--ai-avatar-assistant" },
-  workbench: { label: "AI 智能洞察", avatar: "workbench", accent: "--ai-avatar-workbench" },
-  embedded: { label: "AI 分析", avatar: "embedded", accent: "--ai-avatar-embedded" },
-  strategy: { label: "AI 分析", avatar: "strategy", accent: "--ai-avatar-strategy" },
-  data: { label: "AI 数据诊断", avatar: "data", accent: "--ai-avatar-data" },
+  floating: {
+    label: "AI 智能分析",
+    avatar: "floating",
+    accent: "--ai-avatar-floating",
+    doneLabel: "分析完成",
+  },
+  assistant: {
+    label: "智能问答",
+    avatar: "assistant",
+    accent: "--ai-avatar-assistant",
+    doneLabel: "回答完成",
+  },
+  workbench: {
+    label: "AI 智能洞察",
+    avatar: "workbench",
+    accent: "--ai-avatar-workbench",
+    doneLabel: "洞察完成",
+  },
+  embedded: {
+    label: "AI 分析",
+    avatar: "embedded",
+    accent: "--ai-avatar-embedded",
+    doneLabel: "分析完成",
+  },
+  strategy: {
+    label: "AI 分析",
+    avatar: "strategy",
+    accent: "--ai-avatar-strategy",
+    doneLabel: "分析完成",
+  },
+  data: {
+    label: "AI 数据诊断",
+    avatar: "data",
+    accent: "--ai-avatar-data",
+    doneLabel: "诊断完成",
+  },
 } as const satisfies Record<AgentScene, AgentSceneMeta>;
 
 export function sceneMeta(scene: AgentScene): AgentSceneMeta {

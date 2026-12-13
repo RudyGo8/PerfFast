@@ -294,6 +294,7 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import { useReviewOptions } from "../useReviewOptions";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -333,6 +334,13 @@ const roleCodes = computed(() =>
 const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
 const canWrite = computed(() => isAdmin.value || roleCodes.value.includes("emt"));
 const activeItem = computed(() => list.value.find((item) => item.id === activeId.value));
+
+// 校准页：周期是整页筛选，部门取当前选中的校准行。
+useAgentBusinessContext(() => ({
+  period_code: periodCode.value || undefined,
+  dept_id: activeItem.value?.dept_id,
+  dept_name: activeItem.value?.dept_name || undefined,
+}));
 
 function formatScore(value?: number | string | null) {
   const num = Number(value ?? 0);

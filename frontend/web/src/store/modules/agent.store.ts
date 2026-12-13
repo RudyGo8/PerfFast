@@ -1,9 +1,11 @@
 /**
- * AI Agent 会话状态：问答页面与全局悬浮助手共用同一份状态。
+ * AI Agent 会话状态：按入口场景隔离的多会话 Store。
  *
- * - 会话/消息由 P2 后端持久化，store 只做当前轮与列表缓存；
- * - SSE 事件写入运行中的助手消息，Trace/证据同时保留在消息上供渲染；
- * - 主动取消只中断本地请求，后端每段落库独立提交。
+ * - 会话/消息由后端持久化，store 只做当前轮与列表缓存；
+ * - 每个入口场景（full assistant / floating / workbench / embedded / strategy / data）
+ *   拥有独立的会话、消息、生成状态与 SSE 控制器，互不继承；
+ * - SSE 事件只写入发起它的那个场景频道，旧请求不会污染新会话；
+ * - 主动取消只中断本入口的请求，后端每段落库独立提交。
  */
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
@@ -27,7 +29,7 @@ import AgentAPI, {
   type AgentTraceStep,
 } from "@/api/module_ai/agent";
 import type { AgentState } from "@/components/ai-agent/state";
-import { agentPageContext, getAgentScene, type AgentScene } from "@/components/ai-agent/context";
+import { agentPageContext, type AgentScene } from "@/components/ai-agent/context";
 
 export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   id?: string | number;
@@ -52,7 +54,55 @@ export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   question?: string;
 }
 
+/** 一个入口场景的独立会话状态；切换入口不共享任何一项。 */
+export interface AgentChannel {
+  scene: AgentScene;
+  sessionId: string;
+  title: string;
+  messages: AgentChatMessage[];
+  busy: boolean;
+  error: string;
+  /** 当前真实请求对应的回复消息 id，仅驱动本入口的头像动效。 */
+  liveReplyId?: AgentChatMessage["id"];
+  /** 会话代次：切换/取消后自增，旧流的回调据此丢弃。 */
+  version: number;
+  controller: AbortController | null;
+  tasks: AgentTask[];
+  tasksLoading: boolean;
+  suggestions: AgentSuggestion[];
+  suggestionsKey: string;
+  brief: { key: string; revision: number } | null;
+  /** 从其他入口显式带过来的必要上下文，只用于下一次提问。 */
+  handoff?: Record<string, unknown> | null;
+}
+
 const newId = () => `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+/** 每个入口最近一次使用的会话，刷新后仍能恢复；按账号隔离，避免串号。 */
+const CHANNEL_STORAGE_KEY = "perf-ai-channel-sessions";
+
+function readChannelSessions(ownerId: number): Record<string, string> {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(CHANNEL_STORAGE_KEY) || "{}");
+    return (all[String(ownerId)] as Record<string, string>) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeChannelSession(ownerId: number, scene: string, sessionId: string): void {
+  if (!ownerId) return;
+  try {
+    const all = JSON.parse(sessionStorage.getItem(CHANNEL_STORAGE_KEY) || "{}");
+    const current = (all[String(ownerId)] as Record<string, string>) || {};
+    if (sessionId) current[scene] = sessionId;
+    else delete current[scene];
+    all[String(ownerId)] = current;
+    sessionStorage.setItem(CHANNEL_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // 浏览器禁用存储时只影响刷新恢复，不影响本次会话
+  }
+}
 
 function mergeStep(target: AgentChatMessage, step: AgentTraceStep) {
   const list = target.steps ?? [];
@@ -118,53 +168,93 @@ function toMessage(row: AgentSessionMessage): AgentChatMessage {
   return message;
 }
 
+function emptyChannel(scene: AgentScene): AgentChannel {
+  return {
+    scene,
+    sessionId: "",
+    title: "",
+    messages: [],
+    busy: false,
+    error: "",
+    liveReplyId: undefined,
+    version: 0,
+    controller: null,
+    tasks: [],
+    tasksLoading: false,
+    suggestions: [],
+    suggestionsKey: "",
+    brief: null,
+    handoff: null,
+  };
+}
+
 export const useAgentStore = defineStore("agentStore", () => {
+  /** 会话列表是账号级索引；每个入口用 sessionsFor(scene) 取自己的历史。 */
   const sessions = ref<AgentSession[]>([]);
   const sessionsLoading = ref(false);
-  const activeSessionId = ref("");
-  const sessionTitle = ref("");
-  const messages = ref<AgentChatMessage[]>([]);
-  // 入口只跟当前真实请求联动。历史记录保留各自的终态，不驱动入口动效。
-  const liveReplyId = ref<AgentChatMessage["id"]>();
-  const liveReply = computed(() => {
-    const last = messages.value.at(-1);
-    return last?.role === "assistant" && last.id === liveReplyId.value ? last : undefined;
-  });
-  const runState = computed<AgentState>(() => liveReply.value?.state ?? "idle");
-  function stateForScene(scene: AgentScene): AgentState {
-    return liveReply.value?.retryContext?.scene === scene ? runState.value : "idle";
-  }
-  const busy = ref(false);
-  const error = ref("");
-  const tasks = ref<AgentTask[]>([]);
-  const tasksLoading = ref(false);
   const identityKey = ref("");
   // 当前 store 归属的登录账号；账号切换后必须清空，避免上一账号的会话与消息残留。
   const ownerId = ref(0);
-  // 工作台简报缓存：记录生成时的身份/周期键与数据修订号，数据或身份变化后自动失效。
-  const brief = ref<{ key: string; revision: number } | null>(null);
-  // 角色化快捷提问：由后端按当前身份权限与页面场景给出，前端只负责展示与发送。
-  const suggestions = ref<AgentSuggestion[]>([]);
-  // 当前快捷提问对应的页面键：同一页面重复打开不重复请求。
-  const suggestionsKey = ref("");
-  const trace = computed(
-    () => [...messages.value].reverse().find((item) => item.role === "assistant")?.trace ?? null
-  );
-  const activeSession = computed(() =>
-    sessions.value.find((item) => item.session_id === activeSessionId.value)
-  );
 
-  let sessionVersion = 0;
-  let controller: AbortController | null = null;
+  const channels = reactive<Record<string, AgentChannel>>({});
 
-  function contextPayload(): Record<string, any> {
+  function channel(scene: AgentScene): AgentChannel {
+    if (!channels[scene]) channels[scene] = reactive(emptyChannel(scene));
+    return channels[scene]!;
+  }
+
+  function channelList(): AgentChannel[] {
+    return Object.values(channels);
+  }
+
+  function liveReplyOf(state: AgentChannel): AgentChatMessage | undefined {
+    const last = state.messages.at(-1);
+    return last?.role === "assistant" && last.id === state.liveReplyId ? last : undefined;
+  }
+
+  /** 本入口的真实运行状态；其他入口的请求不会改变它。 */
+  function runStateOf(scene: AgentScene): AgentState {
+    return liveReplyOf(channel(scene))?.state ?? "idle";
+  }
+
+  /** 保留旧名称：头像与入口按钮只跟随本入口的请求。 */
+  function stateForScene(scene: AgentScene): AgentState {
+    return runStateOf(scene);
+  }
+
+  function traceOf(scene: AgentScene): AgentTrace | null {
+    const state = channel(scene);
+    return [...state.messages].reverse().find((item) => item.role === "assistant")?.trace ?? null;
+  }
+
+  function activeSessionOf(scene: AgentScene): AgentSession | undefined {
+    const state = channel(scene);
+    return sessions.value.find((item) => item.session_id === state.sessionId);
+  }
+
+  function contextPayload(scene: AgentScene): Record<string, any> {
     const page = agentPageContext as Record<string, any>;
+    const filters = page.filters ?? {};
+    // 页面上下文与筛选里的范围字段统一成同一组键，后端按同一协议读取。
+    const periodCode = page.period_code ?? filters.period_code ?? "";
+    const periodName = page.period_name ?? filters.period_name ?? "";
+    const year = page.year ?? filters.year ?? "";
+    const quarter = page.quarter ?? filters.quarter ?? "";
+    const deptId = page.dept_id ?? filters.dept_id ?? "";
+    const deptName = page.dept_name ?? filters.dept_name ?? "";
     return {
       ...Object.fromEntries(
         Object.entries(page).filter(([, value]) => value !== undefined && value !== "")
       ),
+      filters: Object.keys(filters).length ? filters : undefined,
+      period_code: periodCode || undefined,
+      period_name: periodName || undefined,
+      year: year || undefined,
+      quarter: quarter || undefined,
+      dept_id: deptId || undefined,
+      dept_name: deptName || undefined,
       // 场景只描述入口来源；会话归属与授权仍由后端按登录会话判定。
-      scene: getAgentScene(),
+      scene,
       identity_key: identityKey.value,
     };
   }
@@ -174,12 +264,17 @@ export const useAgentStore = defineStore("agentStore", () => {
     return String(session.page_context?.scene || "assistant");
   }
 
+  /** 某个入口自己的会话索引：不继承其他入口的聊天记录。 */
+  function sessionsFor(scene: AgentScene): AgentSession[] {
+    return sessions.value.filter((item) => sceneOf(item) === scene);
+  }
+
   async function ensureIdentity() {
     if (identityKey.value) return;
     await syncIdentity();
   }
 
-  /** 重新读取当前业务身份；身份变化时丢弃旧会话，防止跨身份读取历史消息。 */
+  /** 重新读取当前业务身份；身份变化时丢弃所有入口的会话，防止跨身份读取历史消息。 */
   async function syncIdentity(): Promise<void> {
     const owner = ownerId.value;
     try {
@@ -188,14 +283,17 @@ export const useAgentStore = defineStore("agentStore", () => {
       if (owner !== ownerId.value) return;
       const active = response.data?.data?.active || "";
       if (identityKey.value && identityKey.value !== active) {
-        stop();
-        activeSessionId.value = "";
-        sessionTitle.value = "";
-        messages.value = [];
-        error.value = "";
-        brief.value = null;
-        // 身份变化可能改变可用能力，快捷提问需要按新身份重新获取。
-        suggestionsKey.value = "";
+        stopAll();
+        sessions.value = [];
+        for (const state of channelList()) {
+          state.sessionId = "";
+          state.title = "";
+          state.messages = [];
+          state.error = "";
+          state.suggestions = [];
+          state.suggestionsKey = "";
+          state.brief = null;
+        }
       }
       identityKey.value = active;
     } catch {
@@ -203,60 +301,73 @@ export const useAgentStore = defineStore("agentStore", () => {
     }
   }
 
-  /** 绑定登录账号；账号变化即清空会话、消息、任务与身份缓存。 */
+  /** 绑定登录账号；账号变化即清空所有入口的会话、消息、任务与身份缓存。 */
   function bindOwner(userId: number) {
     if (ownerId.value && ownerId.value !== userId) reset();
     ownerId.value = userId;
   }
 
   /** 记录本次简报对应的身份/周期键与数据修订号；数据或身份变化后不再命中。 */
-  function setBrief(key: string, revision: number) {
-    brief.value = { key, revision };
+  function setBrief(scene: AgentScene, key: string, revision: number) {
+    channel(scene).brief = { key, revision };
   }
 
   function reset() {
-    stop();
-    controller = null;
+    stopAll();
+    for (const state of channelList()) Object.assign(state, emptyChannel(state.scene));
+    channelsStateClear();
     sessions.value = [];
     sessionsLoading.value = false;
-    activeSessionId.value = "";
-    sessionTitle.value = "";
-    messages.value = [];
-    busy.value = false;
-    error.value = "";
-    tasks.value = [];
-    tasksLoading.value = false;
     identityKey.value = "";
-    brief.value = null;
-    suggestions.value = [];
-    suggestionsKey.value = "";
+    try {
+      const all = JSON.parse(sessionStorage.getItem(CHANNEL_STORAGE_KEY) || "{}");
+      delete all[String(ownerId.value)];
+      sessionStorage.setItem(CHANNEL_STORAGE_KEY, JSON.stringify(all));
+    } catch {
+      // 存储不可用时忽略
+    }
+  }
+
+  function channelsStateClear() {
+    for (const key of Object.keys(channels)) delete channels[key];
+  }
+
+  function stopAll() {
+    for (const state of channelList()) {
+      state.version++;
+      state.controller?.abort();
+      state.controller = null;
+      state.busy = false;
+    }
   }
 
   /** 快捷提问只由页面决定；身份/权限仍由后端按登录会话过滤。 */
-  function suggestionKey(): string {
+  function suggestionKey(scene: AgentScene): string {
     const page = agentPageContext as Record<string, any>;
     return JSON.stringify({
       page: page.page ?? "",
       path: page.path ?? "",
-      scene: getAgentScene(),
+      scene,
       filters: page.filters ?? {},
     });
   }
 
-  /** 重新获取当前页面的快捷提问；失败时保持空列表，不影响正常问答。 */
-  async function loadSuggestions(force = false): Promise<void> {
-    const key = suggestionKey();
-    if (!force && key === suggestionsKey.value) return;
+  /** 重新获取某个入口的快捷提问；失败时保持空列表，不影响正常问答。 */
+  async function loadSuggestions(scene: AgentScene, force = false): Promise<void> {
+    const state = channel(scene);
+    const key = suggestionKey(scene);
+    if (!force && key === state.suggestionsKey) return;
     let ok = false;
     try {
-      const response = await AgentAPI.suggestions(contextPayload());
-      suggestions.value = response.data?.data?.items ?? [];
+      const response = await AgentAPI.suggestions(contextPayload(scene));
+      if (channel(scene) !== state) return;
+      state.suggestions = response.data?.data?.items ?? [];
       ok = true;
     } catch {
-      suggestions.value = [];
+      state.suggestions = [];
     } finally {
       // 失败不记住页面键，下次打开或切页仍会重试。
-      suggestionsKey.value = ok ? key : "";
+      state.suggestionsKey = ok ? key : "";
     }
   }
 
@@ -265,39 +376,63 @@ export const useAgentStore = defineStore("agentStore", () => {
     try {
       const response = await AgentAPI.listSessions({ page_no: 1, page_size: 50 });
       sessions.value = response.data?.data?.items ?? [];
+      restoreChannels();
     } finally {
       sessionsLoading.value = false;
     }
   }
 
-  async function createSession(title = "", scene: unknown = getAgentScene()): Promise<string> {
-    const version = sessionVersion;
+  /** 刷新后按账号记忆恢复各入口的会话；只恢复仍存在且场景匹配的会话。 */
+  function restoreChannels() {
+    const saved = readChannelSessions(ownerId.value);
+    for (const [scene, sessionId] of Object.entries(saved)) {
+      const state = channel(scene as AgentScene);
+      if (state.sessionId || !sessionId) continue;
+      const row = sessions.value.find((item) => item.session_id === sessionId);
+      if (row && sceneOf(row) === scene) state.sessionId = sessionId;
+    }
+  }
+
+  async function createSession(
+    scene: AgentScene,
+    title = "",
+    extraContext: Record<string, unknown> = {}
+  ): Promise<string> {
+    const state = channel(scene);
+    const version = state.version;
     const response = await AgentAPI.createSession({
       title,
-      page_context: { ...contextPayload(), scene },
+      page_context: { ...contextPayload(scene), ...extraContext, scene },
     });
     const session = response.data?.data;
-    if (version !== sessionVersion) return "";
+    if (version !== state.version) return "";
     if (!session) throw new Error("创建会话失败");
     sessions.value = [session, ...sessions.value];
-    activeSessionId.value = session.session_id;
-    sessionTitle.value = session.title || "";
-    messages.value = [];
+    state.sessionId = session.session_id;
+    state.title = session.title || "";
+    writeChannelSession(ownerId.value, scene, session.session_id);
+    state.messages = [];
+    writeChannelSession(ownerId.value, scene, session.session_id);
     return session.session_id;
   }
 
-  async function openSession(sessionId: string) {
-    // 切换会话即终止上一轮：旧流的事件不得写入新会话的消息列表。
-    stop();
-    const version = sessionVersion;
+  async function openSession(scene: AgentScene, sessionId: string) {
+    const state = channel(scene);
+    // 切换会话即终止本入口上一轮：旧流的事件不得写入新会话的消息列表。
+    stop(scene);
+    const version = state.version;
     const response = await AgentAPI.sessionDetail(sessionId);
-    if (version !== sessionVersion) return;
+    if (version !== state.version) return;
     const session = response.data?.data;
     if (!session) throw new Error("会话不存在");
-    activeSessionId.value = session.session_id;
-    sessionTitle.value = session.title || "";
+    if (sceneOf(session) !== scene) {
+      throw new Error("该会话属于其他 AI 入口，请在对应入口继续");
+    }
+    state.sessionId = session.session_id;
+    state.title = session.title || "";
+    writeChannelSession(ownerId.value, scene, session.session_id);
     const rows = session.messages ?? [];
-    messages.value = rows.map((row, i) => {
+    state.messages = rows.map((row, i) => {
       const message = toMessage(row);
       const previous = rows[i - 1];
       // 浏览器断开时后端可能只持久化了问题。保留手动重发入口，不自动重复执行。
@@ -310,21 +445,25 @@ export const useAgentStore = defineStore("agentStore", () => {
       }
       return message;
     });
-    error.value = "";
+    state.error = "";
   }
 
-  function newSession() {
-    stop();
-    activeSessionId.value = "";
-    sessionTitle.value = "";
-    messages.value = [];
-    error.value = "";
+  function newSession(scene: AgentScene) {
+    const state = channel(scene);
+    stop(scene);
+    state.sessionId = "";
+    state.title = "";
+    state.messages = [];
+    state.error = "";
+    writeChannelSession(ownerId.value, scene, "");
   }
 
   async function removeSession(sessionId: string) {
     await AgentAPI.deleteSessions([sessionId]);
     sessions.value = sessions.value.filter((item) => item.session_id !== sessionId);
-    if (activeSessionId.value === sessionId) newSession();
+    for (const state of channelList()) {
+      if (state.sessionId === sessionId) newSession(state.scene);
+    }
   }
 
   async function renameSession(sessionId: string, title: string) {
@@ -333,42 +472,73 @@ export const useAgentStore = defineStore("agentStore", () => {
     sessions.value = sessions.value.map((item) =>
       item.session_id === sessionId ? { ...item, ...updated } : item
     );
-    if (activeSessionId.value === sessionId) sessionTitle.value = title;
+    for (const state of channelList()) {
+      if (state.sessionId === sessionId) state.title = title;
+    }
   }
 
-  async function refreshSessions() {
+  async function refreshSessions(scene: AgentScene) {
     const owner = ownerId.value;
     try {
       const response = await AgentAPI.listSessions({ page_no: 1, page_size: 50 });
       if (owner !== ownerId.value) return;
       sessions.value = response.data?.data?.items ?? [];
-      const active = sessions.value.find((item) => item.session_id === activeSessionId.value);
-      if (active) sessionTitle.value = active.title || sessionTitle.value;
+      const state = channel(scene);
+      const active = sessions.value.find((item) => item.session_id === state.sessionId);
+      if (active) state.title = active.title || state.title;
     } catch {
       // 列表刷新失败不打断对话
     }
   }
 
-  async function send(text: string, extraContext: Record<string, unknown> = {}) {
+  /** 显式转交：只带必要的上一条问答与页面范围，不复制整段聊天历史。 */
+  function handoffTo(scene: AgentScene, to: AgentScene) {
+    const source = channel(scene);
+    const lastUser = [...source.messages].reverse().find((item) => item.role === "user");
+    const lastAssistant = [...source.messages]
+      .reverse()
+      .find((item) => item.role === "assistant" && item.content.trim());
+    if (!lastUser) return null;
+    const target = channel(to);
+    target.handoff = {
+      from: scene,
+      question: lastUser.content.slice(0, 1000),
+      answer: (lastAssistant?.content ?? "").slice(0, 2000),
+      context: contextPayload(scene),
+    };
+    return target.handoff;
+  }
+
+  async function send(scene: AgentScene, text: string, extraContext: Record<string, unknown> = {}) {
+    const state = channel(scene);
     const content = text.trim();
-    if (!content || busy.value) return;
-    error.value = "";
-    busy.value = true;
+    if (!content || state.busy) return;
+    state.error = "";
+    state.busy = true;
     const activeController = new AbortController();
-    controller = activeController;
-    sessionVersion++;
-    const isCurrent = () => controller === activeController;
+    state.controller = activeController;
+    state.version++;
+    const version = state.version;
+    const isCurrent = () => state.controller === activeController && state.version === version;
+    // 一次性上下文：显式转交内容只服务这一次提问，避免长期污染后续请求。
+    const handoff = state.handoff;
+    state.handoff = null;
     let setupFailed = false;
     try {
       await ensureIdentity();
       if (!isCurrent()) return;
-      if (!activeSessionId.value) await createSession("", extraContext.scene);
+      if (!state.sessionId) await createSession(scene, "", extraContext);
     } catch {
       setupFailed = true;
     }
     if (!isCurrent()) return;
-    const sessionId = activeSessionId.value;
-    const pageContext = { ...contextPayload(), ...extraContext, identity_key: identityKey.value };
+    const sessionId = state.sessionId;
+    const pageContext = {
+      ...contextPayload(scene),
+      ...extraContext,
+      ...(handoff ? { handoff } : {}),
+      identity_key: identityKey.value,
+    };
     const userMessage = reactive<AgentChatMessage>({
       id: newId(),
       session_id: sessionId,
@@ -394,9 +564,9 @@ export const useAgentStore = defineStore("agentStore", () => {
       evidence: [],
       verification: [],
     });
-    liveReplyId.value = assistant.id;
-    messages.value = [...messages.value, userMessage, assistant];
-    // 页面可补充周期、范围等上下文；仍以服务端身份与权限为准。
+    state.liveReplyId = assistant.id;
+    state.messages = [...state.messages, userMessage, assistant];
+    // 页面可补充周期、范围等上下文；本轮用户显式指定的范围优先于页面默认值。
     const payload = {
       session_id: sessionId,
       message: content,
@@ -426,7 +596,7 @@ export const useAgentStore = defineStore("agentStore", () => {
       frame = null;
     };
 
-    // 旧请求可能在用户停止并重新提问后才结束；只有当前请求能改写全局忙碌状态。
+    // 旧请求可能在用户停止并重新提问后才结束；只有本入口的当前请求能改写忙碌状态。
     const finish = () => {
       // 收尾前必须落盘最后一帧缓冲，否则流式正文与最终答案不一致。
       cancelFrame();
@@ -434,13 +604,13 @@ export const useAgentStore = defineStore("agentStore", () => {
       assistant.state = assistant.stopped ? "cancelled" : assistant.error ? "failed" : "completed";
       assistant.pending = false;
       if (!isCurrent()) return;
-      busy.value = false;
-      controller = null;
-      if (sessionId) void refreshSessions();
+      state.busy = false;
+      state.controller = null;
+      if (sessionId) void refreshSessions(scene);
     };
 
     if (setupFailed) {
-      assistant.error = error.value = "会话准备失败，请重试。";
+      assistant.error = state.error = "会话准备失败，请重试。";
       finish();
       return;
     }
@@ -475,7 +645,7 @@ export const useAgentStore = defineStore("agentStore", () => {
             else if (event.type === "agent")
               mergeAgentRun(assistant, event as unknown as AgentRunEvent);
             else if (event.type === "step" || event.type === "tool") {
-              mergeStep(assistant, event as AgentTraceStep);
+              mergeStep(assistant, event as unknown as AgentTraceStep);
               // 多工具可并行，最后一个工具结束才退出调用态。
               if (!assistant.error && assistant.state !== "streaming") {
                 assistant.state = assistant.steps?.some(
@@ -499,7 +669,7 @@ export const useAgentStore = defineStore("agentStore", () => {
               if (event.error && !assistant.error) {
                 assistant.state = "failed";
                 assistant.error = String(event.error);
-                error.value = assistant.error;
+                state.error = assistant.error;
               }
             }
           },
@@ -522,7 +692,7 @@ export const useAgentStore = defineStore("agentStore", () => {
             if (!isCurrent()) return;
             assistant.state = "failed";
             assistant.error = message;
-            error.value = message;
+            state.error = message;
           },
           onDone() {
             finish();
@@ -533,7 +703,7 @@ export const useAgentStore = defineStore("agentStore", () => {
               assistant.content || buffered
                 ? "连接中断，回答可能不完整，请重试。"
                 : "连接中断，请重试。";
-            error.value = assistant.error;
+            state.error = assistant.error;
             finish();
           },
         },
@@ -543,87 +713,92 @@ export const useAgentStore = defineStore("agentStore", () => {
       if (!isCurrent()) return;
       assistant.error ||=
         exc instanceof TypeError ? "连接中断，请重试。" : exc?.message || "请求失败，请稍后重试。";
-      error.value = assistant.error || "";
+      state.error = assistant.error || "";
       finish();
     }
   }
 
-  function stop() {
-    sessionVersion++;
-    const active = controller;
-    controller = null;
-    const pending = messages.value.find((item) => item.pending);
+  function stop(scene: AgentScene) {
+    const state = channel(scene);
+    state.version++;
+    const active = state.controller;
+    state.controller = null;
+    const pending = state.messages.find((item) => item.pending);
     if (pending) {
       pending.stopped = true;
       pending.error ||= "已停止生成";
     }
     active?.abort();
-    busy.value = false;
+    state.busy = false;
   }
 
-  async function retry(messageId?: string | number) {
+  async function retry(scene: AgentScene, messageId?: string | number) {
     if (messageId == null) return;
-    const index = messages.value.findIndex((item) => String(item.id) === String(messageId));
-    const message = messages.value[index];
-    if (!message?.question || busy.value) return;
-    messages.value = messages.value.filter(
+    const state = channel(scene);
+    const index = state.messages.findIndex((item) => String(item.id) === String(messageId));
+    const message = state.messages[index];
+    if (!message?.question || state.busy) return;
+    state.messages = state.messages.filter(
       (_, position) => position !== index && (message.role === "user" || position !== index - 1)
     );
-    await send(message.question, message.retryContext);
+    // 重试沿用原始范围，但不重复投递已经消费过的一次性转交上下文。
+    const retryContext = { ...((message.retryContext ?? {}) as Record<string, unknown>) };
+    delete retryContext.handoff;
+    await send(scene, message.question, retryContext);
   }
 
-  async function loadTasks() {
-    tasksLoading.value = true;
+  async function loadTasks(scene: AgentScene) {
+    const state = channel(scene);
+    state.tasksLoading = true;
     try {
       const response = await AgentAPI.tasks.list();
-      tasks.value = response.data?.data ?? [];
+      state.tasks = response.data?.data ?? [];
     } finally {
-      tasksLoading.value = false;
+      state.tasksLoading = false;
     }
   }
 
-  async function createTask(text: string) {
+  async function createTask(scene: AgentScene, text: string) {
+    const state = channel(scene);
     const content = text.trim();
     if (!content) return;
     await ensureIdentity();
-    if (!activeSessionId.value) await createSession();
+    if (!state.sessionId) await createSession(scene);
     await AgentAPI.tasks.create({
-      session_id: activeSessionId.value,
+      session_id: state.sessionId,
       message: content,
-      page_context: contextPayload(),
+      page_context: contextPayload(scene),
     });
-    await loadTasks();
+    await loadTasks(scene);
   }
 
-  async function cancelTask(taskId: string) {
+  async function cancelTask(scene: AgentScene, taskId: string) {
     await AgentAPI.tasks.cancel(taskId);
-    await loadTasks();
+    await loadTasks(scene);
   }
 
-  async function resumeTask(taskId: string) {
+  async function resumeTask(scene: AgentScene, taskId: string) {
     await AgentAPI.tasks.resume(taskId);
-    await loadTasks();
+    await loadTasks(scene);
   }
+
+  const assistantChannel = computed(() => channel("assistant"));
 
   return {
     sessions,
     sessionsLoading,
-    activeSessionId,
-    sessionTitle,
-    activeSession,
-    messages,
-    runState,
-    stateForScene,
-    busy,
-    error,
-    trace,
-    tasks,
-    tasksLoading,
     identityKey,
     ownerId,
-    brief,
-    suggestions,
+    channels,
+    channel,
+    channelList,
+    sessionsFor,
+    activeSessionOf,
     sceneOf,
+    runStateOf,
+    stateForScene,
+    traceOf,
+    assistantChannel,
     loadSuggestions,
     setBrief,
     bindOwner,
@@ -636,6 +811,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     removeSession,
     renameSession,
     refreshSessions,
+    handoffTo,
     send,
     stop,
     retry,

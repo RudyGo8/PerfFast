@@ -9,16 +9,16 @@
     @click.capture="pauseForDetails"
   >
     <div ref="thread" class="agent-thread">
-      <template v-for="message in store.messages" :key="message.id">
+      <template v-for="message in messages" :key="message.id">
         <div v-if="message.role === 'user'" class="agent-thread__question">
           <div class="agent-chat__user">
             {{ message.content }}
             <div
-              v-if="message.question && message === store.messages.at(-1)"
+              v-if="message.question && message === messages.at(-1)"
               class="agent-thread__resend"
             >
               未收到完整回答
-              <ElButton size="small" text :disabled="store.busy" @click="emit('retry', message)"
+              <ElButton size="small" text :disabled="busy" @click="emit('retry', message)"
                 >重试</ElButton
               >
             </div>
@@ -48,6 +48,7 @@
                 message.knowledge?.length
               "
               :compact="compact"
+              :collapse-details="collapseDetails"
               :pending="message.pending"
               :evidence="message.evidence"
               :verification="message.verification"
@@ -55,6 +56,10 @@
               :artifacts="message.artifacts"
             />
             <div v-if="!message.pending" class="agent-chat__message-actions">
+              <!-- 默认只展示入口视角的完成状态，执行智能体身份放在 Trace 里。 -->
+              <span v-if="message.content && !message.error" class="agent-chat__done">{{
+                doneLabel
+              }}</span>
               <span v-if="message.content" title="复制回答"
                 ><FaCopyButton :text="message.content"
               /></span>
@@ -65,7 +70,7 @@
                 v-if="message.error && message.question"
                 data-testid="retry-analysis"
                 size="small"
-                :disabled="store.busy"
+                :disabled="busy"
                 text
                 @click="emit('retry', message)"
                 >重试</ElButton
@@ -87,10 +92,16 @@ import AgentAvatar from "./AgentAvatar.vue";
 import AgentTrace from "./AgentTrace.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import type { AgentScene } from "./context";
+import { sceneMeta } from "./scenes";
 
-defineProps<{ scene: AgentScene; compact?: boolean }>();
+const props = defineProps<{ scene: AgentScene; compact?: boolean; collapseDetails?: boolean }>();
 const emit = defineEmits<{ retry: [message: AgentChatMessage] }>();
 const store = useAgentStore();
+// 对话记录按入口场景隔离：这里只读写本入口自己的频道。
+const channel = computed(() => store.channel(props.scene));
+const messages = computed(() => channel.value.messages);
+const busy = computed(() => channel.value.busy);
+const doneLabel = computed(() => sceneMeta(props.scene).doneLabel);
 const user = useUserStore();
 const initial = computed(
   () => Array.from((user.info.name || user.info.username || "我").trim())[0]
@@ -137,7 +148,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => observer?.disconnect());
 watch(
-  () => store.messages.at(-1)?.id,
+  () => messages.value.at(-1)?.id,
   () => {
     follow = true;
     scrollToEnd();
@@ -220,6 +231,14 @@ watch(
   margin-bottom: 26px;
 }
 
+.is-compact .agent-thread__question {
+  margin-bottom: 12px;
+}
+
+.is-compact .agent-chat__assistant:not(:last-child) {
+  margin-bottom: 16px;
+}
+
 .agent-thread__answer {
   display: grid;
   flex: 1;
@@ -256,6 +275,11 @@ watch(
 .agent-chat__markdown :deep(:is(th, td)) {
   min-width: 6em;
   overflow-wrap: anywhere;
+}
+
+.agent-chat__done {
+  font-size: var(--ai-font-meta);
+  color: var(--el-text-color-placeholder);
 }
 
 .agent-chat__message-actions {

@@ -325,6 +325,7 @@ import PerfStrategySyncDialog from "./components/strategy-sync-dialog.vue";
 import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import { checkPerm } from "@/utils/checkPerm";
 import { strategyDeptFilterOptions } from "../components/strategy-labels";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 import {
   countRows,
   filterRows,
@@ -389,6 +390,10 @@ const year = computed(() => {
   const parsed = period.value ? periodYear(period.value) : Number.NaN;
   return Number.isInteger(parsed) ? parsed : null;
 });
+
+useAgentBusinessContext(() => ({
+  year: year.value ?? undefined,
+}));
 /** 历史归档年度：早于当前考核周期所在年度 */
 const isArchived = (value?: string) => {
   const itemYear = periodYear(value);

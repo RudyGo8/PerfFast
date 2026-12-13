@@ -598,7 +598,13 @@
                 :image-size="60"
                 :description="t('module_perf.insightAi.empty')"
               />
-              <AiRuleList v-else :items="risk.results" />
+              <AiRuleList v-else :items="risk.results">
+                <template #action="{ item }">
+                  <ElButton link type="primary" size="small" @click="askRisk(item)">
+                    {{ t("module_perf.insightAi.risk.askAi") }}
+                  </ElButton>
+                </template>
+              </AiRuleList>
             </ElTabPane>
 
             <!-- 工作台洞察不再单列报告页：报告能力保留，改为在对话中按需生成 -->
@@ -1007,6 +1013,7 @@
         <AgentChatCore
           ref="chatRef"
           compact
+          :collapse-details="insightMode"
           :placeholder="t('workbench.insight.askPlaceholder')"
           :scene="chatScene"
           :context="chatContext"
@@ -1357,6 +1364,30 @@ async function loadInitial() {
   }
 }
 
+/** 风险条目一键问 AI：自动带上风险类型、业务对象、周期、数据快照与证据位置。 */
+function askRisk(item: {
+  code?: string;
+  name?: string;
+  object?: string;
+  facts?: string[];
+  location?: string;
+  suggestion?: string;
+}) {
+  const current = risk.value?.scope;
+  const period = current?.period_code || props.periodCode || "";
+  const parts = [
+    `请解释这个风险并给出处置建议：${item.name || item.code || "未命名风险"}`,
+    item.code ? `风险类型：${item.code}` : "",
+    item.object ? `业务对象：${item.object}` : "",
+    period ? `考核周期：${period}` : "",
+    current?.dept_name ? `部门：${current.dept_name}` : "",
+    item.facts?.length ? `数据快照：${item.facts.slice(0, 3).join("；")}` : "",
+    item.location ? `证据位置：${item.location}` : "",
+    item.suggestion ? `已有建议：${item.suggestion}` : "",
+  ].filter(Boolean);
+  ask(parts.join("。") + "。请按当前范围核对后再下结论。");
+}
+
 /** 从风险条目或推荐追问直接发起关联追问，复用抽屉内的同一会话。 */
 function ask(prompt: string) {
   if (!prompt) return;
@@ -1596,7 +1627,8 @@ watch(
 
 .insight-content.is-scroll {
   flex: 1;
-  min-height: 0;
+  /* 对话区最多占 60%，简报仍保留可滚动的最小高度。 */
+  min-height: 240px;
   padding: 16px 20px;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -1649,7 +1681,8 @@ watch(
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
-  max-height: 46%;
+  /* 长回答获得更多高度；空会话仍按输入框高度收缩。 */
+  max-height: 60%;
   overflow: hidden;
   border-top: 1px solid var(--el-border-color-lighter);
 }
@@ -1658,5 +1691,50 @@ watch(
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
+}
+
+/* 洞察对话的阅读档位：正文 14 / 表格 13 / 辅助信息 12，段落间距统一。 */
+.insight-chat :deep(.agent-chat__markdown.markdown-content) {
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.insight-chat :deep(.agent-chat__markdown :is(p, li)) {
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.insight-chat :deep(.agent-chat__markdown p) {
+  margin: 0 0 8px;
+}
+
+.insight-chat :deep(.agent-chat__markdown p:last-child) {
+  margin-bottom: 0;
+}
+
+.insight-chat :deep(.agent-chat__markdown :is(ul, ol)) {
+  margin: 0 0 8px;
+}
+
+.insight-chat :deep(.agent-chat__markdown table) {
+  font-size: 13px;
+}
+
+.insight-chat :deep(.agent-chat__markdown :is(th, td)) {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.insight-chat :deep(.agent-chat__done),
+.insight-chat :deep(.agent-chat__message-actions),
+.insight-chat :deep(.agent-result__hint),
+.insight-chat :deep(.agent-metric__label),
+.insight-chat :deep(.agent-metric__meta) {
+  font-size: 12px;
+}
+
+.insight-chat :deep(.agent-table-scroll .el-table),
+.insight-chat :deep(.agent-table-scroll :is(th, td)) {
+  font-size: 13px;
 }
 </style>

@@ -172,6 +172,41 @@ async def _index_detail(**kwargs) -> dict:
         return error_payload(exc)
 
 
+APPROVAL_STATUS_LABELS = {
+    "draft": "草稿",
+    "pending_review": "待初审",
+    "pending_emt": "待分管EMT审批",
+    "pending_coo": "待COO审批",
+    "pending_ceo": "待CEO审批",
+    "ceo_approved": "已审批通过",
+    "rejected": "已驳回",
+}
+SIGN_STATUS_LABELS = {
+    "unsigned": "未签约",
+    "sign_initiated": "发起签约",
+    "party_b_signed": "乙方已签",
+    "both_signed": "双方已签",
+    "sign_rejected": "签约驳回",
+}
+
+
+def _status_facts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按审批/签约状态计数：审批进度类问题直接引用可核验的数值事实。"""
+    facts: list[dict[str, Any]] = []
+    for field, label, labels in (
+        ("approval_status", "审批状态", APPROVAL_STATUS_LABELS),
+        ("sign_status", "签约状态", SIGN_STATUS_LABELS),
+    ):
+        counts: dict[str, int] = {}
+        for item in items:
+            status = str(item.get(field) or "")
+            counts[status] = counts.get(status, 0) + 1
+        for status, count in counts.items():
+            if status:
+                facts.append(fact(f"{label}·{labels.get(status, status)}", "当前范围", count, "份"))
+    return facts
+
+
 async def _query_contracts(**kwargs) -> dict:
     data = ContractQueryInput(**kwargs)
     scope = resolve_scope(dept_id=data.dept_id, period_id=data.period_id, period_code=data.period_code)
@@ -189,11 +224,16 @@ async def _query_contracts(**kwargs) -> dict:
                     sign_status=data.sign_status,
                 ),
             )
+        items = [_dump(item) for item in result.items]
+        facts = [fact("经营合约数量", "当前范围", result.total, "份")]
+        # 只有取全了范围才有状态分布，被 limit 截断时不再给不完整的分组数字。
+        if items and len(items) >= result.total:
+            facts.extend(_status_facts(items))
         return ok_payload(
             scope,
-            {"items": [_dump(item) for item in result.items], "total": result.total},
+            {"items": items, "total": result.total},
             source_table="biz_contract",
-            facts=[fact("经营合约数量", "当前范围", result.total, "份")],
+            facts=facts,
         )
     except Exception as exc:
         logger.warning(f"绩效工具失败 tool=perf_query_contracts 错误类型={type(exc).__name__}")

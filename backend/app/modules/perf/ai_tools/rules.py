@@ -9,9 +9,11 @@ import re
 from app.modules.ai.agent.rules import register_business_rule
 from app.modules.ai.harness.intent import IntentDecision
 
-# 「打开/进入/跳转」类指令，或明确提到「页面/菜单」，才按导航处理。
+# 「打开/进入/跳转」类指令，或「页面/菜单位置」配合找位置的说法，才按导航处理；
+# 单独出现「当前页面」多是问该页数据，不能当作导航。
 NAVIGATION_PREFIX = re.compile(r"^\s*(打开|进入|跳转到|跳到|带我去|带我进入|帮我打开|帮我进入)")
 NAVIGATION_PAGE = re.compile(r"(页面|界面|菜单位置)")
+NAVIGATION_HINT = re.compile(r"(在哪|哪里|怎么去|怎么进|入口|菜单|打开|进入|跳转)")
 # 待办类问法：只认待办与审批事项本身，不用「审批」单字，避免把审批进度问题误判为待办。
 TODO_WORDS = re.compile(r"(待办|待我审批|待审批事项|审批事项|今天(该|先|要)做什么|今日重点|优先级)")
 
@@ -20,7 +22,9 @@ NAVIGATION_GOAL = "navigate"
 
 
 def _match_navigation(text: str, history: list[str], context: dict) -> bool:
-    return bool(NAVIGATION_PREFIX.match(text) or NAVIGATION_PAGE.search(text))
+    if NAVIGATION_PREFIX.match(text):
+        return True
+    return bool(NAVIGATION_PAGE.search(text) and NAVIGATION_HINT.search(text))
 
 
 def _decide_navigation(text: str, history: list[str], context: dict) -> IntentDecision:

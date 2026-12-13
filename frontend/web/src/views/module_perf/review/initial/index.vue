@@ -558,6 +558,7 @@ import PerfEvaluationAiAPI from "@/api/module_perf/evaluation-ai";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import PerfEvaluationReviewDialog from "../components/evaluation-review-dialog.vue";
 import { useReviewOptions } from "../useReviewOptions";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
@@ -580,6 +581,10 @@ const {
   periodShortLabel,
 } = useReviewOptions();
 const periodCode = ref("");
+
+useAgentBusinessContext(() => ({
+  period_code: periodCode.value || undefined,
+}));
 const statusFilter = ref("all");
 const keyword = ref("");
 const initialized = ref(false);

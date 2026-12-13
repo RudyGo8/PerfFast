@@ -17,6 +17,7 @@ from app.modules.ai.harness.tools.registry import ToolRegistry
 StepStatus = Literal["pending", "running", "completed", "failed", "skipped", "cancelled"]
 
 PLAN_PROMPT = """为通用 Agent 任务生成有界查询计划，只使用给定工具与已确认的对象，保持冻结筛选条件。
+工具参数只能使用 tool_contracts 中声明的名称与类型，不得自行发明字段；范围参数已在 scope 中给出时不要重复判断。
 按拓扑顺序列出步骤：依赖只能指向更早的步骤；参数中不得写入执行状态、结果或证据。
 需要引用上游结果中的字段时，用 bindings 声明（step_id + field），不要写死该参数。
 不要生成业务事实，不要调用未授权工具。"""
@@ -127,6 +128,8 @@ def plan_from_tools(
     allowed_entities: frozenset[str] | None = None,
     required_tools: set[str] | None = None,
     parameters: dict | None = None,
+    allow_incomplete: bool = False,
+    question: str | None = None,
 ) -> Plan:
     """按意图给出的工具序列生成无依赖计划：互不依赖的步骤由执行器同批并行。
 
@@ -137,11 +140,22 @@ def plan_from_tools(
     if not names:
         raise ValueError("意图未给出可用工具")
     steps = []
-    for index, name in enumerate(names, start=1):
+    for name in names:
         spec = registry.get(name)
         if spec is None:
             raise ValueError(f"计划包含未登记工具：{name}")
-        steps.append(Step(step_id=f"s{index}", tool=name, arguments=_declared_arguments(spec, parameters or {})))
+        arguments = _declared_arguments(spec, parameters or {})
+        _, required = _tool_fields(spec)
+        # 自然语言查询类工具的 question 就是用户原话，直接补上，不必让规划模型复述。
+        if "question" in required and "question" not in arguments and question:
+            arguments["question"] = question[:500]
+        # 必填参数缺失的工具必然执行失败；不进入计划，留给完整规划从问题里补齐。
+        provided = set(arguments) | {key for key in spec.scope_keys if scope and key in scope}
+        if any(field not in provided for field in required) and not allow_incomplete:
+            continue
+        steps.append(Step(step_id=f"s{len(steps) + 1}", tool=name, arguments=arguments))
+    if not steps:
+        raise ValueError("意图工具缺少必填参数")
     return validate_plan(
         Plan(steps=steps),
         registry=registry,
@@ -150,6 +164,46 @@ def plan_from_tools(
         allowed_entities=allowed_entities,
         required_tools=required_tools,
     )
+
+
+def _tool_fields(spec) -> tuple[dict[str, dict], list[str]]:
+    """工具参数契约：字段说明与必填项；未声明 args_schema 的工具返回空。"""
+    schema = getattr(spec.tool, "args_schema", None)
+    if schema is None or not hasattr(schema, "model_json_schema"):
+        return {}, []
+    try:
+        json_schema = schema.model_json_schema()
+    except Exception:  # noqa: BLE001 - 契约生成失败不影响规划
+        return {}, []
+    properties = json_schema.get("properties") or {}
+    fields: dict[str, dict] = {}
+    for key, value in properties.items():
+        item: dict[str, object] = {
+            "type": str(value.get("type") or ""),
+            "description": str(value.get("description") or ""),
+        }
+        # 取值范围同样要下发：只给字段名时模型会写出超限的 limit，执行前才报校验错误。
+        for constraint in ("minimum", "maximum", "enum", "default"):
+            if constraint in value:
+                item[constraint] = value[constraint]
+        fields[key] = item
+    return fields, list(json_schema.get("required") or [])
+
+
+def tool_contracts(registry: ToolRegistry, allowed_tools: set[str]) -> dict[str, dict]:
+    """规划器需要的工具契约：参数名、类型与含义。
+
+    只给工具名时模型会自行发明参数（如把 keyword 写成 topic），执行前才报校验
+    错误，用户看到的就是「数据暂未获取」。这里直接把注册时的 args_schema 下发。
+    """
+    contracts: dict[str, dict] = {}
+    for name in sorted(allowed_tools):
+        spec = registry.get(name)
+        if spec is None:
+            continue
+        fields, required = _tool_fields(spec)
+        contracts[name] = {"description": spec.description, "arguments": fields, "required": required}
+    return contracts
 
 
 async def propose_plan(
@@ -171,6 +225,7 @@ async def propose_plan(
         "question": question,
         "scope": scope or {},
         "allowed_tools": sorted(allowed_tools),
+        "tool_contracts": tool_contracts(registry, allowed_tools),
         "allowed_entities": sorted(allowed_entities) if allowed_entities is not None else None,
         "baseline": baseline.model_dump() if baseline is not None else None,
     }

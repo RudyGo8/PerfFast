@@ -57,6 +57,7 @@ import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawe
 import PerfDashboardAPI, { type PerfDashboard } from "@/api/module_perf/dashboard";
 import { getDataRevision } from "@/utils/data-revision";
 import "@/views/dashboard/home/workbench.scss";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 defineOptions({ name: "ModulePerfDashboard", inheritAttrs: false });
 
@@ -72,6 +73,13 @@ const user = useUserStore();
 const ownerId = computed(() => user.basicInfo.id ?? user.basicInfo.user_id);
 const canView = computed(() => ownerId.value != null && checkPerm("module_perf:dashboard:query"));
 const data = ref<PerfDashboard>();
+
+// 工作台：把当前考核周期与身份部门发布给 AI，避免重复追问时间/范围。
+useAgentBusinessContext(() => ({
+  period_code: data.value?.welcome.period_code || undefined,
+  period_name: data.value?.welcome.period_name || undefined,
+  dept_name: data.value?.welcome.dept_name || undefined,
+}));
 const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const canAnalyze = computed(() => checkPerm("module_perf:review:query"));

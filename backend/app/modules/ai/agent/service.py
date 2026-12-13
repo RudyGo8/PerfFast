@@ -21,7 +21,13 @@ from app.modules.ai.agent.crud import AgentMessageCRUD, AgentSessionCRUD, utcnow
 from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 from app.modules.ai.agent.model_runtime import load_chat_models, load_system_prompt
-from app.modules.ai.agent.runner import AgentRunner, assert_session_identity, history_messages, identity_key
+from app.modules.ai.agent.runner import (
+    AgentRunner,
+    assert_session_identity,
+    history_messages,
+    identity_key,
+    resolve_authorized_scope,
+)
 from app.modules.ai.agent.schema import (
     AgentMessageOutSchema,
     AgentSessionCreateSchema,
@@ -174,6 +180,17 @@ class AgentChatService:
         if session.status == 1:
             raise CustomException(msg="会话已归档，不能继续对话", code=RET.CONFLICT.code)
 
+    @staticmethod
+    def scene_mismatch(session, page_context: dict | None) -> bool:
+        """会话只在创建它的入口继续：跨入口读取会继承别人的聊天记录。
+
+        历史会话没有 scene 字段时按当前入口沿用，不阻塞存量数据；
+        归属与数据权限仍由 ``_check`` 按登录会话校验。
+        """
+        stored = str((session.page_context or {}).get("scene") or "")
+        incoming = str((page_context or {}).get("scene") or "")
+        return bool(stored and incoming and stored != incoming)
+
     async def prepare(self, session_id: str):
         """流式响应返回前先校验会话归属与身份；使用短会话，不占用请求事务。"""
         async with async_db_session() as db:
@@ -198,6 +215,8 @@ class AgentChatService:
             raise RuntimeError("非流式对话需要请求数据库会话")
         session = await self.sessions._get(session_id)
         self._check(session)
+        if self.scene_mismatch(session, page_context):
+            raise CustomException(msg="该会话属于其他 AI 入口，请在对应入口继续对话", code=RET.CONFLICT.code)
         # 调用方自持事务（如测试）时复用同一连接，避免另开连接写同一行导致锁等待。
         managed = bool(self.db.info.get("request_managed"))
         lock_db = None if managed else self.db
@@ -236,6 +255,10 @@ class AgentChatService:
             async with async_db_session() as db:
                 session = await AgentSessionService(self.auth, db)._get(session_id)
                 self._check(session)
+                if self.scene_mismatch(session, page_context):
+                    yield 'data: {"type": "error", "content": "该会话属于其他 AI 入口，请在对应入口继续对话"}\n\n'
+                    yield "data: [DONE]\n\n"
+                    return
                 history = await AgentMessageCRUD(self.auth, db).history(
                     session_id, settings.AI_AGENT_MAX_HISTORY_MESSAGES
                 )
@@ -246,6 +269,8 @@ class AgentChatService:
                     context=dict(session.context or {}),
                 )
                 owner_id = int(session.owner_id)
+                # 流式执行随后会归连接；授权范围必须现在解析，缺项判定与工具缺省都依赖它。
+                authorized_scope = await resolve_authorized_scope(self.auth, db)
             lock_token = await AgentSessionLock().acquire(session_id, owner_id)
             if lock_token is None:
                 yield 'data: {"type": "error", "content": "此会话正在回答，请稍后重试。"}\n\n'
@@ -271,6 +296,7 @@ class AgentChatService:
                         plan_provider=runner.plan_provider,
                         allowed_tools=runner.allowed_tools,
                         agents=runner.agents,
+                        authorized_scope=authorized_scope,
                     )
                 await self._add_user_message(session_id, message)
 

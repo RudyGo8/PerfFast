@@ -36,7 +36,7 @@ describe("悬浮助手场景身份", () => {
 
   it("从入口显式接收场景，标题、头像与回复线程保持同一身份", () => {
     const store = useAgentStore();
-    store.messages = [
+    store.channel("strategy").messages = [
       { id: "m1", role: "user", content: "当前页面有什么风险", session_id: "s1", extra: {} },
     ];
     const wrapper = mountWindow({ scene: "strategy" });

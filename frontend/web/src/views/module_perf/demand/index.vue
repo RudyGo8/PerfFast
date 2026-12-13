@@ -754,6 +754,7 @@ import FaTable from "@/components/tables/fa-table/index.vue";
 import DeliveryEditor from "@/views/module_perf/demand/components/delivery-editor.vue";
 import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
 import { useUserStore } from "@stores";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
@@ -886,6 +887,10 @@ const progress = ref<PerfDemandProgress>();
 const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const currentPeriodCode = ref<string>();
+
+useAgentBusinessContext(() => ({
+  period_code: currentPeriodCode.value || undefined,
+}));
 
 function periodLabel(item: PerfPeriodItem) {
   return `${item.period_code ?? ""} ${item.name ?? ""}`.trim();

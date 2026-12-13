@@ -42,12 +42,14 @@
           type="button"
           class="ai-handoff"
           data-testid="open-full-assistant"
+          title="在完整助手中继续"
+          aria-label="在完整助手中继续"
           @click="openFullAssistant"
         >
           <span class="ai-handoff__avatar" aria-hidden="true"
             ><AgentAvatar scene="assistant"
           /></span>
-          在完整助手中继续
+          完整助手
         </button>
       </nav>
       <AgentThread v-if="!showEvidence && messages.length" compact :scene="scene" @retry="retry" />
@@ -158,8 +160,10 @@ const input = ref("");
 const showEvidence = ref(false);
 const inputRef = ref<HTMLInputElement>();
 
-const messages = computed(() => store.messages);
-const busy = computed(() => store.busy);
+// 悬浮入口只消费自己的会话频道：切页、最小化、恢复都沿用同一份记录。
+const channel = computed(() => store.channel(props.scene));
+const messages = computed(() => channel.value.messages);
+const busy = computed(() => channel.value.busy);
 const lastAssistant = computed<AgentChatMessage | undefined>(() =>
   [...messages.value].reverse().find((message) => message.role === "assistant")
 );
@@ -196,8 +200,8 @@ const filterSummary = computed(() => {
 });
 // 优先使用后端按当前身份与页面生成的快捷提问；不可用时退回通用引导。
 const quickPrompts = computed(() => {
-  if (store.suggestions.length) {
-    return store.suggestions.map((item) => ({
+  if (channel.value.suggestions.length) {
+    return channel.value.suggestions.map((item) => ({
       id: item.id,
       label: item.label,
       prompt: item.prompt,
@@ -226,7 +230,7 @@ const quickPrompts = computed(() => {
 function analyze(question = "请分析当前页面最值得关注的业务变化及其依据。") {
   if (busy.value) return;
   showEvidence.value = false;
-  void store.send(question);
+  void store.send(props.scene, question, { scene: props.scene });
 }
 
 function sendFollowup() {
@@ -239,7 +243,7 @@ function sendFollowup() {
 function retry(message: AgentChatMessage) {
   if (busy.value) return;
   showEvidence.value = false;
-  void store.retry(message.id);
+  void store.retry(props.scene, message.id);
 }
 
 function reanalyze() {
@@ -257,25 +261,24 @@ function reanalyze() {
     return;
   }
   showEvidence.value = false;
-  void store.send(lastHuman.content);
+  void store.send(props.scene, lastHuman.content);
 }
 
 function emitStop() {
-  store.stop();
+  store.stop(props.scene);
 }
 
 let handingOff = false;
+// 只有用户主动点击才转交：带必要问答与当前范围，不复制原始聊天历史。
 function openFullAssistant() {
   handingOff = true;
-  void router.push({
-    name: "AiAgent",
-    query: store.activeSessionId ? { session_id: store.activeSessionId } : {},
-  });
+  const handoff = store.handoffTo(props.scene, "assistant");
+  void router.push({ name: "AiAgent", query: handoff ? { handoff: "1" } : {} });
 }
 
 // 离开页面只中断进行中的请求；会话标识保留在浏览器存储中，刷新后才能恢复同一会话。
 function leave() {
-  store.stop();
+  store.stop(props.scene);
   input.value = "";
   emit("close");
 }
@@ -287,7 +290,7 @@ watch(
     if (visible) {
       window.addEventListener("pagehide", leave);
       // 每次展开都按当前页面刷新快捷提问；同一页面由 store 去重。
-      void store.loadSuggestions();
+      void store.loadSuggestions(props.scene);
       await nextTick();
       inputRef.value?.focus({ preventScroll: true });
     }
@@ -296,7 +299,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  if (!handingOff && props.visible) store.stop();
+  if (!handingOff && props.visible) store.stop(props.scene);
   window.removeEventListener("pagehide", leave);
 });
 </script>
@@ -349,12 +352,12 @@ input:focus-visible {
   flex-shrink: 0;
   gap: 8px;
   align-items: center;
-  padding: 12px var(--ai-pad) 8px;
+  padding: 10px var(--ai-pad) 6px;
 }
 
 .ai-head h2 {
   margin: 0;
-  font-size: var(--font-size-body, 14px);
+  font-size: var(--ai-font-title);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -367,7 +370,7 @@ input:focus-visible {
 
 .ai-page {
   padding: 2px 6px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-regular);
   color: var(--brand-orange);
   background: color-mix(in srgb, var(--brand-orange) 10%, transparent);
@@ -400,10 +403,10 @@ input:focus-visible {
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
-  gap: 2px 8px;
-  padding: 6px 10px;
+  gap: 2px 6px;
+  padding: 4px 8px;
   margin: 0 var(--ai-pad);
-  font-size: var(--font-size-caption, 12px);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-regular);
   background: var(--agent-primary-soft);
   border-radius: 8px;
@@ -417,14 +420,15 @@ input:focus-visible {
 .ai-tabs {
   display: flex;
   flex-shrink: 0;
-  gap: 6px;
-  padding: 8px var(--ai-pad) 6px;
+  gap: 4px;
+  padding: 6px var(--ai-pad) 4px;
 }
 
 .ai-tabs button {
   flex: 1;
-  padding: 5px 8px;
-  font-size: var(--font-size-caption, 12px);
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: var(--ai-font-table-body);
   font-weight: var(--font-weight-medium);
   color: inherit;
   background: var(--el-fill-color-light);
@@ -442,7 +446,7 @@ input:focus-visible {
   flex: 0 0 auto;
   gap: 4px;
   align-items: center;
-  padding-inline: 8px;
+  padding-inline: 6px;
   white-space: nowrap;
 }
 
@@ -464,7 +468,7 @@ input:focus-visible {
 
 .ai-intro h3 {
   margin: 6px 0 4px;
-  font-size: var(--font-size-data, 13px);
+  font-size: var(--ai-font-title);
   font-weight: var(--font-weight-medium);
 }
 
@@ -560,13 +564,13 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
 }
 
 .ai-footnote button {
   padding: 0;
-  font-size: var(--font-size-caption, 12px);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-medium);
   color: var(--brand-orange);
   background: none;

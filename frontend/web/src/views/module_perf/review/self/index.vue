@@ -393,6 +393,7 @@ import PerfReviewAPI, {
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import { useReviewOptions } from "../useReviewOptions";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 type UploadType = "finance" | "hrbp" | "assistant";
 type RoleView = "admin" | "partyB" | "assistant" | "finance" | "hrbp" | "ops" | "readonly";
@@ -415,6 +416,12 @@ const {
 const periodCode = ref("");
 let initialized = false;
 const deptId = ref<number>();
+
+// AI 问答共享当前周期与部门，切换筛选后下一次提问立即生效。
+useAgentBusinessContext(() => ({
+  period_code: periodCode.value || undefined,
+  dept_id: deptId.value,
+}));
 const data = ref<PerfSelfEvalList>();
 const items = computed(() => (data.value?.groups ?? []).flatMap((group) => group.items));
 const loading = ref(false);

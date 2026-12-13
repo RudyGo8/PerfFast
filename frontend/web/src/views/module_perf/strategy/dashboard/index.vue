@@ -286,6 +286,7 @@ import PerfStrategyDashboardAPI, {
   type StrategyHealthLight,
 } from "@/api/module_perf/strategy-dashboard";
 import type { PerfTrackingQuarter } from "@/api/module_perf/strategy";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 defineOptions({ name: "ModulePerfStrategyDashboard", inheritAttrs: false });
 
@@ -328,6 +329,15 @@ const searchForm = ref<{
   quarter?: PerfTrackingQuarter;
   dept_name?: string;
 }>({});
+
+// 战略仪表盘：年度、季度与部门筛选随每次提问同步给 AI。
+useAgentBusinessContext(() => ({
+  year: searchForm.value.period
+    ? Number.parseInt(searchForm.value.period, 10) || searchForm.value.period
+    : undefined,
+  quarter: searchForm.value.quarter,
+  dept_name: searchForm.value.dept_name || undefined,
+}));
 const loading = ref(false);
 const error = ref("");
 const exporting = ref(false);

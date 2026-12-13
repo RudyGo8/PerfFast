@@ -221,6 +221,7 @@ import PerfContractAPI, {
 import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import { checkPerm } from "@/utils/checkPerm";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 import {
   CONTRACT_SIGN_META,
   CONTRACT_SIGN_OPTIONS,
@@ -346,6 +347,13 @@ const launchDepts = ref<string[]>([]);
 const currentPeriodCode = computed(
   () => periods.value.find((item) => item.id === searchForm.value.period_id)?.period_code ?? ""
 );
+
+// 合约总表：周期与部门来自筛选栏，切换后下一次提问立即使用新范围。
+useAgentBusinessContext(() => ({
+  period_code: currentPeriodCode.value || undefined,
+  period_id: searchForm.value.period_id,
+  dept_id: searchForm.value.dept_id,
+}));
 
 const launchTitle = computed(() =>
   launchMode.value === "batch"

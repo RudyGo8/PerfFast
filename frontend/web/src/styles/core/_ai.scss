@@ -33,3 +33,13 @@
   --ai-pad-cell: 4px 8px;
   --ai-radius-card: 8px;
 }
+
+/* 悬浮窗常驻 300–340px：比抽屉再收一档，卡片标题不再沿用 16px 的页面级字号。
+ * 对话与结果组件自身也带 .agent-ai-compact，必须一并覆盖，否则它们会重置回 13px。 */
+.agent-ai-window.agent-ai-compact,
+.agent-ai-window.agent-ai-compact .agent-ai-compact {
+  --ai-font-body: 12px;
+  --ai-font-title: 13px;
+  --ai-font-metric: 18px;
+  --ai-line-body: 1.5;
+}

@@ -190,6 +190,7 @@ import { measureTextWidth, tableMeasureFont } from "@/utils/table/textMeasure";
 import { Download, FirstAidKit, Plus } from "@element-plus/icons-vue";
 import { ElAlert, ElButton, ElEmpty, ElMessage, ElResult, ElTag } from "element-plus";
 import { h } from "vue";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -241,6 +242,16 @@ function emptySearchForm(): LibrarySearchForm {
 }
 
 const searchForm = ref<LibrarySearchForm>(emptySearchForm());
+
+useAgentBusinessContext(() => ({
+  dept_id: searchForm.value.dept_id,
+  entity: searchForm.value.keyword || undefined,
+  filters: Object.fromEntries(
+    Object.entries(searchForm.value)
+      .filter(([, value]) => value !== undefined && value !== "" && value !== false)
+      .map(([key, value]) => [key, String(value)])
+  ),
+}));
 const showSearchBar = ref(true);
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);
 const searchBarRules: Record<string, unknown> = {};

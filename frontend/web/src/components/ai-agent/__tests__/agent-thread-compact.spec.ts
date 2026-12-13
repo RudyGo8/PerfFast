@@ -19,7 +19,7 @@ const evidence = [
 
 function mountThread(compact: boolean) {
   const store = useAgentStore();
-  store.messages = [
+  store.channel("floating").messages = [
     { id: "m1", role: "user", content: "本月销售如何", session_id: "s1", extra: {} },
     {
       id: "m2",

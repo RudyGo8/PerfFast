@@ -107,6 +107,70 @@ def test_contract_tool_uses_page_scope_and_service(monkeypatch):
     assert payload["provenance"][0]["domain"] == "perf"
 
 
+class _ContractItem(_Item):
+    approval_status: str = "pending_emt"
+    sign_status: str = "unsigned"
+
+
+def test_contract_tool_emits_approval_and_sign_status_facts(monkeypatch):
+    register_perf_tools()
+
+    class _FakeContractService:
+        def __init__(self, auth, db):
+            pass
+
+        async def page(self, page_no, page_size, search):
+            return _fake_page(
+                [
+                    _ContractItem(id=1),
+                    _ContractItem(id=2, approval_status="ceo_approved", sign_status="both_signed"),
+                ]
+            )
+
+    monkeypatch.setattr(perf_tools, "ContractService", _FakeContractService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    spec = TOOL_REGISTRY.get("perf_query_contracts")
+    payload = _run(spec.tool.ainvoke({}), _context())
+
+    metrics = {item["metric"]: item["value"] for item in payload["facts"]}
+    assert metrics["经营合约数量"] == "2"
+    assert metrics["审批状态·待分管EMT审批"] == "1"
+    assert metrics["审批状态·已审批通过"] == "1"
+    assert metrics["签约状态·未签约"] == "1"
+    assert metrics["签约状态·双方已签"] == "1"
+
+
+def test_contract_tool_skips_status_facts_when_truncated(monkeypatch):
+    register_perf_tools()
+
+    class _FakeContractService:
+        def __init__(self, auth, db):
+            pass
+
+        async def page(self, page_no, page_size, search):
+            return _fake_page([_ContractItem(id=1)], total=5)
+
+    monkeypatch.setattr(perf_tools, "ContractService", _FakeContractService)
+    monkeypatch.setattr(perf_tools, "async_db_session", lambda: _DummyDb())
+    spec = TOOL_REGISTRY.get("perf_query_contracts")
+    payload = _run(spec.tool.ainvoke({}), _context())
+
+    assert [item["metric"] for item in payload["facts"]] == ["经营合约数量"]
+
+
+def test_resolve_scope_ignores_year_mistaken_for_period_code():
+    # 模型把「2026 年度」写进 period_code 时，不能拿着 2026 去查周期，退回页面/当前周期。
+    ctx = _context(filters={"period_code": "26H2"})
+    token = current_run.set(ctx)
+    try:
+        scope = perf_tools.resolve_scope(period_code="2026")
+        explicit = perf_tools.resolve_scope(period_code="26H1")
+    finally:
+        current_run.reset(token)
+    assert scope["period_code"] == "26H2"
+    assert explicit["period_code"] == "26H1"
+
+
 def test_summary_tool_produces_verifiable_evidence(monkeypatch):
     register_perf_tools()
 

@@ -6,6 +6,7 @@
 """
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from datetime import date, datetime
 from decimal import Decimal
@@ -125,6 +126,29 @@ def _fact_key(claim: Claim) -> tuple:
         claim.unit,
         tuple(sorted(claim.dimensions.items())),
     )
+
+
+_QUESTION_SPLIT = re.compile(r"[\s，。、；：！？,.!?;:（）()【】\[\]“”\"'’/]+")
+
+
+def _question_terms(question: str | None) -> list[str]:
+    """问题里的业务词：按标点切分，去掉过短词，保留原顺序。"""
+    if not question:
+        return []
+    return list(dict.fromkeys(term for term in _QUESTION_SPLIT.split(question) if len(term) >= 2))
+
+
+def _relevance(fact: Evidence, question: str, terms: list[str]) -> int:
+    """问题里直接点名的指标/对象/周期权重更高；中文长句不切词也能靠包含关系命中。"""
+    text = f"{fact.metric}{fact.subject}{fact.period}"
+    score = 0
+    if fact.metric and fact.metric in question:
+        score += 4
+    if fact.subject and fact.subject in question:
+        score += 3
+    if fact.period and fact.period in question:
+        score += 2
+    return score + sum(1 for term in terms if term in text)
 
 
 class EvidenceBook:
@@ -398,8 +422,8 @@ class EvidenceBook:
             )
         return items
 
-    def render(self) -> str:
-        lines, seen, unavailable = [], set(), False
+    def render(self, question: str | None = None, *, include_sources: bool = True) -> str:
+        facts, seen, unavailable = [], set(), False
         for fact, claim in zip(self.items, self.claims(), strict=True):
             key = _fact_key(fact)
             if key in seen:
@@ -408,7 +432,12 @@ class EvidenceBook:
             if self.verify(claim) != "verified":
                 unavailable = True
                 continue
-            lines.append(format_fact(fact))
+            facts.append(fact)
+        # 降级回答里先放与问题相关的事实：按问题词命中指标/对象/周期排序，其余保持原顺序。
+        terms = _question_terms(question)
+        if question:
+            facts.sort(key=lambda item: -_relevance(item, question, terms))
+        lines = [format_fact(fact, include_sources=include_sources) for fact in facts]
         text = "已核验的事实：\n" + "\n".join(lines) if lines else "现有证据不足以展示可核验的事实。"
         if unavailable:
             text += "\n部分事实存在来源缺失、版本冲突或证据不一致，未展示确定数值。"
@@ -432,10 +461,13 @@ def _format_number(value: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def format_fact(fact: Evidence) -> str:
+def format_fact(fact: Evidence, *, include_sources: bool = False) -> str:
     scope = "｜".join(part for part in (fact.subject, fact.period) if part)
+    line = f"- {scope}｜{fact.metric}：{_format_number(fact.value)} {fact.unit}"
+    if not include_sources:
+        return line
     versions = "".join(f"；{key} {value}" for key, value in fact.version.items() if value)
     return (
-        f"- {scope}｜{fact.metric}：{_format_number(fact.value)} {fact.unit}"
-        f"（依据 {fact.evidence_id}；来源批次 {fact.source_batch}；来源时点 {fact.source_synced_at}{versions}）"
+        f"{line}（依据 {fact.evidence_id}；来源批次 {fact.source_batch}；"
+        f"来源时点 {fact.source_synced_at}{versions}）"
     )

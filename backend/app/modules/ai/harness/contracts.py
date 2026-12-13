@@ -150,6 +150,8 @@ class RunContext:
     evidence_book: object | None = None
     # 是否逐片输出正文（SSE 场景）；关闭时只返回完整答案。
     stream_answer: bool = False
+    # 降级回答的展示口径：只列业务事实、按问题相关度排序，不展示证据编号与同步时间。
+    compact_evidence: bool = False
     execution_level: str = ""
     persist_budget: Callable[[], Awaitable[bool]] | None = None
     emit: Callable[[dict], Awaitable[None]] | None = None

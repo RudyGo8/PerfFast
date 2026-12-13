@@ -1235,6 +1235,7 @@
         "blocking": "阻断提交",
         "fact": "依据",
         "action": "建议",
+        "askAi": "问 AI",
         "code": "规则编号",
         "more": "展开其余 {count} 条依据",
         "high": "高",

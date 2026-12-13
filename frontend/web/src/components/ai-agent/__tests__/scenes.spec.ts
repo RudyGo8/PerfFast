@@ -35,6 +35,20 @@ describe("AI 场景注册表", () => {
     }
   });
 
+  it("每个入口都有默认完成文案，且不绑定执行智能体", () => {
+    const labels = new Set<string>();
+    for (const scene of SCENES) {
+      const meta = sceneMeta(scene);
+      expect(meta.doneLabel.trim().length).toBeGreaterThan(0);
+      expect(meta.doneLabel).not.toContain("智能体");
+      labels.add(meta.doneLabel);
+    }
+    // 至少区分「回答 / 分析 / 洞察」三类入口语义
+    expect(labels.has("回答完成")).toBe(true);
+    expect(labels.has("分析完成")).toBe(true);
+    expect(labels.has("洞察完成")).toBe(true);
+  });
+
   it("未知场景回落到悬浮入口，不会渲染出无配色头像", () => {
     expect(sceneMeta("unknown" as AgentScene)).toBe(AGENT_SCENES.floating);
   });

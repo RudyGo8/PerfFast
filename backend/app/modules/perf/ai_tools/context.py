@@ -4,6 +4,7 @@
 这里仅把 Harness 的执行身份还原成 Service 需要的 ``AuthSchema``，并统一返回结构。
 """
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -60,11 +61,25 @@ def page_defaults() -> dict[str, Any]:
     page = dict(scope.get("page_context") or {})
     filters = dict(page.get("filters") or {})
     identity = dict(scope.get("identity") or {})
+    # 页面既有扁平字段也有 filters；org_scope 表示多部门范围，工具按授权范围自行裁剪。
     return {
-        "dept_id": _as_int(filters.get("dept_id")) or _as_int(page.get("dept_id")) or identity.get("dept_id"),
+        "dept_id": _as_int(filters.get("dept_id"))
+        or _as_int(page.get("dept_id"))
+        or identity.get("dept_id"),
+        "dept_name": filters.get("dept_name") or page.get("dept_name") or None,
+        "dept_ids": page.get("org_scope") if isinstance(page.get("org_scope"), list) else None,
         "period_id": _as_int(filters.get("period_id")) or _as_int(page.get("period_id")),
         "period_code": filters.get("period_code") or page.get("period_code") or None,
     }
+
+
+_YEAR_ONLY = re.compile(r"^\d{4}$")
+
+
+def _period_code(value: Any) -> str | None:
+    """模型常把年度当周期编码传入（如 2026）；这不是周期，按页面/当前周期执行。"""
+    code = str(value or "").strip()
+    return None if not code or _YEAR_ONLY.fullmatch(code) else code
 
 
 def resolve_scope(*, dept_id: int | None = None, period_id: int | None = None, period_code: str | None = None) -> dict[str, Any]:
@@ -72,7 +87,7 @@ def resolve_scope(*, dept_id: int | None = None, period_id: int | None = None, p
     return {
         "dept_id": dept_id if dept_id is not None else defaults["dept_id"],
         "period_id": period_id if period_id is not None else defaults["period_id"],
-        "period_code": period_code if period_code is not None else defaults["period_code"],
+        "period_code": _period_code(period_code) or defaults["period_code"],
         "identity": dict((current_run.get().resolved_scope or {}).get("identity") or {}) if current_run.get() else {},
     }
 

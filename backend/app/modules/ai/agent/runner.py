@@ -35,8 +35,20 @@ from app.modules.ai.harness.intent import IntentRouter
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import tool_gateway
 from app.modules.ai.memory.retrieval import MemoryRetriever
+from app.modules.perf.org.scope import resolve_scope_dept_ids
 
 EventSink = Callable[[dict], Awaitable[None]]
+
+
+async def resolve_authorized_scope(auth: AuthSchema, db) -> str | None:
+    """本轮有效授权范围：global=全公司，limited=限定部门；无法解析时返回 None。"""
+    if db is None:
+        return None
+    try:
+        return "global" if await resolve_scope_dept_ids(auth, db) is None else "limited"
+    except Exception as exc:  # noqa: BLE001 - 范围解析失败不影响本轮鉴权
+        logger.warning(f"授权范围解析失败 错误类型={type(exc).__name__}")
+        return None
 
 
 def identity_key(identity: dict | None) -> tuple:
@@ -79,6 +91,7 @@ class AgentRunner:
         plan_provider=None,
         allowed_tools: set[str] | None = None,
         agents=None,
+        authorized_scope: str | None = None,
     ) -> None:
         self.auth = auth
         self.db = db
@@ -92,6 +105,8 @@ class AgentRunner:
         self.plan_provider = plan_provider
         self.allowed_tools = allowed_tools
         self.agents = agents
+        # 流式执行会在归还连接后才创建 Runner，授权范围需由调用方先解析并带入。
+        self.authorized_scope = authorized_scope
 
     async def _resolve(self) -> None:
         if self.model is None and self.models is None:
@@ -124,17 +139,31 @@ class AgentRunner:
         if history is None:
             history = await self.history(session)
         # 模型/提示词/历史已加载，后面的规划与生成只走外部服务；归还连接避免长期占用连接池。
+        # 授权范围在归还连接前解析：None=未解析，global=全公司，limited=限定部门。
+        authorized_scope = self.authorized_scope or await resolve_authorized_scope(self.auth, self.db)
         if self.db is not None:
             await release_db_session(self.db)
         principal = Principal.from_auth(self.auth)
         allowed = self.allowed_tools if self.allowed_tools is not None else set(self.gateway.registry.authorized_names(principal))
+        # 范围优先级：本轮请求（页面最新筛选/用户显式指定）> 会话历史里记住的页面范围。
+        # filters 逐键合并，请求缺失的键才回落到历史，避免旧筛选覆盖新选择。
+        session_page = dict(session.page_context or {})
+        request_page = {k: v for k, v in dict(page_context or {}).items() if v not in (None, "")}
+        merged_page = {**session_page, **request_page}
+        if "filters" in session_page or "filters" in request_page:
+            merged_page["filters"] = {
+                **dict(session_page.get("filters") or {}),
+                **dict(request_page.get("filters") or {}),
+            }
         scope = {
             # 聚合登录没有单角色身份。显式空字典属于无效身份，不能回退至聚合授权。
             "identity": None if self.auth.identity is None else dict(self.auth.identity),
             "allowed_role_codes": sorted(self.auth.allowed_role_codes) if self.auth.allowed_role_codes is not None else None,
-            "page_context": dict(page_context if page_context is not None else (session.page_context or {})),
+            "page_context": merged_page,
             "session_id": session.session_id,
             "pending": dict((session.context or {}).get("pending") or {}),
+            # 页面未指定部门时的有效授权范围：供缺项判定与工具缺省使用，不放大权限。
+            **({"authorized_scope": authorized_scope} if authorized_scope else {}),
         }
         events: list[dict] = []
 
@@ -157,6 +186,8 @@ class AgentRunner:
             resolved_scope=scope,
             budget=configured_budget(),
             stream_answer=emit is not None,
+            # 工作台洞察的降级回答只展示业务事实；证据编号与同步时点在证据清单里查看。
+            compact_evidence=str(merged_page.get("scene") or "") == "workbench",
             emit=sink,
         )
         started = perf_counter()

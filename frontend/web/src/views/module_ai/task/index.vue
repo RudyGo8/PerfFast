@@ -3,8 +3,8 @@
     <FaCard class="fa-table-card">
       <FaTableHeader
         layout="refresh,columns"
-        :loading="store.tasksLoading"
-        @refresh="store.loadTasks()"
+        :loading="assistant.tasksLoading"
+        @refresh="store.loadTasks('assistant')"
       >
         <template #left>
           <span class="text-xs text-(--el-text-color-secondary)">{{
@@ -25,15 +25,15 @@
           t("module_ai.task.submit")
         }}</ElButton>
       </div>
-      <div v-if="!store.activeSessionId" class="task-hint">
+      <div v-if="!assistant.sessionId" class="task-hint">
         {{ t("module_ai.task.noActiveSession") }}
       </div>
 
       <FaTable
         row-key="task_id"
-        :data="store.tasks"
+        :data="assistant.tasks"
         :columns="columns"
-        :loading="store.tasksLoading"
+        :loading="assistant.tasksLoading"
         :empty-text="t('module_ai.task.empty')"
       />
     </FaCard>
@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { h, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, h, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElButton, ElMessage, ElTag } from "element-plus";
 
 import FaTable from "@/components/tables/fa-table/index.vue";
@@ -52,6 +52,8 @@ defineOptions({ name: "AiAgentTasks" });
 
 const { t } = useI18n();
 const store = useAgentStore();
+// 后台任务挂在完整问答入口的会话上，与悬浮/抽屉入口互不干扰。
+const assistant = computed(() => store.channel("assistant"));
 const draft = ref("");
 const creating = ref(false);
 let timer: number | undefined;
@@ -82,13 +84,13 @@ function formatTime(value?: string | null) {
 async function submit() {
   const text = draft.value.trim();
   if (!text) return;
-  if (!store.activeSessionId) {
+  if (!assistant.value.sessionId) {
     ElMessage.warning(t("module_ai.task.noSession"));
     return;
   }
   creating.value = true;
   try {
-    await store.createTask(text);
+    await store.createTask("assistant", text);
     draft.value = "";
     ElMessage.success(t("module_ai.task.submitted"));
   } catch (error: any) {
@@ -102,7 +104,7 @@ async function submit() {
 
 async function cancel(taskId: string) {
   try {
-    await store.cancelTask(taskId);
+    await store.cancelTask("assistant", taskId);
     ElMessage.success(t("module_ai.task.cancelled"));
   } catch (error: any) {
     ElMessage.error(
@@ -113,7 +115,7 @@ async function cancel(taskId: string) {
 
 async function resume(taskId: string) {
   try {
-    await store.resumeTask(taskId);
+    await store.resumeTask("assistant", taskId);
     ElMessage.success(t("module_ai.task.resumed"));
   } catch (error: any) {
     ElMessage.error(
@@ -167,8 +169,8 @@ const columns = [
 ];
 
 onMounted(() => {
-  void store.loadTasks();
-  timer = window.setInterval(() => void store.loadTasks(), 8000);
+  void store.loadTasks("assistant");
+  timer = window.setInterval(() => void store.loadTasks("assistant"), 8000);
 });
 onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer);

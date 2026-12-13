@@ -48,7 +48,7 @@
       <details
         v-if="rows.length"
         class="agent-result__details"
-        :open="evidenceOnly || !metrics.length"
+        :open="!collapseDetails && (evidenceOnly || !metrics.length)"
       >
         <summary>数据明细 · {{ rows.length }} 条</summary>
         <div class="agent-table-scroll">
@@ -101,6 +101,8 @@ const props = withDefaults(
     compact?: boolean;
     /** 分析依据视图：只给证据明细与引用，指标卡与图表留给分析结果，避免同一份数据两处展示 */
     evidenceOnly?: boolean;
+    /** 完整证据默认折叠：工作台洞察等对话入口先给结论，明细按需展开 */
+    collapseDetails?: boolean;
     pending?: boolean;
     evidence?: AgentEvidenceItem[];
     verification?: AgentEvidenceItem[];
@@ -110,6 +112,7 @@ const props = withDefaults(
   {
     compact: false,
     evidenceOnly: false,
+    collapseDetails: false,
     evidence: () => [],
     verification: () => [],
     knowledge: () => [],

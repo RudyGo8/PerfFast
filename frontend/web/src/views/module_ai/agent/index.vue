@@ -25,7 +25,12 @@
           </button>
         </div>
 
-        <ElButton class="agent-side__new" type="primary" :icon="Plus" @click="store.newSession()">
+        <ElButton
+          class="agent-side__new"
+          type="primary"
+          :icon="Plus"
+          @click="store.newSession('assistant')"
+        >
           {{ t("module_ai.agent.newChat") }}
         </ElButton>
 
@@ -58,12 +63,12 @@
               v-for="session in group.items"
               :key="session.session_id"
               class="agent-session"
-              :class="{ 'is-active': session.session_id === store.activeSessionId }"
+              :class="{ 'is-active': session.session_id === assistant.sessionId }"
             >
               <button
                 type="button"
                 class="agent-session__open"
-                :aria-current="session.session_id === store.activeSessionId ? 'true' : undefined"
+                :aria-current="session.session_id === assistant.sessionId ? 'true' : undefined"
                 @click="openSession(session.session_id)"
               >
                 <span class="agent-session__icon">
@@ -121,7 +126,7 @@
         </button>
         <div class="agent-head__titles">
           <span class="agent-head__avatar" aria-hidden="true"
-            ><AgentAvatar scene="assistant" :state="store.runState"
+            ><AgentAvatar scene="assistant" :state="store.runStateOf('assistant')"
           /></span>
           <h1>{{ t("module_ai.agent.title") }}</h1>
           <span class="agent-head__sep">·</span>
@@ -175,6 +180,9 @@ const SCENE_LABELS: Record<string, string> = {
 };
 
 const store = useAgentStore();
+// 问答页是独立入口：会话列表、运行态与消息都只取 assistant 频道。
+const assistant = computed(() => store.channel("assistant"));
+const assistantSessions = computed(() => store.sessionsFor("assistant"));
 const route = useRoute();
 const router = useRouter();
 
@@ -217,8 +225,10 @@ function resolvePeriod(iso: string, todayStart: number): SessionPeriodKey {
 const groupedSessions = computed<SessionGroup[]>(() => {
   const search = keyword.value.trim().toLowerCase();
   const filtered = search
-    ? store.sessions.filter((item) => (item.title || "未命名会话").toLowerCase().includes(search))
-    : store.sessions;
+    ? assistantSessions.value.filter((item) =>
+        (item.title || "未命名会话").toLowerCase().includes(search)
+      )
+    : assistantSessions.value;
   if (!filtered.length) return [];
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -255,8 +265,8 @@ function formatSessionTime(session: AgentSession, period: SessionPeriodKey): str
 }
 
 async function openSession(sessionId: string) {
-  await store.openSession(sessionId);
-  if (store.activeSessionId === sessionId && route.query.session_id !== sessionId) {
+  await store.openSession("assistant", sessionId);
+  if (assistant.value.sessionId === sessionId && route.query.session_id !== sessionId) {
     await router.replace({ path: route.path, query: { ...route.query, session_id: sessionId } });
   }
 }
@@ -284,7 +294,8 @@ async function removeSession(session: AgentSession) {
 onMounted(async () => {
   await store.loadSessions();
   const sessionId = typeof route.query.session_id === "string" ? route.query.session_id : "";
-  if (sessionId && sessionId !== store.activeSessionId) await store.openSession(sessionId);
+  if (sessionId && sessionId !== assistant.value.sessionId)
+    await store.openSession("assistant", sessionId);
 });
 </script>
 

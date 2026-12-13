@@ -458,6 +458,7 @@ import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import { orgTypeLabel } from "../org-type";
 import { useReviewOptions } from "../useReviewOptions";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
+import { useAgentBusinessContext } from "@/components/ai-agent/context";
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -472,6 +473,10 @@ const {
   periodLabel,
 } = useReviewOptions();
 const periodCode = ref("");
+
+useAgentBusinessContext(() => ({
+  period_code: periodCode.value || undefined,
+}));
 const orgType = ref("");
 const deptId = ref<number>();
 const keyword = ref("");

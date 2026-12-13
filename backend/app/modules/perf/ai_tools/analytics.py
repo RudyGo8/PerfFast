@@ -293,7 +293,7 @@ async def _demand(**kwargs) -> dict:
         return error_payload(exc)
 
 
-async def _query(**kwargs) -> dict:
+async def _data_query(**kwargs) -> dict:
     try:
         data = DataQueryToolInput(**kwargs)
         scope = resolve_scope(dept_id=data.dept_id, period_code=data.period_code)
@@ -796,7 +796,7 @@ _DEFS: tuple[tuple[str, type, Any, str, list[str], frozenset[str], frozenset[str
     (
         QUERY_TOOL,
         DataQueryToolInput,
-        _query,
+        _data_query,
         "自然语言受控查询：部门绩效、未达标指标、未完成评价、逾期需求、缺证据指标、部门趋势、贡献分解、指标口径；不执行任意 SQL。",
         ["数据", "查询", "自然语言", "只读"],
         frozenset(),

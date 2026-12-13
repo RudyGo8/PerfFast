@@ -52,6 +52,16 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).toContain("部分核验");
   });
 
+  it("keeps evidence details collapsed when collapseDetails is set", () => {
+    // 只有部分核验事实时没有指标卡，默认会展开明细；洞察对话要求默认折叠。
+    const partialOnly = [evidence[2]];
+    const expanded = mountRenderer({ evidence: partialOnly });
+    expect(expanded.find(".agent-result__details").attributes("open")).toBeDefined();
+
+    const collapsed = mountRenderer({ evidence: partialOnly, collapseDetails: true });
+    expect(collapsed.find(".agent-result__details").attributes("open")).toBeUndefined();
+  });
+
   it("renders backend artifacts instead of deriving from evidence", () => {
     const wrapper = mountRenderer({
       evidence,
