@@ -140,7 +140,9 @@
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
         <ElButton :disabled="!deptId || !periodId" @click="aiPanel.visible = true">
-          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"><AgentAvatar scene="embedded" /></span>
+          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="embedded"
+          /></span>
           <span>{{ t("module_perf.contractTarget.aiAssistant") }}</span>
         </ElButton>
       </div>
@@ -565,6 +567,7 @@
 
     <!-- P7.1/P7.2 编制顾问：推荐、检查与文档导入；采纳只写入本地草稿 -->
     <PerfContractAiPanel
+      ref="assistantPanel"
       v-model="aiPanel.visible"
       :dept-id="deptId"
       :period-id="periodId"
@@ -871,6 +874,7 @@ const loading = ref(false);
 const loadError = ref(false);
 const saving = ref(false);
 const submitting = ref(false);
+const assistantPanel = ref<InstanceType<typeof PerfContractAiPanel> | null>(null);
 const aiPanel = reactive({ visible: false });
 const reviewDialog = reactive<{
   visible: boolean;

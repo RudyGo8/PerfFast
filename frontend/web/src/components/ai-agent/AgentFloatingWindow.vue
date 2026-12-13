@@ -2,7 +2,8 @@
   <Teleport :to="target">
     <section
       v-if="visible"
-      class="agent-ai-window"
+      class="agent-ai-window agent-ai-compact"
+      :style="sceneAccentStyle(scene)"
       data-testid="agent-floating"
       role="dialog"
       aria-modal="false"
@@ -10,8 +11,10 @@
       @keydown.esc="emit('minimize')"
     >
       <header class="ai-head">
-        <span class="ai-head__avatar" aria-hidden="true"><AgentAvatar scene="floating" /></span>
-        <h2 id="agent-ai-title">AI 智能分析</h2>
+        <span class="ai-head__avatar" aria-hidden="true"
+          ><AgentAvatar :scene="scene" :state="store.stateForScene(scene)"
+        /></span>
+        <h2 id="agent-ai-title">{{ sceneMeta(scene).label }}</h2>
         <span class="ai-page">当前页面</span>
         <div class="ai-controls">
           <button type="button" aria-label="最小化" title="最小化" @click="emit('minimize')">
@@ -47,17 +50,14 @@
           在完整助手中继续
         </button>
       </nav>
-      <AgentThread
-        v-if="!showEvidence && messages.length"
-        compact
-        :scene="target === 'body' ? 'floating' : 'embedded'"
-        @retry="retry"
-      />
+      <AgentThread v-if="!showEvidence && messages.length" compact :scene="scene" @retry="retry" />
       <div v-else class="ai-body" :aria-busy="busy">
         <template v-if="showEvidence">
           <AgentTrace v-if="traceMessage" :message="traceMessage" />
           <AgentResultRenderer
             v-if="evidenceMessage"
+            compact
+            evidence-only
             :pending="evidenceMessage.pending"
             :evidence="evidenceMessage.evidence"
             :verification="evidenceMessage.verification"
@@ -142,14 +142,16 @@ import AgentThread from "./AgentThread.vue";
 import AgentAvatar from "./AgentAvatar.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import AgentTrace from "./AgentTrace.vue";
-import { agentPageContext } from "./context";
+import { agentPageContext, type AgentScene } from "./context";
+import { sceneAccentStyle, sceneMeta } from "./scenes";
 import { useAgentStore } from "@stores";
 import type { AgentChatMessage } from "@stores";
 
-const props = withDefaults(defineProps<{ visible: boolean; target?: string }>(), {
-  target: "body",
-});
-const emit = defineEmits<{ minimize: []; close: []; complete: []; start: [] }>();
+const props = withDefaults(
+  defineProps<{ visible: boolean; target?: string; scene?: AgentScene }>(),
+  { target: "body", scene: "floating" }
+);
+const emit = defineEmits<{ minimize: []; close: [] }>();
 const store = useAgentStore();
 const router = useRouter();
 const input = ref("");
@@ -224,7 +226,6 @@ const quickPrompts = computed(() => {
 function analyze(question = "请分析当前页面最值得关注的业务变化及其依据。") {
   if (busy.value) return;
   showEvidence.value = false;
-  emit("start");
   void store.send(question);
 }
 
@@ -238,7 +239,6 @@ function sendFollowup() {
 function retry(message: AgentChatMessage) {
   if (busy.value) return;
   showEvidence.value = false;
-  emit("start");
   void store.retry(message.id);
 }
 
@@ -257,7 +257,6 @@ function reanalyze() {
     return;
   }
   showEvidence.value = false;
-  emit("start");
   void store.send(lastHuman.content);
 }
 
@@ -303,8 +302,8 @@ onBeforeUnmount(() => {
 </script>
 <style scoped>
 .agent-ai-window {
-  --agent-primary: var(--brand-orange);
-  --agent-primary-soft: color-mix(in srgb, var(--brand-orange) 5%, var(--el-bg-color, white));
+  --agent-primary: var(--agent-scene-accent, var(--brand-orange));
+  --agent-primary-soft: color-mix(in srgb, var(--agent-primary) 5%, var(--el-bg-color, white));
   --ai-pad: 12px;
 
   position: relative;

@@ -8,12 +8,15 @@
       data-testid="agent-dock"
       aria-label="AI 助手"
     />
-    <AgentLauncher :target="`#${dockId}`" @dock-change="docked = $event" />
+    <AgentLauncher :scene="scene" :target="`#${dockId}`" @dock-change="docked = $event" />
   </div>
 </template>
 <script setup lang="ts">
 import { ref, useId } from "vue";
 import AgentLauncher from "./AgentLauncher.vue";
+import type { AgentScene } from "./context";
+
+withDefaults(defineProps<{ scene?: AgentScene }>(), { scene: "floating" });
 
 const docked = ref(false);
 const dockId = `agent-ai-dock-${useId()}`;

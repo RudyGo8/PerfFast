@@ -3,8 +3,16 @@
     class="agent-ai-avatar"
     :class="[
       `is-${scene}`,
-      { 'is-complete': complete, 'is-running': running, 'is-failed': failed },
+      {
+        'is-complete': smiling,
+        'is-running': isAgentRunning(state),
+        'is-failed': state === 'failed',
+        'agent-ai-float': interactive,
+      },
     ]"
+    :data-state="state"
+    :style="size ? { width: size + 'px', height: size + 'px' } : undefined"
+    v-on="interactive ? pointerEvents : {}"
     aria-hidden="true"
   >
     <svg class="agent-ai-avatar__svg" viewBox="0 0 64 64" focusable="false" aria-hidden="true">
@@ -146,7 +154,11 @@
           </g>
         </g>
 
-        <g class="ai-expression ai-expression--smile">
+        <g
+          class="ai-expression ai-expression--smile"
+          @animationend.self="smiling = false"
+          @animationcancel.self="smiling = false"
+        >
           <path class="ai-smile-glow" d="M23.4 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
           <path class="ai-smile-glow" d="M31.6 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
           <path class="ai-smile-eye" d="M23.4 34.6c1.1-3.1 2.9-4.7 4.6-4.7s3.4 1.5 4.4 4.5" />
@@ -166,18 +178,69 @@
 </template>
 
 <script setup lang="ts">
-import { useId } from "vue";
+import { onActivated, onDeactivated, ref, useId, watch } from "vue";
 import type { AgentScene } from "./context";
+import { isAgentRunning, type AgentState } from "./state";
 
 defineOptions({ name: "AgentAvatar" });
-/** scene 决定配色场景，默认 floating（全局悬浮入口）。 */
-withDefaults(
-  defineProps<{ complete?: boolean; running?: boolean; failed?: boolean; scene?: AgentScene }>(),
-  {
-    complete: false,
-    scene: "floating",
+const props = withDefaults(
+  defineProps<{
+    scene?: AgentScene;
+    state?: AgentState;
+    /** 未指定时填充已有头像容器。 */
+    size?: number;
+    interactive?: boolean;
+  }>(),
+  { state: "idle", scene: "floating" }
+);
+
+// 只响应当前实例观察到的运行 → 成功边沿，历史回放和重新挂载不触发。
+const smiling = ref(false);
+let active = true;
+watch(
+  () => props.state,
+  (state, previous) => {
+    smiling.value =
+      active &&
+      state === "completed" &&
+      isAgentRunning(previous) &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   }
 );
+onDeactivated(() => {
+  active = false;
+  smiling.value = false;
+});
+onActivated(() => {
+  active = true;
+});
+
+function trackEyes(event: PointerEvent) {
+  const avatar = event.currentTarget as HTMLElement | null;
+  if (!avatar || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const rect = avatar.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = Math.max(
+    -1,
+    Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2))
+  );
+  const y = Math.max(
+    -1,
+    Math.min(1, (event.clientY - rect.top - rect.height / 2) / (rect.height / 2))
+  );
+  // 直接写 CSS 变量，不进入 Vue 响应式，避免悬浮移动引发业务页重渲染。
+  avatar.style.setProperty("--agent-eye-x", `${(x * 1.3).toFixed(2)}px`);
+  avatar.style.setProperty("--agent-eye-y", `${(y * 0.8).toFixed(2)}px`);
+}
+
+function resetEyes(event: Event) {
+  const avatar = event.currentTarget as HTMLElement | null;
+  if (!avatar) return;
+  avatar.style.setProperty("--agent-eye-x", "0px");
+  avatar.style.setProperty("--agent-eye-y", "0px");
+}
+
+const pointerEvents = { pointermove: trackEyes, pointerleave: resetEyes, pointercancel: resetEyes };
 const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 const badgeBaseId = `agent-ai-badge-base-${uid}`;
 const headId = `agent-ai-head-${uid}`;
@@ -386,7 +449,7 @@ const auraId = `agent-ai-aura-${uid}`;
 }
 
 .ai-eyes-track {
-  transform: translate(var(--sop-eye-x, 0), var(--sop-eye-y, 0));
+  transform: translate(var(--agent-eye-x, 0), var(--agent-eye-y, 0));
   transition: transform 0.12s ease-out;
 }
 
@@ -513,7 +576,29 @@ const auraId = `agent-ai-aura-${uid}`;
   }
 }
 
+.agent-ai-float {
+  animation: agent-ai-float 14s ease-in-out infinite;
+}
+
+:global(.agent-ai-launcher:is(:hover, :focus-visible, .is-page-hidden) .agent-ai-float) {
+  animation-play-state: paused;
+}
+
+/* 前 2 秒升起、再用 2 秒回落，剩余 10 秒保持原位。 */
+@keyframes agent-ai-float {
+  0%,
+  28.571429%,
+  100% {
+    transform: translateY(0);
+  }
+
+  14.285714% {
+    transform: translateY(-8px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .agent-ai-float,
   .agent-ai-avatar.is-running::after,
   .agent-ai-avatar .ai-eye {
     animation: none !important;
@@ -525,6 +610,7 @@ const auraId = `agent-ai-aura-${uid}`;
   }
 
   .ai-eyes-track {
+    transform: none;
     transition: none;
   }
 

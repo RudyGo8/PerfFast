@@ -1,6 +1,6 @@
 <template>
-  <section v-if="visible" class="agent-result">
-    <AgentArtifacts v-if="artifacts.length" :artifacts="artifacts" />
+  <section v-if="visible" class="agent-result" :class="{ 'agent-ai-compact': compact }">
+    <AgentArtifacts v-if="artifacts.length" :artifacts="artifacts" :compact="compact" />
     <template v-else-if="items.length">
       <header class="agent-result__head">
         <div>
@@ -21,36 +21,51 @@
         :title="`同一指标存在多来源数值冲突，未展示确定数值：${conflicting.join('、')}`"
       />
 
-      <div v-if="metrics.length" class="agent-metrics" role="list">
+      <div v-if="metrics.length && !evidenceOnly" class="agent-metrics" role="list">
         <div v-for="item in metrics" :key="item.key" class="agent-metric" role="listitem">
-          <span class="agent-metric__label">{{ item.label }}</span>
+          <span class="agent-metric__label" :title="item.label">{{ item.label }}</span>
           <strong class="agent-metric__value"
             >{{ item.value }}<small>{{ item.unit }}</small></strong
           >
-          <span class="agent-metric__meta">{{ item.meta }}</span>
+          <span class="agent-metric__meta" :title="item.meta">{{ item.meta }}</span>
         </div>
       </div>
 
-      <div v-if="chart" class="agent-chart" role="img" :aria-label="chart.title">
+      <div v-if="chart && !evidenceOnly" class="agent-chart" role="img" :aria-label="chart.title">
         <div class="agent-chart__head">
           <strong>{{ chart.title }}</strong>
           <span>{{ chart.unit }}</span>
         </div>
-        <FaECharts :options="chart.options" height="220px" inherit-theme not-merge />
+        <FaECharts
+          :options="chart.options"
+          :height="compact ? '170px' : '220px'"
+          inherit-theme
+          not-merge
+        />
       </div>
 
-      <ElTable v-if="rows.length" :data="rows" size="small" class="agent-evidence-table">
-        <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
-        <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
-        <ElTableColumn prop="period" label="期间" width="100" />
-        <ElTableColumn prop="value" label="数值" width="110" align="right" />
-        <ElTableColumn prop="unit" label="单位" width="70" />
-        <ElTableColumn prop="status" label="核验" width="90" align="center">
-          <template #default="{ row }">
-            <ElTag size="small" :type="row.tag" effect="plain">{{ row.status }}</ElTag>
-          </template>
-        </ElTableColumn>
-      </ElTable>
+      <!-- 指标卡已表达同一批事实时，明细默认折叠；没有指标卡时直接展开，证据仍可逐行核对。 -->
+      <details
+        v-if="rows.length"
+        class="agent-result__details"
+        :open="evidenceOnly || !metrics.length"
+      >
+        <summary>数据明细 · {{ rows.length }} 条</summary>
+        <div class="agent-table-scroll">
+          <ElTable :data="rows" size="small" class="agent-evidence-table">
+            <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
+            <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
+            <ElTableColumn prop="period" label="期间" width="100" />
+            <ElTableColumn prop="value" label="数值" width="110" align="right" />
+            <ElTableColumn prop="unit" label="单位" width="70" />
+            <ElTableColumn prop="status" label="核验" width="90" align="center">
+              <template #default="{ row }">
+                <ElTag size="small" :type="row.tag" effect="plain">{{ row.status }}</ElTag>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+      </details>
     </template>
 
     <div v-if="citations.length" class="agent-knowledge">
@@ -82,13 +97,24 @@ import AgentArtifacts from "./AgentArtifacts.vue";
 
 const props = withDefaults(
   defineProps<{
+    /** 悬浮助手 / 抽屉内嵌：收紧字号、间距与卡片列数 */
+    compact?: boolean;
+    /** 分析依据视图：只给证据明细与引用，指标卡与图表留给分析结果，避免同一份数据两处展示 */
+    evidenceOnly?: boolean;
     pending?: boolean;
     evidence?: AgentEvidenceItem[];
     verification?: AgentEvidenceItem[];
     knowledge?: Record<string, any>[];
     artifacts?: AgentArtifact[];
   }>(),
-  { evidence: () => [], verification: () => [], knowledge: () => [], artifacts: () => [] }
+  {
+    compact: false,
+    evidenceOnly: false,
+    evidence: () => [],
+    verification: () => [],
+    knowledge: () => [],
+    artifacts: () => [],
+  }
 );
 
 const items = computed(() => {
@@ -249,13 +275,15 @@ const chart = computed(() => {
 <style scoped>
 .agent-result {
   min-width: 0;
-  padding: 14px 16px;
-  font-size: var(--font-size-data);
-  line-height: 1.6;
+  padding: var(--ai-pad-card);
+  /* 结构化结果按自身可用宽度自适应列数，不跟随视口，抽屉 / 悬浮窗 / 完整问答共用一套规则。 */
+  container-type: inline-size;
+  font-size: var(--ai-font-body);
+  line-height: var(--ai-line-tight);
   color: var(--el-text-color-primary);
   background: var(--el-fill-color-lighter);
   border: 1px solid var(--el-border-color-light);
-  border-radius: 12px;
+  border-radius: var(--ai-radius-card);
 }
 
 .agent-result:has(.agent-artifacts) {
@@ -280,7 +308,7 @@ const chart = computed(() => {
 
 .agent-result__hint {
   margin: 3px 0 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
 }
 
@@ -290,39 +318,56 @@ const chart = computed(() => {
 
 .agent-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ai-gap-card);
+  margin-bottom: var(--ai-gap-section);
+}
+
+/* 指标卡按容器宽度 1 / 2 / 4 列：窄屏单列，悬浮助手常驻 2 列，宽面板 4 列。 */
+@container (min-width: 300px) {
+  .agent-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 640px) {
+  .agent-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .agent-metric {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 12px;
+  min-width: 0;
+  padding: var(--ai-pad-card);
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
+  border-radius: var(--ai-radius-card);
 }
 
 .agent-metric__label {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-metric__value {
-  font-size: var(--font-size-h2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--ai-font-metric);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
+  white-space: nowrap;
 }
 
 .agent-metric__value small {
   margin-left: 4px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-regular);
   color: var(--el-text-color-secondary);
 }
@@ -330,17 +375,17 @@ const chart = computed(() => {
 .agent-metric__meta {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-chart {
-  padding: 10px 10px 4px;
-  margin-bottom: 12px;
+  padding: var(--ai-pad-card);
+  margin-bottom: var(--ai-gap-section);
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
+  border-radius: var(--ai-radius-card);
 }
 
 .agent-chart__head {
@@ -348,8 +393,39 @@ const chart = computed(() => {
   align-items: baseline;
   justify-content: space-between;
   padding: 0 4px 4px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
+}
+
+.agent-result__details > summary {
+  padding: 2px 0;
+  font-size: var(--ai-font-meta);
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
+.agent-result__details[open] > summary {
+  margin-bottom: 6px;
+}
+
+/* 宽表只在表内横向滚动，绝不撑开对话容器。 */
+.agent-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.agent-table-scroll :deep(.el-table) {
+  min-width: 520px;
+  font-size: var(--ai-font-table-body);
+}
+
+.agent-table-scroll :deep(th.el-table__cell) {
+  font-size: var(--ai-font-table-head);
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-table-scroll :deep(td.el-table__cell) {
+  font-weight: var(--font-weight-regular);
 }
 
 .agent-evidence-table {
@@ -357,7 +433,7 @@ const chart = computed(() => {
 }
 
 .agent-knowledge {
-  padding-top: 8px;
+  padding-top: var(--ai-gap-card);
   border-top: 1px dashed var(--el-border-color-light);
 }
 
@@ -372,7 +448,7 @@ const chart = computed(() => {
   gap: 8px;
   align-items: center;
   padding: 2px 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-regular);
 }
 </style>

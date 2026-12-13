@@ -15,6 +15,7 @@
   </div>
 
   <PerfInsightAiDrawer
+    ref="assistantPanel"
     v-model="insightVisible"
     variant="insight"
     :period-code="data.welcome.period_code"
@@ -41,7 +42,9 @@
         @click="insightVisible = true"
       >
         <div class="workbench-brief__head">
-          <span class="workbench-brief__icon"><AgentAvatar scene="workbench" /></span>
+          <span class="workbench-brief__icon"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="workbench"
+          /></span>
           <h3>{{ t("workbench.analysisTitle") }}</h3>
         </div>
         <p class="workbench-brief__desc">{{ t("workbench.aiBriefDesc") }}</p>
@@ -89,6 +92,7 @@ const AdminStats = defineAsyncComponent(() => import("./AdminStats.vue"));
 
 const props = defineProps<{ data: PerfDashboard; canAnalyze: boolean }>();
 const emit = defineEmits<{ refresh: [] }>();
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const { t } = useI18n();
 const { pages, openPage } = useWorkbenchNavigation();

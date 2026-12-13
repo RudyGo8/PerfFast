@@ -415,7 +415,7 @@ function statusLabel(status?: string) {
 .agent-trace {
   width: fit-content;
   max-width: 100%;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   line-height: 1.75;
   color: var(--el-text-color-regular);
 }
@@ -491,7 +491,7 @@ function statusLabel(status?: string) {
 }
 
 .agent-trace__meta {
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
 }
 
@@ -543,7 +543,7 @@ function statusLabel(status?: string) {
 }
 
 .agent-trace__task-meta {
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
 }
 </style>

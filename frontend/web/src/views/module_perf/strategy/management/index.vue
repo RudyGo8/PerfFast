@@ -23,7 +23,9 @@
             class="ai-btn"
             @click="insightVisible = true"
           >
-            <span class="ai-btn__avatar"><AgentAvatar scene="strategy" /></span>
+            <span class="ai-btn__avatar"
+              ><AgentAvatar :state="assistantPanel?.avatarState" scene="strategy"
+            /></span>
             <span>{{ t("module_perf.insightAi.open") }}</span>
           </ElButton>
           <template v-if="canWrite">
@@ -287,7 +289,7 @@
     <PerfStrategyImportDialog v-model="importVisible" :year="year" @imported="reload" />
     <PerfStrategySyncDialog v-model="syncVisible" :year="year" @synced="reload" />
 
-    <PerfInsightAiDrawer v-model="insightVisible" scene="strategy" />
+    <PerfInsightAiDrawer ref="assistantPanel" v-model="insightVisible" scene="strategy" />
   </div>
 </template>
 
@@ -371,6 +373,7 @@ const loading = ref(true);
 const error = ref("");
 const activeTab = ref<ManageLevel>("theme");
 const selection = ref<TreeSelection>({ type: "all", id: null });
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const importVisible = ref(false);
 const syncVisible = ref(false);

@@ -139,8 +139,13 @@
         </ElDescriptions>
 
         <div class="ai-precheck">
-          <div class="ai-precheck__title">
-            ✨ {{ t("module_perf.index.change.aiPrecheckTitle") }}
+          <div class="ai-precheck__title flex items-center gap-1">
+            <AgentAvatar
+              scene="embedded"
+              :size="18"
+              :state="requestState(aiPrecheck.loading, aiPrecheck.error, !!aiPrecheck.checked)"
+            />
+            {{ t("module_perf.index.change.aiPrecheckTitle") }}
           </div>
           <div v-if="aiPrecheck.loading" class="text-xs">
             {{ t("module_perf.index.change.aiPrecheckLoading") }}
@@ -440,6 +445,8 @@
 </template>
 
 <script setup lang="ts">
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 defineOptions({
   name: "ModulePerfIndexChangeApproval",
   inheritAttrs: false,
@@ -825,6 +832,7 @@ const rejectReason = ref("");
 const aiPrecheck = ref<{
   loading: boolean;
   error: boolean;
+  checked?: boolean;
   exact: PerfIndexDuplicateMatch[];
   semantic: PerfIndexDuplicateMatch[];
 }>({ loading: false, error: false, exact: [], semantic: [] });
@@ -842,6 +850,7 @@ async function loadAiPrecheck(item: PerfIndexChangeItem) {
     aiPrecheck.value = {
       loading: false,
       error: false,
+      checked: true,
       exact: (result.matches ?? []).filter((row) => row.id !== item.index_id),
       semantic: (result.semantic_matches ?? []).filter((row) => row.id !== item.index_id),
     };

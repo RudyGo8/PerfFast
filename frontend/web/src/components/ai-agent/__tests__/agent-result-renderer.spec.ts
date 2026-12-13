@@ -194,3 +194,43 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).not.toContain("部分结果");
   });
 });
+
+describe("AgentResultRenderer compact density", () => {
+  it("marks the compact surface and forwards it to artifacts", () => {
+    const wrapper = mountRenderer({
+      compact: true,
+      artifacts: [
+        {
+          artifact_id: "t1",
+          type: "table",
+          title: "明细",
+          status: "verified",
+          data: { columns: [{ key: "name", label: "名称" }], rows: [{ name: "甲" }] },
+        },
+      ],
+    });
+    expect(wrapper.find(".agent-result").classes()).toContain("agent-ai-compact");
+    const artifacts = wrapper.findComponent({ name: "AgentArtifacts" });
+    expect(artifacts.props("compact")).toBe(true);
+  });
+
+  it("collapses the detail table when metric cards already cover the facts", () => {
+    const withCards = mountRenderer({ evidence });
+    const details = withCards.find(".agent-result__details");
+    expect(details.exists()).toBe(true);
+    expect(details.attributes("open")).toBeUndefined();
+
+    const withoutCards = mountRenderer({
+      evidence: [{ ...evidence[2] }],
+    });
+    const openDetails = withoutCards.find(".agent-result__details");
+    expect(openDetails.exists()).toBe(true);
+    expect(openDetails.attributes("open")).toBeDefined();
+  });
+
+  it("keeps wide tables inside a local scroll container", () => {
+    const wrapper = mountRenderer({ evidence });
+    expect(wrapper.find(".agent-table-scroll").exists()).toBe(true);
+    expect(wrapper.find(".agent-table-scroll .agent-evidence-table").exists()).toBe(true);
+  });
+});

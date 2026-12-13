@@ -68,6 +68,37 @@ describe("agent store", () => {
     identityOptions.mockResolvedValue({ data: { data: { active: "role:hrbp:2" } } });
   });
 
+  it("tracks parallel tools, streaming and interrupted replies by scene", async () => {
+    const store = useAgentStore();
+    const seen: string[] = [];
+    streamAgentChat.mockImplementationOnce(async (_, handlers) => {
+      seen.push(store.runState);
+      for (const [tool, status] of [
+        ["a", "running"],
+        ["b", "running"],
+        ["a", "completed"],
+        ["b", "completed"],
+      ]) {
+        handlers.onEvent({ type: "tool", step_id: tool, tool, status });
+        seen.push(store.stateForScene("data"));
+      }
+      handlers.onContent("结果");
+      seen.push(store.runState, store.stateForScene("strategy"));
+      handlers.onIncomplete();
+    });
+    await store.send("诊断", { scene: "data" });
+    expect(seen).toEqual([
+      "thinking",
+      "tool_calling",
+      "tool_calling",
+      "tool_calling",
+      "thinking",
+      "streaming",
+      "idle",
+    ]);
+    expect(store.runState).toBe("failed");
+  });
+
   it("streams a turn and keeps trace/evidence on the assistant message", async () => {
     setAgentPageContext({ page: "perf-index", entity: "A1", title: "指标库" });
     streamAgentChat.mockImplementation(async (_payload, handlers) => {
@@ -374,8 +405,14 @@ describe("agent store", () => {
       .mockImplementationOnce(async (_, handlers) => handlers.onDone());
     await store.send("统计", { period_code: "26H2", scene: "data" });
     const reply = store.messages[1]!;
-    expect(reply).toMatchObject({ pending: false, stopped: true, content: "依据原文" });
+    expect(reply).toMatchObject({
+      pending: false,
+      stopped: true,
+      content: "依据原文",
+      state: "cancelled",
+    });
     await store.retry(reply.id);
+    expect(store.runState).toBe("completed");
     expect(streamAgentChat.mock.calls[1]![0].page_context).toMatchObject({
       period_code: "26H2",
       scene: "data",
@@ -471,5 +508,38 @@ describe("agent store", () => {
     expect(store.messages.at(-1)?.steps).toHaveLength(1);
     expect(store.messages.at(-1)?.error).toContain("可能不完整");
     expect(store.busy).toBe(false);
+  });
+
+  it("六种入口的运行状态互不串用，会话切换后回到 idle", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    streamAgentChat.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.onEvent({ type: "intent", intent: { intent: "execute" } });
+      await gate;
+      handlers.onContent("完成");
+      handlers.onEvent({ type: "done", trace: {}, budget: {} });
+      handlers.onDone();
+    });
+
+    const store = useAgentStore();
+    const turning = store.send("分析当前战略", { scene: "workbench" });
+    await flushPromises();
+
+    for (const scene of ["floating", "assistant", "embedded", "strategy", "data"] as const) {
+      expect(store.stateForScene(scene)).toBe("idle");
+    }
+    expect(store.stateForScene("workbench")).toBe("thinking");
+
+    release();
+    await turning;
+    expect(store.stateForScene("workbench")).toBe("completed");
+    expect(store.stateForScene("data")).toBe("idle");
+
+    // 切回历史会话后不再保留上一个入口的运行态
+    sessionDetail.mockResolvedValue({ data: { data: { ...session, messages: [] } } });
+    await store.openSession("s1");
+    expect(store.stateForScene("workbench")).toBe("idle");
   });
 });

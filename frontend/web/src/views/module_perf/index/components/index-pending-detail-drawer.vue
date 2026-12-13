@@ -52,7 +52,12 @@
       </ElDescriptions>
 
       <section class="mt-4">
-        <div class="mb-2 text-sm font-medium">
+        <div class="mb-2 flex items-center gap-1 text-sm font-medium">
+          <AgentAvatar
+            scene="embedded"
+            :size="18"
+            :state="requestState(ai.loading, !!ai.error, !!ai.result)"
+          />
           {{ t("module_perf.index.pending.aiPrecheck") }}
         </div>
         <div v-if="ai.loading" class="text-xs text-(--el-text-color-secondary)">
@@ -89,6 +94,8 @@
 </template>
 
 <script setup lang="ts">
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 defineOptions({ name: "PerfIndexPendingDetailDrawer" });
 
 import PerfIndexAPI, {

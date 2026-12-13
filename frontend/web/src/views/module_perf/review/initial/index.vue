@@ -185,7 +185,14 @@
 
           <div class="ai-box">
             <div class="ai-box-title">
-              <span>🤖 {{ t("module_perf.initialReview.aiTitle") }}</span>
+              <span class="inline-flex items-center gap-1">
+                <AgentAvatar
+                  scene="embedded"
+                  :size="18"
+                  :state="requestState(aiLoading, aiFailed, !!aiReview)"
+                />
+                {{ t("module_perf.initialReview.aiTitle") }}</span
+              >
               <ElButton size="small" :loading="aiLoading" @click="openAiReview">
                 {{ t("module_perf.initialReview.aiRefresh") }}
               </ElButton>
@@ -518,6 +525,8 @@
 </template>
 
 <script setup lang="ts">
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
 import "../review-layout.scss";
@@ -598,6 +607,7 @@ const historyVisible = ref(false);
 const historyLoading = ref(false);
 const historyRows = ref<PerfSelfEvalHistory[]>([]);
 const aiVisible = ref(false);
+const aiFailed = ref(false);
 const aiLoading = ref(false);
 const aiReview = ref<EvaluationReview | null>(null);
 const aiReviewed = ref(new Set<number>());
@@ -915,6 +925,7 @@ watch(activeGroup, () => {
 async function loadAiReview(showDialog: boolean) {
   const group = activeGroup.value;
   const seq = ++reviewSeq;
+  aiFailed.value = false;
   aiLoading.value = Boolean(group);
   if (!group) return;
   if (showDialog) aiVisible.value = true;
@@ -929,7 +940,10 @@ async function loadAiReview(showDialog: boolean) {
     aiReview.value = res.data.data;
     aiReviewed.value.add(group.dept_id);
   } catch {
-    if (seq === reviewSeq) aiReview.value = null;
+    if (seq === reviewSeq) {
+      aiFailed.value = true;
+      aiReview.value = null;
+    }
   } finally {
     if (seq === reviewSeq) aiLoading.value = false;
   }

@@ -17,7 +17,9 @@
     >
       <template #actions>
         <ElButton v-if="hasAuth('module_perf:demand:query')" plain @click="insightVisible = true">
-          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"><AgentAvatar scene="data" /></span>
+          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="data"
+          /></span>
           <span>{{ t("module_perf.insightAi.openData") }}</span>
         </ElButton>
       </template>
@@ -702,6 +704,7 @@
     </FaDrawer>
 
     <PerfInsightAiDrawer
+      ref="assistantPanel"
       v-model="insightVisible"
       mode="data"
       scene="data"
@@ -880,6 +883,7 @@ const deptOptions = ref<OptionType[]>([]);
 const userOptions = ref<Array<{ label: string; value: number; dept_id?: number }>>([]);
 const dwTables = ref<PerfDwTable[]>([]);
 const progress = ref<PerfDemandProgress>();
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const currentPeriodCode = ref<string>();
 

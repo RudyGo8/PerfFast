@@ -78,7 +78,15 @@
       </div>
       <div class="index-ai-assist__body">
         <div class="index-ai-assist__input">
-          <span class="index-ai-assist__avatar"><AgentAvatar scene="embedded" /></span>
+          <span class="index-ai-assist__avatar"
+            ><AgentAvatar
+              scene="embedded"
+              :state="
+                aiTab === 'generation'
+                  ? requestState(aiLoading, !!aiError, !!aiResult)
+                  : requestState(duplicateLoading, !!duplicateError, !!duplicateResult)
+              "
+          /></span>
           <ElInput
             v-model="aiDescription"
             :aria-label="t('module_perf.index.ai.createAssistTitle')"
@@ -340,11 +348,17 @@
     <template v-if="isCreate" #footer>
       <div class="index-create-footer">
         <ElButton
-          :icon="MagicStick"
           :loading="duplicateLoading"
           :disabled="!formData.name?.trim() || aiLoading || duplicateLoading || submitting"
           @click="checkDuplicates()"
         >
+          <AgentAvatar
+            v-if="!duplicateLoading"
+            class="mr-1"
+            scene="embedded"
+            :size="16"
+            :state="requestState(false, !!duplicateError, !!duplicateResult)"
+          />
           {{ t("module_perf.index.ai.createDuplicateAction") }}
         </ElButton>
         <ElButton @click="handleDialogClose">{{ t("common.cancel") }}</ElButton>
@@ -381,10 +395,10 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 import { useUserStore } from "@stores";
 import { useAuth } from "@/hooks/core/useAuth";
 import { ElAlert, ElButton, ElMessage, ElMessageBox, ElTableColumn } from "element-plus";
-import { MagicStick } from "@element-plus/icons-vue";
 import { useIndexFieldLabels } from "./index-labels";
 import PerfIndexDuplicatePanel from "./index-duplicate-panel.vue";
 import { useIndexMeta } from "./use-index-meta";

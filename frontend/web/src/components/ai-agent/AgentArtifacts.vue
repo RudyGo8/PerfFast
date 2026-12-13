@@ -38,55 +38,57 @@
       <details
         v-else-if="artifact.type === 'table' || artifact.type === 'evidence_list'"
         class="agent-artifact__details"
-        :open="artifact.type === 'table'"
+        :open="!compact && artifact.type === 'table'"
       >
         <summary>
           {{ artifact.type === "table" ? "数据表格" : "查看引用依据" }} ·
           {{ (artifact.data.rows ?? artifact.data.items)?.length }} 条
         </summary>
-        <ElTable
-          v-if="artifact.type === 'table'"
-          :data="artifact.data.rows"
-          size="small"
-          class="agent-artifact__table"
-        >
-          <ElTableColumn
-            v-for="column in artifact.data.columns"
-            :key="column.key"
-            :prop="column.key"
-            :label="column.label"
-            :align="column.align || 'left'"
-            min-width="100"
-            show-overflow-tooltip
+        <div class="agent-table-scroll">
+          <ElTable
+            v-if="artifact.type === 'table'"
+            :data="artifact.data.rows"
+            size="small"
+            class="agent-artifact__table"
           >
-            <template #default="{ row }">{{
-              column.key === "status" ? statusLabel(row.status) : row[column.key]
-            }}</template>
-          </ElTableColumn>
-        </ElTable>
+            <ElTableColumn
+              v-for="column in artifact.data.columns"
+              :key="column.key"
+              :prop="column.key"
+              :label="column.label"
+              :align="column.align || 'left'"
+              min-width="100"
+              show-overflow-tooltip
+            >
+              <template #default="{ row }">{{
+                column.key === "status" ? statusLabel(row.status) : row[column.key]
+              }}</template>
+            </ElTableColumn>
+          </ElTable>
 
-        <ElTable v-else :data="artifact.data.items" size="small" class="agent-artifact__table">
-          <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
-          <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
-          <ElTableColumn prop="period" label="期间" width="100" />
-          <ElTableColumn prop="value" label="数值" width="110" align="right" />
-          <ElTableColumn prop="unit" label="单位" width="70" />
-          <ElTableColumn prop="status" label="核验" width="90" align="center"
-            ><template #default="{ row }">{{ statusLabel(row.status) }}</template></ElTableColumn
-          >
-          <ElTableColumn
-            prop="evidence_id"
-            label="依据编号"
-            min-width="135"
-            show-overflow-tooltip
-          />
-        </ElTable>
+          <ElTable v-else :data="artifact.data.items" size="small" class="agent-artifact__table">
+            <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
+            <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
+            <ElTableColumn prop="period" label="期间" width="100" />
+            <ElTableColumn prop="value" label="数值" width="110" align="right" />
+            <ElTableColumn prop="unit" label="单位" width="70" />
+            <ElTableColumn prop="status" label="核验" width="90" align="center"
+              ><template #default="{ row }">{{ statusLabel(row.status) }}</template></ElTableColumn
+            >
+            <ElTableColumn
+              prop="evidence_id"
+              label="依据编号"
+              min-width="135"
+              show-overflow-tooltip
+            />
+          </ElTable>
+        </div>
       </details>
 
       <FaECharts
         v-else-if="isChart(artifact)"
         :options="chartOptions(artifact)"
-        height="220px"
+        :height="compact ? '170px' : '220px'"
         inherit-theme
         not-merge
       />
@@ -136,8 +138,9 @@ import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import FaECharts from "@/components/charts/fa-echarts/index.vue";
 import type { AgentArtifact } from "@/api/module_ai/agent";
 
-withDefaults(defineProps<{ artifacts?: AgentArtifact[] }>(), {
+withDefaults(defineProps<{ artifacts?: AgentArtifact[]; compact?: boolean }>(), {
   artifacts: () => [],
+  compact: false,
 });
 
 const router = useRouter();
@@ -230,20 +233,22 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 .agent-artifacts {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ai-gap-card);
 }
 
 .agent-artifact__details > summary {
+  padding: 2px 0;
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-regular);
   cursor: pointer;
 }
 
 .agent-artifact {
   min-width: 0;
-  padding: 12px 14px;
+  padding: var(--ai-pad-card);
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
+  border-radius: var(--ai-radius-card);
 }
 
 .agent-artifact__head {
@@ -263,51 +268,68 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 
 .agent-artifact__source {
   margin: 8px 0 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-placeholder);
   text-align: right;
 }
 
 .agent-artifact__head h5 {
   margin: 0;
-  font-size: var(--font-size-data);
+  font-size: var(--ai-font-title);
   font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
 
 .agent-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ai-gap-card);
+}
+
+/* 与 AgentResultRenderer 同一口径：按结果容器宽度 1 / 2 / 4 列。 */
+@container (min-width: 300px) {
+  .agent-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 640px) {
+  .agent-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .agent-metric {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 12px;
+  min-width: 0;
+  padding: var(--ai-pad-card);
   background: var(--el-fill-color-lighter);
-  border-radius: 8px;
+  border-radius: var(--ai-radius-card);
 }
 
 .agent-metric__label {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-metric__value {
-  font-size: var(--font-size-h2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--ai-font-metric);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-title);
   color: var(--el-text-color-primary);
+  white-space: nowrap;
 }
 
 .agent-metric__value small {
   margin-left: 4px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-regular);
   color: var(--el-text-color-secondary);
 }
@@ -315,9 +337,29 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 .agent-metric__meta {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
+}
+
+/* 宽表局部横向滚动，避免把对话容器撑开。 */
+.agent-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.agent-table-scroll :deep(.el-table) {
+  min-width: 520px;
+  font-size: var(--ai-font-table-body);
+}
+
+.agent-table-scroll :deep(th.el-table__cell) {
+  font-size: var(--ai-font-table-head);
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-table-scroll :deep(td.el-table__cell) {
+  font-weight: var(--font-weight-regular);
 }
 
 .agent-artifact__list {
@@ -331,7 +373,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   gap: 8px;
   align-items: flex-start;
   padding: 4px 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-regular);
 }
 
@@ -341,14 +383,14 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 
 .agent-artifact__brief h6 {
   margin: 0 0 4px;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-regular);
 }
 
 .agent-artifact__brief p {
   margin: 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   line-height: 1.7;
   color: var(--el-text-color-secondary);
   white-space: pre-wrap;
@@ -380,7 +422,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 }
 
 .agent-artifact__nav-main strong {
-  font-size: var(--font-size-data);
+  font-size: var(--ai-font-body);
   font-weight: var(--font-weight-semibold);
   color: var(--el-text-color-primary);
 }
@@ -388,14 +430,14 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 .agent-artifact__nav-main small {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .agent-artifact__unsupported {
   margin: 0;
-  font-size: var(--font-size-caption);
+  font-size: var(--ai-font-meta);
   color: var(--el-text-color-secondary);
 }
 </style>

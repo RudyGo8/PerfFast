@@ -32,10 +32,13 @@
       round
       @click="insightVisible = true"
     >
-      <span class="mr-1.5 inline-block h-5 w-5 shrink-0"><AgentAvatar scene="workbench" /></span>
+      <span class="mr-1.5 inline-block h-5 w-5 shrink-0"
+        ><AgentAvatar :state="assistantPanel?.avatarState" scene="workbench"
+      /></span>
       <span>{{ t("module_perf.insightAi.open") }}</span>
     </ElButton>
     <PerfInsightAiDrawer
+      ref="assistantPanel"
       v-if="!isAdmin && canAnalyze"
       v-model="insightVisible"
       scene="workbench"
@@ -69,6 +72,7 @@ const user = useUserStore();
 const ownerId = computed(() => user.basicInfo.id ?? user.basicInfo.user_id);
 const canView = computed(() => ownerId.value != null && checkPerm("module_perf:dashboard:query"));
 const data = ref<PerfDashboard>();
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const canAnalyze = computed(() => checkPerm("module_perf:review:query"));
 const loading = ref(false);

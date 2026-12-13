@@ -17,7 +17,7 @@
   >
     <template #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" :state="avatarState" /></span>
         <span :id="titleId" :class="titleClass">{{ t("module_perf.contractAi.title") }}</span>
       </div>
     </template>
@@ -591,6 +591,7 @@
 <script setup lang="ts">
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState, taskState } from "@/components/ai-agent/state";
 import { checkAsRule } from "../../components/insight-ai";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -666,6 +667,7 @@ function emptyProfileForm(): ProfileForm {
 
 const tab = ref<"recommend" | "check" | "document" | "profile">("recommend");
 const keyword = ref("");
+const requestFailed = ref(false);
 const loading = ref<"" | "recommend" | "analyze">("");
 const recommend = ref<ContractAiRecommend | null>(null);
 const analyze = ref<ContractAiAnalyze | null>(null);
@@ -717,6 +719,16 @@ const draftTargets = computed(() =>
 
 const TYPE_OPTIONS = ["财务指标", "业务指标", "团队管理指标"];
 
+const documentFailed = ref(false);
+const avatarState = computed(() => {
+  if (uploading.value || loading.value) return "thinking";
+  if (tab.value === "document")
+    return documentFailed.value ? "failed" : taskState(parsed.value?.status);
+  return requestState(false, requestFailed.value, !!(recommend.value || analyze.value));
+});
+
+defineExpose({ avatarState });
+
 function query() {
   return {
     contract_id: props.contractId ?? undefined,
@@ -729,13 +741,14 @@ function query() {
 
 async function runRecommend() {
   if (!props.deptId || !props.periodId) return;
+  requestFailed.value = false;
   loading.value = "recommend";
   try {
     const res = await PerfContractAiAPI.recommend({ ...query(), limit: 6 });
     recommend.value = res.data.data;
     adopted.value = new Set();
   } catch {
-    // 请求拦截器统一提示服务端原因
+    requestFailed.value = true;
   } finally {
     loading.value = "";
   }
@@ -743,12 +756,13 @@ async function runRecommend() {
 
 async function runAnalyze() {
   if (!props.deptId || !props.periodId) return;
+  requestFailed.value = false;
   loading.value = "analyze";
   try {
     const res = await PerfContractAiAPI.analyze(query());
     analyze.value = res.data.data;
   } catch {
-    // 同上
+    requestFailed.value = true;
   } finally {
     loading.value = "";
   }
@@ -819,6 +833,7 @@ function formatTime(value?: string | null) {
 
 async function handleUpload(file: UploadRawFile) {
   if (uploading.value) return false;
+  documentFailed.value = false;
   uploading.value = true;
   try {
     const res = await PerfContractAiAPI.uploadDocument(file);
@@ -826,7 +841,7 @@ async function handleUpload(file: UploadRawFile) {
     selectedItems.value = [];
     if (isPendingDocument.value) schedulePoll();
   } catch {
-    // 请求拦截器统一提示解析失败原因
+    documentFailed.value = true;
   } finally {
     uploading.value = false;
   }
@@ -850,6 +865,7 @@ async function pollDocument() {
   const taskId = parsed.value?.task_id;
   if (!taskId) return;
   if (Date.now() - pollStarted > 60_000) {
+    documentFailed.value = true;
     clearPoll();
     ElMessage.warning(t("module_perf.contractAi.taskTimeout"));
     return;
@@ -859,7 +875,7 @@ async function pollDocument() {
     parsed.value = res.data.data;
     if (isPendingDocument.value) schedulePoll();
   } catch {
-    // 轮询失败保留当前状态，用户可重新上传
+    documentFailed.value = true;
   }
 }
 
@@ -869,6 +885,7 @@ async function cancelDocument() {
   await PerfContractAiAPI.cancelDocumentTask(taskId);
   clearPoll();
   const res = await PerfContractAiAPI.documentTask(taskId);
+  documentFailed.value = false;
   parsed.value = res.data.data;
 }
 

@@ -14,7 +14,7 @@
   >
     <template #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" :state="avatarState" /></span>
         <span :id="titleId" :class="titleClass">{{ t("module_perf.evaluationAi.title") }}</span>
       </div>
     </template>
@@ -307,6 +307,7 @@
 <script setup lang="ts">
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import PerfEvaluationAiAPI, {
@@ -341,6 +342,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const tab = ref<"draft" | "evidence">("draft");
+const requestFailed = ref(false);
 const loading = ref<"" | "context" | "draft" | "evidence" | `one-${number}`>("");
 const semantic = ref(false);
 const context = ref<EvaluationAiContext | null>(null);
@@ -351,12 +353,17 @@ const warnings = computed(() => context.value?.warnings ?? []);
 const evidenceWarnings = computed(() => evidence.value?.warnings ?? []);
 const items = computed<EvaluationAiItem[]>(() => context.value?.items ?? []);
 
+const avatarState = computed(() =>
+  requestState(!!loading.value, requestFailed.value, !!(context.value || evidence.value))
+);
+
 function query() {
   return { period_code: props.periodCode, dept_id: Number(props.deptId) };
 }
 
 async function loadBasics() {
   if (!props.deptId) return;
+  requestFailed.value = false;
   loading.value = "context";
   try {
     const [contextRes, evidenceRes] = await Promise.all([
@@ -366,7 +373,7 @@ async function loadBasics() {
     context.value = contextRes.data.data;
     evidence.value = evidenceRes.data.data;
   } catch {
-    // 请求拦截器统一提示服务端原因
+    requestFailed.value = true;
   } finally {
     loading.value = "";
   }
@@ -374,9 +381,13 @@ async function loadBasics() {
 
 async function loadEvidence() {
   if (!props.deptId) return;
+  requestFailed.value = false;
   loading.value = "evidence";
   try {
     evidence.value = (await PerfEvaluationAiAPI.evidence(query())).data.data;
+  } catch (error) {
+    requestFailed.value = true;
+    throw error;
   } finally {
     loading.value = "";
   }
@@ -384,6 +395,7 @@ async function loadEvidence() {
 
 async function runDraft(targetIds?: number[]) {
   if (!props.deptId) return;
+  requestFailed.value = false;
   loading.value = targetIds?.length === 1 ? `one-${Number(targetIds[0])}` : "draft";
   try {
     const res = await PerfEvaluationAiAPI.selfBatch({
@@ -401,7 +413,7 @@ async function runDraft(targetIds?: number[]) {
       ElMessage.warning(res.data.data.warnings.join("；"));
     }
   } catch {
-    // 同上
+    requestFailed.value = true;
   } finally {
     loading.value = "";
   }

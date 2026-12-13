@@ -121,7 +121,7 @@
         </button>
         <div class="agent-head__titles">
           <span class="agent-head__avatar" aria-hidden="true"
-            ><AgentAvatar scene="assistant"
+            ><AgentAvatar scene="assistant" :state="store.runState"
           /></span>
           <h1>{{ t("module_ai.agent.title") }}</h1>
           <span class="agent-head__sep">·</span>

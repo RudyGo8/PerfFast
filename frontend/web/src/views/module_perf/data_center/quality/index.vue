@@ -21,7 +21,9 @@
           plain
           @click="insightVisible = true"
         >
-          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"><AgentAvatar scene="data" /></span>
+          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="data"
+          /></span>
           <span>{{ t("module_perf.insightAi.openData") }}</span>
         </ElButton>
       </template>
@@ -157,7 +159,7 @@
       </template>
     </FaDrawer>
 
-    <PerfInsightAiDrawer v-model="insightVisible" mode="data" scene="data" />
+    <PerfInsightAiDrawer ref="assistantPanel" v-model="insightVisible" mode="data" scene="data" />
   </div>
 </template>
 
@@ -219,6 +221,7 @@ const {
 } = useDataCenterLabels();
 const canHandle = computed(() => hasAuth("module_perf:data_quality:handle"));
 
+const assistantPanel = ref<InstanceType<typeof PerfInsightAiDrawer> | null>(null);
 const insightVisible = ref(false);
 const showSearchBar = ref(true);
 const searchBarRef = ref<InstanceType<typeof FaSearchBar> | null>(null);

@@ -2,7 +2,7 @@
   <div
     ref="scroller"
     class="agent-chat__messages"
-    :class="{ 'is-compact': compact }"
+    :class="{ 'is-compact': compact, 'agent-ai-compact': compact }"
     aria-label="对话"
     @scroll.passive="trackScroll"
     @wheel.passive="onWheel"
@@ -32,13 +32,7 @@
           </ElAvatar>
         </div>
         <article v-else class="agent-chat__assistant">
-          <AgentAvatar
-            class="agent-thread__avatar"
-            :scene="scene"
-            :running="message.pending"
-            :failed="!!message.error && !message.stopped"
-            :complete="!message.pending && !message.error && !!message.content"
-          />
+          <AgentAvatar class="agent-thread__avatar" :scene="scene" :state="message.state" />
           <div class="agent-thread__answer">
             <AgentTrace :message="message" />
             <FaMarkdownRenderer
@@ -53,6 +47,7 @@
                 message.verification?.length ||
                 message.knowledge?.length
               "
+              :compact="compact"
               :pending="message.pending"
               :evidence="message.evidence"
               :verification="message.verification"
@@ -174,8 +169,8 @@ watch(
 .agent-thread {
   max-width: 960px;
   margin-inline: auto;
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: var(--ai-font-body);
+  line-height: var(--ai-line-body);
   color: var(--el-text-color-primary);
   overflow-wrap: anywhere;
 }
@@ -234,14 +229,14 @@ watch(
 }
 
 .agent-chat__markdown.markdown-content {
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: var(--ai-font-body);
+  line-height: var(--ai-line-body);
   color: inherit;
 }
 
 .agent-chat__markdown :deep(:is(p, li)) {
   font-size: inherit;
-  line-height: 1.75;
+  line-height: var(--ai-line-body);
 }
 
 .agent-chat__markdown :deep(:is(pre, table)) {

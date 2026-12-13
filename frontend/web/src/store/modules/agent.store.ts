@@ -26,10 +26,12 @@ import AgentAPI, {
   type AgentTrace,
   type AgentTraceStep,
 } from "@/api/module_ai/agent";
-import { agentPageContext, getAgentScene } from "@/components/ai-agent/context";
+import type { AgentState } from "@/components/ai-agent/state";
+import { agentPageContext, getAgentScene, type AgentScene } from "@/components/ai-agent/context";
 
 export interface AgentChatMessage extends Omit<AgentSessionMessage, "id"> {
   id?: string | number;
+  state?: AgentState;
   pending?: boolean;
   stopped?: boolean;
   retryContext?: Record<string, unknown>;
@@ -98,6 +100,7 @@ function mergeAgentRun(target: AgentChatMessage, event: AgentRunEvent) {
 function toMessage(row: AgentSessionMessage): AgentChatMessage {
   const message: AgentChatMessage = {
     ...row,
+    state: row.role === "assistant" ? (row.extra?.error ? "failed" : "completed") : undefined,
     trace: row.extra?.trace ?? null,
     memory: (row.extra?.trace as any)?.memory ?? null,
     evidence: row.extra?.verification?.length
@@ -121,6 +124,16 @@ export const useAgentStore = defineStore("agentStore", () => {
   const activeSessionId = ref("");
   const sessionTitle = ref("");
   const messages = ref<AgentChatMessage[]>([]);
+  // 入口只跟当前真实请求联动。历史记录保留各自的终态，不驱动入口动效。
+  const liveReplyId = ref<AgentChatMessage["id"]>();
+  const liveReply = computed(() => {
+    const last = messages.value.at(-1);
+    return last?.role === "assistant" && last.id === liveReplyId.value ? last : undefined;
+  });
+  const runState = computed<AgentState>(() => liveReply.value?.state ?? "idle");
+  function stateForScene(scene: AgentScene): AgentState {
+    return liveReply.value?.retryContext?.scene === scene ? runState.value : "idle";
+  }
   const busy = ref(false);
   const error = ref("");
   const tasks = ref<AgentTask[]>([]);
@@ -371,6 +384,7 @@ export const useAgentStore = defineStore("agentStore", () => {
       content: "",
       extra: {},
       pending: true,
+      state: "thinking",
       question: content,
       retryContext: pageContext,
       steps: [],
@@ -380,6 +394,7 @@ export const useAgentStore = defineStore("agentStore", () => {
       evidence: [],
       verification: [],
     });
+    liveReplyId.value = assistant.id;
     messages.value = [...messages.value, userMessage, assistant];
     // 页面可补充周期、范围等上下文；仍以服务端身份与权限为准。
     const payload = {
@@ -416,6 +431,7 @@ export const useAgentStore = defineStore("agentStore", () => {
       // 收尾前必须落盘最后一帧缓冲，否则流式正文与最终答案不一致。
       cancelFrame();
       flush();
+      assistant.state = assistant.stopped ? "cancelled" : assistant.error ? "failed" : "completed";
       assistant.pending = false;
       if (!isCurrent()) return;
       busy.value = false;
@@ -458,9 +474,17 @@ export const useAgentStore = defineStore("agentStore", () => {
             // agent 事件只代表真实执行主体：Manager 的起止不生成子任务，专业智能体按 task_id 回填。
             else if (event.type === "agent")
               mergeAgentRun(assistant, event as unknown as AgentRunEvent);
-            else if (event.type === "step" || event.type === "tool")
+            else if (event.type === "step" || event.type === "tool") {
               mergeStep(assistant, event as AgentTraceStep);
-            else if (event.type === "memory")
+              // 多工具可并行，最后一个工具结束才退出调用态。
+              if (!assistant.error && assistant.state !== "streaming") {
+                assistant.state = assistant.steps?.some(
+                  (step) => step.tool && step.status === "running"
+                )
+                  ? "tool_calling"
+                  : "thinking";
+              }
+            } else if (event.type === "memory")
               assistant.memory = event as unknown as AgentMemoryTrace;
             else if (event.type === "evidence") {
               assistant.evidence = event.items ?? [];
@@ -473,6 +497,7 @@ export const useAgentStore = defineStore("agentStore", () => {
               assistant.verification = assistant.trace?.verification ?? assistant.verification;
               for (const stage of assistant.trace?.stages ?? []) mergeStage(assistant, stage);
               if (event.error && !assistant.error) {
+                assistant.state = "failed";
                 assistant.error = String(event.error);
                 error.value = assistant.error;
               }
@@ -480,6 +505,8 @@ export const useAgentStore = defineStore("agentStore", () => {
           },
           onContent(delta) {
             if (!isCurrent()) return;
+            if (!delta) return;
+            if (!assistant.error) assistant.state = "streaming";
             buffered += delta;
             schedule();
           },
@@ -488,10 +515,12 @@ export const useAgentStore = defineStore("agentStore", () => {
             // 服务端判定正文含证据外数值：丢弃未刷新缓冲，整体替换为新正文。
             cancelFrame();
             buffered = "";
+            if (!assistant.error) assistant.state = "streaming";
             assistant.content = text;
           },
           onError(message) {
             if (!isCurrent()) return;
+            assistant.state = "failed";
             assistant.error = message;
             error.value = message;
           },
@@ -583,6 +612,8 @@ export const useAgentStore = defineStore("agentStore", () => {
     sessionTitle,
     activeSession,
     messages,
+    runState,
+    stateForScene,
     busy,
     error,
     trace,

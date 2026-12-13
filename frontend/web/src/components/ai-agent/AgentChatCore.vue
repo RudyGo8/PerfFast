@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-chat" :class="{ 'is-compact': compact }">
+  <div class="agent-chat" :class="{ 'is-compact': compact }" :style="accentStyle">
     <AgentThread
       v-if="store.messages.length"
       :compact="compact"
@@ -8,7 +8,7 @@
     />
     <div v-else class="agent-chat__messages is-empty">
       <div class="agent-chat__welcome">
-        <AgentAvatar class="agent-chat__welcome-avatar" scene="assistant" />
+        <AgentAvatar class="agent-chat__welcome-avatar" :scene="scene" />
         <h2>我们从哪里开始？</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
         <div v-if="store.suggestions.length" class="agent-chat__suggestions">
@@ -77,12 +77,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { Close, Promotion } from "@element-plus/icons-vue";
 
 import AgentAvatar from "./AgentAvatar.vue";
 import AgentThread from "./AgentThread.vue";
-import { agentPageContext, type AgentScene } from "./context";
+import { agentPageContext, setAgentScene, type AgentScene } from "./context";
+import { sceneAccentStyle } from "./scenes";
 import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AgentChatCore" });
@@ -101,6 +102,7 @@ const props = withDefaults(
 
 const store = useAgentStore();
 const draft = ref("");
+const accentStyle = computed(() => sceneAccentStyle(props.scene));
 
 function handleEnter(event: Event) {
   if (!(event instanceof KeyboardEvent)) return;
@@ -113,12 +115,15 @@ async function submit() {
   const text = draft.value.trim();
   if (!text || store.busy) return;
   draft.value = "";
+  // 发送前按当前入口声明场景，避免上一个入口的全局场景串到这次会话。
+  setAgentScene(props.scene);
   await store.send(text, props.context);
 }
 
 /** 快捷提问与手动输入走同一条 SSE 链路，不额外增加模型调用。 */
 async function ask(prompt: string) {
   if (store.busy || !prompt) return;
+  setAgentScene(props.scene);
   await store.send(prompt, props.context);
 }
 
@@ -380,11 +385,15 @@ onMounted(() => {
 }
 
 .agent-chat.is-compact .agent-chat__btn--send.is-ready {
-  background: var(--insight-accent, var(--brand-orange-strong));
+  background: var(--insight-accent, var(--agent-scene-accent, var(--brand-orange-strong)));
 }
 
 .agent-chat.is-compact .agent-chat__btn--send.is-ready:hover {
-  background: color-mix(in srgb, var(--insight-accent, var(--brand-orange-strong)) 82%, #000);
+  background: color-mix(
+    in srgb,
+    var(--insight-accent, var(--agent-scene-accent, var(--brand-orange-strong))) 82%,
+    #000
+  );
 }
 @media (width <= 640px) {
   .agent-chat__composer {

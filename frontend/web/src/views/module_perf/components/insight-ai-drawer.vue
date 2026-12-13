@@ -20,7 +20,9 @@
     <!-- 工作台：自定义头部（精灵头像 + 周期 + 刷新/关闭） -->
     <template v-if="insightMode" #header>
       <header class="insight-head">
-        <span class="insight-head__avatar"><AgentAvatar scene="workbench" /></span>
+        <span class="insight-head__avatar"
+          ><AgentAvatar :state="avatarState" scene="workbench"
+        /></span>
         <div class="insight-head__copy">
           <h2 class="insight-head__title">{{ t("workbench.insight.title") }}</h2>
           <p class="insight-head__period">{{ headerSubtitle }}</p>
@@ -50,7 +52,7 @@
     </template>
     <template v-else #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar :scene="scene" /></span>
+        <span class="h-7 w-7 shrink-0"><AgentAvatar :state="avatarState" :scene="scene" /></span>
         <span :id="titleId" :class="titleClass">{{ drawerTitle }}</span>
       </div>
     </template>
@@ -1019,7 +1021,9 @@ import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { useRouter } from "vue-router";
+import { useAgentStore } from "@stores";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { isAgentRunning, requestState } from "@/components/ai-agent/state";
 import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
 import { useAuth } from "@/hooks/core/useAuth";
 import type { AgentScene } from "@/components/ai-agent/context";
@@ -1124,6 +1128,20 @@ const briefFailed = ref(false);
 const chatRef = ref<InstanceType<typeof AgentChatCore> | null>(null);
 
 const scope = ref<AnalyticsScope | null>(null);
+const agent = useAgentStore();
+const pendingAnalysis = ref(0);
+const avatarState = computed(() => {
+  const chat = agent.stateForScene(chatScene.value);
+  if (isAgentRunning(chat)) return chat;
+  if (loading.value || pendingAnalysis.value) return "thinking";
+  if (chat !== "idle") return chat;
+  return requestState(
+    false,
+    tab.value === "brief" ? briefFailed.value : failed.value,
+    !!scope.value
+  );
+});
+defineExpose({ avatarState });
 const overview = ref<AnalyticsOverview | null>(null);
 const trend = ref<AnalyticsTrend | null>(null);
 const contribution = ref<AnalyticsContribution | null>(null);
@@ -1257,6 +1275,15 @@ function loadBriefSection() {
   void loadBrief();
 }
 
+async function loadAnalysis(load: () => Promise<void>) {
+  pendingAnalysis.value++;
+  try {
+    await load();
+  } finally {
+    pendingAnalysis.value--;
+  }
+}
+
 async function loadTab(name: string) {
   if (name === "brief") {
     await loadBrief();
@@ -1264,15 +1291,15 @@ async function loadTab(name: string) {
   }
   if (props.briefOnly) return;
   if (mode.value === "data") {
-    if (name === "quality" && !quality.value) await loadQuality();
-    if (name === "coverage" && !coverage.value) await loadCoverage();
-    if (name === "demand" && !demand.value) await loadDemand();
+    if (name === "quality" && !quality.value) await loadAnalysis(loadQuality);
+    if (name === "coverage" && !coverage.value) await loadAnalysis(loadCoverage);
+    if (name === "demand" && !demand.value) await loadAnalysis(loadDemand);
     return;
   }
-  if (name === "overview" && !overview.value) await loadOverview();
-  if (name === "trend" && !trend.value) await loadTrend();
-  if (name === "contribution" && !contribution.value) await loadContribution();
-  if (name === "risk" && !risk.value) await loadRisk();
+  if (name === "overview" && !overview.value) await loadAnalysis(loadOverview);
+  if (name === "trend" && !trend.value) await loadAnalysis(loadTrend);
+  if (name === "contribution" && !contribution.value) await loadAnalysis(loadContribution);
+  if (name === "risk" && !risk.value) await loadAnalysis(loadRisk);
   if (name === "report" && !report.value) await loadReport(false);
 }
 

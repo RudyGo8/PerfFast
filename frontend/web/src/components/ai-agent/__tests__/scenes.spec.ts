@@ -1,0 +1,41 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import type { AgentScene } from "../context";
+import { AGENT_SCENES, sceneAccentStyle, sceneMeta } from "../scenes";
+
+const SCENES: AgentScene[] = ["floating", "assistant", "workbench", "embedded", "strategy", "data"];
+
+const brandScss = readFileSync(resolve(process.cwd(), "src/styles/core/_brand.scss"), "utf8");
+
+describe("AI 场景注册表", () => {
+  it("covers exactly the six AgentScene entries", () => {
+    expect(Object.keys(AGENT_SCENES).sort()).toEqual([...SCENES].sort());
+  });
+
+  it("每个场景都有入口名称，并复用同名头像 Token", () => {
+    for (const scene of SCENES) {
+      const meta = sceneMeta(scene);
+      expect(meta.label.trim().length).toBeGreaterThan(0);
+      expect(meta.avatar).toBe(scene);
+      expect(meta.accent).toBe(`--ai-avatar-${scene}`);
+    }
+  });
+
+  it("强调色只引用品牌 Token，且 Token 在 _brand.scss 中有定义", () => {
+    for (const scene of SCENES) {
+      const style = sceneAccentStyle(scene);
+      for (const value of Object.values(style)) {
+        expect(value).toMatch(/^var\(--ai-avatar-[a-z]+-(deep|mid|light)\)$/);
+      }
+      for (const suffix of ["deep", "mid", "light"]) {
+        expect(brandScss).toContain(`${AGENT_SCENES[scene].accent}-${suffix}:`);
+      }
+    }
+  });
+
+  it("未知场景回落到悬浮入口，不会渲染出无配色头像", () => {
+    expect(sceneMeta("unknown" as AgentScene)).toBe(AGENT_SCENES.floating);
+  });
+});
