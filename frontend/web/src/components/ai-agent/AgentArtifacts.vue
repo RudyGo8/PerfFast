@@ -35,36 +35,53 @@
         </div>
       </div>
 
-      <ElTable
-        v-else-if="artifact.type === 'table'"
-        :data="artifact.data.rows"
-        size="small"
-        class="agent-artifact__table"
+      <details
+        v-else-if="artifact.type === 'table' || artifact.type === 'evidence_list'"
+        class="agent-artifact__details"
+        :open="artifact.type === 'table'"
       >
-        <ElTableColumn
-          v-for="column in artifact.data.columns"
-          :key="column.key"
-          :prop="column.key"
-          :label="column.label"
-          :align="column.align || 'left'"
-          min-width="100"
-          show-overflow-tooltip
-        />
-      </ElTable>
+        <summary>
+          {{ artifact.type === "table" ? "数据表格" : "查看引用依据" }} ·
+          {{ (artifact.data.rows ?? artifact.data.items)?.length }} 条
+        </summary>
+        <ElTable
+          v-if="artifact.type === 'table'"
+          :data="artifact.data.rows"
+          size="small"
+          class="agent-artifact__table"
+        >
+          <ElTableColumn
+            v-for="column in artifact.data.columns"
+            :key="column.key"
+            :prop="column.key"
+            :label="column.label"
+            :align="column.align || 'left'"
+            min-width="100"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">{{
+              column.key === "status" ? statusLabel(row.status) : row[column.key]
+            }}</template>
+          </ElTableColumn>
+        </ElTable>
 
-      <ElTable
-        v-else-if="artifact.type === 'evidence_list'"
-        :data="artifact.data.items"
-        size="small"
-        class="agent-artifact__table"
-      >
-        <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
-        <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
-        <ElTableColumn prop="period" label="期间" width="100" />
-        <ElTableColumn prop="value" label="数值" width="110" align="right" />
-        <ElTableColumn prop="unit" label="单位" width="70" />
-        <ElTableColumn prop="status" label="核验" width="90" align="center" />
-      </ElTable>
+        <ElTable v-else :data="artifact.data.items" size="small" class="agent-artifact__table">
+          <ElTableColumn prop="metric" label="指标" min-width="140" show-overflow-tooltip />
+          <ElTableColumn prop="subject" label="对象" width="110" show-overflow-tooltip />
+          <ElTableColumn prop="period" label="期间" width="100" />
+          <ElTableColumn prop="value" label="数值" width="110" align="right" />
+          <ElTableColumn prop="unit" label="单位" width="70" />
+          <ElTableColumn prop="status" label="核验" width="90" align="center"
+            ><template #default="{ row }">{{ statusLabel(row.status) }}</template></ElTableColumn
+          >
+          <ElTableColumn
+            prop="evidence_id"
+            label="依据编号"
+            min-width="135"
+            show-overflow-tooltip
+          />
+        </ElTable>
+      </details>
 
       <FaECharts
         v-else-if="isChart(artifact)"
@@ -142,7 +159,7 @@ function briefText(artifact: AgentArtifact) {
 function artifactSource(artifact: AgentArtifact) {
   const parts: string[] = [];
   if (artifact.evidence_ids?.length) parts.push(`依据 ${artifact.evidence_ids.length} 条证据`);
-  if (artifact.version) {
+  if (artifact.version && Object.keys(artifact.version).length) {
     parts.push(
       Object.entries(artifact.version)
         .map(([key, value]) => `${key} ${value}`)
@@ -216,7 +233,13 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
   gap: 12px;
 }
 
+.agent-artifact__details > summary {
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
 .agent-artifact {
+  min-width: 0;
   padding: 12px 14px;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
@@ -254,7 +277,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 
 .agent-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
   gap: 10px;
 }
 

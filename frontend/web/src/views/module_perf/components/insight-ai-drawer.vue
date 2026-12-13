@@ -11,7 +11,7 @@
     :title="drawerTitle"
     :size="insightMode ? 'min(1000px, 100vw)' : 'min(920px, 100vw)'"
     :header-class="insightMode ? 'insight-drawer-header' : ''"
-    :body-class="insightMode ? 'insight-drawer-body' : ''"
+    :body-class="insightMode || canChat ? 'insight-drawer-body' : ''"
     :show-close="!insightMode"
     append-to-body
     destroy-on-close
@@ -50,7 +50,7 @@
     </template>
     <template v-else #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" /></span>
+        <span class="h-7 w-7 shrink-0"><AgentAvatar :scene="scene" /></span>
         <span :id="titleId" :class="titleClass">{{ drawerTitle }}</span>
       </div>
     </template>
@@ -94,7 +94,7 @@
         </div>
       </div>
 
-      <div class="insight-content" :class="{ 'is-scroll': insightMode }">
+      <div class="insight-content" :class="{ 'is-scroll': insightMode || canChat }">
         <div v-if="!insightMode" class="mb-3 flex flex-wrap items-center gap-2">
           <ElTag v-if="scope" type="info">{{ scope.period_code }}</ElTag>
           <ElTag v-if="scope?.dept_name">{{ scope.dept_name }}</ElTag>
@@ -1001,12 +1001,13 @@
       </div>
 
       <!-- 底部固定提问区：复用 AgentChatCore 的 SSE / Trace / Artifact / 会话体系 -->
-      <div v-if="insightMode" class="insight-chat">
+      <div v-if="canChat" class="insight-chat">
         <AgentChatCore
           ref="chatRef"
           compact
           :placeholder="t('workbench.insight.askPlaceholder')"
-          :context="agentContext"
+          :scene="chatScene"
+          :context="chatContext"
         />
       </div>
     </div>
@@ -1020,7 +1021,8 @@ import { ElMessage } from "element-plus";
 import { useRouter } from "vue-router";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import AgentChatCore from "@/components/ai-agent/AgentChatCore.vue";
-import { setAgentScene } from "@/components/ai-agent/context";
+import { useAuth } from "@/hooks/core/useAuth";
+import type { AgentScene } from "@/components/ai-agent/context";
 import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
 import PerfAnalyticsAiAPI, {
   type AnalyticsAiQuery,
@@ -1062,6 +1064,8 @@ const props = withDefaults(
     briefText?: string;
     /** 随追问发送的业务上下文（周期、部门、数据范围） */
     agentContext?: Record<string, unknown>;
+    /** 抽屉标题与回复使用的头像场景；入口页按业务场景传入（strategy / data / embedded） */
+    scene?: AgentScene;
   }>(),
   {
     mode: "performance",
@@ -1073,6 +1077,7 @@ const props = withDefaults(
     signingRate: null,
     briefText: "",
     agentContext: undefined,
+    scene: "embedded",
   }
 );
 
@@ -1082,6 +1087,16 @@ const router = useRouter();
 
 const mode = computed(() => props.mode);
 const insightMode = computed(() => props.variant === "insight");
+const { hasAuth } = useAuth();
+const canChat = computed(() => hasAuth("module_ai:agent:query"));
+const chatScene = computed(() => (insightMode.value ? "workbench" : props.scene));
+const chatContext = computed(() => ({
+  period_code: props.periodCode,
+  dept_id: props.deptId,
+  org_type: props.orgType,
+  ...props.agentContext,
+  scene: chatScene.value,
+}));
 const drawerTitle = computed(() =>
   insightMode.value
     ? t("workbench.insight.title")
@@ -1344,8 +1359,6 @@ watch(
   (visible) => {
     if (!visible) return;
     tab.value = initialTab();
-    // 工作台洞察的会话按场景归类，后续追问仍由后端按登录身份鉴权。
-    if (insightMode.value) setAgentScene("workbench");
     // 关闭再打开保留已加载的分析结果，只有首开才取数。
     if (!scope.value || tab.value === "brief") void loadInitial();
   }

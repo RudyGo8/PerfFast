@@ -5,6 +5,7 @@ import json
 from decimal import Decimal
 
 import pytest
+from anyio import CancelScope
 from langchain_core.messages import AIMessage, AIMessageChunk
 from sqlalchemy import select
 
@@ -285,6 +286,28 @@ def test_sse_protocol_emits_content_steps_tools_and_evidence(test_client, super_
     assert content == "结论"
     assert detail.message_count == 2 and detail.messages[1].content == "结论"
     assert detail.messages[1].extra["artifacts"]
+    assert detail.messages[1].extra["trace"]["stages"] == [e for e in events if e["type"] == "stage"]
+
+
+def test_disconnect_releases_session_lock(test_client, super_id):
+    from app.modules.ai.agent.lock import AgentSessionLock
+
+    auth = _auth(super_id)
+
+    async def scenario():
+        session_id = await _create_session(auth)
+        service = AgentChatService(auth, None, runner=_runner(auth, None, chunks=["x"]))
+        stream = service.stream(session_id, "查 A1", {})
+        assert "accepted" in await anext(stream)
+        with CancelScope() as scope:
+            scope.cancel()
+            await stream.aclose()
+        lock = AgentSessionLock()
+        token = await lock.acquire(session_id, super_id)
+        assert token
+        await lock.release(session_id, token)
+
+    _run(scenario())
 
 
 def test_stream_rejects_concurrent_turn_on_same_session(test_client, super_id):

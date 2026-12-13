@@ -169,6 +169,8 @@ onActivated(() => setAgentScene("assistant"));
 const SCENE_LABELS: Record<string, string> = {
   floating: t("module_ai.agent.scene.floating"),
   embedded: t("module_ai.agent.scene.embedded"),
+  strategy: t("module_ai.agent.scene.strategy"),
+  data: t("module_ai.agent.scene.data"),
   workbench: t("module_ai.agent.scene.workbench"),
 };
 
@@ -254,7 +256,7 @@ function formatSessionTime(session: AgentSession, period: SessionPeriodKey): str
 
 async function openSession(sessionId: string) {
   await store.openSession(sessionId);
-  if (route.query.session_id !== sessionId) {
+  if (store.activeSessionId === sessionId && route.query.session_id !== sessionId) {
     await router.replace({ path: route.path, query: { ...route.query, session_id: sessionId } });
   }
 }
@@ -282,7 +284,7 @@ async function removeSession(session: AgentSession) {
 onMounted(async () => {
   await store.loadSessions();
   const sessionId = typeof route.query.session_id === "string" ? route.query.session_id : "";
-  if (sessionId) await store.openSession(sessionId);
+  if (sessionId && sessionId !== store.activeSessionId) await store.openSession(sessionId);
 });
 </script>
 
@@ -553,8 +555,8 @@ onMounted(async () => {
   display: block;
   flex: none;
   align-self: center;
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
 }
 
 .agent-head__titles h1 {

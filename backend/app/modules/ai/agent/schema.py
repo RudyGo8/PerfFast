@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.base_schema import BaseSchema
 
-SCENES = frozenset({"assistant", "floating", "workbench", "embedded"})
+SCENES = frozenset({"assistant", "floating", "workbench", "embedded", "strategy", "data"})
 
 
 def _bounded_context(value: dict) -> dict:

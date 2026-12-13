@@ -620,6 +620,7 @@ def build_planned_workflow(
                 if part
             )
             messages = answer_messages(system_prompt, human, history)
+            await _stage(ctx, "synthesize", "running")
             if ctx.stream_answer and ctx.emit is not None:
                 parts = []
                 async for chunk in budgeted_stream(answer_model, messages):
@@ -628,6 +629,7 @@ def build_planned_workflow(
                         parts.append(content)
                         await ctx.emit({"type": "content", "content": content})
                 answer = "".join(parts).strip()
+                await _stage(ctx, "synthesize", "completed")
                 annotate_memory_citations(trace, answer, ctx.memory_cite)
                 if ctx.emit is not None:
                     if trace.get("memory"):
@@ -636,6 +638,7 @@ def build_planned_workflow(
                 return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
             response = await budgeted_call(answer_model, messages)
             answer = (str(response.text) if hasattr(response, "text") else str(response.content)).strip()
+            await _stage(ctx, "synthesize", "completed")
             return await finish(answer)
         if not allowed:
             raise PermissionError("当前执行身份没有可用工具")
@@ -1085,7 +1088,10 @@ def build_planned_workflow(
         collected_at = state.get("evidence_collected_at") or datetime.now(UTC).isoformat()
         cursor = sum(step.status in TERMINAL_STEP_STATUSES for step in plan.steps)
         if cursor >= len(plan.steps):
-            await _stage(ctx, "execute", "completed", progress=cursor, total=len(plan.steps))
+            await _stage(
+                ctx, "execute", "completed", progress=cursor, total=len(plan.steps),
+                evidence_counts={step.step_id: len(step.evidence_refs) for step in plan.steps if step.evidence_refs},
+            )
         return {
             "plan": [step.model_dump() for step in plan.steps],
             "scope": state["scope"],

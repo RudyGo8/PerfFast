@@ -1,7 +1,7 @@
 <template>
   <section v-if="visible" class="agent-result">
     <AgentArtifacts v-if="artifacts.length" :artifacts="artifacts" />
-    <template v-else>
+    <template v-else-if="items.length">
       <header class="agent-result__head">
         <div>
           <h4>数据结果</h4>
@@ -82,6 +82,7 @@ import AgentArtifacts from "./AgentArtifacts.vue";
 
 const props = withDefaults(
   defineProps<{
+    pending?: boolean;
     evidence?: AgentEvidenceItem[];
     verification?: AgentEvidenceItem[];
     knowledge?: Record<string, any>[];
@@ -90,12 +91,22 @@ const props = withDefaults(
   { evidence: () => [], verification: () => [], knowledge: () => [], artifacts: () => [] }
 );
 
-const items = computed(() =>
-  props.evidence?.length ? props.evidence : (props.verification ?? [])
+const items = computed(() => {
+  const rows = props.verification.length ? props.verification : props.evidence;
+  return props.pending
+    ? rows.filter((item) => item.verification_status === "verified" && !item.conflicting)
+    : rows;
+});
+const artifacts = computed(() =>
+  props.pending ? props.artifacts.filter((item) => item.status === "verified") : props.artifacts
 );
-const artifacts = computed(() => props.artifacts ?? []);
 const citations = computed(() =>
-  props.knowledge.filter((item) => typeof item.filename === "string" && item.filename.trim())
+  props.knowledge.filter(
+    (item) =>
+      typeof item.filename === "string" &&
+      item.filename.trim() &&
+      (!props.pending || item.verification_status === "verified")
+  )
 );
 const visible = computed(
   () => artifacts.value.length > 0 || items.value.length > 0 || citations.value.length > 0
@@ -105,7 +116,8 @@ const status = computed(() => {
   const list = items.value;
   if (!list.length) return "";
   const values = list.map((item) => item.verification_status).filter(Boolean);
-  if (values.every((value) => value === "verified")) return "verified";
+  if (values.length === list.length && values.every((value) => value === "verified"))
+    return "verified";
   if (values.some((value) => value === "verified" || value === "partial")) return "partial";
   return "insufficient";
 });
@@ -246,6 +258,12 @@ const chart = computed(() => {
   border-radius: 12px;
 }
 
+.agent-result:has(.agent-artifacts) {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
 .agent-result__head {
   display: flex;
   gap: 12px;
@@ -272,7 +290,7 @@ const chart = computed(() => {
 
 .agent-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }

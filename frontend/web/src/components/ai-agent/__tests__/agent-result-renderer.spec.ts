@@ -159,4 +159,38 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).toContain("第 2 页");
     expect(wrapper.text()).toContain("原文支持");
   });
+
+  it("only streams verified facts, artifacts and citations", async () => {
+    const wrapper = mountRenderer({
+      pending: true,
+      evidence,
+      knowledge: [
+        { filename: "已核验.pdf", verification_status: "verified" },
+        { filename: "未核验.pdf", verification_status: "partial" },
+      ],
+    });
+    expect(wrapper.text()).toContain("已核验.pdf");
+    expect(wrapper.text()).not.toContain("未核验.pdf");
+    expect(wrapper.text()).not.toContain("库存");
+    await wrapper.setProps({
+      artifacts: [
+        {
+          artifact_id: "1",
+          type: "metric_cards",
+          status: "verified",
+          title: "实时结果",
+          data: { items: [] },
+        },
+        {
+          artifact_id: "2",
+          type: "metric_cards",
+          status: "partial",
+          title: "部分结果",
+          data: { items: [] },
+        },
+      ],
+    });
+    expect(wrapper.text()).toContain("实时结果");
+    expect(wrapper.text()).not.toContain("部分结果");
+  });
 });

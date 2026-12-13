@@ -360,4 +360,116 @@ describe("agent store", () => {
     expect(store.messages[1]!.trace?.model).toBe("m");
     expect(store.messages[1]!.evidence).toEqual([{ metric: "x" }]);
   });
+
+  it("flushes pending text on stop and retries with the original scope", async () => {
+    const store = useAgentStore();
+    streamAgentChat
+      .mockImplementationOnce(async (_, handlers) => {
+        handlers.onContent("未核验");
+        handlers.onReplace("依据");
+        handlers.onContent("原文");
+        store.stop();
+        handlers.onContent("迟到");
+      })
+      .mockImplementationOnce(async (_, handlers) => handlers.onDone());
+    await store.send("统计", { period_code: "26H2", scene: "data" });
+    const reply = store.messages[1]!;
+    expect(reply).toMatchObject({ pending: false, stopped: true, content: "依据原文" });
+    await store.retry(reply.id);
+    expect(streamAgentChat.mock.calls[1]![0].page_context).toMatchObject({
+      period_code: "26H2",
+      scene: "data",
+    });
+  });
+
+  it("ignores session creation after stop and prevents double send", async () => {
+    const store = useAgentStore();
+    let resolve!: (value: unknown) => void;
+    createSession.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    const first = store.send("第一问");
+    await store.send("第二问");
+    await flushPromises();
+    expect(createSession).toHaveBeenCalledOnce();
+    store.stop();
+    resolve({ data: { data: session } });
+    await first;
+    expect(store.activeSessionId).toBe("");
+    expect(streamAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("merges persisted tool events and restores citations and verification", async () => {
+    const step = { step_id: "x", tool: "query" };
+    const trace = {
+      steps: [
+        { ...step, type: "step", status: "running" },
+        { ...step, type: "tool", status: "completed", duration_ms: 13 },
+      ],
+      stages: [
+        { stage: "intent", status: "running" },
+        { stage: "intent", status: "completed" },
+      ],
+      citations: [{ filename: "依据.pdf" }],
+    };
+    sessionDetail.mockResolvedValueOnce({
+      data: {
+        data: {
+          ...session,
+          messages: [
+            { role: "user", content: "问题" },
+            {
+              role: "assistant",
+              extra: { trace, verification: [{ metric: "X", verification_status: "verified" }] },
+            },
+          ],
+        },
+      },
+    });
+    const store = useAgentStore();
+    await store.openSession("s1");
+    expect(store.messages[1]).toMatchObject({
+      question: "问题",
+      steps: [{ status: "completed", duration_ms: 13 }],
+      stages: [{ stage: "intent", status: "completed" }],
+      knowledge: trace.citations,
+      evidence: [{ verification_status: "verified" }],
+    });
+  });
+
+  it("can retry a persisted question left without a response after disconnect", async () => {
+    sessionDetail.mockResolvedValueOnce({
+      data: {
+        data: {
+          ...session,
+          messages: [
+            { id: 1, role: "user", content: "旧问题" },
+            { id: 2, role: "assistant", content: "旧回答" },
+            { id: 3, role: "user", content: "中断的问题" },
+          ],
+        },
+      },
+    });
+    const store = useAgentStore();
+    await store.openSession("s1");
+    expect(streamAgentChat).not.toHaveBeenCalled();
+    streamAgentChat.mockImplementationOnce(async (_, handlers) => {
+      handlers.onEvent({ type: "step", step_id: "x", status: "running" });
+      handlers.onEvent({ type: "tool", step_id: "x", tool: "query", status: "completed" });
+      handlers.onContent("部分正文");
+      handlers.onIncomplete();
+    });
+    await store.retry(3);
+    expect(store.messages.map((item) => item.content)).toEqual([
+      "旧问题",
+      "旧回答",
+      "中断的问题",
+      "部分正文",
+    ]);
+    expect(store.messages.at(-1)?.steps).toHaveLength(1);
+    expect(store.messages.at(-1)?.error).toContain("可能不完整");
+    expect(store.busy).toBe(false);
+  });
 });

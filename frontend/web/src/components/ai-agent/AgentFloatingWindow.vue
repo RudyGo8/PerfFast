@@ -47,11 +47,18 @@
           在完整助手中继续
         </button>
       </nav>
-      <div class="ai-body" :aria-busy="busy">
+      <AgentThread
+        v-if="!showEvidence && messages.length"
+        compact
+        :scene="target === 'body' ? 'floating' : 'embedded'"
+        @retry="retry"
+      />
+      <div v-else class="ai-body" :aria-busy="busy">
         <template v-if="showEvidence">
           <AgentTrace v-if="traceMessage" :message="traceMessage" />
           <AgentResultRenderer
             v-if="evidenceMessage"
+            :pending="evidenceMessage.pending"
             :evidence="evidenceMessage.evidence"
             :verification="evidenceMessage.verification"
             :knowledge="evidenceMessage.knowledge"
@@ -85,55 +92,6 @@
             </button>
             <p v-else role="status" class="ai-status">正在分析当前业务数据…</p>
           </div>
-          <ol v-else class="ai-thread" aria-label="对话">
-            <li
-              v-for="message in messages"
-              :key="message.id"
-              :class="['ai-turn', `is-${message.role}`]"
-            >
-              <p v-if="message.role === 'user'" class="ai-turn-human">{{ message.content }}</p>
-              <div v-else class="ai-turn-ai">
-                <AgentProcess
-                  v-if="(message.steps ?? []).length"
-                  :steps="message.steps ?? []"
-                  :running="!!message.pending"
-                />
-                <p v-if="message.pending && !message.content" role="status" class="ai-status">
-                  正在分析当前业务数据…
-                </p>
-                <template v-if="message.content">
-                  <FaMarkdownRenderer :content="message.content" />
-                  <div class="ai-turn-actions">
-                    <span title="复制回答"><FaCopyButton :text="message.content" /></span>
-                  </div>
-                </template>
-                <p v-if="message.error" role="alert" class="ai-error">
-                  <span>{{ message.error }}</span>
-                  <button
-                    v-if="!message.pending && message.question"
-                    type="button"
-                    data-testid="retry-analysis"
-                    @click="retry(message)"
-                  >
-                    重试
-                  </button>
-                </p>
-                <AgentResultRenderer
-                  v-if="
-                    !message.pending &&
-                    (message.artifacts?.length ||
-                      message.evidence?.length ||
-                      message.verification?.length ||
-                      message.knowledge?.length)
-                  "
-                  :evidence="message.evidence"
-                  :verification="message.verification"
-                  :knowledge="message.knowledge"
-                  :artifacts="message.artifacts"
-                />
-              </div>
-            </li>
-          </ol>
         </template>
       </div>
       <footer class="ai-composer">
@@ -180,12 +138,10 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Minus, Close, Promotion } from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 
-import AgentProcess from "./AgentProcess.vue";
+import AgentThread from "./AgentThread.vue";
 import AgentAvatar from "./AgentAvatar.vue";
 import AgentResultRenderer from "./AgentResultRenderer.vue";
 import AgentTrace from "./AgentTrace.vue";
-import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
-import FaMarkdownRenderer from "@/components/display/fa-markdown-renderer/index.vue";
 import { agentPageContext } from "./context";
 import { useAgentStore } from "@stores";
 import type { AgentChatMessage } from "@stores";
@@ -208,12 +164,15 @@ const lastAssistant = computed<AgentChatMessage | undefined>(() =>
 const traceMessage = computed(() => {
   const message = lastAssistant.value;
   if (!message) return null;
-  return message.trace || (message.steps ?? []).length ? message : null;
+  return message.pending || message.trace || (message.steps ?? []).length ? message : null;
 });
 const evidenceMessage = computed(() => {
   const message = lastAssistant.value;
-  if (!message || message.pending) return null;
-  return message.evidence?.length || message.verification?.length || message.knowledge?.length
+  if (!message) return null;
+  return message.artifacts?.length ||
+    message.evidence?.length ||
+    message.verification?.length ||
+    message.knowledge?.length
     ? message
     : null;
 });
@@ -280,7 +239,7 @@ function retry(message: AgentChatMessage) {
   if (busy.value) return;
   showEvidence.value = false;
   emit("start");
-  void store.retry(String(message.id || ""));
+  void store.retry(message.id);
 }
 
 function reanalyze() {
@@ -306,7 +265,9 @@ function emitStop() {
   store.stop();
 }
 
+let handingOff = false;
 function openFullAssistant() {
+  handingOff = true;
   void router.push({
     name: "AiAgent",
     query: store.activeSessionId ? { session_id: store.activeSessionId } : {},
@@ -324,9 +285,7 @@ watch(
   () => props.visible,
   async (visible) => {
     window.removeEventListener("pagehide", leave);
-    if (!visible) {
-      store.stop();
-    } else {
+    if (visible) {
       window.addEventListener("pagehide", leave);
       // 每次展开都按当前页面刷新快捷提问；同一页面由 store 去重。
       void store.loadSuggestions();
@@ -338,7 +297,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  store.stop();
+  if (!handingOff && props.visible) store.stop();
   window.removeEventListener("pagehide", leave);
 });
 </script>
@@ -556,57 +515,6 @@ input:focus-visible {
   margin-top: 10px;
 }
 
-.ai-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.ai-turn {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ai-turn.is-user {
-  align-items: flex-end;
-}
-
-.ai-turn-human {
-  max-width: 88%;
-  padding: 6px 10px;
-  font-size: var(--font-size-data, 13px);
-  line-height: 1.6;
-  color: var(--el-text-color-primary);
-  white-space: pre-wrap;
-  background: var(--agent-primary-soft, var(--el-fill-color-light));
-  border-radius: 8px 8px 2px;
-}
-
-.ai-turn-ai {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ai-turn-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: -4px;
-}
-
-.ai-turn-actions :deep(.el-button) {
-  padding: 2px;
-  color: var(--el-text-color-placeholder);
-}
-
-.ai-turn-actions :deep(.el-button:hover) {
-  color: var(--brand-orange);
-}
-
 .ai-status,
 .ai-notice {
   padding: 8px 10px;
@@ -615,31 +523,6 @@ input:focus-visible {
   color: var(--el-text-color-secondary);
   background: var(--el-fill-color-light);
   border-radius: 8px;
-}
-
-.ai-error {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  font-size: var(--font-size-caption, 12px);
-  line-height: 1.5;
-  color: var(--el-color-danger);
-  border: 1px solid color-mix(in srgb, var(--el-color-danger) 35%, var(--brand-border));
-  border-radius: 8px;
-}
-
-.ai-error button {
-  flex-shrink: 0;
-  padding: 2px 10px;
-  font-size: var(--font-size-caption, 12px);
-  font-weight: var(--font-weight-medium);
-  color: var(--el-color-danger);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid currentcolor;
-  border-radius: 6px;
 }
 
 .ai-composer {
@@ -703,8 +586,6 @@ input:focus-visible {
   font-size: var(--font-size-data, 13px);
 }
 
-/* 停靠窗只放结论与指标卡；完整证据表留在「AI 助手」页面，避免窄栏横向裁切。 */
-.ai-body :deep(.agent-evidence-table),
 .ai-body :deep(.agent-result__hint) {
   display: none;
 }

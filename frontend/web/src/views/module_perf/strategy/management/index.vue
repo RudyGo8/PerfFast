@@ -23,7 +23,7 @@
             class="ai-btn"
             @click="insightVisible = true"
           >
-            <span class="ai-btn__avatar"><AgentAvatar scene="embedded" /></span>
+            <span class="ai-btn__avatar"><AgentAvatar scene="strategy" /></span>
             <span>{{ t("module_perf.insightAi.open") }}</span>
           </ElButton>
           <template v-if="canWrite">
@@ -287,7 +287,7 @@
     <PerfStrategyImportDialog v-model="importVisible" :year="year" @imported="reload" />
     <PerfStrategySyncDialog v-model="syncVisible" :year="year" @synced="reload" />
 
-    <PerfInsightAiDrawer v-model="insightVisible" />
+    <PerfInsightAiDrawer v-model="insightVisible" scene="strategy" />
   </div>
 </template>
 
@@ -785,8 +785,8 @@ onMounted(async () => {
 .ai-btn__avatar {
   display: inline-block;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
 }
 
 .stats-grid {

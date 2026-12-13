@@ -9,6 +9,7 @@ import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+from anyio import CancelScope
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
@@ -281,7 +282,9 @@ class AgentChatService:
                 ):
                     yield frame
             finally:
-                await release_safely(session_id, lock_token)
+                # 客户端断开时 Starlette 会取消整个响应作用域，清理事务必须能完成。
+                with CancelScope(shield=True):
+                    await release_safely(session_id, lock_token)
         finally:
             _capacity.release()
 

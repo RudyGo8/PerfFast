@@ -130,4 +130,29 @@ describe("agent trace", () => {
     expect(text).toContain("来源失效 1");
     expect(text).toContain("1 个只读步骤复用了已有结果");
   });
+
+  it("expands actual stages, merges verification and folds after completion", async () => {
+    const wrapper = mountTrace({
+      pending: true,
+      stages: [{ stage: "verify", status: "running" }],
+      steps: [
+        { type: "step", step_id: "verify", node: "核验", status: "running" },
+        {
+          type: "tool",
+          step_id: "x",
+          tool: "query",
+          status: "failed",
+          duration_ms: 12,
+          error: "private",
+        },
+      ],
+    });
+    expect(wrapper.find("details").element.open).toBe(true);
+    expect(wrapper.findAll("li")).toHaveLength(2);
+    expect(wrapper.text()).toContain("12 ms");
+    expect(wrapper.text()).not.toContain("private");
+    await wrapper.setProps({ message: { ...wrapper.props("message"), pending: false } });
+    expect(wrapper.find("details").element.open).toBe(false);
+    expect(wrapper.text()).not.toContain("进行中");
+  });
 });

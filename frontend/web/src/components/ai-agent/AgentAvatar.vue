@@ -1,7 +1,10 @@
 <template>
   <span
     class="agent-ai-avatar"
-    :class="[`is-${scene}`, { 'is-complete': complete }]"
+    :class="[
+      `is-${scene}`,
+      { 'is-complete': complete, 'is-running': running, 'is-failed': failed },
+    ]"
     aria-hidden="true"
   >
     <svg class="agent-ai-avatar__svg" viewBox="0 0 64 64" focusable="false" aria-hidden="true">
@@ -168,10 +171,13 @@ import type { AgentScene } from "./context";
 
 defineOptions({ name: "AgentAvatar" });
 /** scene 决定配色场景，默认 floating（全局悬浮入口）。 */
-withDefaults(defineProps<{ complete?: boolean; scene?: AgentScene }>(), {
-  complete: false,
-  scene: "floating",
-});
+withDefaults(
+  defineProps<{ complete?: boolean; running?: boolean; failed?: boolean; scene?: AgentScene }>(),
+  {
+    complete: false,
+    scene: "floating",
+  }
+);
 const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 const badgeBaseId = `agent-ai-badge-base-${uid}`;
 const headId = `agent-ai-head-${uid}`;
@@ -183,11 +189,12 @@ const auraId = `agent-ai-aura-${uid}`;
 </script>
 
 <style scoped>
-/* 默认场景 floating；其余场景只覆盖深/中/浅三档基色，角色色全部由基色派生。 */
+/* 默认场景 floating；其余场景只覆盖深/中/浅三档基色，角色色全部由基色派生。
+   三档颜色统一取 styles/core/_brand.scss 的 --ai-avatar-* Token，组件内不再写死。 */
 .agent-ai-avatar {
-  --agent-ai-deep: #de491e;
-  --agent-ai-mid: #ff956a;
-  --agent-ai-light: #ffe2d2;
+  --agent-ai-deep: var(--ai-avatar-floating-deep);
+  --agent-ai-mid: var(--ai-avatar-floating-mid);
+  --agent-ai-light: var(--ai-avatar-floating-light);
 
   /* 玻璃球保持浅 → 中的通透感，深色留给描边与五官 */
   --agent-ai-glass-top: var(--agent-ai-light);
@@ -212,21 +219,34 @@ const auraId = `agent-ai-aura-${uid}`;
 }
 
 .agent-ai-avatar.is-assistant {
-  --agent-ai-deep: #0f3f4d;
-  --agent-ai-mid: #68b7cc;
-  --agent-ai-light: #d5eef5;
+  --agent-ai-deep: var(--ai-avatar-assistant-deep);
+  --agent-ai-mid: var(--ai-avatar-assistant-mid);
+  --agent-ai-light: var(--ai-avatar-assistant-light);
 }
 
 .agent-ai-avatar.is-workbench {
-  --agent-ai-deep: #318e72;
-  --agent-ai-mid: #9cdfc0;
-  --agent-ai-light: #dff8eb;
+  --agent-ai-deep: var(--ai-avatar-workbench-deep);
+  --agent-ai-mid: var(--ai-avatar-workbench-mid);
+  --agent-ai-light: var(--ai-avatar-workbench-light);
 }
 
 .agent-ai-avatar.is-embedded {
-  --agent-ai-deep: #64748b;
-  --agent-ai-mid: #b8c4cc;
-  --agent-ai-light: #eef2f6;
+  --agent-ai-deep: var(--ai-avatar-embedded-deep);
+  --agent-ai-mid: var(--ai-avatar-embedded-mid);
+  --agent-ai-light: var(--ai-avatar-embedded-light);
+}
+
+/* 策略管理 · AI 分析（科技蓝）与数据合集 · AI 数据诊断（智慧紫） */
+.agent-ai-avatar.is-strategy {
+  --agent-ai-deep: var(--ai-avatar-strategy-deep);
+  --agent-ai-mid: var(--ai-avatar-strategy-mid);
+  --agent-ai-light: var(--ai-avatar-strategy-light);
+}
+
+.agent-ai-avatar.is-data {
+  --agent-ai-deep: var(--ai-avatar-data-deep);
+  --agent-ai-mid: var(--ai-avatar-data-mid);
+  --agent-ai-light: var(--ai-avatar-data-light);
 }
 
 :global(html.dark .agent-ai-avatar) {
@@ -252,7 +272,24 @@ const auraId = `agent-ai-aura-${uid}`;
   );
 }
 
-/* 柔和场景光晕；分析运行态在当前布局不可见，只做静态装饰，不伪造运行态。 */
+.agent-ai-avatar:is(.is-running, .is-failed)::after {
+  position: absolute;
+  inset: -2px;
+  content: "";
+  border: 2px solid var(--el-color-danger);
+  border-radius: 50%;
+}
+
+.agent-ai-avatar.is-running::after {
+  border-color: var(--agent-ai-mid) transparent var(--agent-ai-mid) var(--agent-ai-mid);
+  animation: agent-running 1s linear infinite;
+}
+@keyframes agent-running {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .agent-ai-avatar::before {
   position: absolute;
   inset: -8px;
@@ -477,9 +514,9 @@ const auraId = `agent-ai-aura-${uid}`;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* 仅为头像眨眼保留原周期，覆盖 SOP 页面统一的动画限速。 */
+  .agent-ai-avatar.is-running::after,
   .agent-ai-avatar .ai-eye {
-    animation-duration: 3.6s !important;
+    animation: none !important;
   }
 
   .agent-ai-avatar.is-complete .ai-expression--open,

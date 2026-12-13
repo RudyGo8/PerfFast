@@ -21,7 +21,7 @@
           plain
           @click="insightVisible = true"
         >
-          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"><AgentAvatar scene="embedded" /></span>
+          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"><AgentAvatar scene="data" /></span>
           <span>{{ t("module_perf.insightAi.openData") }}</span>
         </ElButton>
       </template>
@@ -157,7 +157,7 @@
       </template>
     </FaDrawer>
 
-    <PerfInsightAiDrawer v-model="insightVisible" mode="data" />
+    <PerfInsightAiDrawer v-model="insightVisible" mode="data" scene="data" />
   </div>
 </template>
 

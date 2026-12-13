@@ -56,6 +56,7 @@ export interface AgentArtifact {
 
 /** 执行阶段事件：模型调用前即可展示「已受理 / 正在识别」等真实状态。 */
 export interface AgentStageEvent {
+  evidence_counts?: Record<string, number>;
   stage: "intent" | "plan" | "execute" | "verify" | "synthesize";
   status: "running" | "completed";
   [key: string]: any;
@@ -130,6 +131,8 @@ export interface AgentTrace {
   deduped_steps?: number;
   intent?: Record<string, any>;
   plan?: { steps?: AgentPlanStep[] };
+  stages?: AgentStageEvent[];
+  citations?: Record<string, unknown>[];
   steps?: AgentTraceStep[];
   verification_status?: string;
   verification?: AgentEvidenceItem[];
@@ -287,7 +290,8 @@ export const AgentAPI = {
       url: `${API_PATH}/session/create`,
       method: "post",
       data,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
   listSessions(params: { page_no?: number; page_size?: number; status?: number }) {
     return request<
@@ -408,6 +412,9 @@ export async function streamAgentChat(
       // 非 JSON 错误体保持通用文案
     }
     throw new Error(message);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
+    throw new Error("未收到流式响应，请检查连接后重试。");
   }
   if (!response.body) throw new Error("浏览器不支持流式响应");
   await parseAgentSse(response.body, handlers, signal);

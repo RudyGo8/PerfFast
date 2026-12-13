@@ -71,4 +71,36 @@ describe("Agent SSE parser", () => {
     await pending;
     expect(onIncomplete).not.toHaveBeenCalled();
   });
+
+  it("rejects corrupted frames and does not swallow handler failures", async () => {
+    const onDone = vi.fn();
+    await expect(
+      parseAgentSse(streamFrom(["data: {bad}\n\ndata: [DONE]\n\n"]), { onDone })
+    ).rejects.toThrow("损坏");
+    expect(onDone).not.toHaveBeenCalled();
+    await expect(
+      parseAgentSse(streamFrom(['data: {"type":"plan"}\n\n']), {
+        onEvent: () => {
+          throw new Error("handler");
+        },
+      })
+    ).rejects.toThrow("handler");
+  });
+
+  it("decodes split UTF-8 bytes and a final marker without a blank line", async () => {
+    const onContent = vi.fn(),
+      onDone = vi.fn();
+    const bytes = new TextEncoder().encode(
+      ': ping\r\n\r\ndata: {"type":"content","content":"核验"}\n\ndata: [DONE]'
+    );
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    await parseAgentSse(stream, { onContent, onDone });
+    expect(onContent).toHaveBeenCalledWith("核验");
+    expect(onDone).toHaveBeenCalledOnce();
+  });
 });

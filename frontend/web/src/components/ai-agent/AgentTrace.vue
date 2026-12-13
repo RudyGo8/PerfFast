@@ -1,22 +1,20 @@
 <template>
   <section v-if="hasContent" class="agent-trace">
-    <div v-if="pending" class="agent-trace__live">
-      <span class="agent-trace__dot" />
-      <span>{{ liveLabel }}</span>
-      <span v-if="elapsed">{{ elapsed }}</span>
-    </div>
-    <div v-else class="agent-trace__summary">
-      <span class="agent-trace__dot is-done" />
-      <span class="agent-trace__summary-text">{{ resultSummary }}</span>
-      <span v-for="label in riskLabels" :key="label" class="agent-trace__warn">{{ label }}</span>
-    </div>
-
-    <details class="agent-trace__details" :open="pending && steps.length > 0">
+    <details class="agent-trace__details" :open="pending">
       <summary>
-        <span>执行过程</span>
-        <span class="agent-trace__meta">{{ summary }}</span>
+        <span v-if="pending" class="agent-trace__live">{{ liveLabel }}</span>
+        <span v-else>{{ message.error ? "执行过程" : resultSummary }}</span>
+        <span v-if="elapsed" class="agent-trace__meta">{{ elapsed }}</span>
       </summary>
-      <div v-if="intent" class="agent-trace__row">
+      <ol v-if="timeline.length" class="agent-trace__steps" aria-label="执行过程">
+        <li v-for="row in timeline" :key="row.key" :class="'is-' + row.status">
+          <span>{{ row.label }}</span>
+          <span class="agent-trace__meta"
+            >{{ statusLabel(row.status) }}{{ row.detail ? " · " + row.detail : "" }}</span
+          >
+        </li>
+      </ol>
+      <div v-if="intent && !message.stages?.length" class="agent-trace__row">
         <span class="agent-trace__key">意图</span>
         <span>{{ intentLabel }}</span>
       </div>
@@ -32,6 +30,7 @@
             {{ task.title || task.agent }}
             <span class="agent-trace__task-meta">
               {{ statusLabel(task.status) }} · {{ task.step_ids.length }} 步
+              <template v-if="task.evidence_count"> · 证据 {{ task.evidence_count }} 项</template>
               <template v-if="task.duration_ms"> · {{ seconds(task.duration_ms) }}</template>
               <template v-if="task.dependencies.length">
                 · 等待 {{ task.dependencies.map(dependencyLabel).join("、") }}
@@ -52,97 +51,78 @@
         <span class="agent-trace__key">来源</span>
         <span>{{ sourceSummary }}</span>
       </div>
-      <ol v-if="steps.length" class="agent-trace__steps">
-        <li v-for="step in steps" :key="`${step.type}-${step.step_id}-${step.tool}`">
-          <ElTag size="small" effect="plain" :type="statusTag(step.status)">{{
-            statusLabel(step.status)
-          }}</ElTag>
-          <span v-if="step.domain || step.agent" class="agent-trace__agent">{{
-            step.domain || step.agent
-          }}</span>
-          <span class="agent-trace__step-name">{{ step.node || step.tool || step.step_id }}</span>
-          <span v-if="step.duration_ms !== undefined" class="agent-trace__duration"
-            >{{ step.duration_ms }} ms</span
-          >
-          <span v-if="step.error_type" class="agent-trace__error">{{ step.error_type }}</span>
-        </li>
-      </ol>
       <div v-if="verification.length" class="agent-trace__row">
         <span class="agent-trace__key">证据</span>
         <span>{{ verificationSummary }}</span>
       </div>
-      <div v-if="trace?.error" class="agent-trace__row agent-trace__error">
-        <span class="agent-trace__key">异常</span>
-        <span>{{ trace.error }}</span>
-      </div>
+      <details v-if="hasAdvanced" class="agent-trace__details agent-trace__advanced">
+        <summary>
+          <span>高级详情</span>
+          <span class="agent-trace__meta">执行等级、模型调用与预算</span>
+        </summary>
+        <div v-if="level" class="agent-trace__row">
+          <span class="agent-trace__key">等级</span>
+          <span>{{ level }} · {{ LEVEL_LABEL[level] }}</span>
+        </div>
+        <div v-if="planModeLabel" class="agent-trace__row">
+          <span class="agent-trace__key">规划</span>
+          <span>{{ planModeLabel }}</span>
+        </div>
+        <div v-if="trace?.model" class="agent-trace__row">
+          <span class="agent-trace__key">模型</span>
+          <span>{{ trace.model }}</span>
+        </div>
+        <div v-if="trace?.model_route" class="agent-trace__row">
+          <span class="agent-trace__key">{{ $t("modelRouting.route") }}</span>
+          <span>{{ $t(`modelRouting.reasons.${trace.model_route}`) }}</span>
+        </div>
+        <div v-for="(call, index) in trace?.model_calls" :key="index" class="agent-trace__row">
+          <span class="agent-trace__key">{{ $t(`modelRouting.purposes.${call.purpose}`) }}</span>
+          <span>
+            {{ call.model }} · {{ $t(`modelRouting.reasons.${call.route_reason}`) }} ·
+            {{ $t(`modelRouting.sources.${call.source}`) }} · {{ call.duration_ms }} ms ·
+            {{
+              call.total_tokens === null
+                ? $t("modelRouting.tokensUnknown")
+                : `${call.total_tokens} Token`
+            }}
+            <template v-if="call.error"> · 调用失败</template>
+            <template v-if="call.fallback_reason">
+              · {{ $t("modelRouting.fallbackReason", { reason: call.fallback_reason }) }}
+            </template>
+          </span>
+        </div>
+        <div v-if="modelCalls || toolCalls" class="agent-trace__row">
+          <span class="agent-trace__key">调用</span>
+          <span>模型 {{ modelCalls }} 次 · 工具 {{ toolCalls }} 次</span>
+        </div>
+        <div v-if="tokens" class="agent-trace__row">
+          <span class="agent-trace__key">Token</span>
+          <span>{{ tokens }}</span>
+        </div>
+        <div v-if="trace?.duration_ms !== undefined" class="agent-trace__row">
+          <span class="agent-trace__key">耗时</span>
+          <span>{{ seconds(trace.duration_ms) }}</span>
+        </div>
+        <div v-if="budgetSummary" class="agent-trace__row">
+          <span class="agent-trace__key">预算</span>
+          <span>{{ budgetSummary }}</span>
+        </div>
+        <div v-if="trace?.deduped_steps" class="agent-trace__row">
+          <span class="agent-trace__key">去重</span>
+          <span>{{ trace.deduped_steps }} 个只读步骤复用了已有结果</span>
+        </div>
+        <div v-if="evidence.length || artifacts.length" class="agent-trace__row">
+          <span class="agent-trace__key">产物</span>
+          <span>证据 {{ evidence.length }} 项 · 结构化产物 {{ artifacts.length }} 个</span>
+        </div>
+        <div v-if="memoryDetail" class="agent-trace__row">
+          <span class="agent-trace__key">记忆</span>
+          <span>{{ memoryDetail }}</span>
+        </div>
+      </details>
     </details>
-
-    <details v-if="hasAdvanced" class="agent-trace__details agent-trace__advanced">
-      <summary>
-        <span>高级详情</span>
-        <span class="agent-trace__meta">执行等级、模型调用与预算</span>
-      </summary>
-      <div v-if="level" class="agent-trace__row">
-        <span class="agent-trace__key">等级</span>
-        <span>{{ level }} · {{ LEVEL_LABEL[level] }}</span>
-      </div>
-      <div v-if="planModeLabel" class="agent-trace__row">
-        <span class="agent-trace__key">规划</span>
-        <span>{{ planModeLabel }}</span>
-      </div>
-      <div v-if="trace?.model" class="agent-trace__row">
-        <span class="agent-trace__key">模型</span>
-        <span>{{ trace.model }}</span>
-      </div>
-      <div v-if="trace?.model_route" class="agent-trace__row">
-        <span class="agent-trace__key">{{ $t("modelRouting.route") }}</span>
-        <span>{{ $t(`modelRouting.reasons.${trace.model_route}`) }}</span>
-      </div>
-      <div v-for="(call, index) in trace?.model_calls" :key="index" class="agent-trace__row">
-        <span class="agent-trace__key">{{ $t(`modelRouting.purposes.${call.purpose}`) }}</span>
-        <span>
-          {{ call.model }} · {{ $t(`modelRouting.reasons.${call.route_reason}`) }} ·
-          {{ $t(`modelRouting.sources.${call.source}`) }} · {{ call.duration_ms }} ms ·
-          {{
-            call.total_tokens === null
-              ? $t("modelRouting.tokensUnknown")
-              : `${call.total_tokens} Token`
-          }}
-          <template v-if="call.error"> · {{ call.error }}</template>
-          <template v-if="call.fallback_reason">
-            · {{ $t("modelRouting.fallbackReason", { reason: call.fallback_reason }) }}
-          </template>
-        </span>
-      </div>
-      <div v-if="modelCalls || toolCalls" class="agent-trace__row">
-        <span class="agent-trace__key">调用</span>
-        <span>模型 {{ modelCalls }} 次 · 工具 {{ toolCalls }} 次</span>
-      </div>
-      <div v-if="tokens" class="agent-trace__row">
-        <span class="agent-trace__key">Token</span>
-        <span>{{ tokens }}</span>
-      </div>
-      <div v-if="trace?.duration_ms !== undefined" class="agent-trace__row">
-        <span class="agent-trace__key">耗时</span>
-        <span>{{ seconds(trace.duration_ms) }}</span>
-      </div>
-      <div v-if="budgetSummary" class="agent-trace__row">
-        <span class="agent-trace__key">预算</span>
-        <span>{{ budgetSummary }}</span>
-      </div>
-      <div v-if="trace?.deduped_steps" class="agent-trace__row">
-        <span class="agent-trace__key">去重</span>
-        <span>{{ trace.deduped_steps }} 个只读步骤复用了已有结果</span>
-      </div>
-      <div v-if="evidence.length || artifacts.length" class="agent-trace__row">
-        <span class="agent-trace__key">产物</span>
-        <span>证据 {{ evidence.length }} 项 · 结构化产物 {{ artifacts.length }} 个</span>
-      </div>
-      <div v-if="memoryDetail" class="agent-trace__row">
-        <span class="agent-trace__key">记忆</span>
-        <span>{{ memoryDetail }}</span>
-      </div>
-    </details>
+    <div v-for="label in riskLabels" :key="label" class="agent-trace__warn">{{ label }}</div>
   </section>
 </template>
 
@@ -181,11 +161,12 @@ const memorySummary = computed(() => {
 const pending = computed(() => !!props.message.pending);
 const elapsed = computed(() => {
   const duration = trace.value?.duration_ms;
-  return typeof duration === "number" ? `${(duration / 1000).toFixed(1)} s` : "";
+  return typeof duration === "number" ? seconds(duration) : "";
 });
 const hasContent = computed(
   () =>
     pending.value ||
+    !!props.message.stages?.length ||
     steps.value.length > 0 ||
     tasks.value.length > 0 ||
     !!intent.value ||
@@ -224,9 +205,24 @@ const GROUNDING_LABEL: Record<string, string> = {
 
 const resultSummary = computed(() => {
   const participants = tasks.value.length
-    ? [...new Set(tasks.value.map((item) => item.title || AGENT_LABEL[item.agent] || item.agent))]
+    ? [
+        ...new Set(
+          tasks.value
+            .filter((item) => item.status === "completed")
+            .map((item) => item.title || AGENT_LABEL[item.agent] || item.agent)
+        ),
+      ]
     : (trace.value?.agents ?? []).map((name) => AGENT_LABEL[name] ?? name);
-  const parts = [participants.length ? `由 ${participants.join("、")} 完成` : "分析完成"];
+  const incomplete = steps.value.some((step) =>
+    ["failed", "skipped", "cancelled", "running"].includes(step.status || "")
+  );
+  const parts = [
+    incomplete
+      ? "部分步骤未完成"
+      : participants.length
+        ? `由 ${participants.join("、")} 完成`
+        : "执行过程",
+  ];
   if (evidence.value.length) parts.push(`证据 ${evidence.value.length} 项`);
   if (knowledge.value.length) parts.push(`知识来源 ${knowledge.value.length} 篇`);
   if (memory.value?.injected) parts.push(`记忆 ${memory.value.injected} 条`);
@@ -242,7 +238,7 @@ const riskLabels = computed<string[]>(() => {
     ["insufficient", "failed", "conflicting"].includes(String(item.verification_status ?? ""))
   ).length;
   if (insufficient) labels.push(`证据不足或不一致 ${insufficient} 项`);
-  if (trace.value?.error) labels.push(trace.value.error);
+
   return labels;
 });
 const sourceSummary = computed(() => {
@@ -322,37 +318,64 @@ const hasAdvanced = computed(
 );
 
 const STAGE_LABEL: Record<string, string> = {
-  intent: "正在识别意图",
-  plan: "正在制定计划",
-  execute: "正在查询业务数据",
-  verify: "正在核验证据",
-  synthesize: "正在组织回答",
+  intent: "识别意图",
+  plan: "制定计划",
+  execute: "执行任务",
+  verify: "核验证据",
+  synthesize: "生成回答",
 };
-const liveLabel = computed(() => {
-  // 优先展示真正在跑的子任务，其次是服务端阶段事件，最后才退回步骤推断。
-  const task = tasks.value.find((item) => item.status === "running");
-  if (task) return `${task.title || task.agent}正在执行`;
-  const stage = [...(props.message.stages ?? [])]
-    .reverse()
-    .find((item) => item.status === "running");
-  if (stage) return STAGE_LABEL[stage.stage] ?? "正在分析";
-  const running = [...steps.value].reverse().find((step) => step.status === "running");
-  return running?.node || running?.tool || "正在分析";
+function toolSummary(step: AgentTraceStep, counts?: Record<string, number>) {
+  if (step.status === "failed") return "未取得有效结果";
+  if (step.empty) return "未查到记录";
+  const count = step.step_id && counts?.[step.step_id];
+  if (count) return "取得 " + count + " 项依据";
+  return step.tool && step.status === "completed" && step.empty === false ? "已返回结果" : "";
+}
+const timeline = computed(() => {
+  const stages = props.message.stages ?? [];
+  const counts = stages.find((item) => item.stage === "execute")?.evidence_counts;
+  const rows = stages.map((stage) => ({
+    key: stage.stage as string,
+    status: stage.status as string,
+    label: STAGE_LABEL[stage.stage] || stage.stage,
+    detail:
+      stage.stage === "intent" && intent.value
+        ? intentLabel.value
+        : stage.stage === "plan" && props.message.plan?.length
+          ? props.message.plan.length + " 步"
+          : "",
+  }));
+  const tools = steps.value
+    .filter((step) => step.tool || !rows.some((row) => row.key === step.step_id))
+    .map((step) => ({
+      key: "step-" + step.step_id + "-" + step.tool,
+      status: step.status || "",
+      label: [step.domain, step.node || step.tool || step.step_id].filter(Boolean).join(" · "),
+      detail: [step.duration_ms != null ? step.duration_ms + " ms" : "", toolSummary(step, counts)]
+        .filter(Boolean)
+        .join(" · "),
+    }));
+  const after = rows.findIndex((row) => row.key === "verify" || row.key === "synthesize");
+  rows.splice(after < 0 ? rows.length : after, 0, ...tools);
+  return rows;
 });
-const summary = computed(() => {
-  const parts: string[] = [];
-  if (trace.value?.model) parts.push(trace.value.model);
-  if (typeof trace.value?.duration_ms === "number")
-    parts.push(`${(trace.value.duration_ms / 1000).toFixed(1)} s`);
-  if (typeof trace.value?.token_usage?.total_tokens === "number")
-    parts.push(`${trace.value.token_usage.total_tokens} tokens`);
-  return parts.join(" · ");
+const liveLabel = computed(() => {
+  const task = tasks.value.find((item) => item.status === "running");
+  if (task) return (task.title || task.agent) + "正在执行";
+  const active = [...timeline.value].reverse().find((row) => row.status === "running");
+  return active ? "正在" + active.label : props.message.accepted ? "已受理" : "等待响应";
 });
 const intentLabel = computed(() => {
   const value = intent.value ?? {};
   const kind = value.intent ? String(value.intent) : "";
-  const goals = Array.isArray(value.business_goals) ? value.business_goals.join("、") : "";
-  return [kind, goals].filter(Boolean).join(" · ") || "已识别";
+  const labels: Record<string, string> = {
+    general: "通用问答",
+    clarify: "需要补充信息",
+    execute: "业务查询",
+    knowledge: "知识检索",
+    mixed: "综合查询",
+  };
+  return labels[kind] || "已识别";
 });
 const verificationSummary = computed(() => {
   const values = verification.value
@@ -362,13 +385,14 @@ const verificationSummary = computed(() => {
   return `${verified} / ${values.length} 项已核验`;
 });
 function seconds(duration: number) {
-  return `${(duration / 1000).toFixed(1)}s`;
+  return duration < 1000 ? duration + " ms" : `${(duration / 1000).toFixed(1)}s`;
 }
 /** 依赖展示用子任务标题，不暴露内部任务标识。 */
 function dependencyLabel(taskId: string) {
   return tasks.value.find((item) => item.task_id === taskId)?.title || taskId;
 }
 function statusLabel(status?: string) {
+  if (!pending.value && status === "running") return props.message.stopped ? "已停止" : "未完成";
   return (
     (
       {
@@ -378,82 +402,73 @@ function statusLabel(status?: string) {
         failed: "失败",
         skipped: "跳过",
         pending: "等待",
+        cancelled: "已取消",
       } as Record<string, string>
     )[status ?? ""] ??
     status ??
     "等待"
   );
 }
-function statusTag(status?: string) {
-  if (status === "completed") return "success";
-  if (status === "failed") return "danger";
-  if (status === "running") return "primary";
-  return "info";
-}
 </script>
 
 <style scoped>
 .agent-trace {
-  margin-bottom: 8px;
+  width: fit-content;
+  max-width: 100%;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
-}
-
-.agent-trace__live,
-.agent-trace__summary {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 10px;
-  margin-bottom: 6px;
-  overflow: hidden;
-  color: var(--el-text-color-primary);
-  background: var(--el-fill-color-light);
-  border-radius: 8px;
-}
-
-.agent-trace__summary-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.75;
+  color: var(--el-text-color-regular);
 }
 
 .agent-trace__warn {
-  flex: none;
-  margin-left: auto;
   color: var(--el-color-warning);
 }
 
-.agent-trace__dot {
-  width: 6px;
-  height: 6px;
-  background: var(--el-color-primary);
+.agent-trace__steps {
+  padding: 0 0 0 13px;
+  margin: 8px 0 8px 5px;
+  list-style: none;
+  border-left: 1px solid var(--el-border-color);
+}
+
+.agent-trace__steps li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+.agent-trace__steps li::before {
+  position: absolute;
+  top: 0.87em;
+  left: -17px;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: var(--el-text-color-secondary);
   border-radius: 50%;
-  animation: agent-pulse 1.2s ease-in-out infinite;
+  box-shadow: 0 0 0 3px var(--el-bg-color);
 }
 
-.agent-trace__dot.is-done {
+.agent-trace__steps li.is-completed::before {
   background: var(--el-color-success);
-  animation: none;
 }
 
-@keyframes agent-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.8);
-  }
+.agent-trace__steps li.is-running::before {
+  background: var(--brand-orange);
+}
 
-  50% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
+.agent-trace__steps li.is-failed::before {
+  background: var(--el-color-danger);
 }
 
 .agent-trace__details > summary {
   display: flex;
   gap: 8px;
   align-items: baseline;
+  min-height: 24px;
   cursor: pointer;
   list-style: none;
 }
@@ -477,7 +492,7 @@ function statusTag(status?: string) {
 
 .agent-trace__meta {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
 }
 
 .agent-trace__row {
@@ -489,13 +504,7 @@ function statusTag(status?: string) {
 .agent-trace__key {
   flex: none;
   width: 44px;
-  color: var(--el-text-color-placeholder);
-}
-
-.agent-trace__steps {
-  padding: 4px 0 4px 18px;
-  margin: 0;
-  list-style: decimal;
+  color: var(--el-text-color-secondary);
 }
 
 .agent-trace__tasks {
@@ -516,14 +525,13 @@ function statusTag(status?: string) {
   width: 6px;
   height: 6px;
   content: "";
-  background: var(--el-text-color-placeholder);
+  background: var(--el-text-color-secondary);
   border-radius: 50%;
   transform: translateY(-1px);
 }
 
 .agent-trace__task.is-running::before {
   background: var(--brand-orange, var(--el-color-primary));
-  animation: agent-pulse 1.2s ease-in-out infinite;
 }
 
 .agent-trace__task.is-completed::before {
@@ -536,38 +544,6 @@ function statusTag(status?: string) {
 
 .agent-trace__task-meta {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
-}
-
-.agent-trace__steps li {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 2px 0;
-}
-
-.agent-trace__step-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--el-text-color-regular);
-  white-space: nowrap;
-}
-
-.agent-trace__agent {
-  flex: none;
-  padding: 0 5px;
-  color: var(--brand-orange, var(--el-color-primary));
-  background: color-mix(in srgb, var(--brand-orange, var(--el-color-primary)) 10%, transparent);
-  border-radius: 4px;
-}
-
-.agent-trace__duration {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  color: var(--el-text-color-placeholder);
-}
-
-.agent-trace__error {
-  color: var(--el-color-danger);
+  color: var(--el-text-color-secondary);
 }
 </style>

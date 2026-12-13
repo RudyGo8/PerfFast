@@ -139,7 +139,13 @@ class AgentRunner:
         events: list[dict] = []
 
         async def sink(event: dict) -> None:
-            events.append(event)
+            # 回放仅保留执行事实与引用定位，避免缓存每个正文分片或检索原文。
+            if event.get("type") == "evidence":
+                fields = ("evidence_id", "chunk_id", "filename", "page_number", "verification_status")
+                citations = [{key: item.get(key) for key in fields} for item in event.get("knowledge", [])]
+                events.append({"type": "citations", "items": citations})
+            elif event.get("type") in {"step", "tool", "stage"}:
+                events.append(event)
             if emit is not None:
                 await emit(event)
 
@@ -211,6 +217,8 @@ class AgentRunner:
             "token_usage": {"model": model, "total_tokens": sum(measured), "measured_calls": len(measured)},
             # 上限与已用一起下发：前端能在高级详情里展示真实预算约束，不用猜测。
             "budget": budget_configuration(context.budget),
+            "stages": [event for event in events if event["type"] == "stage"],
+            "citations": next((event["items"] for event in reversed(events) if event["type"] == "citations"), []),
             "steps": [event for event in events if event.get("type") in {"step", "tool"}],
             "verification": result.get("verification", []),
         }
@@ -269,8 +277,8 @@ class AgentRunner:
                 logger.warning(f"Agent 流式轮次失败 session={session.session_id} 错误类型={type(exc).__name__}")
                 await queue.put({"type": "error", "content": "处理失败，请稍后重试。"})
                 await queue.put({"type": "done", "session_id": session.session_id, "error": "failed"})
-            finally:
-                await queue.put(None)
+            # 客户端取消时直接退出，避免在无人消费的满队列上等待结束标记。
+            await queue.put(None)
 
         task = asyncio.create_task(produce())
         try:

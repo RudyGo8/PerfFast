@@ -32,25 +32,26 @@ function dispatchFrame(
     handlers.onDone?.();
     return;
   }
+  let data: AgentStreamEvent;
   try {
-    const data = JSON.parse(dataStr) as AgentStreamEvent;
-    if (!data || typeof data.type !== "string") return;
-    if (data.type === "content") {
-      handlers.onContent?.(String(data.content ?? ""));
-      return;
-    }
-    if (data.type === "content_replace") {
-      handlers.onReplace?.(String(data.content ?? ""));
-      return;
-    }
-    if (data.type === "error") {
-      handlers.onError?.(String(data.content ?? data.error ?? "未知错误"));
-      return;
-    }
-    handlers.onEvent?.(data);
+    data = JSON.parse(dataStr);
   } catch {
-    // 忽略心跳/注释等无法解析的行
+    throw new Error("流式数据损坏，请重试。");
   }
+  if (!data || typeof data.type !== "string") throw new Error("流式事件格式异常，请重试。");
+  if (data.type === "content") {
+    handlers.onContent?.(String(data.content ?? ""));
+    return;
+  }
+  if (data.type === "content_replace") {
+    handlers.onReplace?.(String(data.content ?? ""));
+    return;
+  }
+  if (data.type === "error") {
+    handlers.onError?.(String(data.content ?? data.error ?? "未知错误"));
+    return;
+  }
+  handlers.onEvent?.(data);
 }
 
 export async function parseAgentSse(
@@ -90,9 +91,13 @@ export async function parseAgentSse(
         if (done.value) break;
       }
     }
+    buffer += decoder.decode();
     if (!done.value && buffer.trim()) {
       processFrame(buffer, handlers, done);
     }
+  } catch (error) {
+    done.value = true;
+    if (!signal?.aborted) throw error;
   } finally {
     if (signal) signal.removeEventListener("abort", abortHandler);
     await reader.cancel().catch(() => {});
@@ -126,5 +131,5 @@ function processFrame(
     if (line.startsWith("data: ")) dataLines.push(line.slice(6));
     else if (line.startsWith("data:")) dataLines.push(line.slice(5));
   }
-  if (dataLines.length) dispatchFrame(dataLines.join("\n"), handlers, done);
+  if (dataLines.some((line) => line.trim())) dispatchFrame(dataLines.join("\n"), handlers, done);
 }

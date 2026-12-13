@@ -478,8 +478,6 @@ const cards = computed(() => {
         linked: summary.value.contract_linked,
         total: summary.value.contract_total,
       }),
-      trend: { label: label("toP5"), tone: "info" as const },
-
       tone: "info" as const,
     },
   ];

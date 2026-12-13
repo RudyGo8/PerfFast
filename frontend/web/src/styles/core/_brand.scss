@@ -37,6 +37,28 @@
   --brand-chart-4: #6f8c94; /* 性能蓝 60% + 白 */
   --brand-chart-5: #e56d4b; /* 能量橙 80% + 白 */
 
+  /* ── AI 头像场景配色 ──
+     六种入口场景各三档：deep 用于描边与五官，mid 是玻璃球中调，light 是高光与浅底。
+     唯一来源，业务页面不得再写死场景色；AgentAvatar 只消费这些 Token。 */
+  --ai-avatar-floating-deep: #de491e; /* 全局悬浮：能量橙 */
+  --ai-avatar-floating-mid: #ff956a;
+  --ai-avatar-floating-light: #ffe2d2;
+  --ai-avatar-assistant-deep: #0f3f4d; /* 问答页：性能蓝 */
+  --ai-avatar-assistant-mid: #68b7cc;
+  --ai-avatar-assistant-light: #d5eef5;
+  --ai-avatar-workbench-deep: #318e72; /* 工作台洞察：荧光绿 */
+  --ai-avatar-workbench-mid: #9cdfc0;
+  --ai-avatar-workbench-light: #dff8eb;
+  --ai-avatar-embedded-deep: #64748b; /* 业务页内嵌：银灰 */
+  --ai-avatar-embedded-mid: #b8c4cc;
+  --ai-avatar-embedded-light: #eef2f6;
+  --ai-avatar-strategy-deep: #3568d4; /* 策略管理 · AI 分析：科技蓝 */
+  --ai-avatar-strategy-mid: #90ace7;
+  --ai-avatar-strategy-light: #eaf0fc;
+  --ai-avatar-data-deep: #7957c8; /* 数据合集 · AI 数据诊断：智慧紫 */
+  --ai-avatar-data-mid: #b5a3e1;
+  --ai-avatar-data-light: #f0ebfa;
+
   /* ── 字体 ── */
   --brand-font:
     "Inter", "Glow Sans SC", "Glow Sans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei",

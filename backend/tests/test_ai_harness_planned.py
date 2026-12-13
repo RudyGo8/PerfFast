@@ -526,6 +526,7 @@ def test_clarify_and_general_emit_content(monkeypatch):
     ctx = RunContext(principal=_principal(), allowed_tools=frozenset({"lookup"}), budget=Budget(), emit=emit)
     result = _run(monkeypatch, registry, ctx, plan_provider=None, router=general, model=_FakeModel(content="你好"))
     assert [event["content"] for event in events if event["type"] == "content"] == ["你好"]
+    assert [e["status"] for e in events if e.get("stage") == "synthesize"] == ["running", "completed"]
     assert result["answer"] == "你好"
 
 

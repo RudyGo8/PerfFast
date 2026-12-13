@@ -38,6 +38,7 @@
     <PerfInsightAiDrawer
       v-if="!isAdmin && canAnalyze"
       v-model="insightVisible"
+      scene="workbench"
       :period-code="data?.welcome.period_code ?? ''"
     />
   </div>

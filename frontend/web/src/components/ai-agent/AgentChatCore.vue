@@ -1,12 +1,13 @@
 <template>
   <div class="agent-chat" :class="{ 'is-compact': compact }">
-    <div
-      ref="scroller"
-      class="agent-chat__messages"
-      :class="{ 'is-empty': !store.messages.length }"
-      aria-live="polite"
-    >
-      <div v-if="!store.messages.length" class="agent-chat__welcome">
+    <AgentThread
+      v-if="store.messages.length"
+      :compact="compact"
+      :scene="scene"
+      @retry="store.retry($event.id)"
+    />
+    <div v-else class="agent-chat__messages is-empty">
+      <div class="agent-chat__welcome">
         <AgentAvatar class="agent-chat__welcome-avatar" scene="assistant" />
         <h2>我们从哪里开始？</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
@@ -23,53 +24,6 @@
           </button>
         </div>
       </div>
-
-      <template v-for="message in store.messages" :key="message.id">
-        <div v-if="message.role === 'user'" class="agent-chat__user">{{ message.content }}</div>
-        <article v-else class="agent-chat__assistant">
-          <AgentTrace :message="message" />
-          <FaMarkdownRenderer
-            v-if="message.content"
-            :content="message.content"
-            class="agent-chat__markdown"
-          />
-          <div v-else-if="message.pending" class="agent-chat__typing"><span /><span /><span /></div>
-          <div v-if="!message.pending && message.content" class="agent-chat__message-actions">
-            <span title="复制回答"><FaCopyButton :text="message.content" /></span>
-          </div>
-          <ElAlert
-            v-if="message.error"
-            type="warning"
-            :closable="false"
-            show-icon
-            class="agent-chat__error"
-          >
-            <template #title>{{ message.error }}</template>
-            <ElButton
-              v-if="!message.pending && message.question"
-              size="small"
-              text
-              type="primary"
-              @click="store.retry(String(message.id || ''))"
-            >
-              重试
-            </ElButton>
-          </ElAlert>
-          <AgentResultRenderer
-            v-if="
-              !message.pending &&
-              (message.artifacts?.length ||
-                message.evidence?.length ||
-                message.verification?.length ||
-                message.knowledge?.length)
-            "
-            :evidence="message.evidence"
-            :verification="message.verification"
-            :knowledge="message.knowledge"
-            :artifacts="message.artifacts"
-          />
-        </article>
-      </template>
     </div>
 
     <footer class="agent-chat__composer" :class="{ 'is-empty': !store.messages.length }">
@@ -83,7 +37,7 @@
           :placeholder="
             placeholder || '输入业务问题，例如：总结当前页面的关键信息、有哪些需要关注的风险…'
           "
-          @keydown.enter.exact.prevent="submit"
+          @keydown.enter.exact="handleEnter"
         />
         <div class="agent-chat__composer-bar">
           <span class="agent-chat__composer-tip"
@@ -94,6 +48,7 @@
               v-if="store.busy"
               type="button"
               class="agent-chat__btn agent-chat__btn--stop"
+              aria-label="停止生成"
               @click="store.stop()"
             >
               <ElIcon><Close /></ElIcon>
@@ -105,6 +60,7 @@
               class="agent-chat__btn agent-chat__btn--send"
               :class="{ 'is-ready': draft.trim() }"
               :disabled="!draft.trim()"
+              aria-label="发送"
               @click="submit"
             >
               <ElIcon><Promotion /></ElIcon>
@@ -121,14 +77,12 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { Close, Promotion } from "@element-plus/icons-vue";
 
 import AgentAvatar from "./AgentAvatar.vue";
-import AgentResultRenderer from "./AgentResultRenderer.vue";
-import AgentTrace from "./AgentTrace.vue";
-import FaCopyButton from "@/components/actions/fa-copy-button/index.vue";
-import { agentPageContext } from "./context";
+import AgentThread from "./AgentThread.vue";
+import { agentPageContext, type AgentScene } from "./context";
 import { useAgentStore } from "@stores";
 
 defineOptions({ name: "AgentChatCore" });
@@ -137,16 +91,23 @@ const props = withDefaults(
   defineProps<{
     /** 嵌入抽屉等窄容器：收起欢迎区与提示文案，只保留一问一答和输入框 */
     compact?: boolean;
+    scene?: AgentScene;
     placeholder?: string;
     /** 随问题发送的业务上下文（周期、部门、范围等），仍以服务端权限为准 */
     context?: Record<string, unknown>;
   }>(),
-  { compact: false, placeholder: "", context: undefined }
+  { compact: false, scene: "assistant", placeholder: "", context: undefined }
 );
 
 const store = useAgentStore();
 const draft = ref("");
-const scroller = ref<HTMLElement>();
+
+function handleEnter(event: Event) {
+  if (!(event instanceof KeyboardEvent)) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  void submit();
+}
 
 async function submit() {
   const text = draft.value.trim();
@@ -163,18 +124,6 @@ async function ask(prompt: string) {
 
 defineExpose({ ask });
 
-function scrollToBottom() {
-  void nextTick(() => {
-    const element = scroller.value;
-    if (element) element.scrollTop = element.scrollHeight;
-  });
-}
-
-watch(() => {
-  const last = store.messages[store.messages.length - 1];
-  return `${store.messages.length}:${last?.content?.length ?? 0}:${last?.pending ?? false}`;
-}, scrollToBottom);
-
 // 页面切换或筛选变化后重新取当前身份可用的快捷提问；相同页面由 store 去重。
 // 紧凑模式没有欢迎区，不展示后端快捷提问，也不再额外发请求。
 watch(
@@ -185,9 +134,7 @@ watch(
 );
 
 onMounted(() => {
-  if (!store.sessions.length) void store.loadSessions();
   if (!props.compact) void store.loadSuggestions();
-  scrollToBottom();
 });
 </script>
 
@@ -229,7 +176,7 @@ onMounted(() => {
 
 .agent-chat__welcome {
   width: 100%;
-  max-width: 920px;
+  max-width: 960px;
   margin: 0 auto;
   text-align: center;
 }
@@ -282,94 +229,13 @@ onMounted(() => {
   opacity: 0.55;
 }
 
-.agent-chat__user {
-  width: fit-content;
-  max-width: 84%;
-  padding: 9px 12px;
-  margin: 0 0 14px auto;
-  font-size: var(--font-size-data);
-  line-height: 1.6;
-  color: var(--el-color-white);
-  white-space: pre-wrap;
-  background: var(--brand-orange-strong);
-  border-radius: 12px 12px 3px;
-}
-
-.agent-chat__assistant {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 96%;
-  margin: 0 0 16px;
-}
-
-.agent-chat__markdown {
-  font-size: var(--font-size-data);
-  line-height: 1.7;
-  color: var(--el-text-color-primary);
-}
-
-.agent-chat__message-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: -4px;
-}
-
-.agent-chat__message-actions :deep(.el-button) {
-  padding: 2px;
-  color: var(--el-text-color-placeholder);
-}
-
-.agent-chat__message-actions :deep(.el-button:hover) {
-  color: var(--brand-orange-ink);
-}
-
-.agent-chat__error {
-  margin: 0;
-}
-
-.agent-chat__typing {
-  display: flex;
-  gap: 4px;
-  padding: 4px 0;
-}
-
-.agent-chat__typing span {
-  width: 6px;
-  height: 6px;
-  background: var(--brand-orange);
-  border-radius: 50%;
-  animation: agent-typing 1.2s ease-in-out infinite;
-}
-
-.agent-chat__typing span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.agent-chat__typing span:nth-child(3) {
-  animation-delay: 0.3s;
-}
-
-@keyframes agent-typing {
-  0%,
-  100% {
-    opacity: 0.3;
-    transform: translateY(0);
-  }
-
-  50% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-
 .agent-chat__composer {
   flex: none;
   padding: 12px 32px 16px;
 }
 
 .agent-chat__composer-box {
-  max-width: 920px;
+  max-width: 960px;
   padding: 8px 10px 8px 12px;
   margin: 0 auto;
   background: var(--el-bg-color);
@@ -454,7 +320,7 @@ onMounted(() => {
 }
 
 .agent-chat__hint {
-  max-width: 920px;
+  max-width: 960px;
   margin: 8px auto 0;
   font-size: var(--font-size-caption);
   color: var(--el-text-color-placeholder);
@@ -519,5 +385,30 @@ onMounted(() => {
 
 .agent-chat.is-compact .agent-chat__btn--send.is-ready:hover {
   background: color-mix(in srgb, var(--insight-accent, var(--brand-orange-strong)) 82%, #000);
+}
+@media (width <= 640px) {
+  .agent-chat__composer {
+    padding: 8px 12px 12px;
+  }
+
+  .agent-chat__composer-tip,
+  .agent-chat__hint {
+    display: none;
+  }
+
+  .agent-chat__composer-bar {
+    justify-content: flex-end;
+  }
+
+  .agent-chat__messages.is-empty {
+    flex: 1;
+    justify-content: safe center;
+    padding: 16px;
+    overflow: auto;
+  }
+
+  .agent-chat__composer.is-empty {
+    flex: none;
+  }
 }
 </style>
