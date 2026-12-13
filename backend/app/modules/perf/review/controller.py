@@ -242,7 +242,9 @@ async def get_calibration_list_controller(
 
 @ReviewRouter.patch("/calibration/{id}", summary="保存校准调分", response_model=ResponseSchema[CalibrationItemSchema])
 async def update_calibration_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:calibrate"]))],
+    # 经营合约校准由分管 EMT 执行，权限码必须与其菜单按钮「保存校正」一致（review:edit）；
+    # review:calibrate 只授予 COO/CEO/运营，EMT 调用会被守卫直接 403。
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:edit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="校准记录ID")],
     data: Annotated[CalibrationUpdateSchema, Body(description="校准调分与说明")],
@@ -253,7 +255,7 @@ async def update_calibration_controller(
 
 @ReviewRouter.post("/calibration/{id}/submit", summary="提交校准", response_model=ResponseSchema[CalibrationItemSchema])
 async def submit_calibration_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:calibrate"]))],
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:edit"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(ge=1, description="校准记录ID")],
 ) -> JSONResponse:
