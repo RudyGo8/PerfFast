@@ -72,6 +72,8 @@ Extractor = Callable[[dict], Iterable[Fact]]
 KnowledgeExtractor = Callable[[dict], dict | None]
 EXTRACTORS: dict[str, Extractor] = {}
 KNOWLEDGE_EXTRACTORS: dict[str, KnowledgeExtractor] = {}
+# 知识类工具（检索与文档清单）：意图与工具对齐时统一识别，与是否产出原文证据无关。
+KNOWLEDGE_TOOLS: set[str] = set()
 
 
 def register_evidence_extractor(tool_name: str):
@@ -268,7 +270,7 @@ class EvidenceBook:
         """保存检索原文，不提取文档数字，也不接纳检索生成的模型答案。"""
         payload = payload if isinstance(payload, dict) else {}
         status = payload.get("status")
-        status = status if status in {"sufficient", "insufficient", "unknown"} else "unknown"
+        status = status if status in {"sufficient", "insufficient", "unknown", "unavailable"} else "unknown"
         query = payload.get("query") if isinstance(payload.get("query"), str) else ""
         docs = payload.get("docs")
         docs = [doc for doc in docs if isinstance(doc, dict)] if isinstance(docs, list) else []

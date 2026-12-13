@@ -371,7 +371,7 @@ async def _definition(**kwargs) -> dict:
             answer=(
                 f"指标「{result.selected.name}」：{result.definition or '指标库未维护定义'}"
                 if result.selected
-                else f"指标库没有匹配「{result.keyword}」的指标。"
+                else (result.warnings[0] if result.warnings else f"指标库没有匹配「{result.keyword}」的指标。")
             ),
         )
     except Exception as exc:

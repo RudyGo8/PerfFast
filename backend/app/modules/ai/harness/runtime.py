@@ -260,6 +260,32 @@ def _payload(result) -> dict | None:
 
 EMPTY_STATUSES = frozenset({"empty", "not_found"})
 
+# 需要组织语言的分析型问法：单个工具的确定性文本不能代替回答。
+ANALYTICAL_QUESTION = re.compile(
+    r"(分析|对比|比较|趋势|原因|建议|如何|怎么|为什么|分别|各部门|哪些部门|名单|排名|占比|环比|同比|说明|解释|依据|口径|风险|进度)"
+)
+
+
+def analytical_question(text: str) -> bool:
+    """问法本身要求分析或跨对象说明时，确定性短答会丢信息，返回 True。"""
+    return bool(ANALYTICAL_QUESTION.search(text or ""))
+
+
+def fast_plan_eligible(decision: IntentDecision) -> bool:
+    """快速计划只给目标明确的简单任务：纯执行且工具不超过 2 个，或单工具知识检索。
+
+    mixed 要同时覆盖业务数据与制度原文，complex_task 需要依赖与多步规划，
+    两者都必须走完整规划，不能沿用意图给出的工具序列拼计划。
+    """
+    tools = list(dict.fromkeys(decision.tools))
+    if decision.complex_task or decision.missing_fields:
+        return False
+    if decision.intent == "knowledge":
+        return len(tools) == 1
+    if decision.intent != "execute":
+        return False
+    return len(tools) <= 2
+
 
 def classify_payload(payload: dict | None) -> tuple[bool, str | None]:
     """判定工具结果的语义：返回 ``(是否合法空结果, 错误类型)``。
@@ -291,6 +317,91 @@ def empty_step_tools(results: list[dict]) -> list[str]:
         if payload and payload.get("status") in EMPTY_STATUSES:
             names.append(str(record.get("tool_name") or ""))
     return list(dict.fromkeys(name for name in names if name))
+
+
+def _result_texts(results: list[dict], limit: int = 6000) -> str:
+    """工具结果的数据与范围原文，用于实体回查；只做包含判断，不解析业务字段。"""
+    parts = []
+    for record in results:
+        payload = _payload(record.get("result"))
+        if not payload or payload.get("status") not in {"ok", "partial", "empty"}:
+            continue
+        parts.append(
+            json.dumps(
+                {"data": payload.get("data"), "scope": payload.get("scope")},
+                ensure_ascii=False,
+                default=str,
+            )[:limit]
+        )
+    return "\n".join(parts)
+
+
+def _entity_present(entity: str, text: str) -> bool:
+    """实体是否出现在结果里；ASCII 编码按词边界匹配，避免前缀误命中。"""
+    entity = entity.strip()
+    if not entity or not text:
+        return False
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", entity):
+        pattern = r"(?<![A-Za-z0-9_-])" + re.escape(entity) + r"(?![A-Za-z0-9_-])"
+        return re.search(pattern, text, re.IGNORECASE) is not None
+    return entity in text
+
+
+# 泛化词：出现在问题里不等于点名的业务对象，不参与实体回查，避免无谓补查。
+GENERIC_ENTITY_WORDS = (
+    "部门", "组织", "周期", "季度", "年度", "月份", "得分", "数量", "情况", "排名", "趋势",
+    "占比", "比例", "指标", "合约", "评价", "数据", "页面", "模块", "中心", "系统",
+    "全部", "所有", "当前", "本季度", "本周期", "各部门",
+)
+
+
+def _specific_entity(entity: str) -> bool:
+    """只有具体对象名才回查（如指标名、编码），范围词与模块词不算。"""
+    return len(entity.strip()) >= 2 and not any(word in entity for word in GENERIC_ENTITY_WORDS)
+
+
+def coverage_gaps(state: PlannedState) -> list[str]:
+    """实体相关性、查询范围与子意图覆盖的确定性校验。
+
+    只做包含与相等判断，不增加模型调用：缺口用于触发一次有界补查；
+    空结果、权限失败与制度未命中不算缺口，由回答如实说明。
+    """
+    decision = dict((state.get("trace") or {}).get("intent") or {})
+    if decision.get("intent") not in {"execute", "mixed"}:
+        return []
+    results = list(state.get("results") or [])
+    if not results:
+        return []
+    gaps: list[str] = []
+    texts = _result_texts(results)
+    entities = [item for item in decision.get("entities") or [] if isinstance(item, str) and _specific_entity(item)]
+    # 问题点名的对象一个都没出现在结果里：说明查到的不是这个问题要的对象。
+    if entities and texts and not any(_entity_present(item, texts) for item in entities):
+        gaps.append("未覆盖问题点名的对象：" + "、".join(dict.fromkeys(entities))[:120])
+    scope = dict(state.get("scope") or {})
+    for key in ("period_code", "dept_id"):
+        frozen = scope.get(key)
+        if frozen in (None, "", 0):
+            continue
+        returned = set()
+        for record in results:
+            payload_scope = (_payload(record.get("result")) or {}).get("scope")
+            if not isinstance(payload_scope, dict):
+                continue
+            actual = payload_scope.get(key)
+            if actual not in (None, "", 0):
+                returned.add(str(actual))
+        if returned and str(frozen) not in returned:
+            gaps.append(f"查询范围与冻结条件不一致：{key}")
+    if decision.get("intent") == "mixed":
+        # 混合意图必须同时取到业务数据与制度原文；知识未命中由回答如实说明，不算补查缺口。
+        knowledge_tools = set(KNOWLEDGE_EXTRACTORS)
+        tools = {str(record.get("tool_name") or "") for record in results}
+        if not tools & knowledge_tools:
+            gaps.append("缺少制度原文检索结果")
+        if not tools - knowledge_tools:
+            gaps.append("缺少业务数据查询结果")
+    return list(dict.fromkeys(gaps))
 
 
 async def _stage(ctx: RunContext, stage: str, status: str, **extra) -> None:
@@ -514,8 +625,19 @@ def call_signature(tool: str, arguments: dict) -> str:
 
 
 def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
-    """简单查数直接引用已核验事实，不再调用模型组织语言。"""
-    if state.get("trace", {}).get("plan_mode") != "fast" or not 1 <= len(book.items) <= 2:
+    """简单查数直接引用已核验事实，不再调用模型组织语言。
+
+    只用于单步、全部完成、事实全部核验且问法本身不需要分析的简单查询：
+    多步或分析型问题用一句确定性文本会造成「答了但不完整」。
+    """
+    if state.get("trace", {}).get("plan_mode") != "fast":
+        return None
+    plan = state.get("plan") or []
+    if len(plan) != 1 or plan[0].get("status") != "completed":
+        return None
+    if not 1 <= len(book.items) <= 2:
+        return None
+    if analytical_question(state.get("question", "")):
         return None
     if any(book.verify(claim) != "verified" for claim in book.claims()):
         return None
@@ -523,15 +645,25 @@ def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
 
 
 def direct_answer(state: PlannedState) -> str | None:
-    """工具自带确定性答复：快速路径且全部步骤完成时才采纳，避免跳过证据核验。
+    """工具自带确定性答复：快速路径、单步完成且问法简单时才采纳，避免跳过证据核验。
 
-    只用于「结果本身就是服务端确定性文本」的只读工具（导航、待办摘要），
-    工具未提供答复时返回 None，仍走证据与模型编排。
+    只用于「结果本身就是服务端确定性文本」的只读工具（导航、待办摘要、口径）；
+    多步结果的答复各自只覆盖一部分问题，拼接起来会漏掉用户要的内容。
     """
-    if state.get("trace", {}).get("plan_mode") != "fast":
+    trace = state.get("trace", {})
+    if trace.get("plan_mode") != "fast":
+        return None
+    intent = (trace.get("intent") or {}).get("intent")
+    if intent not in {"execute", "knowledge"}:
+        return None
+    plan = state.get("plan") or []
+    if len(plan) != 1 or plan[0].get("status") != "completed":
+        return None
+    # 知识类工具的确定性答复就是清单摘要，明细由产物展示；分析型问法同样可以直接采纳。
+    if intent == "execute" and analytical_question(state.get("question", "")):
         return None
     results = state.get("results") or []
-    if not results or any(step.get("status") != "completed" for step in state.get("plan", [])):
+    if not results:
         return None
     texts = []
     for record in results:
@@ -570,6 +702,12 @@ def build_planned_workflow(
     def select_model(purpose: str, reason: str):
         return model_router(purpose, reason) if model_router is not None else model
 
+    def effective_tools(ctx) -> set[str]:
+        """本轮可用工具：任务白名单 ∩ 身份授权 ∩ 智能体权限门。"""
+        allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
+        permitted = agents.for_principal(ctx.principal)
+        return {name for name in allowed if agents.owner_of(name) in permitted}
+
     async def recall_memory(question: str, ctx) -> dict:
         if memory_provider is None:
             return {}
@@ -600,10 +738,7 @@ def build_planned_workflow(
             ctx.evidence_book = book_factory(ctx.task_id)
         question = state["question"]
         history = state.get("history") or []
-        allowed = set(ctx.allowed_tools) & registry.authorized_names(ctx.principal)
-        # 智能体级权限门：专业 Agent 声明的权限不满足时，其工具不进入本轮可用集合。
-        permitted_agents = agents.for_principal(ctx.principal)
-        allowed = {name for name in allowed if agents.owner_of(name) in permitted_agents}
+        allowed = effective_tools(ctx)
         if ctx.emit is not None:
             # 真实执行主体是 Manager：专业智能体在其步骤真正执行时才下发事件。
             await _agent_event(ctx, MANAGER, "running", agents)
@@ -701,7 +836,7 @@ def build_planned_workflow(
         ctx.resolved_scope = scope
         allowed_entities = frozenset(decision.entities) if decision.entities else None
         await _stage(ctx, "plan", "running")
-        if plan_provider is None and not decision.complex_task and decision.tools:
+        if plan_provider is None and fast_plan_eligible(decision):
             # 简单任务按意图给出的工具直接生成计划，省去一次规划模型调用；
             # 覆盖必需工具、参数、实体与冻结范围校验，任一不满足就退回完整规划。
             try:
@@ -1184,10 +1319,15 @@ def build_planned_workflow(
         await _stage(ctx, "verify", "running")
         await _emit(ctx, {"step_id": "verify", "node": "核验证据、来源与适用范围"}, status="running")
         outcome = execution_outcome(state, registry)
-        if outcome == "repair":
-            await _emit(ctx, {"step_id": "verify", "node": "暂时性失败进入有界修复"}, status="completed")
-            return {"outcome": outcome}
         book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
+        gaps = [] if outcome in {"repair", "failed"} else coverage_gaps(state)
+        if gaps and not state.get("repair_count"):
+            # 覆盖不足只补一次：重新规划后仍不足时如实收尾，不循环消耗模型调用。
+            outcome = "repair"
+        if outcome == "repair":
+            node = "结果覆盖不足，进入一次有界补查" if gaps else "暂时性失败进入有界修复"
+            await _emit(ctx, {"step_id": "verify", "node": node}, status="completed")
+            return {"outcome": outcome, "trace": {**state.get("trace", {}), "coverage": gaps}}
         report = book.report()
         status = _verification_status(report)
         missing = [step for step in state["plan"] if step["status"] != "completed"]
@@ -1199,6 +1339,7 @@ def build_planned_workflow(
             "repair_count": state.get("repair_count", 0),
             "verification_status": status,
             "verification": report,
+            "coverage": gaps,
             "budget_usage": ctx.budget.snapshot(),
         }
         if ctx.emit is not None:
@@ -1208,6 +1349,10 @@ def build_planned_workflow(
         return {"outcome": outcome, "verification": report, "trace": trace}
 
     async def repair_node(state: PlannedState) -> dict:
+        ctx = _run()
+        gaps = list((state.get("trace") or {}).get("coverage") or [])
+        if gaps:
+            return await replan_node(state, gaps)
         plan = Plan(steps=state["plan"])
         retry_ids = {step.step_id for step in plan.steps if step_repairable(step, registry)}
         for step in plan.steps:
@@ -1215,7 +1360,6 @@ def build_planned_workflow(
                 retry_ids.add(step.step_id)
             if step.step_id in retry_ids:
                 step.status, step.error, step.error_type, step.evidence_refs = "pending", None, None, []
-        ctx = _run()
         validate_plan(plan, registry=registry, allowed_tools=set(ctx.allowed_tools), scope=ctx.resolved_scope, require_pending=False)
         # 重试的步骤重新进入执行，所属子任务回到 running，结算时才会更新耗时与状态。
         for task in ctx.agent_results.values():
@@ -1228,6 +1372,65 @@ def build_planned_workflow(
             "repair_count": state.get("repair_count", 0) + 1,
         }
 
+    async def replan_node(state: PlannedState, gaps: list[str]) -> dict:
+        """覆盖不足时的一次有界重新规划：缺口写进问题，仍走同一套授权与冻结校验。
+
+        已完成的工具结果保留：新计划里相同工具与参数的步骤由执行器去重复用，
+        不重复调用工具；只有确实需要补充的步骤才真正执行。
+        """
+        ctx = _run()
+        trace = {**state.get("trace", {}), "coverage": gaps}
+        repair_count = state.get("repair_count", 0) + 1
+        decision = dict(trace.get("intent") or {})
+        plan_model = select_model("main", "coverage_replan")
+        # L0 规则快路径不允许调用模型：缺口留到回答里如实说明。
+        if plan_model is None or ctx.execution_level == "L0":
+            return {"results": state.get("results", []), "repair_count": repair_count, "trace": trace}
+        question = (
+            state["question"]
+            + "\n（上次计划没有覆盖："
+            + "；".join(gaps)
+            + "。请补齐缺失部分，已覆盖的内容不必重复查询。）"
+        )
+        entities = [item for item in decision.get("entities") or [] if isinstance(item, str) and item.strip()]
+        try:
+            plan = await propose_plan(
+                plan_model,
+                question=question,
+                registry=registry,
+                allowed_tools=effective_tools(ctx),
+                scope=state.get("scope") or {},
+                baseline=Plan(steps=state["plan"]),
+                allowed_entities=frozenset(entities) if entities else None,
+            )
+        except BudgetExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 补查失败按已有结果如实收尾
+            logger.warning(f"覆盖补查计划失败，按已有结果收尾 错误类型={type(exc).__name__}")
+            return {"results": state.get("results", []), "repair_count": repair_count, "trace": trace}
+        tasks = dispatch_plan(plan, agents=agents)
+        trace.update(
+            {
+                "plan": plan.model_dump(),
+                "tasks": [task.model_dump() for task in tasks],
+                "agents": list(
+                    dict.fromkeys(
+                        [MANAGER, *(task.agent for task in tasks), *(agents.owner_of(step.tool) for step in plan.steps)]
+                    )
+                ),
+                "coverage": [],
+                "replan": gaps,
+            }
+        )
+        ctx.agent_results = {item["task_id"]: SubAgentResult.model_validate(item) for item in trace["tasks"]}
+        ctx.agent_starts.clear()
+        return {
+            "plan": [step.model_dump() for step in plan.steps],
+            "results": state.get("results", []),
+            "repair_count": repair_count,
+            "trace": trace,
+        }
+
     async def synthesize_node(state: PlannedState) -> dict:
         ctx = _run()
         if state.get("answer"):
@@ -1235,12 +1438,27 @@ def build_planned_workflow(
         book = ctx.evidence_book if isinstance(ctx.evidence_book, EvidenceBook) else book_factory(ctx.task_id)
         trace = {**state.get("trace", {}), "budget_usage": ctx.budget.snapshot()}
         level = trace.get("execution_level", "L1")
+        answer = simple_answer(state, book) or direct_answer(state)
+        trace["grounding"] = "deterministic"
+        if level == "L0" and answer is None and (book.items or any(item.get("text") for item in book.knowledge)):
+            # 规则路径拿到可用材料却没有确定性答复时按 L1 组织语言：L0 语义是不调用模型，
+            # Trace 如实降级；什么都没有时仍保持 L0，用证据说明如实收尾。
+            level = trace["execution_level"] = "L1"
         ctx.execution_level = level
-        complex_plan = len(state["plan"]) >= 3 or any(step.get("dependencies") for step in state["plan"])
-        purpose = "main" if level == "L3" or (level == "L2" and complex_plan) else "fast"
+        # L2 跨域与 L3 复杂任务统一由 Main Model 组织回答：步骤少不等于问题简单，
+        # 跨域结论需要更强的归纳能力，不能因为只拆出两个子任务就降级到快模型。
+        purpose = "main" if level in {"L2", "L3"} else "fast"
         answer_model = None if level == "L0" else select_model(purpose, f"{level}_{purpose}_answer")
+        trace["answer_purpose"] = "none" if level == "L0" else purpose
         missing = [step for step in state["plan"] if step["status"] != "completed"]
         empty_tools = empty_step_tools(state.get("results", []))
+        # 制度检索要区分「未命中」与「服务不可用」：两者都不编造，也不互相顶替。
+        knowledge_states = {item.get("status") for item in book.knowledge}
+        knowledge_missed = bool(book.knowledge) and not any(item.get("text") for item in book.knowledge)
+        if "unavailable" in knowledge_states:
+            trace["knowledge"] = "unavailable"
+        else:
+            trace["knowledge"] = "missed" if knowledge_missed else ("hit" if book.knowledge else "none")
         # 缺失与空结果说明先算好，随正文一起下发，流式正文与落库内容保持逐字一致。
         tail = ""
         if missing:
@@ -1248,6 +1466,11 @@ def build_planned_workflow(
             tail = "\n当前账号无权查看所请求的部分数据。" if denied else "\n部分数据暂未获取，无法核实完整结果。"
         elif empty_tools:
             tail = "\n当前范围内未查到相关记录。"
+        if "unavailable" in knowledge_states:
+            tail += "\n制度知识库服务暂不可用，本轮未取得制度原文。"
+        elif knowledge_missed:
+            # 只说明制度检索结果，不影响已取得的业务数据结论。
+            tail += "\n知识库已检索，但没有命中的制度原文；涉及制度的结论未纳入本轮回答。"
         await _stage(ctx, "synthesize", "running")
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
         version = next((item.version for item in book.items if item.version), {})
@@ -1272,8 +1495,6 @@ def build_planned_workflow(
             # 产物先于正文下发：前端可以边出正文边渲染卡片与表格。
             for artifact in artifacts:
                 await ctx.emit({"type": "artifact", "artifact": artifact.model_dump()})
-        answer = simple_answer(state, book) or direct_answer(state)
-        trace["grounding"] = "deterministic"
         emitted = False
         if answer is None and not book.items and not artifacts and not any(item.get("text") for item in book.knowledge):
             if tail:

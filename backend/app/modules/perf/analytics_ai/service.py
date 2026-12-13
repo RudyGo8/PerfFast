@@ -131,6 +131,53 @@ DEFINITION_NOISE = re.compile(
     r"(请问|帮我|我想知道|这个|那个|指标|的定义|定义|是怎么|怎么|如何|计算|统计口径|口径|"
     r"数据来自哪里|数据来源|当前使用的是哪个版本|哪个版本|是什么|是|的|？|\?|。)"
 )
+# 只有名称包含关键词才算与问题相关：仅在定义或编号里命中的指标不能当作口径答案。
+DEFINITION_MIN_SCORE = 60
+DEFINITION_MAX_MATCHES = 5
+
+
+def definition_score(name: str, keyword: str) -> int:
+    """指标名称与关键词的相关度：完全相同 100 / 前缀 80 / 包含 60 / 无关 0。"""
+    name = (name or "").strip()
+    keyword = (keyword or "").strip()
+    if not name or not keyword:
+        return 0
+    if name == keyword:
+        return 100
+    if name.startswith(keyword):
+        return 80
+    if keyword in name:
+        return 60
+    return 0
+
+
+def definition_matches(items, keyword: str) -> list[MetricDefinitionMatchOut]:
+    """按名称相关度筛选候选；无关指标不进入候选，也不进入证据与产物。"""
+    matches = []
+    for item in items:
+        score = definition_score(item.name, keyword)
+        if score < DEFINITION_MIN_SCORE:
+            continue
+        matches.append(
+            MetricDefinitionMatchOut(
+                index_id=item.id,
+                index_uuid=item.uuid,
+                name=item.name,
+                code=item.code or "",
+                index_type=item.index_type or "",
+                category=item.category or "",
+                status=item.status,
+                version=item.version,
+                score=score,
+            )
+        )
+    matches.sort(key=lambda item: (-item.score, item.name))
+    return matches
+
+
+def definition_ambiguous(matches: list[MetricDefinitionMatchOut]) -> bool:
+    """多个指标相关度并列时不做任意选择：由用户指明具体指标。"""
+    return len(matches) > 1 and matches[0].score == matches[1].score
 
 
 def has_permission(auth: AuthSchema, permission: str) -> bool:
@@ -1088,33 +1135,24 @@ class DataAiService:
         """统计口径问答：只引用真实指标库、合约与汇总规则；制度原文需 RAG 命中。"""
         cleaned = DEFINITION_NOISE.sub("", keyword or "").strip()[:80] or (keyword or "")[:80]
         service = IndexLibraryService(self.auth, self.db)
-        result = await service.page(1, 5, IndexQueryParam(keyword=cleaned))
+        result = await service.page(1, DEFINITION_MAX_MATCHES, IndexQueryParam(keyword=cleaned))
         if not result.items and cleaned != (keyword or "").strip()[:80]:
-            result = await service.page(1, 5, IndexQueryParam(keyword=(keyword or "")[:80]))
-        matches = []
-        for item in result.items:
-            score = 100 if item.name == cleaned else 80 if item.name.startswith(cleaned) else 60 if cleaned in item.name else 40
-            matches.append(
-                MetricDefinitionMatchOut(
-                    index_id=item.id,
-                    index_uuid=item.uuid,
-                    name=item.name,
-                    code=item.code or "",
-                    index_type=item.index_type or "",
-                    category=item.category or "",
-                    status=item.status,
-                    version=item.version,
-                    score=score,
-                )
-            )
-        matches.sort(key=lambda item: (-item.score, item.name))
-        selected = matches[0] if matches else None
+            result = await service.page(1, DEFINITION_MAX_MATCHES, IndexQueryParam(keyword=(keyword or "")[:80]))
+        matches = definition_matches(result.items, cleaned)
+        ambiguous = definition_ambiguous(matches)
+        # 相关度不足或并列时不选指标：宁可让用户指明，也不把无关指标当成口径答案。
+        selected = None if ambiguous else (matches[0] if matches else None)
         warnings: list[str] = []
         if selected is None:
+            if ambiguous:
+                names = "、".join(item.name for item in matches[:3])
+                warnings.append(f"「{cleaned}」匹配到多个指标（{names}），请指明具体指标后再给出定义")
+            else:
+                warnings.append(f"指标库没有匹配「{cleaned}」的指标；未虚构定义")
             return MetricDefinitionOut(
                 keyword=cleaned,
-                matches=[],
-                warnings=[f"指标库没有匹配「{cleaned}」的指标；未虚构定义"],
+                matches=matches,
+                warnings=warnings,
                 policy_note="制度原文需通过知识库检索；知识库未入库时明确未命中。",
             )
         detail = await IndexLibraryService(self.auth, self.db).detail(selected.index_id)

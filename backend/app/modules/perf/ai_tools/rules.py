@@ -14,14 +14,21 @@ from app.modules.ai.harness.intent import IntentDecision
 NAVIGATION_PREFIX = re.compile(r"^\s*(打开|进入|跳转到|跳到|带我去|带我进入|帮我打开|帮我进入)")
 NAVIGATION_PAGE = re.compile(r"(页面|界面|菜单位置)")
 NAVIGATION_HINT = re.compile(r"(在哪|哪里|怎么去|怎么进|入口|菜单|打开|进入|跳转)")
+# 「系统/知识库有哪些页面」是找入口；「这个页面有哪些指标」是在问数据，不算导航。
+NAVIGATION_LIST = re.compile(r"(系统|平台|知识库|菜单|后台|模块).{0,6}(有哪些|有什么)(页面|界面)|(有哪些|有什么)(页面|界面)")
 # 待办类问法：只认待办与审批事项本身，不用「审批」单字，避免把审批进度问题误判为待办。
 TODO_WORDS = re.compile(r"(待办|待我审批|待审批事项|审批事项|今天(该|先|要)做什么|今日重点|优先级)")
 # 「优先级」「审批事项」也常出现在方法论提问里：没有第一人称或当天线索时交给模型分类。
-TODO_METHOD = re.compile(r"(如何|怎么|怎样|为什么|什么是|方法论|原则|最佳实践)")
+TODO_METHOD = re.compile(r"(如何|怎么|怎样|为什么|什么是|方法论|原则|最佳实践|依据|口径|标准)")
 TODO_PERSONAL = re.compile(r"(我的|待我|待办|我这边|今天(该|先|要)|今日重点)")
 
 TODO_GOAL = "todo_summary"
 NAVIGATION_GOAL = "navigate"
+INDEX_GOAL = "index_count"
+# 指标库/指标中心的数量问法：模型容易在列表工具与受控查询之间摇摆，固定到列表工具。
+INDEX_LIST = re.compile(r"(指标库|指标中心|指标管理)")
+INDEX_COUNT = re.compile(r"(多少|几个|几项|总数|数量)")
+INDEX_ANALYTICS = re.compile(r"(未达标|达成|评分|得分|缺失|证据|贡献|趋势|风险|逾期|评价)")
 
 
 def _match_risk_followup(text: str, history: list[str], context: dict) -> bool:
@@ -80,12 +87,23 @@ def _decide_data_followup(text: str, history: list[str], context: dict) -> Inten
 def _match_navigation(text: str, history: list[str], context: dict) -> bool:
     if NAVIGATION_PREFIX.match(text):
         return True
+    if NAVIGATION_LIST.search(text):
+        return True
     return bool(NAVIGATION_PAGE.search(text) and NAVIGATION_HINT.search(text))
 
 
 def _decide_navigation(text: str, history: list[str], context: dict) -> IntentDecision:
     # 原句作为导航查询词：页面名称必须由菜单匹配，规则不解析具体路由。
     return IntentDecision(intent="execute", goal=NAVIGATION_GOAL, tools=["perf_navigate"], parameters={"query": text})
+
+
+def _match_index_count(text: str, history: list[str], context: dict) -> bool:
+    # 「未达标指标有多少」属于分析，不是指标库清单，交给模型分类。
+    return bool(INDEX_LIST.search(text) and INDEX_COUNT.search(text) and not INDEX_ANALYTICS.search(text))
+
+
+def _decide_index_count(text: str, history: list[str], context: dict) -> IntentDecision:
+    return IntentDecision(intent="execute", goal=INDEX_GOAL, tools=["perf_query_indexes"])
 
 
 def _match_todo(text: str, history: list[str], context: dict) -> bool:
@@ -144,4 +162,5 @@ def register_perf_intent_rules() -> None:
     register_business_rule("perf_workbench_brief", _match_brief, _decide_brief)
     register_business_rule("perf_contract_targets", _on_target_page, _target_question)
     register_business_rule("perf_navigation", _match_navigation, _decide_navigation)
+    register_business_rule("perf_index_count", _match_index_count, _decide_index_count)
     register_business_rule("perf_todo", _match_todo, _decide_todo)
