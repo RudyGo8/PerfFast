@@ -4,6 +4,7 @@
       v-if="channel.messages.length"
       :compact="compact"
       :collapse-details="collapseDetails"
+      :focus-artifacts="focusArtifacts"
       :scene="scene"
       @retry="store.retry(scene, $event.id)"
     />
@@ -41,19 +42,16 @@
           @keydown.enter.exact="handleEnter"
         />
         <div class="agent-chat__composer-bar">
-          <span class="agent-chat__composer-tip"
-            >页面上下文会随问题发送，身份与数据权限由后端判定</span
-          >
           <div class="agent-chat__composer-actions">
             <button
               v-if="channel.busy"
               type="button"
               class="agent-chat__btn agent-chat__btn--stop"
               aria-label="停止生成"
+              title="停止生成"
               @click="store.stop(scene)"
             >
               <ElIcon><Close /></ElIcon>
-              <span>停止</span>
             </button>
             <button
               v-else
@@ -62,17 +60,14 @@
               :class="{ 'is-ready': draft.trim() }"
               :disabled="!draft.trim()"
               aria-label="发送"
+              title="发送"
               @click="submit"
             >
               <ElIcon><Promotion /></ElIcon>
-              <span>发送</span>
             </button>
           </div>
         </div>
       </div>
-      <p class="agent-chat__hint">
-        Enter 发送 · Shift + Enter 换行 · 关键业务结论请结合回答依据核对
-      </p>
     </footer>
   </div>
 </template>
@@ -95,6 +90,8 @@ const props = withDefaults(
     compact?: boolean;
     /** 完整证据默认折叠，回答正文优先 */
     collapseDetails?: boolean;
+    /** 按问题筛选结构化产物，避免卡片/表格/图表堆叠 */
+    focusArtifacts?: boolean;
     scene?: AgentScene;
     placeholder?: string;
     /** 随问题发送的业务上下文（周期、部门、范围等），仍以服务端权限为准 */
@@ -103,6 +100,7 @@ const props = withDefaults(
   {
     compact: false,
     collapseDetails: false,
+    focusArtifacts: false,
     scene: "assistant",
     placeholder: "",
     context: undefined,
@@ -132,10 +130,10 @@ async function submit() {
 }
 
 /** 快捷提问与手动输入走同一条 SSE 链路，不额外增加模型调用。 */
-async function ask(prompt: string) {
+async function ask(prompt: string, extraContext: Record<string, unknown> = {}) {
   if (channel.value.busy || !prompt) return;
   setAgentScene(props.scene);
-  await store.send(props.scene, prompt, props.context);
+  await store.send(props.scene, prompt, { ...props.context, ...extraContext });
 }
 
 defineExpose({ ask });
@@ -247,16 +245,22 @@ onMounted(() => {
 
 .agent-chat__composer {
   flex: none;
-  padding: 12px 32px 16px;
+  padding: 12px 32px 20px;
 }
 
+/* ChatGPT 风格输入框：默认 80px、16px 圆角，高度随内容自适应 */
 .agent-chat__composer-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   max-width: 960px;
-  padding: 8px 10px 8px 12px;
+  min-height: 80px;
+  padding: 14px 58px 14px 16px;
   margin: 0 auto;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: 0 4px 16px rgb(15 23 42 / 6%);
   transition:
     border-color 0.15s ease,
@@ -269,7 +273,7 @@ onMounted(() => {
 }
 
 .agent-chat__composer-box :deep(.el-textarea__inner) {
-  padding: 4px 2px;
+  padding: 0;
   font-size: var(--font-size-data);
   line-height: 1.7;
   background: transparent;
@@ -277,20 +281,12 @@ onMounted(() => {
   box-shadow: none;
 }
 
+/* 发送按钮贴住输入框右下角，输入框长高时位置不变 */
 .agent-chat__composer-bar {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
   display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 4px;
-}
-
-.agent-chat__composer-tip {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
-  white-space: nowrap;
 }
 
 .agent-chat__composer-actions {
@@ -300,30 +296,26 @@ onMounted(() => {
   align-items: center;
 }
 
+/* 品牌橙色圆形按钮：只放图标，未输入时降低不透明度 */
 .agent-chat__btn {
   display: inline-flex;
-  gap: 5px;
   align-items: center;
-  padding: 7px 14px;
-  font-size: var(--font-size-data);
-  color: var(--el-text-color-regular);
-  cursor: pointer;
-  background: var(--el-fill-color-light);
-  border: 1px solid transparent;
-  border-radius: 9px;
-  transition:
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.agent-chat__btn--send:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.agent-chat__btn--send.is-ready {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
   color: var(--el-color-white);
+  cursor: pointer;
   background: var(--brand-orange-strong);
+  border: 0;
+  border-radius: 50%;
+  transition:
+    background-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.agent-chat__btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .agent-chat__btn--send.is-ready:hover {
@@ -331,16 +323,11 @@ onMounted(() => {
 }
 
 .agent-chat__btn--stop {
-  color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
+  background: var(--el-color-danger);
 }
 
-.agent-chat__hint {
-  max-width: 960px;
-  margin: 8px auto 0;
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-placeholder);
-  text-align: center;
+.agent-chat__btn--stop:hover {
+  background: var(--el-color-danger-dark-2);
 }
 
 /* 紧凑模式：嵌入抽屉底部，无消息时只留输入框，有消息时在上方滚动展示问答。 */
@@ -361,8 +348,8 @@ onMounted(() => {
 }
 
 .agent-chat.is-compact .agent-chat__composer-box {
-  position: relative;
   max-width: none;
+  min-height: 0;
   padding: 6px 8px 6px 12px;
   border-radius: 12px;
 }
@@ -372,30 +359,22 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-/* 发送按钮贴到输入框右下角，抽屉底部保持单行高度 */
+/* 抽屉保持单行高度：按钮贴右下角，不参与换行 */
 .agent-chat.is-compact .agent-chat__composer-bar {
-  position: absolute;
   right: 8px;
   bottom: 6px;
-  padding: 0;
 }
 
-.agent-chat.is-compact .agent-chat__composer-tip,
-.agent-chat.is-compact .agent-chat__hint {
-  display: none;
-}
-
-/* 抽屉里只保留图标按钮，输入框才能保持单行高度。 */
+/* 抽屉沿用原有配色，只把按钮收成圆形图标 */
 .agent-chat.is-compact .agent-chat__btn {
-  padding: 8px;
-  border-radius: 999px;
-}
-
-.agent-chat.is-compact .agent-chat__btn span {
-  display: none;
+  width: 32px;
+  height: 32px;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
 }
 
 .agent-chat.is-compact .agent-chat__btn--send.is-ready {
+  color: var(--el-color-white);
   background: var(--insight-accent, var(--agent-scene-accent, var(--brand-orange-strong)));
 }
 
@@ -406,18 +385,14 @@ onMounted(() => {
     #000
   );
 }
+
+.agent-chat.is-compact .agent-chat__btn--stop {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
 @media (width <= 640px) {
   .agent-chat__composer {
     padding: 8px 12px 12px;
-  }
-
-  .agent-chat__composer-tip,
-  .agent-chat__hint {
-    display: none;
-  }
-
-  .agent-chat__composer-bar {
-    justify-content: flex-end;
   }
 
   .agent-chat__messages.is-empty {

@@ -161,6 +161,22 @@ async def _contribution(**kwargs) -> dict:
         return error_payload(exc)
 
 
+def _risk_answer(result) -> str:
+    """风险答复：重点核查项逐条列出，再给前两条可执行建议；全部来自规则包，不调用模型。"""
+    checks = [check for check in result.key_checks[:5] if check]
+    lines = [f"- {check}" for check in checks] or ["未发现规则层面的风险项。"]
+    suggestions = list(
+        dict.fromkeys(
+            item.suggestion.strip()
+            for item in result.results
+            if item.status in {"fail", "warn"} and item.suggestion.strip()
+        )
+    )[:2]
+    if suggestions:
+        lines.extend(["", "建议：" + "；".join(suggestions)])
+    return "\n".join(lines)
+
+
 async def _risks(**kwargs) -> dict:
     try:
         data = AnalyticsToolInput(**kwargs)
@@ -177,7 +193,7 @@ async def _risks(**kwargs) -> dict:
                 fact("未评估规则数", result.scope.period_code, result.summary.get("unassessed", 0), "项", result.scope.period_code),
             ],
             warnings=result.warnings,
-            answer="；".join(result.key_checks[:5]) or "未发现规则层面的风险项。",
+            answer=_risk_answer(result),
         )
     except Exception as exc:
         logger.warning(f"绩效工具失败 tool={RISK_TOOL} 错误类型={type(exc).__name__}")

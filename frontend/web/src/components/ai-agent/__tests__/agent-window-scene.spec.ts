@@ -42,7 +42,7 @@ describe("悬浮助手场景身份", () => {
     const wrapper = mountWindow({ scene: "strategy" });
     const headAvatar = wrapper.find(".ai-head__avatar .agent-ai-avatar");
     expect(headAvatar.classes()).toContain("is-strategy");
-    expect(wrapper.find("#agent-ai-title").text()).toBe(sceneMeta("strategy").label);
+    expect(wrapper.find("#agent-ai-title").text()).toBe(sceneMeta("strategy").panelTitle);
     expect(wrapper.find(".thread-stub").attributes("data-scene")).toBe("strategy");
   });
 

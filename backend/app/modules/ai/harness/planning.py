@@ -4,6 +4,7 @@
 ``scope_keys`` 与任务范围合并，``entity_keys`` 不得超出意图已确认的对象。
 """
 
+import inspect
 import json
 from typing import Literal
 
@@ -146,9 +147,10 @@ def plan_from_tools(
             raise ValueError(f"计划包含未登记工具：{name}")
         arguments = _declared_arguments(spec, parameters or {})
         _, required = _tool_fields(spec)
-        # 自然语言查询类工具的 question 就是用户原话，直接补上，不必让规划模型复述。
-        if "question" in required and "question" not in arguments and question:
-            arguments["question"] = question[:500]
+        # 自然语言查询类工具的 question/query 就是用户原话，直接补上，不必让规划模型复述。
+        for field in ("question", "query"):
+            if field in required and field not in arguments and question:
+                arguments[field] = question[:500]
         # 必填参数缺失的工具必然执行失败；不进入计划，留给完整规划从问题里补齐。
         provided = set(arguments) | {key for key in spec.scope_keys if scope and key in scope}
         if any(field not in provided for field in required) and not allow_incomplete:
@@ -167,9 +169,13 @@ def plan_from_tools(
 
 
 def _tool_fields(spec) -> tuple[dict[str, dict], list[str]]:
-    """工具参数契约：字段说明与必填项；未声明 args_schema 的工具返回空。"""
+    """工具参数契约：字段说明与必填项；未声明 args_schema 的工具按签名推断。"""
     schema = getattr(spec.tool, "args_schema", None)
-    if schema is None or not hasattr(schema, "model_json_schema"):
+    if schema is None:
+        # 注册表允许直接登记普通函数（如内置检索工具）：没有 args_schema 时按函数签名
+        # 推断必填项，否则规划器会把缺参的计划送到执行阶段才失败。
+        return _signature_fields(spec.tool)
+    if not hasattr(schema, "model_json_schema"):
         return {}, []
     try:
         json_schema = schema.model_json_schema()
@@ -188,6 +194,31 @@ def _tool_fields(spec) -> tuple[dict[str, dict], list[str]]:
                 item[constraint] = value[constraint]
         fields[key] = item
     return fields, list(json_schema.get("required") or [])
+
+
+_SIGNATURE_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
+
+
+def _signature_fields(func) -> tuple[dict[str, dict], list[str]]:
+    """普通函数工具的必填参数：只认无默认值的关键字参数，类型按注解粗分。"""
+    if not callable(func) or hasattr(func, "ainvoke"):
+        return {}, []
+    try:
+        parameters = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return {}, []
+    fields: dict[str, dict] = {}
+    required: list[str] = []
+    for name, parameter in parameters.items():
+        if parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
+            continue
+        fields[name] = {
+            "type": _SIGNATURE_TYPES.get(parameter.annotation, "string"),
+            "description": "",
+        }
+        if parameter.default is inspect.Parameter.empty:
+            required.append(name)
+    return fields, required
 
 
 def tool_contracts(registry: ToolRegistry, allowed_tools: set[str]) -> dict[str, dict]:

@@ -80,7 +80,7 @@
         <div class="index-ai-assist__input">
           <span class="index-ai-assist__avatar"
             ><AgentAvatar
-              scene="embedded"
+              scene="index"
               :state="
                 aiTab === 'generation'
                   ? requestState(aiLoading, !!aiError, !!aiResult)
@@ -96,7 +96,7 @@
             @keydown.enter.stop.prevent="generateDraft"
           />
           <ElButton
-            color="#7c3aed"
+            color="var(--ai-avatar-index-deep)"
             :loading="aiLoading"
             :disabled="!aiDescription.trim() || aiLoading || duplicateLoading"
             @click="generateDraft"
@@ -355,8 +355,8 @@
           <AgentAvatar
             v-if="!duplicateLoading"
             class="mr-1"
-            scene="embedded"
-            :size="16"
+            scene="index"
+            :size="30"
             :state="requestState(false, !!duplicateError, !!duplicateResult)"
           />
           {{ t("module_perf.index.ai.createDuplicateAction") }}
@@ -1310,9 +1310,9 @@ defineExpose({ openCreate, openEdit });
 .index-ai-assist {
   padding: 12px 14px;
   margin-bottom: 18px;
-  color: color-mix(in srgb, #7c3aed 75%, var(--el-text-color-primary));
-  background: color-mix(in srgb, #7c3aed 6%, var(--el-bg-color));
-  border: 1px solid color-mix(in srgb, #7c3aed 32%, var(--el-bg-color));
+  color: color-mix(in srgb, var(--ai-avatar-index-deep) 75%, var(--el-text-color-primary));
+  background: color-mix(in srgb, var(--ai-avatar-index-deep) 6%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, var(--ai-avatar-index-deep) 32%, var(--el-bg-color));
   border-radius: 8px;
 }
 

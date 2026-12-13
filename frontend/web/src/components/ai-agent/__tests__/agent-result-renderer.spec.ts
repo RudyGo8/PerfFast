@@ -52,6 +52,55 @@ describe("AgentResultRenderer", () => {
     expect(wrapper.text()).toContain("部分核验");
   });
 
+  it("selects artifacts by the question when focusArtifacts is set", () => {
+    const artifacts = [
+      {
+        artifact_id: "m",
+        type: "metric_cards",
+        title: "数据结果",
+        status: "verified",
+        data: { items: [{ label: "总分", value: "87", unit: "分" }] },
+      },
+      {
+        artifact_id: "t",
+        type: "table",
+        title: "明细",
+        status: "verified",
+        data: { columns: [{ key: "name", label: "对象" }], rows: [{ name: "甲" }] },
+      },
+      {
+        artifact_id: "c",
+        type: "bar_chart",
+        title: "对比",
+        status: "verified",
+        data: { categories: ["甲"], series: [{ name: "得分", values: [87] }] },
+      },
+      {
+        artifact_id: "e",
+        type: "evidence_list",
+        title: "证据清单",
+        status: "verified",
+        data: { items: [] },
+      },
+      {
+        artifact_id: "k",
+        type: "checklist",
+        title: "风险诊断",
+        status: "verified",
+        data: { items: [{ severity: "warn", message: "权重不等于 100%" }] },
+      },
+    ];
+
+    const risk = mountRenderer({ artifacts, focusArtifacts: true, question: "有哪些风险？" });
+    expect(risk.find(".chart-stub").exists()).toBe(false);
+    expect(risk.text()).toContain("风险诊断");
+
+    const trend = mountRenderer({ artifacts, focusArtifacts: true, question: "得分趋势如何？" });
+    expect(trend.find(".chart-stub").exists()).toBe(true);
+    expect(trend.text()).not.toContain("风险诊断");
+    expect(trend.findAll(".agent-artifact")).toHaveLength(4);
+  });
+
   it("keeps evidence details collapsed when collapseDetails is set", () => {
     // 只有部分核验事实时没有指标卡，默认会展开明细；洞察对话要求默认折叠。
     const partialOnly = [evidence[2]];

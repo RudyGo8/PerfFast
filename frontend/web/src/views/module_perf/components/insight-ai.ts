@@ -92,7 +92,7 @@ export function checkAsRule(check: ContractAiCheck) {
   return { ...check, name: check.label, facts: [check.detail, check.basis].filter(Boolean) };
 }
 
-/* ==================== 工作台「AI 智能洞察」简报 ==================== */
+/* ==================== 工作台「智析 · 智能洞察」简报 ==================== */
 
 export interface InsightMetric {
   key: string;

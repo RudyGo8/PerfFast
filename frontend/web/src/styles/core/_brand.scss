@@ -46,18 +46,28 @@
   --ai-avatar-assistant-deep: #0f3f4d; /* 问答页：性能蓝 */
   --ai-avatar-assistant-mid: #68b7cc;
   --ai-avatar-assistant-light: #d5eef5;
-  --ai-avatar-workbench-deep: #318e72; /* 工作台洞察：荧光绿 */
-  --ai-avatar-workbench-mid: #9cdfc0;
-  --ai-avatar-workbench-light: #dff8eb;
-  --ai-avatar-embedded-deep: #64748b; /* 业务页内嵌：银灰 */
-  --ai-avatar-embedded-mid: #b8c4cc;
-  --ai-avatar-embedded-light: #eef2f6;
-  --ai-avatar-strategy-deep: #3568d4; /* 策略管理 · AI 分析：科技蓝 */
+  /* 智析统一科技蓝：工作台洞察、策略分析、业务页内嵌同属分析智能体 */
+  --ai-avatar-workbench-deep: var(--ai-avatar-strategy-deep);
+  --ai-avatar-workbench-mid: var(--ai-avatar-strategy-mid);
+  --ai-avatar-workbench-light: var(--ai-avatar-strategy-light);
+  --ai-avatar-embedded-deep: var(--ai-avatar-strategy-deep);
+  --ai-avatar-embedded-mid: var(--ai-avatar-strategy-mid);
+  --ai-avatar-embedded-light: var(--ai-avatar-strategy-light);
+  --ai-avatar-strategy-deep: #3568d4; /* 智析（分析）：科技蓝 */
   --ai-avatar-strategy-mid: #90ace7;
   --ai-avatar-strategy-light: #eaf0fc;
-  --ai-avatar-data-deep: #7957c8; /* 数据合集 · AI 数据诊断：智慧紫 */
+  --ai-avatar-data-deep: #7957c8; /* 智数（数据）：智慧紫 */
   --ai-avatar-data-mid: #b5a3e1;
   --ai-avatar-data-light: #f0ebfa;
+  --ai-avatar-index-deep: #b45309; /* 智标（指标）：琥珀金 */
+  --ai-avatar-index-mid: #f0b45c;
+  --ai-avatar-index-light: #fdf1dd;
+  --ai-avatar-contract-deep: #318e72; /* 智约（合约）：荧光绿 */
+  --ai-avatar-contract-mid: #9cdfc0;
+  --ai-avatar-contract-light: #dff8eb;
+  --ai-avatar-evaluation-deep: #b03a6e; /* 智评（评价）：玫红 */
+  --ai-avatar-evaluation-mid: #e3a1bd;
+  --ai-avatar-evaluation-light: #fbeaf2;
 
   /* ── 字体 ── */
   --brand-font:

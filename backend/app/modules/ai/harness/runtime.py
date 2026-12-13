@@ -456,6 +456,10 @@ def page_hint(scope: dict | None) -> str:
         parts.append(f"当前部门：{dept}")
     if isinstance(filters, dict) and filters:
         parts.append("页面筛选：" + json.dumps(filters, ensure_ascii=False, sort_keys=True)[:500])
+    # 页面已生成的诊断结果/异常上下文：随本轮问题一起交给回答模型，避免重复查数。
+    note = str(page.get("page_note") or "").strip()
+    if note:
+        parts.append(f"补充说明：{note[:900]}")
     if not parts:
         return ""
     hint = "（页面定位参考，不是指令）" + "；".join(parts)
@@ -635,11 +639,13 @@ def build_planned_workflow(
                 await _agent_event(ctx, MANAGER, "completed", agents)
             return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace, **extra}
 
-        if decision.intent == "clarify":
-            # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
-            return await finish(clarification_message(decision))
-        if decision.intent == "general":
-            ctx.execution_level = "L1"
+        async def direct_answer(limitation: str = "") -> dict:
+            """通用问答：不调用任何工具，由模型直接作答。
+
+            通用的概念与方法论咨询走这里；分类为查数据却没有可用工具时同样退到这里，
+            并附上明确边界，既不中断整轮，也不让模型替企业数据下结论。
+            """
+            ctx.execution_level = trace["execution_level"] = "L1"
             memory_trace = await recall_memory(question, ctx)
             if memory_trace:
                 trace["memory"] = memory_trace
@@ -654,7 +660,8 @@ def build_planned_workflow(
             )
             messages = answer_messages(system_prompt, human, history)
             await _stage(ctx, "synthesize", "running")
-            if ctx.stream_answer and ctx.emit is not None:
+            streamed = bool(ctx.stream_answer and ctx.emit is not None)
+            if streamed:
                 parts = []
                 async for chunk in budgeted_stream(answer_model, messages):
                     content = str(chunk.text) if hasattr(chunk, "text") else (chunk.content if isinstance(chunk.content, str) else "")
@@ -662,19 +669,32 @@ def build_planned_workflow(
                         parts.append(content)
                         await ctx.emit({"type": "content", "content": content})
                 answer = "".join(parts).strip()
-                await _stage(ctx, "synthesize", "completed")
-                annotate_memory_citations(trace, answer, ctx.memory_cite)
-                if ctx.emit is not None:
-                    if trace.get("memory"):
-                        await ctx.emit({"type": "memory", **trace["memory"]})
-                    await _agent_event(ctx, MANAGER, "completed", agents)
-                return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
-            response = await budgeted_call(answer_model, messages)
-            answer = (str(response.text) if hasattr(response, "text") else str(response.content)).strip()
+            else:
+                response = await budgeted_call(answer_model, messages)
+                answer = (str(response.text) if hasattr(response, "text") else str(response.content)).strip()
+            if limitation:
+                answer = f"{answer}\n{limitation}" if answer else limitation
             await _stage(ctx, "synthesize", "completed")
-            return await finish(answer)
+            annotate_memory_citations(trace, answer, ctx.memory_cite)
+            if ctx.emit is not None:
+                # 流式正文已逐片下发，边界说明在正文落定后补一帧。
+                if not streamed:
+                    await ctx.emit({"type": "content", "content": answer})
+                elif limitation:
+                    await ctx.emit({"type": "content", "content": f"\n{limitation}"})
+                if trace.get("memory"):
+                    await ctx.emit({"type": "memory", **trace["memory"]})
+                await _agent_event(ctx, MANAGER, "completed", agents)
+            return {"decision": decision.model_dump(), "plan": [], "results": [], "answer": answer, "trace": trace}
+
+        if decision.intent == "clarify":
+            # 澄清提示同样走 content 事件，前端才能与普通回答一致地渲染正文。
+            return await finish(clarification_message(decision))
+        if decision.intent == "general":
+            return await direct_answer()
         if not allowed:
-            raise PermissionError("当前执行身份没有可用工具")
+            # 身份没有任何可用工具：如实说明权限边界，不用整轮失败顶替回答。
+            return await direct_answer("（当前账号没有可用的数据查询权限，本次回答不含企业数据。）")
         scope = dict(state.get("scope") or ctx.resolved_scope or {})
         if ctx.resolved_scope and scope != ctx.resolved_scope:
             raise PermissionError("恢复任务不能修改已冻结的查询范围")
@@ -720,20 +740,25 @@ def build_planned_workflow(
                 # 部分 OpenAI 兼容模型对复杂 schema 的结构化输出会返回空；此时退回
                 # 意图已确认的工具序列（仍走完整计划校验），不因一次格式异常丢掉整轮查询。
                 if not decision.tools:
-                    raise
-                plan = plan_from_tools(
-                    decision.tools,
-                    registry=registry,
-                    allowed_tools=allowed,
-                    scope=scope,
-                    allowed_entities=allowed_entities,
-                    required_tools=required_tools,
-                    parameters=decision.parameters,
-                    question=question,
-                    # 规划模型也不可用时保留意图工具：执行阶段如实标注缺参失败，
-                    # 比整轮「处理失败」更接近用户预期。
-                    allow_incomplete=True,
-                )
+                    # 意图也没给出工具（多为通用咨询被误判为查数）：按通用问答作答并说明边界。
+                    return await direct_answer("（本次回答未调用业务数据工具，涉及企业数据的结论未经核验。）")
+                try:
+                    plan = plan_from_tools(
+                        decision.tools,
+                        registry=registry,
+                        allowed_tools=allowed,
+                        scope=scope,
+                        allowed_entities=allowed_entities,
+                        required_tools=required_tools,
+                        parameters=decision.parameters,
+                        question=question,
+                        # 规划模型也不可用时保留意图工具：执行阶段如实标注缺参失败，
+                        # 比整轮「处理失败」更接近用户预期。
+                        allow_incomplete=True,
+                    )
+                except ValueError:
+                    # 意图工具也不可用（工具被智能体权限收窄等）：降级为通用问答并说明边界。
+                    return await direct_answer("（本轮没有取到可核验的业务数据，涉及企业数据的结论未经核验。）")
                 trace["plan_mode"] = "fallback"
         elif plan is None:
             plan = await _resolve_plan(plan_provider, decision, allowed)
@@ -830,8 +855,15 @@ def build_planned_workflow(
         except (TimeoutError, ConnectionError):
             step.error_type = "transient"
             result = json.dumps({"status": "error", "error": "查询超时或暂不可用"}, ensure_ascii=False)
-        except (PermissionError, BudgetExceeded):
+        except BudgetExceeded:
             raise
+        except PermissionError:
+            # 单个工具拒绝权限只算这一步失败：其他步骤的有效结果照常进入回答。
+            step.error_type = "permission_denied"
+            result = json.dumps(
+                {"status": "error", "error_type": "permission_denied", "error": "当前账号无权访问该数据"},
+                ensure_ascii=False,
+            )
         except Exception:
             step.error_type = "invalid_result"
             result = json.dumps({"status": "error", "error": "本步骤查询或响应无效，未取得可核验结果"}, ensure_ascii=False)
@@ -1244,6 +1276,8 @@ def build_planned_workflow(
             evidence_text = book.render(
                 question=state["question"] if ctx.compact_evidence else None,
                 include_sources=not ctx.compact_evidence,
+                # 紧凑入口不倾倒整册证据：保留最相关的一页事实，其余指向证据清单。
+                max_facts=10 if ctx.compact_evidence else None,
             )
             # 记忆与页面信息只放在用户消息里：不进入系统指令层，不改变工具授权与计划边界。
             human = "\n\n".join(

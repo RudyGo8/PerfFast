@@ -54,8 +54,8 @@
       <section class="mt-4">
         <div class="mb-2 flex items-center gap-1 text-sm font-medium">
           <AgentAvatar
-            scene="embedded"
-            :size="18"
+            scene="index"
+            :size="30"
             :state="requestState(ai.loading, !!ai.error, !!ai.result)"
           />
           {{ t("module_perf.index.pending.aiPrecheck") }}

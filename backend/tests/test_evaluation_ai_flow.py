@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.v1.routers  # noqa: F401  SQLAlchemy relationship registration
 from app.core.base_model import MappedBase
+from app.modules.perf.evaluation_ai.draft import build_suggestion
+from app.modules.perf.evaluation_ai.evidence import match_evidence
 from app.modules.perf.evaluation_ai.schema import (
     EvaluationAiQuery,
     EvaluationBriefRequest,
@@ -18,6 +20,7 @@ from app.modules.perf.evaluation_ai.schema import (
     EvaluationSelfDraftRequest,
 )
 from app.modules.perf.evaluation_ai.service import EvaluationAiService
+from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.review.model import ScoreReviewModel, SelfEvalModel
 from app.modules.perf.review.schema import SelfEvalBatchSaveSchema
 from app.modules.perf.review.service import ReviewService
@@ -163,6 +166,79 @@ async def test_self_draft_only_reads_and_preserves_user_content(db, auths) -> No
     assert result.items[0].current_description == "完成"
     assert result.items[0].proposed_description
     assert "未包含未经证实的原因分析" in result.items[0].proposed_description
+
+
+async def test_self_draft_uses_unsaved_actual_for_single_target_without_writing(db, auths) -> None:
+    ids = await _approved(db, auths)
+    result = await EvaluationAiService(auths["ops"], db).self_draft(
+        EvaluationSelfDraftRequest(
+            period_code="TEST-H2",
+            dept_id=ids["dept_id"],
+            target_ids=[101],
+            actual_value="6 个项目",
+        )
+    )
+    assert len(result.items) == 1
+    assert result.items[0].actual_value == "6 个项目"
+    assert "6 个项目" in result.items[0].proposed_description
+    row = (
+        await db.execute(select(SelfEvalModel).where(SelfEvalModel.contract_target_id == 101))
+    ).scalars().one()
+    assert row.actual_value == "3 个项目"
+
+
+async def test_self_draft_actual_override_requires_single_target(db, auths) -> None:
+    ids = await _approved(db, auths)
+    result = await EvaluationAiService(auths["ops"], db).self_draft(
+        EvaluationSelfDraftRequest(
+            period_code="TEST-H2",
+            dept_id=ids["dept_id"],
+            target_ids=[101, 102],
+            actual_value="6 个项目",
+        )
+    )
+    assert any("单指标" in warning for warning in result.warnings)
+    assert {item.actual_value for item in result.items} == {"3 个项目", "2 次培训"}
+
+
+async def test_self_draft_note_requires_semantic_polish(db, auths) -> None:
+    ids = await _approved(db, auths)
+    result = await EvaluationAiService(auths["ops"], db).self_draft(
+        EvaluationSelfDraftRequest(
+            period_code="TEST-H2",
+            dept_id=ids["dept_id"],
+            target_ids=[101],
+            note="已完成验收",
+        )
+    )
+    assert any("补充说明仅在启用模型润色时生效" in warning for warning in result.warnings)
+
+
+async def test_self_draft_payload_carries_note_definition_and_evidence(db, auths) -> None:
+    ids = await _approved(db, auths)
+    db.add(
+        IndexLibraryModel(
+            uuid="u-1",
+            name="项目综合评价",
+            index_type="业务指标",
+            category="业务",
+            definition="按项目验收评分计算",
+            status=0,
+            version=1,
+            sort_order=1,
+        )
+    )
+    await db.flush()
+    service = EvaluationAiService(auths["ops"], db)
+    loaded = await service._load("TEST-H2", ids["dept_id"])
+    item = next(row for row in loaded["self_items"] if row.contract_target_id == 101)
+    status, _basis, evidence = match_evidence(item, "TEST-H2")
+    payload = service._draft_payload(
+        loaded, [build_suggestion(item, status, evidence)], " 已完成验收 "
+    )
+    assert payload["note"] == "已完成验收"
+    assert payload["items"][0]["index_definition"] == "按项目验收评分计算"
+    assert payload["items"][0]["evidence_items"] == ["项目综合评价原始数据"]
 
 
 async def test_review_cache_is_versioned_and_invalidated_by_data_change(db, auths) -> None:

@@ -14,7 +14,9 @@
   >
     <template #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar scene="embedded" :state="avatarState" /></span>
+        <span class="h-[30px] w-[30px] shrink-0"
+          ><AgentAvatar scene="evaluation" :state="avatarState"
+        /></span>
         <span :id="titleId" :class="titleClass">{{ t("module_perf.evaluationAi.title") }}</span>
       </div>
     </template>

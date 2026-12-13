@@ -168,7 +168,7 @@ export const KnowledgeAPI = {
     });
   },
 
-  /** 制度原文检索（与智能问答共用同一套权限过滤） */
+  /** 制度原文检索（与 AI 智汇共用同一套权限过滤） */
   search(data: { query: string; top_k?: number; category?: string }) {
     return request<ApiResponse<KnowledgeSearchResult>>({
       url: `${API_PATH}/search`,

@@ -16,7 +16,7 @@ from app.modules.ai.harness.agents import AgentRegistry, AgentSpec
 from app.modules.ai.harness.contracts import Budget, BudgetExceeded, Principal, RunContext, current_run
 from app.modules.ai.harness.evidence import Fact, register_evidence_extractor
 from app.modules.ai.harness.intent import IntentDecision, IntentRouter
-from app.modules.ai.harness.planning import Plan, Step
+from app.modules.ai.harness.planning import Plan, Step, plan_from_tools, tool_contracts
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import ToolRegistry, ToolSpec
@@ -350,6 +350,37 @@ def test_synthesis_model_failure_falls_back_to_evidence(monkeypatch):
     assert result["outcome"] == "completed"
     assert result["trace"]["grounding"] == "fallback_error"
     assert "数量" in result["answer"] and "1" in result["answer"]
+
+
+def test_identity_without_tools_answers_instead_of_failing(monkeypatch):
+    """身份没有任何工具时按通用问答作答并说明边界，不用整轮失败顶替。"""
+    result = _run(
+        monkeypatch,
+        _registry(("orch_a", _value_one)),
+        _ctx(set()),
+        router=_router(tools=["orch_a"]),
+        model=_Model(answer="这是通用回答"),
+    )
+    assert result["plan"] == []
+    assert "这是通用回答" in result["answer"]
+    assert "没有可用的数据查询权限" in result["answer"]
+    # 降级只调用一次回答模型，不额外规划、不调用工具。
+    assert len(result["trace"]["model_calls"]) == 1
+
+
+def test_plain_function_tool_contract_fills_query_from_question():
+    """普通函数工具按签名推断必填项，查询类参数直接复用用户原话。"""
+
+    async def plain_search(query: str, top_k: int = 5) -> dict:
+        return {"status": "ok", "query": query, "data": {"top_k": top_k}}
+
+    registry = _registry(("plain_search", plain_search))
+    contracts = tool_contracts(registry, {"plain_search"})
+    assert contracts["plain_search"]["required"] == ["query"]
+    plan = plan_from_tools(
+        ["plain_search"], registry=registry, allowed_tools={"plain_search"}, question="制度怎么规定"
+    )
+    assert plan.steps[0].arguments == {"query": "制度怎么规定"}
 
 
 # ─────────────────────────── 上下文工程 ───────────────────────────

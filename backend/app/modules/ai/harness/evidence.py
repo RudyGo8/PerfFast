@@ -422,7 +422,13 @@ class EvidenceBook:
             )
         return items
 
-    def render(self, question: str | None = None, *, include_sources: bool = True) -> str:
+    def render(
+        self,
+        question: str | None = None,
+        *,
+        include_sources: bool = True,
+        max_facts: int | None = None,
+    ) -> str:
         facts, seen, unavailable = [], set(), False
         for fact, claim in zip(self.items, self.claims(), strict=True):
             key = _fact_key(fact)
@@ -437,8 +443,14 @@ class EvidenceBook:
         terms = _question_terms(question)
         if question:
             facts.sort(key=lambda item: -_relevance(item, question, terms))
+        hidden = 0
+        if max_facts is not None and len(facts) > max_facts:
+            hidden = len(facts) - max_facts
+            facts = facts[:max_facts]
         lines = [format_fact(fact, include_sources=include_sources) for fact in facts]
         text = "已核验的事实：\n" + "\n".join(lines) if lines else "现有证据不足以展示可核验的事实。"
+        if hidden:
+            text += f"\n其余 {hidden} 项事实见证据清单。"
         if unavailable:
             text += "\n部分事实存在来源缺失、版本冲突或证据不一致，未展示确定数值。"
         conflicted = [item for item in self.items if item.evidence_id in self._conflicting_ids()]

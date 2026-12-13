@@ -23,11 +23,7 @@
               >
             </div>
           </div>
-          <ElAvatar
-            class="agent-thread__avatar"
-            :size="compact ? 24 : 32"
-            :src="user.info.avatar || undefined"
-          >
+          <ElAvatar class="agent-thread__avatar" :size="30" :src="user.info.avatar || undefined">
             {{ initial }}
           </ElAvatar>
         </div>
@@ -49,6 +45,8 @@
               "
               :compact="compact"
               :collapse-details="collapseDetails"
+              :focus-artifacts="focusArtifacts"
+              :question="message.question"
               :pending="message.pending"
               :evidence="message.evidence"
               :verification="message.verification"
@@ -94,7 +92,12 @@ import AgentResultRenderer from "./AgentResultRenderer.vue";
 import type { AgentScene } from "./context";
 import { sceneMeta } from "./scenes";
 
-const props = defineProps<{ scene: AgentScene; compact?: boolean; collapseDetails?: boolean }>();
+const props = defineProps<{
+  scene: AgentScene;
+  compact?: boolean;
+  collapseDetails?: boolean;
+  focusArtifacts?: boolean;
+}>();
 const emit = defineEmits<{ retry: [message: AgentChatMessage] }>();
 const store = useAgentStore();
 // 对话记录按入口场景隔离：这里只读写本入口自己的频道。
@@ -159,7 +162,7 @@ watch(
 
 <style scoped>
 .agent-chat__messages {
-  --avatar-size: 32px;
+  --avatar-size: 30px;
 
   flex: 1 1 auto;
   min-height: 0;
@@ -171,7 +174,7 @@ watch(
 }
 
 .agent-chat__messages.is-compact {
-  --avatar-size: 24px;
+  --avatar-size: 30px;
 
   padding: 10px 12px;
   scrollbar-gutter: auto;

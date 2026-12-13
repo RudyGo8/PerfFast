@@ -17,7 +17,7 @@
         :scene="scene"
         :state="loadError ? 'failed' : store.stateForScene(scene)"
       />
-      <span class="agent-ai-tip" aria-hidden="true">{{ launcherLabel }}</span>
+      <span class="agent-ai-tip" aria-hidden="true">{{ launcherTip }}</span>
     </button>
     <AsyncWindow
       v-if="opened"
@@ -28,7 +28,7 @@
       @minimize="minimize"
       @close="close"
     />
-    <p v-if="loadError" role="alert" class="agent-ai-load-error">AI 智能分析加载失败，请重试</p>
+    <p v-if="loadError" role="alert" class="agent-ai-load-error">AI 智汇加载失败，请重试</p>
   </template>
 </template>
 <script setup lang="ts">
@@ -87,6 +87,10 @@ const launcherLabel = computed(() => {
   const label = sceneMeta(props.scene).label;
   return minimized.value ? `恢复${label}` : label;
 });
+// Tooltip 保留具体功能说明；无障碍名称仍是外部入口名称。
+const launcherTip = computed(() =>
+  minimized.value ? `恢复${sceneMeta(props.scene).label}` : sceneMeta(props.scene).hint
+);
 const hasContext = computed(() => !!agentPageContext.page || !!agentPageContext.path);
 // 与 SopFast 一致：入口只出现在业务页。兜底上下文对所有路由都成立，
 // 因此壳层页（meta.shellRoute：首页、个人中心）与已有完整会话的问答页要显式排除。

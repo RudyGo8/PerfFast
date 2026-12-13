@@ -41,6 +41,19 @@ def test_page_hint_carries_period_and_scope() -> None:
     assert "不要重复询问周期" in hint
 
 
+def test_page_hint_carries_page_note() -> None:
+    hint = page_hint(
+        {
+            "page_context": {
+                "page": "ModulePerfDataQuality",
+                "page_note": "数据异常：数据证据缺失；异常对象：行政运营中心 / 签约验收指标-3",
+            }
+        }
+    )
+    assert "补充说明：数据异常：数据证据缺失" in hint
+    assert "行政运营中心" in hint
+
+
 def test_page_hint_without_period_does_not_claim_one() -> None:
     hint = page_hint({"page_context": {"page": "perf-index"}})
     assert "当前页面：perf-index" in hint

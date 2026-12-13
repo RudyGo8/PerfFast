@@ -166,6 +166,10 @@ export interface EvaluationSelfDraft {
 export interface EvaluationSelfDraftQuery extends EvaluationAiQuery {
   target_ids?: number[];
   semantic?: boolean;
+  /** 用户补充说明：仅作撰写线索，不新增事实 */
+  note?: string;
+  /** 单指标生成时覆盖页面未保存的实际完成值；不落库 */
+  actual_value?: string;
 }
 
 export interface EvaluationSelfBatchQuery extends EvaluationSelfDraftQuery {
@@ -297,7 +301,8 @@ export const PerfEvaluationAiAPI = {
       url: `${API_PATH}/self-draft`,
       method: "post",
       data: body,
-    });
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 
   selfBatch(body: EvaluationSelfBatchQuery) {

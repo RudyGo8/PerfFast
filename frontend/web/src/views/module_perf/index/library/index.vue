@@ -952,6 +952,10 @@ const tableWidth = computed(
   /* 正文 14px；表格字号在下方单独收窄 */
   font-size: var(--font-size-body);
 
+  /* 五个筛选字段收窄，让「批量诊断 / 导出台账 / 查询」与筛选保持同一行 */
+  --fa-filter-control-width: clamp(150px, 8vw, 170px);
+  --fa-filter-field-gap: 10px;
+
   /* 指标类型标签色（战略紫 / 财务绿 / 业务蓝 / 团队橙）+ 图标芯片浅底，深浅主题各取一档 */
   --library-strategy: #8b5cf6;
   --library-strategy-soft: #f3e8ff;

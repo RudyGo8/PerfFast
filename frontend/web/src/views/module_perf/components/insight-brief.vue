@@ -1,5 +1,5 @@
 <!--
-  工作台「AI 智能洞察」智能简报：结论先行，数据全部来自确定性统计与规则引擎。
+  工作台「智析 · 智能洞察」智能简报：结论先行，数据全部来自确定性统计与规则引擎。
   - 指标卡、核心洞察、重点风险、行动建议、推荐追问五段结构；
   - 「已确认事实」与「风险判断」分开展示，不把分析判断写成事实；
   - 行动建议与风险条目都可以直接发起 AI 追问或跳转对应业务页面。
@@ -102,13 +102,13 @@
         <h3 class="brief-section__title">{{ t("workbench.insight.sectionFollowUps") }}</h3>
         <div class="brief-followups">
           <button
-            v-for="(prompt, index) in followUps"
-            :key="index"
+            v-for="item in followUps"
+            :key="item.id"
             type="button"
             class="brief-followup"
-            @click="emit('ask', prompt)"
+            @click="emit('ask', item.prompt, { followup: 'insight', followup_id: item.id })"
           >
-            {{ prompt }}
+            {{ item.prompt }}
           </button>
         </div>
       </section>
@@ -143,7 +143,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  ask: [prompt: string];
+  ask: [prompt: string, context?: Record<string, unknown>];
   navigate: [route: string];
   retry: [];
 }>();
@@ -230,15 +230,17 @@ const insights = computed(() => {
   return list.slice(0, 4);
 });
 
-/** 推荐追问按当前数据缺口生成，没有对应数据的问题不出现。 */
+/** 推荐追问按当前数据缺口生成；id 供后端走确定性工具，不再重新识别意图。 */
 const followUps = computed(() => {
-  if (props.briefOnly) return [t("workbench.insight.followUpSummary")];
-  const list: string[] = [];
-  if ((props.risk?.summary.fail ?? 0) > 0) list.push(t("workbench.insight.followUpFail"));
-  if ((props.overview?.counts.missing ?? 0) > 0) list.push(t("workbench.insight.followUpMissing"));
+  if (props.briefOnly) return [{ id: "summary", prompt: t("workbench.insight.followUpSummary") }];
+  const list: { id: string; prompt: string }[] = [];
+  if ((props.risk?.summary.fail ?? 0) > 0)
+    list.push({ id: "fail", prompt: t("workbench.insight.followUpFail") });
+  if ((props.overview?.counts.missing ?? 0) > 0)
+    list.push({ id: "missing", prompt: t("workbench.insight.followUpMissing") });
   if ((props.overview?.achievement.below ?? 0) > 0)
-    list.push(t("workbench.insight.followUpTarget"));
-  if (!list.length) list.push(t("workbench.insight.followUpSummary"));
+    list.push({ id: "target", prompt: t("workbench.insight.followUpTarget") });
+  if (!list.length) list.push({ id: "summary", prompt: t("workbench.insight.followUpSummary") });
   return list.slice(0, 3);
 });
 
@@ -248,7 +250,14 @@ function hasRoute(name: string): boolean {
 
 function askRisk(item: AnalyticsRuleResult) {
   const period = props.periodName || t("workbench.noPeriod");
-  emit("ask", t("workbench.insight.askRiskPrompt", { name: item.name, period }));
+  // 提问保持简短；对象、已有证据与建议作为结构化上下文随请求发送，不在气泡里展开。
+  emit("ask", t("workbench.insight.askRiskPrompt", { name: item.name, period }), {
+    followup: "risk",
+    risk_name: item.name,
+    risk_object: item.object,
+    risk_facts: item.facts.slice(0, 3),
+    risk_suggestion: item.suggestion,
+  });
 }
 </script>
 

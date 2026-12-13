@@ -176,6 +176,7 @@ const hasContent = computed(
 
 const AGENT_LABEL: Record<string, string> = {
   manager: "智汇",
+  knowledge: "智识",
   index: "智标",
   contract: "智约",
   evaluation: "智评",

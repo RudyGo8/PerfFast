@@ -140,8 +140,8 @@
           {{ t("module_perf.contractTarget.fromStrategy") }}
         </ElButton>
         <ElButton :disabled="!deptId || !periodId" @click="aiPanel.visible = true">
-          <span class="mr-1.5 inline-block h-6 w-6 shrink-0"
-            ><AgentAvatar :state="assistantPanel?.avatarState" scene="embedded"
+          <span class="mr-1.5 inline-block h-[30px] w-[30px] shrink-0"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="contract"
           /></span>
           <span>{{ t("module_perf.contractTarget.aiAssistant") }}</span>
         </ElButton>

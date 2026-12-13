@@ -30,9 +30,10 @@
       class="insight-fab"
       type="primary"
       round
+      :title="t('module_perf.insightAi.openHint')"
       @click="insightVisible = true"
     >
-      <span class="mr-1.5 inline-block h-5 w-5 shrink-0"
+      <span class="mr-1.5 inline-block h-[30px] w-[30px] shrink-0"
         ><AgentAvatar :state="assistantPanel?.avatarState" scene="workbench"
       /></span>
       <span>{{ t("module_perf.insightAi.open") }}</span>

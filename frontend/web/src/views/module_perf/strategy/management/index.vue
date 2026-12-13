@@ -5,7 +5,7 @@
 -->
 <template>
   <div class="strategy-management strategy-page fa-full-height">
-    <!-- 顶部操作栏：左周期说明，右主操作与 AI 分析（对齐其他战略页紧凑顶栏） -->
+    <!-- 顶部操作栏：左周期说明，右主操作与 AI 智析（对齐其他战略页紧凑顶栏） -->
     <FaCard compact class="shrink-0">
       <div class="management-toolbar">
         <div class="management-toolbar__meta">
@@ -21,6 +21,7 @@
           <ElButton
             v-if="checkPerm('module_perf:review:query')"
             class="ai-btn"
+            :title="t('module_perf.insightAi.strategyHint')"
             @click="insightVisible = true"
           >
             <span class="ai-btn__avatar"
@@ -793,8 +794,8 @@ onMounted(async () => {
 .ai-btn__avatar {
   display: inline-block;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 
 .stats-grid {

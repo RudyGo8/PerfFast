@@ -158,6 +158,68 @@ def test_contract_tool_skips_status_facts_when_truncated(monkeypatch):
     assert [item["metric"] for item in payload["facts"]] == ["经营合约数量"]
 
 
+def test_risk_followup_rule_uses_page_scope_and_single_tool():
+    from app.modules.perf.ai_tools.rules import _decide_risk_followup, _match_risk_followup
+
+    context = {"page_context": {"followup": "risk", "period_code": "26H2", "dept_id": 5, "org_type": ""}}
+    assert _match_risk_followup("分析风险", [], context) is True
+    assert _match_risk_followup("分析风险", [], {"page_context": {}}) is False
+
+    decision = _decide_risk_followup("分析风险", [], context)
+    assert decision.tools == ["perf_analytics_risks"]
+    assert decision.parameters == {"period_code": "26H2", "dept_id": 5}
+    assert decision.complex_task is False
+
+
+def test_risk_answer_lists_checks_then_actions():
+    from types import SimpleNamespace
+
+    from app.modules.perf.ai_tools.analytics import _risk_answer
+
+    result = SimpleNamespace(
+        key_checks=["汇总结果校验异常：权重合计不等于 100%"],
+        results=[
+            SimpleNamespace(status="fail", suggestion="核对权重合计并重新提交"),
+            SimpleNamespace(status="warn", suggestion="补齐未评价部门"),
+            SimpleNamespace(status="pass", suggestion="这条不应出现"),
+        ],
+    )
+    answer = _risk_answer(result)
+    assert answer.startswith("- 汇总结果校验异常")
+    assert "核对权重合计并重新提交" in answer
+    assert "补齐未评价部门" in answer
+    assert "这条不应出现" not in answer
+
+
+def test_data_followup_rule_answers_from_page_context_without_tools():
+    from app.modules.perf.ai_tools.rules import _decide_data_followup, _match_data_followup
+
+    context = {"page_context": {"followup": "data", "page_note": "数据异常：数据证据缺失"}}
+    assert _match_data_followup("分析异常", [], context) is True
+    assert _match_data_followup("分析异常", [], {"page_context": {}}) is False
+
+    decision = _decide_data_followup("分析异常", [], context)
+    assert decision.intent == "general"
+    assert decision.tools == []
+    assert decision.complex_task is False
+
+
+def test_insight_followup_rule_maps_fixed_questions_to_single_tool():
+    from app.modules.perf.ai_tools.rules import _decide_insight_followup, _match_insight_followup
+
+    context = {"page_context": {"followup": "insight", "followup_id": "fail", "period_code": "26H2"}}
+    assert _match_insight_followup("有哪些风险", [], context) is True
+    assert _match_insight_followup("有哪些风险", [], {"page_context": {}}) is False
+
+    decision = _decide_insight_followup("有哪些风险", [], context)
+    assert decision.tools == ["perf_analytics_risks"]
+    assert decision.parameters == {"period_code": "26H2"}
+    assert decision.complex_task is False
+
+    summary = _decide_insight_followup("总结", [], {"page_context": {"followup": "insight", "followup_id": "summary"}})
+    assert summary.tools == ["perf_analytics_overview"]
+
+
 def test_resolve_scope_ignores_year_mistaken_for_period_code():
     # 模型把「2026 年度」写进 period_code 时，不能拿着 2026 去查周期，退回页面/当前周期。
     ctx = _context(filters={"period_code": "26H2"})

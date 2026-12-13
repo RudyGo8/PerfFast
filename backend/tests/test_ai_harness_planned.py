@@ -348,6 +348,16 @@ def test_evidence_render_can_hide_sources_and_prioritize_question():
     assert "依据" in default and "来源时点" in default
 
 
+def test_evidence_render_caps_facts_for_compact_answer():
+    book = EvidenceBook("t1")
+    for index in range(12):
+        book.add("t_lookup", _lookup_payload(value=index + 1, next_id=f"A{index}"))
+
+    text = book.render(include_sources=False, max_facts=10)
+    assert text.count("\n- ") == 10
+    assert "其余 2 项事实见证据清单" in text
+
+
 def test_evidence_rejects_value_mismatch():
     book = EvidenceBook("t1")
     evidence = book.add("t_lookup", _lookup_payload())[0]

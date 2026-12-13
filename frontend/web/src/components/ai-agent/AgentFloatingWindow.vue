@@ -14,7 +14,7 @@
         <span class="ai-head__avatar" aria-hidden="true"
           ><AgentAvatar :scene="scene" :state="store.stateForScene(scene)"
         /></span>
-        <h2 id="agent-ai-title">{{ sceneMeta(scene).label }}</h2>
+        <h2 id="agent-ai-title">{{ sceneMeta(scene).panelTitle }}</h2>
         <span class="ai-page">当前页面</span>
         <div class="ai-controls">
           <button type="button" aria-label="最小化" title="最小化" @click="emit('minimize')">

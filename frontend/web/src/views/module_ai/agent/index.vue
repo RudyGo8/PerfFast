@@ -172,11 +172,15 @@ onActivated(() => setAgentScene("assistant"));
 
 // 会话场景标签：页面/工作台等入口产生的会话与问答页共用同一列表，只做归类提示。
 const SCENE_LABELS: Record<string, string> = {
+  assistant: t("module_ai.agent.scene.assistant"),
   floating: t("module_ai.agent.scene.floating"),
   embedded: t("module_ai.agent.scene.embedded"),
   strategy: t("module_ai.agent.scene.strategy"),
   data: t("module_ai.agent.scene.data"),
   workbench: t("module_ai.agent.scene.workbench"),
+  index: t("module_ai.agent.scene.index"),
+  contract: t("module_ai.agent.scene.contract"),
+  evaluation: t("module_ai.agent.scene.evaluation"),
 };
 
 const store = useAgentStore();
@@ -566,8 +570,8 @@ onMounted(async () => {
   display: block;
   flex: none;
   align-self: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
 }
 
 .agent-head__titles h1 {

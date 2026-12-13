@@ -187,8 +187,8 @@
             <div class="ai-box-title">
               <span class="inline-flex items-center gap-1">
                 <AgentAvatar
-                  scene="embedded"
-                  :size="18"
+                  scene="evaluation"
+                  :size="30"
                   :state="requestState(aiLoading, aiFailed, !!aiReview)"
                 />
                 {{ t("module_perf.initialReview.aiTitle") }}</span

@@ -157,6 +157,14 @@ class EvaluationSelfDraftRequest(EvaluationAiQuery):
         default_factory=list, max_length=200, description="只生成这些合约指标明细；空表示全部"
     )
     semantic: bool = Field(default=False, description="是否追加一次模型润色（默认确定性模板）")
+    note: str = Field(
+        default="", max_length=500, description="用户补充说明：仅作撰写线索，不新增事实"
+    )
+    actual_value: str | None = Field(
+        default=None,
+        max_length=5000,
+        description="单指标生成时覆盖实际完成值（页面未保存的输入）；多指标时忽略",
+    )
 
 
 class EvaluationSelfDraftItem(BaseModel):

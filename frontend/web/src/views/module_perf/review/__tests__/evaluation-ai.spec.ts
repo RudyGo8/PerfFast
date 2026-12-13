@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { EvaluationSelfDraftItem } from "@/api/module_perf/evaluation-ai";
 import type { PerfSelfEvalItem } from "@/api/module_perf/review";
-import { applySuggestion, restoreSnapshot, snapshotDraft } from "../evaluation-ai";
+import {
+  applySuggestion,
+  preferredDraftText,
+  restoreSnapshot,
+  snapshotDraft,
+} from "../evaluation-ai";
 
 function row(): PerfSelfEvalItem {
   return {
@@ -44,6 +49,15 @@ describe("evaluation ai adoption", () => {
     restoreSnapshot(item, before);
     expect(item.completion_description).toBe("用户原说明");
     expect(item.next_quarter_plan).toBe("用户原计划");
+  });
+
+  it("prefers polished narrative and falls back to the deterministic draft", () => {
+    const item = suggestion();
+    expect(preferredDraftText(item)).toBe("实际完成值：96%；目标值：95%。");
+    item.narrative = "  实际完成 96%，高于目标 95%。  ";
+    expect(preferredDraftText(item)).toBe("实际完成 96%，高于目标 95%。");
+    item.narrative = "   ";
+    expect(preferredDraftText(item)).toBe("实际完成值：96%；目标值：95%。");
   });
 
   it("adopts both fields and keeps a snapshot before overwriting", () => {

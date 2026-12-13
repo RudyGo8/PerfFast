@@ -19,9 +19,10 @@
         <ElButton
           v-if="hasAuth('module_perf:data_quality:query')"
           plain
+          :title="t('module_perf.insightAi.openDataHint')"
           @click="insightVisible = true"
         >
-          <span class="mr-1.5 inline-block h-7 w-7 shrink-0"
+          <span class="mr-1.5 inline-block h-[30px] w-[30px] shrink-0"
             ><AgentAvatar :state="assistantPanel?.avatarState" scene="data"
           /></span>
           <span>{{ t("module_perf.insightAi.openData") }}</span>

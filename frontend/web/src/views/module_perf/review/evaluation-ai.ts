@@ -37,3 +37,8 @@ export function restoreSnapshot(row: PerfSelfEvalItem, snapshot: SelfEvalDraftSn
 export function suggestionHasUserContent(suggestion: EvaluationSelfDraftItem): boolean {
   return Boolean(suggestion.current_description?.trim());
 }
+
+/** 内嵌 AI 智评优先用模型润色文本，模型不可用时回退确定性事实草稿。 */
+export function preferredDraftText(suggestion: EvaluationSelfDraftItem): string {
+  return ((suggestion.narrative ?? "").trim() || suggestion.proposed_description).trim();
+}

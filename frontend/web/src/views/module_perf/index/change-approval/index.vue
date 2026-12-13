@@ -141,8 +141,8 @@
         <div class="ai-precheck">
           <div class="ai-precheck__title flex items-center gap-1">
             <AgentAvatar
-              scene="embedded"
-              :size="18"
+              scene="index"
+              :size="30"
               :state="requestState(aiPrecheck.loading, aiPrecheck.error, !!aiPrecheck.checked)"
             />
             {{ t("module_perf.index.change.aiPrecheckTitle") }}

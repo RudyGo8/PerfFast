@@ -299,7 +299,7 @@ const auraId = `agent-ai-aura-${uid}`;
   --agent-ai-light: var(--ai-avatar-embedded-light);
 }
 
-/* 策略管理 · AI 分析（科技蓝）与数据合集 · AI 数据诊断（智慧紫） */
+/* 智析（科技蓝）与智数（智慧紫） */
 .agent-ai-avatar.is-strategy {
   --agent-ai-deep: var(--ai-avatar-strategy-deep);
   --agent-ai-mid: var(--ai-avatar-strategy-mid);
@@ -310,6 +310,24 @@ const auraId = `agent-ai-aura-${uid}`;
   --agent-ai-deep: var(--ai-avatar-data-deep);
   --agent-ai-mid: var(--ai-avatar-data-mid);
   --agent-ai-light: var(--ai-avatar-data-light);
+}
+
+.agent-ai-avatar.is-index {
+  --agent-ai-deep: var(--ai-avatar-index-deep);
+  --agent-ai-mid: var(--ai-avatar-index-mid);
+  --agent-ai-light: var(--ai-avatar-index-light);
+}
+
+.agent-ai-avatar.is-contract {
+  --agent-ai-deep: var(--ai-avatar-contract-deep);
+  --agent-ai-mid: var(--ai-avatar-contract-mid);
+  --agent-ai-light: var(--ai-avatar-contract-light);
+}
+
+.agent-ai-avatar.is-evaluation {
+  --agent-ai-deep: var(--ai-avatar-evaluation-deep);
+  --agent-ai-mid: var(--ai-avatar-evaluation-mid);
+  --agent-ai-light: var(--ai-avatar-evaluation-light);
 }
 
 :global(html.dark .agent-ai-avatar) {

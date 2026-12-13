@@ -527,7 +527,9 @@ export const useAgentStore = defineStore("agentStore", () => {
     try {
       await ensureIdentity();
       if (!isCurrent()) return;
-      if (!state.sessionId) await createSession(scene, "", extraContext);
+      // 一次性上下文（如风险追问标记）只服务本轮请求，不写入新会话的 page_context；
+      // 否则后续无关提问会一直继承 followup 标记。
+      if (!state.sessionId) await createSession(scene, "");
     } catch {
       setupFailed = true;
     }

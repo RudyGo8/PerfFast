@@ -228,7 +228,7 @@
       </template>
     </FaSummaryBar>
 
-    <FaDrawer v-model="proofVisible" :title="proofTitle" size="520px" @close="proofVisible = false">
+    <FaDrawer v-model="proofVisible" :title="proofTitle" size="520px" @close="closeProof">
       <div v-if="selectedRow" class="proof-drawer">
         <div class="form-group">
           <label>{{ t("module_perf.selfEvaluation.col.target") }}</label>
@@ -257,6 +257,57 @@
             :disabled="!proofEditable || !fieldEditable('selfEvalDesc')"
             :placeholder="t('module_perf.selfEvaluation.proofPlaceholder')"
           />
+        </div>
+        <div v-if="canAiDraft" class="self-ai">
+          <div class="self-ai__head">
+            <span class="self-ai__title">
+              {{ t("module_perf.selfEvaluation.ai.title") }}
+              <FaInfoTip :content="t('module_perf.selfEvaluation.ai.hint')" />
+            </span>
+          </div>
+          <div class="self-ai__bar">
+            <span class="self-ai__avatar">
+              <AgentAvatar scene="evaluation" :state="aiAvatarState" />
+            </span>
+            <ElInput
+              v-model="aiNote"
+              :disabled="aiLoading"
+              :placeholder="t('module_perf.selfEvaluation.ai.notePlaceholder')"
+              maxlength="500"
+              clearable
+              @keydown.enter.stop.prevent="generateAiDraft"
+            />
+            <ElButton
+              color="var(--ai-avatar-evaluation-deep)"
+              :loading="aiLoading"
+              :disabled="!canAiDraft || aiLoading"
+              @click="generateAiDraft"
+            >
+              {{ t("module_perf.selfEvaluation.ai.generate") }}
+            </ElButton>
+          </div>
+          <ElAlert
+            v-if="aiError"
+            class="mt-2"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="aiError"
+          />
+          <ElAlert
+            v-if="aiNotice"
+            class="mt-2"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="aiNotice"
+          />
+          <div v-if="aiSnapshot !== null" class="self-ai__undo">
+            <span>{{ t("module_perf.selfEvaluation.ai.filled") }}</span>
+            <ElButton link type="primary" size="small" @click="undoAiDraft">
+              {{ t("module_perf.selfEvaluation.ai.undo") }}
+            </ElButton>
+          </div>
         </div>
         <div class="form-group">
           <label>{{ t("module_perf.selfEvaluation.attachments") }}</label>
@@ -377,6 +428,9 @@ defineOptions({
   inheritAttrs: false,
 });
 
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import type { AxiosResponse } from "axios";
 import { ArrowDown, Document } from "@element-plus/icons-vue";
 import type { UploadRequestOptions } from "element-plus";
@@ -392,8 +446,14 @@ import PerfReviewAPI, {
   type SelfEvalRecordStatus,
 } from "@/api/module_perf/review";
 import FaDrawer from "@/components/modal/fa-drawer/index.vue";
+import FaInfoTip from "@/components/display/fa-info-tip/index.vue";
+import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
+import { requestState } from "@/components/ai-agent/state";
 import { useReviewOptions } from "../useReviewOptions";
+import { preferredDraftText } from "../evaluation-ai";
 import { useAgentBusinessContext } from "@/components/ai-agent/context";
+import { confirmAction } from "@/hooks/core/useConfirm";
+import PerfEvaluationAiAPI from "@/api/module_perf/evaluation-ai";
 
 type UploadType = "finance" | "hrbp" | "assistant";
 type RoleView = "admin" | "partyB" | "assistant" | "finance" | "hrbp" | "ops" | "readonly";
@@ -466,6 +526,101 @@ const proofTitle = computed(() =>
     ? `${selectedRow.value.index_code || "—"} · ${selectedRow.value.index_name}`
     : t("module_perf.selfEvaluation.proofTitle")
 );
+
+// AI 智评：只填充当前本地表单，不保存、不提交、不修改评分。
+const aiNote = ref("");
+const aiLoading = ref(false);
+const aiError = ref("");
+const aiNotice = ref("");
+const aiSnapshot = ref<string | null>(null);
+const canAiDraft = computed(
+  () =>
+    proofEditable.value &&
+    fieldEditable("selfEvalDesc") &&
+    Boolean(periodCode.value) &&
+    Boolean(deptId.value)
+);
+const aiAvatarState = computed(() =>
+  requestState(aiLoading.value, Boolean(aiError.value), aiSnapshot.value !== null)
+);
+
+function resetAiDraft() {
+  aiNote.value = "";
+  aiError.value = "";
+  aiNotice.value = "";
+  aiSnapshot.value = null;
+}
+
+async function generateAiDraft() {
+  const row = selectedRow.value;
+  if (!row || aiLoading.value || !canAiDraft.value) return;
+  if ((row.completion_description ?? "").trim()) {
+    try {
+      await confirmAction(t("module_perf.selfEvaluation.ai.overwriteConfirm"));
+    } catch {
+      return;
+    }
+  }
+  aiLoading.value = true;
+  aiError.value = "";
+  aiNotice.value = "";
+  const targetId = row.contract_target_id;
+  try {
+    const response = await PerfEvaluationAiAPI.selfDraft({
+      period_code: periodCode.value,
+      dept_id: Number(deptId.value),
+      target_ids: targetId != null ? [targetId] : undefined,
+      semantic: true,
+      note: aiNote.value.trim(),
+      // 页面未保存的实际值是本次填报现状；后端只用于本次草稿，不落库。
+      actual_value: targetId != null ? (row.actual_value ?? "") : undefined,
+    });
+    if (selectedRow.value !== row || !proofVisible.value) return;
+    const result = response.data.data;
+    const suggestion =
+      targetId != null
+        ? result.items.find((item) => item.contract_target_id === targetId)
+        : result.items.find((item) => item.index_name === row.index_name);
+    if (!suggestion) throw new Error(t("module_perf.selfEvaluation.ai.noDraft"));
+    if (suggestion.missing.includes("实际完成值")) {
+      aiError.value = t("module_perf.selfEvaluation.ai.missingActual");
+      return;
+    }
+    const text = preferredDraftText(suggestion);
+    if (!text) throw new Error(t("module_perf.selfEvaluation.ai.noDraft"));
+    aiSnapshot.value = row.completion_description ?? "";
+    row.completion_description = text;
+    // 缺失项用页内可操作提示，避免与后端汇总提示重复。
+    const notices = result.warnings.filter((warning) => !warning.startsWith("部分指标缺少"));
+    if (suggestion.missing.includes("目标值")) {
+      notices.push(t("module_perf.selfEvaluation.ai.missingTarget"));
+    }
+    if (suggestion.missing.includes("数据证据")) {
+      notices.push(t("module_perf.selfEvaluation.ai.missingEvidence"));
+    } else if (suggestion.evidence_status === "pending") {
+      notices.push(t("module_perf.selfEvaluation.ai.evidencePending"));
+    } else if (suggestion.evidence_status === "conflict") {
+      notices.push(t("module_perf.selfEvaluation.ai.evidenceConflict"));
+    }
+    aiNotice.value = [...new Set(notices)].join("；");
+    ElMessage.success(t("module_perf.selfEvaluation.ai.filled"));
+  } catch (exc: any) {
+    if (selectedRow.value === row) {
+      aiError.value = exc?.message || t("module_perf.selfEvaluation.ai.generateFailed");
+    }
+  } finally {
+    aiLoading.value = false;
+  }
+}
+
+function undoAiDraft() {
+  const row = selectedRow.value;
+  if (!row || aiSnapshot.value === null) return;
+  row.completion_description = aiSnapshot.value;
+  aiSnapshot.value = null;
+  aiNotice.value = "";
+  ElMessage.success(t("module_perf.selfEvaluation.ai.undoDone"));
+}
 
 const progress = computed(() => {
   const source = data.value?.progress;
@@ -740,6 +895,12 @@ function deptLabel(dept: PerfReviewDeptOption) {
 function openProof(row: PerfSelfEvalItem) {
   selectedRow.value = row;
   proofVisible.value = true;
+  resetAiDraft();
+}
+
+function closeProof() {
+  proofVisible.value = false;
+  resetAiDraft();
 }
 
 function removeAttachment(row: PerfSelfEvalItem, index: number) {
@@ -1074,6 +1235,68 @@ tr.row-locked td {
 
 .proof-drawer .form-group {
   margin-bottom: 14px;
+}
+
+.self-ai {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  color: color-mix(in srgb, var(--ai-avatar-evaluation-deep) 75%, var(--el-text-color-primary));
+  background: color-mix(in srgb, var(--ai-avatar-evaluation-deep) 6%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, var(--ai-avatar-evaluation-deep) 32%, var(--el-bg-color));
+  border-radius: 8px;
+}
+
+.self-ai__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.self-ai__title {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: var(--font-size-data);
+  font-weight: 500;
+}
+
+.self-ai__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.self-ai__bar :deep(.el-input) {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.self-ai__bar :deep(.el-input__wrapper) {
+  min-height: 40px;
+}
+
+.self-ai__bar :deep(.el-button) {
+  flex-shrink: 0;
+  height: 40px;
+}
+
+.self-ai__avatar {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.self-ai__undo {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 6px;
+  font-size: var(--font-size-caption);
+  color: var(--el-text-color-secondary);
 }
 
 .proof-drawer label {

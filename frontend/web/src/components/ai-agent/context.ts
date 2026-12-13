@@ -10,7 +10,16 @@ import { useI18n } from "vue-i18n";
  * 入口场景：完整问答页 / 全局悬浮 / 工作台 / 业务页内嵌 / 策略分析 / 数据诊断。
  * 只用于会话归类、引导与头像配色，不参与任何授权判定（授权始终按登录会话在后端重新计算）。
  */
-export type AgentScene = "assistant" | "floating" | "workbench" | "embedded" | "strategy" | "data";
+export type AgentScene =
+  | "assistant"
+  | "floating"
+  | "workbench"
+  | "embedded"
+  | "strategy"
+  | "data"
+  | "index"
+  | "contract"
+  | "evaluation";
 
 export interface AgentPageContext {
   page?: string;

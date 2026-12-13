@@ -103,6 +103,9 @@ const props = withDefaults(
     evidenceOnly?: boolean;
     /** 完整证据默认折叠：工作台洞察等对话入口先给结论，明细按需展开 */
     collapseDetails?: boolean;
+    /** 按本轮问题挑选结构化产物：只留有助回答的卡片/表格/图表 */
+    focusArtifacts?: boolean;
+    question?: string;
     pending?: boolean;
     evidence?: AgentEvidenceItem[];
     verification?: AgentEvidenceItem[];
@@ -113,6 +116,8 @@ const props = withDefaults(
     compact: false,
     evidenceOnly: false,
     collapseDetails: false,
+    focusArtifacts: false,
+    question: "",
     evidence: () => [],
     verification: () => [],
     knowledge: () => [],
@@ -126,9 +131,41 @@ const items = computed(() => {
     ? rows.filter((item) => item.verification_status === "verified" && !item.conflicting)
     : rows;
 });
-const artifacts = computed(() =>
-  props.pending ? props.artifacts.filter((item) => item.status === "verified") : props.artifacts
-);
+const TREND_QUESTION = /趋势|变化|走势|环比|同比|对比|分布/;
+const RISK_QUESTION = /风险|异常|问题|缺口|校验|失败/;
+
+/** 洞察对话按问题裁掉无关产物：图表只在问趋势时出现，风险卡片只在问风险时出现，同类只留一张。 */
+function pickArtifacts(list: AgentArtifact[], question: string): AgentArtifact[] {
+  const picks: AgentArtifact[] = [];
+  const seen = new Set<string>();
+  for (const artifact of list) {
+    if (artifact.type === "line_chart" || artifact.type === "bar_chart") {
+      if (!TREND_QUESTION.test(question) || seen.has("chart")) continue;
+      seen.add("chart");
+    } else if (artifact.type === "checklist") {
+      if (!RISK_QUESTION.test(question)) continue;
+      const key = `checklist:${artifact.title}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    } else if (artifact.type === "evidence_list") {
+      if (seen.has("evidence_list")) continue;
+      seen.add("evidence_list");
+    } else if (artifact.type === "metric_cards" || artifact.type === "table") {
+      if (seen.has(artifact.type)) continue;
+      seen.add(artifact.type);
+    }
+    picks.push(artifact);
+    if (picks.length >= 4) break;
+  }
+  return picks;
+}
+
+const artifacts = computed(() => {
+  const list = props.pending
+    ? props.artifacts.filter((item) => item.status === "verified")
+    : props.artifacts;
+  return props.focusArtifacts ? pickArtifacts(list, props.question) : list;
+});
 const citations = computed(() =>
   props.knowledge.filter(
     (item) =>

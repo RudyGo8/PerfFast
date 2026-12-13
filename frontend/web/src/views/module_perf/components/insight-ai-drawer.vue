@@ -1,6 +1,6 @@
 <!--
   P9 智析 / 智数统一抽屉：概览、趋势、贡献、风险、报告；数据质量、覆盖、需求建议。
-  variant="insight" 时为工作台「AI 智能洞察」：智能简报 + 深度分析两级导航，底部固定追问。
+  variant="insight" 时为工作台「智析 · 智能洞察」：智能简报 + 深度分析两级导航，底部固定追问。
   - 默认收起，打开后才请求；不阻塞页面首屏与业务接口；
   - 所有数字来自服务端确定性统计，AI 建议与正式数据分开展示；
   - 报告支持复制/导出 Markdown，不重复建设报告设计器（工作台洞察改为对话中按需生成）。
@@ -52,12 +52,14 @@
     </template>
     <template v-else #header="{ titleId, titleClass }">
       <div class="flex items-center gap-2">
-        <span class="h-7 w-7 shrink-0"><AgentAvatar :state="avatarState" :scene="scene" /></span>
+        <span class="h-[30px] w-[30px] shrink-0"
+          ><AgentAvatar :state="avatarState" :scene="scene"
+        /></span>
         <span :id="titleId" :class="titleClass">{{ drawerTitle }}</span>
       </div>
     </template>
 
-    <div class="insight-shell">
+    <div class="insight-shell" :class="{ 'is-data': mode === 'data' }">
       <!-- 一级：智能简报 / 深度分析；二级：四项分析能力 -->
       <div v-if="insightMode" class="insight-nav">
         <div class="insight-nav__level" role="tablist">
@@ -96,16 +98,23 @@
         </div>
       </div>
 
-      <div class="insight-content" :class="{ 'is-scroll': insightMode || canChat }">
+      <div
+        ref="contentRef"
+        class="insight-content"
+        :class="{ 'is-scroll': insightMode || canChat }"
+      >
         <div v-if="!insightMode" class="mb-3 flex flex-wrap items-center gap-2">
           <ElTag v-if="scope" type="info">{{ scope.period_code }}</ElTag>
           <ElTag v-if="scope?.dept_name">{{ scope.dept_name }}</ElTag>
           <ElTag v-if="scope?.field_restricted" type="warning" effect="plain">
             {{ t("module_perf.insightAi.restricted") }}
           </ElTag>
-          <span v-if="scope" class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.insightAi.dataVersion", { value: scope.data_version }) }} ·
-            {{ scope.rule_version }}
+          <span
+            v-if="scope"
+            class="text-xs text-(--el-text-color-secondary)"
+            :title="`${t('module_perf.insightAi.dataVersion', { value: scope.data_version })} · ${scope.rule_version}`"
+          >
+            {{ t("module_perf.insightAi.snapshotReady") }}
           </span>
           <ElButton class="ml-auto" size="small" :loading="loading === 'refresh'" @click="refresh">
             {{ t("module_perf.insightAi.refresh") }}
@@ -706,17 +715,25 @@
                 :description="t('module_perf.insightAi.empty')"
               />
               <template v-else>
-                <div class="mb-3 grid grid-cols-2 gap-2 md:grid-cols-3">
-                  <FaCard compact v-for="item in quality.dimensions" :key="item.code">
-                    <div class="flex items-center justify-between">
-                      <span class="insight-label">{{ item.name }}</span>
+                <div class="quality-dims mb-3 grid grid-cols-2 gap-2 md:grid-cols-3">
+                  <FaCard
+                    v-for="item in quality.dimensions"
+                    :key="item.code"
+                    compact
+                    class="quality-dim"
+                  >
+                    <div class="quality-dim__head">
+                      <span class="quality-dim__name">{{ item.name }}</span>
                       <ElTag size="small" :type="ruleTagType(item.status)">{{
                         t(`module_perf.insightAi.risk.${item.status}`)
                       }}</ElTag>
                     </div>
-                    <div class="mt-1 text-xs text-(--el-text-color-secondary)">
-                      <div v-for="(fact, i) in item.facts" :key="i">{{ fact }}</div>
+                    <div class="quality-dim__count" :class="{ 'is-clear': !item.findings }">
+                      {{ t("module_perf.insightAi.quality.count", { count: item.findings }) }}
                     </div>
+                    <p class="quality-dim__hint" :title="qualityHint(item)">
+                      {{ qualityHint(item) }}
+                    </p>
                   </FaCard>
                 </div>
                 <FaTable
@@ -728,14 +745,18 @@
                   border
                   max-height="420"
                 >
-                  <ElTableColumn :label="t('module_perf.insightAi.risk.fact')" min-width="150">
+                  <ElTableColumn
+                    :label="t('module_perf.insightAi.quality.finding')"
+                    min-width="160"
+                  >
                     <template #default="{ row }">
-                      <FaInfoTip :content="row.code"
-                        ><span>{{ row.name || row.code }}</span></FaInfoTip
-                      >
+                      <div class="quality-finding">
+                        <span>{{ qualityFindingLabel(row as DataQualityFinding) }}</span>
+                        <small>{{ qualityDimensionLabel(row.dimension) }}</small>
+                      </div>
                     </template>
                   </ElTableColumn>
-                  <ElTableColumn :label="t('module_perf.insightAi.quality.severity')" width="90">
+                  <ElTableColumn :label="t('module_perf.insightAi.quality.severity')" width="80">
                     <template #default="{ row }">
                       <ElTag
                         size="small"
@@ -752,23 +773,42 @@
                     </template>
                   </ElTableColumn>
                   <ElTableColumn
-                    prop="object"
                     :label="t('module_perf.insightAi.quality.object')"
-                    min-width="140"
+                    min-width="150"
                     show-overflow-tooltip
-                  />
+                  >
+                    <template #default="{ row }">{{ qualityObjectText(row.object) }}</template>
+                  </ElTableColumn>
                   <ElTableColumn
-                    prop="detail"
                     :label="t('module_perf.insightAi.quality.detail')"
                     min-width="200"
                     show-overflow-tooltip
-                  />
+                  >
+                    <template #default="{ row }">{{ qualityDetailText(row.detail) }}</template>
+                  </ElTableColumn>
                   <ElTableColumn
                     prop="suggestion"
                     :label="t('module_perf.insightAi.quality.suggestion')"
                     min-width="180"
                     show-overflow-tooltip
                   />
+                  <ElTableColumn
+                    :label="t('module_perf.insightAi.quality.action')"
+                    width="80"
+                    align="center"
+                    fixed="right"
+                  >
+                    <template #default="{ row }">
+                      <ElButton
+                        link
+                        size="small"
+                        class="quality-ask"
+                        @click="askQuality(row as DataQualityFinding)"
+                      >
+                        {{ t("module_perf.insightAi.quality.ask") }}
+                      </ElButton>
+                    </template>
+                  </ElTableColumn>
                 </FaTable>
               </template>
             </ElTabPane>
@@ -842,10 +882,13 @@
                     </template>
                   </ElTableColumn>
                   <ElTableColumn
-                    prop="match_method"
                     :label="t('module_perf.insightAi.coverage.matchMethod')"
                     width="110"
-                  />
+                  >
+                    <template #default="{ row }">{{
+                      coverageMatchLabel(row.match_method)
+                    }}</template>
+                  </ElTableColumn>
                   <ElTableColumn :label="t('module_perf.insightAi.coverage.demandIds')" width="110">
                     <template #default="{ row }">
                       {{
@@ -977,16 +1020,12 @@
                       :label="t('module_perf.insightAi.demand.provider')"
                       width="110"
                     />
-                    <ElTableColumn
-                      prop="status"
-                      :label="t('module_perf.insightAi.coverage.status')"
-                      width="100"
-                    />
-                    <ElTableColumn
-                      prop="deadline"
-                      :label="t('module_perf.insightAi.demand.deadline')"
-                      width="150"
-                    />
+                    <ElTableColumn :label="t('module_perf.insightAi.coverage.status')" width="100">
+                      <template #default="{ row }">{{ demandStatusLabel(row.status) }}</template>
+                    </ElTableColumn>
+                    <ElTableColumn :label="t('module_perf.insightAi.demand.deadline')" width="150">
+                      <template #default="{ row }">{{ deadlineText(row.deadline) }}</template>
+                    </ElTableColumn>
                     <ElTableColumn :label="t('module_perf.insightAi.demand.kind')" width="110">
                       <template #default="{ row }">
                         <ElTag size="small" :type="row.kind === 'overdue' ? 'danger' : 'warning'">
@@ -1008,12 +1047,14 @@
         </ElTabs>
       </div>
 
-      <!-- 底部固定提问区：复用 AgentChatCore 的 SSE / Trace / Artifact / 会话体系 -->
-      <div v-if="canChat" class="insight-chat">
+      <!-- 底部固定提问区：复用 AgentChatCore 的 SSE / Trace / Artifact / 会话体系。
+           深度分析页签把空间让给分析内容，这里只隐藏不卸载：会话、SSE 与滚动位置都保留 -->
+      <div v-if="canChat" v-show="!insightMode || tab === 'brief'" class="insight-chat">
         <AgentChatCore
           ref="chatRef"
           compact
           :collapse-details="insightMode"
+          :focus-artifacts="insightMode"
           :placeholder="t('workbench.insight.askPlaceholder')"
           :scene="chatScene"
           :context="chatContext"
@@ -1045,6 +1086,8 @@ import PerfAnalyticsAiAPI, {
   type AnalyticsTrend,
   type Coverage,
   type DataQuality,
+  type DataQualityDimension,
+  type DataQualityFinding,
   type DemandSuggestion,
 } from "@/api/module_perf/analytics-ai";
 import {
@@ -1066,7 +1109,7 @@ const props = withDefaults(
     periodCode?: string;
     deptId?: number;
     orgType?: string;
-    /** insight：工作台「AI 智能洞察」；analytics：业务页通用的智析 / 智数抽屉 */
+    /** insight：工作台「智析 · 智能洞察」；analytics：业务页通用的智析 / 智数抽屉 */
     variant?: "analytics" | "insight";
     periodName?: string;
     /** 工作台 KPI：合约签约率，缺省时简报指标卡显示占位符 */
@@ -1108,13 +1151,12 @@ const chatContext = computed(() => ({
   ...props.agentContext,
   scene: chatScene.value,
 }));
-const drawerTitle = computed(() =>
-  insightMode.value
-    ? t("workbench.insight.title")
-    : mode.value === "data"
-      ? t("module_perf.insightAi.dataTitle")
-      : t("module_perf.insightAi.title")
-);
+const drawerTitle = computed(() => {
+  if (insightMode.value) return t("workbench.insight.title");
+  if (mode.value === "data") return t("module_perf.insightAi.dataTitle");
+  if (props.scene === "strategy") return t("module_perf.insightAi.strategyTitle");
+  return t("module_perf.insightAi.title");
+});
 const headerSubtitle = computed(
   () => `${props.periodName || t("workbench.noPeriod")} · ${t("workbench.currentPeriod")}`
 );
@@ -1133,6 +1175,7 @@ const loading = ref<"" | "refresh" | "report" | "brief">("");
 const failed = ref(false);
 const briefFailed = ref(false);
 const chatRef = ref<InstanceType<typeof AgentChatCore> | null>(null);
+const contentRef = ref<HTMLElement | null>(null);
 
 const scope = ref<AnalyticsScope | null>(null);
 const agent = useAgentStore();
@@ -1314,6 +1357,8 @@ async function onTabChange(name: string | number) {
   const key = String(name);
   failed.value = false;
   if (key !== "brief") lastDeepTab.value = key;
+  // 新的分析内容从顶部读起，不沿用上一页签的滚动位置。
+  if (contentRef.value) contentRef.value.scrollTop = 0;
   try {
     await loadTab(key);
   } catch {
@@ -1385,13 +1430,150 @@ function askRisk(item: {
     item.location ? `证据位置：${item.location}` : "",
     item.suggestion ? `已有建议：${item.suggestion}` : "",
   ].filter(Boolean);
-  ask(parts.join("。") + "。请按当前范围核对后再下结论。");
+  ask(parts.join("。") + "。请按当前范围核对后再下结论。", { followup: "risk" });
 }
 
 /** 从风险条目或推荐追问直接发起关联追问，复用抽屉内的同一会话。 */
-function ask(prompt: string) {
+function ask(prompt: string, context?: Record<string, unknown>) {
   if (!prompt) return;
-  void chatRef.value?.ask(prompt);
+  // 深度分析不展示对话区：先把会话所在的简报页签切回来，避免问题投进看不见的区域。
+  if (insightMode.value && tab.value !== "brief") selectTab("brief");
+  void chatRef.value?.ask(prompt, context);
+}
+
+const QUALITY_DIMENSION_FALLBACK: Record<string, string> = {
+  completeness: "完整性",
+  uniqueness: "唯一性",
+  consistency: "一致性",
+  timeliness: "时效性",
+  validity: "有效性",
+  traceability: "可追溯性",
+};
+
+const QUALITY_STATUS_TEXT: Record<string, string> = {
+  pending_review: "待初审",
+  pending_emt: "待分管EMT审批",
+  pending_coo: "待COO审批",
+  pending_ceo: "待CEO审批",
+  ceo_approved: "已审批通过",
+  rejected: "已驳回",
+  unsigned: "未签约",
+  sign_initiated: "发起签约",
+  party_b_signed: "乙方已签",
+  both_signed: "双方已签",
+  sign_rejected: "签约驳回",
+};
+
+const ISO_TIME = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/g;
+
+function qualityDimensionLabel(code: string) {
+  return (
+    quality.value?.dimensions.find((item) => item.code === code)?.name ||
+    QUALITY_DIMENSION_FALLBACK[code] ||
+    ""
+  );
+}
+
+/** 异常编码沿用数据中心的规则文案；未知编码不把内部标识直接展示给用户。 */
+function qualityRuleLabel(code: string) {
+  const key = `module_perf.dataCenter.rules.${code}`;
+  const label = t(key);
+  return label === key ? "" : label;
+}
+
+function qualityFindingLabel(row: DataQualityFinding) {
+  const dimension = qualityDimensionLabel(row.dimension);
+  return (
+    qualityRuleLabel(row.code) ||
+    (row.name && row.name !== row.code ? row.name : "") ||
+    (dimension ? `${dimension}异常` : "数据质量问题")
+  );
+}
+
+function qualityHumanize(text: string) {
+  return Object.entries(QUALITY_STATUS_TEXT).reduce(
+    (acc, [code, label]) => acc.split(code).join(label),
+    text
+  );
+}
+
+/** 技术对象串 → 业务说法：合约 #271 · 待审批；有名称时不再展示内部数字 ID。 */
+function qualityObjectText(raw: string) {
+  if (!raw) return "—";
+  const text = raw
+    .replace(/contract#(\d+)\s+([^·]+?)\s*·\s*/g, (_, id, dept) => {
+      const name = String(dept).trim();
+      return `合约 #${id}${/^\d+$/.test(name) ? "" : `（${name}）`} · `;
+    })
+    .replace(/\bdept#(\d+)\s*(.*)$/g, (_, id, name) => `部门 ${String(name).trim() || `#${id}`}`)
+    .replace(/\bindex#(\d+)\s*(.*)$/g, (_, id, name) => `指标 ${String(name).trim() || `#${id}`}`)
+    .replace(
+      /\bperf_summary#(\d+)\s*(.*)$/g,
+      (_, id, name) => `绩效汇总 ${String(name).trim() || `#${id}`}`
+    )
+    .replace(/\bdomain#feishu_org\s*/g, "")
+    .replace(/\bbatch#\S+.*$/g, "同步批次");
+  return qualityHumanize(text).replace(/\s+/g, " ").trim() || "—";
+}
+
+function qualityDateTime(value: string) {
+  return value.replace(ISO_TIME, "$1 $2");
+}
+
+function qualityDetailText(detail: string) {
+  return qualityHumanize(qualityDateTime(detail || "")).replace(/批次\s*sync_\d+/g, "本次同步批次");
+}
+
+/** 维度卡片只给一句短说明：优先第一条同类异常，详情统一看下方表格。 */
+function qualityHint(item: DataQualityDimension) {
+  if (!item.findings) return t("module_perf.insightAi.quality.noFinding");
+  const row = quality.value?.findings.find((finding) => finding.dimension === item.code);
+  if (!row) return qualityDimensionLabel(item.code);
+  const label = qualityFindingLabel(row);
+  const object = qualityObjectText(row.object);
+  return object && !label.includes(object) ? `${label}：${object}` : label;
+}
+
+/** 异常一行问 AI：问题保持简短，诊断结果作为上下文发送，避免重复查数。 */
+function askQuality(row: DataQualityFinding) {
+  const current = quality.value?.scope;
+  const label = qualityFindingLabel(row);
+  const note = [
+    `数据异常：${label}`,
+    qualityDimensionLabel(row.dimension) ? `所属维度：${qualityDimensionLabel(row.dimension)}` : "",
+    `异常对象：${qualityObjectText(row.object)}`,
+    row.detail ? `异常现象：${qualityDetailText(row.detail)}` : "",
+    row.suggestion ? `已有建议：${row.suggestion}` : "",
+    current?.period_code ? `考核周期：${current.period_code}` : "",
+    current?.dept_name ? `部门范围：${current.dept_name}` : "",
+    "回答要求：用 3 条要点分别说明原因、影响范围、处理建议，总共不超过 150 字；不编造未提供的数据。",
+  ]
+    .filter(Boolean)
+    .join("；")
+    .slice(0, 900);
+  ask(`分析「${label}」异常的原因、影响范围和处理建议。`, {
+    followup: "data",
+    page_note: note,
+    ...(current?.period_code ? { period_code: current.period_code } : {}),
+    ...(current?.dept_id ? { dept_id: current.dept_id } : {}),
+  });
+}
+
+function coverageMatchLabel(value: string) {
+  const key = `module_perf.insightAi.coverage.matchMethods.${value}`;
+  const label = t(key);
+  return label === key ? "—" : label;
+}
+
+function demandStatusLabel(value: string) {
+  if (!value) return "—";
+  const key = `module_perf.demand.status.${value}`;
+  const label = t(key);
+  return label === key ? value : label;
+}
+
+function deadlineText(value: string) {
+  return value ? qualityDateTime(value) : "—";
 }
 
 function navigate(routeName: string) {
@@ -1480,7 +1662,111 @@ watch(
   border-radius: 6px;
 }
 
-/* ==================== 工作台「AI 智能洞察」 ==================== */
+/* ==================== 智数 · 数据智能 ==================== */
+
+/* 六维卡片：只留状态、问题数与一句说明，详细依据看下方表格 */
+.quality-dim {
+  --quality-accent: var(--ai-avatar-data-deep);
+}
+
+.quality-dim__head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.quality-dim__name {
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-medium);
+  color: var(--el-text-color-primary);
+}
+
+.quality-dim__count {
+  margin-top: 6px;
+  font-size: var(--font-size-data);
+  font-weight: var(--font-weight-semibold);
+  color: var(--quality-accent);
+}
+
+.quality-dim__count.is-clear {
+  font-weight: var(--font-weight-regular);
+  color: var(--el-text-color-placeholder);
+}
+
+.quality-dim__hint {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  -webkit-box-orient: vertical;
+}
+
+.quality-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quality-finding span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quality-finding small {
+  font-size: var(--font-size-caption);
+  color: var(--el-text-color-placeholder);
+}
+
+.quality-ask {
+  font-weight: var(--font-weight-medium);
+  color: var(--ai-avatar-data-deep);
+}
+
+.quality-ask:hover {
+  color: color-mix(in srgb, var(--ai-avatar-data-deep) 82%, var(--el-text-color-primary));
+}
+
+/* 智数与对话使用同一档表格字号 */
+.insight-shell.is-data .insight-content :deep(.el-table) {
+  font-size: var(--font-size-data);
+}
+
+.insight-shell.is-data .insight-content :deep(th.el-table__cell) {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.insight-shell.is-data .insight-content :deep(td.el-table__cell) {
+  font-weight: var(--font-weight-regular);
+}
+
+/* 智数保持智慧紫：页签、按钮与头像同一色系 */
+.insight-shell.is-data :deep(.el-tabs__item.is-active),
+.insight-shell.is-data :deep(.el-tabs__item:hover) {
+  color: var(--ai-avatar-data-deep);
+}
+
+.insight-shell.is-data :deep(.el-tabs__active-bar) {
+  background-color: var(--ai-avatar-data-deep);
+}
+
+/* 智析抽屉（绩效分析 / 战略分析）沿用科技蓝 */
+.insight-shell:not(.is-data) :deep(.el-tabs__item.is-active),
+.insight-shell:not(.is-data) :deep(.el-tabs__item:hover) {
+  color: var(--ai-avatar-strategy-deep);
+}
+
+.insight-shell:not(.is-data) :deep(.el-tabs__active-bar) {
+  background-color: var(--ai-avatar-strategy-deep);
+}
+
+/* ==================== 工作台「智析 · 智能洞察」 ==================== */
 
 /* 抽屉头部与主体改为自定义布局：头部贴紧内容，主体纵向三段 */
 :global(.insight-drawer-header) {
@@ -1497,7 +1783,8 @@ watch(
 }
 
 .insight-shell {
-  --insight-accent: var(--brand-chart-3);
+  /* 智析统一科技蓝；智数在下方 .is-data 覆盖为智慧紫。 */
+  --insight-accent: var(--ai-avatar-strategy-deep);
 
   display: flex;
   flex: 1;
@@ -1696,12 +1983,12 @@ watch(
 /* 洞察对话的阅读档位：正文 14 / 表格 13 / 辅助信息 12，段落间距统一。 */
 .insight-chat :deep(.agent-chat__markdown.markdown-content) {
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
 .insight-chat :deep(.agent-chat__markdown :is(p, li)) {
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.7;
 }
 
 .insight-chat :deep(.agent-chat__markdown p) {
@@ -1713,7 +2000,14 @@ watch(
 }
 
 .insight-chat :deep(.agent-chat__markdown :is(ul, ol)) {
+  /* Tailwind preflight 去掉了列表标记，洞察回答按列表展示时补回来。 */
+  padding-left: 18px;
   margin: 0 0 8px;
+  list-style: disc;
+}
+
+.insight-chat :deep(.agent-chat__markdown ol) {
+  list-style: decimal;
 }
 
 .insight-chat :deep(.agent-chat__markdown table) {
@@ -1729,7 +2023,9 @@ watch(
 .insight-chat :deep(.agent-chat__message-actions),
 .insight-chat :deep(.agent-result__hint),
 .insight-chat :deep(.agent-metric__label),
-.insight-chat :deep(.agent-metric__meta) {
+.insight-chat :deep(.agent-metric__meta),
+.insight-chat :deep(.agent-trace),
+.insight-chat :deep(.agent-trace__meta) {
   font-size: 12px;
 }
 
