@@ -10,7 +10,13 @@
   >
     <!-- 筛选与操作 -->
     <FaCard compact class="map-toolbar-card shrink-0">
-      <FaSearchBar bare :items="searchItems" :show-search="false" :show-reset="false">
+      <FaSearchBar
+        bare
+        :items="searchItems"
+        :show-search="false"
+        :show-reset="false"
+        :show-expand="false"
+      >
         <template #period>
           <ElSelect
             v-model="period"
@@ -91,26 +97,6 @@
             ></template>
           </ElInput>
         </template>
-        <template #actions>
-          <ElSegmented
-            v-model="viewMode"
-            :options="[
-              { value: 'branch', label: t('module_perf.strategy.map.branchView') },
-              { value: 'tree', label: t('module_perf.strategy.map.treeView') },
-            ]"
-            @change="changeView"
-          />
-          <ElButton v-if="viewMode === 'tree'" @click="expandAll">{{
-            t("module_perf.strategy.map.expandAll")
-          }}</ElButton
-          ><ElButton v-if="viewMode === 'tree'" @click="collapseAll">{{
-            t("module_perf.strategy.map.collapseAll")
-          }}</ElButton
-          ><ElButton @click="resetLayout">{{ t("module_perf.strategy.map.resetLayout") }}</ElButton
-          ><ElButton :loading="loading" @click="refresh">{{
-            t("module_perf.strategy.map.refresh")
-          }}</ElButton>
-        </template>
       </FaSearchBar>
 
       <div class="map-status-bar">
@@ -172,7 +158,7 @@
             v-if="selectedNode"
             class="map-focus-tag"
             size="small"
-            type="primary"
+            type="info"
             effect="plain"
             closable
             @close="clearSelection"
@@ -183,16 +169,45 @@
             <span class="map-matched">
               {{ t("module_perf.strategy.map.matched", { count: matchedCount }) }}
             </span>
-            <ElButton
-              v-if="matches.matched.size"
-              link
-              type="primary"
-              :icon="Aim"
-              @click="locateNext"
-            >
+            <ElButton v-if="matches.matched.size" link :icon="Aim" @click="locateNext">
               {{ t("module_perf.strategy.map.locateHit") }}
             </ElButton>
           </template>
+        </div>
+
+        <div class="map-actions">
+          <ElSegmented
+            v-model="viewMode"
+            :aria-label="t('module_perf.strategy.map.title')"
+            :options="[
+              { value: 'branch', label: t('module_perf.strategy.map.branchView') },
+              { value: 'tree', label: t('module_perf.strategy.map.treeView') },
+            ]"
+            @change="changeView"
+          />
+          <ElButtonGroup v-if="viewMode === 'tree'">
+            <ElButton @click="expandAll">{{ t("module_perf.strategy.map.expandAll") }}</ElButton>
+            <ElButton @click="collapseAll">{{
+              t("module_perf.strategy.map.collapseAll")
+            }}</ElButton>
+          </ElButtonGroup>
+          <div class="map-tools">
+            <ElTooltip :content="t('module_perf.strategy.map.resetLayout')">
+              <ElButton
+                :icon="RefreshLeft"
+                :aria-label="t('module_perf.strategy.map.resetLayout')"
+                @click="resetLayout"
+              />
+            </ElTooltip>
+            <ElTooltip :content="t('module_perf.strategy.map.refresh')">
+              <ElButton
+                :icon="Refresh"
+                :aria-label="t('module_perf.strategy.map.refresh')"
+                :loading="loading"
+                @click="refresh"
+              />
+            </ElTooltip>
+          </div>
         </div>
       </div>
     </FaCard>
@@ -380,7 +395,15 @@ import {
   type NodeMouseEvent,
   type ViewportTransform,
 } from "@vue-flow/core";
-import { Aim, InfoFilled, Search, ZoomIn, ZoomOut } from "@element-plus/icons-vue";
+import {
+  Aim,
+  InfoFilled,
+  Refresh,
+  RefreshLeft,
+  Search,
+  ZoomIn,
+  ZoomOut,
+} from "@element-plus/icons-vue";
 import { ElResult } from "element-plus";
 import { refDebounced, useMediaQuery } from "@vueuse/core";
 import { Background } from "@vue-flow/background";
@@ -444,7 +467,7 @@ const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
 const { zoomIn, zoomOut, setCenter, setViewport, getViewport } = useVueFlow();
 
-const viewMode = ref<"branch" | "tree">("branch");
+const viewMode = ref<"branch" | "tree">("tree");
 const branchRef = ref<InstanceType<typeof StrategyBranch>>();
 async function changeView() {
   clearSelection();
@@ -1208,6 +1231,46 @@ onMounted(() => {
   --map-company-dot: #c9ced4;
 }
 
+/* 季度属于筛选条件，品牌色留给地图视图。 */
+.map-toolbar-card :deep(.search-field .el-segmented) {
+  --el-segmented-item-selected-color: var(--el-text-color-primary);
+  --el-segmented-item-selected-bg-color: var(--el-fill-color-darker);
+}
+
+.map-actions,
+.map-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.map-actions .el-segmented,
+.map-actions .el-button {
+  height: var(--fa-filter-control-height);
+}
+
+.map-actions .el-button {
+  --el-button-hover-text-color: var(--el-text-color-primary);
+  --el-button-hover-bg-color: var(--el-fill-color-light);
+  --el-button-hover-border-color: var(--el-border-color-dark);
+  --el-button-active-text-color: var(--el-text-color-primary);
+  --el-button-active-bg-color: var(--el-fill-color);
+  --el-button-active-border-color: var(--el-border-color-darker);
+}
+
+.map-tools .el-button {
+  width: var(--fa-filter-control-height);
+  padding: 0;
+  margin: 0;
+  font-size: 16px;
+}
+
 .map-status-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1268,7 +1331,7 @@ onMounted(() => {
 }
 
 .map-legend-trigger:hover {
-  color: var(--el-color-primary);
+  color: var(--el-text-color-primary);
 }
 
 .map-legend-panel {
@@ -1325,7 +1388,7 @@ onMounted(() => {
 }
 
 .map-matched {
-  color: var(--el-color-primary);
+  color: var(--el-text-color-regular);
   white-space: nowrap;
 }
 
