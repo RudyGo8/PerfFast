@@ -35,7 +35,8 @@ export type AuditOperationModule =
   | "org"
   | "permission"
   | "auth"
-  | "system";
+  | "system"
+  | "strategy";
 
 /** 业务审计行：before/after 是行级快照，不是 HTTP 请求体 */
 export interface PerfAuditItem extends BaseType {

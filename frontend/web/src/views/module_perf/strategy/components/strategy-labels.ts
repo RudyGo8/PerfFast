@@ -1,5 +1,6 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import type { PerfStrategyProgressGrade, PerfTrackingRiskStatus } from "@/api/module_perf/strategy";
 
 /** 战略维护通用文案，词条见 `module_perf.strategy.field.*` */
 const LABEL_KEYS = [
@@ -51,6 +52,62 @@ export function strategyRiskColor(state: StrategyRiskState): string {
 /** 彩色徽章的文字色：浅色灯态用深字，深色灯态用白字，保证 4.5:1。 */
 export function strategyRiskInk(state: StrategyRiskState): string {
   return state === "normal" || state === "attention" || state === "warning" ? "#1f2937" : "#ffffff";
+}
+
+/** 季度监控 5 态风险状态（P4.3 1215 评审修改版）的徽章色标。 */
+export const TRACKING_RISK_STATUSES: PerfTrackingRiskStatus[] = [
+  "ahead",
+  "normal",
+  "risk",
+  "severe_delay",
+  "paused",
+];
+
+export const TRACKING_RISK_STYLE: Record<PerfTrackingRiskStatus, { bg: string; tc: string }> = {
+  ahead: { bg: "#dbeafe", tc: "#1d4ed8" },
+  normal: { bg: "#dcfce7", tc: "#15803d" },
+  risk: { bg: "#fef3c7", tc: "#b45309" },
+  severe_delay: { bg: "#fee2e2", tc: "#dc2626" },
+  paused: { bg: "#e2e8f0", tc: "#475569" },
+};
+
+/** 需要填写风险应对 / 暂停原因说明的 5 态风险。 */
+export const TRACKING_RISKY_STATUSES = new Set<PerfTrackingRiskStatus>([
+  "risk",
+  "severe_delay",
+  "paused",
+]);
+
+/** 7 态进度评价顺序与展示色（P4.3 1215 文档区间标准）。 */
+export const TRACKING_PROGRESS_GRADES: PerfStrategyProgressGrade[] = [
+  "not_started",
+  "planning",
+  "mid_execution",
+  "steady_progress",
+  "final_stage",
+  "completed",
+  "exceeded",
+];
+
+export const TRACKING_PROGRESS_COLORS: Record<PerfStrategyProgressGrade, string> = {
+  not_started: "#9ca3af",
+  planning: "#64748b",
+  mid_execution: "#2563eb",
+  steady_progress: "#0f766e",
+  final_stage: "#2E5763",
+  completed: "#16a34a",
+  exceeded: "#DF603B",
+};
+
+/** 百分比 → 7 态进度评价（与后端 progress_grade_from_percent 同一区间口径）。 */
+export function trackingGradeFromPercent(percent: number): PerfStrategyProgressGrade {
+  if (percent > 100) return "exceeded";
+  if (percent >= 100) return "completed";
+  if (percent > 75) return "final_stage";
+  if (percent > 50) return "steady_progress";
+  if (percent > 25) return "mid_execution";
+  if (percent > 0) return "planning";
+  return "not_started";
 }
 
 /** 承接部门筛选项：后端展示名可能带历史换行拼接，统一取首行去重。 */

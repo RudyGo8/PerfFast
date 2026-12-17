@@ -31,12 +31,21 @@
   }
 
   .tracking-text.is-strategy-l1-name .cell {
-    font-weight: 600;
+    font-weight: var(--font-weight-semibold);
   }
 
   .tracking-text.is-quarterly-target {
     color: var(--el-text-color-primary);
-    background: var(--el-color-primary-light-9);
+  }
+
+  /* 本季度目标列淡底高亮（跟随主题色的低饱和底色） */
+  .el-table th.el-table__cell.is-quarterly-target,
+  .el-table td.el-table__cell.is-quarterly-target {
+    background-color: color-mix(in srgb, var(--el-color-primary) 6%, var(--el-bg-color));
+  }
+
+  .el-table__body tr:hover > td.el-table__cell.is-quarterly-target {
+    background-color: color-mix(in srgb, var(--el-color-primary) 10%, var(--el-bg-color));
   }
 
   .el-segmented {
@@ -75,12 +84,14 @@
   .tree-item small {
     padding: 0 6px;
     margin-left: auto;
+    font-size: var(--font-size-caption);
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-caption);
     color: var(--el-color-primary);
     background: var(--el-color-primary-light-9);
-    border-radius: 4px;
+    border-radius: var(--el-border-radius-small);
   }
 
-  .tab-row,
   .tab-hint {
     display: flex;
     gap: 12px;

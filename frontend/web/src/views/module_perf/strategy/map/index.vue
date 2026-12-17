@@ -192,21 +192,21 @@
             }}</ElButton>
           </ElButtonGroup>
           <div class="map-tools">
-            <ElTooltip :content="t('module_perf.strategy.map.resetLayout')">
+            <FaInfoTip :content="t('module_perf.strategy.map.resetLayout')">
               <ElButton
                 :icon="RefreshLeft"
                 :aria-label="t('module_perf.strategy.map.resetLayout')"
                 @click="resetLayout"
               />
-            </ElTooltip>
-            <ElTooltip :content="t('module_perf.strategy.map.refresh')">
+            </FaInfoTip>
+            <FaInfoTip :content="t('module_perf.strategy.map.refresh')">
               <ElButton
                 :icon="Refresh"
                 :aria-label="t('module_perf.strategy.map.refresh')"
                 :loading="loading"
                 @click="refresh"
               />
-            </ElTooltip>
+            </FaInfoTip>
           </div>
         </div>
       </div>
@@ -1268,7 +1268,7 @@ onMounted(() => {
   width: var(--fa-filter-control-height);
   padding: 0;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
 }
 
 .map-status-bar {

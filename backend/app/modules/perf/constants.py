@@ -179,6 +179,7 @@ AUDIT_MODULE_ORG: Final = "org"
 AUDIT_MODULE_PERMISSION: Final = "permission"
 AUDIT_MODULE_AUTH: Final = "auth"
 AUDIT_MODULE_SYSTEM: Final = "system"
+AUDIT_MODULE_STRATEGY: Final = "strategy"
 
 ALL_AUDIT_MODULES: Final = (
     AUDIT_MODULE_CONTRACT,
@@ -190,6 +191,7 @@ ALL_AUDIT_MODULES: Final = (
     AUDIT_MODULE_PERMISSION,
     AUDIT_MODULE_AUTH,
     AUDIT_MODULE_SYSTEM,
+    AUDIT_MODULE_STRATEGY,
 )
 
 # 审批实例的业务类型 → 审计模块码（approval 写入审计时使用）
@@ -301,10 +303,28 @@ RISK_SEVERITY_ORDER: Final = {
     "paused": 6,
 }
 
-RISK_STATUS_ALIAS: Final = {"ahead": "normal", "severe_delay": "severe", "paused": "severe"}
-
 ALL_PROGRESS_GRADES: Final = tuple(PROGRESS_GRADE_PERCENT)
+# 一级策略主表遗留字段（04 战略与策略管理维护）仍用 6 态枚举，不要改名。
 ALL_STRATEGY_RISK_STATUSES: Final = ("normal", "attention", "warning", "risk", "severe", "closed")
+
+# 季度跟踪 5 态风险状态（P4.3 1215 评审修改版）。
+TRACKING_RISK_STATUSES: Final = ("ahead", "normal", "risk", "severe_delay", "paused")
+TRACKING_RISKY_STATUSES: Final = frozenset({"risk", "severe_delay", "paused"})
+# 旧 6 态风险 → 5 态：存量数据迁移与读取兼容共用。
+LEGACY_TRACKING_RISK_ALIAS: Final = {
+    "attention": "risk",
+    "warning": "risk",
+    "severe": "severe_delay",
+    "closed": "normal",
+}
+# 5 态 → 仪表盘/战略地图仍沿用的 6 态展示色标（P4.1/P4.2 原型口径）。
+TRACKING_RISK_DISPLAY: Final = {
+    "ahead": "normal",
+    "normal": "normal",
+    "risk": "risk",
+    "severe_delay": "severe",
+    "paused": "severe",
+}
 
 # 季度跟踪口径：旧库 quarter 取值为 q1-q4 + year（"全年"），period 为文本（如 2026年度）。
 # 不做大小写/别名归一以外的格式约束——旧前端传 "Q1"/"full_year"，服务层统一转小写。

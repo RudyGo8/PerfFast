@@ -1,26 +1,55 @@
 <!--
-  一级策略 6 态风险徽章：地图详情、季度监控、仪表盘预警清单共用同一色标与圆角样式。
-  未填报使用中性灰虚线，不计入 6 态风险。
+  一级策略风险徽章：
+  - 默认 6 态色标（P4.1/P4.2 原型），未填报使用中性灰；
+  - palette="tracking" 时使用 P4.3 1215 的 5 态色标。
 -->
 <template>
-  <span v-if="state" class="strategy-risk-badge" :style="{ background: color, color: ink }">
+  <span
+    v-if="state"
+    class="strategy-risk-badge"
+    :class="{ 'is-tracking': palette === 'tracking' }"
+    :style="{ background: color, color: ink }"
+  >
     {{ label }}
   </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { strategyRiskColor, strategyRiskInk, type StrategyRiskState } from "./strategy-labels";
+import {
+  strategyRiskColor,
+  strategyRiskInk,
+  TRACKING_RISK_STYLE,
+  type StrategyRiskState,
+} from "./strategy-labels";
+import type { PerfTrackingRiskStatus } from "@/api/module_perf/strategy";
 
 defineOptions({ name: "StrategyRiskBadge" });
 
-const props = defineProps<{
-  state: StrategyRiskState | null;
-  label: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    state: StrategyRiskState | PerfTrackingRiskStatus | null;
+    label: string;
+    palette?: "map" | "tracking";
+  }>(),
+  { palette: "map" }
+);
 
-const color = computed(() => (props.state ? strategyRiskColor(props.state) : "transparent"));
-const ink = computed(() => (props.state ? strategyRiskInk(props.state) : "inherit"));
+const trackingStyle = computed(() =>
+  props.palette === "tracking" && props.state && props.state in TRACKING_RISK_STYLE
+    ? TRACKING_RISK_STYLE[props.state as PerfTrackingRiskStatus]
+    : null
+);
+const color = computed(() => {
+  if (!props.state) return "transparent";
+  if (trackingStyle.value) return trackingStyle.value.bg;
+  return strategyRiskColor(props.state as StrategyRiskState);
+});
+const ink = computed(() => {
+  if (!props.state) return "inherit";
+  if (trackingStyle.value) return trackingStyle.value.tc;
+  return strategyRiskInk(props.state as StrategyRiskState);
+});
 </script>
 
 <style scoped>
@@ -33,5 +62,12 @@ const ink = computed(() => (props.state ? strategyRiskInk(props.state) : "inheri
   line-height: 18px;
   white-space: nowrap;
   border-radius: 999px;
+}
+
+.strategy-risk-badge.is-tracking {
+  padding: 1px 10px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-caption);
 }
 </style>

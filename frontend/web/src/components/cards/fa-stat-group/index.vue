@@ -114,8 +114,8 @@ button.fa-stat-group-item:disabled {
   display: flex;
   gap: 6px;
   align-items: center;
-  min-height: 0;
-  padding: 6px 8px;
+  min-height: 36px;
+  padding: 6px 12px;
 }
 
 .is-legend .fa-stat-group-item::before {
@@ -128,7 +128,8 @@ button.fa-stat-group-item:disabled {
 
 .is-legend .fa-stat-value {
   margin-inline-start: auto;
-  font-size: var(--font-size-data);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-bold);
 }
 
 .is-legend .fa-stat-caption {

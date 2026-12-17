@@ -172,7 +172,7 @@ async def test_strategy_contract_history_and_scope(pg):
             await reader.tracking_save(_tracking(l1.id, quarterly_actual="未授权写入"))
         assert denied.value.code == RET.FORBIDDEN.code
 
-        first = _tracking(l1.id, expected_revision=0, dept_id=dept_id, quarterly_actual="首次", progress_percent=43, progress_grade="mid_execution", risk_status="warning")
+        first = _tracking(l1.id, expected_revision=0, dept_id=dept_id, quarterly_actual="首次", progress_percent=43, progress_grade="mid_execution", risk_status="severe_delay", risk_description="需协调纠偏")
         await manager.tracking_save(first)
         with pytest.raises(CustomException) as stale:
             await manager.tracking_save(first)
@@ -199,10 +199,10 @@ async def test_strategy_contract_history_and_scope(pg):
 
         tree = await manager.tree(StrategyTreeQueryParam(year=2098, quarter="q2"))
         saved = next(node for node in tree if node.id == root.id)
-        assert saved.progress_percent == 43 and saved.children[0].risk_status == "warning"
+        assert saved.progress_percent == 43 and saved.children[0].risk_status == "severe"
         dashboard = await manager.dashboard(StrategyDashboardQuery(year=2098, quarter="q2"))
-        row = next(item for item in dashboard.rows if item.id == l1.id)
-        assert (row.percent, row.actual) == (43, "复核")
+        row = next(item for item in dashboard.level1 if item.id == l1.id)
+        assert (row.snapshot.percent, row.snapshot.actual, row.snapshot.risk) == (43, "复核", "severe")
         assert not any(node.id == root.id for node in await manager.tree(StrategyTreeQueryParam(year=2097)))
         await db.rollback()
 

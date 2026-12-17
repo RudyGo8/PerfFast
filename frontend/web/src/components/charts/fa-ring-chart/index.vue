@@ -1,20 +1,29 @@
 <!-- 环形图 -->
 <template>
-  <div
-    ref="chartRef"
-    class="relative w-full"
-    :style="{ height: props.height }"
-    v-loading="props.loading"
-  ></div>
+  <div class="fa-ring-chart relative w-full" :style="{ height }" v-loading="loading">
+    <div ref="chartRef" class="h-full w-full"></div>
+    <div
+      v-if="!isEmpty && center.text"
+      class="fa-ring-center"
+      :style="{ left: position[0], top: position[1] }"
+    >
+      <strong class="fa-stat-value">{{ center.text }}</strong>
+      <span v-if="center.caption" class="fa-stat-caption">{{ center.caption }}</span>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import type { EChartsOption } from "@/plugins/echarts";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { RingChartProps } from "@/types/component/chart";
 
 const { t } = useI18n();
 defineOptions({ name: "FaRingChart" });
+
+const emit = defineEmits<{ sliceHover: [index: number | null] }>();
 
 const props = withDefaults(defineProps<RingChartProps>(), {
   // 基础配置
@@ -36,46 +45,69 @@ const props = withDefaults(defineProps<RingChartProps>(), {
   legendPosition: "bottom",
 });
 
-// 使用新的图表组件抽象
-const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } = useChartComponent(
-  {
+const position = computed(() => {
+  if (!props.showLegend) return ["50%", "50%"];
+  switch (props.legendPosition) {
+    case "left":
+      return ["60%", "50%"];
+    case "right":
+      return ["40%", "50%"];
+    case "top":
+      return ["50%", "60%"];
+    default:
+      return ["50%", "40%"];
+  }
+});
+
+const hovered = ref<number | null>(null);
+function setHover(index: number | null) {
+  hovered.value = index;
+  emit("sliceHover", index);
+}
+watch(
+  () => props.data,
+  () => {
+    if (hovered.value !== null) setHover(null);
+  }
+);
+
+const center = computed(() => {
+  const item = hovered.value === null ? undefined : props.data[hovered.value];
+  if (!props.hoverCenter || !item) return { text: props.centerText, caption: props.centerCaption };
+  const total = props.data.reduce((sum, slice) => sum + slice.value, 0);
+  return {
+    text: total ? `${Math.round((item.value / total) * 100)}%` : "—",
+    caption: [item.name, "·", item.value, props.valueUnit].join(" ").trim(),
+  };
+});
+
+const { chartRef, isDark, isEmpty, getAnimationConfig, getTooltipStyle, getLegendStyle } =
+  useChartComponent({
     props,
-    checkEmpty: () => {
-      return !props.data?.length || props.data.every((item) => item.value === 0);
+    chartOptions: {
+      onInit(chart) {
+        chart.on("mouseover", "series.pie", ({ dataIndex }) => setHover(dataIndex));
+        chart.on("mouseout", "series.pie", () => setHover(null));
+      },
     },
+    checkEmpty: () => !props.data?.length || props.data.every((item) => item.value === 0),
     watchSources: [
       () => props.data,
-      () => props.centerText,
       () => props.colors,
       () => props.radius,
       () => props.showLegend,
       () => props.legendPosition,
+      () => props.hoverCenter,
+      () => props.showTooltip,
     ],
     generateOptions: (): EChartsOption => {
-      // 根据图例位置计算环形图中心位置
-      const getCenterPosition = (): [string, string] => {
-        if (!props.showLegend) return ["50%", "50%"];
-
-        switch (props.legendPosition) {
-          case "left":
-            return ["60%", "50%"];
-          case "right":
-            return ["40%", "50%"];
-          case "top":
-            return ["50%", "60%"];
-          case "bottom":
-            return ["50%", "40%"];
-          default:
-            return ["50%", "50%"];
-        }
-      };
-
-      const option: EChartsOption = {
-        tooltip: props.showTooltip
-          ? getTooltipStyle("item", {
-              formatter: "{b}: {c} ({d}%)",
-            })
-          : undefined,
+      return {
+        tooltip:
+          props.showTooltip && !props.hoverCenter
+            ? getTooltipStyle("item", {
+                formatter: "{b}: {c} ({d}%)",
+              })
+            : { show: false },
         legend: props.showLegend
           ? getLegendStyle(props.legendPosition, { type: "scroll" })
           : undefined,
@@ -84,7 +116,7 @@ const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } 
             name: t("shared.misc.ring.dataShare"),
             type: "pie",
             radius: props.radius,
-            center: getCenterPosition(),
+            center: position.value,
             avoidLabelOverlap: false,
             itemStyle: {
               borderRadius: props.borderRadius,
@@ -118,26 +150,32 @@ const { chartRef, isDark, getAnimationConfig, getTooltipStyle, getLegendStyle } 
           },
         ],
       };
-
-      // 添加中心文字
-      if (props.centerText) {
-        const centerPos = getCenterPosition();
-        option.title = {
-          text: props.centerText,
-          left: centerPos[0],
-          top: centerPos[1],
-          textAlign: "center",
-          textVerticalAlign: "middle",
-          textStyle: {
-            fontSize: 18,
-            fontWeight: 500,
-            color: isDark.value ? "#999" : "#ADB0BC",
-          },
-        };
-      }
-
-      return option;
     },
-  }
-);
+  });
 </script>
+
+<style scoped>
+.fa-ring-chart {
+  container-type: size;
+}
+
+.fa-ring-center {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  max-width: 52cqmin;
+  text-align: center;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.fa-ring-center .fa-stat-value {
+  font-size: min(var(--fa-stat-size), 14.3cqmin);
+  font-weight: var(--font-weight-bold);
+}
+
+.fa-ring-center .fa-stat-caption {
+  color: var(--el-text-color-regular);
+}
+</style>

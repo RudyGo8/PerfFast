@@ -18,7 +18,7 @@ export type PerfStrategyProgressGrade =
   | "completed"
   | "exceeded";
 
-/** 风险状态 */
+/** 一级策略主表遗留字段的 6 态风险状态（战略地图/策略管理沿用） */
 export type PerfStrategyRiskStatus =
   | "normal"
   | "attention"
@@ -26,6 +26,9 @@ export type PerfStrategyRiskStatus =
   | "risk"
   | "severe"
   | "closed";
+
+/** 季度跟踪 5 态风险状态（P4.3 1215 评审修改版） */
+export type PerfTrackingRiskStatus = "ahead" | "normal" | "risk" | "severe_delay" | "paused";
 
 /** 树展开层级 */
 export type PerfStrategyTreeLevel = "strategy_only" | "strategy_level1" | "full";
@@ -165,7 +168,7 @@ export interface PerfStrategyTrackingItem extends BaseType {
   quarterly_actual?: string | null;
   progress_grade: PerfStrategyProgressGrade;
   progress_percent: number;
-  risk_status: PerfStrategyRiskStatus;
+  risk_status: PerfTrackingRiskStatus;
   risk_description?: string | null;
   milestone_note?: string | null;
   recorded: boolean;
@@ -184,7 +187,9 @@ export interface PerfStrategyTrackingQuery extends PageQuery {
   l1_id?: number;
   /** 主将姓名模糊筛选 */
   owner_name?: string;
-  /** 风险状态评价；not_reported 表示未填报 */
+  /** 进度评价；unreported 表示未填报 */
+  progress_grade?: string;
+  /** 风险状态评价；unreported 表示未填报 */
   risk_status?: string;
   /** 关键词：策略 / 所属战略 / 主将 / 达成情况 */
   keyword?: string;
@@ -195,12 +200,11 @@ export interface PerfStrategyTrackingStats {
   total: number;
   recorded: number;
   pending: number;
+  ahead: number;
   normal: number;
-  closed: number;
-  attention: number;
-  warning: number;
   risk: number;
-  severe: number;
+  severe_delay: number;
+  paused: number;
 }
 
 export interface PerfStrategyTrackingSaveItem {
@@ -212,48 +216,11 @@ export interface PerfStrategyTrackingSaveItem {
   quarterly_actual?: string | null;
   progress_grade: PerfStrategyProgressGrade;
   progress_percent: number;
-  risk_status: PerfStrategyRiskStatus;
+  risk_status: PerfTrackingRiskStatus;
   risk_description?: string | null;
   milestone_note?: string | null;
   dept_id?: number | null;
   dept_name?: string | null;
-}
-
-export interface PerfStrategyTrackingChange {
-  field: keyof Pick<
-    PerfStrategyTrackingItem,
-    | "quarterly_target"
-    | "quarterly_actual"
-    | "progress_grade"
-    | "progress_percent"
-    | "risk_status"
-    | "risk_description"
-    | "milestone_note"
-    | "dept_id"
-    | "dept_name"
-  >;
-  before: string | number | null;
-  after: string | number | null;
-}
-
-export interface PerfStrategyTrackingVersion {
-  revision: number;
-  snapshot: Pick<
-    PerfStrategyTrackingItem,
-    | "quarterly_target"
-    | "quarterly_actual"
-    | "progress_grade"
-    | "progress_percent"
-    | "risk_status"
-    | "risk_description"
-    | "milestone_note"
-    | "dept_id"
-    | "dept_name"
-  >;
-  changes: PerfStrategyTrackingChange[];
-  updated_at: string;
-  updated_by: number | null;
-  updated_by_name?: string | null;
 }
 
 /** 战略支撑度记录（G1） */
@@ -585,13 +552,6 @@ const PerfStrategyAPI = {
       url: `${API_PATH}/tracking/stats`,
       method: "get",
       params: query,
-    });
-  },
-
-  getTrackingHistory(id: number) {
-    return request<ApiResponse<PerfStrategyTrackingVersion[]>>({
-      url: `${API_PATH}/tracking/${id}/history`,
-      method: "get",
     });
   },
 

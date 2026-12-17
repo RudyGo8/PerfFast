@@ -1,4 +1,4 @@
-import type { EChartsOption } from "@/plugins/echarts";
+import type { echarts, EChartsOption } from "@/plugins/echarts";
 
 /** 图例位置类型 */
 export type LegendPosition = "bottom" | "top" | "left" | "right";
@@ -24,6 +24,7 @@ export interface ChartThemeConfig {
 
 /** 图表初始化选项 */
 export interface UseChartOptions {
+  onInit?: (chart: echarts.ECharts) => void;
   initOptions?: EChartsOption;
   initDelay?: number;
   threshold?: number;
@@ -118,6 +119,10 @@ export interface RingChartProps extends BaseChartProps, InteractionProps {
   radius?: string[];
   borderRadius?: number;
   centerText?: string;
+  centerCaption?: string;
+  /** 用圆心替代悬浮提示，显示当前分区占比和数值。 */
+  hoverCenter?: boolean;
+  valueUnit?: string;
   showLabel?: boolean;
 }
 

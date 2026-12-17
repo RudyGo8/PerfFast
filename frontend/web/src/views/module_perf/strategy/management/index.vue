@@ -5,42 +5,40 @@
 -->
 <template>
   <div class="strategy-management strategy-page fa-full-height">
-    <!-- 顶部操作栏：左周期说明，右主操作与 AI 智析（对齐其他战略页紧凑顶栏） -->
-    <FaCard compact class="shrink-0">
-      <div class="management-toolbar">
-        <div class="management-toolbar__meta">
-          <span v-if="year" class="management-head__badge">
-            {{ archived ? label("yearArchived", { year }) : label("yearCurrent", { year }) }}
-          </span>
-          <span class="management-summary">{{ label("subtitle") }}</span>
-        </div>
-        <div
-          v-if="canWrite || checkPerm('module_perf:review:query')"
-          class="management-head__actions"
+    <!-- 顶部年度状态与主操作（按 1215 口径去掉页头标题与说明） -->
+    <div
+      v-if="year || canWrite || checkPerm('module_perf:review:query')"
+      class="management-head shrink-0"
+    >
+      <span v-if="year" class="management-head__badge">
+        {{ archived ? label("yearArchived", { year }) : label("yearCurrent", { year }) }}
+      </span>
+      <div
+        v-if="canWrite || checkPerm('module_perf:review:query')"
+        class="management-head__actions"
+      >
+        <ElButton
+          v-if="checkPerm('module_perf:review:query')"
+          class="ai-btn"
+          :title="t('module_perf.insightAi.strategyHint')"
+          @click="insightVisible = true"
         >
-          <ElButton
-            v-if="checkPerm('module_perf:review:query')"
-            class="ai-btn"
-            :title="t('module_perf.insightAi.strategyHint')"
-            @click="insightVisible = true"
-          >
-            <span class="ai-btn__avatar"
-              ><AgentAvatar :state="assistantPanel?.avatarState" scene="strategy"
-            /></span>
-            <span>{{ t("module_perf.insightAi.open") }}</span>
+          <span class="ai-btn__avatar"
+            ><AgentAvatar :state="assistantPanel?.avatarState" scene="strategy"
+          /></span>
+          <span>{{ t("module_perf.insightAi.open") }}</span>
+        </ElButton>
+        <template v-if="canWrite">
+          <ElButton type="primary" :icon="Upload" @click="importVisible = true">{{
+            label("import")
+          }}</ElButton>
+          <ElButton :icon="CopyDocument" @click="openClone">{{ label("clone") }}</ElButton>
+          <ElButton type="success" :icon="Lightning" @click="syncVisible = true">
+            {{ label("sync") }}
           </ElButton>
-          <template v-if="canWrite">
-            <ElButton type="primary" :icon="Upload" @click="importVisible = true">{{
-              label("import")
-            }}</ElButton>
-            <ElButton :icon="CopyDocument" @click="openClone">{{ label("clone") }}</ElButton>
-            <ElButton type="success" :icon="Lightning" @click="syncVisible = true">
-              {{ label("sync") }}
-            </ElButton>
-          </template>
-        </div>
+        </template>
       </div>
-    </FaCard>
+    </div>
 
     <ElAlert
       v-if="archived"
@@ -125,21 +123,30 @@
         </FaCard>
 
         <FaCard class="fa-table-card table-card">
-          <div class="tab-row">
-            <ElTabs v-model="activeTab" class="manage-tabs">
-              <ElTabPane v-for="tab in tabs" :key="tab.name" :name="tab.name">
-                <template #label>
-                  <span class="flex items-center gap-2">
-                    {{ tab.label }}
-                    <ElTag size="small" effect="plain" round>{{ tab.count }}</ElTag>
-                  </span>
-                </template>
-              </ElTabPane>
-            </ElTabs>
-            <ElButton v-if="canWrite" type="primary" :icon="Plus" @click="openCreate">{{
-              createLabel
-            }}</ElButton>
-          </div>
+          <FaTableHeader
+            class="manage-table-header"
+            layout="refresh"
+            :loading="loading"
+            @refresh="reload"
+          >
+            <template #left>
+              <ElTabs v-model="activeTab" class="manage-tabs">
+                <ElTabPane v-for="tab in tabs" :key="tab.name" :name="tab.name">
+                  <template #label>
+                    <span class="flex items-center gap-2">
+                      {{ tab.label }}
+                      <ElTag size="small" effect="plain" round>{{ tab.count }}</ElTag>
+                    </span>
+                  </template>
+                </ElTabPane>
+              </ElTabs>
+            </template>
+            <template #right>
+              <ElButton v-if="canWrite" type="primary" :icon="Plus" @click="openCreate">{{
+                createLabel
+              }}</ElButton>
+            </template>
+          </FaTableHeader>
           <div class="tab-hint">
             <FaInfoTip :content="tabHint" />
             <ElButton
@@ -150,9 +157,6 @@
               :icon="Search"
               >{{ label("filters") }}</ElButton
             >
-            <ElButton link :loading="loading" @click="reload">{{
-              t("module_perf.strategy.dashboard.refresh")
-            }}</ElButton>
           </div>
           <div v-show="showFilters" class="mt-2">
             <FaSearchBar bare :items="searchItems" :show-search="false" @reset="resetFilters">
@@ -296,6 +300,7 @@
 
 <script setup lang="ts">
 import FaCard from "@/components/cards/fa-card/index.vue";
+import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import "../strategy.scss";
 defineOptions({
   name: "ModulePerfStrategyManagement",
@@ -513,7 +518,7 @@ const operationColumn: ColumnOption<ManageRow> = {
   label: label("operation"),
   width: 168,
   fixed: "right" as const,
-  align: "center" as const,
+  align: "right" as const,
   formatter: (row: ManageRow) =>
     canWrite.value
       ? renderTableOperationCell(rowActions(row), {
@@ -531,6 +536,7 @@ const strategyColumns = computed<ColumnOption<ManageRow>[]>(() => [
     prop: "child_count",
     label: label("colL1Count"),
     width: 130,
+    align: "right" as const,
     formatter: (row: ManageRow) => label("count", { count: row.child_count }),
   },
   operationColumn,
@@ -747,20 +753,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.management-toolbar {
+.management-head {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
   justify-content: space-between;
-}
-
-.management-toolbar__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
 }
 
 .management-head__badge {
@@ -770,11 +768,6 @@ onMounted(async () => {
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
   border-radius: 999px;
-}
-
-.management-summary {
-  font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary);
 }
 
 .management-head__actions {
@@ -808,7 +801,7 @@ onMounted(async () => {
 .manage-body {
   display: flex;
   flex: 1;
-  gap: 12px;
+  gap: var(--fa-card-gap);
   min-height: 0;
   margin-top: 0;
 }
@@ -823,12 +816,16 @@ onMounted(async () => {
   margin-top: 0;
 }
 
+.manage-table-header {
+  margin-bottom: 8px;
+}
+
 .manage-tabs :deep(.el-tabs__header) {
-  margin: 0 0 8px;
+  margin: 0;
 }
 
 .tab-hint {
-  margin: 0 0 8px;
+  margin: 0 0 var(--fa-card-gap);
   font-size: var(--font-size-caption);
   color: var(--el-text-color-secondary);
 }
