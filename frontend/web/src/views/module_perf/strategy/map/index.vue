@@ -1268,7 +1268,7 @@ onMounted(() => {
   width: var(--fa-filter-control-height);
   padding: 0;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--font-size-h3);
 }
 
 .map-status-bar {

@@ -94,6 +94,7 @@ const MODULE_LABEL_KEYS: Record<string, string> = {
   permission: "module_perf.audit.module.permission",
   auth: "module_perf.audit.module.auth",
   system: "module_perf.audit.module.system",
+  strategy: "module_perf.audit.module.strategy",
 };
 
 const TYPE_LABEL_KEYS: Record<string, string> = {

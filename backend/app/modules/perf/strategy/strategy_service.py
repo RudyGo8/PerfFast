@@ -12,13 +12,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from io import BytesIO
 from typing import Any, Literal, cast
 
+from openpyxl import Workbook
 from sqlalchemy import Select, and_, func, or_, select, true, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,15 +30,20 @@ from app.common.enums import RET
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.constants import (
+    AUDIT_MODULE_STRATEGY,
+    AUDIT_TYPE_EXPORT,
     INDEX_TYPE_STRATEGY,
+    LEGACY_TRACKING_RISK_ALIAS,
     MODULE_CONTRACT,
     MODULE_QUARTERLY_TRACKING,
     PROGRESS_GRADE_PERCENT,
     RISK_SEVERITY_ORDER,
-    RISK_STATUS_ALIAS,
     ROLE_PRESIDENT_OFFICE_OPS,
     ROLE_STRATEGY_ADMIN,
+    TRACKING_RISK_DISPLAY,
+    TRACKING_RISK_STATUSES,
 )
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.index.library_service import usable_index_conditions
@@ -58,18 +66,19 @@ from app.modules.perf.strategy.strategy_schema import (
     DashboardLight,
     ImportAction,
     ImportSheet,
-    StrategyAlertThresholds,
     StrategyCloneResultOut,
     StrategyCloneSchema,
     StrategyContractOptionSchema,
     StrategyCreateSchema,
-    StrategyDashboardAlert,
-    StrategyDashboardDept,
+    StrategyDashboardL1,
+    StrategyDashboardL2,
     StrategyDashboardOptions,
     StrategyDashboardOut,
-    StrategyDashboardQuarter,
     StrategyDashboardQuery,
+    StrategyDashboardSnapshot,
+    StrategyDashboardStrategy,
     StrategyDashboardSummary,
+    StrategyDashboardTrack,
     StrategyDeptOptionSchema,
     StrategyDeptRefSchema,
     StrategyImportCheckOut,
@@ -114,27 +123,41 @@ from app.modules.perf.strategy.strategy_schema import (
     strategy_period_year,
 )
 from app.modules.system.dept.model import DeptModel
-from app.modules.system.params.model import ParamsModel
 from app.modules.system.user.model import UserModel
 
-# 战略进度档位阈值（summary.service.ts:1130-1136，逐字复刻）
 DASHBOARD_QUARTERS: tuple[TrackedQuarter, ...] = ("q1", "q2", "q3", "q4")
-# 季度时间基准（P4.1 原型）：Q1 25 / Q2 50 / Q3 75 / Q4 100
+# 季度时间基准：Q1 25 / Q2 50 / Q3 75 / Q4 100（全年 100）；仅用于汇总灯态与导出
 DASHBOARD_BENCHMARKS: dict[str, int] = {"q1": 25, "q2": 50, "q3": 75, "q4": 100, "year": 100}
-# 预警阈值存 sys_param，避免为两个整数单建业务表
-ALERT_YELLOW_KEY = "perf_strategy_alert_yellow"
-ALERT_RED_KEY = "perf_strategy_alert_red"
-ALERT_DEFAULT_YELLOW, ALERT_DEFAULT_RED = 5, 15
-DASHBOARD_UNASSIGNED_DEPT = "未分配部门"
-
-PROGRESS_GRADE_THRESHOLDS: tuple[tuple[int, str], ...] = (
-    (110, "exceeded"),
-    (100, "completed"),
-    (85, "final_stage"),
-    (60, "steady_progress"),
-    (35, "mid_execution"),
-    (15, "planning"),
-)
+# 汇总灯态的默认滞后阈值（百分点），不暴露给页面配置
+SUMMARY_YELLOW_LAG, SUMMARY_RED_LAG = 5, 15
+UNREPORTED = "unreported"
+# 仪表盘/导出展示口径（P4.1 V2 原型仍沿用旧 7 态进度名称与 6 态风险名称）。
+DASHBOARD_GRADE_LABELS = {
+    "not_started": "未开始",
+    "planning": "规划中",
+    "mid_execution": "执行中",
+    "steady_progress": "稳步推进",
+    "final_stage": "收尾阶段",
+    "completed": "已完成",
+    "exceeded": "超额完成",
+}
+DASHBOARD_RISK_LABELS = {
+    "normal": "正常",
+    "attention": "关注",
+    "warning": "预警",
+    "risk": "风险",
+    "severe": "严重",
+    "closed": "已关闭",
+    "unreported": "未填报",
+}
+# 5 态风险筛选兼容存量 6 态库值：筛选某态时同时命中可归并到它的旧值。
+TRACKING_RISK_DB_VALUES = {
+    "ahead": ("ahead",),
+    "normal": ("normal", "closed"),
+    "risk": ("risk", "attention", "warning"),
+    "severe_delay": ("severe_delay", "severe"),
+    "paused": ("paused",),
+}
 
 
 def progress_percent(grade: str | None) -> int:
@@ -145,19 +168,47 @@ def progress_percent(grade: str | None) -> int:
 
 
 def progress_grade_from_percent(percent: float) -> str:
-    """平均百分比 → 进度档位（妙搭 `buildStrategyNode` 阈值）。"""
-    for threshold, grade in PROGRESS_GRADE_THRESHOLDS:
-        if percent >= threshold:
-            return grade
+    """进度百分比 → 7 态进度评价（P4.3 1215 文档区间标准）。"""
+    if percent > 100:
+        return "exceeded"
+    if percent >= 100:
+        return "completed"
+    if percent > 75:
+        return "final_stage"
+    if percent > 50:
+        return "steady_progress"
+    if percent > 25:
+        return "mid_execution"
+    if percent > 0:
+        return "planning"
     return "not_started"
 
 
-def normalize_risk_status(risk: str | None) -> str:
-    """旧数据里的 ahead/severe_delay/paused 归一为标准 6 档。"""
+def normalize_tracking_risk(risk: str | None) -> str:
+    """季度跟踪 5 态风险归一：旧 6 态存量值映射到 5 态，非法值回落正常。"""
     if not risk:
         return "normal"
-    normalized = RISK_STATUS_ALIAS.get(risk, risk)
+    normalized = LEGACY_TRACKING_RISK_ALIAS.get(risk, risk)
+    return normalized if normalized in TRACKING_RISK_STATUSES else "normal"
+
+
+def normalize_risk_status(risk: str | None) -> str:
+    """仪表盘/地图展示用 6 态风险：5 态映射为 6 态；旧 6 态值原样保留。"""
+    if not risk:
+        return "normal"
+    normalized = TRACKING_RISK_DISPLAY.get(risk, risk)
     return normalized if normalized in RISK_SEVERITY_ORDER else "normal"
+
+
+def summary_light(percent: int | None, benchmark: int) -> tuple[DashboardLight, int | None]:
+    if percent is None:
+        return UNREPORTED, None
+    lag = percent - benchmark
+    if lag <= -SUMMARY_RED_LAG:
+        return "red", lag
+    if lag <= -SUMMARY_YELLOW_LAG:
+        return "yellow", lag
+    return "green", lag
 
 
 
@@ -482,224 +533,284 @@ class StrategyService:
         )
 
     async def dashboard(self, query: StrategyDashboardQuery) -> StrategyDashboardOut:
-        """P4.1 战略仪表盘：按季度时间基准与配置阈值计算一级策略健康灯态、部门进度与预警清单。"""
-        period, quarter, periods = await self._dashboard_period(query)
-        thresholds = await self.alert_thresholds()
-        benchmark = DASHBOARD_BENCHMARKS.get(quarter, 0)
-        alert_rows = await self._dashboard_alert_rows(period, quarter, thresholds, benchmark)
-        all_depts = sorted({row.dept for row in alert_rows})
-        if query.dept_name:
-            alert_rows = [row for row in alert_rows if row.dept == query.dept_name]
+        """P4.1 1215 V2 战略仪表盘：返回筛选范围内的战略/一级/二级明细，页面据此聚合统计卡与双环图。"""
+        period, quarter, periods = await self._dashboard_period_v2(query)
+        scope = await self._dashboard_scope(period, quarter, query.dept_name)
         options = await self._dashboard_options(periods) if query.include_options else None
         if options is not None:
-            # 仪表盘的主责部门取「一级策略 → 二级策略承接部门」的多数归属，与地图的承接部门筛选口径不同
-            options.depts = all_depts
-
+            options.depts = await self._dashboard_orgs(period)
         return StrategyDashboardOut(
             period=period,
             quarter=quarter,
-            benchmark=benchmark,
-            thresholds=thresholds,
-            summary=self._dashboard_summary(alert_rows),
-            depts=self._dashboard_dept_rows(alert_rows),
-            rows=alert_rows,
+            summary=self._dashboard_summary(scope["level1"], scope["level2"], quarter),
+            strategies=scope["strategies"],
+            level1=scope["level1"],
+            level2=scope["level2"],
             options=options,
         )
 
-    # ==================== 仪表盘健康灯态（P4.1 原型） ====================
+    async def dashboard_export(self, query: StrategyDashboardQuery) -> tuple[bytes, str]:
+        """导出战略执行简报：仅系统管理员可用，并写业务审计。"""
+        if not has_admin_privilege(self.auth):
+            raise CustomException(msg="仅系统管理员可导出战略执行简报", code=RET.FORBIDDEN.code)
+        period, quarter, _periods = await self._dashboard_period_v2(query)
+        scope = await self._dashboard_scope(period, quarter, query.dept_name)
+        content = await asyncio.to_thread(self._brief_workbook, period, quarter, query.dept_name, scope)
+        await record_audit_log(
+            self.db,
+            operator_id=self.auth.user.id if self.auth.user else None,
+            operator_name=(self.auth.user.name or "") if self.auth.user else "",
+            operation_module=AUDIT_MODULE_STRATEGY,
+            operation_type=AUDIT_TYPE_EXPORT,
+            target_type="strategy_dashboard",
+            target_id=period,
+            target_name="战略执行简报",
+            change_summary=f"导出 {period or '—'} {quarter} 战略执行简报",
+        )
+        filename = f"战略执行简报-{period or '全部'}-{quarter.upper()}.xlsx"
+        return content, filename
 
-    async def alert_thresholds(self) -> StrategyAlertThresholds:
-        """读取预警阈值；未配置或脏数据回落到默认 5 / 15，并保证红灯阈值大于黄灯。"""
-        rows = (await self.db.execute(
-            select(ParamsModel.config_key, ParamsModel.config_value).where(
-                ParamsModel.config_key.in_((ALERT_YELLOW_KEY, ALERT_RED_KEY)),
-                ParamsModel.is_deleted.is_(False),
-            )
-        )).all()
-        values = dict(rows)
+    async def _dashboard_period_v2(self, query: StrategyDashboardQuery) -> tuple[str | None, TrackedQuarter, list[str]]:
+        """仪表盘周期解析：默认最近年度；`year`（省略同义）表示全年度模式。"""
+        periods = await self.tracking_periods()
+        period = query.period or next(iter(periods), None)
+        return period, query.quarter or "year", periods
 
-        def parse(value: str | None, default: int, low: int, high: int) -> int:
-            try:
-                number = int(str(value).strip())
-            except (TypeError, ValueError):
-                return default
-            return min(max(number, low), high)
-
-        yellow = parse(values.get(ALERT_YELLOW_KEY), ALERT_DEFAULT_YELLOW, 1, 30)
-        red = parse(values.get(ALERT_RED_KEY), ALERT_DEFAULT_RED, 5, 50)
-        if red <= yellow:
-            return StrategyAlertThresholds()
-        return StrategyAlertThresholds(yellow=yellow, red=red)
-
-    async def save_alert_thresholds(self, data: StrategyAlertThresholds) -> StrategyAlertThresholds:
-        await self._require_strategy_manager()
-        if data.red <= data.yellow:
-            raise CustomException(msg="红灯阈值需大于黄灯阈值", code=RET.PARAMERR.code)
-        for key, value in ((ALERT_YELLOW_KEY, data.yellow), (ALERT_RED_KEY, data.red)):
-            row = await self.db.scalar(select(ParamsModel).where(
-                ParamsModel.config_key == key, ParamsModel.is_deleted.is_(False),
-            ))
-            if row is None:
-                self.db.add(ParamsModel(
-                    config_name="战略仪表盘预警阈值", config_key=key, config_value=str(value),
-                    config_type=False, status=0,
-                    description="P4.1 战略仪表盘健康灯态阈值（落后季度时间基准的百分点）",
-                ))
-            else:
-                row.config_value = str(value)
-        await self.db.flush()
-        return data
-
-    @staticmethod
-    def _dashboard_light(
-        percent: int | None, benchmark: int, thresholds: StrategyAlertThresholds,
-    ) -> tuple[DashboardLight, int | None]:
-        if percent is None:
-            return "unreported", None
-        lag = percent - benchmark
-        if lag <= -thresholds.red:
-            return "red", lag
-        if lag <= -thresholds.yellow:
-            return "yellow", lag
-        return "green", lag
-
-    async def _dashboard_alert_rows(
-        self, period: str | None, quarter: TrackedQuarter,
-        thresholds: StrategyAlertThresholds, benchmark: int,
-    ) -> list[StrategyDashboardAlert]:
+    async def _dashboard_scope(
+        self, period: str | None, quarter: TrackedQuarter, org: str | None,
+    ) -> dict[str, list[Any]]:
+        """按年度、统计周期与二级策略承接组织组装仪表盘明细。"""
         year = strategy_period_year(period)
-        l1_rows = (await self.db.execute(
-            select(
-                StrategyL1Model.id, StrategyL1Model.code, StrategyL1Model.name,
-                StrategyL1Model.owner_name, StrategyL1Model.leader_name,
-                StrategyModel.name.label("strategy_name"),
-            )
-            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+        strategies = list((await self.db.scalars(
+            select(StrategyModel)
             .where(
+                StrategyModel.is_deleted.is_(False), StrategyModel.status == "active",
+                *self._active_year(StrategyModel, year),
+            )
+            .order_by(StrategyModel.sort_order, StrategyModel.id)
+        )).all())
+        empty: dict[str, list[Any]] = {"strategies": [], "level1": [], "level2": []}
+        if not strategies:
+            return empty
+        l1_rows = list((await self.db.scalars(
+            select(StrategyL1Model)
+            .where(
+                StrategyL1Model.strategy_id.in_([row.id for row in strategies]),
                 StrategyL1Model.is_deleted.is_(False), StrategyL1Model.status == "active",
-                StrategyModel.is_deleted.is_(False), *self._active_year(StrategyModel, year),
             )
             .order_by(StrategyL1Model.sort_order, StrategyL1Model.id)
-        )).all()
+        )).all())
         if not l1_rows:
-            return []
-        ids = [row.id for row in l1_rows]
-
-        tracking: dict[int, dict[str, Any]] = defaultdict(dict)
-        for row in (await self.db.execute(
-            select(
-                StrategyL1TrackingModel.strategy_l1_id, StrategyL1TrackingModel.quarter,
-                StrategyL1TrackingModel.progress_percent, StrategyL1TrackingModel.quarterly_actual,
-                StrategyL1TrackingModel.risk_description,
-            ).where(
-                StrategyL1TrackingModel.period == period,
-                StrategyL1TrackingModel.is_deleted.is_(False),
-                StrategyL1TrackingModel.strategy_l1_id.in_(ids),
+            return {"strategies": [self._dashboard_strategy(row) for row in strategies], "level1": [], "level2": []}
+        l2_rows = list((await self.db.scalars(
+            select(StrategyL2Model)
+            .where(
+                StrategyL2Model.level1_id.in_([row.id for row in l1_rows]),
+                StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active",
             )
-        )).all():
-            tracking[row.strategy_l1_id][row.quarter] = row
-
-        l2 = StrategyL2Model
-        l2_total = dict((await self.db.execute(
-            select(l2.level1_id, func.count()).where(
-                l2.is_deleted.is_(False), l2.status == "active", l2.level1_id.in_(ids),
-            ).group_by(l2.level1_id)
-        )).all())
-        l2_linked = dict((await self.db.execute(
-            select(l2.level1_id, func.count(func.distinct(l2.id)))
-            .join(StrategyL2DeptModel, StrategyL2DeptModel.strategy_l2_id == l2.id)
-            .where(
-                l2.is_deleted.is_(False), l2.status == "active",
-                StrategyL2DeptModel.is_deleted.is_(False),
-                StrategyL2DeptModel.relation == DEPT_RELATION_CONTRACT,
-                l2.level1_id.in_(ids),
-            ).group_by(l2.level1_id)
+            .order_by(StrategyL2Model.sort_order, StrategyL2Model.id)
         )).all())
 
-        # 主责部门：一级策略下属二级策略承接部门的多数归属（并列取名称靠前者）
-        dept_totals: dict[int, dict[str, int]] = defaultdict(dict)
-        for level1_id, dept_name, count in (await self.db.execute(
-            select(l2.level1_id, DeptModel.name, func.count())
-            .join(StrategyL2DeptModel, StrategyL2DeptModel.strategy_l2_id == l2.id)
-            .join(DeptModel, DeptModel.id == StrategyL2DeptModel.dept_id)
-            .where(
-                l2.is_deleted.is_(False), l2.status == "active",
-                StrategyL2DeptModel.is_deleted.is_(False), DeptModel.is_deleted.is_(False),
-                l2.level1_id.in_(ids),
-            ).group_by(l2.level1_id, DeptModel.name)
-        )).all():
-            dept_totals[level1_id][dept_name] = count
-        dept_of = {
-            level1_id: sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
-            for level1_id, counts in dept_totals.items()
+        host_map = await self._l2_host_orgs([row.id for row in l2_rows])
+        org_of = {
+            row.id: "、".join(host_map[row.id]) if host_map.get(row.id) else (row.dept_name or None)
+            for row in l2_rows
+        }
+        if org:
+            l2_rows = [row for row in l2_rows if org_of.get(row.id) == org]
+            visible_l1_ids = {row.level1_id for row in l2_rows}
+            l1_rows = [row for row in l1_rows if row.id in visible_l1_ids]
+            visible_strategy_ids = {row.strategy_id for row in l1_rows}
+            strategies = [row for row in strategies if row.id in visible_strategy_ids]
+            if not l1_rows:
+                return empty
+
+        tracking_rows = list((await self.db.scalars(
+            select(StrategyL1TrackingModel).where(
+                StrategyL1TrackingModel.strategy_l1_id.in_([row.id for row in l1_rows]),
+                StrategyL1TrackingModel.period == period,
+                StrategyL1TrackingModel.quarter.in_(DASHBOARD_QUARTERS),
+                StrategyL1TrackingModel.is_deleted.is_(False),
+            )
+        )).all())
+        tracking_by_l1: dict[int, dict[str, StrategyL1TrackingModel]] = defaultdict(dict)
+        for row in tracking_rows:
+            tracking_by_l1[row.strategy_l1_id][row.quarter] = row
+
+        sync_map = await self._l2_sync_map(l2_rows)
+        strategy_names = {row.id: row.name for row in strategies}
+        level1: list[StrategyDashboardL1] = []
+        for l1 in l1_rows:
+            records = tracking_by_l1.get(l1.id, {})
+            quarters: list[StrategyDashboardTrack] = []
+            for item in DASHBOARD_QUARTERS:
+                record = records.get(item)
+                quarters.append(self._dashboard_track(l1, item, record))
+            snapshot = self._dashboard_snapshot(quarters, quarter)
+            level1.append(StrategyDashboardL1(
+                id=l1.id, code=l1.code, name=l1.name, strategy_id=l1.strategy_id,
+                strategy_name=strategy_names.get(l1.strategy_id, ""), chief=l1.owner_name,
+                annual_target=l1.annual_target,
+                q1_target=l1.q1_target, q2_target=l1.q2_target, q3_target=l1.q3_target, q4_target=l1.q4_target,
+                snapshot=snapshot, quarters=quarters,
+            ))
+
+        level2 = []
+        for l2 in l2_rows:
+            synced = sync_map.get(l2.id, [])
+            level2.append(StrategyDashboardL2(
+                id=l2.id, level1_id=l2.level1_id, name=l2.name, org=org_of.get(l2.id),
+                target=l2.annual_target, contracted=bool(synced), period=" & ".join(synced) if synced else None,
+            ))
+        return {
+            "strategies": [self._dashboard_strategy(row) for row in strategies],
+            "level1": level1,
+            "level2": level2,
         }
 
-        result: list[StrategyDashboardAlert] = []
-        for row in l1_rows:
-            points = {
-                item: tracking[row.id].get(item)
-                for item in (*DASHBOARD_QUARTERS, "year")
-            }
-            current = points.get(quarter)
-            percent = int(current.progress_percent) if current is not None else None
-            light, lag = self._dashboard_light(percent, benchmark, thresholds)
-            quarters = []
-            for item in DASHBOARD_QUARTERS:
-                point = points.get(item)
-                value = int(point.progress_percent) if point is not None else None
-                quarters.append(StrategyDashboardQuarter(
-                    quarter=item,
-                    percent=value,
-                    light=self._dashboard_light(value, DASHBOARD_BENCHMARKS[item], thresholds)[0],
-                    actual=point.quarterly_actual if point is not None else None,
-                    risk=point.risk_description if point is not None else None,
-                ))
-            result.append(StrategyDashboardAlert(
-                id=row.id, code=row.code, name=row.name, strategy_name=row.strategy_name,
-                dept=dept_of.get(row.id, DASHBOARD_UNASSIGNED_DEPT),
-                emt=row.leader_name, owner_name=row.owner_name,
-                percent=percent, light=light, lag=lag,
-                actual=current.quarterly_actual if current is not None else None,
-                risk=current.risk_description if current is not None else None,
-                l2_total=int(l2_total.get(row.id, 0)),
-                l2_linked=int(l2_linked.get(row.id, 0)),
-                quarters=quarters,
-            ))
-        return result
+    @staticmethod
+    def _dashboard_strategy(row: StrategyModel) -> StrategyDashboardStrategy:
+        return StrategyDashboardStrategy(id=row.id, code=row.code, name=row.name, chief=row.leader_name)
 
     @staticmethod
-    def _dashboard_summary(rows: list[StrategyDashboardAlert]) -> StrategyDashboardSummary:
-        reported = [row for row in rows if row.percent is not None]
-        return StrategyDashboardSummary(
-            total=len(rows),
-            reported=len(reported),
-            unreported=len(rows) - len(reported),
-            avg_progress=round(sum(row.percent or 0 for row in reported) / len(reported)) if reported else 0,
-            green=sum(row.light == "green" for row in rows),
-            yellow=sum(row.light == "yellow" for row in rows),
-            red=sum(row.light == "red" for row in rows),
-            contract_total=sum(row.l2_total for row in rows),
-            contract_linked=sum(row.l2_linked for row in rows),
+    def _dashboard_track(
+        l1: StrategyL1Model, quarter: TrackedQuarter, record: StrategyL1TrackingModel | None,
+    ) -> StrategyDashboardTrack:
+        target = record.quarterly_target if record is not None and record.quarterly_target else getattr(l1, f"{quarter}_target")
+        if record is None:
+            return StrategyDashboardTrack(quarter=quarter, recorded=False, quarterly_target=target, risk=UNREPORTED)
+        return StrategyDashboardTrack(
+            quarter=quarter, recorded=True, quarterly_target=target,
+            percent=record.progress_percent, grade=record.progress_grade,
+            risk=normalize_risk_status(record.risk_status),
+            actual=record.quarterly_actual, risk_note=record.risk_description,
         )
 
     @staticmethod
-    def _dashboard_dept_rows(rows: list[StrategyDashboardAlert]) -> list[StrategyDashboardDept]:
-        grouped: dict[str, list[StrategyDashboardAlert]] = defaultdict(list)
-        for row in rows:
-            grouped[row.dept].append(row)
-        result = []
-        for dept, items in grouped.items():
-            reported = [item for item in items if item.percent is not None]
-            result.append(StrategyDashboardDept(
-                dept=dept,
-                total=len(items),
-                green=sum(item.light == "green" for item in items),
-                yellow=sum(item.light == "yellow" for item in items),
-                red=sum(item.light == "red" for item in items),
-                unreported=sum(item.light == "unreported" for item in items),
-                avg_progress=round(sum(item.percent or 0 for item in reported) / len(reported)) if reported else 0,
-            ))
-        return sorted(result, key=lambda item: (-item.avg_progress, item.dept))
+    def _dashboard_snapshot(quarters: list[StrategyDashboardTrack], quarter: TrackedQuarter) -> StrategyDashboardSnapshot:
+        """全年度取 Q4→Q1 最新已填报季度；单季度严格取该季度快照。"""
+        if quarter == "year":
+            chosen = next((item for item in reversed(quarters) if item.recorded), None)
+            if chosen is None:
+                return StrategyDashboardSnapshot(risk=UNREPORTED)
+        else:
+            chosen = next(item for item in quarters if item.quarter == quarter)
+        if not chosen.recorded:
+            return StrategyDashboardSnapshot(quarter=chosen.quarter, recorded=False, risk=UNREPORTED)
+        return StrategyDashboardSnapshot(
+            quarter=chosen.quarter, recorded=True, percent=chosen.percent, grade=chosen.grade,
+            risk=chosen.risk, actual=chosen.actual, risk_note=chosen.risk_note,
+        )
+
+    async def _l2_host_orgs(self, l2_ids: list[int]) -> dict[int, list[str]]:
+        """二级策略 → 承接组织名称（relation=host，多部门保持原顺序）。"""
+        if not l2_ids:
+            return {}
+        rows = (await self.db.execute(
+            select(StrategyL2DeptModel.strategy_l2_id, DeptModel.name)
+            .join(DeptModel, DeptModel.id == StrategyL2DeptModel.dept_id)
+            .where(
+                StrategyL2DeptModel.is_deleted.is_(False),
+                StrategyL2DeptModel.relation == DEPT_RELATION_HOST,
+                StrategyL2DeptModel.strategy_l2_id.in_(l2_ids),
+                DeptModel.is_deleted.is_(False),
+            )
+            .order_by(StrategyL2DeptModel.strategy_l2_id, DeptModel.id)
+        )).all()
+        result: dict[int, list[str]] = defaultdict(list)
+        for l2_id, name in rows:
+            if name:
+                result[l2_id].append(name)
+        return result
+
+    async def _dashboard_orgs(self, period: str | None) -> list[str]:
+        """仪表盘「二级策略承接组织」筛选项：所选年度启用二级策略的承接组织。"""
+        year = strategy_period_year(period)
+        rows = (await self.db.execute(
+            select(StrategyL2Model.id, StrategyL2Model.dept_name)
+            .join(StrategyL1Model, StrategyL1Model.id == StrategyL2Model.level1_id)
+            .join(StrategyModel, StrategyModel.id == StrategyL1Model.strategy_id)
+            .where(
+                StrategyL2Model.is_deleted.is_(False), StrategyL2Model.status == "active",
+                StrategyL1Model.is_deleted.is_(False), StrategyL1Model.status == "active",
+                StrategyModel.is_deleted.is_(False), StrategyModel.status == "active",
+                *self._active_year(StrategyModel, year),
+            )
+        )).all()
+        if not rows:
+            return []
+        host_map = await self._l2_host_orgs([row.id for row in rows])
+        orgs = {
+            "、".join(host_map[row.id]) if host_map.get(row.id) else (row.dept_name or "")
+            for row in rows
+        }
+        return sorted(org for org in orgs if org)
+
+    @staticmethod
+    def _dashboard_summary(
+        level1: list[StrategyDashboardL1], level2: list[StrategyDashboardL2], quarter: TrackedQuarter,
+    ) -> StrategyDashboardSummary:
+        """保留给分析类接口的汇总口径（V2 页面由前端按明细实时计算）。"""
+        benchmark = DASHBOARD_BENCHMARKS.get(quarter, 100)
+        reported = [item for item in level1 if item.snapshot.recorded]
+        lights = [summary_light(item.snapshot.percent if item.snapshot.recorded else None, benchmark)[0] for item in level1]
+        return StrategyDashboardSummary(
+            total=len(level1),
+            reported=len(reported),
+            unreported=len(level1) - len(reported),
+            avg_progress=round(sum(item.snapshot.percent or 0 for item in reported) / len(reported)) if reported else 0,
+            green=sum(light == "green" for light in lights),
+            yellow=sum(light == "yellow" for light in lights),
+            red=sum(light == "red" for light in lights),
+            contract_total=len(level2),
+            contract_linked=sum(item.contracted for item in level2),
+        )
+
+    @staticmethod
+    def _brief_workbook(
+        period: str | None, quarter: TrackedQuarter, org: str | None, scope: dict[str, list[Any]],
+    ) -> bytes:
+        """构建战略执行简报（核心指标 / 一级策略监控清单 / 二级策略承接清单）。"""
+        strategies, level1, level2 = scope["strategies"], scope["level1"], scope["level2"]
+        contracted = sum(1 for item in level2 if item.contracted)
+        rate = f"{round(contracted / len(level2) * 100)}%" if level2 else "0%"
+        workbook = Workbook()
+        kpi = workbook.active
+        kpi.title = "核心指标"
+        for row in (
+            ("年度", period or ""),
+            ("统计周期", "全年度" if quarter == "year" else quarter.upper()),
+            ("二级策略承接组织", org or "全部承接组织"),
+            ("公司战略数量", len(strategies)),
+            ("一级策略数量", len(level1)),
+            ("二级策略数量", len(level2)),
+            ("二级策略合约承接率", rate),
+            ("已落合约", contracted),
+            ("待同步", len(level2) - contracted),
+        ):
+            kpi.append(list(row))
+        monitor = workbook.create_sheet("一级策略监控清单")
+        monitor.append(["一级策略", "所属公司战略", "主将", "进度评价", "完成进度%", "风险状态评价", "最新季度达成情况", "来源季度"])
+        l1_names = {item.id: item.name for item in level1}
+        for item in level1:
+            snap = item.snapshot
+            monitor.append([
+                item.name, item.strategy_name, item.chief or "",
+                DASHBOARD_GRADE_LABELS.get(snap.grade or "unreported", "未填报") if snap.recorded else "未填报",
+                snap.percent if snap.recorded else "",
+                DASHBOARD_RISK_LABELS.get(snap.risk, "未填报"),
+                snap.actual or "", snap.quarter or "",
+            ])
+        contract = workbook.create_sheet("二级策略承接清单")
+        contract.append(["二级策略", "所属一级策略", "承接组织", "年度目标", "经营合约承接状态"])
+        for item in level2:
+            contract.append([
+                item.name, l1_names.get(item.level1_id, ""), item.org or "", item.target or "",
+                f"已落合约 ({item.period})" if item.contracted else "待同步",
+            ])
+        buffer = BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
 
     async def _dashboard_period(self, query: StrategyDashboardQuery) -> tuple[str | None, TrackedQuarter, list[str]]:
         if query.period and query.quarter and not query.include_options:
@@ -1176,7 +1287,7 @@ class StrategyService:
                     quarterly_actual=tracking.quarterly_actual if tracking else None,
                     progress_grade=tracking.progress_grade if tracking else "not_started",
                     progress_percent=tracking.progress_percent if tracking else 0,
-                    risk_status=normalize_risk_status(tracking.risk_status) if tracking else "normal",
+                    risk_status=normalize_tracking_risk(tracking.risk_status) if tracking else "normal",
                     risk_description=tracking.risk_description if tracking else None,
                     milestone_note=tracking.milestone_note if tracking else None,
                     revision=tracking.revision if tracking else 0,
@@ -1228,10 +1339,17 @@ class StrategyService:
         if search.owner_name:
             conditions.append(StrategyL1Model.owner_name.ilike(f"%{search.owner_name.strip()}%"))
         if search.risk_status:
-            if search.risk_status == "not_reported":
+            if search.risk_status in ("not_reported", UNREPORTED):
                 conditions.append(StrategyL1TrackingModel.id.is_(None))
             else:
-                conditions.append(StrategyL1TrackingModel.risk_status == search.risk_status)
+                conditions.append(StrategyL1TrackingModel.risk_status.in_(
+                    TRACKING_RISK_DB_VALUES.get(search.risk_status, (search.risk_status,))
+                ))
+        if search.progress_grade:
+            if search.progress_grade in ("not_reported", UNREPORTED):
+                conditions.append(StrategyL1TrackingModel.id.is_(None))
+            else:
+                conditions.append(StrategyL1TrackingModel.progress_grade == search.progress_grade)
         if search.keyword:
             keyword = f"%{search.keyword.strip()}%"
             conditions.append(or_(
@@ -1270,9 +1388,9 @@ class StrategyService:
             .where(*conditions)
             .group_by(StrategyL1TrackingModel.risk_status)
         )).all()
-        counts = {"normal": 0, "closed": 0, "attention": 0, "warning": 0, "risk": 0, "severe": 0}
+        counts = dict.fromkeys(TRACKING_RISK_STATUSES, 0)
         for status, count in risk_rows:
-            normalized = normalize_risk_status(status)
+            normalized = normalize_tracking_risk(status)
             if normalized in counts:
                 counts[normalized] += int(count)
         return StrategyTrackingStatsOut(

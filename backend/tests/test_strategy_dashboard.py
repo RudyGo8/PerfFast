@@ -1,71 +1,126 @@
-"""战略驾驶舱的季度统计与懒加载口径。"""
+"""战略仪表盘（P4.1 1215 V2）：全年度快照、5→6 态展示映射、组织筛选与合约承接。"""
 
+from datetime import date
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.common.enums import RET
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema
+from app.core.exceptions import CustomException
+from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import (
     StrategyL1Model,
     StrategyL1TrackingModel,
+    StrategyL2DeptModel,
     StrategyL2Model,
     StrategyModel,
 )
 from app.modules.perf.strategy.strategy_schema import StrategyDashboardQuery
 from app.modules.perf.strategy.strategy_service import StrategyService
+from app.modules.system.dept.model import DeptModel
 
 
 @pytest.mark.asyncio
-async def test_dashboard_distinguishes_unreported_from_zero_and_defaults_to_latest_quarter():
+async def test_dashboard_annual_snapshot_display_risk_and_org_filter():
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as conn:
             await conn.run_sync(MappedBase.metadata.create_all)
         async with async_sessionmaker(engine)() as db, db.begin():
             db.add_all([
-                StrategyModel(id=1, name="主题", year=2026, leader_name="张三"),
-                StrategyL1Model(id=1, strategy_id=1, name="未开始", owner_name="张三"),
-                StrategyL1Model(id=2, strategy_id=1, name="待填报", owner_name="李四"),
-                StrategyL2Model(id=1, level1_id=1, name="承接一", dept_name="运营"),
-                StrategyL2Model(id=2, level1_id=2, name="承接二", dept_name="营销"),
-                StrategyL1TrackingModel(
-                    strategy_l1_id=1, period="2026年度", quarter="q1",
-                    progress_percent=0, risk_status="severe_delay",
+                DeptModel(id=1, name="销售中心", code="D1"),
+                DeptModel(id=2, name="研发中心", code="D2"),
+                PeriodModel(id=1, period_code="26H2", name="2026下半年", start_date=date(2026, 7, 1)),
+                ContractModel(id=1, period_id=1, dept_id=1),
+                StrategyModel(id=1, name="主题", code="S-26-01", year=2026, leader_name="张三"),
+                StrategyL1Model(
+                    id=1, strategy_id=1, name="策略一", code="L1-26-01", owner_name="张三",
+                    annual_target="年度一", q1_target="Q1目标一", q2_target="Q2目标一",
+                ),
+                StrategyL1Model(
+                    id=2, strategy_id=1, name="策略二", code="L1-26-02", owner_name="李四",
+                    annual_target="年度二", q1_target="Q1目标二",
+                ),
+                StrategyL2Model(id=1, level1_id=1, name="承接一", dept_name="脏文本", annual_target="目标一"),
+                StrategyL2Model(id=2, level1_id=2, name="承接二", dept_name="研发中心", annual_target="目标二"),
+                StrategyL2DeptModel(strategy_l2_id=1, dept_id=1, relation="host"),
+                ContractTargetModel(
+                    contract_id=1, seq=1, source="strategy", strategy_level2_id="1",
+                    index_name="承接一", index_type="战略指标",
                 ),
                 StrategyL1TrackingModel(
-                    strategy_l1_id=1, period="2026年度", quarter="q2",
-                    progress_percent=100, progress_grade="completed",
+                    strategy_l1_id=1, period="2026年度", quarter="q1", progress_percent=0,
+                    progress_grade="not_started", risk_status="severe_delay", quarterly_actual="Q1达成",
                 ),
                 StrategyL1TrackingModel(
-                    strategy_l1_id=2, period="2026年度", quarter="year",
-                    progress_percent=100, progress_grade="completed",
+                    strategy_l1_id=1, period="2026年度", quarter="q2", progress_percent=100,
+                    progress_grade="completed", risk_status="normal", quarterly_actual="Q2达成",
+                ),
+                StrategyL1TrackingModel(
+                    strategy_l1_id=2, period="2026年度", quarter="q1", progress_percent=40,
+                    progress_grade="mid_execution", risk_status="risk", quarterly_actual="策略二Q1",
                 ),
             ])
             await db.flush()
             service = StrategyService(AuthSchema(), db)
-            query = StrategyDashboardQuery(period="2026年度", quarter="q1")
-            summary = await service.dashboard(query)
-            assert summary.summary.total == 2
-            assert summary.summary.reported == 1 and summary.summary.unreported == 1
-            assert summary.summary.contract_total == 2
-            assert [(row.id, row.light, row.percent) for row in summary.rows] == [
-                (1, "red", 0),
-                (2, "unreported", None),
+
+            # 默认 全年度：取 Q4→Q1 最新已填报季度，5 态风险映射成 6 态展示口径
+            data = await service.dashboard(StrategyDashboardQuery(period="2026年度"))
+            assert data.period == "2026年度" and data.quarter == "year"
+            assert [row.id for row in data.strategies] == [1]
+            first = next(row for row in data.level1 if row.id == 1)
+            assert (first.snapshot.recorded, first.snapshot.quarter, first.snapshot.percent) == (True, "q2", 100)
+            assert (first.snapshot.grade, first.snapshot.risk, first.snapshot.actual) == ("completed", "normal", "Q2达成")
+            second = next(row for row in data.level1 if row.id == 2)
+            assert (second.snapshot.quarter, second.snapshot.percent, second.snapshot.risk) == ("q1", 40, "risk")
+            assert [(q.quarter, q.recorded, q.percent, q.risk) for q in first.quarters] == [
+                ("q1", True, 0, "severe"),
+                ("q2", True, 100, "normal"),
+                ("q3", False, None, "unreported"),
+                ("q4", False, None, "unreported"),
             ]
-            assert [(q.quarter, q.percent, q.light) for q in summary.rows[0].quarters] == [
-                ("q1", 0, "red"),
-                ("q2", 100, "green"),
-                ("q3", None, "unreported"),
-                ("q4", None, "unreported"),
+            assert [(row.id, row.org, row.contracted, row.period) for row in data.level2] == [
+                (1, "销售中心", True, "26H2"),
+                (2, "研发中心", False, None),
             ]
-            assert (await service.dashboard(StrategyDashboardQuery())).quarter == "q2"
+            assert data.summary.total == 2 and data.summary.reported == 2
+            assert data.summary.contract_total == 2 and data.summary.contract_linked == 1
+
+            # 单季度：严格取该季度快照，未填报为 unreported
+            q1 = await service.dashboard(StrategyDashboardQuery(period="2026年度", quarter="q1"))
+            assert q1.quarter == "q1"
+            q1_first = next(row for row in q1.level1 if row.id == 1)
+            assert (q1_first.snapshot.percent, q1_first.snapshot.risk) == (0, "severe")
+            q4 = await service.dashboard(StrategyDashboardQuery(period="2026年度", quarter="q4"))
+            assert all(row.snapshot.recorded is False and row.snapshot.risk == "unreported" for row in q4.level1)
+
+            # 组织筛选：按二级策略承接组织向上反推一级策略与公司战略
+            filtered = await service.dashboard(
+                StrategyDashboardQuery(period="2026年度", dept_name="销售中心")
+            )
+            assert [row.id for row in filtered.strategies] == [1]
+            assert [row.id for row in filtered.level1] == [1]
+            assert [row.id for row in filtered.level2] == [1]
+            assert filtered.summary.total == 1 and filtered.summary.contract_total == 1
+            with_options = await service.dashboard(
+                StrategyDashboardQuery(period="2026年度", include_options=True)
+            )
+            assert with_options.options is not None
+            assert with_options.options.depts == ["研发中心", "销售中心"]
+
+            # 非管理员不可导出战略执行简报
+            with pytest.raises(CustomException) as denied:
+                await service.dashboard_export(StrategyDashboardQuery(period="2026年度"))
+            assert denied.value.code == RET.FORBIDDEN.code
     finally:
         await engine.dispose()
 
 
-def test_dashboard_route_returns_summary_and_alert_rows(test_client, auth_headers):
+def test_dashboard_route_returns_scope_and_admin_export(test_client, auth_headers):
     prefix = "/api/v1/perf/strategy"
 
     def data(method, suffix, **kwargs):
@@ -79,77 +134,69 @@ def test_dashboard_route_returns_summary_and_alert_rows(test_client, auth_header
     # 年度必须与下面查询的周期一致：dashboard 严格按战略年度过滤
     theme = data("POST", "", json={"name": f"{marker}-主题", "overview": "概述", "year": 2035})
     initiative = data("POST", "/l1", json={"name": f"{marker}-策略", "strategy_id": theme["id"]})
-    period = {"period": "2035年度", "quarter": "q3"}
-    overview = data("GET", "/dashboard", params={**period, "include_options": True})
+    overview = data(
+        "GET",
+        "/dashboard",
+        params={"period": "2035年度", "quarter": "q3", "include_options": True},
+    )
     assert overview["quarter"] == "q3"
-    assert overview["summary"]["unreported"] >= 1
-    row = next(item for item in overview["rows"] if item["id"] == initiative["id"])
-    assert (row["light"], row["percent"]) == ("unreported", None)
+    assert any(row["id"] == theme["id"] for row in overview["strategies"])
+    item = next(row for row in overview["level1"] if row["id"] == initiative["id"])
+    assert item["snapshot"]["recorded"] is False
+    assert item["snapshot"]["risk"] == "unreported"
+
+    exported = test_client.get(
+        f"{prefix}/dashboard/export",
+        headers=auth_headers,
+        params={"period": "2035年度", "quarter": "year"},
+    )
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
 
     # 自清理：先删下级再删战略，避免污染后续运行
     data("DELETE", f"/l1/{initiative['id']}")
     data("DELETE", f"/{theme['id']}")
 
 
-@pytest.mark.asyncio
-async def test_dashboard_health_lights_thresholds_and_dept_progress():
-    """P4.1 原型口径：季度进度 vs 时间基准，按配置阈值判定红/黄/绿灯。"""
-    from app.modules.perf.strategy.model import StrategyL2DeptModel
-    from app.modules.system.dept.model import DeptModel
-    from app.modules.system.params.model import ParamsModel
+def test_tracking_progress_grade_ranges_and_risk_note_required():
+    from pydantic import ValidationError
 
-    engine = create_async_engine("sqlite+aiosqlite://")
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(MappedBase.metadata.create_all)
-        async with async_sessionmaker(engine)() as db, db.begin():
-            db.add_all([
-                ParamsModel(config_name="阈值", config_key="perf_strategy_alert_yellow", config_value="10"),
-                ParamsModel(config_name="阈值", config_key="perf_strategy_alert_red", config_value="20"),
-                DeptModel(id=1, name="销售中心", code="D1"),
-                DeptModel(id=2, name="研发中心", code="D2"),
-                StrategyModel(id=1, name="主题", year=2026),
-                StrategyL1Model(id=1, strategy_id=1, name="绿灯", code="L1-26-01"),
-                StrategyL1Model(id=2, strategy_id=1, name="黄灯", code="L1-26-02"),
-                StrategyL1Model(id=3, strategy_id=1, name="红灯", code="L1-26-03"),
-                StrategyL1Model(id=4, strategy_id=1, name="未填报", code="L1-26-04"),
-                StrategyL2Model(id=1, level1_id=1, name="承接一"),
-                StrategyL2Model(id=2, level1_id=1, name="承接二"),
-                StrategyL2Model(id=3, level1_id=2, name="承接三"),
-                StrategyL2DeptModel(strategy_l2_id=1, dept_id=1, relation="host"),
-                StrategyL2DeptModel(strategy_l2_id=2, dept_id=1, relation="contract"),
-                StrategyL2DeptModel(strategy_l2_id=3, dept_id=2, relation="contract"),
-                StrategyL1TrackingModel(strategy_l1_id=1, period="2026年度", quarter="q3", progress_percent=70),
-                StrategyL1TrackingModel(strategy_l1_id=2, period="2026年度", quarter="q3", progress_percent=60),
-                StrategyL1TrackingModel(strategy_l1_id=3, period="2026年度", quarter="q3", progress_percent=50),
-            ])
-            await db.flush()
-            service = StrategyService(AuthSchema(), db)
-            data = await service.dashboard(StrategyDashboardQuery(period="2026年度", quarter="q3"))
-            assert data.benchmark == 75
-            assert data.thresholds.yellow == 10 and data.thresholds.red == 20
-            assert [(row.code, row.light, row.lag) for row in data.rows] == [
-                ("L1-26-01", "green", -5),
-                ("L1-26-02", "yellow", -15),
-                ("L1-26-03", "red", -25),
-                ("L1-26-04", "unreported", None),
-            ]
-            assert data.summary.total == 4
-            assert data.summary.reported == 3 and data.summary.unreported == 1
-            assert data.summary.avg_progress == 60
-            assert (data.summary.green, data.summary.yellow, data.summary.red) == (1, 1, 1)
-            assert data.summary.contract_total == 3 and data.summary.contract_linked == 2
-            assert [(row.dept, row.total, row.avg_progress) for row in data.depts] == [
-                ("销售中心", 1, 70), ("研发中心", 1, 60), ("未分配部门", 2, 50),
-            ]
-            filtered = await service.dashboard(
-                StrategyDashboardQuery(period="2026年度", quarter="q3", dept_name="销售中心")
-            )
-            assert filtered.summary.total == 1
-            assert filtered.options is None
-            with_options = await service.dashboard(
-                StrategyDashboardQuery(period="2026年度", quarter="q3", include_options=True)
-            )
-            assert "销售中心" in (with_options.options.depts if with_options.options else [])
-    finally:
-        await engine.dispose()
+    from app.modules.perf.strategy.strategy_schema import StrategyTrackingSaveSchema
+    from app.modules.perf.strategy.strategy_service import progress_grade_from_percent
+
+    cases = [
+        (0, "not_started"),
+        (25, "planning"),
+        (26, "mid_execution"),
+        (50, "mid_execution"),
+        (51, "steady_progress"),
+        (75, "steady_progress"),
+        (76, "final_stage"),
+        (99, "final_stage"),
+        (100, "completed"),
+        (101, "exceeded"),
+        (200, "exceeded"),
+    ]
+    assert [(value, progress_grade_from_percent(value)) for value, _ in cases] == cases
+
+    from app.modules.perf.strategy.strategy_service import normalize_risk_status, normalize_tracking_risk
+
+    assert normalize_risk_status("severe_delay") == "severe"
+    assert normalize_risk_status("paused") == "severe"
+    assert normalize_risk_status("ahead") == "normal"
+    assert normalize_tracking_risk("warning") == "risk"
+    assert normalize_tracking_risk("closed") == "normal"
+    assert normalize_tracking_risk("severe") == "severe_delay"
+
+    base = {"strategy_l1_id": 1, "period": "2026", "quarter": "q1"}
+    with pytest.raises(ValidationError):
+        StrategyTrackingSaveSchema(items=[{**base, "risk_status": "risk"}])
+    for risky in ("risk", "severe_delay", "paused"):
+        with pytest.raises(ValidationError):
+            StrategyTrackingSaveSchema(items=[{**base, "risk_status": risky, "risk_description": "  "}])
+    ok = StrategyTrackingSaveSchema(
+        items=[{**base, "risk_status": "severe_delay", "risk_description": "已协调加急"}]
+    )
+    assert ok.items[0].risk_status == "severe_delay"

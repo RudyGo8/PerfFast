@@ -20,6 +20,7 @@ from app.modules.perf.constants import (
     SUPPORT_SCORE_LIMITS,
     TRACKING_QUARTER_ALIAS,
     TRACKING_QUARTERS,
+    TRACKING_RISKY_STATUSES,
 )
 
 if TYPE_CHECKING:
@@ -27,7 +28,10 @@ if TYPE_CHECKING:
 
 TrackedQuarter = Literal["q1", "q2", "q3", "q4", "year"]
 ProgressGrade = Literal["not_started", "planning", "mid_execution", "steady_progress", "final_stage", "completed", "exceeded"]
+# 一级策略主表遗留字段的 6 态风险（04 战略与策略管理维护）。
 RiskStatus = Literal["normal", "attention", "warning", "risk", "severe", "closed"]
+# 季度跟踪 5 态风险状态（P4.3 1215 评审修改版）。
+TrackingRiskStatus = Literal["ahead", "normal", "risk", "severe_delay", "paused"]
 StrategyStatus = Literal["active", "inactive"]
 DeptRelation = Literal["host", "contract"]
 
@@ -357,18 +361,13 @@ class StrategyDashboardQuery(StrategyTreeQueryParam):
     include_options: bool = False
 
 
-# 健康灯态：按「季度进度 - 季度时间基准」与可配置阈值判定，未填报单独一档。
+# 健康灯态：按「季度进度 - 季度时间基准」与默认阈值判定，未填报单独一档。
 DashboardLight = Literal["green", "yellow", "red", "unreported"]
 
 
-class StrategyAlertThresholds(BaseModel):
-    """预警阈值（百分点）：黄灯滞后超过 yellow、红灯滞后超过 red。"""
-
-    yellow: int = Field(default=5, ge=1, le=30)
-    red: int = Field(default=15, ge=5, le=50)
-
-
 class StrategyDashboardSummary(BaseModel):
+    """汇总指标（P4.1 V2 页面由前端从明细实时计算；这里保留给分析类接口复用）。"""
+
     total: int = 0
     reported: int = 0
     unreported: int = 0
@@ -378,44 +377,6 @@ class StrategyDashboardSummary(BaseModel):
     red: int = 0
     contract_total: int = 0
     contract_linked: int = 0
-
-
-class StrategyDashboardDept(BaseModel):
-    dept: str
-    total: int = 0
-    green: int = 0
-    yellow: int = 0
-    red: int = 0
-    unreported: int = 0
-    avg_progress: int = 0
-
-
-class StrategyDashboardQuarter(BaseModel):
-    quarter: TrackedQuarter
-    percent: int | None = None
-    light: DashboardLight
-    actual: str | None = None
-    risk: str | None = None
-
-
-class StrategyDashboardAlert(BaseModel):
-    """预警清单行：一级策略当前季度进度、健康灯态与最新进展。"""
-
-    id: int
-    code: str | None = None
-    name: str
-    strategy_name: str
-    dept: str
-    emt: str | None = None
-    owner_name: str | None = None
-    percent: int | None = None
-    light: DashboardLight
-    lag: int | None = None
-    actual: str | None = None
-    risk: str | None = None
-    l2_total: int = 0
-    l2_linked: int = 0
-    quarters: list[StrategyDashboardQuarter] = Field(default_factory=list)
 
 
 class StrategyDashboardOptions(BaseModel):
@@ -429,14 +390,77 @@ class StrategyDashboardOptions(BaseModel):
     depts: list[str]
 
 
+class StrategyDashboardStrategy(BaseModel):
+    """仪表盘公司战略行。"""
+
+    id: int
+    code: str | None = None
+    name: str
+    chief: str | None = Field(default=None, description="战略主将姓名")
+
+
+class StrategyDashboardSnapshot(BaseModel):
+    """一级策略在所选统计周期下的快照（全年度取最新已填报季度）。"""
+
+    quarter: str | None = Field(default=None, description="快照来源季度（全年度模式标注）")
+    recorded: bool = Field(default=False, description="该统计周期是否已填报")
+    percent: int | None = None
+    grade: str | None = None
+    risk: str = Field(default="unreported", description="展示口径 6 态风险；未填报为 unreported")
+    actual: str | None = None
+    risk_note: str | None = None
+
+
+class StrategyDashboardTrack(BaseModel):
+    """一级策略单季度监控轨迹。"""
+
+    quarter: TrackedQuarter
+    recorded: bool = False
+    quarterly_target: str | None = None
+    percent: int | None = None
+    grade: str | None = None
+    risk: str = Field(default="unreported", description="展示口径 6 态风险；未填报为 unreported")
+    actual: str | None = None
+    risk_note: str | None = None
+
+
+class StrategyDashboardL1(BaseModel):
+    """仪表盘一级策略行：主数据 + 所选周期快照 + Q1–Q4 轨迹。"""
+
+    id: int
+    code: str | None = None
+    name: str
+    strategy_id: int
+    strategy_name: str
+    chief: str | None = Field(default=None, description="一级策略主将姓名")
+    annual_target: str | None = None
+    q1_target: str | None = None
+    q2_target: str | None = None
+    q3_target: str | None = None
+    q4_target: str | None = None
+    snapshot: StrategyDashboardSnapshot
+    quarters: list[StrategyDashboardTrack] = Field(default_factory=list)
+
+
+class StrategyDashboardL2(BaseModel):
+    """仪表盘二级策略行：承接组织、年度目标与经营合约承接状态。"""
+
+    id: int
+    level1_id: int
+    name: str
+    org: str | None = Field(default=None, description="承接组织（多个部门以顿号连接）")
+    target: str | None = Field(default=None, description="年度目标")
+    contracted: bool = Field(default=False, description="是否已同步至经营合约")
+    period: str | None = Field(default=None, description="已落合约周期，如 26H1 & 26H2")
+
+
 class StrategyDashboardOut(BaseModel):
     period: str | None
     quarter: TrackedQuarter
-    benchmark: int = 0
-    thresholds: StrategyAlertThresholds = Field(default_factory=StrategyAlertThresholds)
     summary: StrategyDashboardSummary = Field(default_factory=StrategyDashboardSummary)
-    depts: list[StrategyDashboardDept] = Field(default_factory=list)
-    rows: list[StrategyDashboardAlert] = Field(default_factory=list)
+    strategies: list[StrategyDashboardStrategy] = Field(default_factory=list)
+    level1: list[StrategyDashboardL1] = Field(default_factory=list)
+    level2: list[StrategyDashboardL2] = Field(default_factory=list)
     options: StrategyDashboardOptions | None = None
 
 
@@ -477,17 +501,16 @@ class StrategyTrackingOutSchema(BaseSchema):
 
 
 class StrategyTrackingStatsOut(BaseModel):
-    """季度监控统计卡：口径与列表一致（同周期、同筛选、同数据范围）。"""
+    """季度监控统计卡（5 态风险口径）：全量口径，与列表同周期、同数据范围。"""
 
     total: int = 0
     recorded: int = 0
     pending: int = 0
+    ahead: int = 0
     normal: int = 0
-    closed: int = 0
-    attention: int = 0
-    warning: int = 0
     risk: int = 0
-    severe: int = 0
+    severe_delay: int = 0
+    paused: int = 0
 
 
 class StrategyTrackingQueryParam(BaseModel):
@@ -498,7 +521,8 @@ class StrategyTrackingQueryParam(BaseModel):
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
     l1_id: int | None = Field(default=None, ge=1, description="一级策略ID（历史对比按单条策略查询）")
     owner_name: str | None = Field(default=None, max_length=100, description="主将姓名模糊筛选")
-    risk_status: str | None = Field(default=None, max_length=50, description="风险状态评价；not_reported 表示未填报")
+    progress_grade: str | None = Field(default=None, max_length=50, description="进度评价；unreported 表示未填报")
+    risk_status: str | None = Field(default=None, max_length=50, description="风险状态评价；unreported 表示未填报")
     keyword: str | None = Field(default=None, max_length=200, description="关键词：策略/战略/主将/达成情况")
 
     @field_validator("period")
@@ -532,7 +556,7 @@ class StrategyTrackingSaveItemSchema(BaseModel):
     quarterly_actual: str | None = Field(default=None, max_length=5000, description="季度达成情况")
     progress_grade: ProgressGrade = Field(default="not_started", description="进度档位")
     progress_percent: int = Field(default=0, ge=0, le=200, description="进度百分比")
-    risk_status: RiskStatus = Field(default="normal", description="风险状态")
+    risk_status: TrackingRiskStatus = Field(default="normal", description="风险状态")
     risk_description: str | None = Field(default=None, max_length=5000, description="风险描述与应对")
     milestone_note: str | None = Field(default=None, max_length=5000, description="里程碑说明")
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
@@ -550,6 +574,13 @@ class StrategyTrackingSaveItemSchema(BaseModel):
     @classmethod
     def validate_quarter(cls, value: str) -> str:
         return normalize_quarter(value)
+
+    @model_validator(mode="after")
+    def validate_risk_note(self):
+        """风险 / 严重滞后 / 暂停推进必须填写应对或暂停原因说明。"""
+        if self.risk_status in TRACKING_RISKY_STATUSES and not (self.risk_description or "").strip():
+            raise ValueError("风险状态为进度风险 / 进度严重滞后 / 暂停推进时，必须填写风险应对或暂停原因说明")
+        return self
 
 
 class StrategyTrackingSaveSchema(BaseModel):
@@ -879,6 +910,13 @@ __all__ = [
     "StrategySyncResultOut",
     "StrategySyncSchema",
     "SyncAction",
+    "TrackingRiskStatus",
+    "StrategyDashboardL1",
+    "StrategyDashboardL2",
+    "StrategyDashboardOut",
+    "StrategyDashboardSnapshot",
+    "StrategyDashboardStrategy",
+    "StrategyDashboardTrack",
     "StrategyTrackingOutSchema",
     "StrategyTrackingQueryParam",
     "StrategyTrackingFieldChangeSchema",

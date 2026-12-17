@@ -5,19 +5,20 @@
 写入用 `edit`，战略三表维护及其人员选项用 `maintain`。
 """
 
+import urllib.parse
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Security
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.response import ResponseSchema, SuccessResponse
+from app.common.response import ResponseSchema, StreamResponse, SuccessResponse
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
+from app.utils.common_util import bytes2file_response
 
 from .strategy_schema import (
-    StrategyAlertThresholds,
     StrategyCloneResultOut,
     StrategyCloneSchema,
     StrategyContractOptionSchema,
@@ -70,22 +71,21 @@ async def get_strategy_dashboard(
     return SuccessResponse(data=await StrategyService(auth, db).dashboard(search))
 
 
-@PerfStrategyRouter.get("/alert-config", summary="查询仪表盘预警阈值", response_model=ResponseSchema[StrategyAlertThresholds])
-async def get_strategy_alert_config_controller(
+@PerfStrategyRouter.get("/dashboard/export", summary="导出战略执行简报")
+async def export_strategy_dashboard_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
-) -> JSONResponse:
-    return SuccessResponse(data=await StrategyService(auth, db).alert_thresholds(), msg="查询预警阈值成功")
-
-
-@PerfStrategyRouter.put("/alert-config", summary="保存仪表盘预警阈值", response_model=ResponseSchema[StrategyAlertThresholds])
-async def save_strategy_alert_config_controller(
-    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:strategy:maintain"]))],
-    db: Annotated[AsyncSession, Depends(db_getter)],
-    data: Annotated[StrategyAlertThresholds, Body(description="黄灯/红灯滞后阈值")],
-) -> JSONResponse:
-    result = await StrategyService(auth, db).save_alert_thresholds(data)
-    return SuccessResponse(data=result, msg="预警阈值已保存")
+    search: Annotated[StrategyDashboardQuery, Query()],
+) -> StreamingResponse:
+    content, filename = await StrategyService(auth, db).dashboard_export(search)
+    return StreamResponse(
+        data=bytes2file_response(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={urllib.parse.quote(filename)}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @PerfStrategyRouter.get("/map", summary="查询战略地图首屏（选项 + 完整树）", response_model=ResponseSchema[StrategyMapOut])

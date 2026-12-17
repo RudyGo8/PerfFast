@@ -185,9 +185,11 @@ async def test_tracking_page_defaults_and_row_aggregates(pg):
             page = await manager.tracking_page(1, 50, StrategyTrackingQueryParam(period=PERIOD))
             row = next(item for item in page.items if item.strategy_l1_id == l1.id)
             dashboard = await manager.dashboard(StrategyDashboardQuery(period=PERIOD))
-            # 两边都回落到本周期最近填报的季度，三个页面打开时看到同一份数据。
-            assert row.quarter == dashboard.quarter == "q3"
+            # 季度监控默认回落到本周期最近填报季度；仪表盘默认全年度取最新已填报季度快照。
+            assert row.quarter == "q3" and dashboard.quarter == "year"
             assert dashboard.period == PERIOD
+            snapshot_row = next(item for item in dashboard.level1 if item.id == l1.id)
+            assert (snapshot_row.snapshot.quarter, snapshot_row.snapshot.actual) == ("q3", "Q3 达成")
             assert row.quarterly_actual == "Q3 达成"
             assert row.quarterly_target == "P4.3 Q3目标"
             assert row.updated_by_name == manager_auth.user.name
@@ -212,6 +214,21 @@ async def test_tracking_page_defaults_and_row_aggregates(pg):
                 1, 50, StrategyTrackingQueryParam(period=PERIOD, quarter="q3", dept_id=dept_id)
             )
             assert any(item.strategy_l1_id == l1.id and item.dept_id is None for item in q3_by_dept.items)
+            # 新增进度评价筛选（未填报 = 无跟踪行）与 5 态风险状态筛选。
+            prog_hit = await manager.tracking_page(
+                1, 50, StrategyTrackingQueryParam(period=PERIOD, quarter="q2", progress_grade="not_started")
+            )
+            assert any(item.strategy_l1_id == l1.id for item in prog_hit.items)
+            prog_miss = await manager.tracking_page(
+                1, 50, StrategyTrackingQueryParam(period=PERIOD, quarter="q2", progress_grade="unreported")
+            )
+            assert all(item.strategy_l1_id != l1.id for item in prog_miss.items)
+            risk_hit = await manager.tracking_page(
+                1, 50, StrategyTrackingQueryParam(period=PERIOD, quarter="q3", risk_status="normal")
+            )
+            assert any(item.strategy_l1_id == l1.id for item in risk_hit.items)
+            stats = await manager.tracking_stats(StrategyTrackingQueryParam(period=PERIOD, quarter="q3"))
+            assert stats.recorded >= 1 and stats.normal >= 1
         finally:
             await db.rollback()
 
