@@ -20,7 +20,7 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.approval.workflow_constants import INSTANCE_REJECTED
-from app.modules.perf.constants import ROLE_INDEX_COLLAB, ROLE_PRESIDENT_OFFICE_OPS
+from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.perf.org.scope import get_user_role_codes
 from app.modules.perf.period.model import PeriodModel
 
@@ -452,14 +452,14 @@ class PendingIndexService:
         raise CustomException(msg="仅管理员或总裁办运营可维护待确认指标", code=RET.FORBIDDEN.code)
 
     async def _assert_inclusion_submitter(self) -> None:
-        """发起收录审批：管理员、总裁办运营与指标协同管理人员均可（1.3 流程图）。"""
+        """发起收录审批：仅管理员与总裁办运营（指标收录流程发起节点）。"""
         if has_admin_privilege(self.auth):
             return
         roles = await get_user_role_codes(self.auth, self.db)
-        if roles & {ROLE_PRESIDENT_OFFICE_OPS, ROLE_INDEX_COLLAB}:
+        if ROLE_PRESIDENT_OFFICE_OPS in roles:
             return
         raise CustomException(
-            msg="仅管理员、总裁办运营或指标协同管理人员可发起收录审批",
+            msg="仅管理员或总裁办运营可发起收录审批",
             code=RET.FORBIDDEN.code,
         )
 

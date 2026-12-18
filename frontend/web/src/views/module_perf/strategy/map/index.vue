@@ -180,8 +180,8 @@
             v-model="viewMode"
             :aria-label="t('module_perf.strategy.map.title')"
             :options="[
-              { value: 'branch', label: t('module_perf.strategy.map.branchView') },
               { value: 'tree', label: t('module_perf.strategy.map.treeView') },
+              { value: 'branch', label: t('module_perf.strategy.map.branchView') },
             ]"
             @change="changeView"
           />

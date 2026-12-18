@@ -28,6 +28,7 @@ export interface MappingGrant {
 }
 
 export interface MappingPeriod {
+  status?: number;
   id: number;
   period_code: string;
   name: string;

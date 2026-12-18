@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 STRICT_PERIOD_CODE = "26H2"
 STRICT_DEPARTMENT_COUNT = 31
@@ -13,6 +13,11 @@ MAX_ROWS = 1000
 
 class MappingRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("type")
+    @classmethod
+    def normalize_type(cls, value: str) -> str:
+        return {"非经营体-有战略指标": "有战略指标-非经营体", "非经营体-无战略指标": "无战略指标-非经营体"}.get(value.strip(), value.strip())
 
     type: CellText
     system: CellText
@@ -69,6 +74,7 @@ class MappingPreview(MappingResult):
 
 
 class PeriodOption(BaseModel):
+    status: int = 0
     id: int
     period_code: str
     name: str

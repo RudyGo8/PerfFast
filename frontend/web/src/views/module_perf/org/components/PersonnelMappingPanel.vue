@@ -31,6 +31,9 @@
           }}
         </ElTag>
         <template v-if="tab === 'mapping' && canWrite && period">
+          <ElButton type="primary" :disabled="busy" @click="startAdd">{{
+            t("orgMapping.add")
+          }}</ElButton>
           <ElUpload
             accept=".xlsx"
             :auto-upload="false"
@@ -76,6 +79,16 @@
           >
             {{ t("orgMapping.edit") }}
           </ElButton>
+          <ElPopconfirm
+            :title="t('orgMapping.removeConfirm', { name: row.department })"
+            @confirm="removeRow(row.index)"
+          >
+            <template #reference
+              ><ElButton link type="danger" :disabled="busy">{{
+                t("orgMapping.remove")
+              }}</ElButton></template
+            >
+          </ElPopconfirm>
         </template>
       </FaTable>
 
@@ -91,16 +104,24 @@
 
     <FaDialog
       v-model="editDialog"
-      :title="t('orgMapping.edit')"
+      :title="t(adding ? 'orgMapping.add' : 'orgMapping.edit')"
       width="700px"
-      form-mode="update"
+      :form-mode="adding ? 'add' : 'update'"
       @confirm="saveDraftRow"
       @cancel="editDialog = false"
     >
       <div v-if="editRow" class="mapping-fields">
         <label v-for="key in MAPPING_FIELDS" :key="key" class="mapping-filter">
           {{ t(`orgMapping.fields.${key}`) }}
-          <ElInput v-model="editRow[key]" clearable />
+          <ElSelect v-if="key === 'type'" v-model="editRow.type">
+            <ElOption
+              v-for="option in orgTypeOptions()"
+              :key="option.value"
+              :value="option.value"
+              :label="option.label"
+            />
+          </ElSelect>
+          <ElInput v-else v-model.trim="editRow[key]" clearable />
         </label>
         <ElDivider class="col-span-full">{{ t("orgMapping.identities") }}</ElDivider>
         <label v-for="role in MAPPING_ROLES" :key="role" class="mapping-filter">
@@ -183,6 +204,7 @@ import {
   type MappingRole,
   type MappingRow,
 } from "@/api/module_perf/org_mapping";
+import { orgTypeOptions } from "../../review/org-type";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 
@@ -199,6 +221,7 @@ const previewDialog = ref(false);
 const editDialog = ref(false);
 const editRow = ref<MappingRow>();
 const editIdentities = ref<Partial<Record<MappingRole, string>>>({});
+const adding = ref(false);
 const editIndex = ref(-1);
 const keyword = ref("");
 const loading = ref(false);
@@ -218,11 +241,20 @@ const mappingColumns = computed(() => [
   ...MAPPING_FIELDS.map((prop) => ({
     prop,
     label: t(`orgMapping.fields.${prop}`),
-    minWidth: prop === "dept_head_employee_no" || prop === "emt" ? 150 : 115,
+    minWidth:
+      prop === "type" ? 186 : prop === "dept_head_employee_no" || prop === "emt" ? 150 : 115,
     showOverflowTooltip: true,
   })),
   ...(canWrite.value
-    ? [{ prop: "edit", label: t("orgMapping.operation"), useSlot: true, width: 84 }]
+    ? [
+        {
+          prop: "edit",
+          label: t("orgMapping.operation"),
+          useSlot: true,
+          width: 156,
+          fixed: "right" as const,
+        },
+      ]
     : []),
 ]);
 const grantColumns = computed(() => [
@@ -255,13 +287,27 @@ const visibleGrants = computed(() =>
 );
 const periodLabel = (item: MappingPeriod) => item.name || item.period_code || String(item.id);
 
+const route = useRoute();
+function requestedPeriod() {
+  return periods.value.find((item) => item.id === Number(route.query.period_id))?.id;
+}
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.name === "Dept" && route.query.tab === "mapping" && requestedPeriod() && !busy.value)
+      period.value = requestedPeriod();
+  }
+);
 async function loadPeriods() {
   periodLoading.value = true;
   failed.value = false;
   try {
     const response = await OrgMappingAPI.periods();
     periods.value = response.data.data ?? [];
-    period.value = periods.value.find((item) => item.is_current)?.id ?? periods.value[0]?.id;
+    period.value =
+      requestedPeriod() ??
+      periods.value.find((item) => item.is_current)?.id ??
+      periods.value[0]?.id;
   } catch {
     failed.value = true;
   } finally {
@@ -327,7 +373,21 @@ async function onFile(upload: UploadFile) {
   }
 }
 
+function startAdd() {
+  adding.value = true;
+  editIndex.value = (draft.value ?? rows.value).length;
+  editRow.value = Object.fromEntries(MAPPING_FIELDS.map((key) => [key, ""])) as MappingRow;
+  editIdentities.value = {};
+  editDialog.value = true;
+}
+
+function removeRow(index: number) {
+  draft.value = (draft.value ?? rows.value).filter((_, i) => i !== index);
+  preview.value = undefined;
+}
+
 function startEdit(index: number) {
+  adding.value = false;
   const row = (draft.value ?? rows.value)[index];
   if (!row) return;
   editIndex.value = index;
@@ -338,8 +398,15 @@ function startEdit(index: number) {
 
 function saveDraftRow() {
   if (!editRow.value || editIndex.value < 0) return;
+  if (!editRow.value.type || !editRow.value.department) {
+    ElMessage.warning(t("orgMapping.required"));
+    return;
+  }
   const updated = [...(draft.value ?? rows.value)];
-  updated[editIndex.value] = { ...editRow.value, identities: { ...editIdentities.value } };
+  updated[editIndex.value] = {
+    ...(Object.fromEntries(MAPPING_FIELDS.map((key) => [key, editRow.value![key]])) as MappingRow),
+    identities: { ...editIdentities.value },
+  };
   draft.value = updated;
   preview.value = undefined;
   editDialog.value = false;

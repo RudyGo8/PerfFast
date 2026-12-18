@@ -1,4 +1,4 @@
-"""经营合约 · 指标季度跟踪（设计 §4.5 第二条线）。
+"""经营合约 · 指标季度监控（设计 §4.5 第二条线）。
 
 口径：
 - 只针对已签约合约的指标行；目标快照优先读最新冻结版本，历史合约不会因指标库改名而变；
@@ -14,9 +14,6 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Final
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.core.admin import has_admin_privilege
@@ -35,15 +32,24 @@ from app.modules.perf.constants import (
 from app.modules.perf.org.scope import resolve_scope_dept_ids, roles_for_department
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .contract_schema import (
     ContractTrackingItemSchema,
     ContractTrackingOutSchema,
     ContractTrackingSaveSchema,
 )
-from .model import ContractModel, ContractTargetModel, ContractTrackingModel, ContractVersionModel
+from .model import (
+    ContractModel,
+    ContractTargetModel,
+    ContractTrackingModel,
+    ContractVersionModel,
+)
 
-TRACKING_WRITE_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS})
+TRACKING_WRITE_ROLES: Final = frozenset(
+    {ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS}
+)
 QUARTER_PATTERN: Final = re.compile(r"^(\d{4})Q([1-4])$")
 
 
@@ -85,7 +91,7 @@ def _decimal_text(value: Decimal | None) -> str | None:
 
 
 class ContractTrackingService:
-    """季度跟踪查询与保存。"""
+    """季度监控查询与保存。"""
 
     def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
         self.auth = auth
@@ -101,14 +107,21 @@ class ContractTrackingService:
 
     async def _period(self, period_code: str) -> PeriodModel:
         period = (
-            await self.db.execute(
-                select(PeriodModel).where(
-                    PeriodModel.period_code == period_code, PeriodModel.is_deleted.is_(False)
+            (
+                await self.db.execute(
+                    select(PeriodModel).where(
+                        PeriodModel.period_code == period_code,
+                        PeriodModel.is_deleted.is_(False),
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if period is None:
-            raise CustomException(msg=f"考核周期不存在：{period_code}", code=RET.NOT_FOUND.code)
+            raise CustomException(
+                msg=f"考核周期不存在：{period_code}", code=RET.NOT_FOUND.code
+            )
         return period
 
     async def _dept(self, dept_id: int) -> DeptModel:
@@ -117,55 +130,77 @@ class ContractTrackingService:
             raise CustomException(msg="考核部门不存在", code=RET.NOT_FOUND.code)
         return dept
 
-    async def _assert_scope(self, dept_id: int, period_id: int, msg: str = "无权操作该部门的季度跟踪") -> None:
+    async def _assert_scope(
+        self, dept_id: int, period_id: int, msg: str = "无权操作该部门的季度监控"
+    ) -> None:
         if has_admin_privilege(self.auth):
             return
-        scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_QUARTERLY_TRACKING, period_id)
+        scope = await resolve_scope_dept_ids(
+            self.auth, self.db, MODULE_QUARTERLY_TRACKING, period_id
+        )
         if scope is not None and dept_id not in scope:
             raise CustomException(msg=msg, code=RET.FORBIDDEN.code)
 
     async def _assert_write_role(self, dept_id: int, period_id: int) -> None:
         if has_admin_privilege(self.auth):
             return
-        codes = await roles_for_department(self.auth, self.db, dept_id, period_id, MODULE_QUARTERLY_TRACKING)
+        codes = await roles_for_department(
+            self.auth, self.db, dept_id, period_id, MODULE_QUARTERLY_TRACKING
+        )
         if not codes & TRACKING_WRITE_ROLES:
-            raise CustomException(msg="仅被考核人、授权编辑者或运营可填报季度跟踪", code=RET.FORBIDDEN.code)
+            raise CustomException(
+                msg="仅被考核人、授权编辑者或运营可填报季度监控",
+                code=RET.FORBIDDEN.code,
+            )
 
     @staticmethod
     def _locked(period: PeriodModel, quarter: str, today: date | None = None) -> bool:
         end = _quarter_end(quarter)
         if end is None:
             # 没有季度编码的历史周期按周期结束日期判定
-            return bool(period.end_date and period.end_date < (today or datetime.now(UTC).date()))
+            return bool(
+                period.end_date
+                and period.end_date < (today or datetime.now(UTC).date())
+            )
         return end < (today or datetime.now(UTC).date())
 
     async def _signed_contract(self, dept_id: int, period_id: int) -> ContractModel:
         contract = (
-            await self.db.execute(
-                select(ContractModel).where(
-                    ContractModel.dept_id == dept_id,
-                    ContractModel.period_id == period_id,
-                    ContractModel.sign_status == "both_signed",
-                    ContractModel.is_deleted.is_(False),
+            (
+                await self.db.execute(
+                    select(ContractModel).where(
+                        ContractModel.dept_id == dept_id,
+                        ContractModel.period_id == period_id,
+                        ContractModel.sign_status == "both_signed",
+                        ContractModel.is_deleted.is_(False),
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if contract is None:
-            raise CustomException(msg="合约尚未签署完成，暂不能填报季度跟踪", code=RET.CONFLICT.code)
+            raise CustomException(
+                msg="合约尚未签署完成，暂不能填报季度监控", code=RET.CONFLICT.code
+            )
         return contract
 
     async def _targets(self, contract: ContractModel) -> list[dict[str, Any]]:
         """已签约目标快照；没有冻结版本的历史合约回落实时目标行。"""
         version = (
-            await self.db.execute(
-                select(ContractVersionModel)
-                .where(
-                    ContractVersionModel.contract_id == contract.id,
-                    ContractVersionModel.is_deleted.is_(False),
+            (
+                await self.db.execute(
+                    select(ContractVersionModel)
+                    .where(
+                        ContractVersionModel.contract_id == contract.id,
+                        ContractVersionModel.is_deleted.is_(False),
+                    )
+                    .order_by(ContractVersionModel.version_no.desc())
                 )
-                .order_by(ContractVersionModel.version_no.desc())
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if version is not None:
             rows = [
                 {
@@ -173,24 +208,34 @@ class ContractTrackingService:
                     "index_name": item.get("index_name") or "",
                     "index_type": item.get("index_type") or "",
                     "annual_target": item.get("annual_target") or "",
-                    "weight": _decimal_text(Decimal(str(item["weight"]))) if item.get("weight") not in (None, "") else None,
+                    "weight": (
+                        _decimal_text(Decimal(str(item["weight"])))
+                        if item.get("weight") not in (None, "")
+                        else None
+                    ),
                 }
                 for item in (version.snapshot.get("targets") or [])
                 if isinstance(item, dict) and (item.get("index_name") or "").strip()
             ]
             return [row for row in rows if row["id"]]
         live = (
-            await self.db.execute(
-                select(ContractTargetModel)
-                .where(
-                    ContractTargetModel.contract_id == contract.id,
-                    ContractTargetModel.is_deleted.is_(False),
-                    ContractTargetModel.index_name.is_not(None),
-                    ContractTargetModel.index_name != "",
+            (
+                await self.db.execute(
+                    select(ContractTargetModel)
+                    .where(
+                        ContractTargetModel.contract_id == contract.id,
+                        ContractTargetModel.is_deleted.is_(False),
+                        ContractTargetModel.index_name.is_not(None),
+                        ContractTargetModel.index_name != "",
+                    )
+                    .order_by(
+                        ContractTargetModel.seq.asc(), ContractTargetModel.id.asc()
+                    )
                 )
-                .order_by(ContractTargetModel.seq.asc(), ContractTargetModel.id.asc())
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [
             {
                 "id": row.id,
@@ -211,22 +256,30 @@ class ContractTrackingService:
         contract = await self._signed_contract(dept.id, period.id)
         targets = await self._targets(contract)
         options = _quarter_options(period)
-        selected = quarter or next((item for item in options if not self._locked(period, item)), None)
+        selected = quarter or next(
+            (item for item in options if not self._locked(period, item)), None
+        )
         if selected is None:
             selected = options[-1] if options else period.period_code
         if options and selected not in options:
-            raise CustomException(msg=f"季度不在当前周期内：{selected}", code=RET.PARAMERR.code)
+            raise CustomException(
+                msg=f"季度不在当前周期内：{selected}", code=RET.PARAMERR.code
+            )
 
         rows = (
-            await self.db.execute(
-                select(ContractTrackingModel).where(
-                    ContractTrackingModel.period_id == period.id,
-                    ContractTrackingModel.dept_id == dept.id,
-                    ContractTrackingModel.quarter == selected,
-                    ContractTrackingModel.is_deleted.is_(False),
+            (
+                await self.db.execute(
+                    select(ContractTrackingModel).where(
+                        ContractTrackingModel.period_id == period.id,
+                        ContractTrackingModel.dept_id == dept.id,
+                        ContractTrackingModel.quarter == selected,
+                        ContractTrackingModel.is_deleted.is_(False),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         by_target = {row.contract_target_id: row for row in rows}
         locked = self._locked(period, selected)
         items = [
@@ -240,9 +293,13 @@ class ContractTrackingService:
                 plan_content=(row.plan_content if row else ""),
                 actual_progress=(row.actual_progress if row else ""),
                 completion_rate=(row.completion_rate if row else None),
-                status=("locked" if locked and row else (row.status if row else "empty")),
+                status=(
+                    "locked" if locked and row else (row.status if row else "empty")
+                ),
                 revision_count=len(row.revisions or []) if row else 0,
-                updated_by_name=((row.revisions or [{}])[-1].get("operator_name") if row else None),
+                updated_by_name=(
+                    (row.revisions or [{}])[-1].get("operator_name") if row else None
+                ),
                 updated_time=row.updated_time if row else None,
             )
             for target in targets
@@ -265,14 +322,24 @@ class ContractTrackingService:
         await self._assert_scope(dept.id, period.id)
         options = _quarter_options(period)
         if options and data.quarter not in options:
-            raise CustomException(msg=f"季度不在当前周期内：{data.quarter}", code=RET.PARAMERR.code)
+            raise CustomException(
+                msg=f"季度不在当前周期内：{data.quarter}", code=RET.PARAMERR.code
+            )
         if self._locked(period, data.quarter):
-            raise CustomException(msg="季度已结束，跟踪记录只读", code=RET.CONFLICT.code)
+            raise CustomException(
+                msg="季度已结束，跟踪记录只读", code=RET.CONFLICT.code
+            )
         contract = await self._signed_contract(dept.id, period.id)
         if contract.archived_at is not None:
-            raise CustomException(msg="合约已归档，跟踪记录只读", code=RET.CONFLICT.code)
+            raise CustomException(
+                msg="合约已归档，跟踪记录只读", code=RET.CONFLICT.code
+            )
         targets = {target["id"]: target for target in await self._targets(contract)}
-        unknown = [item.contract_target_id for item in data.items if item.contract_target_id not in targets]
+        unknown = [
+            item.contract_target_id
+            for item in data.items
+            if item.contract_target_id not in targets
+        ]
         if unknown:
             raise CustomException(
                 msg=f"指标不属于该部门已签约合约：{'、'.join(str(item) for item in unknown)}",
@@ -290,7 +357,9 @@ class ContractTrackingService:
                         ContractTrackingModel.is_deleted.is_(False),
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         }
         now = datetime.now(UTC)
         for item in data.items:
@@ -337,7 +406,7 @@ class ContractTrackingService:
             target_type="contract_tracking",
             target_id=contract.id,
             target_name=f"{dept.name}-{period.period_code}",
-            change_summary=f"{period.period_code} {data.quarter} 季度跟踪：{len(data.items)} 项指标"
+            change_summary=f"{period.period_code} {data.quarter} 季度监控：{len(data.items)} 项指标"
             + ("（提交）" if data.submit else "（保存）"),
             after_data={
                 "period_code": period.period_code,
@@ -346,7 +415,9 @@ class ContractTrackingService:
                 "items": [item.model_dump(mode="json") for item in data.items],
             },
         )
-        return await self.list(period_code=period.period_code, dept_id=dept.id, quarter=data.quarter)
+        return await self.list(
+            period_code=period.period_code, dept_id=dept.id, quarter=data.quarter
+        )
 
 
 __all__ = ["ContractTrackingService", "_quarter_options"]

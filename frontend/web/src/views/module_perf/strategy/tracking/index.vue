@@ -131,7 +131,8 @@
     <FaCard v-else class="fa-table-card tracking-card">
       <FaTableHeader
         class="tracking-toolbar"
-        layout="refresh"
+        layout="refresh,fullscreen"
+        full-class="tracking-card"
         :loading="loading || periodsLoading"
         @refresh="refreshAll"
       >

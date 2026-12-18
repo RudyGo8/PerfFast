@@ -43,10 +43,13 @@ def test_change_flow_reviews_creator_then_ops_and_ccs_both_paths() -> None:
     assert nodes["cc_creator"].handler.mode == "BIZ_CREATOR"
 
 
-def test_inclusion_flow_has_identity_branch_and_cc() -> None:
+def test_inclusion_flow_has_any_approver_and_cc() -> None:
     nodes = _nodes("inclusion")
-    assert set(nodes) == {"start", "branch", "designated_review", "ops_review", "cc_kong", "end"}
-    assert nodes["designated_review"].handler.user_ids == [APPROVER_ID]
-    assert nodes["ops_review"].handler.role_codes == ["president_office_ops"]
+    assert set(nodes) == {"start", "inclusion_review", "cc_kong", "end"}
+    assert nodes["inclusion_review"].handler.mode == "USER"
+    assert nodes["inclusion_review"].handler.user_ids == [APPROVER_ID, CC_ID]
+    assert nodes["inclusion_review"].approve_mode == "ANY"
+    assert nodes["inclusion_review"].reject_to == "start"
+    assert nodes["inclusion_review"].skip_duplicate
+    assert nodes["cc_kong"].type == NODE_CC
     assert nodes["cc_kong"].handler.user_ids == [CC_ID]
-    assert nodes["ops_review"].skip_duplicate

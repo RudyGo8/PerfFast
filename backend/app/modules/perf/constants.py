@@ -43,12 +43,16 @@ ALL_ROLES: Final = (
 
 # 可查看全部部门的角色。旧系统用 isAdminMode 隐式放行，这里显式声明。
 # 财务角色需要为「所有考核部门」录入财务指标，因此与运营/COO/CEO 一样不限制部门。
-FULL_SCOPE_ROLES: Final = frozenset({ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO, ROLE_FINANCE})
+FULL_SCOPE_ROLES: Final = frozenset(
+    {ROLE_PRESIDENT_OFFICE_OPS, ROLE_COO, ROLE_CEO, ROLE_FINANCE}
+)
 
 # 由人员映射表按周期确认的责任角色，取值必须与 `org_mapping.schema.RoleCode` 一致。
 # 某周期一旦有确认过的映射授权，这四个角色在该周期的部门范围以映射为准（全局授予不参与），
 # 否则责任人换岗后仍能用旧授予访问新周期数据。编制人不在其中：它按模块授权，与周期无关。
-PERIOD_MAPPED_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EMT, ROLE_HRBP, ROLE_CONTRACT_PARTY_A})
+PERIOD_MAPPED_ROLES: Final = frozenset(
+    {ROLE_DEPT_HEAD, ROLE_EMT, ROLE_HRBP, ROLE_CONTRACT_PARTY_A}
+)
 
 # ==================== 数据范围 ====================
 # 来源：shared/api.interface.ts  DataScopeType
@@ -79,6 +83,12 @@ ALL_INDEX_TYPES: Final = (
     *TEAM_INDEX_TYPES,
 )
 
+ORG_INDEX_TYPES: Final = {
+    "经营体": frozenset(ALL_INDEX_TYPES),
+    "有战略指标-非经营体": frozenset(ALL_INDEX_TYPES) - {INDEX_TYPE_FINANCE},
+    "无战略指标-非经营体": frozenset({INDEX_TYPE_BUSINESS, *TEAM_INDEX_TYPES}),
+}
+
 # ==================== 指标属性 ====================
 # 与指标库 `biz_index_library.attribute` 同一枚举：只有「权重指标」参与权重合计，
 # 底限型/红黑榜不占权重（合约目标行存 0，页面显示「不占权重」）。
@@ -90,7 +100,7 @@ ATTRIBUTE_ALIASES: Final = {"红黑榜指标": ATTRIBUTE_RANK}
 INDEX_ATTRIBUTES: Final = (ATTRIBUTE_BASELINE, ATTRIBUTE_WEIGHT, ATTRIBUTE_RANK)
 
 # 受限写角色：只能新增/修改指定类型的指标，其余类型只读。
-# 财务角色负责全部考核部门的财务指标，人力BP 负责责任部门的团队管理指标，
+# 财务角色负责经营体的财务指标，人力BP 负责责任部门的团队管理指标，
 # 战略管理在合约页只核验战略指标（引入的二级策略行不允许改类型）。
 RESTRICTED_INDEX_WRITE_ROLES: Final = {
     ROLE_FINANCE: frozenset({INDEX_TYPE_FINANCE}),
@@ -98,7 +108,9 @@ RESTRICTED_INDEX_WRITE_ROLES: Final = {
     ROLE_STRATEGY_ADMIN: frozenset({INDEX_TYPE_STRATEGY}),
 }
 # 不受指标类型限制的写角色（被考核人/编制人/运营）
-FULL_INDEX_WRITE_ROLES: Final = frozenset({ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS})
+FULL_INDEX_WRITE_ROLES: Final = frozenset(
+    {ROLE_DEPT_HEAD, ROLE_EDITOR, ROLE_PRESIDENT_OFFICE_OPS}
+)
 
 # ==================== 字段权限 ====================
 LEVEL_HIDDEN: Final = "hidden"
@@ -123,11 +135,16 @@ OBJECT_PERF_SUMMARY: Final = "perf_summary"
 MODULE_CONTRACT: Final = "contract"
 MODULE_SELF_EVALUATION: Final = "self_evaluation"
 MODULE_DATA_COLLECTION: Final = "data_collection"
-# P6.1：季度跟踪纳入编辑者授权（需求「十一次修改 4」）。授权按部门生效，
+# P6.1：季度监控纳入编辑者授权（需求「十一次修改 4」）。授权按部门生效，
 # 被考核人可把一级策略季度填报交给本部门辅助编辑者，与另外三个模块共用同一张授权表。
 MODULE_QUARTERLY_TRACKING: Final = "quarterly_tracking"
 
-ALL_EDITOR_MODULES: Final = (MODULE_CONTRACT, MODULE_SELF_EVALUATION, MODULE_DATA_COLLECTION, MODULE_QUARTERLY_TRACKING)
+ALL_EDITOR_MODULES: Final = (
+    MODULE_CONTRACT,
+    MODULE_SELF_EVALUATION,
+    MODULE_DATA_COLLECTION,
+    MODULE_QUARTERLY_TRACKING,
+)
 
 # 旧模块码 → 新模块码
 LEGACY_MODULE_ALIAS: Final = {"target_setting": MODULE_CONTRACT}
@@ -262,7 +279,12 @@ DEMAND_UPDATING: Final = "updating"
 DEMAND_COMPLETED: Final = "completed"
 DEMAND_OVERDUE: Final = "overdue"
 
-ALL_DEMAND_STATUSES: Final = (DEMAND_PENDING_TAKEOVER, DEMAND_UPDATING, DEMAND_COMPLETED, DEMAND_OVERDUE)
+ALL_DEMAND_STATUSES: Final = (
+    DEMAND_PENDING_TAKEOVER,
+    DEMAND_UPDATING,
+    DEMAND_COMPLETED,
+    DEMAND_OVERDUE,
+)
 
 # 状态流转白名单。旧系统前端可任意改状态（服务层不校验），新系统按业务语义收口：
 # 待承接 → 更新中/已逾期；更新中 → 已完成/已逾期；已逾期 → 更新中/已完成；已完成 → 更新中（退回补充）。
@@ -305,9 +327,16 @@ RISK_SEVERITY_ORDER: Final = {
 
 ALL_PROGRESS_GRADES: Final = tuple(PROGRESS_GRADE_PERCENT)
 # 一级策略主表遗留字段（04 战略与策略管理维护）仍用 6 态枚举，不要改名。
-ALL_STRATEGY_RISK_STATUSES: Final = ("normal", "attention", "warning", "risk", "severe", "closed")
+ALL_STRATEGY_RISK_STATUSES: Final = (
+    "normal",
+    "attention",
+    "warning",
+    "risk",
+    "severe",
+    "closed",
+)
 
-# 季度跟踪 5 态风险状态（P4.3 1215 评审修改版）。
+# 季度监控 5 态风险状态（P4.3 1215 评审修改版）。
 TRACKING_RISK_STATUSES: Final = ("ahead", "normal", "risk", "severe_delay", "paused")
 TRACKING_RISKY_STATUSES: Final = frozenset({"risk", "severe_delay", "paused"})
 # 旧 6 态风险 → 5 态：存量数据迁移与读取兼容共用。
@@ -326,7 +355,7 @@ TRACKING_RISK_DISPLAY: Final = {
     "paused": "severe",
 }
 
-# 季度跟踪口径：旧库 quarter 取值为 q1-q4 + year（"全年"），period 为文本（如 2026年度）。
+# 季度监控口径：旧库 quarter 取值为 q1-q4 + year（"全年"），period 为文本（如 2026年度）。
 # 不做大小写/别名归一以外的格式约束——旧前端传 "Q1"/"full_year"，服务层统一转小写。
 TRACKING_QUARTERS: Final = ("q1", "q2", "q3", "q4", "year")
 TRACKING_QUARTER_ALIAS: Final = {"full_year": "year", "all": "year", "annual": "year"}
@@ -371,20 +400,69 @@ LAUNCH_STAGE_MAP: Final = {
 
 # 新建周期时初始化的 7 阶段模板（名称/模块/通知对象是默认值，运营可在页面上维护）
 STAGE_TEMPLATE: Final = (
-    {"code": STAGE_GOAL_DRAFT, "seq": 1, "name": "目标编制期", "module": "经营合约 · 目标制定",
-     "roles": "被考核人 / 财务 / 人力BP", "overdue_days": 1, "remind_time": "09:30"},
-    {"code": STAGE_GOAL_APPROVE, "seq": 2, "name": "审批期", "module": "经营合约 · 合约审核",
-     "roles": "分管EMT / 总裁办运营 / COO", "overdue_days": 1, "remind_time": "09:30"},
-    {"code": STAGE_CONTRACT_SIGN, "seq": 3, "name": "签约期", "module": "经营合约 · 合约签署",
-     "roles": "签约乙方 / 签约甲方", "overdue_days": 1, "remind_time": "10:00"},
-    {"code": STAGE_QUARTERLY_TRACK, "seq": 4, "name": "季度跟踪", "module": "战略管理 · 一级策略季度监控",
-     "roles": "战略管理角色 / 分管EMT", "overdue_days": 2, "remind_time": "09:30"},
-    {"code": STAGE_SELF_EVAL, "seq": 5, "name": "年终自评期", "module": "评价考核 · 完成情况录入",
-     "roles": "被考核人 / 财务 / 人力BP", "overdue_days": 1, "remind_time": "09:30"},
-    {"code": STAGE_REVIEW_CALIBRATE, "seq": 6, "name": "初审校准期", "module": "评价考核 · 合约初审 / 校准",
-     "roles": "总裁办运营 / 分管EMT", "overdue_days": 1, "remind_time": "09:30"},
-    {"code": STAGE_SUMMARY_APPROVE, "seq": 7, "name": "汇总签批期", "module": "组织绩效汇总",
-     "roles": "COO / CEO", "overdue_days": 1, "remind_time": "10:00"},
+    {
+        "code": STAGE_GOAL_DRAFT,
+        "seq": 1,
+        "name": "目标编制期",
+        "module": "经营合约 · 目标制定",
+        "roles": "被考核人 / 财务 / 人力BP",
+        "overdue_days": 1,
+        "remind_time": "09:30",
+    },
+    {
+        "code": STAGE_GOAL_APPROVE,
+        "seq": 2,
+        "name": "审批期",
+        "module": "经营合约 · 合约审核",
+        "roles": "分管EMT / 总裁办运营 / COO",
+        "overdue_days": 1,
+        "remind_time": "09:30",
+    },
+    {
+        "code": STAGE_CONTRACT_SIGN,
+        "seq": 3,
+        "name": "签约期",
+        "module": "经营合约 · 合约签署",
+        "roles": "签约乙方 / 签约甲方",
+        "overdue_days": 1,
+        "remind_time": "10:00",
+    },
+    {
+        "code": STAGE_QUARTERLY_TRACK,
+        "seq": 4,
+        "name": "季度监控",
+        "module": "战略管理 · 一级策略季度监控",
+        "roles": "战略管理角色 / 分管EMT",
+        "overdue_days": 2,
+        "remind_time": "09:30",
+    },
+    {
+        "code": STAGE_SELF_EVAL,
+        "seq": 5,
+        "name": "年终自评期",
+        "module": "评价考核 · 完成情况录入",
+        "roles": "被考核人 / 财务 / 人力BP",
+        "overdue_days": 1,
+        "remind_time": "09:30",
+    },
+    {
+        "code": STAGE_REVIEW_CALIBRATE,
+        "seq": 6,
+        "name": "初审校准期",
+        "module": "评价考核 · 合约初审 / 校准",
+        "roles": "总裁办运营 / 分管EMT",
+        "overdue_days": 1,
+        "remind_time": "09:30",
+    },
+    {
+        "code": STAGE_SUMMARY_APPROVE,
+        "seq": 7,
+        "name": "汇总签批期",
+        "module": "组织绩效汇总",
+        "roles": "COO / CEO",
+        "overdue_days": 1,
+        "remind_time": "10:00",
+    },
 )
 
 # ==================== 编制授权方式与状态 ====================

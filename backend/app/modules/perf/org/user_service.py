@@ -25,7 +25,7 @@ from app.modules.perf.constants import (
     ROLE_SUPER_ADMIN,
 )
 from app.modules.perf.org.model import UserRoleDeptModel
-from app.modules.perf.org.scope import resolve_scope_dept_ids
+from app.modules.perf.org.scope import period_accessible, resolve_scope_dept_ids
 from app.modules.perf.org_mapping.crud import current_period, effective_roles, responsible_grants
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -91,7 +91,8 @@ class PerfUserService:
         users = (await self.db.execute(stmt)).scalars().all()
 
         items = [self._to_list_item(user) for user in users]
-        await self._fill_effective_roles(items)
+        period = await current_period(self.db)
+        await self._fill_effective_roles(items, period.id if period else None)
         return PageResultSchema[PerfUserOutSchema](
             page_no=page_no,
             page_size=page_size,
@@ -100,30 +101,31 @@ class PerfUserService:
             items=items,
         )
 
-    async def detail(self, id: int) -> PerfUserDetailOutSchema:
+    async def detail(self, id: int, period_id: int | None = None) -> PerfUserDetailOutSchema:
         """用户详情：基本信息 + 可编辑角色授予 + 只读周期责任授权。"""
         user = await self._get_user_or_404(id, with_relations=True)
-        await self._assert_users_visible([user])
+        await self.assert_users_visible([user], period_id)
         item = self._to_list_item(user)
-        await self._fill_effective_roles([item])
+        if period_id is None:
+            period = await current_period(self.db)
+            period_id = period.id if period else None
+        await self._fill_effective_roles([item], period_id)
         return PerfUserDetailOutSchema(
             **item.model_dump(),
             role_grants=await self._load_role_grants(id),
-            period_responsibilities=await self._period_responsibilities(id),
+            period_responsibilities=await self._period_responsibilities(id, period_id),
         )
 
-    async def _fill_effective_roles(self, items: list[PerfUserOutSchema]) -> None:
-        """列表展示的有效业务角色：周期责任角色只认当前周期映射授权。"""
+    async def _fill_effective_roles(self, items: list[PerfUserOutSchema], period_id: int | None) -> None:
+        """列表与详情共用的有效业务角色，按指定周期解析。"""
         if not items:
             return
-        period = await current_period(self.db)
-        roles = await effective_roles(self.db, [item.id for item in items], period.id if period else None)
+        roles = await effective_roles(self.db, [item.id for item in items], period_id)
         for item in items:
             item.role_codes = [code for code, _name in roles.get(item.id, [])]
 
-    async def _period_responsibilities(self, user_id: int) -> list[PeriodResponsibilitySchema]:
-        period = await current_period(self.db)
-        grants = await responsible_grants(self.db, [user_id], period.id if period else None)
+    async def _period_responsibilities(self, user_id: int, period_id: int | None) -> list[PeriodResponsibilitySchema]:
+        grants = await responsible_grants(self.db, [user_id], period_id)
         return [
             PeriodResponsibilitySchema(role_code=role_code, role_name=role_name, dept_id=dept_id, dept_name=dept_name)
             for dept_id, dept_name, role_code, role_name in grants.get(user_id, [])
@@ -132,7 +134,7 @@ class PerfUserService:
     async def get_role_grants(self, id: int) -> list[UserRoleGrantSchema]:
         """查询用户当前业务角色授予。"""
         user = await self._get_user_or_404(id)
-        await self._assert_users_visible([user])
+        await self.assert_users_visible([user])
         return await self._load_role_grants(id)
 
     async def set_role_grants(self, id: int, data: list[UserRoleGrantSaveSchema]) -> list[UserRoleGrantSchema]:
@@ -145,7 +147,7 @@ class PerfUserService:
         """
         coordinator = UserService(self.auth, self.db)
         user = (await coordinator._lock_users([id], target_in_scope=False, business=True))[0]
-        await self._assert_users_visible([user])
+        await self.assert_users_visible([user])
         if user.is_superuser or id == self.auth.user.id:
             raise CustomException(msg="不能修改自己的角色或超级管理员的角色", code=RET.FORBIDDEN.code)
         before = await self._load_role_grants(id)
@@ -169,6 +171,8 @@ class PerfUserService:
                 .scalars()
                 .all()
             )
+            if any(role.duty_code in PERIOD_MAPPED_ROLES for role in roles):
+                raise CustomException(msg="周期责任角色只能通过考核组织人员映射维护", code=RET.FORBIDDEN.code)
             role_id_by_code = {role.code: role.id for role in roles}
             missing_roles = sorted(set(merged) - set(role_id_by_code))
             if missing_roles:
@@ -219,7 +223,7 @@ class PerfUserService:
         """停用账号，保留原有角色与部门授权。"""
         coordinator = UserService(self.auth, self.db)
         users = await coordinator._lock_users(data.ids, target_in_scope=False, business=True)
-        await self._assert_users_visible(users)
+        await self.assert_users_visible(users)
         for user in users:
             await RoleService(self.auth, self.db).assert_delegation(user.roles)
         changes = [(user.id, user.status) for user in users if user.status != data.status]
@@ -273,14 +277,16 @@ class PerfUserService:
             raise CustomException(msg="用户不存在", code=RET.NOT_FOUND.code)
         return user
 
-    async def _assert_users_visible(self, users: Sequence[UserModel]) -> None:
+    async def assert_users_visible(self, users: Sequence[UserModel], period_id: int | None = None) -> None:
         """校验用户所属部门在当前业务数据范围内，越权统一返回 403 且不区分资源是否存在。"""
-        scope = await resolve_scope_dept_ids(self.auth, self.db)
-        if scope is None:
-            return
-        denied = [user.id for user in users if user.dept_id is None or user.dept_id not in scope]
-        if denied:
-            raise CustomException(msg="无权访问该数据", code=RET.FORBIDDEN.code)
+        # 指定周期只允许进一步收窄原有用户查询范围。
+        periods = (None, period_id) if period_id is not None else (None,)
+        for selected in periods:
+            if selected is not None and not await period_accessible(self.auth, self.db, selected):
+                raise CustomException(msg="考核周期不存在或已停用")
+            scope = await resolve_scope_dept_ids(self.auth, self.db, period_id=selected)
+            if scope is not None and any(user.dept_id is None or user.dept_id not in scope for user in users):
+                raise CustomException(msg="无权访问该数据", code=RET.FORBIDDEN.code)
 
     async def _load_role_grants(self, user_id: int) -> list[UserRoleGrantSchema]:
         """把 `sys_user_roles` 与 `biz_user_role_dept` 合并为 `[{role_code, dept_ids}]`。"""

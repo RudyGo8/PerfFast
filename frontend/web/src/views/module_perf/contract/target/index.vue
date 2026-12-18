@@ -131,7 +131,7 @@
               {{ t("module_perf.contractTarget.fromLibrary") }}
             </ElButton>
             <ElButton
-              v-if="!indexWriteTypes"
+              v-if="!indexWriteTypes && showsType('战略指标')"
               v-hasPerm="'module_perf:contract:edit'"
               :disabled="!canImportStrategy"
               :icon="Share"
@@ -381,7 +381,7 @@
     </FaCard>
 
     <FaSummaryBar class="mt-3" :sticky="canSaveDraft || canSubmit || canSubmitSection">
-      <div v-if="fieldVisible('weight')">
+      <div v-if="!financeOnly && fieldVisible('weight')">
         <div class="text-xs" :class="weightTotalClass">
           {{
             weightOk
@@ -391,7 +391,7 @@
         </div>
         <strong class="text-lg tabular-nums">{{ weightTotalStr }} / 100%</strong>
       </div>
-      <div v-if="fieldVisible('weight')" class="weight-breakdown">
+      <div v-if="!financeOnly && fieldVisible('weight')" class="weight-breakdown">
         <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <span v-for="group in groups" :key="group.key">
             {{ t(group.labelKey) }} <b>{{ group.weightSubtotal }}%</b>
@@ -755,10 +755,13 @@ const route = useRoute();
 const TYPE_OPTIONS = manualTypes;
 /** 受限角色（财务/人力BP）只能新增本角色指标类型；null 表示不限 */
 const indexWriteTypes = ref<string[] | null>(null);
+const visibleTypes = ref<string[]>();
+const showsType = (type: string) => visibleTypes.value?.includes(type) ?? true;
+const financeOnly = computed(() => visibleTypes.value?.length === 1 && showsType("财务指标"));
 const typeOptions = computed(() =>
-  indexWriteTypes.value
-    ? TYPE_OPTIONS.filter((item) => indexWriteTypes.value?.includes(item))
-    : [...TYPE_OPTIONS]
+  TYPE_OPTIONS.filter(
+    (item) => showsType(item) && (!indexWriteTypes.value || indexWriteTypes.value.includes(item))
+  )
 );
 
 const STATUS_META: Record<
@@ -1091,34 +1094,42 @@ const progressSteps = computed(() => {
           type: "success" as const,
         }
       : { label: t("module_perf.contractTarget.progress.weightPending"), type: "danger" as const };
-  return [
-    {
-      key: "strategy",
-      title: t("module_perf.contractTarget.progress.strategy"),
-      status: sectionReady.value.strategy
-        ? t("module_perf.contractTarget.progress.strategyDone")
-        : strategyRows.length
-          ? t("module_perf.contractTarget.progress.autofilled")
-          : t("module_perf.contractTarget.progress.pending"),
-      tagType: strategyRows.length ? "success" : "info",
-    },
-    {
-      key: "finance",
-      title: t("module_perf.contractTarget.progress.finance"),
-      ...sectionState("finance", "financeDone"),
-    },
-    {
-      key: "team",
-      title: t("module_perf.contractTarget.progress.team"),
-      ...sectionState("hrbp", "bpDone"),
-    },
-    {
-      key: "business",
-      title: t("module_perf.contractTarget.progress.business"),
-      status: businessProgress.label,
-      tagType: businessProgress.type,
-    },
-  ] as const;
+  return (
+    [
+      {
+        key: "strategy",
+        title: t("module_perf.contractTarget.progress.strategy"),
+        status: sectionReady.value.strategy
+          ? t("module_perf.contractTarget.progress.strategyDone")
+          : strategyRows.length
+            ? t("module_perf.contractTarget.progress.autofilled")
+            : t("module_perf.contractTarget.progress.pending"),
+        tagType: strategyRows.length ? "success" : "info",
+      },
+      {
+        key: "finance",
+        title: t("module_perf.contractTarget.progress.finance"),
+        ...sectionState("finance", "financeDone"),
+      },
+      {
+        key: "team",
+        title: t("module_perf.contractTarget.progress.team"),
+        ...sectionState("hrbp", "bpDone"),
+      },
+      {
+        key: "business",
+        title: t("module_perf.contractTarget.progress.business"),
+        status: businessProgress.label,
+        tagType: businessProgress.type,
+      },
+    ] as const
+  ).filter((step) =>
+    showsType(
+      { strategy: "战略指标", finance: "财务指标", team: "团队管理指标", business: "业务指标" }[
+        step.key
+      ]
+    )
+  );
 });
 /** 意见列已从目标制定九列口径移除，审批意见在审核页/详情时间轴查看 */
 const editable = computed(() => status.value === "draft" || status.value === "rejected");
@@ -1164,7 +1175,11 @@ const canAddLibrary = computed(
       (fieldLevel("index") === "edit" && fieldLevel("type") === "edit"))
 );
 const canImportStrategy = computed(
-  () => canSaveDraft.value && indexWriteTypes.value === null && fieldVisible("index")
+  () =>
+    canSaveDraft.value &&
+    indexWriteTypes.value === null &&
+    showsType("战略指标") &&
+    fieldVisible("index")
 );
 const canSubmit = computed(
   () => canWriteSheet.value && canSubmitSheet.value && hasAuth("module_perf:contract:submit")
@@ -1366,6 +1381,7 @@ function resetFromSheet(
 /** 把整表响应（查询 / 段位提交）落到页面状态：权限、指标行与各段完成标记 */
 function applySheet(sheet: PerfContractTargetSheet | null): void {
   fieldPermissions.value = sheet?.field_permissions ?? {};
+  visibleTypes.value = sheet?.visible_index_types;
   indexWriteTypes.value = sheet?.index_write_types ?? null;
   canEditSheet.value = sheet?.can_edit === true;
   canSubmitSheet.value = sheet?.can_submit === true;
@@ -1381,7 +1397,12 @@ async function loadOptions(): Promise<void> {
     options.value = res.data.data ?? { periods: [], depts: [] };
     const current =
       options.value.periods.find((item) => item.is_current) ?? options.value.periods[0];
-    periodId.value = current?.id;
+    periodId.value =
+      options.value.periods.find((item) => item.id === Number(route.query.period_id))?.id ??
+      current?.id;
+    if (periodId.value && periodId.value !== current?.id) {
+      options.value = (await PerfContractAPI.contractOptions(periodId.value)).data.data;
+    }
     const ownDept = options.value.depts.find(
       (item) => item.dept_id === userStore.basicInfo.dept_id
     );
@@ -1821,7 +1842,28 @@ function resolveError(error: unknown, fallback: string): string {
   return response?.data?.msg || fallback;
 }
 
-watch([deptId, periodId], () => {
+watch([deptId, periodId], async ([, period], [, previous]) => {
+  if (!optionsLoading.value && period && period !== previous) {
+    optionsLoading.value = true;
+    ++loadSeq;
+    ++mergeSeq;
+    loading.value = false;
+    loadedKey.value = "";
+    applySheet(null);
+    try {
+      options.value = (await PerfContractAPI.contractOptions(period)).data.data;
+      if (!options.value.depts.some((item) => item.dept_id === deptId.value)) {
+        deptId.value = options.value.depts[0]?.dept_id;
+      }
+    } catch {
+      options.value.depts = [];
+      deptId.value = undefined;
+      loadError.value = true;
+      return;
+    } finally {
+      optionsLoading.value = false;
+    }
+  }
   if (optionsLoading.value || !deptId.value || !periodId.value) return;
   const key = `${deptId.value}-${periodId.value}`;
   if (key === loadedKey.value || (loading.value && key === loadingKey)) return;

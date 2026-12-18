@@ -29,7 +29,12 @@ RULES: tuple[SuggestionRule, ...] = (
         "本页合约情况",
         "总结当前页面这个考核周期的经营合约进度，并指出需要我处理的异常。",
         "module_perf:contract:query",
-        ("ModulePerfContractTarget", "ModulePerfContractApproval", "ModulePerfContractSummary", "ModulePerfMyContract"),
+        (
+            "ModulePerfContractTarget",
+            "ModulePerfContractApproval",
+            "ModulePerfContractSummary",
+            "ModulePerfMyContract",
+        ),
     ),
     SuggestionRule(
         "page_index",
@@ -52,18 +57,50 @@ RULES: tuple[SuggestionRule, ...] = (
         "module_perf:inbox:query",
         ("ModulePerfInbox",),
     ),
-    SuggestionRule("todo", "我的待办", "我的待办有哪些？按优先级列出，并说明有没有逾期风险。", "module_perf:inbox:query"),
-    SuggestionRule("contract", "合约进度", "本季度经营合约的审批和签约进度如何？", "module_perf:contract:query"),
-    SuggestionRule("index", "找指标", "帮我找一下指标库里的经营合约相关指标。", "module_perf:index:query"),
-    SuggestionRule("summary", "绩效汇总", "这个周期各部门的绩效汇总得分是多少？", "module_perf:review:query"),
-    SuggestionRule("strategy", "战略跟踪", "当前战略主题的季度跟踪进展如何？", "module_perf:strategy:query"),
-    SuggestionRule("knowledge", "查制度", "经营合约管理制度的审批流程是什么？", "module_ai:rag:query"),
+    SuggestionRule(
+        "todo",
+        "我的待办",
+        "我的待办有哪些？按优先级列出，并说明有没有逾期风险。",
+        "module_perf:inbox:query",
+    ),
+    SuggestionRule(
+        "contract",
+        "合约进度",
+        "本季度经营合约的审批和签约进度如何？",
+        "module_perf:contract:query",
+    ),
+    SuggestionRule(
+        "index",
+        "找指标",
+        "帮我找一下指标库里的经营合约相关指标。",
+        "module_perf:index:query",
+    ),
+    SuggestionRule(
+        "summary",
+        "绩效汇总",
+        "这个周期各部门的绩效汇总得分是多少？",
+        "module_perf:review:query",
+    ),
+    SuggestionRule(
+        "strategy",
+        "战略跟踪",
+        "当前战略主题的季度监控进展如何？",
+        "module_perf:strategy:query",
+    ),
+    SuggestionRule(
+        "knowledge",
+        "查制度",
+        "经营合约管理制度的审批流程是什么？",
+        "module_ai:rag:query",
+    ),
 )
 
 MAX_SUGGESTIONS = 4
 
 
-def build_suggestions(auth: AuthSchema, page_context: dict | None, *, limit: int = MAX_SUGGESTIONS) -> list[dict]:
+def build_suggestions(
+    auth: AuthSchema, page_context: dict | None, *, limit: int = MAX_SUGGESTIONS
+) -> list[dict]:
     """当前身份可用的快捷提问；无权限的能力不出现在引导里。"""
     page = str((page_context or {}).get("page") or "")
     permissions = set(auth.permissions or [])

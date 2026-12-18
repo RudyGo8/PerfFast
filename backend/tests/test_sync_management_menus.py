@@ -66,3 +66,12 @@ def test_default_reconciliation_hides_retired_perf_user_menu():
     assert change["after"]["route_path"] == change["before"]["route_path"]
     assert set(plan["add"]) == {(9, ids[("System",)])}
     assert plan["remove"] == []
+
+
+def test_reconcile_preserves_base_query_until_org_grants_are_migrated():
+    rows, ids = snapshot()
+    dept = next(row for row in rows if row["id"] == ids[("Dept",)])
+    dept["permission"] = "module_system:dept:query"
+    plan = build_plan(rows, {}, set(), menu_specs())
+    change = next(item for item in plan["menus"] if item["id"] == dept["id"])
+    assert change["after"]["permission"] == dept["permission"]

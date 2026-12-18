@@ -1,17 +1,7 @@
 <!-- 考核组织：左侧考核部门树 + 右侧部门详情与子部门列表 -->
 <template>
-  <div class="fa-full-height" :class="{ 'ops-page': !embedded }">
-    <ElTabs v-if="!embedded" v-model="activeTab">
-      <ElTabPane :label="t('orgMapping.mappingTab')" name="mapping" />
-      <ElTabPane :label="t('orgMapping.baseTab')" name="base" />
-      <ElTabPane :label="t('orgMapping.grantsTab')" name="grants" />
-    </ElTabs>
-    <PersonnelMappingPanel
-      v-if="!embedded && activeTab !== 'base'"
-      :tab="activeTab === 'mapping' ? 'mapping' : 'grants'"
-      :writable="canWriteMapping"
-    />
-    <ElSplitter v-show="embedded || activeTab === 'base'" class="min-h-0 flex-1">
+  <div class="fa-full-height">
+    <ElSplitter class="min-h-0 flex-1">
       <ElSplitterPanel size="280px" :min="220" :max="420">
         <div class="h-full pr-2">
           <FaCard
@@ -35,7 +25,6 @@
       <ElSplitterPanel :min="520">
         <div class="fa-full-height h-full overflow-auto pl-2">
           <ElAlert
-            v-if="embedded"
             class="mb-3 shrink-0"
             type="info"
             :closable="false"
@@ -154,9 +143,8 @@
 </template>
 
 <script setup lang="ts">
-import "@/views/module_perf/operations.scss";
 defineOptions({
-  name: "ModulePerfOrg",
+  name: "DeptProfilePanel",
   inheritAttrs: false,
 });
 
@@ -184,17 +172,9 @@ import {
   type TableOperationAction,
 } from "@utils";
 import { ElMessage } from "element-plus";
-import DeptTree from "../components/DeptTree.vue";
-import PersonnelMappingPanel from "../components/PersonnelMappingPanel.vue";
-import { useAuth } from "@/hooks/core/useAuth";
+import DeptTree from "./DeptTree.vue";
 
-defineProps<{ embedded?: boolean }>();
 const { t } = useI18n();
-const { hasAuth } = useAuth();
-const canWriteMapping = computed(
-  () => hasAuth("module_perf:dept:edit") && hasAuth("module_perf:user:assign")
-);
-const activeTab = ref("mapping");
 
 const STATUS_OPTIONS = [
   { label: t("module_perf.index.common.enabled"), value: 0 },

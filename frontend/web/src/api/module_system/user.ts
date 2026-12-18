@@ -8,7 +8,34 @@ export interface OptionItem {
   label: string;
 }
 
+interface PermissionSource {
+  id: number;
+  name: string;
+  roles: string[];
+}
+
+export interface PermissionPreview {
+  enabled: boolean;
+  admin: boolean;
+  menus: PermissionSource[];
+  actions: Record<string, string[]>;
+  departments: PermissionSource[];
+  unrestricted_by: string[];
+  contract_unrestricted_by: string[];
+  period_id: number | null;
+  mapped: boolean;
+  responsibilities: PermissionSource[];
+}
+
 export const UserAPI = {
+  permissionPreview(id: number, period_id?: number) {
+    return request<ApiResponse<PermissionPreview>>({
+      url: `${API_PATH}/permission-preview/${id}`,
+      method: "get",
+      params: { period_id },
+    });
+  },
+
   getCurrentUserInfo(checkDataScope?: boolean) {
     return request<ApiResponse<UserInfo>>({
       url: `${API_PATH}/current/info`,

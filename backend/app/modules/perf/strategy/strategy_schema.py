@@ -10,8 +10,6 @@ import re
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 from app.core.base_schema import BaseSchema, PaginationQueryParam
 from app.core.validator import DateTimeStr
 from app.modules.perf.constants import (
@@ -22,15 +20,24 @@ from app.modules.perf.constants import (
     TRACKING_QUARTERS,
     TRACKING_RISKY_STATUSES,
 )
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from app.modules.perf.strategy.model import StrategySupportModel
 
 TrackedQuarter = Literal["q1", "q2", "q3", "q4", "year"]
-ProgressGrade = Literal["not_started", "planning", "mid_execution", "steady_progress", "final_stage", "completed", "exceeded"]
+ProgressGrade = Literal[
+    "not_started",
+    "planning",
+    "mid_execution",
+    "steady_progress",
+    "final_stage",
+    "completed",
+    "exceeded",
+]
 # 一级策略主表遗留字段的 6 态风险（04 战略与策略管理维护）。
 RiskStatus = Literal["normal", "attention", "warning", "risk", "severe", "closed"]
-# 季度跟踪 5 态风险状态（P4.3 1215 评审修改版）。
+# 季度监控 5 态风险状态（P4.3 1215 评审修改版）。
 TrackingRiskStatus = Literal["ahead", "normal", "risk", "severe_delay", "paused"]
 StrategyStatus = Literal["active", "inactive"]
 DeptRelation = Literal["host", "contract"]
@@ -49,7 +56,6 @@ def normalize_quarter(value: str) -> str:
     return raw
 
 
-
 def strategy_period_year(value: str | None) -> int | None:
     match = re.fullmatch(r"([1-9][0-9]{3})(?:年(?:度)?)?", (value or "").strip())
     return int(match[1]) if match else None
@@ -65,7 +71,9 @@ class StrategyDeptRefSchema(BaseModel):
 
     dept_id: int = Field(..., description="部门ID")
     dept_name: str = Field(..., description="部门名称")
-    relation: DeptRelation = Field(..., description="关系（host承接部门/contract签约部门）")
+    relation: DeptRelation = Field(
+        ..., description="关系（host承接部门/contract签约部门）"
+    )
 
 
 class StrategyDeptOptionSchema(BaseModel):
@@ -98,7 +106,9 @@ class StrategyL2OutSchema(BaseSchema):
     """二级策略（承接层）。进度与风险字段在旧库中不存在，响应里也不伪造。"""
 
     index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
-    index: StrategyIndexRefSchema | None = Field(default=None, description="已绑定的正式指标（含可用状态）")
+    index: StrategyIndexRefSchema | None = Field(
+        default=None, description="已绑定的正式指标（含可用状态）"
+    )
     level1_id: int = Field(..., description="所属一级策略ID")
     code: str | None = Field(default=None, description="二级策略编号（如 L2-26-01）")
     name: str = Field(..., description="二级策略名称")
@@ -107,10 +117,17 @@ class StrategyL2OutSchema(BaseSchema):
     q2_target: str | None = Field(default=None, description="Q2目标")
     q3_target: str | None = Field(default=None, description="Q3目标")
     q4_target: str | None = Field(default=None, description="Q4目标")
-    synced_periods: list[str] = Field(default_factory=list, description="已同步的经营合约周期编码（按合约目标行实时统计）")
-    dept_id: int | None = Field(default=None, description="主承接部门ID（旧库全空，由承接部门表回填）")
+    synced_periods: list[str] = Field(
+        default_factory=list,
+        description="已同步的经营合约周期编码（按合约目标行实时统计）",
+    )
+    dept_id: int | None = Field(
+        default=None, description="主承接部门ID（旧库全空，由承接部门表回填）"
+    )
     dept_name: str | None = Field(default=None, description="主承接部门名称快照")
-    depts: list[StrategyDeptRefSchema] = Field(default_factory=list, description="承接部门（多值）")
+    depts: list[StrategyDeptRefSchema] = Field(
+        default_factory=list, description="承接部门（多值）"
+    )
     measurement_dimension: str | None = Field(default=None, description="衡量维度")
     version: int = Field(default=1, description="策略版本（内容/承接部门变更 +1）")
     sort_order: int = Field(default=0, description="排序")
@@ -118,14 +135,16 @@ class StrategyL2OutSchema(BaseSchema):
 
 
 class TrackingBriefOutSchema(BaseModel):
-    """一级策略最近一条季度跟踪（真实数据，供仪表盘/地图展示执行情况）。"""
+    """一级策略最近一条季度监控（真实数据，供仪表盘/地图展示执行情况）。"""
 
     period: str = Field(..., description="考核周期")
     quarter: str = Field(..., description="季度")
     progress_grade: str = Field(..., description="进度档位")
     progress_percent: int = Field(..., description="进度百分比")
     risk_status: str = Field(..., description="风险状态")
-    quarterly_target: str | None = Field(default=None, description="本期季度目标（跟踪表覆盖值）")
+    quarterly_target: str | None = Field(
+        default=None, description="本期季度目标（跟踪表覆盖值）"
+    )
     quarterly_actual: str | None = Field(default=None, description="本期季度达成")
 
 
@@ -135,7 +154,9 @@ class StrategyL1OutSchema(BaseSchema):
     strategy_id: int = Field(..., description="所属战略ID")
     code: str | None = Field(default=None, description="一级策略编号（如 L1-26-01）")
     name: str = Field(..., description="一级策略名称")
-    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
+    measurement_dimension: str | None = Field(
+        default=None, max_length=5000, description="一级策略衡量维度"
+    )
     annual_target: str | None = Field(default=None, description="年度目标")
     q1_target: str | None = Field(default=None, description="Q1目标")
     q2_target: str | None = Field(default=None, description="Q2目标")
@@ -146,7 +167,9 @@ class StrategyL1OutSchema(BaseSchema):
     q3_progress_desc: str | None = Field(default=None, description="Q3进展说明")
     q4_progress_desc: str | None = Field(default=None, description="Q4进展说明")
     overall_progress: str = Field(default="not_started", description="整体进度档位")
-    progress_grade: str = Field(default="not_started", description="进度档位（= overall_progress）")
+    progress_grade: str = Field(
+        default="not_started", description="进度档位（= overall_progress）"
+    )
     progress_percent: int = Field(default=0, description="进度百分比（档位映射）")
     risk_status: str = Field(default="normal", description="风险状态")
     owner_id: int | None = Field(default=None, description="负责人ID")
@@ -155,10 +178,20 @@ class StrategyL1OutSchema(BaseSchema):
     leader_name: str | None = Field(default=None, description="分管领导姓名快照")
     sort_order: int = Field(default=0, description="排序")
     status: str = Field(default="active", description="状态")
-    reported: bool | None = Field(default=None, description="本期是否有季度跟踪记录（仅树接口返回）")
-    latest_tracking: TrackingBriefOutSchema | None = Field(default=None, description="最近一条季度跟踪")
-    child_count: int = Field(default=0, ge=0, description="下属二级策略数（按当前筛选口径；分层懒加载时无需展开即可统计）")
-    children: list[StrategyL2OutSchema] = Field(default_factory=list, description="二级策略")
+    reported: bool | None = Field(
+        default=None, description="本期是否有季度监控记录（仅树接口返回）"
+    )
+    latest_tracking: TrackingBriefOutSchema | None = Field(
+        default=None, description="最近一条季度监控"
+    )
+    child_count: int = Field(
+        default=0,
+        ge=0,
+        description="下属二级策略数（按当前筛选口径；分层懒加载时无需展开即可统计）",
+    )
+    children: list[StrategyL2OutSchema] = Field(
+        default_factory=list, description="二级策略"
+    )
 
 
 class StrategyOutSchema(BaseSchema):
@@ -173,26 +206,40 @@ class StrategyOutSchema(BaseSchema):
     leader_name: str | None = Field(default=None, description="战略主将姓名快照")
     sort_order: int = Field(default=0, description="排序")
     status: str = Field(default="active", description="状态")
-    progress_grade: str = Field(default="not_started", description="战略进度档位（下属一级策略平均）")
-    progress_percent: int = Field(default=0, description="战略进度百分比（下属一级策略平均）")
-    risk_status: str = Field(default="normal", description="战略风险（下属一级策略最高风险）")
-    children: list[StrategyL1OutSchema] = Field(default_factory=list, description="一级策略")
+    progress_grade: str = Field(
+        default="not_started", description="战略进度档位（下属一级策略平均）"
+    )
+    progress_percent: int = Field(
+        default=0, description="战略进度百分比（下属一级策略平均）"
+    )
+    risk_status: str = Field(
+        default="normal", description="战略风险（下属一级策略最高风险）"
+    )
+    children: list[StrategyL1OutSchema] = Field(
+        default_factory=list, description="一级策略"
+    )
 
 
 class StrategyContractOptionSchema(BaseModel):
     """合约模块引用的稳定二级策略契约（`uuid` 为稳定 ID，`version` 随内容变更递增）。"""
 
     year: int | None = Field(default=None, description="战略年度")
-    index: StrategyIndexRefSchema | None = Field(default=None, description="已绑定的 P3 指标")
+    index: StrategyIndexRefSchema | None = Field(
+        default=None, description="已绑定的 P3 指标"
+    )
     id: int = Field(..., description="二级策略ID（数据库自增，仅本系统内使用）")
     uuid: str = Field(..., description="二级策略稳定UUID（跨模块引用使用）")
     name: str = Field(..., description="二级策略名称")
     level1_id: int = Field(..., description="一级策略ID")
     level1_name: str = Field(default="", description="一级策略名称")
-    annual_target: str | None = Field(default=None, description="年度目标值（同步后只读）")
+    annual_target: str | None = Field(
+        default=None, description="年度目标值（同步后只读）"
+    )
     measurement_dimension: str | None = Field(default=None, description="衡量维度")
     version: int = Field(default=1, description="策略版本")
-    dept_names: list[str] = Field(default_factory=list, description="对应签订经营合约部门名称")
+    dept_names: list[str] = Field(
+        default_factory=list, description="对应签订经营合约部门名称"
+    )
 
 
 class StrategyStatsOutSchema(BaseModel):
@@ -201,7 +248,9 @@ class StrategyStatsOutSchema(BaseModel):
     strategy_count: int = Field(default=0, description="战略主题数")
     level1_count: int = Field(default=0, description="一级策略数")
     level2_count: int = Field(default=0, description="二级策略数")
-    owner_count: int = Field(default=0, description="主将人数（战略主将 + 一级策略主将去重）")
+    owner_count: int = Field(
+        default=0, description="主将人数（战略主将 + 一级策略主将去重）"
+    )
 
 
 class StrategyCreateSchema(BaseModel):
@@ -210,7 +259,9 @@ class StrategyCreateSchema(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
-    code: str | None = Field(default=None, max_length=50, description="战略编号（留空时按年度顺延生成）")
+    code: str | None = Field(
+        default=None, max_length=50, description="战略编号（留空时按年度顺延生成）"
+    )
     name: str = Field(..., min_length=1, max_length=200, description="战略名称")
     theme: str | None = Field(default=None, max_length=200, description="战略主题")
     overview: str | None = Field(default=None, max_length=5000, description="战略概述")
@@ -226,7 +277,9 @@ class StrategyUpdateSchema(BaseModel):
 
     year: int | None = Field(default=None, ge=1000, le=9999, description="战略年度")
     code: str | None = Field(default=None, max_length=50, description="战略编号")
-    name: str | None = Field(default=None, min_length=1, max_length=200, description="战略名称")
+    name: str | None = Field(
+        default=None, min_length=1, max_length=200, description="战略名称"
+    )
     theme: str | None = Field(default=None, max_length=200, description="战略主题")
     overview: str | None = Field(default=None, max_length=5000, description="战略概述")
     leader_id: int | None = Field(default=None, ge=1, description="战略主将ID")
@@ -240,19 +293,35 @@ class StrategyL1CreateSchema(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     strategy_id: int = Field(..., ge=1, description="所属战略ID")
-    code: str | None = Field(default=None, max_length=50, description="一级策略编号（留空时按年度顺延生成）")
+    code: str | None = Field(
+        default=None, max_length=50, description="一级策略编号（留空时按年度顺延生成）"
+    )
     name: str = Field(..., min_length=1, max_length=500, description="一级策略名称")
-    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    measurement_dimension: str | None = Field(
+        default=None, max_length=5000, description="一级策略衡量维度"
+    )
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
     q4_target: str | None = Field(default=None, max_length=5000, description="Q4目标")
-    q1_progress_desc: str | None = Field(default=None, max_length=5000, description="Q1进展说明")
-    q2_progress_desc: str | None = Field(default=None, max_length=5000, description="Q2进展说明")
-    q3_progress_desc: str | None = Field(default=None, max_length=5000, description="Q3进展说明")
-    q4_progress_desc: str | None = Field(default=None, max_length=5000, description="Q4进展说明")
-    overall_progress: ProgressGrade = Field(default="not_started", description="整体进度档位")
+    q1_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q1进展说明"
+    )
+    q2_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q2进展说明"
+    )
+    q3_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q3进展说明"
+    )
+    q4_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q4进展说明"
+    )
+    overall_progress: ProgressGrade = Field(
+        default="not_started", description="整体进度档位"
+    )
     risk_status: RiskStatus = Field(default="normal", description="风险状态")
     owner_id: int | None = Field(default=None, ge=1, description="负责人ID")
     leader_id: int | None = Field(default=None, ge=1, description="分管领导ID")
@@ -267,18 +336,34 @@ class StrategyL1UpdateSchema(BaseModel):
 
     strategy_id: int | None = Field(default=None, ge=1, description="所属战略ID")
     code: str | None = Field(default=None, max_length=50, description="一级策略编号")
-    name: str | None = Field(default=None, min_length=1, max_length=500, description="一级策略名称")
-    measurement_dimension: str | None = Field(default=None, max_length=5000, description="一级策略衡量维度")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    name: str | None = Field(
+        default=None, min_length=1, max_length=500, description="一级策略名称"
+    )
+    measurement_dimension: str | None = Field(
+        default=None, max_length=5000, description="一级策略衡量维度"
+    )
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
     q4_target: str | None = Field(default=None, max_length=5000, description="Q4目标")
-    q1_progress_desc: str | None = Field(default=None, max_length=5000, description="Q1进展说明")
-    q2_progress_desc: str | None = Field(default=None, max_length=5000, description="Q2进展说明")
-    q3_progress_desc: str | None = Field(default=None, max_length=5000, description="Q3进展说明")
-    q4_progress_desc: str | None = Field(default=None, max_length=5000, description="Q4进展说明")
-    overall_progress: ProgressGrade | None = Field(default=None, description="整体进度档位")
+    q1_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q1进展说明"
+    )
+    q2_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q2进展说明"
+    )
+    q3_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q3进展说明"
+    )
+    q4_progress_desc: str | None = Field(
+        default=None, max_length=5000, description="Q4进展说明"
+    )
+    overall_progress: ProgressGrade | None = Field(
+        default=None, description="整体进度档位"
+    )
     risk_status: RiskStatus | None = Field(default=None, description="风险状态")
     owner_id: int | None = Field(default=None, ge=1, description="负责人ID")
     leader_id: int | None = Field(default=None, ge=1, description="分管领导ID")
@@ -293,16 +378,24 @@ class StrategyL2CreateSchema(BaseModel):
 
     index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
     level1_id: int = Field(..., ge=1, description="所属一级策略ID")
-    code: str | None = Field(default=None, max_length=50, description="二级策略编号（留空时按年度顺延生成）")
+    code: str | None = Field(
+        default=None, max_length=50, description="二级策略编号（留空时按年度顺延生成）"
+    )
     name: str = Field(..., min_length=1, max_length=500, description="二级策略名称")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
     q4_target: str | None = Field(default=None, max_length=5000, description="Q4目标")
-    measurement_dimension: str | None = Field(default=None, max_length=200, description="衡量维度")
+    measurement_dimension: str | None = Field(
+        default=None, max_length=200, description="衡量维度"
+    )
     host_dept_ids: list[int] = Field(default_factory=list, description="承接部门ID")
-    contract_dept_ids: list[int] = Field(default_factory=list, description="对应签订经营合约部门ID")
+    contract_dept_ids: list[int] = Field(
+        default_factory=list, description="对应签订经营合约部门ID"
+    )
     sort_order: int = Field(default=0, ge=0, description="排序")
     status: StrategyStatus = Field(default="active", description="状态")
 
@@ -315,15 +408,25 @@ class StrategyL2UpdateSchema(BaseModel):
     index_id: int | None = Field(default=None, ge=1, description="正式战略指标库 ID")
     level1_id: int | None = Field(default=None, ge=1, description="所属一级策略ID")
     code: str | None = Field(default=None, max_length=50, description="二级策略编号")
-    name: str | None = Field(default=None, min_length=1, max_length=500, description="二级策略名称")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    name: str | None = Field(
+        default=None, min_length=1, max_length=500, description="二级策略名称"
+    )
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
     q4_target: str | None = Field(default=None, max_length=5000, description="Q4目标")
-    measurement_dimension: str | None = Field(default=None, max_length=200, description="衡量维度")
-    host_dept_ids: list[int] | None = Field(default=None, description="承接部门ID（全量替换）")
-    contract_dept_ids: list[int] | None = Field(default=None, description="对应签订经营合约部门ID（全量替换）")
+    measurement_dimension: str | None = Field(
+        default=None, max_length=200, description="衡量维度"
+    )
+    host_dept_ids: list[int] | None = Field(
+        default=None, description="承接部门ID（全量替换）"
+    )
+    contract_dept_ids: list[int] | None = Field(
+        default=None, description="对应签订经营合约部门ID（全量替换）"
+    )
     sort_order: int | None = Field(default=None, ge=0, description="排序")
     status: StrategyStatus | None = Field(default=None, description="状态")
 
@@ -350,11 +453,21 @@ class StrategyTreeQueryParam(BaseModel):
             self.period = f"{self.year}年度"
         return self
 
-    level: Literal["strategy_only", "strategy_level1", "full"] = Field(default="full", description="展开层级")
-    strategy_owner: str | None = Field(default=None, max_length=100, description="战略主将姓名")
-    level1_owner: str | None = Field(default=None, max_length=100, description="一级策略主将姓名")
-    dept_name: str | None = Field(default=None, max_length=200, description="二级策略承接部门名称（模糊匹配）")
-    include_inactive: bool = Field(default=False, description="包含已停用的战略与策略（维护页用于重新启用）")
+    level: Literal["strategy_only", "strategy_level1", "full"] = Field(
+        default="full", description="展开层级"
+    )
+    strategy_owner: str | None = Field(
+        default=None, max_length=100, description="战略主将姓名"
+    )
+    level1_owner: str | None = Field(
+        default=None, max_length=100, description="一级策略主将姓名"
+    )
+    dept_name: str | None = Field(
+        default=None, max_length=200, description="二级策略承接部门名称（模糊匹配）"
+    )
+    include_inactive: bool = Field(
+        default=False, description="包含已停用的战略与策略（维护页用于重新启用）"
+    )
 
 
 class StrategyDashboardQuery(StrategyTreeQueryParam):
@@ -402,11 +515,15 @@ class StrategyDashboardStrategy(BaseModel):
 class StrategyDashboardSnapshot(BaseModel):
     """一级策略在所选统计周期下的快照（全年度取最新已填报季度）。"""
 
-    quarter: str | None = Field(default=None, description="快照来源季度（全年度模式标注）")
+    quarter: str | None = Field(
+        default=None, description="快照来源季度（全年度模式标注）"
+    )
     recorded: bool = Field(default=False, description="该统计周期是否已填报")
     percent: int | None = None
     grade: str | None = None
-    risk: str = Field(default="unreported", description="展示口径 6 态风险；未填报为 unreported")
+    risk: str = Field(
+        default="unreported", description="展示口径 6 态风险；未填报为 unreported"
+    )
     actual: str | None = None
     risk_note: str | None = None
 
@@ -419,7 +536,9 @@ class StrategyDashboardTrack(BaseModel):
     quarterly_target: str | None = None
     percent: int | None = None
     grade: str | None = None
-    risk: str = Field(default="unreported", description="展示口径 6 态风险；未填报为 unreported")
+    risk: str = Field(
+        default="unreported", description="展示口径 6 态风险；未填报为 unreported"
+    )
     actual: str | None = None
     risk_note: str | None = None
 
@@ -474,7 +593,7 @@ class StrategyMapOut(BaseModel):
 
 
 class StrategyTrackingOutSchema(BaseSchema):
-    """季度跟踪列表的一行：`recorded=false` 表示该策略本季尚未填报。"""
+    """季度监控列表的一行：`recorded=false` 表示该策略本季尚未填报。"""
 
     strategy_l1_id: int = Field(..., description="一级策略ID")
     strategy_l1_name: str = Field(..., description="一级策略名称")
@@ -485,7 +604,9 @@ class StrategyTrackingOutSchema(BaseSchema):
     dept_name: str | None = Field(default=None, description="承接部门名称")
     period: str = Field(..., description="考核周期")
     quarter: str = Field(..., description="季度")
-    quarterly_target: str | None = Field(default=None, description="季度目标（未填报时回落到 L1 季度目标）")
+    quarterly_target: str | None = Field(
+        default=None, description="季度目标（未填报时回落到 L1 季度目标）"
+    )
     quarterly_actual: str | None = Field(default=None, description="季度达成情况")
     progress_grade: str = Field(default="not_started", description="进度档位")
     progress_percent: int = Field(default=0, description="进度百分比")
@@ -497,7 +618,9 @@ class StrategyTrackingOutSchema(BaseSchema):
     editable: bool = Field(default=False, description="当前用户是否可编辑该行")
     updated_by_name: str | None = Field(default=None, description="最近更新人姓名")
     level2_count: int = Field(default=0, description="下属启用二级策略数")
-    index_bound_count: int = Field(default=0, description="已关联正式战略指标的二级策略数")
+    index_bound_count: int = Field(
+        default=0, description="已关联正式战略指标的二级策略数"
+    )
 
 
 class StrategyTrackingStatsOut(BaseModel):
@@ -514,16 +637,28 @@ class StrategyTrackingStatsOut(BaseModel):
 
 
 class StrategyTrackingQueryParam(BaseModel):
-    """季度跟踪查询条件。`quarter` 省略时按仪表盘口径回落到本周期最近的已填报季度。"""
+    """季度监控查询条件。`quarter` 省略时按仪表盘口径回落到本周期最近的已填报季度。"""
 
     period: str = Field(..., min_length=1, max_length=50, description="考核周期")
-    quarter: str | None = Field(default=None, max_length=20, description="季度（q1/q2/q3/q4/year）")
+    quarter: str | None = Field(
+        default=None, max_length=20, description="季度（q1/q2/q3/q4/year）"
+    )
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
-    l1_id: int | None = Field(default=None, ge=1, description="一级策略ID（历史对比按单条策略查询）")
-    owner_name: str | None = Field(default=None, max_length=100, description="主将姓名模糊筛选")
-    progress_grade: str | None = Field(default=None, max_length=50, description="进度评价；unreported 表示未填报")
-    risk_status: str | None = Field(default=None, max_length=50, description="风险状态评价；unreported 表示未填报")
-    keyword: str | None = Field(default=None, max_length=200, description="关键词：策略/战略/主将/达成情况")
+    l1_id: int | None = Field(
+        default=None, ge=1, description="一级策略ID（历史对比按单条策略查询）"
+    )
+    owner_name: str | None = Field(
+        default=None, max_length=100, description="主将姓名模糊筛选"
+    )
+    progress_grade: str | None = Field(
+        default=None, max_length=50, description="进度评价；unreported 表示未填报"
+    )
+    risk_status: str | None = Field(
+        default=None, max_length=50, description="风险状态评价；unreported 表示未填报"
+    )
+    keyword: str | None = Field(
+        default=None, max_length=200, description="关键词：策略/战略/主将/达成情况"
+    )
 
     @field_validator("period")
     @classmethod
@@ -544,23 +679,35 @@ class StrategyTrackingListQuery(StrategyTrackingQueryParam, PaginationQueryParam
 
 
 class StrategyTrackingSaveItemSchema(BaseModel):
-    """单条季度跟踪（按 `strategy_l1_id + period + quarter` UPSERT）。"""
+    """单条季度监控（按 `strategy_l1_id + period + quarter` UPSERT）。"""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    expected_revision: int | None = Field(default=None, ge=0, description="版本校验，0 表示尚无记录")
+    expected_revision: int | None = Field(
+        default=None, ge=0, description="版本校验，0 表示尚无记录"
+    )
     strategy_l1_id: int = Field(..., ge=1, description="一级策略ID")
     period: str = Field(..., min_length=1, max_length=50, description="考核周期")
     quarter: str = Field(..., max_length=20, description="季度")
-    quarterly_target: str | None = Field(default=None, max_length=5000, description="季度目标")
-    quarterly_actual: str | None = Field(default=None, max_length=5000, description="季度达成情况")
+    quarterly_target: str | None = Field(
+        default=None, max_length=5000, description="季度目标"
+    )
+    quarterly_actual: str | None = Field(
+        default=None, max_length=5000, description="季度达成情况"
+    )
     progress_grade: ProgressGrade = Field(default="not_started", description="进度档位")
     progress_percent: int = Field(default=0, ge=0, le=200, description="进度百分比")
     risk_status: TrackingRiskStatus = Field(default="normal", description="风险状态")
-    risk_description: str | None = Field(default=None, max_length=5000, description="风险描述与应对")
-    milestone_note: str | None = Field(default=None, max_length=5000, description="里程碑说明")
+    risk_description: str | None = Field(
+        default=None, max_length=5000, description="风险描述与应对"
+    )
+    milestone_note: str | None = Field(
+        default=None, max_length=5000, description="里程碑说明"
+    )
     dept_id: int | None = Field(default=None, ge=1, description="承接部门ID")
-    dept_name: str | None = Field(default=None, max_length=200, description="承接部门名称快照")
+    dept_name: str | None = Field(
+        default=None, max_length=200, description="承接部门名称快照"
+    )
 
     @field_validator("period")
     @classmethod
@@ -578,22 +725,29 @@ class StrategyTrackingSaveItemSchema(BaseModel):
     @model_validator(mode="after")
     def validate_risk_note(self):
         """风险 / 严重滞后 / 暂停推进必须填写应对或暂停原因说明。"""
-        if self.risk_status in TRACKING_RISKY_STATUSES and not (self.risk_description or "").strip():
-            raise ValueError("风险状态为进度风险 / 进度严重滞后 / 暂停推进时，必须填写风险应对或暂停原因说明")
+        if (
+            self.risk_status in TRACKING_RISKY_STATUSES
+            and not (self.risk_description or "").strip()
+        ):
+            raise ValueError(
+                "风险状态为进度风险 / 进度严重滞后 / 暂停推进时，必须填写风险应对或暂停原因说明"
+            )
         return self
 
 
 class StrategyTrackingSaveSchema(BaseModel):
-    """批量保存季度跟踪（旧接口为整表提交，这里保留批量语义）。"""
+    """批量保存季度监控（旧接口为整表提交，这里保留批量语义）。"""
 
-    items: list[StrategyTrackingSaveItemSchema] = Field(..., min_length=1, max_length=200, description="跟踪记录列表")
+    items: list[StrategyTrackingSaveItemSchema] = Field(
+        ..., min_length=1, max_length=200, description="跟踪记录列表"
+    )
 
     @model_validator(mode="after")
     def validate_unique_keys(self):
         """同一策略 + 周期 + 季度只能出现一次，避免批量 UPSERT 自相覆盖。"""
         keys = [(item.strategy_l1_id, item.period, item.quarter) for item in self.items]
         if len(keys) != len(set(keys)):
-            raise ValueError("同一一级策略的周期/季度跟踪记录重复")
+            raise ValueError("同一一级策略的周期/季度监控记录重复")
         return self
 
 
@@ -628,7 +782,6 @@ class StrategyTrackingHistorySchema(BaseModel):
     updated_by_name: str | None = None
 
 
-
 class StrategySupportOutSchema(BaseSchema):
     """战略支撑度记录（含派生的求和得分与绩效加分）。"""
 
@@ -638,10 +791,16 @@ class StrategySupportOutSchema(BaseSchema):
     delivery_quality: float = Field(default=0, description="交付物质量（0-30）")
     delivery_timeliness: float = Field(default=0, description="交付及时度（0-30）")
     collaboration_smoothness: float = Field(default=0, description="协作流畅度（0-20）")
-    business_contract_cooperation: float = Field(default=0, description="经营合约配合度（0-20）")
+    business_contract_cooperation: float = Field(
+        default=0, description="经营合约配合度（0-20）"
+    )
     project_score_bonus: float = Field(default=0, description="项目得分加分")
-    strategy_alignment_bonus: float = Field(default=0, description="战略策略承接数量加分")
-    non_self_strategy_bonus: float = Field(default=0, description="承接非自身战略数量加分")
+    strategy_alignment_bonus: float = Field(
+        default=0, description="战略策略承接数量加分"
+    )
+    non_self_strategy_bonus: float = Field(
+        default=0, description="承接非自身战略数量加分"
+    )
     total_score: float = Field(default=0, description="求和得分")
     performance_bonus: float = Field(default=0, description="计入绩效（求和 ×3%）")
 
@@ -658,7 +817,9 @@ class StrategySupportOutSchema(BaseSchema):
             row.non_self_strategy_bonus,
         )
         total = sum((Decimal(value or 0) for value in fields), Decimal("0"))
-        bonus = (total * Decimal(str(SUPPORT_PERFORMANCE_RATE))).quantize(Decimal("0.01"))
+        bonus = (total * Decimal(str(SUPPORT_PERFORMANCE_RATE))).quantize(
+            Decimal("0.01")
+        )
         out = cls.model_validate(row)
         out.total_score = float(total)
         out.performance_bonus = float(bonus)
@@ -672,17 +833,39 @@ class StrategySupportSaveSchema(BaseModel):
 
     dept_id: int = Field(..., ge=1, description="部门ID")
     period: str = Field(..., min_length=1, max_length=50, description="考核周期")
-    delivery_quality: float = Field(default=0, ge=0, le=SUPPORT_SCORE_LIMITS["delivery_quality"], description="交付物质量（0-30）")
-    delivery_timeliness: float = Field(default=0, ge=0, le=SUPPORT_SCORE_LIMITS["delivery_timeliness"], description="交付及时度（0-30）")
+    delivery_quality: float = Field(
+        default=0,
+        ge=0,
+        le=SUPPORT_SCORE_LIMITS["delivery_quality"],
+        description="交付物质量（0-30）",
+    )
+    delivery_timeliness: float = Field(
+        default=0,
+        ge=0,
+        le=SUPPORT_SCORE_LIMITS["delivery_timeliness"],
+        description="交付及时度（0-30）",
+    )
     collaboration_smoothness: float = Field(
-        default=0, ge=0, le=SUPPORT_SCORE_LIMITS["collaboration_smoothness"], description="协作流畅度（0-20）"
+        default=0,
+        ge=0,
+        le=SUPPORT_SCORE_LIMITS["collaboration_smoothness"],
+        description="协作流畅度（0-20）",
     )
     business_contract_cooperation: float = Field(
-        default=0, ge=0, le=SUPPORT_SCORE_LIMITS["business_contract_cooperation"], description="经营合约配合度（0-20）"
+        default=0,
+        ge=0,
+        le=SUPPORT_SCORE_LIMITS["business_contract_cooperation"],
+        description="经营合约配合度（0-20）",
     )
-    project_score_bonus: float = Field(default=0, ge=0, le=SUPPORT_BONUS_MAX, description="项目得分加分")
-    strategy_alignment_bonus: float = Field(default=0, ge=0, le=SUPPORT_BONUS_MAX, description="战略策略承接数量加分")
-    non_self_strategy_bonus: float = Field(default=0, ge=0, le=SUPPORT_BONUS_MAX, description="承接非自身战略数量加分")
+    project_score_bonus: float = Field(
+        default=0, ge=0, le=SUPPORT_BONUS_MAX, description="项目得分加分"
+    )
+    strategy_alignment_bonus: float = Field(
+        default=0, ge=0, le=SUPPORT_BONUS_MAX, description="战略策略承接数量加分"
+    )
+    non_self_strategy_bonus: float = Field(
+        default=0, ge=0, le=SUPPORT_BONUS_MAX, description="承接非自身战略数量加分"
+    )
 
 
 class StrategySupportQueryParam(BaseModel):
@@ -690,7 +873,9 @@ class StrategySupportQueryParam(BaseModel):
 
     period: str | None = Field(default=None, max_length=50, description="考核周期")
     dept_id: int | None = Field(default=None, ge=1, description="部门ID")
-    dept_name: str | None = Field(default=None, max_length=200, description="部门名称（模糊匹配）")
+    dept_name: str | None = Field(
+        default=None, max_length=200, description="部门名称（模糊匹配）"
+    )
 
 
 class StrategyTrackingSaveResultSchema(BaseModel):
@@ -714,8 +899,12 @@ class StrategyImportStrategyItem(BaseModel):
     row: int = Field(..., ge=2, description="Excel 行号（含表头）")
     code: str | None = Field(default=None, max_length=50, description="战略编号")
     name: str | None = Field(default=None, max_length=200, description="公司战略名称")
-    leader_name: str | None = Field(default=None, max_length=100, description="主将姓名")
-    year: int | None = Field(default=None, ge=1000, le=9999, description="年度（须与导入年度一致）")
+    leader_name: str | None = Field(
+        default=None, max_length=100, description="主将姓名"
+    )
+    year: int | None = Field(
+        default=None, ge=1000, le=9999, description="年度（须与导入年度一致）"
+    )
     overview: str | None = Field(default=None, max_length=5000, description="战略概述")
 
 
@@ -727,9 +916,13 @@ class StrategyImportL1Item(BaseModel):
     row: int = Field(..., ge=2, description="Excel 行号（含表头）")
     code: str | None = Field(default=None, max_length=50, description="一级策略编号")
     name: str | None = Field(default=None, max_length=500, description="一级策略名称")
-    strategy_code: str | None = Field(default=None, max_length=50, description="所属战略编号")
+    strategy_code: str | None = Field(
+        default=None, max_length=50, description="所属战略编号"
+    )
     owner_name: str | None = Field(default=None, max_length=100, description="主将姓名")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
@@ -743,11 +936,19 @@ class StrategyImportL2Item(BaseModel):
 
     row: int = Field(..., ge=2, description="Excel 行号（含表头）")
     code: str | None = Field(default=None, max_length=50, description="二级策略编号")
-    indicator_code: str | None = Field(default=None, max_length=50, description="指标编号（P3 指标库战略指标编码）")
+    indicator_code: str | None = Field(
+        default=None, max_length=50, description="指标编号（P3 指标库战略指标编码）"
+    )
     name: str | None = Field(default=None, max_length=500, description="二级策略名称")
-    level1_code: str | None = Field(default=None, max_length=50, description="上级一级策略编号")
-    dept_names: list[str] = Field(default_factory=list, max_length=20, description="承接部门名称")
-    annual_target: str | None = Field(default=None, max_length=5000, description="年度目标")
+    level1_code: str | None = Field(
+        default=None, max_length=50, description="上级一级策略编号"
+    )
+    dept_names: list[str] = Field(
+        default_factory=list, max_length=20, description="承接部门名称"
+    )
+    annual_target: str | None = Field(
+        default=None, max_length=5000, description="年度目标"
+    )
     q1_target: str | None = Field(default=None, max_length=5000, description="Q1目标")
     q2_target: str | None = Field(default=None, max_length=5000, description="Q2目标")
     q3_target: str | None = Field(default=None, max_length=5000, description="Q3目标")
@@ -758,9 +959,15 @@ class StrategyImportSchema(BaseModel):
     """年度策略三表联动导入。"""
 
     year: int = Field(..., ge=1000, le=9999, description="导入年度")
-    strategies: list[StrategyImportStrategyItem] = Field(default_factory=list, max_length=500, description="公司战略")
-    level1: list[StrategyImportL1Item] = Field(default_factory=list, max_length=2000, description="一级策略")
-    level2: list[StrategyImportL2Item] = Field(default_factory=list, max_length=5000, description="二级策略")
+    strategies: list[StrategyImportStrategyItem] = Field(
+        default_factory=list, max_length=500, description="公司战略"
+    )
+    level1: list[StrategyImportL1Item] = Field(
+        default_factory=list, max_length=2000, description="一级策略"
+    )
+    level2: list[StrategyImportL2Item] = Field(
+        default_factory=list, max_length=5000, description="二级策略"
+    )
 
 
 class StrategyImportRowResult(BaseModel):
@@ -779,7 +986,9 @@ class StrategyImportCheckOut(BaseModel):
 
     year: int = Field(..., description="导入年度")
     valid: bool = Field(..., description="是否全部通过校验")
-    rows: list[StrategyImportRowResult] = Field(default_factory=list, description="逐行校验结果")
+    rows: list[StrategyImportRowResult] = Field(
+        default_factory=list, description="逐行校验结果"
+    )
 
 
 class StrategyImportCounts(BaseModel):
@@ -794,8 +1003,12 @@ class StrategyImportResultOut(BaseModel):
     """导入写入结果。"""
 
     year: int = Field(..., description="导入年度")
-    created: StrategyImportCounts = Field(default_factory=StrategyImportCounts, description="新增条数")
-    updated: StrategyImportCounts = Field(default_factory=StrategyImportCounts, description="更新条数")
+    created: StrategyImportCounts = Field(
+        default_factory=StrategyImportCounts, description="新增条数"
+    )
+    updated: StrategyImportCounts = Field(
+        default_factory=StrategyImportCounts, description="更新条数"
+    )
 
 
 class StrategyCloneSchema(BaseModel):
@@ -819,7 +1032,9 @@ class StrategySyncSchema(BaseModel):
     """同步战略指标至经营合约的入参。"""
 
     year: int = Field(..., ge=1000, le=9999, description="战略年度")
-    period_code: str = Field(..., min_length=1, max_length=20, description="目标经营合约周期编码（如 26H1）")
+    period_code: str = Field(
+        ..., min_length=1, max_length=20, description="目标经营合约周期编码（如 26H1）"
+    )
 
 
 class StrategySyncPeriodOption(BaseModel):

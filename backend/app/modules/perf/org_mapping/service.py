@@ -22,9 +22,9 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.exceptions import CustomException
 from app.modules.perf.audit.audit_service import record_audit_log
-from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE
+from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE, ORG_INDEX_TYPES, ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org.scope import resolve_scope_dept_ids
+from app.modules.perf.org.scope import get_user_role_codes, resolve_scope_dept_ids
 from app.modules.perf.period.model import PeriodModel
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -77,14 +77,15 @@ def read_mapping_workbook(raw: bytes) -> list[MappingRow]:
         raise CustomException(msg="无法读取 Excel 工作簿", code=RET.PARAMERR.code) from None
 
     try:
-        if SHEET_NAME not in workbook:
+        if SHEET_NAME not in workbook and len(workbook.sheetnames) != 1:
             raise CustomException(msg=f"工作簿缺少命名表页「{SHEET_NAME}」", code=RET.PARAMERR.code)
-        sheet = workbook[SHEET_NAME]
+        sheet = workbook[SHEET_NAME] if SHEET_NAME in workbook else workbook.worksheets[0]
         # Some producers declare a 1×1 worksheet despite containing all source columns.
         sheet.reset_dimensions()
         cells = sheet.iter_rows(max_col=len(HEADERS))
         header = next(cells, ())
-        if tuple(cell_text(cell) for cell in header) != HEADERS:
+        titles = tuple(cell_text(cell) for cell in header)
+        if len(titles) != len(HEADERS) or titles[0] not in ("组织类型", "类型") or titles[1] != "体系" or titles[2] != "部门" or titles[3] not in ("所属BP", "人力BP") or titles[4:] != HEADERS[4:]:
             raise CustomException(msg="映射表的八列标题或顺序与模板不符", code=RET.PARAMERR.code)
         rows = []
         for row_number, row in enumerate(cells, start=1):
@@ -117,7 +118,7 @@ class OrgMappingService:
         periods = await self.db.scalars(
             select(PeriodModel).where(PeriodModel.is_deleted.is_(False)).order_by(PeriodModel.is_current.desc(), PeriodModel.start_date.desc(), PeriodModel.period_code.desc())
         )
-        return [PeriodOption(id=period.id, period_code=period.period_code, name=period.name, is_current=period.is_current) for period in periods]
+        return [PeriodOption(id=period.id, status=period.status, period_code=period.period_code, name=period.name, is_current=period.is_current) for period in periods]
 
     async def _period(self, period_id: int, lock: bool = False) -> PeriodModel:
         statement = select(PeriodModel).where(PeriodModel.id == period_id, PeriodModel.is_deleted.is_(False))
@@ -133,7 +134,9 @@ class OrgMappingService:
             return period is None or period.status == 0
         scope = await resolve_scope_dept_ids(self.auth, self.db)
         return (
-            EDIT_PERMISSIONS.issubset(self.auth.permissions)
+            "module_perf:dept:edit" in self.auth.permissions
+            and (ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db)
+                 or EDIT_PERMISSIONS.issubset(self.auth.permissions))
             and scope is None
             and (period is None or period.status == 0)
         )
@@ -252,7 +255,7 @@ class OrgMappingService:
 
         duplicates = Counter(normalized(row.department) for row in rows)
         issues: list[MappingIssue] = []
-        if strict and len(rows) != STRICT_DEPARTMENT_COUNT:
+        if strict and not current_rows and len(rows) != STRICT_DEPARTMENT_COUNT:
             issues.append(MappingIssue(
                 row=0, field="department", code="row_count_mismatch",
                 message=f"26H2 必须包含 {STRICT_DEPARTMENT_COUNT} 个考核部门。",
@@ -260,6 +263,8 @@ class OrgMappingService:
         desired: dict[tuple[int, RoleCode], GrantView] = {}
         resolved: dict[int, int] = {}
         for number, row in enumerate(rows, start=1):
+            if row.type not in ORG_INDEX_TYPES:
+                issues.append(MappingIssue(row=number, field="组织类型", code="invalid_org_type", message="请选择经营体、有战略指标-非经营体或无战略指标-非经营体。"))
             if strict:
                 for field in RESPONSIBILITIES.values():
                     if not normalized(getattr(row, field)):
@@ -346,7 +351,7 @@ class OrgMappingService:
         removed = [old[key] for key in sorted(old.keys() - new.keys())]
         grant_list = [new[key] for key in sorted(new)]
         can_confirm = bool(rows) and not issues and (
-            not strict or len(grant_list) == STRICT_DEPARTMENT_COUNT * len(RESPONSIBILITIES)
+            not strict or len(grant_list) == len(rows) * len(RESPONSIBILITIES)
         )
         payload = {
             "operator": self.auth.user.id,
@@ -379,7 +384,7 @@ class OrgMappingService:
         mappings, grants = await self._current(period.id)
         plan = await self._plan(period, [MappingRow.model_validate(row.source) for row in mappings], lock=True)
         if not plan.preview.can_confirm or plan.preview.added or plan.preview.removed:
-            raise CustomException(msg="26H2 需要先确认 31 条部门映射和 124 项责任授权", code=RET.CONFLICT.code)
+            raise CustomException(msg="26H2 需要先确认部门映射及每个部门的四项责任授权", code=RET.CONFLICT.code)
         for user_id, role_id in {(grant.user_id, grant.role_id) for grant in grants}:
             if await self.db.get(UserRolesModel, (user_id, role_id)) is None:
                 raise CustomException(msg="26H2 责任角色已失效，请重新核对人员映射", code=RET.CONFLICT.code)

@@ -3,7 +3,7 @@ import { request } from "@utils";
 const API_PATH = "/perf/strategy";
 
 /**
- * 战略域（战略主题 → 一级策略 → 二级策略 / 季度跟踪 / 战略支撑度）后端接口。
+ * 战略域（战略主题 → 一级策略 → 二级策略 / 季度监控 / 战略支撑度）后端接口。
  * 数据来自 P2 ETL 从妙搭迁入的真实四表 + G1 补齐的战略支撑度表。
  */
 export const PERF_STRATEGY_API_READY = true;
@@ -27,13 +27,13 @@ export type PerfStrategyRiskStatus =
   | "severe"
   | "closed";
 
-/** 季度跟踪 5 态风险状态（P4.3 1215 评审修改版） */
+/** 季度监控 5 态风险状态（P4.3 1215 评审修改版） */
 export type PerfTrackingRiskStatus = "ahead" | "normal" | "risk" | "severe_delay" | "paused";
 
 /** 树展开层级 */
 export type PerfStrategyTreeLevel = "strategy_only" | "strategy_level1" | "full";
 
-/** 季度跟踪周期（旧库取值：q1-q4 + 全年） */
+/** 季度监控周期（旧库取值：q1-q4 + 全年） */
 export type PerfTrackingQuarter = "q1" | "q2" | "q3" | "q4" | "year";
 
 /** 一级策略最近一条跟踪摘要 */
@@ -152,7 +152,7 @@ export interface PerfStrategyTreeQuery {
   include_inactive?: boolean;
 }
 
-/** 季度跟踪表的一行 */
+/** 季度监控表的一行 */
 export interface PerfStrategyTrackingItem extends BaseType {
   revision?: number | null;
   strategy_l1_id: number;
@@ -537,7 +537,7 @@ const PerfStrategyAPI = {
     });
   },
 
-  /** 季度跟踪分页列表 */
+  /** 季度监控分页列表 */
   listTracking(query: PerfStrategyTrackingQuery) {
     return request<ApiResponse<PageResult<PerfStrategyTrackingItem>>>({
       url: `${API_PATH}/tracking`,
@@ -555,7 +555,7 @@ const PerfStrategyAPI = {
     });
   },
 
-  /** 批量保存季度跟踪（按 l1 + period + quarter UPSERT） */
+  /** 批量保存季度监控（按 l1 + period + quarter UPSERT） */
   saveTracking(items: PerfStrategyTrackingSaveItem[]) {
     return request<ApiResponse<{ saved_count: number }>>({
       url: `${API_PATH}/tracking/save`,

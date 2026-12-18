@@ -27,9 +27,6 @@ from datetime import date, datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Row, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.admin import has_admin_privilege
@@ -63,6 +60,8 @@ from app.modules.perf.review.schema import SELF_EVAL_EDITABLE_STATUSES
 from app.modules.perf.review.service import ReviewService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
+from sqlalchemy import Row, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .dashboard_schema import (
     CountByNameSchema,
@@ -89,7 +88,7 @@ QUICK_LINKS: Final[tuple[tuple[str, str, str], ...]] = (
     ("经营合约", "/contract/my", "module_perf:contract:query"),
     ("指标自评", "/review/self", "module_perf:review:query"),
     ("得分评审", "/review/score", "module_perf:review:query"),
-    ("季度跟踪", "/strategy/tracking", "module_perf:strategy:query"),
+    ("季度监控", "/strategy/tracking", "module_perf:strategy:query"),
     ("数据合集", "/ops/data-collection", "module_perf:demand:query"),
     ("编辑者授权", "/ops/editor-auth", "module_perf:editor_auth:query"),
     ("指标库", "/index/library", "module_perf:index:query"),
@@ -112,7 +111,9 @@ DEFAULT_TODO_PATH: Final = "/dashboard"
 
 
 def _schedule_overdue(row: Row, today: date) -> bool:
-    return bool(row.end_date and row.end_date < today and row.status != SCHEDULE_COMPLETED)
+    return bool(
+        row.end_date and row.end_date < today and row.status != SCHEDULE_COMPLETED
+    )
 
 
 def _derive_process_status(statuses: list[str]) -> ProcessStatus:
@@ -175,7 +176,11 @@ def workbench_brief(period: str, kpis: list[KpiItemSchema]) -> str:
             continue
         value = round(row.value, 1)
         lines.append(f"{row.label} {value:g}{row.unit}")
-    answer = (f"{period}｜" if period else "") + ("，".join(lines) or "暂无工作台数据") + "。"
+    answer = (
+        (f"{period}｜" if period else "")
+        + ("，".join(lines) or "暂无工作台数据")
+        + "。"
+    )
     if values.get("pending_review"):
         answer += "请优先处理待审批事项。"
     elif values.get("overdue"):
@@ -209,7 +214,9 @@ class DashboardService:
         )
         role_names = await self._load_role_names(self.db, role_codes)
         inbox = InboxService(self.auth, self.db, role_codes=role_codes)
-        todo_total, todo_items = await self._load_todos(inbox, limit=DASHBOARD_TODO_LIMIT)
+        todo_total, todo_items = await self._load_todos(
+            inbox, limit=DASHBOARD_TODO_LIMIT
+        )
         # 待我审批只取审批引擎子集；我的待办含业务表投影的全部个人待办。
         pending_review = await inbox.count_approval_todo()
         workbench = await self._load_workbench(
@@ -218,7 +225,9 @@ class DashboardService:
         overdue, signing_rate, evaluation_rate = self._kpi_from_workbench(workbench)
 
         kpis = [
-            KpiItemSchema(key="my_todos", label="我的待办", value=todo_total, unit="项"),
+            KpiItemSchema(
+                key="my_todos", label="我的待办", value=todo_total, unit="项"
+            ),
             KpiItemSchema(
                 key="pending_review", label="待我审批", value=pending_review, unit="项"
             ),
@@ -227,7 +236,10 @@ class DashboardService:
                 key="signing_rate", label="合约签约率", value=signing_rate, unit="%"
             ),
             KpiItemSchema(
-                key="evaluation_rate", label="评价完成率", value=evaluation_rate, unit="%"
+                key="evaluation_rate",
+                label="评价完成率",
+                value=evaluation_rate,
+                unit="%",
             ),
         ]
 
@@ -383,7 +395,9 @@ class DashboardService:
                     value.strip() if value else "" for value in target_types
                 )
             if can_review:
-                review_scope = await resolve_scope_dept_ids(self.auth, db, period_id=period_id)
+                review_scope = await resolve_scope_dept_ids(
+                    self.auth, db, period_id=period_id
+                )
                 query = select(ScoreReviewModel.status).where(
                     ScoreReviewModel.period_id == period_id,
                     ScoreReviewModel.is_deleted.is_(False),
@@ -486,7 +500,10 @@ class DashboardService:
 
     @staticmethod
     def _workbench_cycle(
-        schedule_rows: Sequence[Row], contracts: Sequence[Row], *, today: date | None = None
+        schedule_rows: Sequence[Row],
+        contracts: Sequence[Row],
+        *,
+        today: date | None = None,
     ) -> list[DashboardCycleStageSchema]:
         today = today or datetime.now(ZoneInfo(settings.TIMEZONE)).date()
         stages = (
@@ -529,7 +546,9 @@ class DashboardService:
                 # 合约状态覆盖排期进度时，分子与分母同步切到同一批合约。
                 if approvals:
                     approved = approvals.count(STATUS_CEO_APPROVED)
-                    in_review = any(value in IN_APPROVAL_STATUSES for value in approvals)
+                    in_review = any(
+                        value in IN_APPROVAL_STATUSES for value in approvals
+                    )
                     if in_review or approved == len(approvals) or not rows:
                         completed, total = approved, len(approvals)
                     if in_review:
@@ -559,7 +578,8 @@ class DashboardService:
                     available=total > 0,
                     completed_count=completed,
                     total_count=total,
-                    overdue=status != "done" and any(_schedule_overdue(row, today) for row in rows),
+                    overdue=status != "done"
+                    and any(_schedule_overdue(row, today) for row in rows),
                     deadline=max(
                         (row.end_date for row in rows if row.end_date), default=None
                     ),

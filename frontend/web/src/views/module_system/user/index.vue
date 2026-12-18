@@ -86,88 +86,53 @@
       @close="handleCloseDialog"
       @confirm="handleSubmit()"
     >
-      <template v-if="dialogVisible.type === 'detail'">
-        <FaDescriptions
-          :column="4"
-          :data="detailFormData"
-          :items="userDetailItems"
-          :scrollbar="false"
+      <ElTabs v-model="formTab" class="user-grant-tabs">
+        <ElAlert
+          v-if="
+            dialogVisible.type !== 'detail' &&
+            formTab === 'basic' &&
+            (deptLoadFailed || positionsLoadFailed)
+          "
+          :title="t('module_system.user.msgBasicOptionsLoadFailed')"
+          type="warning"
+          :closable="false"
         >
-          <!-- 头像 → 自定义渲染 -->
-          <template #avatar="{ row }">
-            <ElAvatar v-if="row?.avatar" :src="row?.avatar as string" :size="40" />
-            <ElAvatar v-else icon="UserFilled" size="small" />
+          <ElButton link type="primary" @click="loadBasicOptions">{{ t("common.retry") }}</ElButton>
+        </ElAlert>
+        <ElTabPane :label="t('module_system.user.tabBasic')" name="basic">
+          <template v-if="dialogVisible.type === 'detail'">
+            <FaDescriptions
+              :column="4"
+              :data="detailFormData"
+              :items="userDetailItems"
+              :scrollbar="false"
+            >
+              <!-- 头像 → 自定义渲染 -->
+              <template #avatar="{ row }">
+                <ElAvatar v-if="row?.avatar" :src="row?.avatar as string" :size="40" />
+                <ElAvatar v-else icon="UserFilled" size="small" />
+              </template>
+              <!-- 性别 → 三种状态 Tag -->
+              <template #gender="{ row }">
+                <FaStatusTag
+                  v-if="row?.gender === '0'"
+                  type="success"
+                  :label="t('module_system.user.genderMale')"
+                />
+                <FaStatusTag
+                  v-else-if="row?.gender === '1'"
+                  type="warning"
+                  :label="t('module_system.user.genderFemale')"
+                />
+                <FaStatusTag v-else type="info" :label="t('module_system.user.genderUnknown')" />
+              </template>
+              <!-- 岗位 → 根据 IDs 从选项解析名称 -->
+              <template #positions="{ row }">
+                {{ resolveLabels((row as UserInfo).position_ids, positionOptions) }}
+              </template>
+            </FaDescriptions>
           </template>
-          <!-- 性别 → 三种状态 Tag -->
-          <template #gender="{ row }">
-            <FaStatusTag
-              v-if="row?.gender === '0'"
-              type="success"
-              :label="t('module_system.user.genderMale')"
-            />
-            <FaStatusTag
-              v-else-if="row?.gender === '1'"
-              type="warning"
-              :label="t('module_system.user.genderFemale')"
-            />
-            <FaStatusTag v-else type="info" :label="t('module_system.user.genderUnknown')" />
-          </template>
-          <!-- 角色 → 系统角色（后端回传名称，管理员显示「管理员」）；业务角色单独展示 -->
-          <template #roles="{ row }">
-            {{
-              (row as UserInfo).system_roles
-                ?.map((role) => role.name)
-                .join(t("module_system.user.sep")) || "—"
-            }}
-          </template>
-          <!-- 业务角色 → 有效角色（含周期责任角色） -->
-          <template #business="{ row }">
-            <template v-if="(row as UserInfo).business_roles?.length">
-              <ElTag
-                v-for="role in (row as UserInfo).business_roles"
-                :key="role.code"
-                type="warning"
-                size="small"
-                class="mr-1"
-              >
-                {{ role.name }}
-              </ElTag>
-            </template>
-            <span v-else>—</span>
-          </template>
-          <!-- 责任部门 → 当前周期映射授权，只读 -->
-          <template #responsible="{ row }">
-            <div v-if="(row as UserInfo).responsible_depts?.length" class="flex flex-col gap-1">
-              <span v-for="dept in (row as UserInfo).responsible_depts" :key="dept.id">
-                {{
-                  t("module_system.user.responsibleDeptItem", {
-                    dept: dept.name,
-                    roles: dept.roles.join(t("module_system.user.sep")),
-                  })
-                }}
-              </span>
-            </div>
-            <span v-else>—</span>
-          </template>
-          <!-- 岗位 → 根据 IDs 从选项解析名称 -->
-          <template #positions="{ row }">
-            {{ resolveLabels((row as UserInfo).position_ids, positionOptions) }}
-          </template>
-        </FaDescriptions>
-      </template>
-      <template v-else>
-        <ElTabs v-model="formTab" class="user-grant-tabs">
-          <ElAlert
-            v-if="formTab === 'basic' && (deptLoadFailed || positionsLoadFailed)"
-            :title="t('module_system.user.msgBasicOptionsLoadFailed')"
-            type="warning"
-            :closable="false"
-          >
-            <ElButton link type="primary" @click="loadBasicOptions">{{
-              t("common.retry")
-            }}</ElButton>
-          </ElAlert>
-          <ElTabPane :label="t('module_system.user.tabBasic')" name="basic">
+          <template v-else>
             <p v-if="dialogVisible.type === 'create'" class="user-grant-hint">
               {{ t("module_system.user.hintCreateThenGrant") }}
             </p>
@@ -215,14 +180,26 @@
                 </ElSelect>
               </template>
             </FaForm>
-          </ElTabPane>
-
-          <ElTabPane
-            v-if="canViewSystemRoles"
-            :label="$t('roleManagement.roleAssignments')"
-            name="roles"
-            :disabled="!formData.id"
-          >
+          </template>
+        </ElTabPane>
+        <ElTabPane
+          name="config"
+          :label="t('module_system.user.config')"
+          :disabled="!formData.id || (!canViewSystemRoles && !canViewBusinessIdentity)"
+        >
+          <section v-if="canViewSystemRoles" class="user-grant-panel">
+            <div class="user-grant-row justify-between">
+              <strong>{{ t("module_system.user.systemAccess") }}</strong>
+              <ElButton
+                v-if="editable && canUpdateUser"
+                type="primary"
+                link
+                :disabled="!systemDirty"
+                :loading="submitLoading"
+                @click="handleSubmit('roles')"
+                >{{ t("module_system.user.saveRoles") }}</ElButton
+              >
+            </div>
             <ElAlert
               v-if="roleLoadFailed"
               :title="t('module_system.user.msgRoleLoadFailed')"
@@ -234,31 +211,32 @@
               }}</ElButton>
             </ElAlert>
             <div v-else class="user-grant-panel">
-              <ElSelect
+              <ElCheckboxGroup
                 v-model="formData.role_ids"
-                class="w-full"
-                multiple
-                :placeholder="t('module_system.user.rolePlaceholder')"
-                filterable
-                :loading="rolesLoading"
-                :disabled="!canUpdateUser || !systemRolesReady"
+                :disabled="submitLoading || !editable || !canUpdateUser || !systemRolesReady"
               >
-                <ElOption
+                <ElCheckbox
                   v-for="item in systemRoleOptions"
                   :key="item.value"
-                  :label="item.label"
                   :value="item.value"
-                />
-              </ElSelect>
+                  >{{ item.label }}</ElCheckbox
+                >
+              </ElCheckboxGroup>
             </div>
-          </ElTabPane>
-
-          <ElTabPane
-            v-if="canViewBusinessIdentity"
-            :label="$t('roleManagement.scopedRoleAssignments')"
-            name="business"
-            :disabled="!formData.id"
-          >
+          </section>
+          <section v-if="canViewBusinessIdentity" class="user-grant-panel">
+            <div class="user-grant-row justify-between">
+              <strong>{{ t("module_system.user.standing") }}</strong>
+              <ElButton
+                v-if="editable && canAssignBusinessIdentity"
+                type="primary"
+                link
+                :disabled="!businessDirty"
+                :loading="submitLoading"
+                @click="handleSubmit('business')"
+                >{{ t("module_system.user.saveBusiness") }}</ElButton
+              >
+            </div>
             <ElSkeleton v-if="businessLoading" :rows="4" animated />
             <ElAlert
               v-else-if="businessLoadFailed"
@@ -271,20 +249,6 @@
               }}</ElButton>
             </ElAlert>
             <div v-else class="user-grant-panel">
-              <ElAlert
-                v-if="periodResponsibilities.length"
-                :title="t('module_system.user.msgPeriodReadonly')"
-                type="info"
-                :closable="false"
-              />
-              <div
-                v-for="item in periodResponsibilities"
-                :key="`${item.role_code}-${item.dept_id}`"
-                class="user-grant-row"
-              >
-                <ElTag type="warning" size="small">{{ item.role_name }}</ElTag>
-                <span class="text-sm text-(--el-text-color-regular)">{{ item.dept_name }}</span>
-              </div>
               <ElAlert
                 v-if="businessDeptLoadFailed"
                 :title="t('module_system.user.msgBusinessDeptLoadFailed')"
@@ -318,19 +282,109 @@
                 />
               </div>
             </div>
-          </ElTabPane>
-        </ElTabs>
-      </template>
+          </section>
+        </ElTabPane>
+        <ElTabPane
+          name="preview"
+          :label="t('module_system.user.preview')"
+          :disabled="!formData.id || !hasAuth('module_perf:user:query')"
+        />
+      </ElTabs>
+      <section
+        v-if="formTab !== 'basic' && (formTab === 'preview' || canViewBusinessIdentity)"
+        class="user-grant-panel"
+      >
+        <div class="user-grant-row flex-wrap">
+          <strong>{{
+            t(formTab === "config" ? "module_system.user.periodRoles" : "orgMapping.period")
+          }}</strong>
+          <ElSelect
+            v-if="periods.length"
+            v-model="periodId"
+            class="flex-1 min-w-36"
+            :placeholder="t('orgMapping.period')"
+          >
+            <ElOption
+              v-for="item in periods"
+              :key="item.id"
+              :value="item.id"
+              :label="item.name || item.period_code"
+            />
+          </ElSelect>
+          <ElButton v-if="mappingAvailable" type="primary" link @click="openMapping"
+            >{{ t("orgMapping.mappingTab") }} ↗</ElButton
+          >
+        </div>
+        <ElButton v-if="periodOptionsFailed" link type="primary" @click="loadPeriods"
+          >{{ t("orgMapping.period") }} · {{ t("common.retry") }}</ElButton
+        >
+        <ElSkeleton v-if="periodLoading" :rows="3" animated />
+        <ElAlert
+          v-else-if="periodFailed"
+          type="error"
+          :title="t('module_system.user.readFailed')"
+          :closable="false"
+        >
+          <ElButton link @click="loadPeriodData">{{ t("common.retry") }}</ElButton>
+        </ElAlert>
+        <template v-else-if="formTab === 'config'">
+          <p class="user-grant-hint">{{ t("module_system.user.msgPeriodReadonly") }}</p>
+          <div v-for="role in periodRoles" :key="role.code" class="user-grant-row">
+            <ElTag type="info">{{ role.name }}</ElTag>
+            <span>{{
+              periodResponsibilities
+                .filter((item) => item.role_code === role.code)
+                .map((item) => item.dept_name)
+                .join(t("module_system.user.sep")) || "—"
+            }}</span>
+          </div>
+        </template>
+        <template v-else-if="preview">
+          <ElAlert
+            v-if="!preview.enabled"
+            type="info"
+            :title="t('module_system.user.disabledAccount')"
+            :closable="false"
+          />
+          <template v-else>
+            <p class="user-grant-hint">{{ t("module_system.user.previewHint") }}</p>
+            <p v-if="preview.admin">{{ t("module_system.user.adminAccess") }}</p>
+            <ElCollapse v-model="expanded">
+              <ElCollapseItem
+                v-for="group in previewGroups"
+                :key="group.key"
+                :name="group.key"
+                :title="t('module_system.user.' + group.key) + ' (' + group.rows.length + ')'"
+              >
+                <p v-if="group.key === 'periodRoles' && !preview.mapped" class="user-grant-hint">
+                  {{ t("module_system.user.unmapped") }}
+                </p>
+                <div
+                  v-for="(row, index) in group.rows"
+                  :key="index"
+                  class="user-grant-row justify-between py-1"
+                >
+                  <span class="break-all">{{ row.name }}</span>
+                  <span class="text-right text-(--el-text-color-secondary)">{{
+                    row.roles.join(t("module_system.user.sep")) ||
+                    (preview.admin ? t("module_system.user.adminSource") : "—")
+                  }}</span>
+                </div>
+              </ElCollapseItem>
+            </ElCollapse>
+          </template>
+        </template>
+      </section>
       <template #footer>
         <ElButton @click="handleCloseDialog">{{
           dialogVisible.type === "detail" ? t("common.close") : t("common.cancel")
         }}</ElButton>
         <ElButton
-          v-if="dialogVisible.type !== 'detail'"
+          v-if="dialogVisible.type !== 'detail' && formTab === 'basic'"
           type="primary"
           :loading="submitLoading"
           :disabled="!canSaveTab"
-          @click="handleSubmit"
+          @click="handleSubmit()"
         >
           {{ saveTabLabel }}
         </ElButton>
@@ -386,6 +440,7 @@ import { DeviceEnum } from "@/enums/settings/device.enum";
 import { confirmToggleStatus } from "@/hooks/core/useConfirm";
 
 import UserAPI, {
+  type PermissionPreview,
   type UserForm,
   type UserInfo,
   type UserPageQuery,
@@ -404,6 +459,7 @@ import DeptAPI from "@/api/module_system/dept";
 import RoleAPI, { type RoleOption } from "@/api/module_system/role";
 import PerfDeptAPI from "@/api/module_perf/dept";
 import PerfRoleAPI, { type PerfRoleItem } from "@/api/module_perf/role";
+import { OrgMappingAPI, type MappingPeriod } from "@/api/module_perf/org_mapping";
 import PerfUserAPI, { type PerfUserPeriodResponsibility } from "@/api/module_perf/user";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
@@ -642,13 +698,6 @@ const userDetailItems: DescriptionsItem[] = [
   { label: t("module_system.user.username"), prop: "name" },
   { label: t("module_system.user.gender"), prop: "gender", slot: "gender" }, // 三种状态 Tag
   { label: t("orgMapping.fields.department"), prop: "dept_name" },
-  { label: t("module_system.user.systemRole"), prop: "roles", slot: "roles" }, // 数组 join 渲染
-  { label: t("workbench.role"), prop: "business", slot: "business" }, // 有效业务角色（含周期责任角色）
-  {
-    label: t("module_system.user.responsibleDept"),
-    prop: "responsible_depts",
-    slot: "responsible",
-  }, // 当前周期映射授权（只读）
   { label: t("module_system.user.position"), prop: "positions", slot: "positions" }, // 数组 join 渲染
   { label: t("module_system.user.email"), prop: "email" },
   { label: t("module_system.user.mobile"), prop: "mobile" },
@@ -1141,7 +1190,7 @@ type BusinessRoleRow = {
   dept_ids: number[];
 };
 
-const formTab = ref<"basic" | "roles" | "business">("basic");
+const formTab = ref<"basic" | "config" | "preview">("basic");
 const businessRoleRows = ref<BusinessRoleRow[]>([]);
 const periodResponsibilities = ref<PerfUserPeriodResponsibility[]>([]);
 const businessGrantsSnapshot = ref("");
@@ -1154,31 +1203,131 @@ const basicAccountSnapshot =
   ref<Pick<UserForm, "dept_id" | "employee_no" | "position_ids" | "status">>();
 let drawerRequest = 0;
 
-const canEditBusinessGrants = computed(
-  () => canAssignBusinessIdentity.value && businessDeptOptions.value !== undefined
+const editable = computed(
+  () =>
+    dialogVisible.type === "update" &&
+    formData.value.id !== userStore.basicInfo.id &&
+    !formData.value.is_superuser &&
+    !submitLoading.value
 );
-const canSaveTab = computed(() => {
-  if (formTab.value === "roles") {
-    return canUpdateUser.value && systemRolesReady.value;
-  }
-  if (formTab.value === "business") {
-    return (
-      canEditBusinessGrants.value &&
-      !businessLoading.value &&
-      !businessLoadFailed.value &&
-      businessGrantsSnapshot.value !== JSON.stringify(buildBusinessGrantsPayload())
-    );
-  }
-  return dialogVisible.type === "create"
-    ? hasAuth("module_system:user:create")
-    : canUpdateUser.value;
+const canEditBusinessGrants = computed(
+  () =>
+    !submitLoading.value &&
+    editable.value &&
+    canAssignBusinessIdentity.value &&
+    businessDeptOptions.value !== undefined
+);
+const systemDirty = computed(
+  () =>
+    editable.value &&
+    canUpdateUser.value &&
+    systemRolesReady.value &&
+    JSON.stringify(formData.value.role_ids) !== JSON.stringify(originalSystemRoleIds.value)
+);
+const businessDirty = computed(
+  () =>
+    canEditBusinessGrants.value &&
+    !businessLoading.value &&
+    !businessLoadFailed.value &&
+    businessGrantsSnapshot.value !== JSON.stringify(buildBusinessGrantsPayload())
+);
+const canSaveTab = computed(
+  () =>
+    formTab.value === "basic" &&
+    (dialogVisible.type === "create" ? hasAuth("module_system:user:create") : canUpdateUser.value)
+);
+const saveTabLabel = computed(() =>
+  t(
+    dialogVisible.type === "create"
+      ? "module_system.user.saveCreate"
+      : "module_system.user.saveBasic"
+  )
+);
+
+const router = useRouter();
+const mappingAvailable = computed(
+  () => hasAuth("module_perf:dept:query") && router.hasRoute("Dept")
+);
+const periodRoles = ref<PerfRoleItem[]>([]);
+const periods = ref<MappingPeriod[]>([]);
+const periodId = ref<number>();
+const preview = ref<PermissionPreview>();
+const expanded = ref(["departments", "periodRoles"]);
+const periodLoading = ref(false);
+const periodFailed = ref(false);
+const periodOptionsFailed = ref(false);
+let periodRequest = 0;
+const previewGroups = computed(() => {
+  const data = preview.value;
+  if (!data) return [];
+  const departments: { name: string; roles: string[] }[] = [...data.departments];
+  if (data.admin || data.unrestricted_by.length)
+    departments.push({ name: t("module_system.user.allDepartments"), roles: data.unrestricted_by });
+  if (data.contract_unrestricted_by.length)
+    departments.push({
+      name: t("module_system.user.contractAll"),
+      roles: data.contract_unrestricted_by,
+    });
+  return [
+    { key: "departments", rows: departments },
+    { key: "periodRoles", rows: data.responsibilities },
+    { key: "menus", rows: Object.values(data.menus) },
+    {
+      key: "actions",
+      rows: Object.entries(data.actions).map(([name, roles]) => ({ name, roles })),
+    },
+  ];
 });
-const saveTabLabel = computed(() => {
-  if (dialogVisible.type === "create") return t("module_system.user.saveCreate");
-  if (formTab.value === "roles") return t("module_system.user.saveRoles");
-  if (formTab.value === "business") return t("module_system.user.saveBusiness");
-  return t("module_system.user.saveBasic");
-});
+
+async function loadPeriods() {
+  if (!hasAuth("module_perf:dept:query")) return;
+  const request = drawerRequest;
+  try {
+    const response = await OrgMappingAPI.periods();
+    if (request !== drawerRequest) return;
+    periods.value = response.data.data.filter((item) => item.status !== 1);
+    periodId.value = periods.value.find((item) => item.is_current)?.id;
+    periodOptionsFailed.value = false;
+  } catch {
+    if (request === drawerRequest) periodOptionsFailed.value = true;
+  }
+}
+
+async function loadPeriodData() {
+  const request = ++periodRequest;
+  const id = formData.value.id;
+  preview.value = undefined;
+  periodResponsibilities.value = [];
+  periodFailed.value = false;
+  periodLoading.value = false;
+  if (
+    !id ||
+    formTab.value === "basic" ||
+    (formTab.value === "config" && !canViewBusinessIdentity.value)
+  )
+    return;
+  periodLoading.value = true;
+  try {
+    if (formTab.value === "preview") {
+      const response = await UserAPI.permissionPreview(id, periodId.value);
+      if (request === periodRequest) preview.value = response.data.data;
+    } else {
+      const response = await PerfUserAPI.detailUser(id, periodId.value);
+      if (request === periodRequest)
+        periodResponsibilities.value = response.data.data.period_responsibilities ?? [];
+    }
+  } catch {
+    if (request === periodRequest) periodFailed.value = true;
+  } finally {
+    if (request === periodRequest) periodLoading.value = false;
+  }
+}
+watch([formTab, periodId], loadPeriodData);
+
+async function openMapping() {
+  const query = { tab: "mapping", period_id: periodId.value };
+  await router.push({ name: "Dept", query });
+}
 
 /** 业务身份接口只提交人工选择的业务角色与部门。 */
 function buildBusinessGrantsPayload() {
@@ -1193,15 +1342,14 @@ async function loadBusinessContext(userId?: number) {
   businessLoading.value = true;
   businessLoadFailed.value = false;
   try {
-    const [rolesResponse, grantsResponse, detailResponse] = await Promise.all([
+    const [rolesResponse, grantsResponse] = await Promise.all([
       PerfRoleAPI.listRole(),
       PerfUserAPI.getUserRoles(userId),
-      PerfUserAPI.detailUser(userId),
     ]);
     if (request !== drawerRequest) return;
     const roles = rolesResponse.data.data ?? [];
     const grants = grantsResponse.data.data ?? [];
-    periodResponsibilities.value = detailResponse.data.data?.period_responsibilities ?? [];
+    periodRoles.value = roles.filter((role) => role.period_managed);
     const roleByCode = new Map(roles.map((role) => [role.code, role]));
     if (grants.some((grant) => !roleByCode.has(grant.role_code))) {
       businessLoadFailed.value = true;
@@ -1229,7 +1377,7 @@ async function loadBusinessContext(userId?: number) {
 }
 
 async function loadBusinessDepartments() {
-  if (!canAssignBusinessIdentity.value || !hasAuth("module_perf:dept:query")) return;
+  if (!canViewBusinessIdentity.value || !hasAuth("module_perf:dept:query")) return;
   const request = drawerRequest;
   businessDeptLoadFailed.value = false;
   try {
@@ -1327,6 +1475,12 @@ async function resetForm() {
     dataFormRef.value.clearValidate();
   }
   Object.assign(formData.value, initialFormData);
+  periodRequest++;
+  periodRoles.value = [];
+  periodId.value = undefined;
+  periods.value = [];
+  periodOptionsFailed.value = false;
+  businessDeptOptions.value = undefined;
   businessRoleRows.value = [];
   periodResponsibilities.value = [];
   businessGrantsSnapshot.value = "";
@@ -1369,6 +1523,9 @@ async function handleOpenDialog(type: "create" | "update" | "detail", id?: numbe
     originalSystemRoleIds.value = user.system_role_ids;
 
     if (type === "detail") {
+      formData.value.id = id;
+      formData.value.is_superuser = user.is_superuser;
+      formData.value.role_ids = [...(user.system_role_ids ?? [])];
       dialogVisible.title = t("module_system.user.titleDetail");
       detailFormData.value = user;
     } else {
@@ -1389,7 +1546,8 @@ async function handleOpenDialog(type: "create" | "update" | "detail", id?: numbe
     loadBasicOptions(),
     loadSystemRoles(),
     loadBusinessContext(id),
-    type === "update" ? loadBusinessDepartments() : undefined,
+    id ? loadBusinessDepartments() : undefined,
+    id ? loadPeriods() : undefined,
   ]);
 }
 
@@ -1436,16 +1594,29 @@ function buildBasicUserPayload(creating: boolean): UserForm {
   };
 }
 
-async function handleSubmit() {
-  if (dialogVisible.type === "detail") {
+async function handleSubmit(tab: "basic" | "roles" | "business" = "basic") {
+  if (dialogVisible.type === "detail" && tab === "basic") {
     await handleCloseDialog();
     return;
   }
-  if (!canSaveTab.value || submitLoading.value) return;
-  const tab = formTab.value;
+  if (
+    submitLoading.value ||
+    !(tab === "roles"
+      ? systemDirty.value
+      : tab === "business"
+        ? businessDirty.value
+        : canSaveTab.value)
+  )
+    return;
   const id = formData.value.id;
+  const request = drawerRequest;
   const creating = dialogVisible.type === "create";
-  const label = saveTabLabel.value;
+  const label =
+    tab === "roles"
+      ? t("module_system.user.saveRoles")
+      : tab === "business"
+        ? t("module_system.user.saveBusiness")
+        : saveTabLabel.value;
   submitLoading.value = true;
   try {
     if (tab === "basic") {
@@ -1466,12 +1637,13 @@ async function handleSubmit() {
     } else if (tab === "roles" && id) {
       const roleIds = formData.value.role_ids ?? [];
       await UserAPI.updateUser(id, { role_ids: roleIds });
-      originalSystemRoleIds.value = [...roleIds];
+      if (request === drawerRequest) originalSystemRoleIds.value = [...roleIds];
     } else if (tab === "business" && id) {
       const grants = buildBusinessGrantsPayload();
       await PerfUserAPI.updateUserRoles(id, grants);
-      businessGrantsSnapshot.value = JSON.stringify(grants);
+      if (request === drawerRequest) businessGrantsSnapshot.value = JSON.stringify(grants);
     }
+    if (request === drawerRequest && formTab.value === "preview") void loadPeriodData();
     ElMessage.success(t("module_system.user.msgSaveSuccess", { label }));
     await refreshUpdate();
   } catch (error: unknown) {
@@ -1530,6 +1702,13 @@ async function handleMoreClick(value: "enable" | "disable") {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.user-grant-panel + .user-grant-panel,
+.user-grant-tabs + .user-grant-panel {
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .user-grant-row {

@@ -58,9 +58,10 @@ const PerfUserAPI = {
     });
   },
 
-  detailUser(id: number) {
+  detailUser(id: number, period_id?: number) {
     return request<ApiResponse<PerfUserDetail>>({
       url: `${API_PATH}/detail/${id}`,
+      params: { period_id },
       method: "get",
     });
   },

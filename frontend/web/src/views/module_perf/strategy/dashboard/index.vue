@@ -1,5 +1,5 @@
 <!--
-  战略仪表盘（P4.1 1215 评审修改版 V2）：
+  仪表盘（P4.1 1215 评审修改版 V2）：
   「精简筛选栏 + 4 张可下钻统计卡 + 双独立环形图 + 各战略一级策略推进情况 + 7 列监控清单 + 下钻弹窗/详情抽屉」。
   展示口径沿用 V2 原型：风险 6 态、进度 7 态；数据来自 /perf/strategy/dashboard（全年度取最新已填报季度）。
 -->
@@ -611,7 +611,7 @@ import FaStatGroup from "@/components/cards/fa-stat-group/index.vue";
 import FaRingChart from "@/components/charts/fa-ring-chart/index.vue";
 import type { StatGroupItem } from "@/components/cards/card.types";
 import download from "@/utils/download";
-import { useUserStore } from "@stores";
+import { checkPerm } from "@/utils/checkPerm";
 import PerfStrategyDashboardAPI, {
   type StrategyDashboardData,
   type StrategyDashboardL1,
@@ -649,7 +649,6 @@ interface MonitorRow extends StrategyDashboardL1 {
 
 const { t } = useI18n();
 const router = useRouter();
-const userStore = useUserStore();
 const label = (key: string, params?: Record<string, string | number>) =>
   t(`module_perf.strategy.dashboard.${key}`, params ?? {});
 
@@ -752,7 +751,7 @@ const level2 = computed<StrategyDashboardL2[]>(() => snapshot.value?.level2 ?? [
 const l1NameMap = computed(() => new Map(level1.value.map((item) => [item.id, item.name])));
 const l1Name = (id: number) => l1NameMap.value.get(id) ?? "—";
 
-const canExport = computed(() => Boolean(userStore.basicInfo.admin_privilege));
+const canExport = computed(() => checkPerm("module_perf:strategy:export"));
 const isAnnual = computed(() => quarter.value === "year");
 const currentPeriod = computed(() => options.value?.current_period ?? snapshot.value?.period ?? "");
 const isArchived = computed(

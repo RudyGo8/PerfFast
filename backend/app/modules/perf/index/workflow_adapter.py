@@ -44,6 +44,7 @@ from app.modules.perf.approval.workflow_constants import (
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.approval.workflow_runtime import WorkflowRuntimeEngine
 from app.modules.perf.approval.workflow_schema import WorkflowDefinitionDocument, WorkflowNodeSchema
+from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
 from app.modules.system.user.model import UserModel
 
 from .change_service import (
@@ -371,8 +372,6 @@ class IndexChangeWorkflowAdapter:
             .limit(1)
         )
         after = change.after_data if isinstance(change.after_data, dict) else {}
-        identity = change.applicant_identity if isinstance(change.applicant_identity, dict) else {}
-        role_code = identity.get("roleCode")
         # 运行中的实例以实例责任部门为准：P2.6 存量实例可能仍以取数源作为责任部门，
         # 强行改成新列会让在途流程无法继续。
         responsible_dept = instance.dept_id or change.responsible_dept_id
@@ -385,7 +384,7 @@ class IndexChangeWorkflowAdapter:
             submitter=PersonRef(
                 user_id=change.applicant_id,
                 name=change.applicant_name,
-                role_code=str(role_code) if role_code else None,
+                role_code=_initiator_role_code(change),
                 dept_id=responsible_dept,
             ),
             business_creator=PersonRef(
@@ -697,14 +696,28 @@ async def _terminal_operator(
     return CoreUserSchema(id=change.applicant_id or 0, name=change.applicant_name)
 
 
-def _submitter(change: IndexChangeModel) -> PersonRef:
+def _initiator_role_code(change: IndexChangeModel) -> str | None:
+    """发起人业务角色：显式切换身份优先；聚合会话下从角色快照取主角色。
+
+    浏览器会话默认不携带单一生效身份（`auth.identity` 为空），`applicant_identity`
+    里的 `roleCode` 因此可能为空；角色快照里包含总裁办运营时按运营发起处理，
+    否则取排序后的第一个角色，保证「发起身份判断」分支稳定。
+    """
     identity = change.applicant_identity if isinstance(change.applicant_identity, dict) else {}
     role_code = identity.get("roleCode")
+    if role_code:
+        return str(role_code)
     roles = change.applicant_role_names or []
+    if ROLE_PRESIDENT_OFFICE_OPS in roles:
+        return ROLE_PRESIDENT_OFFICE_OPS
+    return str(roles[0]) if roles else None
+
+
+def _submitter(change: IndexChangeModel) -> PersonRef:
     return PersonRef(
         user_id=change.applicant_id,
         name=change.applicant_name,
-        role_code=str(role_code) if role_code else (roles[0] if roles else None),
+        role_code=_initiator_role_code(change),
         dept_id=change.responsible_dept_id,
     )
 

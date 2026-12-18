@@ -3,7 +3,7 @@
   <div class="fa-full-height ops-page">
     <ElTabs v-model="activeTab" :class="{ 'fa-tabs-fill': !showMappingPanel }">
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.mappingTab')" name="mapping" />
-      <ElTabPane :label="t('orgMapping.baseTab')" name="base" lazy>
+      <ElTabPane v-if="canViewBaseDept" :label="t('orgMapping.baseTab')" name="base" lazy>
         <FaSearchBar
           v-show="showSearchBar"
           ref="searchBarRef"
@@ -63,7 +63,7 @@
       </ElTabPane>
 
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.perfTab')" name="perf" lazy>
-        <PerfDeptPage embedded />
+        <DeptProfilePanel />
       </ElTabPane>
       <ElTabPane v-if="canViewPerfDept" :label="t('orgMapping.grantsTab')" name="grants" />
     </ElTabs>
@@ -140,7 +140,7 @@ import FaForm from "@/components/forms/fa-form/index.vue";
 import { ElMessage } from "element-plus";
 import FaTableHeader from "@/components/tables/fa-table-header/index.vue";
 import { useAuth } from "@/hooks/core/useAuth";
-import PerfDeptPage from "@/views/module_perf/org/dept/index.vue";
+import DeptProfilePanel from "@/views/module_perf/org/components/DeptProfilePanel.vue";
 import PersonnelMappingPanel from "@/views/module_perf/org/components/PersonnelMappingPanel.vue";
 import { useI18n } from "vue-i18n";
 
@@ -151,13 +151,20 @@ defineOptions({
 
 const userStore = useUserStore();
 const { hasAuth } = useAuth();
-// 绩效责任人页签复用绩效部门页面，服务层与授权边界保持不变
+const canViewBaseDept = computed(() => hasAuth("module_system:dept:query"));
 const canViewPerfDept = computed(() => hasAuth("module_perf:dept:query"));
 const { t } = useI18n();
-const canWriteMapping = computed(
-  () => hasAuth("module_perf:dept:edit") && hasAuth("module_perf:user:assign")
-);
+const canWriteMapping = computed(() => hasAuth("module_perf:dept:edit"));
 const activeTab = ref(canViewPerfDept.value ? "mapping" : "base");
+const route = useRoute();
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.name === "Dept" && route.query.tab === "mapping" && canViewPerfDept.value)
+      activeTab.value = "mapping";
+  },
+  { immediate: true }
+);
 const showMappingPanel = computed(
   () => canViewPerfDept.value && (activeTab.value === "mapping" || activeTab.value === "grants")
 );
@@ -639,6 +646,6 @@ function toggleExpand() {
 }
 
 onMounted(() => {
-  void loadDeptData();
+  if (canViewBaseDept.value) void loadDeptData();
 });
 </script>

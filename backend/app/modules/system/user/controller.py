@@ -15,6 +15,7 @@ from app.utils.common_util import bytes2file_response
 from .schema import (
     CurrentUserOutSchema,
     CurrentUserUpdateSchema,
+    PermissionPreviewSchema,
     ResetPasswordSchema,
     UserChangePasswordSchema,
     UserCreateSchema,
@@ -126,6 +127,18 @@ async def get_user_responsible_dept_options_controller(
     """当前考核周期人员映射中的实际考核部门，与列表「责任部门」同口径。"""
     result_list: list[OptionSchema] = await UserService(auth, db).responsible_dept_options()
     return SuccessResponse(data=result_list, msg="查询责任部门选项成功")
+
+
+@UserRouter.get("/permission-preview/{id}", summary="用户生效权限及来源", response_model=ResponseSchema[PermissionPreviewSchema])
+async def preview_user_permissions(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_system:user:detail"]))],
+    business_auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:user:query"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    id: Annotated[int, Path(ge=1)],
+    period_id: Annotated[int | None, Query(ge=1)] = None,
+) -> JSONResponse:
+    result = await UserService(auth, db).permission_preview(id, period_id, business_auth)
+    return SuccessResponse(data=result)
 
 
 @UserRouter.get("/detail/{id}", summary="查询用户详情", response_model=ResponseSchema[UserOutSchema])

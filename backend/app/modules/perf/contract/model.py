@@ -20,6 +20,9 @@
 from datetime import datetime
 from decimal import Decimal
 
+from app.config.setting import settings
+from app.core.base_model import JSONType, ModelMixin, UserMixin
+from app.utils.common_util import SqlalchemyUtil
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -34,10 +37,6 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.config.setting import settings
-from app.core.base_model import JSONType, ModelMixin, UserMixin
-from app.utils.common_util import SqlalchemyUtil
 
 
 class ContractModel(ModelMixin, UserMixin):
@@ -86,7 +85,11 @@ class ContractModel(ModelMixin, UserMixin):
         Integer, nullable=False, default=0, comment="提交轮次（驳回重提 +1）"
     )
     version_no: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0", comment="当前冻结版本号（0=未冻结）"
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="当前冻结版本号（0=未冻结）",
     )
     reject_reason: Mapped[str | None] = mapped_column(
         Text, default=None, nullable=True, comment="最近一次驳回原因"
@@ -95,25 +98,40 @@ class ContractModel(ModelMixin, UserMixin):
     # 四方并行编制：财务/人力BP/战略管理各自「提交给乙方部门负责人」的完成标记，
     # 只表示该部分编制完成，不推进审批状态；本人再次保存草稿即自动撤回标记。
     strategy_ready: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False,
-        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(
+            settings.DATABASE_TYPE, False
+        ),
         comment="战略指标已核验提交",
     )
     finance_ready: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False,
-        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(
+            settings.DATABASE_TYPE, False
+        ),
         comment="财务指标已编制提交",
     )
     hrbp_ready: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False,
-        server_default=SqlalchemyUtil.get_boolean_server_default(settings.DATABASE_TYPE, False),
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=SqlalchemyUtil.get_boolean_server_default(
+            settings.DATABASE_TYPE, False
+        ),
         comment="团队管理指标已编制提交",
     )
 
     # 1209 评审：签约归档后由总裁办运营/管理员在合约总表「发起考核」，
     # 解锁该部门本周期的 P7.1 完成情况录入，并向自评人（乙方）发送提醒。
     evaluation_launched_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None, nullable=True, comment="发起考核时间（空=未发起）"
+        DateTime(timezone=True),
+        default=None,
+        nullable=True,
+        comment="发起考核时间（空=未发起）",
     )
 
     emt_id: Mapped[int | None] = mapped_column(
@@ -163,7 +181,11 @@ class ContractModel(ModelMixin, UserMixin):
         DateTime(timezone=True), default=None, nullable=True, comment="双方签署完成时间"
     )
     archived_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None, nullable=True, index=True, comment="归档时间（归档后只读）"
+        DateTime(timezone=True),
+        default=None,
+        nullable=True,
+        index=True,
+        comment="归档时间（归档后只读）",
     )
     archive_reason: Mapped[str | None] = mapped_column(
         Text, default=None, nullable=True, comment="归档原因"
@@ -366,9 +388,14 @@ class ContractVersionModel(ModelMixin, UserMixin):
         index=True,
         comment="合约ID",
     )
-    version_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="版本号（从 1 递增）")
+    version_no: Mapped[int] = mapped_column(
+        Integer, nullable=False, comment="版本号（从 1 递增）"
+    )
     version_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="signed", comment="版本类型（signed/amended）"
+        String(20),
+        nullable=False,
+        default="signed",
+        comment="版本类型（signed/amended）",
     )
     snapshot_origin: Mapped[str] = mapped_column(
         String(20),
@@ -383,22 +410,30 @@ class ContractVersionModel(ModelMixin, UserMixin):
     operator_name: Mapped[str] = mapped_column(
         String(100), nullable=False, default="", comment="操作人姓名快照"
     )
-    snapshot: Mapped[dict] = mapped_column(JSONType, nullable=False, comment="合约完整快照")
+    snapshot: Mapped[dict] = mapped_column(
+        JSONType, nullable=False, comment="合约完整快照"
+    )
 
 
 class ContractTrackingModel(ModelMixin, UserMixin):
-    """合约指标季度跟踪（设计 §4.5 第二条线）。
+    """合约指标季度监控（设计 §4.5 第二条线）。
 
     被考核人对已签约指标按季度记录计划、实际进展与完成率；记录只追加：
     `revisions` 保存每次填报的快照，主行只承载最新值。季度结束后标记 `locked`，
-    服务层拒绝继续改写（历史仍可读），与战略季度跟踪的「只追加、锁定」口径一致。
+    服务层拒绝继续改写（历史仍可读），与战略季度监控的「只追加、锁定」口径一致。
     """
 
     __tablename__: str = "biz_contract_tracking"
     __table_args__ = (
-        UniqueConstraint("contract_target_id", "quarter", name="uq_biz_contract_tracking_target_quarter"),
-        Index("ix_biz_contract_tracking_period_dept", "period_id", "dept_id", "quarter"),
-        {"comment": "合约指标季度跟踪表"},
+        UniqueConstraint(
+            "contract_target_id",
+            "quarter",
+            name="uq_biz_contract_tracking_target_quarter",
+        ),
+        Index(
+            "ix_biz_contract_tracking_period_dept", "period_id", "dept_id", "quarter"
+        ),
+        {"comment": "合约指标季度监控表"},
     )
 
     period_id: Mapped[int] = mapped_column(
@@ -429,11 +464,19 @@ class ContractTrackingModel(ModelMixin, UserMixin):
         index=True,
         comment="合约指标明细ID（稳定定位键）",
     )
-    index_name: Mapped[str] = mapped_column(String(500), nullable=False, default="", comment="指标名称快照")
-    quarter: Mapped[str] = mapped_column(String(10), nullable=False, index=True, comment="季度编码（如 2026Q3）")
+    index_name: Mapped[str] = mapped_column(
+        String(500), nullable=False, default="", comment="指标名称快照"
+    )
+    quarter: Mapped[str] = mapped_column(
+        String(10), nullable=False, index=True, comment="季度编码（如 2026Q3）"
+    )
     # SQLite 反射把空串默认值渲染为 `''`；用 text("''") 保持 metadata 与自举库一致。
-    plan_content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"), comment="季度计划")
-    actual_progress: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"), comment="实际进展")
+    plan_content: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''"), comment="季度计划"
+    )
+    actual_progress: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''"), comment="实际进展"
+    )
     completion_rate: Mapped[Decimal | None] = mapped_column(
         Numeric(5, 2), default=None, nullable=True, comment="完成率（0-100）"
     )
@@ -441,11 +484,19 @@ class ContractTrackingModel(ModelMixin, UserMixin):
         JSON, default=list, nullable=True, comment="历史填报快照（只追加）"
     )
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="draft", server_default="draft", index=True, comment="状态（draft/submitted/locked）"
+        String(20),
+        nullable=False,
+        default="draft",
+        server_default="draft",
+        index=True,
+        comment="状态（draft/submitted/locked）",
     )
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None, nullable=True, comment="最近提交时间"
     )
     locked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None, nullable=True, comment="锁定时间（季度结束后只读）"
+        DateTime(timezone=True),
+        default=None,
+        nullable=True,
+        comment="锁定时间（季度结束后只读）",
     )

@@ -669,32 +669,53 @@ const LEVEL_TO_EDITOR: Record<ManageLevel, EditorLevel> = {
 
 function openCreate() {
   if (activeTab.value === "theme") {
-    editorRef.value?.open({ level: "strategy", mode: "create" });
+    void editorRef.value?.open({ level: "strategy", mode: "create", year: year.value });
     return;
   }
-  // 一级 / 二级策略必须挂在左侧树选中的上级下
-  const parent = selection.value;
-  const expected = activeTab.value === "l1" ? "theme" : "l1";
-  if (parent.type !== expected || parent.id == null) {
-    ElMessage.warning(label(activeTab.value === "l1" ? "selectStrategyFirst" : "selectL1First"));
+  // 三级都可独立新增：左侧树选中上级时预填映射字段，未选中时在弹窗内选择
+  const selected = selection.value;
+  if (activeTab.value === "l1") {
+    void openEditor("level1", {
+      parentId: selected.type === "theme" ? selected.id : null,
+    });
     return;
   }
-  void openEditor(activeTab.value === "l1" ? "level1" : "level2", parent.id);
+  void openEditor("level2", {
+    parentId: selected.type === "l1" ? selected.id : null,
+    strategyId: selected.type === "theme" ? selected.id : null,
+  });
 }
 
 async function openCreateChild(row: ManageRow) {
   if (row.level === "l2") return;
-  await openEditor(row.level === "theme" ? "level1" : "level2", row.id);
+  await openEditor(row.level === "theme" ? "level1" : "level2", {
+    parentId: row.id,
+    strategyId: row.level === "l1" ? row.parent_id : null,
+  });
 }
 
-async function openEditor(level: EditorLevel, parentId: number) {
+async function openEditor(
+  level: EditorLevel,
+  parent: { parentId?: number | null; strategyId?: number | null } = {}
+) {
   if (level === "level2") await loadDeptOptions();
-  editorRef.value?.open({ level, mode: "create", parentId });
+  await editorRef.value?.open({
+    level,
+    mode: "create",
+    parentId: parent.parentId ?? null,
+    strategyId: parent.strategyId ?? null,
+    year: year.value,
+  });
 }
 
 async function openEdit(row: ManageRow) {
   if (row.level === "l2") await loadDeptOptions();
-  editorRef.value?.open({ level: LEVEL_TO_EDITOR[row.level], mode: "edit", record: row.record });
+  await editorRef.value?.open({
+    level: LEVEL_TO_EDITOR[row.level],
+    mode: "edit",
+    record: row.record,
+    year: year.value,
+  });
 }
 
 async function handleDelete(row: ManageRow) {

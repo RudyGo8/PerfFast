@@ -1,1234 +1,1256 @@
 {
- "description": "PerfFast 业务角色 → 菜单/权限授予（按 role_code + permission 绑定，禁止数字 id）。由 backend/scripts/seed_perf_role_menus.py 解析并 upsert 到 sys_role_menus。统一系统管理目录由现有绩效菜单自动补齐，业务角色授权范围保持独立。",
- "source": "docs/plans/perffast-conformance-audit.md §2.3 权威权限矩阵（27 页 × 8 角色）+ app/modules/perf 服务层角色校验",
- "known_limitations": [
-  "合约 5 个页面（目标制定/审批/待签约/我的合约/合约总表）共用 module_perf:contract:query：菜单权限无法表达页面级可见性，授予任一角色会同时点亮 5 个菜单；数据范围由 app/modules/perf/org/scope.py 收窄（且当前无 EMT 分支，见 P0-1）。",
-  "战略 3 个页面（战略仪表盘/战略地图/季度跟踪）共用 module_perf:strategy:query；'战略执行支撑度'（矩阵中仅 coo/ceo/ops 可见）没有独立权限码，无法按页面收窄。",
-  "review 6 个页面共用 module_perf:review:query：data_provider 因述职打分/跨部门互评需 query，会同时看到其余评价页菜单；服务层仍会按角色拒绝（如绩效汇总 403）。"
- ],
- "open_questions": [
-  "review:save 授予 dept_head/editor/ops（服务层 _assert_self_eval_write 允许）；review:submit/launch 仅授予 dept_head/ops（服务层 _assert_dept_head 只允许被考核人本人/运营）。矩阵未说明编制人是否可代提交，若需要则要改服务层而非种子。",
-  "module_perf:feishu:query/sync 不在 27 页矩阵内，按运营职责最小授予 president_office_ops。",
-  "hrbp 与 contract_party_a 不在 27 页矩阵内（由人员映射表新引入），此前零授权导致这两个角色登录后全量 403。现按最小职责授予：甲方给合约查看/签署，签约身份仍由 contract_service.sign 的 contract.party_a_id == 本人 把门，授角色本身签不了他人合约；人力BP 授予合约/评价的受限写权限（仅责任部门的团队管理指标，由服务层按周期映射、指标类型、字段与状态强制校验）。财务角色同理：仅全部考核部门的财务指标。两者的页面级职责仍需业务确认。"
- ],
- "grants": [
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:contract:approve"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:approve"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:archive"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:calibrate"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:cross"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:edit"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:present"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:recalculate"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:review:reject"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:contract:approve"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:approve"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:calibrate"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:cross"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:edit"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:present"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:recalculate"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:review:reject"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:contract:edit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:contract:submit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:editor_auth:add"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:editor_auth:edit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:editor_auth:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:review:cross"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:review:launch"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:review:save"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:review:submit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:contract:edit"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:review:save"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:contract:approve"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:review:approve"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:review:edit"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:review:present"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:review:reject"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:contract:edit"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:review:save"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:contract:approve"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:contract:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:contract:sign"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:contract:submit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:demand:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:demand:delete"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:demand:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:demand:status"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:dept:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:dept:delete"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:dept:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:dept:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_system:dept:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:editor_auth:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:editor_auth:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:editor_auth:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:feishu:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:feishu:sync"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:period:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:period:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:approve"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:archive"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:calibrate"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:launch"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:present"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:recalculate"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:reject"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:save"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:review:submit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:schedule:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:schedule:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:schedule:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:strategy:maintain"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:contract:edit"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:demand:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:review:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:review:save"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:dashboard:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:period:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:workflow:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:workflow:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:workflow:publish"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:workflow:manage"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:inbox:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:add"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:delete"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:edit"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:pending_add"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:pending_delete"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:pending_edit"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:index:submit"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:index:approve"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:add"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:delete"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:edit"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:index:submit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:approve"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:delete"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:manage"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:pending"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:pending_add"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:pending_delete"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:pending_edit"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:review"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:index:submit"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:index:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:strategy:edit"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:strategy:maintain"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_sync:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_sync:run"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_snapshot:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_snapshot:create"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_quality:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_quality:handle"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_source:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:data_source:config"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_sync:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_sync:run"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_snapshot:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_snapshot:create"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_quality:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_quality:handle"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_source:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:data_source:config"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:data_sync:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:data_snapshot:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:data_quality:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_perf:data_source:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:data_sync:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:data_snapshot:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:data_quality:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_perf:data_source:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_perf:data_quality:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "ceo",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "coo",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "data_provider",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "dept_head",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "editor",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "emt",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_ai:agent:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_ai:agent:task"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:contract:query"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:contract:edit"
-  }
- ],
- "corrections": [
-  {
-   "date": "2026-11-30",
-   "change": "为 emt / coo 追加 module_perf:index:approve",
-   "reason": "指标变更审批 ROUND_ROLE 要求第2轮=emt、第3轮=coo（index/constants.py:39-42），但接口由 AuthPermission([\"module_perf:index:approve\"]) 把门。仅授予 ops 会使审批卡在第2轮，复现妙搭\"卡在分管EMT审批\"的缺陷。服务层 _assert_approver 已按轮次限角色，故补授安全。"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "contract_party_a",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "index_collab",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "finance",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "hrbp",
-   "permission": "module_perf:strategy:query"
-  },
-  {
-   "role_code": "SUPER_ADMIN",
-   "permission": "module_perf:strategy:maintain"
-  },
-  {
-   "role_code": "president_office_ops",
-   "permission": "module_perf:strategy:maintain"
-  },
-  {
-   "role_code": "strategy_admin",
-   "permission": "module_perf:strategy:maintain"
-  },
-  {
-   "date": "2026-12-04",
-   "change": "为 strategy_admin 追加 module_perf:strategy:edit",
-   "reason": "PDF 要求季度跟踪由战略管理角色按季度更新；tracking/save 由 AuthPermission([\"module_perf:strategy:edit\"]) 把门，此前该角色只有 maintain，导致 HTTP 403。"
-  },
-  {
-   "date": "2026-12-08",
-   "change": "收回 editor 的 module_perf:index:review",
-   "reason": "1207 评审角色矩阵：辅助编辑者对指标审批中心不可见；该权限只把门审批中心页面与 change/list|detail|approve|reject 接口。"
-  },
-  {
-   "date": "2026-12-25",
-   "change": "为 strategy_admin 追加 module_perf:contract:query|edit",
-   "reason": "目标制定权限矩阵要求战略管理核验「战略指标」并可保存草稿；此前该角色连合约页面都打不开。数据范围由 org/scope.py 在合约模块内按全量部门放行（_full_scope），不再影响其他模块。"
-  }
- ]
+  "description": "PerfFast 业务角色 → 菜单/权限授予（按 role_code + permission 绑定，禁止数字 id）。由 backend/scripts/seed_perf_role_menus.py 解析并 upsert 到 sys_role_menus。统一系统管理目录由现有绩效菜单自动补齐，业务角色授权范围保持独立。",
+  "source": "docs/plans/perffast-conformance-audit.md §2.3 权威权限矩阵（27 页 × 8 角色）+ app/modules/perf 服务层角色校验",
+  "known_limitations": [
+    "合约 5 个页面（目标制定/审批/待签约/我的合约/合约总表）共用 module_perf:contract:query：菜单权限无法表达页面级可见性，授予任一角色会同时点亮 5 个菜单；数据范围由 app/modules/perf/org/scope.py 收窄（且当前无 EMT 分支，见 P0-1）。",
+    "战略 3 个页面（仪表盘/战略地图/季度监控）共用 module_perf:strategy:query；'战略执行支撑度'（矩阵中仅 coo/ceo/ops 可见）没有独立权限码，无法按页面收窄。",
+    "review 6 个页面共用 module_perf:review:query：data_provider 因述职打分/跨部门互评需 query，会同时看到其余评价页菜单；服务层仍会按角色拒绝（如绩效汇总 403）。"
+  ],
+  "open_questions": [
+    "review:save 授予 dept_head/editor/ops（服务层 _assert_self_eval_write 允许）；review:submit/launch 仅授予 dept_head/ops（服务层 _assert_dept_head 只允许被考核人本人/运营）。矩阵未说明编制人是否可代提交，若需要则要改服务层而非种子。",
+    "module_perf:feishu:query/sync 不在 27 页矩阵内，按运营职责最小授予 president_office_ops。",
+    "hrbp 与 contract_party_a 不在 27 页矩阵内（由人员映射表新引入），此前零授权导致这两个角色登录后全量 403。现按最小职责授予：甲方给合约查看/签署，签约身份仍由 contract_service.sign 的 contract.party_a_id == 本人 把门，授角色本身签不了他人合约；人力BP 授予合约/评价的受限写权限（仅责任部门的团队管理指标，由服务层按周期映射、指标类型、字段与状态强制校验）。财务角色同理：仅全部考核部门的财务指标。两者的页面级职责仍需业务确认。"
+  ],
+  "grants": [
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:contract:approve"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:approve"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:archive"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:calibrate"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:cross"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:edit"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:present"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:recalculate"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:review:reject"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:strategy:export"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:contract:approve"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:approve"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:calibrate"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:cross"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:edit"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:present"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:recalculate"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:review:reject"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:strategy:export"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:contract:edit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:contract:submit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:editor_auth:add"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:editor_auth:edit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:editor_auth:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:review:cross"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:review:launch"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:review:save"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:review:submit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:contract:edit"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:review:save"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:contract:approve"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:review:approve"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:review:edit"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:review:present"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:review:reject"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:strategy:export"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:contract:edit"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:review:save"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:contract:approve"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:contract:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:contract:sign"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:contract:submit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:demand:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:demand:delete"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:demand:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:demand:status"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:dept:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:dept:delete"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:dept:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:dept:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_system:dept:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:editor_auth:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:editor_auth:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:editor_auth:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:feishu:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:feishu:sync"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:period:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:period:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:approve"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:archive"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:calibrate"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:launch"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:present"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:recalculate"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:reject"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:save"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:review:submit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:schedule:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:schedule:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:schedule:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:strategy:maintain"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:strategy:export"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:contract:edit"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:demand:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:review:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:review:save"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:dashboard:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:period:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:workflow:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:workflow:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:workflow:publish"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:workflow:manage"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:inbox:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:add"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:delete"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:edit"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:pending_add"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:pending_delete"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:pending_edit"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:index:submit"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:index:approve"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:add"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:delete"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:edit"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:approve"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:delete"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:manage"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:pending"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:pending_add"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:pending_delete"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:pending_edit"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:review"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:index:submit"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:index:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:strategy:edit"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:strategy:maintain"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_sync:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_sync:run"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_snapshot:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_snapshot:create"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_quality:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_quality:handle"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_source:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:data_source:config"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_sync:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_sync:run"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_snapshot:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_snapshot:create"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_quality:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_quality:handle"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_source:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:data_source:config"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:data_sync:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:data_snapshot:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:data_quality:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_perf:data_source:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:data_sync:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:data_snapshot:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:data_quality:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_perf:data_source:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_perf:data_quality:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "ceo",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "coo",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "data_provider",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "dept_head",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "editor",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "emt",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_ai:agent:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_ai:agent:task"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:contract:query"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:contract:edit"
+    }
+  ],
+  "corrections": [
+    {
+      "date": "2026-11-30",
+      "change": "为 emt / coo 追加 module_perf:index:approve",
+      "reason": "指标变更审批 ROUND_ROLE 要求第2轮=emt、第3轮=coo（index/constants.py:39-42），但接口由 AuthPermission([\"module_perf:index:approve\"]) 把门。仅授予 ops 会使审批卡在第2轮，复现妙搭\"卡在分管EMT审批\"的缺陷。服务层 _assert_approver 已按轮次限角色，故补授安全。"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "contract_party_a",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "index_collab",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "finance",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "hrbp",
+      "permission": "module_perf:strategy:query"
+    },
+    {
+      "role_code": "SUPER_ADMIN",
+      "permission": "module_perf:strategy:maintain"
+    },
+    {
+      "role_code": "president_office_ops",
+      "permission": "module_perf:strategy:maintain"
+    },
+    {
+      "role_code": "strategy_admin",
+      "permission": "module_perf:strategy:maintain"
+    },
+    {
+      "date": "2026-12-04",
+      "change": "为 strategy_admin 追加 module_perf:strategy:edit",
+      "reason": "PDF 要求季度监控由战略管理角色按季度更新；tracking/save 由 AuthPermission([\"module_perf:strategy:edit\"]) 把门，此前该角色只有 maintain，导致 HTTP 403。"
+    },
+    {
+      "date": "2026-12-08",
+      "change": "收回 editor 的 module_perf:index:review",
+      "reason": "1207 评审角色矩阵：辅助编辑者对指标审批中心不可见；该权限只把门审批中心页面与 change/list|detail|approve|reject 接口。"
+    },
+    {
+      "date": "2026-12-25",
+      "change": "为 strategy_admin 追加 module_perf:contract:query|edit",
+      "reason": "目标制定权限矩阵要求战略管理核验「战略指标」并可保存草稿；此前该角色连合约页面都打不开。数据范围由 org/scope.py 在合约模块内按全量部门放行（_full_scope），不再影响其他模块。"
+    },
+    {
+      "date": "2026-12-27",
+      "change": "新增 module_perf:strategy:export（仪表盘导出战略执行简报），授予 ceo / coo / emt / president_office_ops",
+      "reason": "导出按钮要求按角色控制：管理员、总裁办运营、CEO、COO、分管EMT 可用，其余角色不可见且后端拒绝。管理员走 admin_privilege 天然可用。"
+    },
+    {
+      "date": "2026-12-27",
+      "change": "收回 index_collab 的 module_perf:index:submit（待确认指标收录发起）",
+      "reason": "指标收录审批流程更新：发起节点为总裁办运营，高莉雯或孔令琨或签审批后抄送孔令琨；指标协同管理人员不再发起收录。"
+    }
+  ]
 }

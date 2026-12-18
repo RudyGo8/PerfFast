@@ -95,6 +95,12 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
         await ordinary._validate_employee_number_change("9999", user_id=32)
     assert await role_ids() == {1, 2, 3}
     await native.update(32, UserUpdateSchema(role_ids=[]))
+    from app.modules.perf.audit.model import AuditLogModel
+
+    audit = await db.scalar(select(AuditLogModel).where(AuditLogModel.change_summary == "系统角色授权"))
+    assert (audit.operator_id, audit.target_id) == (1, "32")
+    assert audit.before_data == {"role_ids": [1]}
+    assert audit.after_data == {"role_ids": []}
     assert await role_ids() == {2, 3}
     assert (await perf.get_role_grants(32))[0].dept_ids == [8]
 
@@ -104,8 +110,12 @@ async def test_system_and_business_grants_survive_each_other_and_account_disable
     assert (await perf.get_role_grants(32))[0].dept_ids == [8]
 
     # 周期责任角色由组织架构人员映射维护，用户管理不能授予或收回
-    with pytest.raises(CustomException, match="组织架构人员映射"):
+    with pytest.raises(CustomException, match="考核组织人员映射"):
         await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="dept_head", dept_ids=[8])])
+    db.add(RoleModel(id=4, name="周期别名", code="custom_head", duty_code="dept_head"))
+    await db.flush()
+    with pytest.raises(CustomException, match="考核组织人员映射"):
+        await perf.set_role_grants(32, [UserRoleGrantSaveSchema(role_code="custom_head", dept_ids=[8])])
     assert await role_ids() == {1, 2, 3}
 
     await perf.set_status(BatchSetAvailable(ids=[32], status=1))
@@ -273,3 +283,58 @@ def test_user_management_list_keeps_roster_scope_param(test_client, auth_headers
     assert response.status_code == 200, response.text
     assert {item["username"] for item in response.json()["data"]["items"]} == {"super", "admin", "user"}
     assert response.json()["data"]["total"] == 3
+
+
+async def test_permission_preview_uses_saved_access_and_selected_period(db, super_auth):  # noqa: F811
+    from app.modules.perf.org.user_service import PerfUserService
+    from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+    from app.modules.perf.period.model import PeriodModel
+    from app.modules.system.dept.model import DeptModel
+    from app.modules.system.menu.model import MenuModel
+    from app.modules.system.role.model import RoleMenusModel, RoleModel
+    from app.modules.system.user.model import UserRolesModel
+
+    user = UserModel(id=2, username="head", name="Head", password="unused", dept_id=1)
+    db.add_all([
+        user, DeptModel(id=1, name="Sales", code="sales"),
+        PeriodModel(id=1, period_code="A", name="A", is_current=True),
+        PeriodModel(id=2, period_code="B", name="B"),
+        RoleModel(id=1, name="Head", code="dept_head"),
+        RoleModel(id=2, name="Inactive", code="inactive", status=1),
+        UserRolesModel(user_id=2, role_id=1), UserRolesModel(user_id=2, role_id=2),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={}),
+        PeriodOrgMappingModel(period_id=2, row_number=1, dept_id=1, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=1, user_id=2),
+        MenuModel(id=1, name="Page", type=2, route_name="Page", route_path="page", component_path="page/index"),
+        MenuModel(id=2, name="Action", type=3, permission="module_perf:index:query"),
+        MenuModel(id=3, name="Inactive", status=1, permission="module_perf:index:edit"),
+        MenuModel(id=4, name="Hidden from user"),
+        RoleMenusModel(role_id=1, menu_id=1), RoleMenusModel(role_id=1, menu_id=2),
+        RoleMenusModel(role_id=1, menu_id=3), RoleMenusModel(role_id=2, menu_id=4),
+    ])
+    await db.flush()
+    service = UserService(super_auth, db)
+    perf = PerfUserService(super_auth, db)
+    current = await service.permission_preview(2, None, super_auth)
+    assert current.period_id == 1 and current.mapped
+    assert [(menu.id, menu.roles) for menu in current.menus] == [(1, ["Head"])]
+    assert current.actions == {"module_perf:index:query": ["Head"]}
+    assert current.departments == current.responsibilities
+    assert current.departments[0].name == "Sales"
+    assert (await perf.detail(2)).period_responsibilities[0].dept_id == 1
+    other = await service.permission_preview(2, 2, super_auth)
+    assert other.departments == other.responsibilities == []
+    assert (await perf.detail(2, 2)).period_responsibilities == []
+    with pytest.raises(CustomException, match="无权访问"):
+        await service.permission_preview(2, 1, AuthSchema(user=CoreUserSchema(id=99)))
+    with pytest.raises(CustomException, match="考核周期"):
+        await service.permission_preview(2, 99, super_auth)
+    scoped = AuthSchema(user=CoreUserSchema(id=2))
+    with pytest.raises(CustomException, match="无权访问"):
+        await service.permission_preview(2, 2, scoped)
+    with pytest.raises(CustomException, match="无权访问"):
+        await PerfUserService(scoped, db).detail(2, 2)
+    user.status = 1
+    await db.flush()
+    disabled = await service.permission_preview(2, 1, super_auth)
+    assert not disabled.enabled and not disabled.menus and not disabled.actions and not disabled.departments

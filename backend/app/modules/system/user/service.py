@@ -28,6 +28,8 @@ from .model import UserModel, UserRolesModel
 from .schema import (
     CurrentUserOutSchema,
     CurrentUserUpdateSchema,
+    PermissionPreviewSchema,
+    PermissionSourceSchema,
     ResetPasswordSchema,
     UserChangePasswordSchema,
     UserCreateSchema,
@@ -66,6 +68,73 @@ class UserService:
         result = UserOutSchema.model_validate(user)
         self._fill_user_relations(result, user)
         await self._fill_effective_authorization([result])
+        return result
+
+    async def permission_preview(
+        self, id: int, period_id: int | None, business_auth: AuthSchema,
+    ) -> PermissionPreviewSchema:
+        """按目标账号的默认聚合会话解析，调用人仅用于校验两侧可见范围。"""
+        from app.core.admin import is_admin_account
+        from app.core.base_schema import CoreUserSchema
+        from app.modules.perf.constants import FULL_SCOPE_ROLES, ROLE_STRATEGY_ADMIN
+        from app.modules.perf.org.scope import resolve_effective_scope, role_dept_grants_map
+        from app.modules.perf.org.user_service import PerfUserService
+        from app.modules.perf.org_mapping.crud import current_period, period_confirmed, responsible_grants
+        from app.modules.system.auth.service import LoginService
+
+        user = await UserCRUD(self.auth, self.db).get_or_404(
+            id=id, preload=[selectinload(UserModel.roles).selectinload(RoleModel.menus)]
+        )
+        await PerfUserService(business_auth, self.db).assert_users_visible([user], period_id)
+        if period_id is None:
+            period = await current_period(self.db)
+            period_id = period.id if period else None
+        result = PermissionPreviewSchema(enabled=user.status == 0, period_id=period_id)
+        if not result.enabled:
+            return result
+
+        target = AuthSchema(user=CoreUserSchema.model_validate(user), is_admin=is_admin_account(user))
+        result.admin = has_admin_privilege(target)
+        target.permissions, target.menu_ids = LoginService._collect_permissions(user)
+        roles = [role for role in user.roles if role.status == 0 and not role.is_deleted]
+        sources: dict[int, list[str]] = {}
+        menu_ids = set(target.menu_ids)
+        result.actions = {code: [] for code in target.permissions}
+        for role in roles:
+            for menu in role.menus:
+                if menu.id in menu_ids:
+                    sources.setdefault(menu.id, []).append(role.name)
+                    if menu.permission in result.actions:
+                        names = result.actions[menu.permission]
+                        if role.name not in names:
+                            names.append(role.name)
+        for menu in await UserService(target, self.db).menus():
+            if menu.type != 3:
+                result.menus.append(PermissionSourceSchema(
+                    id=menu.id, name=menu.title or menu.name, roles=sources.get(menu.id, []),
+                ))
+            if result.admin and menu.permission:
+                result.actions.setdefault(menu.permission, [])
+
+        if period_id is not None:
+            result.mapped = await period_confirmed(self.db, period_id)
+            grants = await responsible_grants(self.db, [id], period_id)
+            for dept_id, name, _, role_name in grants.get(id, []):
+                result.responsibilities.append(UserDeptBriefSchema(id=dept_id, name=name, roles=[role_name]))
+
+        scope = await resolve_effective_scope(target, self.db, period_id=period_id)
+        if scope.dept_ids is None:
+            result.unrestricted_by = [role.name for role in roles if role.duty_code in FULL_SCOPE_ROLES]
+        else:
+            result.contract_unrestricted_by = [role.name for role in roles if role.duty_code == ROLE_STRATEGY_ADMIN]
+            if scope.dept_ids:
+                by_duty = await role_dept_grants_map(target, self.db, scope.role_codes, period_id=period_id)
+                rows = await self.db.execute(
+                    select(DeptModel.id, DeptModel.name).where(DeptModel.id.in_(scope.dept_ids)).order_by(DeptModel.name)
+                )
+                for dept_id, name in rows:
+                    names = [role.name for role in roles if dept_id in by_duty.get(role.duty_code, set())]
+                    result.departments.append(UserDeptBriefSchema(id=dept_id, name=name, roles=names))
         return result
 
     async def get_list(
@@ -291,7 +360,19 @@ class UserService:
             business_roles = [role for role in user.roles if role.duty_code is not None]
             if not any(role.code in SYSTEM_ADMIN_ROLE_CODES and role.status == 0 and not role.is_deleted for role in [*roles, *business_roles]):
                 await self._protect_last_admin([user])
+            before = sorted(role.id for role in user.roles if role.duty_code is None)
             user.roles = [*roles, *business_roles]
+            after = sorted(role.id for role in roles)
+            if before != after:
+                from app.modules.perf.audit.audit_service import record_audit_log
+                from app.modules.perf.constants import AUDIT_MODULE_PERMISSION, AUDIT_TYPE_UPDATE
+
+                await record_audit_log(
+                    self.db, operator_id=self.auth.user.id, operator_name=self.auth.user.name or "",
+                    operation_module=AUDIT_MODULE_PERMISSION, operation_type=AUDIT_TYPE_UPDATE,
+                    target_type="user", target_id=user.id, change_summary="系统角色授权",
+                    before_data={"role_ids": before}, after_data={"role_ids": after},
+                )
         await self.db.flush()
 
     async def _set_user_positions(self, user_ids: list[int], position_ids: list[int], clear_when_empty: bool = False) -> None:

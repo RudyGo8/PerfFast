@@ -4,23 +4,23 @@
 
 ## 运行环境与构建产物
 
-| 项目 | 本地开发 | 5181 测试环境 |
-| --- | --- | --- |
-| 源码或实际发布提交 | `432bb13517aaeedbdbe85e3b630f7778e5fd5a45` | `432bb13517aaeedbdbe85e3b630f7778e5fd5a45` |
-| 运行版本 | `1.0.0` | `1.0.0` |
-| Web 与后端 | Vite 5180 和 Uvicorn 8001 直接运行 | Nginx `nginx:1.25-alpine` 和 `perffast-backend:432bb13517aaeedbdbe85e3b630f7778e5fd5a45` |
-| 当前数据库迁移（采样时） | `20261206_strategy_year_backfill` | `20261206_strategy_year_backfill` |
-| 对应源码或容器的 Alembic head（采样时） | `20261206_strategy_year_backfill` | `20261206_strategy_year_backfill` |
-| 本次本地升级后 | current 与工作区 head 均为 `20261206_menu_icon_reconcile` | current 与运行镜像的 head 仍为 `20261206_strategy_year_backfill` |
+| 项目                                    | 本地开发                                                  | 5181 测试环境                                                                            |
+| --------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 源码或实际发布提交                      | `432bb13517aaeedbdbe85e3b630f7778e5fd5a45`                | `432bb13517aaeedbdbe85e3b630f7778e5fd5a45`                                               |
+| 运行版本                                | `1.0.0`                                                   | `1.0.0`                                                                                  |
+| Web 与后端                              | Vite 5180 和 Uvicorn 8001 直接运行                        | Nginx `nginx:1.25-alpine` 和 `perffast-backend:432bb13517aaeedbdbe85e3b630f7778e5fd5a45` |
+| 当前数据库迁移（采样时）                | `20261206_strategy_year_backfill`                         | `20261206_strategy_year_backfill`                                                        |
+| 对应源码或容器的 Alembic head（采样时） | `20261206_strategy_year_backfill`                         | `20261206_strategy_year_backfill`                                                        |
+| 本次本地升级后                          | current 与工作区 head 均为 `20261206_menu_icon_reconcile` | current 与运行镜像的 head 仍为 `20261206_strategy_year_backfill`                         |
 
 前一版测试发布是 `ee8f4e64576c4ef200849127f01913499d8de168`。23:21:22 已切到表中的版本，两次发布间只增加了战略年度回填迁移。当前服务器后端镜像与本地保存的同标签镜像 ID 均为 `sha256:662f956aa97f44aa5f54cae26cdc106bc74f6914e6323b700eb45c1ce722c7d1`。
 
 测试服务器发布目录和本地生产构建目录共 485 个文件，逐文件 SHA-256 一致。下表记录了测试站 HTTP 响应的取样哈希。
 
-| 资源 | SHA-256 |
-| --- | --- |
-| `index.html` | `449f93e2dbb779fd30dff8c5e112f2ffec5055645111c212128829a11b10eb6e` |
-| `js/index.DyW_YU_g.js` | `a7c2b496e40031910a7628bc35f8a4d324e72c5529d04b464ed1a7452db1df82` |
+| 资源                     | SHA-256                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| `index.html`             | `449f93e2dbb779fd30dff8c5e112f2ffec5055645111c212128829a11b10eb6e` |
+| `js/index.DyW_YU_g.js`   | `a7c2b496e40031910a7628bc35f8a4d324e72c5529d04b464ed1a7452db1df82` |
 | `css/index.5b7UYEdP.css` | `af20f5be31cbb84dd24c3ee5ac94efe805a7138c56e5c855036f4342a778c40b` |
 
 发布包的 `SHA256SUMS` 校验通过。旧发布清单中 `version=` 后换行再写入 `1.0.0`，原因是发布时根 `VERSION` 有前置空行。Vite 和后端读取时会去掉前后空白，所以运行版本正确。本次发布脚本在写清单前也会清理前后空白并校验版本格式。
@@ -35,49 +35,49 @@
 
 三处分别有 269、271、269 条记录，每处均有 84 条唯一路由。路由用 `route_name` 匹配，按钮用父级稳定键、权限标识和名称匹配。未发现种子记录缺失、悬空父级、有效路由重复或组件路径及权限标识漂移。相对种子，开发库有 9 条匹配记录存在字段差异，测试库有 26 条。表中只列有差异的字段。
 
-| 菜单键 | 字段 | 种子 | 开发库 | 测试库 |
-| --- | --- | --- | --- | --- |
-| `AiAssistant` | 重定向 | /ai-assistant/agent | /ai-assistant/agent | /ai-assistant/knowledge |
-| `Cronjob` | 状态 | 1 | 0 | 1 |
-| `Dept` | 说明 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 初始化数据 |
-| `Dept` | 名称 | 考核组织 | 考核组织 | 组织架构 |
-| `Dept` | 排序 | 1 | 1 | 4 |
-| `Dept` | 父级 | ModulePerfOps | ModulePerfOps | System |
-| `Dept` | 标题 | 考核组织 | 考核组织 | 组织架构 |
-| `Dict` | 排序 | 6 | 6 | 8 |
-| `Job` | 状态 | 1 | 0 | 1 |
-| `Log` | 排序 | 9 | 9 | 11 |
-| `ModulePerfAssessmentSchedule` | 排序 | 2 | 2 | 1 |
-| `ModulePerfAudit` | 图标 | ri:file-search-line | ri:file-search-line | 空 |
-| `ModulePerfAudit` | 排序 | 10 | 10 | 12 |
-| `ModulePerfDataCollection` | 排序 | 4 | 4 | 3 |
-| `ModulePerfEditorAuth` | 排序 | 3 | 3 | 2 |
-| `ModulePerfFeishu` | 图标 | ri:organization-chart | ri:organization-chart | 空 |
-| `ModulePerfFeishu` | 排序 | 1 | 1 | 6 |
-| `ModulePerfFeishu` | 父级 | ModulePerfDataCenter | ModulePerfDataCenter | System |
-| `ModulePerfFieldPerm` | 图标 | ri:file-shield-2-line | ri:file-shield-2-line | 空 |
-| `ModulePerfFieldPerm` | 排序 | 4 | 4 | 5 |
-| `ModulePerfIndexChangeApproval` | 标题 | 指标审批 | 指标审批 | 指标变更审批 |
-| `ModulePerfIndexManagement` | 标题 | 指标申请 | 指标申请 | 指标管理 |
-| `ModulePerfOrg` | 说明 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 组织绩效业务菜单 |
-| `ModulePerfOrg` | 隐藏 | 是 | 是 | 否 |
-| `ModulePerfOrg` | 排序 | 13 | 13 | 4 |
-| `ModulePerfQuarterlyTracking · module_perf:strategy:maintain · 维护战略与季度跟踪` | 说明 | 组织绩效业务菜单 | 空 | 空 |
-| `ModulePerfSystem` | 排序 | 8 | 8 | 7 |
-| `ModulePerfUser` | 说明 | 业务管理入口，原路径保持兼容 | 组织绩效业务菜单 | 组织绩效业务菜单 |
-| `ModulePerfWorkflow` | 图标 | ri:flow-chart | ri:flow-chart | 空 |
-| `ModulePerfWorkflow` | 排序 | 9 | 8 | 8 |
-| `ModulePerfWorkflowDesigner · module_perf:workflow:edit · 编辑流程定义` | 说明 | 流程定义新建、草稿与版本编辑 | 编辑流程定义 | 编辑流程定义 |
-| `ModulePerfWorkflowDesigner · module_perf:workflow:manage · 启停流程定义` | 说明 | 流程定义启用与停用 | 启停流程定义 | 启停流程定义 |
-| `ModulePerfWorkflowDesigner · module_perf:workflow:publish · 发布流程定义` | 说明 | 流程版本发布 | 发布流程定义 | 发布流程定义 |
-| `ModuleTicket` | 隐藏 | 是 | 是 | 否 |
-| `ModuleVersion` | 排序 | 11 | 11 | 13 |
-| `Notice` | 排序 | 8 | 8 | 10 |
-| `Params` | 排序 | 7 | 7 | 9 |
-| `Position` | 排序 | 5 | 5 | 7 |
-| `Task` | 状态 | 1 | 0 | 1 |
-| `User` | 隐藏 | 是 | 是 | 否 |
-| `User` | 排序 | 12 | 12 | 1 |
+| 菜单键                                                                             | 字段   | 种子                                               | 开发库                                             | 测试库                  |
+| ---------------------------------------------------------------------------------- | ------ | -------------------------------------------------- | -------------------------------------------------- | ----------------------- |
+| `AiAssistant`                                                                      | 重定向 | /ai-assistant/agent                                | /ai-assistant/agent                                | /ai-assistant/knowledge |
+| `Cronjob`                                                                          | 状态   | 1                                                  | 0                                                  | 1                       |
+| `Dept`                                                                             | 说明   | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 初始化数据              |
+| `Dept`                                                                             | 名称   | 考核组织                                           | 考核组织                                           | 组织架构                |
+| `Dept`                                                                             | 排序   | 1                                                  | 1                                                  | 4                       |
+| `Dept`                                                                             | 父级   | ModulePerfOps                                      | ModulePerfOps                                      | System                  |
+| `Dept`                                                                             | 标题   | 考核组织                                           | 考核组织                                           | 组织架构                |
+| `Dict`                                                                             | 排序   | 6                                                  | 6                                                  | 8                       |
+| `Job`                                                                              | 状态   | 1                                                  | 0                                                  | 1                       |
+| `Log`                                                                              | 排序   | 9                                                  | 9                                                  | 11                      |
+| `ModulePerfAssessmentSchedule`                                                     | 排序   | 2                                                  | 2                                                  | 1                       |
+| `ModulePerfAudit`                                                                  | 图标   | ri:file-search-line                                | ri:file-search-line                                | 空                      |
+| `ModulePerfAudit`                                                                  | 排序   | 10                                                 | 10                                                 | 12                      |
+| `ModulePerfDataCollection`                                                         | 排序   | 4                                                  | 4                                                  | 3                       |
+| `ModulePerfEditorAuth`                                                             | 排序   | 3                                                  | 3                                                  | 2                       |
+| `ModulePerfFeishu`                                                                 | 图标   | ri:organization-chart                              | ri:organization-chart                              | 空                      |
+| `ModulePerfFeishu`                                                                 | 排序   | 1                                                  | 1                                                  | 6                       |
+| `ModulePerfFeishu`                                                                 | 父级   | ModulePerfDataCenter                               | ModulePerfDataCenter                               | System                  |
+| `ModulePerfFieldPerm`                                                              | 图标   | ri:file-shield-2-line                              | ri:file-shield-2-line                              | 空                      |
+| `ModulePerfFieldPerm`                                                              | 排序   | 4                                                  | 4                                                  | 5                       |
+| `ModulePerfIndexChangeApproval`                                                    | 标题   | 指标审批                                           | 指标审批                                           | 指标变更审批            |
+| `ModulePerfIndexManagement`                                                        | 标题   | 指标申请                                           | 指标申请                                           | 指标管理                |
+| `ModulePerfOrg`                                                                    | 说明   | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 考核组织：周期人员映射、责任角色分配与基础部门维护 | 组织绩效业务菜单        |
+| `ModulePerfOrg`                                                                    | 隐藏   | 是                                                 | 是                                                 | 否                      |
+| `ModulePerfOrg`                                                                    | 排序   | 13                                                 | 13                                                 | 4                       |
+| `ModulePerfQuarterlyTracking · module_perf:strategy:maintain · 维护战略与季度监控` | 说明   | 组织绩效业务菜单                                   | 空                                                 | 空                      |
+| `ModulePerfSystem`                                                                 | 排序   | 8                                                  | 8                                                  | 7                       |
+| `ModulePerfUser`                                                                   | 说明   | 业务管理入口，原路径保持兼容                       | 组织绩效业务菜单                                   | 组织绩效业务菜单        |
+| `ModulePerfWorkflow`                                                               | 图标   | ri:flow-chart                                      | ri:flow-chart                                      | 空                      |
+| `ModulePerfWorkflow`                                                               | 排序   | 9                                                  | 8                                                  | 8                       |
+| `ModulePerfWorkflowDesigner · module_perf:workflow:edit · 编辑流程定义`            | 说明   | 流程定义新建、草稿与版本编辑                       | 编辑流程定义                                       | 编辑流程定义            |
+| `ModulePerfWorkflowDesigner · module_perf:workflow:manage · 启停流程定义`          | 说明   | 流程定义启用与停用                                 | 启停流程定义                                       | 启停流程定义            |
+| `ModulePerfWorkflowDesigner · module_perf:workflow:publish · 发布流程定义`         | 说明   | 流程版本发布                                       | 发布流程定义                                       | 发布流程定义            |
+| `ModuleTicket`                                                                     | 隐藏   | 是                                                 | 是                                                 | 否                      |
+| `ModuleVersion`                                                                    | 排序   | 11                                                 | 11                                                 | 13                      |
+| `Notice`                                                                           | 排序   | 8                                                  | 8                                                  | 10                      |
+| `Params`                                                                           | 排序   | 7                                                  | 7                                                  | 9                       |
+| `Position`                                                                         | 排序   | 5                                                  | 5                                                  | 7                       |
+| `Task`                                                                             | 状态   | 1                                                  | 0                                                  | 1                       |
+| `User`                                                                             | 隐藏   | 是                                                 | 是                                                 | 否                      |
+| `User`                                                                             | 排序   | 12                                                 | 12                                                 | 1                       |
 
 开发库额外有两个停用的 AI 助手历史按钮，分别是 Agent 对话（`module_ai:agent:query`）和 Agent 任务（`module_ai:agent:task`）。在两端非删除的角色和 `ModulePerf*` 一、二级导航中，按「角色编码、路由名」比对，开发库 321 对，测试库 290 对。开发库独有 32 对，测试库独有 1 对（`hrbp`、`ModulePerfQuarterlyTracking`）。本次保留这些环境差异。
 

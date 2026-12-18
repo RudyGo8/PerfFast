@@ -6,47 +6,47 @@
 
 ## 0. 结论
 
-| 子项 | 结果 |
-| --- | --- |
-| P9.0 审计 | 复用汇总/评价/需求/数据质量既有服务；确认开发库评价数据仍为空、红黑榜无正式算法 |
-| P9.1 智析 | 统一分析上下文 + 概览/趋势/贡献/风险 RulePack `performance-analysis/v1` + 8 段式报告 |
-| P9.2 智数 | 需求草稿建议、六维质量诊断、证据覆盖、自然语言受控查询、统计口径问答 |
-| P9.3 多智能体 | 智析 6 工具 / 智数 10 工具，新增 `performance-analysis`、`data-governance` Skill，统一 Supervisor 调度 |
-| P9.4 前端 | 工作台、绩效汇总、季度跟踪、战略管理、数据需求、数据质量接入统一 AI 抽屉；报告可导出 Markdown |
+| 子项                           | 结果                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| P9.0 审计                      | 复用汇总/评价/需求/数据质量既有服务；确认开发库评价数据仍为空、红黑榜无正式算法                              |
+| P9.1 智析                      | 统一分析上下文 + 概览/趋势/贡献/风险 RulePack `performance-analysis/v1` + 8 段式报告                         |
+| P9.2 智数                      | 需求草稿建议、六维质量诊断、证据覆盖、自然语言受控查询、统计口径问答                                         |
+| P9.3 多智能体                  | 智析 6 工具 / 智数 10 工具，新增 `performance-analysis`、`data-governance` Skill，统一 Supervisor 调度       |
+| P9.4 前端                      | 工作台、绩效汇总、季度监控、战略管理、数据需求、数据质量接入统一 AI 抽屉；报告可导出 Markdown                |
 | 性能（SQLite 40 部门/80 指标） | 概览 P95 43.8ms、趋势 27.0ms、贡献 23.4ms、风险 99.6ms、覆盖 33.3ms、质量 54.9ms、报告 104.4ms（未命中缓存） |
-| 测试 | P9 专项 33、相关后端 89（3 skipped）、AI 全量 203（30 skipped）、前端 Vitest 113（26 文件） |
+| 测试                           | P9 专项 33、相关后端 89（3 skipped）、AI 全量 203（30 skipped）、前端 Vitest 113（26 文件）                  |
 
 ## 1. P9.0 现状审计与差距矩阵
 
 审计对象：`perf/dashboard`、`performance`、`review`、`demand`、`data_center`、`strategy`、
-`ai_tools`、`evaluation_ai`、`ai/harness`、`ai/skills`，前端工作台/绩效汇总/季度跟踪/数据需求/数据中心，
+`ai_tools`、`evaluation_ai`、`ai/harness`、`ai/skills`，前端工作台/绩效汇总/季度监控/数据需求/数据中心，
 以及 P5.1—P8 文档。
 
 ### 1.1 能力矩阵
 
-| 能力 | 基线状态 | P9 处理 |
-| --- | --- | --- |
-| 绩效汇总与统计口径 | `SummaryService` 按规则计算，`PerformanceService` 校验/冻结/历史 | **复用**；分析只消费已生效状态，不重新算分 |
-| 评价结果契约 | `contract-evaluation/v1`（自评/初审/最终/述职） | **唯一评价事实入口**，不直接读评价表 |
-| 数据证据契约 | `data-collection-evidence/v1` + P8 三级匹配 | **复用**匹配与质量规则；新增跨部门覆盖视图 |
-| 数据中心质量规则 | 11 条只读巡检 + 持久化问题单 | **复用规则函数**，在分析中内存执行，不写问题单 |
-| 战略季度跟踪 | `StrategyService.dashboard` 统计/风险/趋势 | **复用**，与绩效周期分开展示 |
-| 数据需求 | 列表/进度/证据/逾期派生规则 | **复用**；新增草稿建议与相似需求候选 |
-| 智析工具 | 只有 `perf_query_strategy` | 新增 5 个确定性分析工具 + Skill |
-| 智数工具 | 组织/用户/周期/待办 | 新增 5 个数据治理工具 + Skill |
-| 红黑榜/底限型指标 | 仅属性标签与人工字段，无算法 | **不计算**，RulePack 输出 `unassessed` |
-| 图表/报告 | 页面有分布卡片，无统一报告契约 | 新增报告契约：确定性 sections/charts/tables + Artifact |
+| 能力               | 基线状态                                                         | P9 处理                                                |
+| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------ |
+| 绩效汇总与统计口径 | `SummaryService` 按规则计算，`PerformanceService` 校验/冻结/历史 | **复用**；分析只消费已生效状态，不重新算分             |
+| 评价结果契约       | `contract-evaluation/v1`（自评/初审/最终/述职）                  | **唯一评价事实入口**，不直接读评价表                   |
+| 数据证据契约       | `data-collection-evidence/v1` + P8 三级匹配                      | **复用**匹配与质量规则；新增跨部门覆盖视图             |
+| 数据中心质量规则   | 11 条只读巡检 + 持久化问题单                                     | **复用规则函数**，在分析中内存执行，不写问题单         |
+| 战略季度监控       | `StrategyService.dashboard` 统计/风险/趋势                       | **复用**，与绩效周期分开展示                           |
+| 数据需求           | 列表/进度/证据/逾期派生规则                                      | **复用**；新增草稿建议与相似需求候选                   |
+| 智析工具           | 只有 `perf_query_strategy`                                       | 新增 5 个确定性分析工具 + Skill                        |
+| 智数工具           | 组织/用户/周期/待办                                              | 新增 5 个数据治理工具 + Skill                          |
+| 红黑榜/底限型指标  | 仅属性标签与人工字段，无算法                                     | **不计算**，RulePack 输出 `unassessed`                 |
+| 图表/报告          | 页面有分布卡片，无统一报告契约                                   | 新增报告契约：确定性 sections/charts/tables + Artifact |
 
 ### 1.2 数据限制与风险
 
-| 检查项 | 结论 | 处理 |
-| --- | --- | --- |
-| 开发库评价数据 | `biz_self_eval` / `biz_score_review` 仍为空 | 用隔离 SQLite 合成数据验证计算；真实库只做只读结构与服务验证 |
-| 统计口径 | 汇总规则可配置，拉平/加速/封顶/PBC 无正式文档公式 | 分析只展示已算结果；规则未配置时明确 `rule_missing` |
-| 指标方向 | 指标库无「正向/逆向」字段 | 数值比较只作事实陈述，界面与风险规则标注「未含指标方向」 |
-| 历史周期 | 指标改名/组织调整/缺失 | 按稳定 UUID/名称对齐并输出可比性检查；缺失不补 0 |
-| 报告缓存 | 无通用报告表 | 进程内 TTL 缓存，键绑定身份/权限/范围/周期/数据版本/规则版本；结果确定性 |
-| P7/P8 异步 worker | 真实 worker 端到端仍未跑通 | P9 报告默认同步；未新增异步任务 |
+| 检查项            | 结论                                              | 处理                                                                     |
+| ----------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| 开发库评价数据    | `biz_self_eval` / `biz_score_review` 仍为空       | 用隔离 SQLite 合成数据验证计算；真实库只做只读结构与服务验证             |
+| 统计口径          | 汇总规则可配置，拉平/加速/封顶/PBC 无正式文档公式 | 分析只展示已算结果；规则未配置时明确 `rule_missing`                      |
+| 指标方向          | 指标库无「正向/逆向」字段                         | 数值比较只作事实陈述，界面与风险规则标注「未含指标方向」                 |
+| 历史周期          | 指标改名/组织调整/缺失                            | 按稳定 UUID/名称对齐并输出可比性检查；缺失不补 0                         |
+| 报告缓存          | 无通用报告表                                      | 进程内 TTL 缓存，键绑定身份/权限/范围/周期/数据版本/规则版本；结果确定性 |
+| P7/P8 异步 worker | 真实 worker 端到端仍未跑通                        | P9 报告默认同步；未新增异步任务                                          |
 
 ## 2. 架构
 
@@ -83,17 +83,17 @@ flowchart TB
 `perf/analytics_ai/context.py` 一次加载：周期、授权范围汇总行、评价结果、指标元数据、
 数据需求、合约指标、字段权限与规则版本。
 
-| 口径 | 规则 |
-| --- | --- |
-| 已生效 | `calculating / coo_reviewed / ceo_reviewed / calibrated / archived`，参与均值/分布/趋势/贡献 |
-| 待评价 | `pending_evaluation`，只计缺口，不参与统计 |
-| 草稿 | 汇总 `rule_missing` + 自评 `draft/rejected`，只计缺口 |
-| 缺失 | `not_evaluated`，不按 0 分处理 |
-| 组织趋势 | 当期已生效部门综合得分的算术平均（部门等权），界面明示 |
-| 最终得分 | 1.0~1.15 系数，与 0-100 综合分**分开统计**，不混用 |
-| 字段权限 | `compositeScore/finalScore/ranking` 任一隐藏时只输出流程与缺口，不输出分数 |
-| 数据范围 | `resolve_scope_dept_ids` + `SummaryService` 角色校验；部门/组织筛选不能越权 |
-| 版本 | `data_version = sha256(周期 + 汇总行 + 评价更新时间 + 规则更新时间)[:16]` |
+| 口径     | 规则                                                                                         |
+| -------- | -------------------------------------------------------------------------------------------- |
+| 已生效   | `calculating / coo_reviewed / ceo_reviewed / calibrated / archived`，参与均值/分布/趋势/贡献 |
+| 待评价   | `pending_evaluation`，只计缺口，不参与统计                                                   |
+| 草稿     | 汇总 `rule_missing` + 自评 `draft/rejected`，只计缺口                                        |
+| 缺失     | `not_evaluated`，不按 0 分处理                                                               |
+| 组织趋势 | 当期已生效部门综合得分的算术平均（部门等权），界面明示                                       |
+| 最终得分 | 1.0~1.15 系数，与 0-100 综合分**分开统计**，不混用                                           |
+| 字段权限 | `compositeScore/finalScore/ranking` 任一隐藏时只输出流程与缺口，不输出分数                   |
+| 数据范围 | `resolve_scope_dept_ids` + `SummaryService` 角色校验；部门/组织筛选不能越权                  |
+| 版本     | `data_version = sha256(周期 + 汇总行 + 评价更新时间 + 规则更新时间)[:16]`                    |
 
 ## 4. 智析能力
 
@@ -116,11 +116,11 @@ flowchart TB
 
 ### 4.3 贡献与差异（P9.1 §3.4）
 
-| 模式 | 公式 | 适用 |
-| --- | --- | --- |
-| `self_vs_final` | `(最终单项分 − 自评单项分) × 权重 ÷ 100` | 单部门，可逐项加总等于加权差异 |
-| `benchmark` | `(本部门单项分 − 同指标各部门均分) × 本部门权重 ÷ 100` | 组织/部门对比，无基准项不计入 |
-| `weight_change` | `最终单项分 × (本期权重 − 上期权重) ÷ 100` | 同部门跨周期，指标按稳定 UUID/名称对齐 |
+| 模式            | 公式                                                   | 适用                                   |
+| --------------- | ------------------------------------------------------ | -------------------------------------- |
+| `self_vs_final` | `(最终单项分 − 自评单项分) × 权重 ÷ 100`               | 单部门，可逐项加总等于加权差异         |
+| `benchmark`     | `(本部门单项分 − 同指标各部门均分) × 本部门权重 ÷ 100` | 组织/部门对比，无基准项不计入          |
+| `weight_change` | `最终单项分 × (本期权重 − 上期权重) ÷ 100`             | 同部门跨周期，指标按稳定 UUID/名称对齐 |
 
 - 每行标注 `classification=decomposition` 或 `uncomparable`；
 - 输出方法、分母、基准与来源；`hypotheses` 默认为空，LLM 提出的原因只能作为待核查假设；
@@ -128,22 +128,22 @@ flowchart TB
 
 ### 4.4 风险 RulePack `performance-analysis/v1`
 
-| 规则 | 状态 | 参数来源 |
-| --- | --- | --- |
-| `perf-result-present` | PASS/FAIL | 业务 |
-| `perf-status-missing` / `perf-status-pending` | WARN | 业务 |
-| `perf-rule-config` | WARN | 业务 |
-| `perf-anomaly:<code>` | WARN/FAIL | 业务（复用 `PerformanceService.validation`） |
-| `perf-target-miss` | WARN | 业务（数值事实，方向未建模） |
-| `perf-achievement-unassessed` | UNASSESSED | 无 |
-| `perf-score-decline` | WARN/INFO | **辅助参数**（默认 2 分） |
-| `perf-trend-uncomparable` | WARN | 业务 |
-| `perf-progress-lag` | WARN | 业务（周期结束日期） |
-| `perf-evidence-gap` | WARN | 业务 |
-| `perf-data-quality` | FAIL/WARN | 业务 |
-| `perf-self-review-diff` | WARN | **辅助参数**（默认 5 分） |
-| `perf-strategy-unlinked` | WARN | 业务 |
-| `perf-special-attribute` / `perf-rank-unassessed` | UNASSESSED | 业务 |
+| 规则                                              | 状态       | 参数来源                                     |
+| ------------------------------------------------- | ---------- | -------------------------------------------- |
+| `perf-result-present`                             | PASS/FAIL  | 业务                                         |
+| `perf-status-missing` / `perf-status-pending`     | WARN       | 业务                                         |
+| `perf-rule-config`                                | WARN       | 业务                                         |
+| `perf-anomaly:<code>`                             | WARN/FAIL  | 业务（复用 `PerformanceService.validation`） |
+| `perf-target-miss`                                | WARN       | 业务（数值事实，方向未建模）                 |
+| `perf-achievement-unassessed`                     | UNASSESSED | 无                                           |
+| `perf-score-decline`                              | WARN/INFO  | **辅助参数**（默认 2 分）                    |
+| `perf-trend-uncomparable`                         | WARN       | 业务                                         |
+| `perf-progress-lag`                               | WARN       | 业务（周期结束日期）                         |
+| `perf-evidence-gap`                               | WARN       | 业务                                         |
+| `perf-data-quality`                               | FAIL/WARN  | 业务                                         |
+| `perf-self-review-diff`                           | WARN       | **辅助参数**（默认 5 分）                    |
+| `perf-strategy-unlinked`                          | WARN       | 业务                                         |
+| `perf-special-attribute` / `perf-rank-unassessed` | UNASSESSED | 业务                                         |
 
 `blocking` 恒为 `False`：分析不改变评分、不阻断审批；未确认阈值只作提示并标注辅助参数。
 
@@ -177,14 +177,14 @@ flowchart TB
 复用 P8 `quality_for_item`（12 条证据质量规则）与数据中心 `QUALITY_RULES`（11 条巡检规则），
 在内存中执行、不写问题单，按六维聚合：
 
-| 维度 | 覆盖规则（节选） |
-| --- | --- |
-| 完整性 | 实际值缺失、证据缺失、单位缺失、指标必填、合约无指标、飞书人数缺失 |
-| 唯一性 | 证据重复、指标重名 |
-| 一致性 | 证据冲突、单位冲突、周期冲突、指标版本、指标引用、已校准无评审、演示数据/测试部门泄漏 |
-| 时效性 | 证据未完成/逾期、数据需求逾期、数据源过旧、汇总无快照 |
-| 有效性 | 异常值范围、统计口径（无业务阈值时 `unassessed`） |
-| 可追溯性 | 无来源/附件/链接/填报说明 |
+| 维度     | 覆盖规则（节选）                                                                      |
+| -------- | ------------------------------------------------------------------------------------- |
+| 完整性   | 实际值缺失、证据缺失、单位缺失、指标必填、合约无指标、飞书人数缺失                    |
+| 唯一性   | 证据重复、指标重名                                                                    |
+| 一致性   | 证据冲突、单位冲突、周期冲突、指标版本、指标引用、已校准无评审、演示数据/测试部门泄漏 |
+| 时效性   | 证据未完成/逾期、数据需求逾期、数据源过旧、汇总无快照                                 |
+| 有效性   | 异常值范围、统计口径（无业务阈值时 `unassessed`）                                     |
+| 可追溯性 | 无来源/附件/链接/填报说明                                                             |
 
 没有可执行规则的维度标 `unassessed`，不判为通过；不自动清洗、删除或修改正式数据。
 
@@ -224,23 +224,23 @@ flowchart LR
 
 ## 6. Agent / Skill / Tool / Artifact 注册
 
-| Agent | 工具 | Skill |
-| --- | --- | --- |
-| 智析 `analytics` | `perf_analytics_overview/trend/contribution/risks/report` + `perf_query_strategy` | `strategy-analysis`、`performance-analysis` |
-| 智数 `data` | `perf_data_quality/coverage/demand_suggest/query/definition` + 原组织/周期/待办 5 工具 | `data-query`、`todo-assistant`、`data-governance` |
+| Agent            | 工具                                                                                   | Skill                                             |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 智析 `analytics` | `perf_analytics_overview/trend/contribution/risks/report` + `perf_query_strategy`      | `strategy-analysis`、`performance-analysis`       |
+| 智数 `data`      | `perf_data_quality/coverage/demand_suggest/query/definition` + 原组织/周期/待办 5 工具 | `data-query`、`todo-assistant`、`data-governance` |
 
-| 工具 | 权限 | 副作用 | Artifact |
-| --- | --- | --- | --- |
-| `perf_analytics_overview` | `module_perf:review:query` | read | metric_cards + bar_chart + checklist |
-| `perf_analytics_trend` | 同上 | read | line_chart |
-| `perf_analytics_contribution` | 同上 | read | table |
-| `perf_analytics_risks` | 同上 | read | checklist |
-| `perf_analytics_report` | 同上 | read | brief + chart + table |
-| `perf_data_quality` | `module_perf:data_quality:query` | read | table + checklist |
-| `perf_data_coverage` | 同上 | read | table |
-| `perf_data_demand_suggest` | `module_perf:demand:query` | read | table + checklist |
-| `perf_data_query` | 任一业务查询权限 + 主题级校验 | read | table |
-| `perf_data_definition` | `module_perf:index:query` | read | brief |
+| 工具                          | 权限                             | 副作用 | Artifact                             |
+| ----------------------------- | -------------------------------- | ------ | ------------------------------------ |
+| `perf_analytics_overview`     | `module_perf:review:query`       | read   | metric_cards + bar_chart + checklist |
+| `perf_analytics_trend`        | 同上                             | read   | line_chart                           |
+| `perf_analytics_contribution` | 同上                             | read   | table                                |
+| `perf_analytics_risks`        | 同上                             | read   | checklist                            |
+| `perf_analytics_report`       | 同上                             | read   | brief + chart + table                |
+| `perf_data_quality`           | `module_perf:data_quality:query` | read   | table + checklist                    |
+| `perf_data_coverage`          | 同上                             | read   | table                                |
+| `perf_data_demand_suggest`    | `module_perf:demand:query`       | read   | table + checklist                    |
+| `perf_data_query`             | 任一业务查询权限 + 主题级校验    | read   | table                                |
+| `perf_data_definition`        | `module_perf:index:query`        | read   | brief                                |
 
 - 工具归属互斥；同一工具不能属于两个 Agent；
 - 所有工具经统一事实提取器进入 Evidence，Artifact 由服务端构建；
@@ -249,15 +249,15 @@ flowchart LR
 
 ## 7. 前端接入
 
-| 页面 | 入口 | 能力 |
-| --- | --- | --- |
-| 工作台 | 右下角「AI 分析」（`module_perf:review:query`） | 概览、趋势、贡献、风险、报告 |
-| 绩效汇总 | 工具栏「AI 分析」 | 同上，周期随页面选择 |
-| 季度跟踪 | 抬头「AI 分析」 | 概览/趋势/风险（考核周期口径） |
-| 战略管理 | 筛选区「AI 分析」 | 战略完成情况与绩效关联 |
-| 数据需求 | 表格工具栏「AI 数据诊断」 | 质量、覆盖、需求草稿建议 |
-| 数据质量 | 抬头「AI 数据诊断」 | 六维质量、证据覆盖、需求建议 |
-| 全局助手 | 智析/智数 Agent | 自然语言查询与跨域分析 |
+| 页面     | 入口                                            | 能力                           |
+| -------- | ----------------------------------------------- | ------------------------------ |
+| 工作台   | 右下角「AI 分析」（`module_perf:review:query`） | 概览、趋势、贡献、风险、报告   |
+| 绩效汇总 | 工具栏「AI 分析」                               | 同上，周期随页面选择           |
+| 季度监控 | 抬头「AI 分析」                                 | 概览/趋势/风险（考核周期口径） |
+| 战略管理 | 筛选区「AI 分析」                               | 战略完成情况与绩效关联         |
+| 数据需求 | 表格工具栏「AI 数据诊断」                       | 质量、覆盖、需求草稿建议       |
+| 数据质量 | 抬头「AI 数据诊断」                             | 六维质量、证据覆盖、需求建议   |
+| 全局助手 | 智析/智数 Agent                                 | 自然语言查询与跨域分析         |
 
 - 统一抽屉组件 `insight-ai-drawer.vue`，默认收起、打开才请求，不阻塞首屏；
 - 复用 ElDrawer/ElTabs/ElTable/ElCard/ElProgress，深浅主题变量；无新增图表库；
@@ -270,29 +270,29 @@ flowchart LR
 
 ### 8.1 后端
 
-| 用例 | 结果 |
-| --- | --- |
-| `test_analytics_ai_metrics.py`（零分母/负基期/缺失/单位/贡献/波动/RulePack） | 8 passed |
-| `test_analytics_ai_service.py`（SQLite 真实 ORM：概览/趋势/贡献/风险/报告/质量/覆盖/需求/查询/口径） | 15 passed |
-| `test_ai_analytics_tools.py`（注册/只读/权限/Agent 归属/Artifact） | 8 passed |
-| `test_analytics_ai_performance.py`（40 部门/80 指标，P95 与 SQL 次数、缓存身份隔离） | 2 passed |
-| `test_analytics_ai_real_pg.py`（真实 PostgreSQL 只读：状态分层/趋势不补 0/风险/缓存/智数/权限） | 7 passed |
-| 相关回归（review/performance/dashboard/data_center/demand + P9） | 89 passed, 3 skipped |
-| AI 全量回归（P1–P9） | 203 passed, 30 skipped |
+| 用例                                                                                                 | 结果                   |
+| ---------------------------------------------------------------------------------------------------- | ---------------------- |
+| `test_analytics_ai_metrics.py`（零分母/负基期/缺失/单位/贡献/波动/RulePack）                         | 8 passed               |
+| `test_analytics_ai_service.py`（SQLite 真实 ORM：概览/趋势/贡献/风险/报告/质量/覆盖/需求/查询/口径） | 15 passed              |
+| `test_ai_analytics_tools.py`（注册/只读/权限/Agent 归属/Artifact）                                   | 8 passed               |
+| `test_analytics_ai_performance.py`（40 部门/80 指标，P95 与 SQL 次数、缓存身份隔离）                 | 2 passed               |
+| `test_analytics_ai_real_pg.py`（真实 PostgreSQL 只读：状态分层/趋势不补 0/风险/缓存/智数/权限）      | 7 passed               |
+| 相关回归（review/performance/dashboard/data_center/demand + P9）                                     | 89 passed, 3 skipped   |
+| AI 全量回归（P1–P9）                                                                                 | 203 passed, 30 skipped |
 
 真实 PostgreSQL 只读验证：见 §8.3；真实 PG 评价数据仍为空，未执行写入型合成事务。
 
 ### 8.2 性能（SQLite 临时库，40 部门 / 80 指标）
 
-| 操作 | P50 | P95 | SQL 次数 |
-| --- | --- | --- | --- |
-| 概览 | 40.6ms | **43.8ms** | **23** |
-| 趋势 | 25.8ms | **27.0ms** | 固定（按周期批量） |
-| 贡献 | 22.1ms | **23.4ms** | 固定 |
-| 风险 | 93.2ms | **99.6ms** | 固定 + 质量规则 11 条 |
-| 证据覆盖 | 31.5ms | **33.3ms** | **15** |
-| 质量诊断 | 52.1ms | **54.9ms** | 固定 |
-| 报告（未命中缓存） | 98.7ms | **104.4ms** | 复用上述结果 |
+| 操作               | P50    | P95         | SQL 次数              |
+| ------------------ | ------ | ----------- | --------------------- |
+| 概览               | 40.6ms | **43.8ms**  | **23**                |
+| 趋势               | 25.8ms | **27.0ms**  | 固定（按周期批量）    |
+| 贡献               | 22.1ms | **23.4ms**  | 固定                  |
+| 风险               | 93.2ms | **99.6ms**  | 固定 + 质量规则 11 条 |
+| 证据覆盖           | 31.5ms | **33.3ms**  | **15**                |
+| 质量诊断           | 52.1ms | **54.9ms**  | 固定                  |
+| 报告（未命中缓存） | 98.7ms | **104.4ms** | 复用上述结果          |
 
 - 均 ≤300ms；零模型调用；SQL 次数不随指标数线性增长；
 - 报告命中缓存时约 25ms；
@@ -304,15 +304,15 @@ flowchart LR
 新增 `tests/test_analytics_ai_real_pg.py`（`AI_INTEGRATION_PG=1 ENVIRONMENT=dev`），
 用真实账号 + 登录服务口径计算的权限跑全部入口，**7 passed，无跳过、无写入**：
 
-| 用例 | 结论 |
-| --- | --- |
-| 概览状态分层 | `total` 等于库内汇总行数；四类状态互斥求和相等；无生效行时均值/极值为 null，不补 0 |
-| 趋势与报告 | 未评价周期分数为 null、增长率为 null；报告与趋势 `data_version` 一致；图表 series 长度与 categories 对齐 |
-| 风险 RulePack | `blocking` 全为 False，规则版本一致，`summary` 求和等于规则条数；无生效结果时 `perf-result-present` 为 fail |
-| 报告缓存 | 同身份第二次 `hit`、`refresh` 后 `miss`；换成另一个真实运营身份为 `miss`（键含用户与权限） |
-| 智数入口 | 六维质量、覆盖恒等式（已确认+待确认+无证据=指标数）、需求草稿责任部门来自真实取数源或要求人工选择、受控查询 ok/unsupported |
-| 统计口径 | 选中指标与开发库指标库首条一致，定义缺失时给 `policy_note` 不虚构制度 |
-| 权限 | 部门负责人身份被服务层拒绝（"无权限查看绩效分析"），非前端隐藏 |
+| 用例          | 结论                                                                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 概览状态分层  | `total` 等于库内汇总行数；四类状态互斥求和相等；无生效行时均值/极值为 null，不补 0                                         |
+| 趋势与报告    | 未评价周期分数为 null、增长率为 null；报告与趋势 `data_version` 一致；图表 series 长度与 categories 对齐                   |
+| 风险 RulePack | `blocking` 全为 False，规则版本一致，`summary` 求和等于规则条数；无生效结果时 `perf-result-present` 为 fail                |
+| 报告缓存      | 同身份第二次 `hit`、`refresh` 后 `miss`；换成另一个真实运营身份为 `miss`（键含用户与权限）                                 |
+| 智数入口      | 六维质量、覆盖恒等式（已确认+待确认+无证据=指标数）、需求草稿责任部门来自真实取数源或要求人工选择、受控查询 ok/unsupported |
+| 统计口径      | 选中指标与开发库指标库首条一致，定义缺失时给 `policy_note` 不虚构制度                                                      |
+| 权限          | 部门负责人身份被服务层拒绝（"无权限查看绩效分析"），非前端隐藏                                                             |
 
 对比口径：开发库 26H2 汇总行状态均为 `not_evaluated`，`biz_self_eval` / `biz_score_review` 为空，
 因此真实验证覆盖的是**空态正确性与一致性**；带分数的均值/趋势/贡献/报告数值由
@@ -322,13 +322,13 @@ flowchart LR
 
 ### 8.4 前端
 
-| 项 | 结果 |
-| --- | --- |
-| Vitest | **113 passed（26 文件）**，新增 `insight-ai.spec.ts` 3 项 |
-| TypeScript | 本次新增/修改文件通过；`vue-tsc --noEmit` 无本次相关错误（并行开发的 `pending-sign` 改动不计入） |
-| ESLint / Prettier / Stylelint | 本次文件全部通过 |
-| Vite 构建 | `pnpm vite build --mode development` 成功 |
-| Playwright | 新增 `playwright/p9-insight-ai.spec.ts`：operations 角色 **3 passed / 1 skipped**（概览数字与接口逐项一致、趋势不补 0、风险规则状态逐条一致、报告来源段、六维质量与覆盖恒等式、深浅主题与无横向溢出） |
+| 项                            | 结果                                                                                                                                                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vitest                        | **113 passed（26 文件）**，新增 `insight-ai.spec.ts` 3 项                                                                                                                                             |
+| TypeScript                    | 本次新增/修改文件通过；`vue-tsc --noEmit` 无本次相关错误（并行开发的 `pending-sign` 改动不计入）                                                                                                      |
+| ESLint / Prettier / Stylelint | 本次文件全部通过                                                                                                                                                                                      |
+| Vite 构建                     | `pnpm vite build --mode development` 成功                                                                                                                                                             |
+| Playwright                    | 新增 `playwright/p9-insight-ai.spec.ts`：operations 角色 **3 passed / 1 skipped**（概览数字与接口逐项一致、趋势不补 0、风险规则状态逐条一致、报告来源段、六维质量与覆盖恒等式、深浅主题与无横向溢出） |
 
 ## 9. 前端 / 后端文件清单
 
@@ -362,17 +362,17 @@ flowchart LR
 
 ## 10. 已知风险与业务验收条件
 
-| 风险/未完成 | 影响 | 处理 |
-| --- | --- | --- |
-| 开发库无评价数据 | 无法用真实数据验收计算与页面 | SQLite 合成数据 + 真实库只读；需业务授权后补真实数据验收 |
-| 指标方向未建模 | 数值达成率可能误判成本/逆向指标 | 界面、规则、Skill 均标注「未含指标方向」，要求人工确认 |
-| 未确认阈值 | 下降/自评差异提示可能过严或过松 | 可配置 + `parameter_source=auxiliary`，不参与正式判定 |
-| 报告缓存为进程内 | 多副本不共享缓存 | 结果确定性；键含身份/范围/数据版本，不会串数据 |
-| 真实模型未验收 | 语义润色质量/时延/Token 未知 | 默认关闭；关闭路径与失败降级已测 |
-| P7/P8 异步 worker 未端到端 | 批量任务限制仍在 | P9 未新增异步任务 |
+| 风险/未完成                  | 影响                                       | 处理                                                      |
+| ---------------------------- | ------------------------------------------ | --------------------------------------------------------- |
+| 开发库无评价数据             | 无法用真实数据验收计算与页面               | SQLite 合成数据 + 真实库只读；需业务授权后补真实数据验收  |
+| 指标方向未建模               | 数值达成率可能误判成本/逆向指标            | 界面、规则、Skill 均标注「未含指标方向」，要求人工确认    |
+| 未确认阈值                   | 下降/自评差异提示可能过严或过松            | 可配置 + `parameter_source=auxiliary`，不参与正式判定     |
+| 报告缓存为进程内             | 多副本不共享缓存                           | 结果确定性；键含身份/范围/数据版本，不会串数据            |
+| 真实模型未验收               | 语义润色质量/时延/Token 未知               | 默认关闭；关闭路径与失败降级已测                          |
+| P7/P8 异步 worker 未端到端   | 批量任务限制仍在                           | P9 未新增异步任务                                         |
 | Playwright 仅覆盖 operations | 非汇总角色的服务端拒绝用例已写但本轮未执行 | 用 `--project=department` 补跑；接口 403 由后端单测已覆盖 |
-| 真实库合成评价数据 | 真实 PG 只验证空态与一致性 | 需 `AI_INTEGRATION_PG_WRITE=1` 授权后补 |
-| 红黑榜/底限型指标 | 无正式算法 | 不计算、不排名、不否决；输出未评估清单 |
+| 真实库合成评价数据           | 真实 PG 只验证空态与一致性                 | 需 `AI_INTEGRATION_PG_WRITE=1` 授权后补                   |
+| 红黑榜/底限型指标            | 无正式算法                                 | 不计算、不排名、不否决；输出未评估清单                    |
 
 **业务验收条件**：确认指标方向与达成口径；确认下降/自评差异阈值是否可作正式提示；
 确认红黑榜/底限型规则；确认数据质量六维中「未评估」维度的口径；授权真实评价数据与真实模型联合验收。

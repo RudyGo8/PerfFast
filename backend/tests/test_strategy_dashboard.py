@@ -1,4 +1,4 @@
-"""战略仪表盘（P4.1 1215 V2）：全年度快照、5→6 态展示映射、组织筛选与合约承接。"""
+"""仪表盘（P4.1 1215 V2）：全年度快照、5→6 态展示映射、组织筛选与合约承接。"""
 
 from datetime import date
 from uuid import uuid4
@@ -6,10 +6,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.common.enums import RET
 from app.core.base_model import MappedBase
 from app.core.base_schema import AuthSchema
-from app.core.exceptions import CustomException
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import (
@@ -112,10 +110,12 @@ async def test_dashboard_annual_snapshot_display_risk_and_org_filter():
             assert with_options.options is not None
             assert with_options.options.depts == ["研发中心", "销售中心"]
 
-            # 非管理员不可导出战略执行简报
-            with pytest.raises(CustomException) as denied:
-                await service.dashboard_export(StrategyDashboardQuery(period="2026年度"))
-            assert denied.value.code == RET.FORBIDDEN.code
+            # 导出权限由路由层 AuthPermission 鉴权，服务层只负责生成简报并写审计
+            content, filename = await service.dashboard_export(
+                StrategyDashboardQuery(period="2026年度")
+            )
+            assert content[:2] == b"PK"
+            assert filename.endswith(".xlsx")
     finally:
         await engine.dispose()
 

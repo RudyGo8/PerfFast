@@ -543,6 +543,21 @@ async def test_pending_library_permissions_and_state_guards(db, auth, editor_aut
         await pending.delete([int(candidate.id)])
 
 
+async def test_index_collab_cannot_submit_inclusion(db, auth) -> None:
+    """指标收录审批发起节点为总裁办运营，协同管理人员不能发起收录。"""
+    await _seed(db)
+    db.add(RoleModel(id=5, name="指标协同管理人员", code="index_collab", duty_code="index_collab"))
+    db.add(UserModel(id=4, username="index_collab_user", name="指标协同人员", password="unused", dept_id=1))
+    db.add(UserRolesModel(user_id=4, role_id=5))
+    await db.flush()
+    candidate = await PendingIndexService(auth, db).create(_candidate(index_name="协同发起收录"))
+    with pytest.raises(CustomException) as exc:
+        await PendingIndexService(business_auth(4, "指标协同人员", "index_collab"), db).submit(
+            PendingIndexSubmitSchema(id=int(candidate.id), definition="收录定义", source_dept_id=3)
+        )
+    assert exc.value.code == RET.FORBIDDEN.code
+
+
 async def test_pending_candidate_keeps_provenance_and_full_history(db, auth, ops_auth) -> None:
     await _seed(db)
     pending = PendingIndexService(auth, db)
@@ -802,3 +817,91 @@ async def test_pending_page_filters_hints_and_statistics(db, auth, ops_auth) -> 
     assert submitted.status == "in_approval"
     stats = await pending.statistics()
     assert (stats.pending, stats.in_approval) == (1, 1)
+
+
+async def test_ops_initiator_with_aggregated_session_uses_inclusion_approver(db) -> None:
+    """未显式切换身份（浏览器默认聚合会话）时，运营发起的收录进入高莉雯/孔令琨或签节点。"""
+    from app.core.base_schema import CoreUserSchema
+    from app.modules.perf.approval.model import (
+        ApprovalInstanceModel,
+        ApprovalNodeModel,
+        WorkflowDefinitionModel,
+        WorkflowTaskModel,
+        WorkflowVersionModel,
+    )
+    from app.modules.perf.approval.workflow_service import WorkflowDefinitionService
+    from app.modules.perf.index.constants import WORKFLOW_SCENE_INCLUSION
+    from scripts.workflow_templates import build_index_documents
+
+    await _seed(db)
+    definition = await db.scalar(
+        select(WorkflowDefinitionModel).where(WorkflowDefinitionModel.code == "index_inclusion")
+    )
+    version = await db.scalar(
+        select(WorkflowVersionModel).where(
+            WorkflowVersionModel.definition_id == definition.id,
+            WorkflowVersionModel.status == "published",
+        )
+    )
+    document = build_index_documents(approver_id=2, cc_id=3)[WORKFLOW_SCENE_INCLUSION]
+    version.definition_json = document.model_dump(mode="json")
+    version.checksum = WorkflowDefinitionService._checksum(version.definition_json)
+    await db.flush()
+
+    # 聚合会话：没有显式生效身份（依赖层只填聚合角色权限），角色快照只有总裁办运营
+    aggregated_auth = AuthSchema(
+        user=CoreUserSchema(id=3, name="总裁办运营", dept_id=3),
+        role_permissions={"president_office_ops": frozenset({"module_perf:index:submit"})},
+    )
+    pending = PendingIndexService(aggregated_auth, db)
+    candidate = await pending.create(_candidate(index_name="运营发起收录"))
+    await pending.submit(
+        PendingIndexSubmitSchema(id=int(candidate.id), definition="收录定义", source_dept_id=3)
+    )
+
+    row = await db.get(IndexChangeModel, candidate.id)
+    assert row is not None and row.applicant_identity["roleCode"] is None
+    instance = await db.scalar(
+        select(ApprovalInstanceModel).where(
+            ApprovalInstanceModel.biz_type == "index_change",
+            ApprovalInstanceModel.biz_id == candidate.id,
+        )
+    )
+    nodes = (
+        await db.execute(
+            select(ApprovalNodeModel).where(
+                ApprovalNodeModel.instance_id == instance.id,
+                ApprovalNodeModel.node_type == "APPROVAL",
+            )
+        )
+    ).scalars().all()
+    assert [(node.node_key, node.node_name) for node in nodes] == [("inclusion_review", "指标收录审批")]
+    tasks = (
+        await db.execute(select(WorkflowTaskModel).where(WorkflowTaskModel.instance_id == instance.id))
+    ).scalars().all()
+    # 发起人本人会被跳过，由另一位或签审批人处理
+    assert [(task.assignee_id, task.status) for task in tasks] == [(2, "pending")]
+
+    # 同时持有协同与运营角色时仍按运营发起，进入同一或签节点
+    db.add(RoleModel(id=5, name="指标协同管理人员", code="index_collab", duty_code="index_collab"))
+    db.add(UserRolesModel(user_id=3, role_id=5))
+    await db.flush()
+    another = await pending.create(_candidate(index_name="运营兼协同发起收录"))
+    await pending.submit(
+        PendingIndexSubmitSchema(id=int(another.id), definition="收录定义", source_dept_id=3)
+    )
+    another_instance = await db.scalar(
+        select(ApprovalInstanceModel).where(
+            ApprovalInstanceModel.biz_type == "index_change",
+            ApprovalInstanceModel.biz_id == another.id,
+        )
+    )
+    another_nodes = (
+        await db.execute(
+            select(ApprovalNodeModel).where(
+                ApprovalNodeModel.instance_id == another_instance.id,
+                ApprovalNodeModel.node_type == "APPROVAL",
+            )
+        )
+    ).scalars().all()
+    assert [node.node_key for node in another_nodes] == ["inclusion_review"]

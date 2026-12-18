@@ -911,7 +911,7 @@ onActivated(() => {
 
 const canActOnLegacy = computed(() => {
   const item = detailItem.value;
-  if (!item || item.workflow_instance_id || userStore.basicInfo.admin_privilege) return false;
+  if (!item || item.workflow_instance_id) return false;
 
   const legacyRoleByStatus: Record<string, string> = {
     pending_ops: "president_office_ops",
@@ -934,7 +934,6 @@ async function showDetail(item: PerfIndexChangeItem) {
     !item.id ||
     !item.workflow_instance_id ||
     item.status !== "pending_workflow" ||
-    userStore.basicInfo.admin_privilege ||
     !hasAuth("module_perf:index:review")
   )
     return;

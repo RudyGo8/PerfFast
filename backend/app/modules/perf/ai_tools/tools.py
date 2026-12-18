@@ -7,8 +7,6 @@ Harness 的执行身份（权限在任务恢复时重新加载）。工具统一
 
 from typing import Any
 
-from langchain_core.tools import StructuredTool
-
 from app.config.setting import settings
 from app.core.database import async_db_session
 from app.core.logger import logger
@@ -31,11 +29,13 @@ from app.modules.perf.review.schema import SummaryQueryParam
 from app.modules.perf.review.service import ReviewService, SummaryService
 from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
+from langchain_core.tools import StructuredTool
 
 from .agents import register_perf_agents
 from .analytics import register_analytics_tools
-from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
+from .context import error_payload, fact
 from .context import facts_extractor as _facts_extractor
+from .context import ok_payload, resolve_scope, tool_auth
 from .contract import register_contract_tools
 from .evaluation import register_evaluation_tools
 from .memory_sources import register_perf_memory_sources
@@ -76,7 +76,11 @@ async def _query_periods(**kwargs) -> dict:
     try:
         async with async_db_session() as db:
             result = await PeriodService(tool_auth(), db).page(
-                1, data.limit, PeriodQueryParam(period_code=data.period_code, is_current=data.current_only)
+                1,
+                data.limit,
+                PeriodQueryParam(
+                    period_code=data.period_code, is_current=data.current_only
+                ),
             )
         return ok_payload(
             scope,
@@ -85,7 +89,9 @@ async def _query_periods(**kwargs) -> dict:
             facts=[fact("考核周期数量", "全部", result.total, "个")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_periods 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_periods 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -94,7 +100,9 @@ async def _query_org(**kwargs) -> dict:
     scope = resolve_scope()
     try:
         async with async_db_session() as db:
-            tree = await DeptService(tool_auth(), db).tree(DeptQueryParam(name=data.keyword, status=data.status))
+            tree = await DeptService(tool_auth(), db).tree(
+                DeptQueryParam(name=data.keyword, status=data.status)
+            )
         count = _count_tree(tree)
         return ok_payload(
             scope,
@@ -103,7 +111,9 @@ async def _query_org(**kwargs) -> dict:
             facts=[fact("组织部门数量", "全部", count, "个")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_org 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_org 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -115,7 +125,9 @@ async def _query_users(**kwargs) -> dict:
             result = await PerfUserService(tool_auth(), db).page(
                 1,
                 data.limit,
-                PerfUserQueryParam(name=data.keyword, dept_id=scope["dept_id"], status=data.status),
+                PerfUserQueryParam(
+                    name=data.keyword, dept_id=scope["dept_id"], status=data.status
+                ),
             )
         return ok_payload(
             scope,
@@ -124,7 +136,9 @@ async def _query_users(**kwargs) -> dict:
             facts=[fact("组织用户数量", "当前范围", result.total, "人")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_users 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_users 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -151,7 +165,9 @@ async def _query_indexes(**kwargs) -> dict:
             facts=[fact("指标数量", "当前范围", result.total, "个")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_indexes 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_indexes 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -164,11 +180,20 @@ async def _index_detail(**kwargs) -> dict:
         payload = _dump(item)
         facts = [
             fact("指标版本", payload.get("name", ""), payload.get("version", 0), "版"),
-            fact("指标历史使用次数", payload.get("name", ""), payload.get("usage_count", 0), "次"),
+            fact(
+                "指标历史使用次数",
+                payload.get("name", ""),
+                payload.get("usage_count", 0),
+                "次",
+            ),
         ]
-        return ok_payload(scope, {"item": payload}, source_table="biz_index_library", facts=facts)
+        return ok_payload(
+            scope, {"item": payload}, source_table="biz_index_library", facts=facts
+        )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_index_detail 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_index_detail 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -203,13 +228,19 @@ def _status_facts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             counts[status] = counts.get(status, 0) + 1
         for status, count in counts.items():
             if status:
-                facts.append(fact(f"{label}·{labels.get(status, status)}", "当前范围", count, "份"))
+                facts.append(
+                    fact(
+                        f"{label}·{labels.get(status, status)}", "当前范围", count, "份"
+                    )
+                )
     return facts
 
 
 async def _query_contracts(**kwargs) -> dict:
     data = ContractQueryInput(**kwargs)
-    scope = resolve_scope(dept_id=data.dept_id, period_id=data.period_id, period_code=data.period_code)
+    scope = resolve_scope(
+        dept_id=data.dept_id, period_id=data.period_id, period_code=data.period_code
+    )
     try:
         async with async_db_session() as db:
             result = await ContractService(tool_auth(), db).page(
@@ -236,7 +267,9 @@ async def _query_contracts(**kwargs) -> dict:
             facts=facts,
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_contracts 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_contracts 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -248,11 +281,20 @@ async def _contract_detail(**kwargs) -> dict:
             item = await ContractService(tool_auth(), db).detail(data.contract_id)
         payload = _dump(item)
         facts = [
-            fact("合约目标条数", payload.get("dept_name") or str(data.contract_id), payload.get("target_count", 0), "条"),
+            fact(
+                "合约目标条数",
+                payload.get("dept_name") or str(data.contract_id),
+                payload.get("target_count", 0),
+                "条",
+            ),
         ]
-        return ok_payload(scope, {"item": payload}, source_table="biz_contract", facts=facts)
+        return ok_payload(
+            scope, {"item": payload}, source_table="biz_contract", facts=facts
+        )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_contract_detail 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_contract_detail 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -262,7 +304,9 @@ async def _query_strategy(**kwargs) -> dict:
     try:
         async with async_db_session() as db:
             tree = await StrategyService(tool_auth(), db).tree(
-                StrategyTreeQueryParam(year=data.year, period=data.period, quarter=data.quarter)
+                StrategyTreeQueryParam(
+                    year=data.year, period=data.period, quarter=data.quarter
+                )
             )
         items = [_dump(item) for item in tree]
         return ok_payload(
@@ -272,7 +316,9 @@ async def _query_strategy(**kwargs) -> dict:
             facts=[fact("战略主题数量", "当前年度", len(items), "个")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_strategy 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_strategy 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -281,7 +327,9 @@ async def _query_reviews(**kwargs) -> dict:
     scope = resolve_scope(dept_id=data.dept_id, period_code=data.period_code)
     try:
         async with async_db_session() as db:
-            result = await ReviewService(tool_auth(), db).list_self_eval(scope["period_code"], scope["dept_id"])
+            result = await ReviewService(tool_auth(), db).list_self_eval(
+                scope["period_code"], scope["dept_id"]
+            )
         payload = _dump(result)
         groups = payload.get("groups") or []
         item_count = sum(len(group.get("items") or []) for group in groups)
@@ -289,10 +337,19 @@ async def _query_reviews(**kwargs) -> dict:
             scope,
             {"review": payload, "total": item_count},
             source_table="biz_perf_self_eval",
-            facts=[fact("自评指标数量", payload.get("dept_name") or "当前部门", item_count, "项")],
+            facts=[
+                fact(
+                    "自评指标数量",
+                    payload.get("dept_name") or "当前部门",
+                    item_count,
+                    "项",
+                )
+            ],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_reviews 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_reviews 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -316,7 +373,10 @@ async def _query_summary(**kwargs) -> dict:
         for item in items:
             subject = item.get("dept_name") or str(item.get("dept_id", ""))
             period = item.get("period_code") or scope["period_code"] or ""
-            for field, label in (("comprehensive_score", "综合得分"), ("final_score", "绩效最终得分")):
+            for field, label in (
+                ("comprehensive_score", "综合得分"),
+                ("final_score", "绩效最终得分"),
+            ):
                 value = item.get(field)
                 if value is not None:
                     facts.append(fact(label, subject, value, "分", period))
@@ -327,7 +387,9 @@ async def _query_summary(**kwargs) -> dict:
             facts=facts,
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_summary 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_summary 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -355,7 +417,9 @@ async def _query_inbox(**kwargs) -> dict:
             facts=[fact("待办/已办任务数量", data.kind, result.total, "条")],
         )
     except Exception as exc:
-        logger.warning(f"绩效工具失败 tool=perf_query_inbox 错误类型={type(exc).__name__}")
+        logger.warning(
+            f"绩效工具失败 tool=perf_query_inbox 错误类型={type(exc).__name__}"
+        )
         return error_payload(exc)
 
 
@@ -368,10 +432,15 @@ async def _workbench_brief() -> dict:
         facts = []
         for row in dashboard.kpis:
             if row.value is not None:
-                facts.append(fact(row.label, "工作台", round(row.value, 1), row.unit, period))
+                facts.append(
+                    fact(row.label, "工作台", round(row.value, 1), row.unit, period)
+                )
         return ok_payload(
-            resolve_scope(period_code=period), {"kpis": values}, source_table="dashboard",
-            facts=facts, answer=dashboard.brief,
+            resolve_scope(period_code=period),
+            {"kpis": values},
+            source_table="dashboard",
+            facts=facts,
+            answer=dashboard.brief,
         )
     except Exception as exc:
         return error_payload(exc)
@@ -455,7 +524,7 @@ _TOOL_DEFS: tuple[tuple[str, str, type, type, frozenset[str], Any, list[str]], .
     ),
     (
         "perf_query_strategy",
-        "只读查询战略主题/策略树；季度跟踪编辑范围仍按业务身份收口。",
+        "只读查询战略主题/策略树；季度监控编辑范围仍按业务身份收口。",
         StrategyQueryInput,
         PerfToolResult,
         frozenset({"module_perf:strategy:query"}),
@@ -502,7 +571,15 @@ _ENTITY_KEYS: dict[str, frozenset[str]] = {
 
 def register_perf_tools() -> None:
     """注册绩效只读工具与统一事实提取器；重复调用保持幂等。"""
-    for name, description, input_schema, output_schema, permissions, coroutine, tags in _TOOL_DEFS:
+    for (
+        name,
+        description,
+        input_schema,
+        output_schema,
+        permissions,
+        coroutine,
+        tags,
+    ) in _TOOL_DEFS:
         if TOOL_REGISTRY.get(name) is not None:
             continue
         tool = StructuredTool.from_function(

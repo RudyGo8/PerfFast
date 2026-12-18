@@ -60,10 +60,19 @@ interface EditorParams {
   level: EditorLevel;
   mode: EditorMode;
   record?: RecordNode | null;
+  /** 直接上级：一级策略为所属战略，二级策略为上级一级策略 */
   parentId?: number | null;
+  /** 二级策略独立新增时预填的所属战略（来自左侧树选中的战略） */
+  strategyId?: number | null;
+  /** 当前维护年度：战略新增默认年度与上级映射选项 */
+  year?: number | null;
 }
 
 interface EditorForm {
+  /** 一级策略所属战略；二级策略仅用于筛选上级一级策略 */
+  strategy_id?: number;
+  /** 二级策略所属一级策略 */
+  level1_id?: number;
   code?: string;
   name?: string;
   theme?: string;
@@ -118,7 +127,6 @@ const saving = ref(false);
 const level = ref<EditorLevel>("strategy");
 const mode = ref<EditorMode>("create");
 const record = ref<RecordNode | null>(null);
-const parentId = ref<number | null>(null);
 const formRef = ref<InstanceType<typeof FaForm> | null>(null);
 const formData = ref<EditorForm>({});
 
@@ -128,6 +136,8 @@ const usersLoading = ref(false);
 const indexesLoading = ref(false);
 let usersLoaded = false;
 let indexesLoaded = false;
+/** 当前年度完整战略 / 一级策略（上级映射下拉，不受列表筛选影响） */
+const parentTree = ref<PerfStrategyNode[]>([]);
 
 const levelLabel = computed(() => {
   const key =
@@ -140,11 +150,51 @@ const dialogTitle = computed(() => {
   return `${levelLabel.value} · ${action}`;
 });
 
-const formRules = computed(() => ({
-  name: [
-    { required: true, message: t("module_perf.strategy.manage.nameRequired"), trigger: "blur" },
-  ],
-}));
+const formRules = computed(() => {
+  const rules: Record<string, { required: boolean; message: string; trigger: string }[]> = {
+    name: [
+      {
+        required: true,
+        message: t("module_perf.strategy.manage.nameRequired"),
+        trigger: "blur",
+      },
+    ],
+  };
+  if (level.value !== "strategy") {
+    rules.strategy_id = [
+      {
+        required: true,
+        message: t("module_perf.strategy.manage.strategyRequired"),
+        trigger: "change",
+      },
+    ];
+  }
+  if (level.value === "level2") {
+    rules.level1_id = [
+      {
+        required: true,
+        message: t("module_perf.strategy.manage.level1Required"),
+        trigger: "change",
+      },
+    ];
+  }
+  return rules;
+});
+
+const optionLabel = (item: { name: string; code?: string | null }) =>
+  item.code ? `${item.name}（${item.code}）` : item.name;
+
+const strategySelectOptions = computed(() =>
+  parentTree.value.flatMap((item) =>
+    item.id == null ? [] : [{ value: item.id, label: optionLabel(item) }]
+  )
+);
+const level1SelectOptions = computed(() => {
+  const strategy = parentTree.value.find((item) => item.id === formData.value.strategy_id);
+  return (strategy?.children ?? []).flatMap((item) =>
+    item.id == null ? [] : [{ value: item.id, label: optionLabel(item) }]
+  );
+});
 
 const userSelectOptions = computed(() =>
   userOptions.value.map((item) => ({
@@ -243,6 +293,36 @@ const formItems = computed<FormItem[]>(() => {
       placeholder: t("module_perf.strategy.manage.namePlaceholder"),
     },
   });
+  const strategyItem: FormItem = {
+    key: "strategy_id",
+    label: t("module_perf.strategy.manage.strategy"),
+    type: "select",
+    span: 12,
+    props: {
+      options: strategySelectOptions.value,
+      filterable: true,
+      placeholder: t("module_perf.strategy.manage.selectPlaceholder"),
+      onChange: (value: number) => {
+        if (level.value !== "level2") return;
+        const children = parentTree.value.find((item) => item.id === value)?.children ?? [];
+        if (!children.some((item) => item.id === formData.value.level1_id)) {
+          formData.value.level1_id = undefined;
+        }
+      },
+    },
+  };
+  const level1Item: FormItem = {
+    key: "level1_id",
+    label: t("module_perf.strategy.manage.parentLevel1"),
+    type: "select",
+    span: 12,
+    props: {
+      options: level1SelectOptions.value,
+      filterable: true,
+      disabled: formData.value.strategy_id == null,
+      placeholder: t("module_perf.strategy.manage.selectPlaceholder"),
+    },
+  };
 
   if (level.value === "strategy") {
     return [
@@ -281,6 +361,7 @@ const formItems = computed<FormItem[]>(() => {
   }
   if (level.value === "level1") {
     return [
+      strategyItem,
       nameItem(500),
       codeItem,
       {
@@ -324,6 +405,8 @@ const formItems = computed<FormItem[]>(() => {
     ];
   }
   return [
+    strategyItem,
+    level1Item,
     nameItem(500),
     codeItem,
     {
@@ -389,11 +472,35 @@ async function ensureIndexes() {
   }
 }
 
-function open(params: EditorParams) {
+async function loadParentTree(year?: number | null) {
+  try {
+    const res = await PerfStrategyAPI.getTree({
+      year: year ?? undefined,
+      level: "strategy_level1",
+      include_inactive: true,
+    });
+    parentTree.value = res.data.data ?? [];
+  } catch {
+    parentTree.value = [];
+  }
+}
+
+/** 由一级策略反查所属战略（上级映射下拉联动） */
+function strategyOfLevel1(level1Id?: number | null) {
+  if (level1Id == null) return undefined;
+  return parentTree.value.find((item) =>
+    (item.children ?? []).some((child) => child.id === level1Id)
+  )?.id;
+}
+
+async function open(params: EditorParams) {
   level.value = params.level;
   mode.value = params.mode;
   record.value = params.record ?? null;
-  parentId.value = params.parentId ?? null;
+  if (params.level !== "strategy") {
+    parentTree.value = [];
+    await loadParentTree(params.year);
+  }
   formData.value = buildForm(params);
   visible.value = true;
   if (params.level === "level2") void ensureIndexes();
@@ -403,12 +510,27 @@ function open(params: EditorParams) {
 function buildForm(params: EditorParams): EditorForm {
   const row = (params.record ?? {}) as Record<string, any>;
   const depts = (row.depts ?? []) as { dept_id: number; relation: string }[];
+  const isCreate = params.mode === "create";
+  const strategyId =
+    params.level === "level1"
+      ? isCreate
+        ? (params.parentId ?? undefined)
+        : row.strategy_id
+      : params.level === "level2"
+        ? isCreate
+          ? (params.strategyId ?? strategyOfLevel1(params.parentId))
+          : strategyOfLevel1(row.level1_id)
+        : undefined;
+  const level1Id =
+    params.level === "level2" ? (isCreate ? params.parentId : row.level1_id) : undefined;
   return {
+    strategy_id: strategyId ?? undefined,
+    level1_id: level1Id ?? undefined,
     code: row.code ?? undefined,
     name: row.name ?? undefined,
     theme: row.theme ?? undefined,
     overview: row.overview ?? undefined,
-    year: row.year ?? undefined,
+    year: params.level === "strategy" ? (row.year ?? params.year ?? undefined) : undefined,
     leader_id: row.leader_id ?? undefined,
     owner_id: row.owner_id ?? undefined,
     sort_order: row.sort_order ?? 0,
@@ -446,17 +568,19 @@ async function handleSubmit() {
     } else if (level.value === "level1") {
       const payload: PerfStrategyL1Save = {
         ...formData.value,
-        strategy_id: mode.value === "create" ? Number(parentId.value) : undefined,
+        strategy_id: formData.value.strategy_id,
         owner_id: formData.value.owner_id ?? null,
         leader_id: formData.value.leader_id ?? null,
       };
       if (mode.value === "create") await PerfStrategyAPI.createL1(payload);
       else await PerfStrategyAPI.updateL1(Number(record.value?.id), payload);
     } else {
+      const rest = { ...formData.value };
+      delete rest.strategy_id;
       const payload: PerfStrategyL2Save = {
-        ...formData.value,
-        level1_id: mode.value === "create" ? Number(parentId.value) : undefined,
-        index_id: formData.value.index_id ?? null,
+        ...rest,
+        level1_id: rest.level1_id,
+        index_id: rest.index_id ?? null,
       };
       if (mode.value === "create") await PerfStrategyAPI.createL2(payload);
       else await PerfStrategyAPI.updateL2(Number(record.value?.id), payload);

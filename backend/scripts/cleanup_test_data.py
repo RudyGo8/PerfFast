@@ -28,12 +28,11 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 
+from app.common.enums import EnvironmentEnum
+from app.config.setting import settings
 from redis.asyncio import Redis
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-
-from app.common.enums import EnvironmentEnum
-from app.config.setting import settings
 
 TEST_PERIOD_NAME = "合约测试周期-%"
 TEST_DEPT_NAME = "合约测试部门-%"
@@ -79,7 +78,9 @@ class Plan:
         return self.dept_ids + self.legacy_dept_ids
 
 
-async def _fetch(conn: AsyncConnection, sql: str, **params: object) -> list[tuple[int, str]]:
+async def _fetch(
+    conn: AsyncConnection, sql: str, **params: object
+) -> list[tuple[int, str]]:
     """执行只读查询，返回 (主键, 展示文本)。空列表由 SQLAlchemy 展开为 IN (NULL)。"""
     stmt = text(sql)
     for name, value in params.items():
@@ -165,9 +166,17 @@ async def build_plan(conn: AsyncConnection, *, include_legacy: bool) -> Plan:
         """,
     )
     strategy_ids = [row[0] for row in strategy_rows]
-    l1_rows = await _fetch(conn, "SELECT id, name FROM biz_strategy_l1 WHERE strategy_id IN :ids ORDER BY id", ids=strategy_ids)
+    l1_rows = await _fetch(
+        conn,
+        "SELECT id, name FROM biz_strategy_l1 WHERE strategy_id IN :ids ORDER BY id",
+        ids=strategy_ids,
+    )
     l1_ids = [row[0] for row in l1_rows]
-    l2_rows = await _fetch(conn, "SELECT id, name FROM biz_strategy_l2 WHERE level1_id IN :ids ORDER BY id", ids=l1_ids)
+    l2_rows = await _fetch(
+        conn,
+        "SELECT id, name FROM biz_strategy_l2 WHERE level1_id IN :ids ORDER BY id",
+        ids=l1_ids,
+    )
     l2_ids = [row[0] for row in l2_rows]
     tracking_rows = await _fetch(
         conn,
@@ -318,41 +327,201 @@ async def build_plan(conn: AsyncConnection, *, include_legacy: bool) -> Plan:
     )
 
     batches = [
-        Batch("工作流通知", "测试审批实例 outbox 事件的通知", notification_rows, "DELETE FROM biz_workflow_notification WHERE outbox_id IN :ids"),
-        Batch("工作流 Outbox", "测试审批实例产生的事件", outbox_rows, "DELETE FROM biz_workflow_outbox WHERE id IN :ids"),
-        Batch("审批日志", "测试审批实例的操作日志", log_rows, "DELETE FROM biz_approval_log WHERE id IN :ids"),
-        Batch("工作流任务", "测试审批实例的任务", task_rows, "DELETE FROM biz_workflow_task WHERE id IN :ids"),
-        Batch("审批节点", "测试审批实例的节点", node_rows, "DELETE FROM biz_approval_node WHERE id IN :ids"),
-        Batch("审批实例", "归属测试合约 / 指标申请 / ZZFLOW 遗留实例", instance_rows, "DELETE FROM biz_approval_instance WHERE id IN :ids"),
-        Batch("合约审批记录", "测试合约的审批流水", contract_approval_rows, "DELETE FROM biz_contract_approval WHERE id IN :ids"),
-        Batch("合约版本", "测试合约的冻结版本", contract_version_rows, "DELETE FROM biz_contract_version WHERE id IN :ids"),
-        Batch("合约跟踪", "测试合约的季度跟踪", contract_tracking_rows, "DELETE FROM biz_contract_tracking WHERE id IN :ids"),
-        Batch("合约目标", "测试合约的目标明细", contract_target_rows, "DELETE FROM biz_contract_target WHERE id IN :ids"),
-        Batch("经营合约", "测试周期/测试部门/P5.2 验收合约", contract_rows, "DELETE FROM biz_contract WHERE id IN :ids"),
-        Batch("数据需求指标", "P62 验收需求的指标引用", demand_index_rows, "DELETE FROM biz_data_demand_index WHERE id IN :ids"),
-        Batch("数据需求部门", "P62 验收需求的部门引用", demand_dept_rows, "DELETE FROM biz_data_demand_dept WHERE id IN :ids"),
-        Batch("数据需求", "P62 验收数据需求", demand_rows, "DELETE FROM biz_data_demand WHERE id IN :ids"),
-        Batch("考核排期", "P62 验收排期任务", schedule_rows, "DELETE FROM biz_schedule WHERE id IN :ids"),
-        Batch("绩效汇总快照", "测试部门的汇总快照", snapshot_rows, "DELETE FROM biz_perf_summary_snapshot WHERE id IN :ids"),
-        Batch("绩效汇总", "测试部门/测试周期的汇总行", summary_rows, "DELETE FROM biz_perf_summary WHERE id IN :ids"),
-        Batch("战略跟踪版本", "测试战略跟踪的历史版本", revision_rows, "DELETE FROM biz_strategy_tracking_revision WHERE id IN :ids"),
-        Batch("战略跟踪", "测试战略的季度跟踪", tracking_rows, "DELETE FROM biz_strategy_l1_tracking WHERE id IN :ids"),
-        Batch("战略部门映射", "测试二级策略的部门映射", map_rows, "DELETE FROM biz_strategy_l2_dept_map WHERE id IN :ids"),
-        Batch("二级策略", "测试战略的二级策略", l2_rows, "DELETE FROM biz_strategy_l2 WHERE id IN :ids"),
-        Batch("一级策略", "测试战略的一级策略", l1_rows, "DELETE FROM biz_strategy_l1 WHERE id IN :ids"),
-        Batch("战略主题", "测试战略主题", strategy_rows, "DELETE FROM biz_strategy WHERE id IN :ids"),
-        Batch("指标库版本", "测试指标库的版本快照", library_version_rows, "DELETE FROM biz_index_library_version WHERE id IN :ids"),
-        Batch("指标库部门", "测试指标库的推荐部门", library_dept_rows, "DELETE FROM biz_index_library_dept WHERE id IN :ids"),
-        Batch("指标申请", "API/P26/回归/test 指标申请单", change_rows, "DELETE FROM biz_index_change WHERE id IN :ids"),
-        Batch("指标库", "库指标-T / P26 / 回归 / test 指标", library_rows, "DELETE FROM biz_index_library WHERE id IN :ids"),
-        Batch("部门属性", "测试部门的业务画像", profile_rows, "DELETE FROM biz_dept_profile WHERE id IN :ids"),
-        Batch("部门", "合约测试部门 / DTEST 回归部门", dept_rows, "DELETE FROM sys_dept WHERE id IN :ids"),
-        Batch("考核周期", "合约测试周期-T…", period_rows, "DELETE FROM biz_period WHERE id IN :ids"),
+        Batch(
+            "工作流通知",
+            "测试审批实例 outbox 事件的通知",
+            notification_rows,
+            "DELETE FROM biz_workflow_notification WHERE outbox_id IN :ids",
+        ),
+        Batch(
+            "工作流 Outbox",
+            "测试审批实例产生的事件",
+            outbox_rows,
+            "DELETE FROM biz_workflow_outbox WHERE id IN :ids",
+        ),
+        Batch(
+            "审批日志",
+            "测试审批实例的操作日志",
+            log_rows,
+            "DELETE FROM biz_approval_log WHERE id IN :ids",
+        ),
+        Batch(
+            "工作流任务",
+            "测试审批实例的任务",
+            task_rows,
+            "DELETE FROM biz_workflow_task WHERE id IN :ids",
+        ),
+        Batch(
+            "审批节点",
+            "测试审批实例的节点",
+            node_rows,
+            "DELETE FROM biz_approval_node WHERE id IN :ids",
+        ),
+        Batch(
+            "审批实例",
+            "归属测试合约 / 指标申请 / ZZFLOW 遗留实例",
+            instance_rows,
+            "DELETE FROM biz_approval_instance WHERE id IN :ids",
+        ),
+        Batch(
+            "合约审批记录",
+            "测试合约的审批流水",
+            contract_approval_rows,
+            "DELETE FROM biz_contract_approval WHERE id IN :ids",
+        ),
+        Batch(
+            "合约版本",
+            "测试合约的冻结版本",
+            contract_version_rows,
+            "DELETE FROM biz_contract_version WHERE id IN :ids",
+        ),
+        Batch(
+            "合约跟踪",
+            "测试合约的季度监控",
+            contract_tracking_rows,
+            "DELETE FROM biz_contract_tracking WHERE id IN :ids",
+        ),
+        Batch(
+            "合约目标",
+            "测试合约的目标明细",
+            contract_target_rows,
+            "DELETE FROM biz_contract_target WHERE id IN :ids",
+        ),
+        Batch(
+            "经营合约",
+            "测试周期/测试部门/P5.2 验收合约",
+            contract_rows,
+            "DELETE FROM biz_contract WHERE id IN :ids",
+        ),
+        Batch(
+            "数据需求指标",
+            "P62 验收需求的指标引用",
+            demand_index_rows,
+            "DELETE FROM biz_data_demand_index WHERE id IN :ids",
+        ),
+        Batch(
+            "数据需求部门",
+            "P62 验收需求的部门引用",
+            demand_dept_rows,
+            "DELETE FROM biz_data_demand_dept WHERE id IN :ids",
+        ),
+        Batch(
+            "数据需求",
+            "P62 验收数据需求",
+            demand_rows,
+            "DELETE FROM biz_data_demand WHERE id IN :ids",
+        ),
+        Batch(
+            "考核排期",
+            "P62 验收排期任务",
+            schedule_rows,
+            "DELETE FROM biz_schedule WHERE id IN :ids",
+        ),
+        Batch(
+            "绩效汇总快照",
+            "测试部门的汇总快照",
+            snapshot_rows,
+            "DELETE FROM biz_perf_summary_snapshot WHERE id IN :ids",
+        ),
+        Batch(
+            "绩效汇总",
+            "测试部门/测试周期的汇总行",
+            summary_rows,
+            "DELETE FROM biz_perf_summary WHERE id IN :ids",
+        ),
+        Batch(
+            "战略跟踪版本",
+            "测试战略跟踪的历史版本",
+            revision_rows,
+            "DELETE FROM biz_strategy_tracking_revision WHERE id IN :ids",
+        ),
+        Batch(
+            "战略跟踪",
+            "测试战略的季度监控",
+            tracking_rows,
+            "DELETE FROM biz_strategy_l1_tracking WHERE id IN :ids",
+        ),
+        Batch(
+            "战略部门映射",
+            "测试二级策略的部门映射",
+            map_rows,
+            "DELETE FROM biz_strategy_l2_dept_map WHERE id IN :ids",
+        ),
+        Batch(
+            "二级策略",
+            "测试战略的二级策略",
+            l2_rows,
+            "DELETE FROM biz_strategy_l2 WHERE id IN :ids",
+        ),
+        Batch(
+            "一级策略",
+            "测试战略的一级策略",
+            l1_rows,
+            "DELETE FROM biz_strategy_l1 WHERE id IN :ids",
+        ),
+        Batch(
+            "战略主题",
+            "测试战略主题",
+            strategy_rows,
+            "DELETE FROM biz_strategy WHERE id IN :ids",
+        ),
+        Batch(
+            "指标库版本",
+            "测试指标库的版本快照",
+            library_version_rows,
+            "DELETE FROM biz_index_library_version WHERE id IN :ids",
+        ),
+        Batch(
+            "指标库部门",
+            "测试指标库的推荐部门",
+            library_dept_rows,
+            "DELETE FROM biz_index_library_dept WHERE id IN :ids",
+        ),
+        Batch(
+            "指标申请",
+            "API/P26/回归/test 指标申请单",
+            change_rows,
+            "DELETE FROM biz_index_change WHERE id IN :ids",
+        ),
+        Batch(
+            "指标库",
+            "库指标-T / P26 / 回归 / test 指标",
+            library_rows,
+            "DELETE FROM biz_index_library WHERE id IN :ids",
+        ),
+        Batch(
+            "部门属性",
+            "测试部门的业务画像",
+            profile_rows,
+            "DELETE FROM biz_dept_profile WHERE id IN :ids",
+        ),
+        Batch(
+            "部门",
+            "合约测试部门 / DTEST 回归部门",
+            dept_rows,
+            "DELETE FROM sys_dept WHERE id IN :ids",
+        ),
+        Batch(
+            "考核周期",
+            "合约测试周期-T…",
+            period_rows,
+            "DELETE FROM biz_period WHERE id IN :ids",
+        ),
     ]
     if include_legacy:
         batches[27:27] = [
-            Batch("遗留部门属性", "2026-10-27 软删除测试部门的业务画像", legacy_profile_rows, "DELETE FROM biz_dept_profile WHERE id IN :ids"),
-            Batch("遗留部门", "2026-10-27 软删除测试部门", legacy_dept_rows, "DELETE FROM sys_dept WHERE id IN :ids"),
+            Batch(
+                "遗留部门属性",
+                "2026-10-27 软删除测试部门的业务画像",
+                legacy_profile_rows,
+                "DELETE FROM biz_dept_profile WHERE id IN :ids",
+            ),
+            Batch(
+                "遗留部门",
+                "2026-10-27 软删除测试部门",
+                legacy_dept_rows,
+                "DELETE FROM sys_dept WHERE id IN :ids",
+            ),
         ]
 
     return Plan(
@@ -373,11 +542,27 @@ async def build_plan(conn: AsyncConnection, *, include_legacy: bool) -> Plan:
 def protected_checks(plan: Plan) -> list[tuple[str, str, list[int] | None]]:
     dept_ids = plan.all_dept_ids
     return [
-        ("正式考核周期", "SELECT count(*) FROM biz_period WHERE id NOT IN :ids", plan.period_ids),
+        (
+            "正式考核周期",
+            "SELECT count(*) FROM biz_period WHERE id NOT IN :ids",
+            plan.period_ids,
+        ),
         ("正式部门", "SELECT count(*) FROM sys_dept WHERE id NOT IN :ids", dept_ids),
-        ("正式经营合约", "SELECT count(*) FROM biz_contract WHERE id NOT IN :ids", plan.contract_ids),
-        ("正式指标库", "SELECT count(*) FROM biz_index_library WHERE id NOT IN :ids", plan.library_ids),
-        ("正式绩效汇总", "SELECT count(*) FROM biz_perf_summary WHERE id NOT IN :ids", plan.summary_ids),
+        (
+            "正式经营合约",
+            "SELECT count(*) FROM biz_contract WHERE id NOT IN :ids",
+            plan.contract_ids,
+        ),
+        (
+            "正式指标库",
+            "SELECT count(*) FROM biz_index_library WHERE id NOT IN :ids",
+            plan.library_ids,
+        ),
+        (
+            "正式绩效汇总",
+            "SELECT count(*) FROM biz_perf_summary WHERE id NOT IN :ids",
+            plan.summary_ids,
+        ),
         ("工作流定义", "SELECT count(*) FROM biz_workflow_definition", None),
         ("工作流版本", "SELECT count(*) FROM biz_workflow_version", None),
         ("角色", "SELECT count(*) FROM sys_role", None),
@@ -388,16 +573,23 @@ def protected_checks(plan: Plan) -> list[tuple[str, str, list[int] | None]]:
 
 
 async def protected_counts(conn: AsyncConnection, plan: Plan) -> dict[str, int]:
-    return {label: await _scalar(conn, sql, ids) for label, sql, ids in protected_checks(plan)}
+    return {
+        label: await _scalar(conn, sql, ids)
+        for label, sql, ids in protected_checks(plan)
+    }
 
 
 def print_plan(plan: Plan, *, execute: bool, include_legacy: bool) -> None:
-    print(f"数据库: {settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}")
+    print(
+        f"数据库: {settings.DATABASE_TYPE} {settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{settings.DATABASE_NAME}"
+    )
     print(f"环境: {settings.ENVIRONMENT.value}")
     print(f"模式: {'EXECUTE' if execute else 'DRY-RUN'}")
     print("-" * 100)
     for index, batch in enumerate(plan.batches, start=1):
-        print(f"[{index:02d}] {batch.label:<10} {len(batch.rows):>4} 条    依据: {batch.basis}")
+        print(
+            f"[{index:02d}] {batch.label:<10} {len(batch.rows):>4} 条    依据: {batch.basis}"
+        )
         for row_id, label in batch.rows[:5]:
             print(f"       - {row_id}: {label}")
         if len(batch.rows) > 5:
@@ -405,7 +597,9 @@ def print_plan(plan: Plan, *, execute: bool, include_legacy: bool) -> None:
     print("-" * 100)
     print(f"合计待删除: {plan.total} 行 / {len(plan.batches)} 类")
     if not include_legacy and plan.legacy_dept_rows:
-        print(f"可选未选中: 历史软删除测试部门 {len(plan.legacy_dept_rows)} 个、部门属性 {len(plan.legacy_profile_rows)} 行（加 --include-legacy 清理）")
+        print(
+            f"可选未选中: 历史软删除测试部门 {len(plan.legacy_dept_rows)} 个、部门属性 {len(plan.legacy_profile_rows)} 行（加 --include-legacy 清理）"
+        )
 
 
 async def redis_report(*, execute: bool, period_codes: list[str]) -> None:
@@ -414,11 +608,15 @@ async def redis_report(*, execute: bool, period_codes: list[str]) -> None:
     try:
         keys = [key async for key in client.scan_iter(count=500)]
         prefixes = Counter(key.split(":", 1)[0] for key in keys)
-        print(f"Redis db={settings.REDIS_DB_NAME}: {len(keys)} 键，前缀 {dict(prefixes)}")
+        print(
+            f"Redis db={settings.REDIS_DB_NAME}: {len(keys)} 键，前缀 {dict(prefixes)}"
+        )
         matched = set()
         for code in period_codes:
             async for key in client.scan_iter(match=f"*{code}*", count=500):
-                if not key.startswith(("user_session:", "access_token:", "refresh_token:")):
+                if not key.startswith(
+                    ("user_session:", "access_token:", "refresh_token:")
+                ):
                     matched.add(key)
         if not matched:
             print("Redis: 未发现测试数据缓存键，未删除任何键（禁止 FLUSHALL）。")
@@ -473,12 +671,20 @@ async def run(args: argparse.Namespace) -> int:
                 deleted[batch.label] = await _delete(conn, batch.delete_sql, batch.ids)
 
             after = await protected_counts(conn, plan)
-            changed = {label: (before[label], after[label]) for label in before if before[label] != after[label]}
+            changed = {
+                label: (before[label], after[label])
+                for label in before
+                if before[label] != after[label]
+            }
             if changed:
                 raise RuntimeError(f"保护数据计数发生变化，事务回滚: {changed}")
 
             remaining = await build_plan(conn, include_legacy=args.include_legacy)
-            leftover = [(batch.label, len(batch.rows)) for batch in remaining.batches if batch.rows]
+            leftover = [
+                (batch.label, len(batch.rows))
+                for batch in remaining.batches
+                if batch.rows
+            ]
             if leftover:
                 raise RuntimeError(f"清理后仍有测试数据，事务回滚: {leftover}")
 
@@ -496,11 +702,19 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="清理开发库中的 E2E / 后端回归测试数据")
+    parser = argparse.ArgumentParser(
+        description="清理开发库中的 E2E / 后端回归测试数据"
+    )
     parser.add_argument("--dry-run", action="store_true", help="只读扫描（默认行为）")
     parser.add_argument("--execute", action="store_true", help="在单个事务中执行删除")
-    parser.add_argument("--yes", action="store_true", help="配合 --execute 跳过交互确认")
-    parser.add_argument("--include-legacy", action="store_true", help="同时清理 2026-10-27 遗留的软删除测试部门")
+    parser.add_argument(
+        "--yes", action="store_true", help="配合 --execute 跳过交互确认"
+    )
+    parser.add_argument(
+        "--include-legacy",
+        action="store_true",
+        help="同时清理 2026-10-27 遗留的软删除测试部门",
+    )
     args = parser.parse_args()
     if args.dry_run and args.execute:
         parser.error("--dry-run 与 --execute 不能同时使用")

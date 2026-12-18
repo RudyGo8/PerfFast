@@ -80,7 +80,7 @@ async def mapping_db():
 def mapping_row(department="组甲", **fields):
     return MappingRow.model_validate(
         {
-            "type": "业务",
+            "type": "经营体",
             "system": "运营",
             "department": department,
             "bp": "",
@@ -164,7 +164,7 @@ async def test_period_mapping_grants_reach_hrbp_and_party_a(mapping_db):
     rows = [
         MappingRow.model_validate(
             {
-                "type": "业务", "system": "运营", "department": "组甲", "bp": "业务主管",
+                "type": "经营体", "system": "运营", "department": "组甲", "bp": "业务主管",
                 "dept_head": "", "dept_head_employee_no": "", "emt": "", "contract_party_a": "业务主管",
                 "identities": {"hrbp": "ou_verified", "contract_party_a": "ou_verified"},
             }

@@ -53,9 +53,10 @@ async def get_perf_user_detail_controller(
     auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:user:query"]))],
     db: Annotated[AsyncSession, Depends(db_getter)],
     id: Annotated[int, Path(description="用户ID", ge=1)],
+    period_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> JSONResponse:
     """用户详情，含全局授予与带部门作用域的角色授予明细。"""
-    result_dict: PerfUserDetailOutSchema = await PerfUserService(auth, db).detail(id=id)
+    result_dict: PerfUserDetailOutSchema = await PerfUserService(auth, db).detail(id=id, period_id=period_id)
     return SuccessResponse(data=result_dict, msg="获取用户详情成功")
 
 

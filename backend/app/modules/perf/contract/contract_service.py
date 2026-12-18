@@ -79,6 +79,8 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SIGN,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
+    ALL_INDEX_TYPES,
+    ORG_INDEX_TYPES,
     INDEX_TYPE_FINANCE,
     INDEX_TYPE_STRATEGY,
     INDEX_TYPE_TEAM,
@@ -106,6 +108,8 @@ from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index.schema import IndexQueryParam
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
+from app.modules.perf.org_mapping.model import PeriodOrgMappingModel
+from app.modules.perf.org_mapping.schema import MappingRow
 from app.modules.perf.org.scope import department_authorization, get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, roles_for_department, writable_index_types
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
 from app.modules.perf.period.model import PeriodModel
@@ -391,6 +395,37 @@ class ContractService:
     def __init__(self, auth: AuthSchema, db: AsyncSession) -> None:
         self.auth = auth
         self.db = db
+        self._org_maps: dict[int | None, dict[int, str]] = {}
+
+    async def _finance_only(self) -> bool:
+        return not has_admin_privilege(self.auth) and ROLE_FINANCE in await get_user_role_codes(self.auth, self.db)
+
+    async def _org_map(self, period_id: int | None) -> dict[int, str]:
+        """有周期映射时以完整名单为准，旧周期沿用部门画像。"""
+        if period_id not in self._org_maps:
+            stmt = select(PeriodOrgMappingModel.dept_id, PeriodOrgMappingModel.source)
+            if period_id is None:
+                stmt = stmt.join(PeriodModel).where(PeriodModel.is_current.is_(True))
+            else:
+                stmt = stmt.where(PeriodOrgMappingModel.period_id == period_id)
+            self._org_maps[period_id] = {
+                dept: MappingRow.normalize_type(source.get("type") or "")
+                for dept, source in await self.db.execute(stmt)
+            }
+        return self._org_maps[period_id]
+
+    async def _org_type(self, dept_id: int, period_id: int | None) -> str:
+        mapping = await self._org_map(period_id)
+        if mapping:
+            return mapping.get(dept_id, "")
+        profile = await self._profile(dept_id)
+        return MappingRow.normalize_type(profile.dept_type or "") if profile else ""
+
+    async def _visible_types(self, dept_id: int, period_id: int | None) -> frozenset[str]:
+        org_type = await self._org_type(dept_id, period_id)
+        if await self._finance_only():
+            return frozenset({INDEX_TYPE_FINANCE}) if org_type == "经营体" else frozenset()
+        return ORG_INDEX_TYPES.get(org_type, frozenset(ALL_INDEX_TYPES))
 
     # ==================== 查询：列表 / 详情 / 选项 ====================
 
@@ -608,13 +643,13 @@ class ContractService:
         await self._assert_visible(contract)
         return await self._to_detail(contract)
 
-    async def options(self) -> ContractOptionsOutSchema:
+    async def options(self, period_id: int | None = None) -> ContractOptionsOutSchema:
         """目标制定页选项：全部周期 + 当前用户可写的考核部门 + 取数源候选部门。"""
         period_rows = (await self.db.execute(select(PeriodModel).order_by(PeriodModel.period_code.asc()))).scalars().all()
         periods = [self._period_option(period) for period in period_rows]
         return ContractOptionsOutSchema(
             periods=periods,
-            depts=await self._dept_options(),
+            depts=await self._dept_options(period_id),
             source_depts=await self._source_dept_names(),
         )
 
@@ -639,6 +674,8 @@ class ContractService:
         """战略承接选项：部门对应的 active 二级策略（旧库 dept_id 全空，按展示名称精确匹配）。"""
         dept = await self._get_dept(dept_id)
         await self._assert_dept_readable(dept.id, period_id)
+        if INDEX_TYPE_STRATEGY not in await self._visible_types(dept_id, period_id):
+            return []
         return [
             ContractStrategyOptionSchema(
                 id=strategy.id,
@@ -668,6 +705,9 @@ class ContractService:
         if dept_id is not None:
             await self._assert_dept_readable(dept_id, period_id)
         write_types = await self._index_write_types(dept_id, period_id)
+        if dept_id is not None:
+            visible = await self._visible_types(dept_id, period_id)
+            write_types = visible if write_types is None else visible & write_types
         if index_type and write_types is not None and index_type not in write_types:
             raise CustomException(msg=f"当前身份只能选择{'、'.join(sorted(write_types))}", code=RET.FORBIDDEN.code)
         page = await IndexLibraryService(self.auth, self.db).page(
@@ -710,6 +750,9 @@ class ContractService:
             contract = await self._find_contract(dept_id=dept_id, period_id=period_id)
         field_permissions = await self._target_field_levels(dept_id, period_id)
         write_types = await self._index_write_types(dept_id, period_id)
+        visible = await self._visible_types(dept_id, period_id)
+        if write_types is not None:
+            write_types &= visible
         policy = sorted(write_types) if write_types is not None else None
         can_edit, can_submit = await self._capabilities(
             dept_id=dept_id,
@@ -719,6 +762,11 @@ class ContractService:
         )
         # 能否「提交给乙方」：财务/人力BP/战略管理在可编辑状态下提交本人负责的部分；
         # 能直接提交审批的身份（乙方本人/运营）不再显示第二个提交按钮。
+        can_edit = can_edit and write_types != frozenset()
+        ready = {k: v for k, v in self._section_ready(contract).items() if CONTRACT_SECTION_TYPES[k] & visible}
+        option = await self._dept_option(dept_id)
+        if option:
+            option.dept_type = await self._org_type(dept_id, period_id)
         can_submit_section = can_edit and not can_submit and bool(await self._section_keys(dept_id, period_id))
         if contract is not None:
             detail = await self._to_detail(contract)
@@ -730,8 +778,9 @@ class ContractService:
                 can_edit=can_edit,
                 can_submit=can_submit,
                 can_submit_section=can_submit_section,
-                section_ready=self._section_ready(contract),
-                dept=await self._dept_option(dept_id),
+                section_ready=ready,
+            visible_index_types=sorted(visible),
+                dept=option,
                 period=self._period_option(period),
             )
         return ContractTargetSheetOutSchema(
@@ -742,8 +791,9 @@ class ContractService:
             can_edit=can_edit,
             can_submit=can_submit,
             can_submit_section=can_submit_section,
-            section_ready=self._section_ready(None),
-            dept=await self._dept_option(dept.id),
+            section_ready=ready,
+            visible_index_types=sorted(visible),
+            dept=option,
             period=self._period_option(period),
         )
 
@@ -780,6 +830,8 @@ class ContractService:
                 version_no=contract.version_no,
                 snapshot_origin="live",
             )
+        if await self._finance_only():
+            out.targets = [target for target in out.targets if target.index_type == INDEX_TYPE_FINANCE]
         out.targets = [mask_hidden_fields(target, levels, TARGET_FIELD_ALIASES) for target in out.targets]
         return out
 
@@ -803,6 +855,9 @@ class ContractService:
         ).scalars().all()
         levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         snapshots = [self._masked_snapshot(row.snapshot, levels) for row in rows]
+        if await self._finance_only():
+            for snapshot in snapshots:
+                snapshot["targets"] = [t for t in snapshot["targets"] if t.get("index_type") == INDEX_TYPE_FINANCE]
         # rows 为新→旧；同一轮遍历中当前行的“上一版本”是它后面最近的一条带旧版本号记录
         result: list[ContractVersionOutSchema] = []
         for index, row in enumerate(rows):
@@ -1121,6 +1176,7 @@ class ContractService:
 
         existing = [] if created else await self._targets(contract.id)
         before = None if created else self._contract_snapshot(contract, existing)
+        contract.dept_type = await self._org_type(dept.id, period.id)
         targets = await self._sync_targets(contract=contract, items=data.targets, existing_rows=existing)
         # 再次保存 = 撤回自己「提交给乙方」的完成标记，乙方看到的就是「编制中」
         for key in await self._section_keys(dept.id, period.id):
@@ -1215,6 +1271,9 @@ class ContractService:
         if contract.approval_status not in EDITABLE_STATUSES:
             raise CustomException(msg="仅草稿或已驳回状态的合约可提交", code=RET.CONFLICT.code)
         targets = await self._ensure_strategy_targets(contract)
+        visible = await self._visible_types(contract.dept_id, contract.period_id)
+        if any(row.index_type not in visible for row in targets):
+            raise CustomException(msg="组织类型已变化，请重新保存合约后再提交", code=RET.CONFLICT.code)
         if not targets:
             raise CustomException(msg="至少需要 1 个指标才能提交", code=RET.PARAMERR.code)
         if not all((contract.emt_id, contract.party_a_id, contract.party_b_id)):
@@ -1985,6 +2044,8 @@ class ContractService:
         `existing_rows` 传入时复用调用方已加载的目标行，避免同一次保存重复查询。
         """
         rows = existing_rows if existing_rows is not None else await self._targets(contract.id)
+        if INDEX_TYPE_STRATEGY not in await self._visible_types(contract.dept_id, contract.period_id):
+            return rows
         existing_keys = {row.strategy_level2_id for row in rows if row.source == SOURCE_STRATEGY}
         dept = await self._get_dept(contract.dept_id)
         # 临时序号从现有最小序号之下顺延：上一次补齐的战略行若尚未重新编号（仍是 -900001…），
@@ -2035,6 +2096,10 @@ class ContractService:
         返回同步后的目标行（已按 seq 排序），调用方直接复用，不再回查一次。
         """
         existing_rows = await self._ensure_strategy_targets(contract, existing_rows)
+        visible = await self._visible_types(contract.dept_id, contract.period_id)
+        finance = await self._finance_only()
+        if finance:
+            existing_rows.sort(key=lambda row: row.seq)
         by_id = {row.id: row for row in existing_rows}
         by_uuid = {row.uuid: row for row in existing_rows}
         # 战略/指标库引用一次性预加载，循环内只做字典查找（原先每个新行各查一次）
@@ -2074,6 +2139,8 @@ class ContractService:
             elif item.source == SOURCE_STRATEGY and item.strategy_level2_id:
                 row = by_strategy.get(strategy_key)
 
+            if row is not None and row.index_type not in visible:
+                raise CustomException(msg="无权维护该指标", code=RET.FORBIDDEN.code)
             if row is not None:
                 if strategy_source and row.strategy_level2_id in (str(strategy_source.id), strategy_source.uuid):
                     item = item.model_copy(update={"strategy_level2_id": row.strategy_level2_id})
@@ -2124,12 +2191,21 @@ class ContractService:
                 self.db.add(row)
             plan.append(row)
 
+        if any(row.index_type not in visible for row in plan):
+            raise CustomException(msg="指标类型不适用于当前组织或身份", code=RET.FORBIDDEN.code)
+
         # 入参里没出现的战略行保留并排在末尾，其余未匹配行删除
         deleted: set[int] = set()
         for row in existing_rows:
             if row.id in matched:
                 continue
-            if row.source == SOURCE_STRATEGY:
+            if finance and row.index_type != INDEX_TYPE_FINANCE:
+                continue
+            if row.index_type not in visible:
+                if write_types is not None:
+                    plan.append(row)
+                    continue
+            elif row.source == SOURCE_STRATEGY:
                 plan.append(row)
                 continue
             if write_types is not None:
@@ -2141,6 +2217,10 @@ class ContractService:
             deleted.add(row.id)
             await self.db.delete(row)
 
+        if finance:
+            # 财务只回传自己的行，其他行和原始顺序保持不变。
+            plan = [*existing_rows, *(row for row in plan if row.id not in matched)]
+
         # 先挪到负数临时序号，再统一编号，规避唯一键 (contract_id, seq) 的中途冲突
         for row in existing_rows:
             if row.id is not None and row.id not in deleted:
@@ -2151,7 +2231,8 @@ class ContractService:
         await self.db.flush()
 
         # G6 第一道闸：权重齐备时必须 = 100
-        self._check_weight_total(_weight_values(plan), require_complete=False)
+        if not finance:
+            self._check_weight_total(_weight_values(plan), require_complete=False)
         return plan
 
     async def _preload_target_sources(
@@ -2796,7 +2877,17 @@ class ContractService:
         return await effective_field_permissions(self.db, target_auth, OBJECT_CONTRACT_TARGET)
 
     async def _scope(self, period_id: int | None = None) -> list[int] | None:
-        return await resolve_scope_dept_ids(self.auth, self.db, MODULE_CONTRACT, period_id)
+        scope = await resolve_scope_dept_ids(self.auth, self.db, MODULE_CONTRACT, period_id)
+        mapping = await self._org_map(period_id)
+        finance = await self._finance_only()
+        if mapping:
+            return [dept for dept, kind in mapping.items() if (scope is None or dept in scope) and (not finance or kind == "经营体")]
+        if finance:
+            ids = await self.db.scalars(select(DeptProfileModel.dept_id).where(
+                DeptProfileModel.is_deleted.is_(False), DeptProfileModel.dept_type == "经营体",
+            ))
+            return [dept for dept in ids if scope is None or dept in scope]
+        return scope
 
     async def readable_dept_ids(self, period_id: int | None = None) -> list[int] | None:
         """合约可读部门范围（None = 不限部门）；AI 对标与跨部门校验复用同一口径。"""
@@ -2819,6 +2910,7 @@ class ContractService:
         财务与人力BP 的指标类型、字段与状态限制在 `_sync_targets` 内二次校验，
         部门范围仍由 `resolve_scope_dept_ids` 解析（财务全量、人力BP 按周期映射）。
         """
+        await self._assert_dept_readable(dept_id, period_id)
         allowed = CONTRACT_SUBMIT_ROLES if submit else CONTRACT_EDIT_ROLES
         if not has_admin_privilege(self.auth) and not (allowed & await get_user_role_codes(self.auth, self.db)):
             raise CustomException(msg="当前身份无权执行该合约操作", code=RET.FORBIDDEN.code)
@@ -2894,6 +2986,8 @@ class ContractService:
             if dept_id is not None
             else await get_user_role_codes(self.auth, self.db)
         )
+        if ROLE_FINANCE in roles:
+            return frozenset({INDEX_TYPE_FINANCE})
         return writable_index_types(roles)
 
     async def _assert_visible(self, contract: ContractModel) -> None:
@@ -2901,9 +2995,20 @@ class ContractService:
         await self._assert_dept_readable(contract.dept_id, contract.period_id)
 
     async def _period_scope_condition(self, period_id: int | None):
-        return await period_dept_scope_filter(
+        condition = await period_dept_scope_filter(
             self.auth, self.db, ContractModel.period_id, ContractModel.dept_id, MODULE_CONTRACT, period_id,
         )
+
+        mapping = PeriodOrgMappingModel
+        period_rows = select(mapping.dept_id).where(mapping.period_id == ContractModel.period_id)
+        match = period_rows.where(mapping.dept_id == ContractModel.dept_id)
+        fallback = ~period_rows.exists()
+        if await self._finance_only():
+            match = match.where(mapping.source["type"].as_string() == "经营体")
+            fallback = and_(fallback, ContractModel.dept_id.in_(select(DeptProfileModel.dept_id).where(
+                DeptProfileModel.is_deleted.is_(False), DeptProfileModel.dept_type == "经营体",
+            )))
+        return and_(condition, or_(fallback, match.exists()))
 
     def _user_id(self) -> int:
         if not self.auth.user or not self.auth.user.id:
@@ -3006,6 +3111,8 @@ class ContractService:
             .where(ContractTargetModel.contract_id.in_(ids), ContractTargetModel.is_deleted.is_(False))
             .group_by(ContractTargetModel.contract_id)
         )
+        if await self._finance_only():
+            agg_stmt = agg_stmt.where(ContractTargetModel.index_type == INDEX_TYPE_FINANCE)
         agg = {contract_id: (count, weight, cap, team_weight) for contract_id, count, weight, cap, team_weight in (await self.db.execute(agg_stmt)).all()}
         flags = await self._access_flags(rows)
         node_rows = (
@@ -3161,6 +3268,8 @@ class ContractService:
     ) -> ContractDetailOutSchema:
         """详情组装；`targets` 传入时复用调用方刚同步完的行，避免保存后再回查一次。"""
         targets = targets if targets is not None else await self._targets(contract.id)
+        visible = await self._visible_types(contract.dept_id, contract.period_id)
+        targets = [target for target in targets if target.index_type in visible]
         records = (
             (
                 await self.db.execute(
@@ -3190,7 +3299,7 @@ class ContractService:
         detail.targets = [mask_hidden_fields(self._to_target_out(target), levels, TARGET_FIELD_ALIASES) for target in targets]
         detail.approval_records = [ContractApprovalOutSchema.model_validate(record) for record in records]
         detail.sign_records = self._sign_records(contract, detail.approval_records)
-        if any(levels.get(code) == "hidden" for code in TARGET_FIELD_ALIASES):
+        if await self._finance_only() or any(levels.get(code) == "hidden" for code in TARGET_FIELD_ALIASES):
             for record in detail.approval_records:
                 record.adjustments = None
                 record.opinions = None
@@ -3308,13 +3417,14 @@ class ContractService:
         stmt = select(DeptProfileModel).where(DeptProfileModel.dept_id == dept_id, DeptProfileModel.is_deleted.is_(False))
         return (await self.db.execute(stmt)).scalars().first()
 
-    async def _dept_options(self) -> list[ContractDeptOptionSchema]:
+    async def _dept_options(self, period_id: int | None = None) -> list[ContractDeptOptionSchema]:
         """可写部门 = 数据范围内的考核部门（有 `biz_dept_profile` 的启用部门）。"""
-        scope = await self._scope()
+        scope = await self._scope(period_id)
+        mapping = await self._org_map(period_id)
         stmt = (
             select(DeptModel, DeptProfileModel)
-            .join(DeptProfileModel, DeptProfileModel.dept_id == DeptModel.id)
-            .where(DeptModel.is_deleted.is_(False), DeptModel.status == 0, DeptProfileModel.is_deleted.is_(False))
+            .join(DeptProfileModel, and_(DeptProfileModel.dept_id == DeptModel.id, DeptProfileModel.is_deleted.is_(False)), isouter=bool(mapping))
+            .where(DeptModel.is_deleted.is_(False), DeptModel.status == 0)
             .order_by(DeptModel.order.asc(), DeptModel.id.asc())
         )
         if scope is not None:
@@ -3326,11 +3436,11 @@ class ContractService:
             ContractDeptOptionSchema(
                 dept_id=dept.id,
                 dept_name=dept.name,
-                dept_type=profile.dept_type,
-                party_a_id=profile.party_a_id,
-                party_a_name=profile.party_a_name,
-                party_b_id=profile.head_id,
-                party_b_name=profile.head_name,
+                dept_type=mapping.get(dept.id) or (profile.dept_type if profile else ""),
+                party_a_id=profile.party_a_id if profile else None,
+                party_a_name=profile.party_a_name if profile else "",
+                party_b_id=profile.head_id if profile else None,
+                party_b_name=profile.head_name if profile else "",
             )
             for dept, profile in rows
         ]

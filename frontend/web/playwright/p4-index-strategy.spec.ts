@@ -157,24 +157,24 @@ test.describe("P4 战略管理：菜单与按钮权限", () => {
   test("战略地图/仪表盘：全部角色可见", async ({ page }) => {
     for (const [hash, label] of [
       ["/#/strategy/map", "战略地图"],
-      ["/#/strategy/dashboard", "战略仪表盘"],
+      ["/#/strategy/dashboard", "仪表盘"],
     ] as const) {
       await openPage(page, hash);
       await expect(page.getByText(label).first()).toBeVisible();
     }
   });
 
-  test("季度跟踪：除人力BP外的角色可见（hrbp 缺菜单授权，见业务缺口）", async ({
+  test("季度监控：除人力BP外的角色可见（hrbp 缺菜单授权，见业务缺口）", async ({
     page,
     account,
   }) => {
     const isHrbp = account.identityKey.startsWith("role:hrbp");
     await openPage(page, "/#/strategy/tracking");
     if (isHrbp) {
-      // 现状：hrbp 未获授权季度跟踪菜单，直接访问落到「页面不存在」
+      // 现状：hrbp 未获授权季度监控菜单，直接访问落到「页面不存在」
       await expect(page.getByText("抱歉，您访问的页面不存在")).toBeVisible();
     } else {
-      await expect(page.getByText("季度跟踪").first()).toBeVisible();
+      await expect(page.getByText("季度监控").first()).toBeVisible();
     }
   });
 

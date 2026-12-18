@@ -271,6 +271,7 @@ export interface PerfContractTargetSheet {
   targets: PerfContractTargetItem[];
   field_permissions: Record<string, "hidden" | "read" | "edit">;
   /** 当前身份可写的指标类型；null/undefined 表示不限 */
+  visible_index_types?: string[];
   index_write_types?: string[] | null;
   /** 服务端权威判定：当前身份可保存该部门目标 */
   can_edit?: boolean;
@@ -536,9 +537,10 @@ const PerfContractAPI = {
     });
   },
 
-  contractOptions() {
+  contractOptions(periodId?: number) {
     return request<ApiResponse<PerfContractOptions>>({
       url: `${API_PATH}/options`,
+      params: { period_id: periodId },
       method: "get",
     });
   },
@@ -707,7 +709,7 @@ const PerfContractAPI = {
     });
   },
 
-  /** 合约指标季度跟踪（只追加，季度结束后只读） */
+  /** 合约指标季度监控（只追加，季度结束后只读） */
   contractTracking(query: PerfContractTrackingQuery) {
     return request<ApiResponse<PerfContractTracking>>({
       url: `${API_PATH}/tracking`,

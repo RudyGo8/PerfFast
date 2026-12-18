@@ -238,12 +238,35 @@ class UserRoleBriefSchema(BaseModel):
     name: str = Field(description="角色名称")
 
 
+class PermissionSourceSchema(BaseModel):
+    """生效菜单或部门及其授权角色。"""
+
+    id: int
+    name: str
+    roles: list[str] = Field(default_factory=list)
+
+
 class UserDeptBriefSchema(BaseModel):
     """用户当前周期的责任部门（只读展示）。"""
 
     id: int = Field(description="部门ID")
     name: str = Field(description="部门名称")
     roles: list[str] = Field(default_factory=list, description="该部门下承担的责任角色名称")
+
+
+class PermissionPreviewSchema(BaseModel):
+    """已保存账号授权。菜单按 ID、操作按权限码去重，来源为授予角色名称。"""
+
+    enabled: bool
+    admin: bool = False
+    menus: list[PermissionSourceSchema] = Field(default_factory=list)
+    actions: dict[str, list[str]] = Field(default_factory=dict)
+    departments: list[UserDeptBriefSchema] = Field(default_factory=list)
+    unrestricted_by: list[str] = Field(default_factory=list)
+    contract_unrestricted_by: list[str] = Field(default_factory=list)
+    period_id: int | None = None
+    mapped: bool = False
+    responsibilities: list[UserDeptBriefSchema] = Field(default_factory=list)
 
 
 class UserOutSchema(CoreUserSchema, BaseSchema, UserBySchema):

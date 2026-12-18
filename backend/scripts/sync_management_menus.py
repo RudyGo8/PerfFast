@@ -27,7 +27,6 @@ SEED_FILE = Path(__file__).resolve().parents[1] / "sql" / "sys_menu.json"
 NATIVE_ROOTS = {"System", "Monitor", "Swagger", "Generator", "Task"}
 MOVED = {
     "ModulePerfUser": ("ModulePerfSystem",),
-    "ModulePerfOrg": ("ModulePerfSystem",),
     "ModulePerfFieldPerm": ("ModulePerfSystem",),
     "ModulePerfFeishu": ("ModulePerfSystem",),
     "ModulePerfAudit": ("ModulePerfSystem",),
@@ -136,14 +135,16 @@ def build_plan(
         if len(candidates) != 1:
             raise ValueError(f"Expected one existing managed menu for {spec.key}, found {len(candidates)}")
         row = candidates[0]
-        if row["type"] != spec.values["type"] or row["permission"] != spec.values["permission"]:
+        # 旧迁移也调用本脚本。Dept 的基础查询权限只能由统一入口迁移连同角色授权一起转移。
+        legacy_dept = spec.key == ("Dept",) and row["permission"] == "module_system:dept:query"
+        if row["type"] != spec.values["type"] or (not legacy_dept and row["permission"] != spec.values["permission"]):
             raise ValueError(f"Menu identity changed: {spec.key}")
         matches[spec.key] = row
 
     menus = []
     for spec in specs:
         row = matches[spec.key]
-        after = {**spec.values, "parent_id": matches[spec.parent]["id"] if spec.parent else None, "is_deleted": False}
+        after = {**spec.values, "permission": row["permission"], "parent_id": matches[spec.parent]["id"] if spec.parent else None, "is_deleted": False}
         before = {field: row[field] for field in after}
         if before != after:
             menus.append({"id": row["id"], "before": before, "after": after})

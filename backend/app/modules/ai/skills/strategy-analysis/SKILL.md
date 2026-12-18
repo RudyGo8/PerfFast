@@ -3,20 +3,13 @@
   "name": "strategy-analysis",
   "description": "战略主题、策略树与年度/季度承接关系的查询口径",
   "version": "1.0.0",
-  "tools": [
-    "perf_query_strategy"
-  ],
-  "agents": [
-    "analytics"
-  ],
-  "scenarios": [
-    "战略主题与策略树",
-    "年度季度承接关系"
-  ]
+  "tools": ["perf_query_strategy"],
+  "agents": ["analytics"],
+  "scenarios": ["战略主题与策略树", "年度季度承接关系"],
 }
 ---
 
-适用场景：查询公司战略主题、策略清单、季度跟踪范围，或说明某部门承接了哪些战略与策略。
+适用场景：查询公司战略主题、策略清单、季度监控范围，或说明某部门承接了哪些战略与策略。
 
 输入要求：年度、季度与部门范围优先取页面上下文或当前业务身份；用户明确给出时按用户要求。
 

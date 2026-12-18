@@ -1,7 +1,7 @@
 """考核排期 · 阶段控制台业务编排。
 
 每个考核周期固定 7 个阶段（`STAGE_TEMPLATE`）：排期时间、阶段状态、门禁开关与飞书催办规则
-落在 `biz_period_stage`；阶段进度不落库，由合约 / 季度跟踪 / 自评 / 校准 / 汇总等业务表
+落在 `biz_period_stage`；阶段进度不落库，由合约 / 季度监控 / 自评 / 校准 / 汇总等业务表
 实时统计（口径见 `_progress`）。一键发起复用合约模块既有动作（发起签约、批量发起考核），
 本模块只负责阶段开关、校验结论与通知留痕。
 
@@ -11,9 +11,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.core.admin import has_admin_privilege
@@ -39,9 +36,15 @@ from app.modules.perf.constants import (
 )
 from app.modules.perf.contract.model import ContractModel, ContractTrackingModel
 from app.modules.perf.org.scope import get_user_role_codes
-from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel, SelfEvalRecordModel
+from app.modules.perf.review.model import (
+    PerfSummaryModel,
+    ScoreReviewModel,
+    SelfEvalRecordModel,
+)
 from app.modules.perf.strategy.model import StrategyL1Model, StrategyL2Model
 from app.modules.system.dept.model import DeptModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .model import PeriodModel, PeriodStageModel, StageNotifyLogModel
 from .period_schema import ensure_date_range
@@ -66,12 +69,19 @@ LAUNCH_TITLES = {
 SELF_EVAL_DONE_STATUSES = ("submitted", "rejected", "archived")
 
 
-async def ensure_stages(db: AsyncSession, period: PeriodModel, user_id: int | None) -> list[PeriodStageModel]:
+async def ensure_stages(
+    db: AsyncSession, period: PeriodModel, user_id: int | None
+) -> list[PeriodStageModel]:
     """补齐该周期的 7 阶段排期（幂等）。先锁周期行，避免并发查看时重复插入。"""
-    await db.scalar(select(PeriodModel.id).where(PeriodModel.id == period.id).with_for_update())
+    await db.scalar(
+        select(PeriodModel.id).where(PeriodModel.id == period.id).with_for_update()
+    )
     stmt = (
         select(PeriodStageModel)
-        .where(PeriodStageModel.period_id == period.id, PeriodStageModel.is_deleted.is_(False))
+        .where(
+            PeriodStageModel.period_id == period.id,
+            PeriodStageModel.is_deleted.is_(False),
+        )
         .order_by(PeriodStageModel.seq, PeriodStageModel.id)
     )
     rows = list((await db.scalars(stmt)).all())
@@ -118,7 +128,10 @@ class PeriodStageService:
         period = await self._get_period(period_id)
         stages = await ensure_stages(self.db, period, self.auth.user.id)
         total, progress = await self._progress(period.id)
-        items = [self._to_out(row, done=progress.get(row.stage_code, 0), total=total) for row in stages]
+        items = [
+            self._to_out(row, done=progress.get(row.stage_code, 0), total=total)
+            for row in stages
+        ]
         return StageOverviewSchema(
             period_id=period.id,
             period_code=period.period_code,
@@ -155,7 +168,11 @@ class PeriodStageService:
         total, progress = await self._progress(row.period_id)
         done = progress.get(row.stage_code, 0)
         row.enabled = data.enabled
-        row.status = STAGE_ACTIVE if data.enabled else (STAGE_CLOSED if total and done >= total else STAGE_NOT_STARTED)
+        row.status = (
+            STAGE_ACTIVE
+            if data.enabled
+            else (STAGE_CLOSED if total and done >= total else STAGE_NOT_STARTED)
+        )
         row.updated_id = self.auth.user.id
         await self.db.flush()
         return self._to_out(row, done=done, total=total)
@@ -189,7 +206,9 @@ class PeriodStageService:
         await self.db.flush()
         return self._to_log(log)
 
-    async def logs(self, period_id: int, stage_code: str | None = None) -> list[StageNotifyLogOutSchema]:
+    async def logs(
+        self, period_id: int, stage_code: str | None = None
+    ) -> list[StageNotifyLogOutSchema]:
         """通知与催办留痕，按时间倒序。"""
         await self._get_period(period_id)
         stmt = select(StageNotifyLogModel).where(
@@ -198,7 +217,9 @@ class PeriodStageService:
         )
         if stage_code:
             stmt = stmt.where(StageNotifyLogModel.stage_code == stage_code)
-        rows = (await self.db.scalars(stmt.order_by(StageNotifyLogModel.id.desc()))).all()
+        rows = (
+            await self.db.scalars(stmt.order_by(StageNotifyLogModel.id.desc()))
+        ).all()
         return [self._to_log(row) for row in rows]
 
     async def launch(self, data: StageLaunchSchema) -> StageLaunchOutSchema:
@@ -206,7 +227,9 @@ class PeriodStageService:
         await self._assert_ops()
         period = await self._get_period(data.period_id)
         stages = await ensure_stages(self.db, period, self.auth.user.id)
-        stage = next(row for row in stages if row.stage_code == LAUNCH_STAGE_MAP[data.kind])
+        stage = next(
+            row for row in stages if row.stage_code == LAUNCH_STAGE_MAP[data.kind]
+        )
         title = LAUNCH_TITLES[data.kind]
 
         if data.kind == LAUNCH_DRAFT:
@@ -260,12 +283,18 @@ class PeriodStageService:
 
     async def _progress(self, period_id: int) -> tuple[int, dict[str, int]]:
         """覆盖考核部门数与各阶段已完成部门数（按业务表实时统计）。"""
-        from app.modules.perf.contract.contract_service import SIGN_BOTH, STATUS_CEO_APPROVED, STATUS_DRAFT
+        from app.modules.perf.contract.contract_service import (
+            SIGN_BOTH,
+            STATUS_CEO_APPROVED,
+            STATUS_DRAFT,
+        )
         from app.modules.perf.review.service import EVALUATED_SUMMARY_STATUSES
 
         total = (
             await self.db.scalar(
-                select(func.count(DeptModel.id)).where(DeptModel.is_deleted.is_(False), DeptModel.status == 0)
+                select(func.count(DeptModel.id)).where(
+                    DeptModel.is_deleted.is_(False), DeptModel.status == 0
+                )
             )
             or 0
         )
@@ -276,21 +305,42 @@ class PeriodStageService:
                     ContractModel.approval_status,
                     ContractModel.sign_status,
                     ContractModel.submit_count,
-                ).where(ContractModel.period_id == period_id, ContractModel.is_deleted.is_(False))
+                ).where(
+                    ContractModel.period_id == period_id,
+                    ContractModel.is_deleted.is_(False),
+                )
             )
         ).all()
-        drafted = {dept_id for dept_id, status, _sign, count in contracts if status != STATUS_DRAFT or count > 0}
-        approved = {dept_id for dept_id, status, _sign, _count in contracts if status == STATUS_CEO_APPROVED}
-        signed = {dept_id for dept_id, _status, sign, _count in contracts if sign == SIGN_BOTH}
+        drafted = {
+            dept_id
+            for dept_id, status, _sign, count in contracts
+            if status != STATUS_DRAFT or count > 0
+        }
+        approved = {
+            dept_id
+            for dept_id, status, _sign, _count in contracts
+            if status == STATUS_CEO_APPROVED
+        }
+        signed = {
+            dept_id for dept_id, _status, sign, _count in contracts if sign == SIGN_BOTH
+        }
 
         async def depts(model, *conditions) -> set[int]:
-            stmt = select(model.dept_id).where(model.period_id == period_id, model.is_deleted.is_(False), *conditions)
+            stmt = select(model.dept_id).where(
+                model.period_id == period_id, model.is_deleted.is_(False), *conditions
+            )
             return set((await self.db.scalars(stmt.distinct())).all())
 
         tracked = await depts(ContractTrackingModel)
-        self_evaluated = await depts(SelfEvalRecordModel, SelfEvalRecordModel.status.in_(SELF_EVAL_DONE_STATUSES))
-        calibrated = await depts(ScoreReviewModel, ScoreReviewModel.calibration_status == "calibrated")
-        summarized = await depts(PerfSummaryModel, PerfSummaryModel.status.in_(EVALUATED_SUMMARY_STATUSES))
+        self_evaluated = await depts(
+            SelfEvalRecordModel, SelfEvalRecordModel.status.in_(SELF_EVAL_DONE_STATUSES)
+        )
+        calibrated = await depts(
+            ScoreReviewModel, ScoreReviewModel.calibration_status == "calibrated"
+        )
+        summarized = await depts(
+            PerfSummaryModel, PerfSummaryModel.status.in_(EVALUATED_SUMMARY_STATUSES)
+        )
         return total, {
             STAGE_GOAL_DRAFT: len(drafted),
             STAGE_GOAL_APPROVE: len(approved),
@@ -303,23 +353,38 @@ class PeriodStageService:
 
     async def _draft_preview(self) -> tuple[str, str, int, list[str]]:
         """启动编制：校验一/二级策略是否已维护。"""
-        l1 = await self.db.scalar(
-            select(func.count(StrategyL1Model.id)).where(
-                StrategyL1Model.status == "active", StrategyL1Model.is_deleted.is_(False)
+        l1 = (
+            await self.db.scalar(
+                select(func.count(StrategyL1Model.id)).where(
+                    StrategyL1Model.status == "active",
+                    StrategyL1Model.is_deleted.is_(False),
+                )
             )
-        ) or 0
-        l2 = await self.db.scalar(
-            select(func.count(StrategyL2Model.id)).where(
-                StrategyL2Model.status == "active", StrategyL2Model.is_deleted.is_(False)
+            or 0
+        )
+        l2 = (
+            await self.db.scalar(
+                select(func.count(StrategyL2Model.id)).where(
+                    StrategyL2Model.status == "active",
+                    StrategyL2Model.is_deleted.is_(False),
+                )
             )
-        ) or 0
+            or 0
+        )
         dept_total = await self._dept_total()
-        check = f"已校验：一/二级策略已维护（{l1} 条一级策略 / {l2} 条二级策略）。" if l1 and l2 else "校验未通过：暂无生效的一/二级策略，请先在战略管理中维护。"
+        check = (
+            f"已校验：一/二级策略已维护（{l1} 条一级策略 / {l2} 条二级策略）。"
+            if l1 and l2
+            else "校验未通过：暂无生效的一/二级策略，请先在战略管理中维护。"
+        )
         return check, f"{dept_total} 个部门被考核人、财务角色、人力BP", dept_total, []
 
     async def _sign_candidates(self, period_id: int) -> list[ContractModel]:
         """审批通过、未发起签约、且甲乙方齐全的合约。"""
-        from app.modules.perf.contract.contract_service import SIGN_UNSIGNED, STATUS_CEO_APPROVED
+        from app.modules.perf.contract.contract_service import (
+            SIGN_UNSIGNED,
+            STATUS_CEO_APPROVED,
+        )
 
         stmt = (
             select(ContractModel)
@@ -355,14 +420,18 @@ class PeriodStageService:
         initiated: list[str] = []
         for contract in await self._sign_candidates(period_id):
             try:
-                await service.initiate_sign(ContractSignInitiateSchema(contract_id=contract.id))
+                await service.initiate_sign(
+                    ContractSignInitiateSchema(contract_id=contract.id)
+                )
             except CustomException:
                 continue
             initiated.append(contract.dept_name)
         return initiated
 
     async def _eval_preview(self, period_id: int) -> tuple[str, str, int, list[str]]:
-        from app.modules.perf.contract.contract_schema import ContractEvaluationBatchLaunchSchema
+        from app.modules.perf.contract.contract_schema import (
+            ContractEvaluationBatchLaunchSchema,
+        )
         from app.modules.perf.contract.contract_service import ContractService
 
         preview = await ContractService(self.auth, self.db).launch_evaluation_batch(
@@ -373,10 +442,17 @@ class PeriodStageService:
             if preview.count
             else "暂无已签约且未发起考核的部门。"
         )
-        return check, "已签约部门被考核人、财务角色、人力BP", preview.count, preview.dept_names
+        return (
+            check,
+            "已签约部门被考核人、财务角色、人力BP",
+            preview.count,
+            preview.dept_names,
+        )
 
     async def _launch_evaluation(self, period_id: int) -> list[str]:
-        from app.modules.perf.contract.contract_schema import ContractEvaluationBatchLaunchSchema
+        from app.modules.perf.contract.contract_schema import (
+            ContractEvaluationBatchLaunchSchema,
+        )
         from app.modules.perf.contract.contract_service import ContractService
 
         result = await ContractService(self.auth, self.db).launch_evaluation_batch(
@@ -387,7 +463,9 @@ class PeriodStageService:
     async def _dept_total(self) -> int:
         return (
             await self.db.scalar(
-                select(func.count(DeptModel.id)).where(DeptModel.is_deleted.is_(False), DeptModel.status == 0)
+                select(func.count(DeptModel.id)).where(
+                    DeptModel.is_deleted.is_(False), DeptModel.status == 0
+                )
             )
             or 0
         )
@@ -418,7 +496,12 @@ class PeriodStageService:
         )
 
     def _add_log(
-        self, stage: PeriodStageModel, action_type: str, title: str, target: str, summary: str
+        self,
+        stage: PeriodStageModel,
+        action_type: str,
+        title: str,
+        target: str,
+        summary: str,
     ) -> StageNotifyLogModel:
         log = StageNotifyLogModel(
             period_id=stage.period_id,
@@ -441,11 +524,15 @@ class PeriodStageService:
             return
         if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db):
             return
-        raise CustomException(msg="仅总裁办运营或管理员可操作考核排期", code=RET.FORBIDDEN.code)
+        raise CustomException(
+            msg="仅总裁办运营或管理员可操作考核排期", code=RET.FORBIDDEN.code
+        )
 
     async def _get_period(self, period_id: int) -> PeriodModel:
         period = await self.db.scalar(
-            select(PeriodModel).where(PeriodModel.id == period_id, PeriodModel.is_deleted.is_(False))
+            select(PeriodModel).where(
+                PeriodModel.id == period_id, PeriodModel.is_deleted.is_(False)
+            )
         )
         if period is None:
             raise CustomException(msg="考核周期不存在", code=RET.NOT_FOUND.code)
@@ -453,7 +540,9 @@ class PeriodStageService:
 
     async def _get_stage(self, id: int) -> PeriodStageModel:
         row = await self.db.scalar(
-            select(PeriodStageModel).where(PeriodStageModel.id == id, PeriodStageModel.is_deleted.is_(False))
+            select(PeriodStageModel).where(
+                PeriodStageModel.id == id, PeriodStageModel.is_deleted.is_(False)
+            )
         )
         if row is None:
             raise CustomException(msg="阶段排期不存在", code=RET.NOT_FOUND.code)

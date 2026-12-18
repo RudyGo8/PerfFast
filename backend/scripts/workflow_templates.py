@@ -5,7 +5,7 @@
 - 新增：指标协同/被考核人发起 → 总裁办运营审批；总裁办运营自己发起 → 指定人员审批；抄送固定人员。
 - 变更/废弃：指标创建人审批 → 总裁办运营审批；总裁办运营自己发起 → 指定人员审批；
   通过后统一抄送固定人员，运营发起同时抄送指标创建人。
-- 收录：指标协同发起 → 总裁办运营审批；运营发起 → 指定人员审批；通过后抄送固定人员。
+- 收录：总裁办运营发起 → 高莉雯或孔令琨审批（或签）→ 抄送孔令琨；驳回退回发起人。
 - 审批节点开启重复身份跳过：本轮已审批人不会再次成为审批人；只剩发起人本人时保留显式审批。
 """
 
@@ -127,15 +127,19 @@ def build_index_documents(approver_id: int, cc_id: int) -> dict[str, WorkflowDef
         }
     )
 
+    # 收录：运营发起后由高莉雯或孔令琨或签，通过后抄送孔令琨；不再区分发起身份。
+    inclusion_review = _approval(
+        "inclusion_review",
+        "指标收录审批",
+        {"mode": "USER", "user_ids": [approver_id, cc_id]},
+    )
     inclusion_doc = WorkflowDefinitionDocument.model_validate(
         {
-            "nodes": [start, branch, designated, ops_review, cc_kong, end],
+            "nodes": [start, inclusion_review, cc_kong, end],
             "edges": [
-                _edge("e1", "start", "branch"),
-                *_ops_branch(designated, ops_review),
-                _edge("e5", "ops_review", "cc_kong"),
-                _edge("e6", "designated_review", "cc_kong"),
-                _edge("e7", "cc_kong", "end"),
+                _edge("e1", "start", "inclusion_review"),
+                _edge("e2", "inclusion_review", "cc_kong"),
+                _edge("e3", "cc_kong", "end"),
             ],
         }
     )

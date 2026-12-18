@@ -1,4 +1,4 @@
-"""P7.6 真实 PostgreSQL 冒烟：季度跟踪、归属人变更、一键归档。
+"""P7.6 真实 PostgreSQL 冒烟：季度监控、归属人变更、一键归档。
 
 复用 26H2 真实部门/人员映射，在单事务内造签约快照与得分评审，跑完回滚。
 """
@@ -22,10 +22,18 @@ from app.modules.perf.contract.contract_schema import (
 )
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.contract_tracking_service import ContractTrackingService
-from app.modules.perf.contract.model import ContractModel, ContractTargetModel, ContractVersionModel
+from app.modules.perf.contract.model import (
+    ContractModel,
+    ContractTargetModel,
+    ContractVersionModel,
+)
 from app.modules.perf.review.model import PerfSummaryModel, ScoreReviewModel
 from app.modules.system.dept.model import DeptModel
-from tests.contract_real_identities import RealActors, RealIdentityUnavailable, opened_real_db
+from tests.contract_real_identities import (
+    RealActors,
+    RealIdentityUnavailable,
+    opened_real_db,
+)
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -35,7 +43,10 @@ pytestmark = [
     ),
 ]
 
-TARGETS = ((9_920_101, "P76-业务指标", "业务指标"), (9_920_102, "P76-团队指标", "团队管理指标"))
+TARGETS = (
+    (9_920_101, "P76-业务指标", "业务指标"),
+    (9_920_102, "P76-团队指标", "团队管理指标"),
+)
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -83,7 +94,13 @@ async def real_db():
                     operator_name=actors.users["dept_head"][1],
                     snapshot={
                         "targets": [
-                            {"id": target_id, "index_name": name, "index_type": index_type, "annual_target": "完成目标", "weight": "50.00"}
+                            {
+                                "id": target_id,
+                                "index_name": name,
+                                "index_type": index_type,
+                                "annual_target": "完成目标",
+                                "weight": "50.00",
+                            }
                             for target_id, name, index_type in TARGETS
                         ]
                     },
@@ -115,7 +132,12 @@ async def test_contract_tracking_and_archive_real_pg(real_db) -> None:
             quarter=listing.quarter,
             submit=True,
             items=[
-                {"contract_target_id": TARGETS[0][0], "plan_content": "Q 计划", "actual_progress": "推进中", "completion_rate": Decimal("50")}
+                {
+                    "contract_target_id": TARGETS[0][0],
+                    "plan_content": "Q 计划",
+                    "actual_progress": "推进中",
+                    "completion_rate": Decimal("50"),
+                }
             ],
         )
     )
@@ -125,7 +147,9 @@ async def test_contract_tracking_and_archive_real_pg(real_db) -> None:
     admin = ContractService(_admin(actors), db)
     new_owner = actors.users.get("hrbp") or actors.users["ceo"]
     detail = await admin.transfer(
-        data=ContractTransferSchema(contract_id=contract.id, new_party_b_id=new_owner[0], reason="真实库冒烟")
+        data=ContractTransferSchema(
+            contract_id=contract.id, new_party_b_id=new_owner[0], reason="真实库冒烟"
+        )
     )
     assert detail.party_b_id == new_owner[0]
 
@@ -144,7 +168,9 @@ async def test_contract_tracking_and_archive_real_pg(real_db) -> None:
     )
     await db.flush()
     # 仅评价定稿、P8 未核定：不能提前归档，避免阻断绩效核定。
-    not_confirmed = await admin.archive(data=ContractArchiveSchema(period_code="26H2", reason="真实库冒烟"))
+    not_confirmed = await admin.archive(
+        data=ContractArchiveSchema(period_code="26H2", reason="真实库冒烟")
+    )
     assert not_confirmed.archived_count == 0
 
     db.add(
@@ -156,11 +182,19 @@ async def test_contract_tracking_and_archive_real_pg(real_db) -> None:
         )
     )
     await db.flush()
-    result = await admin.archive(data=ContractArchiveSchema(period_code="26H2", reason="真实库冒烟"))
+    result = await admin.archive(
+        data=ContractArchiveSchema(period_code="26H2", reason="真实库冒烟")
+    )
     assert result.archived_count >= 1
-    refreshed = (await db.execute(select(ContractModel).where(ContractModel.id == contract.id))).scalars().one()
+    refreshed = (
+        (await db.execute(select(ContractModel).where(ContractModel.id == contract.id)))
+        .scalars()
+        .one()
+    )
     assert refreshed.archived_at is not None
     with pytest.raises(CustomException):
         await admin.transfer(
-            data=ContractTransferSchema(contract_id=contract.id, new_party_b_id=new_owner[0], reason="归档后")
+            data=ContractTransferSchema(
+                contract_id=contract.id, new_party_b_id=new_owner[0], reason="归档后"
+            )
         )
