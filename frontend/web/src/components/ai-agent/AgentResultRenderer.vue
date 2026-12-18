@@ -11,7 +11,11 @@
       type="warning"
       :closable="false"
       show-icon
-      :title="`同一指标存在多来源数值冲突，未展示确定数值：${conflicting.join('、')}`"
+      :title="
+        $t('aiAgent.result.conflict', {
+          values: conflicting.join($t('aiAgent.common.listSeparator')),
+        })
+      "
     />
 
     <template v-if="!artifacts.length && !evidenceOnly">
@@ -35,23 +39,32 @@
     </template>
     <details v-if="evidenceCount || versions.length" class="agent-result__details">
       <summary>
-        分析依据 <template v-if="evidenceCount"> · {{ evidenceCount }} 项证据</template>
+        {{ $t("aiAgent.result.basis") }}
+        <template v-if="evidenceCount">
+          · {{ $t("aiAgent.result.evidenceCount", { count: evidenceCount }) }}</template
+        >
       </summary>
       <AgentArtifacts v-if="sources.length" :artifacts="sources" :compact="compact" />
       <p v-for="version in versions" :key="version">{{ version }}</p>
       <div v-if="citations.length" class="agent-knowledge">
-        <strong>知识引用</strong>
+        <strong>{{ $t("aiAgent.result.knowledgeCitations") }}</strong>
         <ul>
           <li v-for="item in citations" :key="item.evidence_id || item.chunk_id">
             <span>{{ item.filename }}</span>
-            <span v-if="item.page_number">第 {{ item.page_number }} 页</span>
+            <span v-if="item.page_number">{{
+              $t("aiAgent.result.pageNumber", { page: item.page_number })
+            }}</span>
             <ElTag
               v-if="item.verification_status"
               size="small"
               effect="plain"
               :type="item.verification_status === 'verified' ? 'success' : 'warning'"
             >
-              {{ item.verification_status === "verified" ? "原文支持" : "仅供参考" }}
+              {{
+                item.verification_status === "verified"
+                  ? $t("aiAgent.result.supported")
+                  : $t("aiAgent.result.referenceOnly")
+              }}
             </ElTag>
           </li>
         </ul>
@@ -62,6 +75,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { $t, requestLanguage } from "@/locales";
 import type { EChartsOption } from "@/plugins/echarts";
 import FaECharts from "@/components/charts/fa-echarts/index.vue";
 import type { AgentArtifact, AgentEvidenceItem } from "@/api/module_ai/agent";
@@ -177,18 +191,25 @@ const status = computed(() => {
   if (values.some((value) => value === "verified" || value === "partial")) return "partial";
   return "insufficient";
 });
-const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+const numberFormat = computed(
+  () => new Intl.NumberFormat(requestLanguage(), { maximumFractionDigits: 2 })
+);
 function formatValue(value?: string) {
   if (value === undefined || value === null || value === "") return "—";
   const number = Number(value);
-  return Number.isFinite(number) ? numberFormat.format(number) : String(value);
+  return Number.isFinite(number) ? numberFormat.value.format(number) : String(value);
 }
 
 const conflicting = computed(() => [
   ...new Set(
     items.value
       .filter((item) => item.conflicting)
-      .map((item) => `${item.metric ?? "指标"}（${item.subject ?? "未标注对象"}）`)
+      .map((item) =>
+        $t("aiAgent.common.withSubject", {
+          metric: item.metric ?? $t("aiAgent.common.metric"),
+          subject: item.subject ?? $t("aiAgent.common.unlabeledSubject"),
+        })
+      )
   ),
 ]);
 
@@ -209,7 +230,7 @@ const fallbackMetrics = computed<AgentArtifact[]>(() =>
         {
           artifact_id: "metrics",
           type: "metric_cards",
-          title: "数据结果",
+          title: $t("aiAgent.common.dataResults"),
           status: status.value || "insufficient",
           data: { items: metrics.value },
         },
@@ -241,9 +262,9 @@ const sources = computed<AgentArtifact[]>(() => {
       ...item,
       value: item.conflicting ? "—" : formatValue(item.value),
       status: item.conflicting
-        ? "数值冲突"
+        ? $t("aiAgent.common.valueConflict")
         : item.verification_status === "failed"
-          ? "不一致"
+          ? $t("aiAgent.common.inconsistent")
           : item.verification_status || "insufficient",
       evidence_id: item.evidence_ids?.join("、") || item.claim_id,
     }));
@@ -251,7 +272,7 @@ const sources = computed<AgentArtifact[]>(() => {
     lists.push({
       artifact_id: "facts",
       type: "evidence_list",
-      title: "分析依据",
+      title: $t("aiAgent.common.analysisBasis"),
       status: status.value || "insufficient",
       data: { items: extra },
     });

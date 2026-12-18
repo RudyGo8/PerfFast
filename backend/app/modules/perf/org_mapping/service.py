@@ -40,6 +40,7 @@ from .schema import (
     MappingPreview,
     MappingResult,
     MappingRow,
+    MappingUserOption,
     PeriodOption,
     RoleCode,
 )
@@ -144,6 +145,17 @@ class OrgMappingService:
     async def _require_editor(self) -> None:
         if not await self._can_edit():
             raise CustomException(msg="当前用户无权同步完整周期人员映射", code=RET.FORBIDDEN.code)
+
+    async def user_options(self) -> list[MappingUserOption]:
+        await self._require_editor()
+        rows = (
+            await self.db.execute(
+                select(UserModel.id, UserModel.name, UserModel.employee_no)
+                .where(UserModel.is_deleted.is_(False), UserModel.status == 0, UserModel.is_superuser.is_(False))
+                .order_by(UserModel.id)
+            )
+        ).all()
+        return [MappingUserOption(id=user_id, name=name, employee_no=employee_no) for user_id, name, employee_no in rows]
 
     async def detail(self, period_id: int) -> MappingResult:
         period = await self._period(period_id)

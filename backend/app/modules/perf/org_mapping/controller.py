@@ -8,7 +8,7 @@ from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema
 from app.core.dependencies import AuthPermission, db_getter
 
-from .schema import MappingConfirmation, MappingPreview, MappingRequest, MappingResult, PeriodOption
+from .schema import MappingConfirmation, MappingPreview, MappingRequest, MappingResult, MappingUserOption, PeriodOption
 from .service import MAX_UPLOAD_SIZE, OrgMappingService, read_mapping_workbook
 
 OrgMappingRouter = APIRouter(prefix="/org-mapping", tags=["绩效周期人员映射"])
@@ -21,6 +21,11 @@ PeriodId = Annotated[int, Path(ge=1)]
 @OrgMappingRouter.get("/periods", response_model=ResponseSchema[list[PeriodOption]])
 async def list_mapping_periods(auth: ReadAuth, db: Db):
     return SuccessResponse(data=await OrgMappingService(auth, db).periods())
+
+
+@OrgMappingRouter.get("/user-options", response_model=ResponseSchema[list[MappingUserOption]])
+async def list_mapping_user_options(auth: WriteAuth, db: Db):
+    return SuccessResponse(data=await OrgMappingService(auth, db).user_options())
 
 
 @OrgMappingRouter.get("/{period_id}", response_model=ResponseSchema[MappingResult])

@@ -136,15 +136,24 @@ const meta = ref<PerfInboxMeta | null>(null);
 const periodOptions = ref<PerfPeriodItem[]>([]);
 const deptOptions = ref<{ id: number; name: string }[]>([]);
 
+const KIND_LABEL_KEYS: Record<string, string> = {
+  todo: "module_perf.workflowInbox.kindTodo",
+  done: "module_perf.workflowInbox.kindDone",
+  initiated: "module_perf.workflowInbox.kindInitiated",
+  cc: "module_perf.workflowInbox.kindCc",
+};
 const kindTabs = computed(() =>
   (
     meta.value?.kinds ?? [
-      { value: "todo", label: t("module_perf.workflowInbox.kindTodo") },
-      { value: "done", label: t("module_perf.workflowInbox.kindDone") },
-      { value: "initiated", label: t("module_perf.workflowInbox.kindInitiated") },
-      { value: "cc", label: t("module_perf.workflowInbox.kindCc") },
+      { value: "todo", label: "" },
+      { value: "done", label: "" },
+      { value: "initiated", label: "" },
+      { value: "cc", label: "" },
     ]
-  ).map((kind) => ({ value: kind.value as PerfInboxKind, label: kind.label }))
+  ).map((kind) => {
+    const key = KIND_LABEL_KEYS[kind.value];
+    return { value: kind.value as PerfInboxKind, label: key ? t(key) : kind.label };
+  })
 );
 
 const flowOptions = computed(() =>

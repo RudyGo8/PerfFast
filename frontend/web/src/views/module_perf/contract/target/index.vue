@@ -73,20 +73,33 @@
         </div>
       </template>
     </FaSearchBar>
-    <ElAlert v-if="rejectNotice" class="mt-3 shrink-0" type="error" :closable="false" show-icon>
-      <template #title>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span>
-            {{ t("module_perf.contractTarget.rejectNoticeTitle") }}（{{ rejectNotice.role }} ·
-            {{ rejectNotice.operator }}）：{{ rejectNotice.comment }}
-          </span>
-          <ElTag size="small" type="danger" effect="dark">
-            {{ t("module_perf.contractTarget.rejectNoticeTag") }}
-          </ElTag>
-        </div>
-      </template>
-      <div class="text-sm">{{ t("module_perf.contractTarget.rejectNoticeHint") }}</div>
-    </ElAlert>
+    <section
+      v-if="rejectNotice"
+      role="alert"
+      class="reject-notice mt-3 shrink-0 rounded-lg px-4 py-3"
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <strong class="inline-flex items-center gap-1.5 text-sm">
+          <ElIcon :size="16" aria-hidden="true"><WarningFilled /></ElIcon>
+          {{ t("module_perf.contractTarget.rejectNoticeTitle") }}
+        </strong>
+        <span class="text-xs text-(--el-text-color-regular)">
+          {{ rejectNotice.role
+          }}<template v-if="rejectNotice.operator"> · {{ rejectNotice.operator }}</template>
+        </span>
+      </div>
+      <p class="mt-1 whitespace-pre-wrap text-sm text-(--el-text-color-primary)">
+        {{ rejectNotice.comment }}
+      </p>
+      <ContractTranslation
+        v-if="contract?.id"
+        :contract-id="contract.id"
+        :source="rejectNotice.comment"
+      />
+      <p class="mt-1 text-xs text-(--el-text-color-regular)">
+        {{ t("module_perf.contractTarget.rejectNoticeHint") }}
+      </p>
+    </section>
 
     <!-- 四方并行编制进度：战略承接 / 财务 / 人力BP / 乙方汇总 -->
     <div class="mt-3 grid shrink-0 grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
@@ -107,7 +120,7 @@
         <div class="flex shrink-0 items-center gap-2">
           <b class="text-sm">{{ t("module_perf.contractTarget.targetsTitle") }}</b>
           <span class="text-xs text-(--el-text-color-secondary)">
-            {{ t("module_perf.contractTarget.itemCount", { count: rows.length }) }}
+            {{ t("module_perf.contractTarget.itemCount", { count: targetCount }) }}
           </span>
         </div>
 
@@ -177,11 +190,13 @@
           <div class="flex min-w-0 flex-wrap items-center gap-2">
             <ElTag size="small" type="primary" effect="dark">{{ t(group.labelKey) }}</ElTag>
             <span class="text-xs text-(--el-text-color-secondary)">
-              {{ t("module_perf.contractTarget.group.itemCount", { count: group.rows.length }) }}
+              {{ t("module_perf.contractTarget.group.itemCount", { count: group.count }) }}
             </span>
-            <span class="text-xs text-(--el-text-color-secondary)">{{ t(group.hintKey) }}</span>
+            <span v-if="group.visible" class="text-xs text-(--el-text-color-secondary)">{{
+              t(group.hintKey)
+            }}</span>
           </div>
-          <div v-if="fieldVisible('weight')" class="text-xs">
+          <div v-if="group.visible && fieldVisible('weight')" class="text-xs">
             {{ t("module_perf.contractTarget.group.weightSubtotal") }}
             <b
               :class="
@@ -195,7 +210,7 @@
           </div>
         </div>
         <FaTable
-          v-if="loading || group.rows.length"
+          v-if="group.visible && (loading || group.rows.length)"
           :loading="loading"
           :data="group.rows"
           row-key="row_key"
@@ -262,6 +277,17 @@
                 :lock-tip="lockTip"
                 :dirty="isDirty(row, 'measure_dimension')"
                 :placeholder="t('module_perf.contractTarget.col.dimension')"
+              />
+              <ContractTranslation
+                v-if="
+                  contract?.id &&
+                  row.uuid &&
+                  row.measure_dimension &&
+                  !isDirty(row, 'measure_dimension')
+                "
+                :contract-id="contract.id"
+                :target-uuid="row.uuid"
+                :source="row.measure_dimension"
               />
             </template>
           </ElTableColumn>
@@ -381,7 +407,7 @@
     </FaCard>
 
     <FaSummaryBar class="mt-3" :sticky="canSaveDraft || canSubmit || canSubmitSection">
-      <div v-if="!financeOnly && fieldVisible('weight')">
+      <div v-if="showTotalWeight">
         <div class="text-xs" :class="weightTotalClass">
           {{
             weightOk
@@ -391,7 +417,7 @@
         </div>
         <strong class="text-lg tabular-nums">{{ weightTotalStr }} / 100%</strong>
       </div>
-      <div v-if="!financeOnly && fieldVisible('weight')" class="weight-breakdown">
+      <div v-if="showTotalWeight" class="weight-breakdown">
         <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <span v-for="group in groups" :key="group.key">
             {{ t(group.labelKey) }} <b>{{ group.weightSubtotal }}%</b>
@@ -463,116 +489,17 @@
       <PerfContractApprovalRecords :records="contract?.approval_records ?? []" />
     </FaDrawer>
 
-    <!-- 指标库选择（右侧抽屉）：本部门推荐应用组织 + 全公司通用，支持类型筛选、关键词检索与分页 -->
-    <FaDrawer
-      v-model="library.visible"
-      :title="t('module_perf.contractTarget.libraryTitle')"
-      size="900px"
-      append-to-body
-      destroy-on-close
-    >
-      <FaSearchBar
-        bare
-        class="mb-3"
-        :items="[
-          { key: 'indexType', label: t('module_perf.contractTarget.libraryType') },
-          { key: 'keyword', label: t('table.searchBar.keyword') },
-        ]"
-        :show-search="false"
-        :show-reset="false"
-        :show-expand="false"
-      >
-        <template #indexType>
-          <ElSelect
-            v-model="library.indexType"
-            clearable
-            :placeholder="t('module_perf.contractTarget.libraryType')"
-          >
-            <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
-          </ElSelect>
-        </template>
-        <template #keyword>
-          <ElInput
-            v-model="library.keyword"
-            clearable
-            :placeholder="t('module_perf.contractTarget.librarySearch')"
-            @keyup.enter="loadLibrary"
-          />
-        </template>
-        <template #actions>
-          <ElButton type="primary" plain @click="loadLibrary">{{
-            t("module_perf.contractTarget.search")
-          }}</ElButton>
-        </template>
-      </FaSearchBar>
-      <FaTable
-        disable-row-drag
-        empty-height="auto"
-        ref="libraryTableRef"
-        v-loading="library.loading"
-        :data="pagedLibraryItems"
-        row-key="id"
-        border
-        height="460"
-        @selection-change="onLibrarySelectionChange"
-      >
-        <ElTableColumn
-          type="selection"
-          width="48"
-          reserve-selection
-          :selectable="canSelectLibraryItem"
-        />
-        <ElTableColumn
-          prop="name"
-          :label="t('module_perf.contractTarget.col.index')"
-          min-width="220"
-          show-overflow-tooltip
-        />
-        <ElTableColumn
-          prop="index_type"
-          :label="t('module_perf.contractTarget.col.type')"
-          width="150"
-        />
-        <ElTableColumn
-          prop="category"
-          :label="t('module_perf.contractTarget.libraryCategory')"
-          width="140"
-        />
-        <ElTableColumn
-          v-if="fieldVisible('dimension')"
-          prop="definition"
-          :label="t('module_perf.contractTarget.col.dimension')"
-          min-width="260"
-          show-overflow-tooltip
-        />
-        <template #empty>
-          <ElEmpty :image-size="60" :description="t('module_perf.contractTarget.libraryEmpty')" />
-        </template>
-      </FaTable>
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs text-(--el-text-color-secondary)">
-          {{ t("module_perf.contractTarget.librarySelected", { count: library.selected.length }) }}
-        </span>
-        <ElPagination
-          v-model:current-page="library.page"
-          :page-size="LIBRARY_PAGE_SIZE"
-          :total="library.items.length"
-          layout="prev, pager, next"
-          small
-          background
-        />
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <ElButton @click="library.visible = false">{{
-            t("module_perf.contractTarget.cancel")
-          }}</ElButton>
-          <ElButton type="primary" @click="confirmLibrary">{{
-            t("module_perf.contractTarget.confirm")
-          }}</ElButton>
-        </div>
-      </template>
-    </FaDrawer>
+    <!-- 指标库选择（右侧抽屉）：与合约审核共用 -->
+    <ContractTargetLibraryDrawer
+      v-model="libraryVisible"
+      :dept-id="deptId"
+      :period-id="periodId"
+      :type-options="typeOptions"
+      :write-types="indexWriteTypes"
+      :dimension-visible="fieldVisible('dimension')"
+      :dimension-editable="fieldLevel('dimension') === 'edit'"
+      @confirm="handleLibraryConfirm"
+    />
 
     <!-- P7.1/P7.2 编制顾问：推荐、检查与文档导入；采纳只写入本地草稿 -->
     <PerfContractAiPanel
@@ -593,99 +520,22 @@
     <PerfContractReviewDialog
       v-model="reviewDialog.visible"
       :review="reviewDialog.review"
+      :reject-notice="rejectNotice"
       :loading="reviewDialog.loading"
       @proceed="proceedAfterReview"
     />
 
-    <!-- 自主新增非库指标：弹窗录入，保存后来源为「手工新增」并自动沉淀至 P3 待确认指标库 -->
-    <FaDialog
-      v-model="manual.visible"
-      :title="t('module_perf.contractTarget.addTarget')"
-      width="560px"
-      append-to-body
-      destroy-on-close
-    >
-      <PerfAiDraftAssist
-        ref="manualAssistRef"
-        scene="contract"
-        preview
-        :title="t('module_perf.contractTarget.manualAiTitle')"
-        :hint="t('module_perf.contractTarget.manualAiHint')"
-        :placeholder="t('module_perf.contractTarget.manualAiPlaceholder')"
-        :generate-label="t('module_perf.contractTarget.manualAiGenerate')"
-        :values="manual.form"
-        :initial-values="manualAiInitial"
-        :fields="manualAiFields"
-        :generate="generateManualDraft"
-        @adopt="applyManualAiField"
-        @undo="applyManualAiField"
-      />
-      <ElForm
-        ref="manualFormRef"
-        :model="manual.form"
-        :rules="manualRules"
-        label-width="96px"
-        @submit.prevent
-      >
-        <ElFormItem :label="t('module_perf.contractTarget.col.type')" prop="index_type">
-          <ElSelect v-model="manual.form.index_type" class="w-full">
-            <ElOption v-for="opt in typeOptions" :key="opt" :label="opt" :value="opt" />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem :label="t('module_perf.contractTarget.col.index')" prop="index_name">
-          <ElInput v-model="manual.form.index_name" maxlength="100" clearable />
-        </ElFormItem>
-        <ElFormItem :label="t('module_perf.contractTarget.col.dimension')" prop="measure_dimension">
-          <ElInput
-            v-model="manual.form.measure_dimension"
-            type="textarea"
-            :rows="2"
-            maxlength="500"
-          />
-        </ElFormItem>
-        <ElFormItem :label="t('module_perf.contractTarget.col.attribute')" prop="attribute">
-          <ElSelect v-model="manual.form.attribute" class="w-full">
-            <ElOption
-              v-for="item in ATTRIBUTE_OPTIONS"
-              :key="item.value"
-              :label="t(`module_perf.contractTarget.attribute.${item.value}`)"
-              :value="item.value"
-            />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem :label="t('module_perf.contractTarget.col.target')" prop="annual_target">
-          <ElInput v-model="manual.form.annual_target" maxlength="200" clearable />
-        </ElFormItem>
-        <ElFormItem :label="t('module_perf.contractTarget.col.dataSource')" prop="data_source_dept">
-          <ElSelect
-            v-model="manual.form.data_source_dept"
-            class="w-full"
-            filterable
-            allow-create
-            clearable
-            :placeholder="t('module_perf.contractTarget.dataSourcePlaceholder')"
-          >
-            <ElOption
-              v-for="item in sourceDeptOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </ElSelect>
-        </ElFormItem>
-      </ElForm>
-      <div class="text-xs text-(--el-text-color-secondary)">
-        {{ t("module_perf.contractTarget.manualHint") }}
-      </div>
-      <template #footer>
-        <ElButton @click="manual.visible = false">{{
-          t("module_perf.contractTarget.cancel")
-        }}</ElButton>
-        <ElButton type="primary" @click="confirmManual">{{
-          t("module_perf.contractTarget.confirm")
-        }}</ElButton>
-      </template>
-    </FaDialog>
+    <!-- 自主新增非库指标：与合约审核共用 -->
+    <ContractTargetManualDialog
+      v-model="manualVisible"
+      :type-options="typeOptions"
+      :source-dept-options="sourceDeptOptions"
+      :contract-id="contract?.id"
+      :dept-id="deptId"
+      :period-id="periodId"
+      :targets="rows"
+      @confirm="handleManualConfirm"
+    />
   </div>
 </template>
 
@@ -696,7 +546,9 @@ defineOptions({
   inheritAttrs: false,
 });
 
-import { adoptionIssue, manualTypes } from "../components/advisor";
+import { adoptionIssue, manualTypes, type ManualTargetForm } from "../components/advisor";
+import ContractTargetLibraryDrawer from "../components/contract-target-library-drawer.vue";
+import ContractTargetManualDialog from "../components/contract-target-manual-dialog.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import {
   Collection,
@@ -706,9 +558,9 @@ import {
   Plus,
   Promotion,
   Share,
+  WarningFilled,
 } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import type { FormInstance, FormRules, TableInstance } from "element-plus";
 import { nextTick } from "vue";
 import { useTableStore } from "@stores";
 import { useAgentPageContext } from "@/components/ai-agent/context";
@@ -716,11 +568,7 @@ import FaDrawer from "@/components/modal/fa-drawer/index.vue";
 import PerfContractApprovalRecords from "../components/contract-approval-records.vue";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
-import PerfAiDraftAssist from "@/views/module_perf/components/ai-draft-assist.vue";
-import type {
-  AiDraftAssistField,
-  AiDraftAssistResult,
-} from "@/views/module_perf/components/ai-draft-assist";
+import ContractTranslation from "../components/contract-translation.vue";
 import PerfContractAiPanel from "@/views/module_perf/contract/components/contract-ai-panel.vue";
 import PerfContractReviewDialog from "@/views/module_perf/contract/components/contract-review-dialog.vue";
 import {
@@ -757,7 +605,9 @@ const TYPE_OPTIONS = manualTypes;
 const indexWriteTypes = ref<string[] | null>(null);
 const visibleTypes = ref<string[]>();
 const showsType = (type: string) => visibleTypes.value?.includes(type) ?? true;
-const financeOnly = computed(() => visibleTypes.value?.length === 1 && showsType("财务指标"));
+const indexTypeCounts = ref<Record<string, number>>({});
+// 业务指标与整表权重由乙方统筹，财务、人力仅显示本段小计。
+const showTotalWeight = computed(() => showsType("业务指标") && fieldVisible("weight"));
 const typeOptions = computed(() =>
   TYPE_OPTIONS.filter(
     (item) => showsType(item) && (!indexWriteTypes.value || indexWriteTypes.value.includes(item))
@@ -932,94 +782,9 @@ let savedTargets = "";
 const loadedKey = ref("");
 let loadingKey = "";
 
-/** 指标库抽屉：每页 10 条，跨页勾选由 ElTable reserve-selection 保留 */
-const LIBRARY_PAGE_SIZE = 10;
-const library = reactive({
-  visible: false,
-  loading: false,
-  indexType: "",
-  keyword: "",
-  page: 1,
-  items: [] as PerfContractLibraryOption[],
-  selected: [] as PerfContractLibraryOption[],
-});
-const libraryTableRef = ref<{ elTableRef: TableInstance | null } | null>(null);
-const pagedLibraryItems = computed(() =>
-  library.items.slice((library.page - 1) * LIBRARY_PAGE_SIZE, library.page * LIBRARY_PAGE_SIZE)
-);
 const strategySyncing = ref(false);
-
-/** 自主新增非库指标弹窗：6 项全部必填 */
-interface ManualForm {
-  index_type: string;
-  index_name: string;
-  measure_dimension: string;
-  attribute: ContractTargetAttribute;
-  annual_target: string;
-  data_source_dept: string;
-}
-const emptyManualForm = (): ManualForm => ({
-  index_type: "",
-  index_name: "",
-  measure_dimension: "",
-  attribute: "权重指标",
-  annual_target: "",
-  data_source_dept: "",
-});
-const manual = reactive({ visible: false, form: emptyManualForm() });
-const manualFormRef = ref<FormInstance | null>(null);
-const manualRules = computed<FormRules>(() => {
-  const required = {
-    type: "string" as const,
-    required: true,
-    whitespace: true,
-    message: t("module_perf.contractTarget.fieldRequired"),
-    trigger: ["change", "blur"],
-  };
-  return {
-    index_type: [required],
-    index_name: [required],
-    measure_dimension: [required],
-    attribute: [required],
-    annual_target: [required],
-    data_source_dept: [required],
-  };
-});
-
-const manualAssistRef = ref<InstanceType<typeof PerfAiDraftAssist> | null>(null);
-/** 打开弹窗时的默认值：AI 填充可以覆盖系统预选，但不会覆盖用户手填内容。 */
-const manualAiInitial = ref<Record<string, unknown>>({});
-const manualAiFields = computed<AiDraftAssistField[]>(() => [
-  { key: "index_type", label: t("module_perf.contractTarget.col.type") },
-  { key: "index_name", label: t("module_perf.contractTarget.col.index") },
-  { key: "measure_dimension", label: t("module_perf.contractTarget.col.dimension") },
-  {
-    key: "attribute",
-    label: t("module_perf.contractTarget.col.attribute"),
-    format: (value) => t(`module_perf.contractTarget.attribute.${String(value)}`),
-  },
-  { key: "annual_target", label: t("module_perf.contractTarget.col.target") },
-  { key: "data_source_dept", label: t("module_perf.contractTarget.col.dataSource") },
-]);
-/** 当前草稿作为智能填充上下文：指标名称去重、分类缺口与权重合计都由服务端计算。 */
-const manualAiTargets = computed(() =>
-  rows.value.map((row, index) => ({
-    seq: index + 1,
-    source: row.source ?? "manual",
-    strategy_name: row.strategy_name ?? "",
-    index_name: row.index_name ?? "",
-    index_type: row.index_type ?? "",
-    attribute: row.attribute ?? "",
-    measure_dimension: row.measure_dimension ?? "",
-    annual_target: row.annual_target ?? "",
-    weight: row.weight == null ? "" : String(row.weight),
-    cap_score: row.cap_score == null ? "" : String(row.cap_score),
-    strategy_level2_id: row.strategy_level2_id ?? "",
-    index_library_id: row.index_library_id ?? "",
-    index_library_uuid: row.index_library_uuid ?? "",
-    index_snapshot: row.index_snapshot ?? {},
-  }))
-);
+const libraryVisible = ref(false);
+const manualVisible = ref(false);
 
 const status = computed<ContractApprovalStatus>(() => contract.value?.approval_status ?? "draft");
 const statusMeta = computed(() => STATUS_META[status.value] ?? STATUS_META.draft);
@@ -1041,8 +806,11 @@ const rejectNotice = computed(() => {
   const latest = [...records].reverse().find((record) => record.action === "reject");
   return {
     role: t(REJECT_ROLE_KEYS[latest?.node ?? ""] ?? "module_perf.contractTarget.rejectRole.system"),
-    operator: latest?.operator_name || "—",
-    comment: contract.value?.reject_reason || latest?.comment || "—",
+    operator: latest?.operator_name?.trim(),
+    comment:
+      contract.value?.reject_reason?.trim() ||
+      latest?.comment?.trim() ||
+      t("module_perf.contractTarget.rejectNoticeEmpty"),
   };
 });
 /** 四类分组：未知/历史类型归入业务指标，保证每行都有落点 */
@@ -1058,10 +826,18 @@ const groups = computed(() =>
     const subtotal = groupRows
       .filter((row) => attributeOf(row) === "权重指标")
       .reduce((sum, row) => sum + (weightOf(row) ?? 0), 0);
-    return { ...group, rows: groupRows, weightSubtotal: round2(subtotal) };
+    const visible = showsType(group.type);
+    const count = visible
+      ? groupRows.length
+      : Object.entries(indexTypeCounts.value).reduce(
+          (sum, [type, n]) => (normalizeContractTargetType(type) === group.type ? sum + n : sum),
+          0
+        );
+    return { ...group, visible, count, rows: groupRows, weightSubtotal: round2(subtotal) };
   })
 );
 
+const targetCount = computed(() => groups.value.reduce((sum, group) => sum + group.count, 0));
 const sourceDeptOptions = computed(() =>
   (options.value.source_depts ?? []).map((item) => ({ label: item, value: item }))
 );
@@ -1382,6 +1158,7 @@ function resetFromSheet(
 function applySheet(sheet: PerfContractTargetSheet | null): void {
   fieldPermissions.value = sheet?.field_permissions ?? {};
   visibleTypes.value = sheet?.visible_index_types;
+  indexTypeCounts.value = sheet?.index_type_counts ?? {};
   indexWriteTypes.value = sheet?.index_write_types ?? null;
   canEditSheet.value = sheet?.can_edit === true;
   canSubmitSheet.value = sheet?.can_submit === true;
@@ -1504,39 +1281,12 @@ async function handleDeptOrPeriodChange(): Promise<void> {
 
 function openManual(): void {
   if (!canAddManual.value) return;
-  manual.form = emptyManualForm();
-  // 受限角色只有一个可维护类型时直接预选；其他角色默认业务指标
-  manual.form.index_type =
-    typeOptions.value.length === 1 ? (typeOptions.value[0] ?? "") : "业务指标";
-  manualAiInitial.value = { ...manual.form };
-  manual.visible = true;
-  void nextTick(() => manualAssistRef.value?.reset());
+  manualVisible.value = true;
 }
 
-function applyManualAiField(key: string, value: unknown): void {
-  (manual.form as unknown as Record<string, unknown>)[key] = value ?? "";
-}
-
-/** 单次模型调用完成结构化生成；复用智标推荐引擎与当前合约上下文。 */
-async function generateManualDraft(description: string): Promise<AiDraftAssistResult> {
-  if (!canAddManual.value) throw new Error(t("module_perf.contractAi.readOnly"));
-  const res = await PerfContractAiAPI.fillDraft({
-    description,
-    dept_id: deptId.value,
-    period_id: periodId.value,
-    contract_id: contract.value?.id,
-    targets: manualAiTargets.value,
-    allowed_types: typeOptions.value,
-  });
-  return res.data.data;
-}
-
-async function confirmManual(): Promise<void> {
+function handleManualConfirm(form: ManualTargetForm): void {
   if (!canAddManual.value) return;
-  const valid = await Promise.resolve(manualFormRef.value?.validate()).catch(() => false);
-  if (!valid) return;
-  rows.value = [...rows.value, newRow("manual", { ...manual.form })];
-  manual.visible = false;
+  rows.value = [...rows.value, newRow("manual", { ...form })];
 }
 
 /** 同步战略指标：一键从 P4 战略表带入本部门承接的二级策略，按 strategy_level2_id 幂等去重 */
@@ -1575,59 +1325,13 @@ function handleAttributeChange(row: TargetRow): void {
   if (attributeOf(row) !== "权重指标") row.weight = "0";
 }
 
-async function openLibrary(): Promise<void> {
+function openLibrary(): void {
   if (!canAddLibrary.value) return;
-  library.visible = true;
-  library.indexType = indexWriteTypes.value ? (typeOptions.value[0] ?? "") : "";
-  library.keyword = "";
-  library.page = 1;
-  library.selected = [];
-  await loadLibrary();
+  libraryVisible.value = true;
 }
 
-async function loadLibrary(): Promise<void> {
+function handleLibraryConfirm(selected: PerfContractLibraryOption[]): void {
   if (!canAddLibrary.value) return;
-  library.loading = true;
-  try {
-    const res = await PerfContractAPI.libraryOptions({
-      dept_id: deptId.value,
-      period_id: periodId.value,
-      index_type: library.indexType || undefined,
-      keyword: library.keyword.trim() || undefined,
-    });
-    library.items = res.data.data ?? [];
-    // 重新检索后旧勾选可能已不在结果里，清掉跨页保留的选择
-    library.page = 1;
-    library.selected = [];
-    libraryTableRef.value?.elTableRef?.clearSelection();
-  } catch {
-    library.items = [];
-    ElMessage.error(t("module_perf.pageState.errorDesc"));
-  } finally {
-    library.loading = false;
-  }
-}
-
-function onLibrarySelectionChange(selected: PerfContractLibraryOption[]): void {
-  library.selected = selected;
-}
-
-function canSelectLibraryItem(item: PerfContractLibraryOption): boolean {
-  return (
-    canAddLibrary.value &&
-    (indexWriteTypes.value !== null
-      ? indexWriteTypes.value.includes(item.index_type)
-      : item.definition == null || fieldLevel("dimension") === "edit")
-  );
-}
-
-function confirmLibrary(): void {
-  if (!canAddLibrary.value) return;
-  const selected = library.selected.filter(canSelectLibraryItem);
-  if (!selected.length) {
-    ElMessage.warning(t("module_perf.contractTarget.libraryEmpty"));
-    return;
-  }
   const added = selected.map((item) =>
     newRow("library", {
       index_name: item.name,
@@ -1642,7 +1346,6 @@ function confirmLibrary(): void {
     })
   );
   rows.value = [...rows.value, ...added];
-  library.visible = false;
 }
 
 function buildTargetsPayload(): PerfContractTargetFormItem[] {
@@ -1702,8 +1405,8 @@ async function handleSave(): Promise<void> {
     // 段位负责人保存草稿会撤回自己的「已提交」标记，刷新进度卡（保存响应不带段位状态）
     if (canSubmitSectionSheet.value) await loadSheet();
     ElMessage.success(t("module_perf.contractTarget.saveSuccess"));
-  } catch (error: unknown) {
-    ElMessage.error(resolveError(error, t("module_perf.contractTarget.saveFailed")));
+  } catch {
+    // 请求拦截器已显示具体错误，保留未保存的输入。
   } finally {
     saving.value = false;
   }
@@ -1728,8 +1431,8 @@ async function handleSectionSubmit(): Promise<void> {
     applySheet(res.data.data);
     strategyMergedKey.value = `${deptId.value}-${periodId.value}`;
     ElMessage.success(t("module_perf.contractTarget.sectionSubmitSuccess"));
-  } catch (error: unknown) {
-    ElMessage.error(resolveError(error, t("module_perf.contractTarget.saveFailed")));
+  } catch {
+    // 请求拦截器已显示具体错误，保留未保存的输入。
   } finally {
     submitting.value = false;
   }
@@ -1769,11 +1472,23 @@ async function handleSubmit(): Promise<void> {
     reviewDialog.visible = false;
     try {
       await ElMessageBox.confirm(
-        t("module_perf.contractTarget.submitConfirm", { dept: deptInfo.value?.dept_name ?? "" }),
-        t("module_perf.contractTarget.submit"),
+        rejectNotice.value
+          ? t("module_perf.contractAi.revisionFallback", { comment: rejectNotice.value.comment })
+          : t("module_perf.contractTarget.submitConfirm", {
+              dept: deptInfo.value?.dept_name ?? "",
+            }),
+        t(
+          rejectNotice.value
+            ? "module_perf.contractAi.revisionCheck"
+            : "module_perf.contractTarget.submit"
+        ),
         {
           type: "warning",
-          confirmButtonText: t("module_perf.contractTarget.confirm"),
+          confirmButtonText: t(
+            rejectNotice.value
+              ? "module_perf.contractAi.revisionSubmit"
+              : "module_perf.contractTarget.confirm"
+          ),
           cancelButtonText: t("module_perf.contractTarget.cancel"),
         }
       );
@@ -1837,11 +1552,6 @@ function handleAiAdopt(items: Partial<PerfContractTargetItem>[]): void {
   ElMessage.success(t("module_perf.contractAi.adoptedCount", { count: added.length }));
 }
 
-function resolveError(error: unknown, fallback: string): string {
-  const response = (error as { response?: { data?: { msg?: string } } })?.response;
-  return response?.data?.msg || fallback;
-}
-
 watch([deptId, periodId], async ([, period], [, previous]) => {
   if (!optionsLoading.value && period && period !== previous) {
     optionsLoading.value = true;
@@ -1877,6 +1587,22 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.reject-notice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-8);
+  border-inline-start: 3px solid var(--el-color-danger);
+}
+
+.reject-notice strong {
+  color: var(--el-text-color-primary);
+}
+
+.reject-notice .el-icon {
+  color: var(--el-color-danger);
+}
+
 :deep(.contract-target-located > td.el-table__cell) {
   background: var(--el-color-primary-light-9);
   box-shadow: inset 0 -2px var(--el-color-primary);

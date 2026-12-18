@@ -395,3 +395,15 @@ class ContractDocumentOut(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     error: str = ""
     elapsed_ms: int = 0
+
+
+class ContractTranslationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contract_id: int = Field(gt=0)
+    field: Literal["rejection", "measure_dimension"]
+    target_uuid: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class ContractTranslationOut(BaseModel):
+    source: str
+    translation: str

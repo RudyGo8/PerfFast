@@ -112,7 +112,7 @@ async function handleUpload(options: { file: File }) {
       headers: { "Content-Type": "multipart/form-data" },
     });
     const uploaded = response.data.data;
-    if (!uploaded?.file_url) throw new Error("上传失败");
+    if (!uploaded?.file_url) throw new Error(t("module_perf.demand.uploadFailed"));
     if (!model.value.attachments) model.value.attachments = [];
     model.value.attachments.push({
       name: uploaded.origin_name || uploaded.file_name || options.file.name,

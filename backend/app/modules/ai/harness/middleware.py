@@ -22,8 +22,22 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from openai import APIConnectionError, APITimeoutError
 
 from app.config.setting import settings
+from app.core.locale import english
 from app.modules.ai.harness.context import prepare_messages
 from app.modules.ai.harness.contracts import BudgetExceeded, current_run, persist_reserved_budget
+
+
+def user_facing_messages(messages: list) -> list:
+    """Localize narrative fields without changing the structured response contract."""
+    if not english():
+        return messages
+    system, *rest = messages
+    instruction = (
+        "\nWrite all user-facing prose in professional English, regardless of the source language. "
+        "Keep JSON keys, enum values, exact quotes, proper names, identifiers, numbers and units unchanged. "
+        "Preserve the required schema and all evidence and authorization constraints."
+    )
+    return [system.model_copy(update={"content": system.content + instruction}), *rest]
 
 
 def _reserve(messages, output_tokens, timeout_seconds, *, tools=None):

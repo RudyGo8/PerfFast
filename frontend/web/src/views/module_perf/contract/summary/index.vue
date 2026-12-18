@@ -221,6 +221,7 @@ import PerfContractAPI, {
 import PerfUserAPI, { type PerfUserItem } from "@/api/module_perf/user";
 import { checkPerm } from "@/utils/checkPerm";
 import PerfContractDetailDrawer from "../components/contract-detail-drawer.vue";
+import { orgTypeLabel, orgTypeOptions } from "@/views/module_perf/review/org-type";
 import { useAgentBusinessContext } from "@/components/ai-agent/context";
 import {
   CONTRACT_SIGN_META,
@@ -239,6 +240,7 @@ interface SummarySearchForm {
   approval_status?: ContractApprovalStatus;
   sign_status?: ContractSignStatus;
   dept_id?: number;
+  dept_type?: string;
   incomplete_only?: boolean;
 }
 
@@ -291,6 +293,16 @@ const searchItems = computed<SearchFormItem[]>(() => [
       clearable: true,
       filterable: true,
       options: depts.value.map((item) => ({ label: item.dept_name, value: item.dept_id })),
+    },
+  },
+  {
+    label: t("module_perf.contract.filter.deptType"),
+    key: "dept_type",
+    type: "select",
+    props: {
+      placeholder: t("module_perf.contract.filter.deptTypeAll"),
+      clearable: true,
+      options: orgTypeOptions(),
     },
   },
   {
@@ -453,6 +465,7 @@ async function openBatchLaunch(): Promise<void> {
     const res = await PerfContractAPI.launchEvaluationBatch({
       period_id: periodId,
       dept_id: searchForm.value.dept_id,
+      dept_type: searchForm.value.dept_type,
       dry_run: true,
     });
     const result = res.data.data;
@@ -481,6 +494,7 @@ async function confirmLaunch(): Promise<void> {
       await PerfContractAPI.launchEvaluationBatch({
         period_id: searchForm.value.period_id,
         dept_id: searchForm.value.dept_id,
+        dept_type: searchForm.value.dept_type,
       });
     }
     const count = launchDepts.value.length;
@@ -519,6 +533,7 @@ async function handleBatchRemind(): Promise<void> {
     const res = await PerfContractAPI.remindContractBatch({
       period_id: periodId,
       dept_id: searchForm.value.dept_id,
+      dept_type: searchForm.value.dept_type,
     });
     const count = res.data.data?.count ?? 0;
     if (!count) {
@@ -729,7 +744,7 @@ const {
         prop: "dept_type",
         label: t("module_perf.contractSummary.col.deptType"),
         width: 120,
-        formatter: (row: PerfContractItem) => row.dept_type || "—",
+        formatter: (row: PerfContractItem) => orgTypeLabel(row.dept_type) || "—",
       },
       {
         prop: "period_code",
@@ -877,6 +892,7 @@ function currentQuery(): PerfContractFilter {
     approval_status: form.approval_status,
     sign_status: form.sign_status,
     dept_id: form.dept_id,
+    dept_type: form.dept_type,
     incomplete_only: form.incomplete_only === true ? true : undefined,
   };
 }

@@ -288,6 +288,24 @@ async def test_unconfigured_field_permissions_are_hidden(mapping_db):
         assert_editable_fields({}, {"weight"})
 
 
+async def test_mapping_user_options_only_lists_selectable_users(mapping_db):
+    mapping_db.add_all(
+        [
+            UserModel(id=7, name="停用人员", username="disabled_one", password="unused", status=1),
+            UserModel(id=8, name="已删人员", username="deleted_one", password="unused", is_deleted=True),
+            UserModel(id=9, name="超管", username="root_one", password="unused", is_superuser=True),
+        ]
+    )
+    await mapping_db.flush()
+    service = OrgMappingService(AuthSchema(user=CoreUserSchema(id=1, is_superuser=True)), mapping_db)
+    options = await service.user_options()
+    assert [(item.id, item.name, item.employee_no) for item in options] == [
+        (1, "负责人", "00042"),
+        (2, "业务主管", None),
+        (3, "甲方", None),
+    ]
+
+
 async def test_26h2_internal_user_ids_bind_roles_and_scope_follows_identity(mapping_db):
     from app.modules.perf.period.period_service import PeriodService
 

@@ -308,7 +308,7 @@ CONTRACT_STATUS_META: Final[dict[str, StatusMeta]] = {
     STATUS_PENDING_REVIEW: StatusMeta("待初审", "总裁办运营初审"),
     STATUS_PENDING_EMT: StatusMeta("待分管EMT审批", "分管EMT审批"),
     STATUS_PENDING_COO: StatusMeta("待COO审批", "COO审批"),
-    STATUS_PENDING_CEO: StatusMeta("待CEO审批", "CEO审批"),
+    STATUS_PENDING_CEO: StatusMeta("待终审", "终审"),
     STATUS_CEO_APPROVED: StatusMeta("审批通过", "审批完成"),
     STATUS_REJECTED: StatusMeta("已驳回", "审批驳回"),
 }

@@ -16,8 +16,15 @@ export const MAPPING_ROLES = ["hrbp", "dept_head", "emt", "contract_party_a"] as
 export type MappingField = (typeof MAPPING_FIELDS)[number];
 export type MappingRole = (typeof MAPPING_ROLES)[number];
 export type MappingRow = Record<MappingField, string> & {
+  user_ids?: Partial<Record<MappingRole, number>>;
   identities?: Partial<Record<MappingRole, string>>;
 };
+
+export interface MappingUserOption {
+  id: number;
+  name: string;
+  employee_no?: string | null;
+}
 
 export interface MappingGrant {
   dept_id: number;
@@ -56,6 +63,12 @@ const API_PATH = "/perf/org-mapping";
 export const OrgMappingAPI = {
   periods() {
     return request<ApiResponse<MappingPeriod[]>>({ url: `${API_PATH}/periods`, method: "get" });
+  },
+  userOptions() {
+    return request<ApiResponse<MappingUserOption[]>>({
+      url: `${API_PATH}/user-options`,
+      method: "get",
+    });
   },
   list(period: number) {
     return request<ApiResponse<MappingResult>>({ url: `${API_PATH}/${period}`, method: "get" });

@@ -1,7 +1,7 @@
 <!--
-  统一流程详情抽屉（P2.5）：业务摘要 + 当前活动节点 + 审批轨迹 + 后端判定的可执行动作。
+  统一流程详情抽屉（P2.5）：业务摘要 + 当前活动节点 + 审批轨迹。
 
-  - 抽屉只读，审批在原业务入口处理；
+  - 抽屉只读，动作通过「处理待办」在原业务入口完成；
   - 敏感业务明细不在本抽屉展开，通过「打开业务页面」回原模块按各自数据权限查看；
   - 轨迹按轮次分组，支持并行分支（显示 branch_key）与会签/或签节点名称。
 -->
@@ -18,25 +18,6 @@
         <span v-if="detail.definition_name" class="text-xs text-(--el-text-color-secondary)">
           {{ detail.definition_name }}
         </span>
-      </div>
-
-      <div v-if="detail.actions.length" class="mt-3 flex flex-wrap items-center gap-2">
-        <FaInfoTip
-          v-for="action in detail.actions"
-          :key="action.action"
-          :content="action.reason || action.label"
-          :disabled="action.enabled"
-          placement="top"
-        >
-          <span>
-            <ElButton
-              :type="action.action === 'reject' ? 'danger' : 'primary'"
-              :disabled="!action.enabled"
-            >
-              {{ action.label }}
-            </ElButton>
-          </span>
-        </FaInfoTip>
       </div>
 
       <ElDescriptions class="mt-4" :column="2" border size="small">

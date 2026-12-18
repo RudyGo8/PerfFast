@@ -11,6 +11,7 @@ from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import async_db_session
+from app.core.locale import locale
 from app.modules.ai.harness.contracts import Budget, Principal
 from app.modules.ai.harness.model import AgentTaskModel
 
@@ -69,7 +70,7 @@ class TaskStore:
             status="queued",
             schema_version=SCHEMA_VERSION,
             generation=0,
-            resolved_scope=resolved_scope,
+            resolved_scope={**resolved_scope, "locale": locale.get()},
             steps=[],
             budget=budget_state,
             created_at=now,

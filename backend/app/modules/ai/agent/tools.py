@@ -8,6 +8,7 @@
 import re
 
 from app.core.database import async_db_session
+from app.core.locale import english
 from app.core.logger import logger
 from app.modules.ai.agent.rules import register_business_rule
 from app.modules.ai.harness.agents import AGENT_REGISTRY, register_agent
@@ -110,6 +111,12 @@ async def list_knowledge_documents(category: str = "", keyword: str = "", limit:
 
 def _catalog_answer(total: int, returned: int, *, category: str = "", keyword: str = "") -> str:
     """清单答复保持确定性：命中、空结果与筛选为空分别表述，不推断未列出的文档。"""
+    if english():
+        if total == 0:
+            scope = f' matching "{keyword or category}"' if keyword or category else ""
+            return f"No policy documents{scope} are available to your account."
+        more = f" Showing the first {returned}." if returned < total else ""
+        return f"Accessible policy documents: {total}.{more}"
     if total == 0:
         scope = f"「{keyword or category}」范围内" if (keyword or category) else "当前身份下"
         return f"{scope}没有可查看的制度文档：知识库可能尚未上传，或现有制度未授权给本账号。"

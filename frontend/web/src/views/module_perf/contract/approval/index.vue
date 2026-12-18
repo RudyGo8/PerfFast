@@ -1,777 +1,729 @@
 <!--
-  合约审核（P5.3）：左右分栏审批工作台。
+  合约审核（P5.3 · 1217 空间优化版）：左侧可收缩待审列表 + 右侧全宽详情工作台。
 
-  1209 评审重构：
-  - 顶部 5 态统计卡（待我审批 / 待分管 EMT / 待运营初审 / 已初审待提交 COO / 待 COO 终审）；
-  - 四维 Tab（待我审批 / 已初审待提交 COO / 全部审核单 / 已驳回）+ 周期/关键字筛选；
-  - 左侧合约卡片（部门、乙方、EMT、指标数、权重合计、提交时间），默认选中第一条；
-  - 右侧五段进度 + 上一节点变更摘要 + AI 质量初审辅助 + 四类指标分组表 + 逐条意见/权重调整；
-  - 审批动作仍以服务端 `can_approve` 为准，前端不推断角色。
-
-  `已初审待提交 COO` 复用流程的 `coo_submit` 节点：运营初审通过后停在缓冲池，
-  勾选后一键批量提交 COO；审核期可在线编辑五个业务字段、删除非战略指标，
-  变更留痕随审批流水返回并在下一节点以红绿 Diff 展示。
+  - 顶部紧凑 Tab 与筛选条、5 态紧凑统计条（支持点击联动 Tab）；
+  - 左侧列表可在 280px 与 42px 竖条间一键收缩/展开，运营缓冲池支持全选与批量提交 COO；
+  - 右侧紧凑头部 + 5 步审批进度条；上一节点变更摘要与智约质量初审整合为可折叠摘要条；
+  - 四类指标分组在线审核主表（10 列）：当前节点审批人可在线改非锁定字段、写逐条意见、删除非战略指标；
+    总裁办运营初审节点可新增指标库指标/非库指标，并编辑赋分上限与超额赋分值；
+  - 底部吸底决策栏：实时权重合计校验 + 本节点修改计数 + 审批意见 + 驳回/通过。
 -->
 <template>
-  <div class="fa-full-height">
-    <!-- 四维 Tab + 周期/关键字筛选 -->
-    <FaCard v-if="!taskId" class="mt-0 shrink-0">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="approval-tabs flex flex-wrap items-center gap-1.5">
-          <ElButton
-            v-for="tab in tabs"
-            :key="tab.key"
-            size="small"
-            :type="activeTab === tab.key ? 'primary' : 'default'"
-            :plain="activeTab !== tab.key"
-            :disabled="tab.disabled"
-            @click="handleTabClick(tab)"
-          >
-            {{ t(tab.labelKey) }}
-            <ElTag size="small" :type="activeTab === tab.key ? 'primary' : 'info'" class="ml-1">
-              {{ tab.count }}
-            </ElTag>
-          </ElButton>
-        </div>
-        <FaSearchBar
-          bare
-          class="min-w-0"
-          :items="searchItems"
-          :show-reset="false"
-          :disabled-search="listLoading"
-          @search="handleFilter"
+  <div class="contract-approval">
+    <!-- 顶部紧凑 Tab 与筛选条 -->
+    <div v-if="!taskId" class="top-bar">
+      <div class="tabs">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          class="tab-btn"
+          :class="{ active: activeTab === tab.key }"
+          @click="handleTabClick(tab.key)"
         >
-          <template #period_id>
-            <ElSelect
-              v-model="searchForm.period_id"
-              clearable
-              :placeholder="t('module_perf.contractApproval.filterPeriod')"
-              @change="handleFilter"
-            >
-              <ElOption
-                v-for="item in periodOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </ElSelect>
-          </template>
-          <template #keyword>
-            <ElInput
-              v-model="searchForm.keyword"
-              clearable
-              :placeholder="t('module_perf.contractApproval.filterKeyword')"
-              @clear="handleFilter"
-            />
-          </template>
-        </FaSearchBar>
+          <span>{{ t(tab.labelKey) }}</span>
+          <span class="tab-cnt">{{ tab.count }}</span>
+        </button>
       </div>
-    </FaCard>
-
-    <FaStatGroup
-      v-if="!taskId"
-      class="mt-3 shrink-0"
-      :items="approvalStats"
-      @select="handleStatClick"
-    />
-
-    <!-- 已初审待提交 COO：多选后一键批量提交 -->
-    <div
-      v-if="!taskId && activeTab === 'ready_coo'"
-      class="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-(--el-color-primary-light-7) bg-(--el-color-primary-light-9) px-3 py-2"
-    >
-      <span class="text-sm text-(--el-color-primary)">
-        {{ t("module_perf.contractApproval.batch.selected", { count: selectedIds.length }) }}
-      </span>
-      <ElButton
-        size="small"
-        type="primary"
-        :disabled="!selectedIds.length"
-        :loading="batchSubmitting"
-        @click="handleBatchSubmit"
-      >
-        {{ t("module_perf.contractApproval.batch.submit") }}
-      </ElButton>
+      <div class="search-group">
+        <select v-model="periodValue" :aria-label="t('module_perf.contractApproval.filterPeriod')">
+          <option value="">{{ t("module_perf.contractApproval.page.periodAll") }}</option>
+          <option v-for="item in periodOptions" :key="item.value" :value="String(item.value)">
+            {{ item.label }}
+          </option>
+        </select>
+        <input
+          v-model.trim="searchForm.keyword"
+          type="text"
+          :placeholder="`${t('module_perf.contractApproval.filterKeyword')}...`"
+          @input="handleKeywordInput"
+          @keyup.enter="handleFilter"
+        />
+        <button type="button" class="btn btn-primary" :disabled="listLoading" @click="handleFilter">
+          {{ t("module_perf.contractApproval.tabs.search") }}
+        </button>
+      </div>
     </div>
 
-    <ElRow :gutter="12" class="approval-panes mt-3 flex-1">
-      <ElCol v-if="!taskId" :xs="24" :lg="7" class="h-full min-h-0">
-        <FaCard class="fa-table-card mt-0 h-full">
-          <template #header>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <b>{{ t("module_perf.contractApproval.listTitle") }}</b>
-              <span class="text-xs text-(--el-text-color-secondary)">
-                {{ t("module_perf.contract.total", { count: total }) }}
-              </span>
-            </div>
-          </template>
+    <!-- 5 态紧凑统计条 -->
+    <div v-if="!taskId" class="stats-strip">
+      <div
+        v-for="card in approvalStats"
+        :key="card.key"
+        class="stat-mini"
+        :class="{ active: card.active }"
+        @click="handleStatClick(card.key)"
+      >
+        <div class="s-left">
+          <div class="s-lbl">{{ t(card.labelKey) }}</div>
+          <div class="s-sub">{{ t(card.hintKey) }}</div>
+        </div>
+        <div class="s-num" :style="{ color: card.color }">{{ card.value }}</div>
+      </div>
+    </div>
 
-          <ElScrollbar v-loading="listLoading" class="min-h-0 flex-1 px-3 pb-3">
-            <ElAlert v-if="listError" type="error" :closable="false" show-icon>
-              <template #title>{{ t("module_perf.pageState.errorTitle") }}</template>
-              <div class="flex flex-wrap items-center gap-2">
-                <span>{{ t("module_perf.pageState.errorDesc") }}</span>
-                <ElButton size="small" type="primary" plain @click="loadList()">
-                  {{ t("module_perf.pageState.retry") }}
-                </ElButton>
-              </div>
-            </ElAlert>
-            <ElEmpty
-              v-else-if="!listLoading && !contracts.length"
-              :image-size="70"
-              :description="emptyListText"
-            />
-            <div v-else class="flex flex-col gap-2">
+    <!-- 左右分栏工作台 -->
+    <div class="workspace">
+      <!-- 左侧待审批合同列表（可收缩为 42px 竖条） -->
+      <aside v-if="!taskId" class="left-pane" :class="{ collapsed: leftCollapsed }">
+        <template v-if="!leftCollapsed">
+          <div class="left-header">
+            <strong class="left-title">{{ t("module_perf.contractApproval.listTitle") }}</strong>
+            <div class="left-header__right">
+              <span class="left-count">{{
+                t("module_perf.contractApproval.page.total", { count: contracts.length })
+              }}</span>
+              <button
+                type="button"
+                class="collapse-icon-btn"
+                :title="t('module_perf.contractApproval.page.collapseList')"
+                @click="leftCollapsed = true"
+              >
+                « {{ t("module_perf.contractApproval.page.collapse") }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="activeTab === 'ready_coo' && canUseCooBuffer && contracts.length"
+            class="left-batch-bar"
+          >
+            <label class="left-check-all">
+              <input type="checkbox" :checked="allSelected" @change="onCheckAllChange" />
+              {{ t("module_perf.contractApproval.page.selectAll") }}
+            </label>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="batchSubmitting"
+              @click="handleBatchSubmit"
+            >
+              {{
+                t("module_perf.contractApproval.page.batchSubmit", { count: selectedIds.length })
+              }}
+            </button>
+          </div>
+
+          <div class="left-list">
+            <div v-if="listError" class="left-state">
+              <p>{{ t("module_perf.pageState.errorTitle") }}</p>
+              <button type="button" class="btn btn-sm" @click="loadList()">
+                {{ t("module_perf.pageState.retry") }}
+              </button>
+            </div>
+            <div v-else-if="listLoading && !contracts.length" class="left-state">
+              {{ t("common.loading") }}
+            </div>
+            <div v-else-if="!contracts.length" class="left-state">{{ emptyListText }}</div>
+            <template v-else>
               <div
                 v-for="row in contracts"
                 :key="row.id"
-                class="flex cursor-pointer items-start gap-1 rounded-md border p-2.5 transition-colors hover:bg-(--el-fill-color-light)"
-                :class="
-                  row.id === activeId
-                    ? 'border-(--el-color-primary) bg-(--el-color-primary-light-9)'
-                    : 'border-(--el-border-color-lighter)'
-                "
+                class="contract-item"
+                :class="{ active: row.id === activeId }"
                 @click="selectContract(row)"
               >
-                <ElCheckbox
-                  v-if="activeTab === 'ready_coo'"
-                  class="mr-1"
-                  :model-value="row.id ? selectedIds.includes(row.id) : false"
-                  @click.stop
-                  @change="row.id && toggleSelection(row.id)"
-                />
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="truncate text-sm font-medium">{{ row.dept_name ?? "—" }}</span>
-                    <ElTag size="small" :type="statusMeta(row.approval_status).type">
-                      {{ t(statusMeta(row.approval_status).labelKey) }}
-                    </ElTag>
+                <div class="ci-top">
+                  <div class="ci-dept">
+                    <input
+                      v-if="activeTab === 'ready_coo'"
+                      type="checkbox"
+                      :checked="row.id ? selectedIds.includes(row.id) : false"
+                      @click.stop
+                      @change="onRowCheckChange(row, $event)"
+                    />
+                    <span>{{ row.dept_name || "—" }}</span>
                   </div>
-                  <div
-                    class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--el-text-color-secondary)"
+                  <span class="tag" :class="statusMeta(row).tagClass">
+                    {{ t(statusMeta(row).labelKey) }}
+                  </span>
+                </div>
+                <div class="ci-meta">
+                  {{ t("module_perf.contractApproval.detailPartyB") }}：{{
+                    row.party_b_name || "—"
+                  }}
+                  ｜ {{ t("module_perf.contractApproval.detailEmt") }}：{{ row.emt_name || "—" }}
+                </div>
+                <div class="ci-foot">
+                  <span
+                    class="ci-weight"
+                    :class="weightTotalOk(row.weight_total) ? 'is-ok' : 'is-bad'"
                   >
-                    <span class="truncate">
-                      {{ t("module_perf.contractApproval.detailPartyB") }}：{{
-                        row.party_b_name || "—"
-                      }}
-                      ｜ {{ t("module_perf.contractApproval.detailEmt") }}：{{
-                        row.emt_name || "—"
-                      }}
-                    </span>
-                    <span
-                      class="font-semibold"
-                      :class="
-                        row.weight_total === '100'
-                          ? 'text-(--el-color-success)'
-                          : 'text-(--el-color-danger)'
-                      "
-                    >
-                      {{ t("module_perf.contractApproval.detailWeight") }}
-                      {{ row.weight_total ?? "—" }}%
-                    </span>
-                  </div>
-                  <div
-                    class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--el-text-color-secondary)"
-                  >
-                    <span>
-                      {{
-                        t("module_perf.contractApproval.targetCount", {
-                          count: row.target_count ?? 0,
-                        })
-                      }}
-                      <template v-if="row.legacy_in_flight">
-                        ·
-                        <ElTag size="small" type="danger" effect="plain">
-                          {{ t("module_perf.contractVersion.legacyTag") }}
-                        </ElTag>
-                      </template>
-                    </span>
-                    <span>{{ formatTime(row.submitted_time) }}</span>
-                  </div>
+                    {{ t("module_perf.contractApproval.detailWeight") }}
+                    {{ formatWeightText(row.weight_total) }}% ·
+                    {{
+                      t("module_perf.contractApproval.page.countShort", {
+                        count: row.target_count ?? 0,
+                      })
+                    }}
+                  </span>
+                  <span>{{ shortTime(row.submitted_time) }}</span>
                 </div>
               </div>
-            </div>
-          </ElScrollbar>
-          <div class="flex shrink-0 justify-end px-3">
-            <ElPagination
-              v-model:current-page="pageNo"
-              v-model:page-size="pageSize"
-              size="small"
-              background
-              layout="prev, pager, next"
-              :total="total"
-              @current-change="loadList()"
-            />
+            </template>
           </div>
-        </FaCard>
-      </ElCol>
+        </template>
+        <div
+          v-else
+          class="left-collapsed-strip"
+          :title="t('module_perf.contractApproval.page.expandList')"
+          @click="leftCollapsed = false"
+        >
+          <span class="left-collapsed__icon">»</span>
+          <span class="vertical-text">
+            {{ t("module_perf.contractApproval.listTitle") }} ({{ contracts.length }})
+          </span>
+        </div>
+      </aside>
 
-      <ElCol :xs="24" :lg="taskId ? 24 : 17" class="h-full min-h-0">
-        <FaCard v-loading="detailLoading" class="fa-table-card mt-0 h-full">
-          <template #header>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <b>
-                {{ detail ? `${detail.dept_name} · ${detail.period_code ?? "—"}` : "" }}
-                {{ t("module_perf.contractApproval.detailTitle") }}
-              </b>
-              <div class="flex items-center gap-2">
-                <ElButton
-                  v-if="detail"
-                  size="small"
-                  plain
-                  :loading="reviewPanel.loading"
-                  @click="openContractReview"
+      <!-- 右侧全宽合约详情与在线审核主舞台 -->
+      <main class="right-pane">
+        <div v-if="!detail && !detailLoading" class="right-empty">
+          {{ t("module_perf.contractApproval.emptyDetail") }}
+        </div>
+        <template v-else-if="detail">
+          <div class="detail-header">
+            <div class="dh-row1">
+              <div class="dh-title">
+                <span>
+                  {{ detail.dept_name }} · {{ detail.period_code || "—" }}
+                  {{ t("module_perf.contractApproval.detailTitle") }}
+                </span>
+                <span class="tag" :class="detailStatus.tagClass">
+                  {{ t(detailStatus.labelKey) }}
+                </span>
+              </div>
+              <div class="dh-actions">
+                <button
+                  v-if="!taskId"
+                  type="button"
+                  class="btn btn-sm"
+                  @click="leftCollapsed = !leftCollapsed"
                 >
+                  {{
+                    leftCollapsed
+                      ? `» ${t("module_perf.contractApproval.page.expandList")}`
+                      : `« ${t("module_perf.contractApproval.page.collapseList")}`
+                  }}
+                </button>
+                <button type="button" class="btn btn-sm" @click="ruleModalVisible = true">
                   {{ t("module_perf.contractAi.viewReview") }}
-                </ElButton>
-                <ElTag v-if="detail" size="small" :type="statusMeta(detail.approval_status).type">
-                  {{ t(statusMeta(detail.approval_status).labelKey) }}
-                </ElTag>
+                </button>
               </div>
             </div>
-          </template>
+            <div class="dh-row2">
+              <span>
+                {{ t("module_perf.contractApproval.detailPartyB") }}：<strong>{{
+                  detail.party_b_name || "—"
+                }}</strong>
+              </span>
+              <span>
+                {{ t("module_perf.contractApproval.detailEmt") }}：<strong>{{
+                  detail.emt_name || "—"
+                }}</strong>
+              </span>
+              <span>
+                {{ t("module_perf.contractApproval.detailSubmittedAt") }}：{{
+                  fullTime(detail.submitted_time)
+                }}
+              </span>
+              <span v-if="canEditTargets" class="dh-tip">
+                {{ t("module_perf.contractApproval.editableHint") }}
+              </span>
+              <span v-else-if="detailStatusKind === 'ready_coo'" class="dh-muted">
+                {{ t("module_perf.contractApproval.bufferHint") }}
+              </span>
+              <span v-else class="dh-muted">
+                {{ t("module_perf.contractApproval.readonlyHint") }}
+              </span>
+            </div>
+            <div class="stepper">
+              <template v-for="(step, index) in STEPS" :key="step.key">
+                <span
+                  class="step-item"
+                  :class="{
+                    done: currentStep > index + 1,
+                    current: currentStep === index + 1,
+                  }"
+                >
+                  <span class="step-dot">{{ currentStep > index + 1 ? "✓" : index + 1 }}</span>
+                  {{ t(step.labelKey) }}
+                </span>
+                <span v-if="index < STEPS.length - 1" class="step-sep">›</span>
+              </template>
+            </div>
+          </div>
 
-          <ElEmpty
-            v-if="!detail"
-            :image-size="80"
-            :description="t('module_perf.contractApproval.emptyDetail')"
-          />
-          <ElScrollbar v-else class="min-h-0 flex-1">
-            <div class="px-1">
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-xs text-(--el-text-color-secondary)">
-                    {{ t("module_perf.contractApproval.detailPartyB") }}：{{
-                      detail.party_b_name || "—"
-                    }}
-                    ｜ {{ t("module_perf.contractApproval.detailEmt") }}：{{
-                      detail.emt_name || "—"
-                    }}
-                    ｜ {{ t("module_perf.contractApproval.detailSubmittedAt") }}：{{
-                      formatTime(detail.submitted_time)
-                    }}
-                  </div>
-                  <div class="mt-1 text-xs">
-                    <span v-if="canApprove" class="text-(--el-color-primary)">
-                      {{ t("module_perf.contractApproval.editableHint") }}
-                    </span>
-                    <span v-else class="text-(--el-text-color-secondary)">
-                      {{ t("module_perf.contractApproval.readonlyHint") }}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 五段进度条 -->
-              <div class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <template v-for="(step, index) in STEPS" :key="step.key">
-                  <div class="flex items-center gap-1.5">
-                    <span
-                      class="flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium"
-                      :class="stepClass(index)"
-                    >
-                      <ElIcon v-if="index < currentStep"><Check /></ElIcon>
-                      <span v-else>{{ index + 1 }}</span>
-                    </span>
-                    <span
-                      class="text-xs"
-                      :class="
-                        index <= currentStep
-                          ? 'text-(--el-text-color-primary)'
-                          : 'text-(--el-text-color-secondary)'
-                      "
-                    >
-                      {{ t(step.labelKey) }}
-                    </span>
-                  </div>
-                  <ElIcon
-                    v-if="index < STEPS.length - 1"
-                    class="text-(--el-text-color-secondary)"
-                    :size="12"
-                  >
-                    <ArrowRight />
-                  </ElIcon>
-                </template>
-              </div>
-
-              <!-- 上一节点变更摘要 + AI 质量初审辅助 -->
-              <div class="mt-3 grid gap-3 lg:grid-cols-2">
-                <FaCard class="mt-0">
-                  <div class="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
-                    <span>{{ t("module_perf.contractApproval.diffTitle") }}</span>
-                    <span class="text-xs text-(--el-text-color-secondary)">
-                      {{ formatTime(lastNodeRecord?.operated_time) }}
-                    </span>
-                  </div>
-                  <template v-if="lastNodeRecord">
-                    <div class="text-sm">
-                      <b>{{ nodeLabel(lastNodeRecord.node) }}</b>
-                      {{ t("module_perf.contractApproval.diffAction") }}：{{
-                        lastNodeRecord.comment || "—"
-                      }}
-                    </div>
-                    <ul
-                      v-if="lastAdjustments.length"
-                      class="mt-1 space-y-1 text-xs text-(--el-text-color-regular)"
-                    >
-                      <li v-for="(item, index) in lastAdjustments" :key="index">
-                        •
-                        {{
-                          t("module_perf.contractApproval.diffAdjust", { item: String(index + 1) })
-                        }}
-                        {{ adjustmentText(item) }}
-                      </li>
-                    </ul>
-                    <ul
-                      v-if="lastTargetDiffs.length"
-                      class="mt-1 space-y-1 text-xs text-(--el-text-color-regular)"
-                    >
-                      <li v-for="(diff, index) in lastTargetDiffs" :key="index">
-                        • {{ targetDiffText(diff) }}：
-                        <span class="text-(--el-color-danger) line-through">{{ diff.old }}</span>
-                        →
-                        <span class="text-(--el-color-success)">{{ diff.new }}</span>
-                      </li>
-                    </ul>
-                    <div
-                      v-if="!lastAdjustments.length && !lastTargetDiffs.length"
-                      class="mt-1 text-xs text-(--el-text-color-secondary)"
-                    >
-                      {{ t("module_perf.contractApproval.diffEmpty") }}
-                    </div>
-                    <div
-                      v-if="localDiffs.length"
-                      class="mt-2 border-t border-(--el-border-color-lighter) pt-2"
-                    >
-                      <div class="text-xs font-medium">
-                        {{
-                          t("module_perf.contractApproval.localDiffTitle", {
-                            count: localDiffs.length,
+          <div class="detail-body">
+            <!-- 可折叠紧凑辅助信息摘要条 -->
+            <div class="assist-bar">
+              <div class="assist-summary" @click="assistExpanded = !assistExpanded">
+                <div class="assist-pills">
+                  <span class="assist-item">
+                    <strong>{{ t("module_perf.contractApproval.assist.prevChange") }}</strong>
+                    <span>{{
+                      prevDiffCount
+                        ? t("module_perf.contractApproval.assist.prevHas", {
+                            count: prevDiffCount,
                           })
-                        }}
-                      </div>
-                      <ul class="mt-1 space-y-1 text-xs text-(--el-text-color-regular)">
-                        <li v-for="(item, index) in localDiffs" :key="index">
-                          • {{ item.target.index_name }} · {{ diffFieldLabel(item.field) }}：
-                          <span class="text-(--el-color-danger) line-through">{{
-                            item.oldValue
-                          }}</span>
-                          →
-                          <span class="text-(--el-color-success)">{{ item.newValue }}</span>
-                        </li>
-                      </ul>
-                    </div>
-                  </template>
-                  <div v-else class="text-xs text-(--el-text-color-secondary)">
-                    {{ t("module_perf.contractApproval.diffNoRecord") }}
-                  </div>
-                </FaCard>
-
-                <FaCard class="mt-0">
-                  <div class="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
-                    <span>{{ t("module_perf.contractApproval.aiTitle") }}</span>
-                    <span
-                      :class="weightOk ? 'text-(--el-color-success)' : 'text-(--el-color-danger)'"
-                    >
+                        : t("module_perf.contractApproval.assist.prevNone")
+                    }}</span>
+                  </span>
+                  <span class="assist-sep">|</span>
+                  <span class="assist-item">
+                    <strong>{{ t("module_perf.contractApproval.assist.precheck") }}</strong>
+                    <span class="tag" :class="weightOk ? 'tag-green' : 'tag-red'">
                       {{
                         weightOk
                           ? t("module_perf.contractApproval.aiWeightOk")
                           : t("module_perf.contractApproval.aiWeightBad")
                       }}
                     </span>
-                  </div>
-                  <div class="text-xs text-(--el-text-color-regular)">
-                    •
-                    {{
-                      t("module_perf.contractApproval.aiStructure", {
-                        weight: String(currentWeightTotal),
-                      })
-                    }}
-                  </div>
-                  <div class="mt-1 text-xs text-(--el-text-color-regular)">
-                    •
-                    <span :class="manualCount ? 'text-(--el-color-warning)' : ''">
+                    <span v-if="nonLibCount" class="assist-warn">
                       {{
-                        manualCount
-                          ? t("module_perf.contractApproval.aiManual", { count: manualCount })
-                          : t("module_perf.contractApproval.aiLibrary")
+                        t("module_perf.contractApproval.assist.manualCount", {
+                          count: nonLibCount,
+                        })
                       }}
                     </span>
-                  </div>
-                  <PerfContractAiBrief
-                    class="mt-2"
-                    :contract-id="detail.id"
-                    @use-as-opinion="applyBriefOpinion"
-                  />
-                </FaCard>
-              </div>
-
-              <!-- 四类指标分组表 -->
-              <div class="mt-4 space-y-3">
-                <div
-                  v-for="group in groupedTargets"
-                  :key="group.key"
-                  class="overflow-hidden rounded-md border border-(--el-border-color-lighter)"
-                >
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-2 bg-(--el-fill-color-light) px-3 py-2"
-                  >
-                    <div class="flex min-w-0 flex-wrap items-center gap-2">
-                      <ElTag size="small" type="primary" effect="dark">
-                        {{ t(group.labelKey) }}
-                      </ElTag>
-                      <span class="text-xs text-(--el-text-color-secondary)">
-                        {{
-                          t("module_perf.contractTarget.group.itemCount", {
-                            count: group.rows.length,
-                          })
-                        }}
-                      </span>
-                      <span class="text-xs text-(--el-text-color-secondary)">
-                        {{ t(group.hintKey) }}
-                      </span>
-                    </div>
-                    <span class="text-xs text-(--el-text-color-regular)">
-                      {{ t("module_perf.contractTarget.group.weightSubtotal") }}：
-                      <b>{{ group.weightSubtotal }}%</b>
+                    <span v-else class="assist-ok">
+                      {{ t("module_perf.contractApproval.assist.libraryOnly") }}
                     </span>
+                  </span>
+                </div>
+                <span class="toggle-link">
+                  {{
+                    assistExpanded
+                      ? t("module_perf.contractApproval.assist.collapse")
+                      : t("module_perf.contractApproval.assist.expand")
+                  }}
+                </span>
+              </div>
+              <div class="assist-detail" :class="{ open: assistExpanded }">
+                <div class="assist-box">
+                  <div class="assist-box-head">
+                    <span>{{ t("module_perf.contractApproval.diffTitle") }}</span>
+                    <span class="assist-box-time">{{
+                      fullTime(lastNodeRecord?.operated_time ?? detail.submitted_time)
+                    }}</span>
                   </div>
+                  <template v-if="lastNodeRecord">
+                    <div class="assist-summary-text">
+                      <template v-if="lastNodeRecord.operator_name">
+                        <b>{{ lastNodeRecord.operator_name }}</b> ·
+                      </template>
+                      <b>{{ nodeLabel(lastNodeRecord.node) }}</b>
+                      <template v-if="lastNodeRecord.comment">
+                        ：{{ lastNodeRecord.comment }}
+                      </template>
+                    </div>
+                    <div
+                      v-for="(item, index) in lastAdjustments"
+                      :key="`adj-${index}`"
+                      class="diff-line"
+                    >
+                      {{ adjustmentText(item) }}
+                    </div>
+                    <div
+                      v-for="(diff, index) in lastTargetDiffs"
+                      :key="`diff-${index}`"
+                      class="diff-line"
+                    >
+                      <template v-if="diff.action === 'add_item'">
+                        {{ targetDiffAddText(diff) }}
+                      </template>
+                      <template v-else-if="diff.action === 'delete_item'">
+                        {{ targetDiffDeleteText(diff) }}
+                      </template>
+                      <template v-else>
+                        「{{ diff.item_name }}」{{ diffFieldLabel(String(diff.field ?? "")) }}：{{
+                          diff.old ?? "—"
+                        }}
+                        → {{ diff.new ?? "—" }}
+                      </template>
+                    </div>
+                    <div
+                      v-if="!lastAdjustments.length && !lastTargetDiffs.length"
+                      class="assist-muted"
+                    >
+                      {{ t("module_perf.contractApproval.diffEmpty") }}
+                    </div>
+                  </template>
+                  <div v-else class="assist-muted">
+                    {{ t("module_perf.contractApproval.diffNoRecord") }}
+                  </div>
+                </div>
+                <div class="assist-box">
+                  <PerfContractAiBrief compact :contract-id="detail.id" :checks="assistChecks" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 四类指标分组在线审核主表 -->
+            <div class="indicators-stage">
+              <div
+                v-if="canAddTargets || (canApprove && !canAddTargets)"
+                class="indicators-toolbar"
+              >
+                <template v-if="canAddTargets">
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    @click="manualVisible = true"
+                  >
+                    {{ t("module_perf.contractApproval.addManual") }}
+                  </button>
+                  <button type="button" class="btn btn-sm" @click="libraryVisible = true">
+                    {{ t("module_perf.contractApproval.addLibrary") }}
+                  </button>
+                </template>
+                <span v-else class="indicators-hint">
+                  {{ t("module_perf.contractApproval.noAddHint") }}
+                </span>
+              </div>
+              <div v-for="group in groupedTargets" :key="group.key" class="group-card">
+                <div class="group-header">
+                  <div class="group-title">
+                    <span class="tag" :class="groupStyle(group.key).tagClass">
+                      {{ t(group.labelKey) }}
+                    </span>
+                    <span>{{
+                      t("module_perf.contractTarget.group.itemCount", { count: group.rows.length })
+                    }}</span>
+                    <span class="group-hint">{{ t(groupStyle(group.key).hintKey) }}</span>
+                  </div>
+                  <div class="group-weight">
+                    {{ t("module_perf.contractTarget.group.weightSubtotal") }}：{{
+                      formatNumber(group.weightSubtotal)
+                    }}%
+                  </div>
+                </div>
+                <div class="table-wrap">
                   <FaTable
                     v-if="group.rows.length"
+                    class="approval-group-table"
                     :data="group.rows"
                     :columns="groupColumns"
-                    row-key="uuid"
-                    border
+                    row-key="row_key"
                     size="small"
                     :show-table-header="true"
+                    :row-class-name="groupRowClass"
                     disable-row-drag
                   >
                     <template #index_name="{ row }">
-                      <div class="flex min-w-0 items-center gap-1">
-                        <span class="truncate">{{ row.index_name || "—" }}</span>
-                        <ElTag size="small" type="info" effect="plain">
-                          {{ t("module_perf.contractTarget.nameLocked") }}
-                        </ElTag>
+                      <div class="locked-text">
+                        {{ row.index_name || "—" }}
+                        <span v-if="group.key === 'strategy'" class="lock-badge">
+                          {{ t("module_perf.contractApproval.row.nameLocked") }}
+                        </span>
                       </div>
-                      <div class="mt-0.5">
-                        <ElTag size="small" type="info" effect="plain">
-                          {{ t(sourceLabelKey(row)) }}
-                        </ElTag>
+                      <div v-if="isRowEdited(row)" class="edited-badge">
+                        {{
+                          row._new
+                            ? t("module_perf.contractApproval.row.added")
+                            : t("module_perf.contractApproval.row.edited")
+                        }}
+                      </div>
+                      <div v-if="rowNote(row)" class="item-note">
+                        {{ t("module_perf.contractApproval.row.notePrefix") }}{{ rowNote(row) }}
                       </div>
                     </template>
                     <template #measure_dimension="{ row }">
-                      <PerfEditableCell
-                        v-model="row.measure_dimension"
-                        :editable="canEditTargets"
-                        :dirty="isTargetChanged(row as EditTargetRow, 'measure_dimension')"
-                        :placeholder="t('module_perf.contractTarget.col.dimension')"
-                      />
+                      <textarea
+                        v-if="canEditTargets"
+                        class="inline-textarea"
+                        :value="row.measure_dimension ?? ''"
+                        @input="onFieldInput(row, 'measure_dimension', $event)"
+                      ></textarea>
+                      <div v-else class="cell-plain">{{ row.measure_dimension || "—" }}</div>
+                    </template>
+                    <template #source="{ row }">
+                      <span class="tag" :class="sourceMeta(row).tagClass">
+                        {{ t(sourceMeta(row).labelKey) }}
+                      </span>
                     </template>
                     <template #attribute="{ row }">
-                      <ElSelect
+                      <select
                         v-if="canEditTargets"
-                        v-model="row.attribute"
-                        size="small"
-                        class="w-full"
-                        @change="handleEditAttribute(row as EditTargetRow)"
+                        class="inline-select"
+                        :value="attributeOf(row)"
+                        @change="onAttributeChange(row, $event)"
                       >
-                        <ElOption
-                          v-for="item in ATTRIBUTE_OPTIONS"
-                          :key="item.value"
-                          :label="t(`module_perf.contractTarget.attribute.${item.value}`)"
-                          :value="item.value"
-                        />
-                      </ElSelect>
-                      <span v-else>{{ attributeLabel(row) }}</span>
+                        <option
+                          v-for="option in ATTRIBUTE_OPTIONS"
+                          :key="option.value"
+                          :value="option.value"
+                        >
+                          {{ attributeLabel(option.value) }}
+                        </option>
+                      </select>
+                      <span v-else>{{ attributeLabel(attributeOf(row)) }}</span>
                     </template>
                     <template #annual_target="{ row }">
-                      <PerfEditableCell
-                        v-model="row.annual_target"
-                        :editable="canEditTargets"
-                        :dirty="isTargetChanged(row as EditTargetRow, 'annual_target')"
-                        :placeholder="t('module_perf.contractTarget.col.target')"
+                      <input
+                        v-if="canEditTargets"
+                        class="inline-input"
+                        :value="row.annual_target ?? ''"
+                        @input="onFieldInput(row, 'annual_target', $event)"
                       />
+                      <strong v-else class="cell-strong">{{ row.annual_target || "—" }}</strong>
                     </template>
                     <template #weight="{ row }">
-                      <PerfEditableCell
-                        v-if="attributeOf(row) === '权重指标'"
-                        v-model="row.weight"
-                        suffix="%"
-                        :editable="canEditTargets"
-                        :dirty="isTargetChanged(row as EditTargetRow, 'weight')"
-                        placeholder="—"
+                      <input
+                        v-if="canEditTargets"
+                        type="number"
+                        min="0"
+                        max="100"
+                        class="inline-input weight-input"
+                        :value="row.weight ?? ''"
+                        @input="onWeightInput(row, $event)"
                       />
-                      <span v-else class="text-xs text-(--el-text-color-secondary)">
-                        {{ t("module_perf.contractTarget.noWeight") }}
-                      </span>
+                      <strong v-else>{{ formatNumber(weightOf(row)) }}%</strong>
+                    </template>
+                    <template #cap_score="{ row }">
+                      <input
+                        v-if="canEditOpsFields"
+                        type="number"
+                        min="0"
+                        max="150"
+                        step="0.01"
+                        class="inline-input weight-input"
+                        :value="row.cap_score ?? ''"
+                        @input="onCapScoreInput(row, $event)"
+                      />
+                      <strong v-else>{{ capScoreText(row) }}</strong>
+                    </template>
+                    <template #excess_score="{ row }">
+                      <input
+                        v-if="canEditOpsFields && weightOf(row) > 0"
+                        type="number"
+                        step="0.01"
+                        class="inline-input weight-input"
+                        :value="excessScoreInput(row)"
+                        @input="onExcessScoreInput(row, $event)"
+                      />
+                      <strong v-else>{{ excessScoreText(row) }}</strong>
                     </template>
                     <template #data_source_dept="{ row }">
-                      <PerfEditableCell
-                        v-model="row.data_source_dept"
-                        :type="sourceDeptOptions.length ? 'select' : 'text'"
-                        :options="sourceDeptOptions.map((item) => ({ label: item, value: item }))"
-                        :editable="canEditTargets"
-                        :dirty="isTargetChanged(row as EditTargetRow, 'data_source_dept')"
-                        :placeholder="t('module_perf.contractTarget.dataSourcePlaceholder')"
+                      <input
+                        v-if="canEditTargets"
+                        class="inline-input"
+                        :value="row.data_source_dept ?? ''"
+                        @input="onFieldInput(row, 'data_source_dept', $event)"
                       />
+                      <span v-else>{{ row.data_source_dept || "—" }}</span>
                     </template>
                     <template #operation="{ row }">
-                      <span
-                        v-if="row.source === 'strategy'"
-                        class="text-xs text-(--el-text-color-secondary)"
-                      >
-                        {{ t("module_perf.contractTarget.notDeletable") }}
+                      <template v-if="canEditTargets">
+                        <button
+                          v-if="row.id"
+                          type="button"
+                          class="btn-link"
+                          @click="openItemNote(row)"
+                        >
+                          {{ t("module_perf.contractApproval.row.opinion") }}
+                        </button>
+                        <template v-if="row.source !== 'strategy'">
+                          <button
+                            type="button"
+                            class="btn-link danger"
+                            @click="deleteEditTarget(row)"
+                          >
+                            {{ t("module_perf.contractApproval.row.delete") }}
+                          </button>
+                        </template>
+                        <span v-else class="op-muted">
+                          {{ t("module_perf.contractApproval.row.notDeletable") }}
+                        </span>
+                      </template>
+                      <span v-else class="op-muted">
+                        {{ t("module_perf.contractApproval.row.readonly") }}
                       </span>
-                      <ElButton
-                        v-else-if="canEditTargets"
-                        link
-                        type="danger"
-                        :icon="Delete"
-                        @click="deleteEditTarget(row as EditTargetRow)"
-                      />
-                      <span v-else class="text-xs text-(--el-text-color-secondary)">—</span>
                     </template>
                   </FaTable>
-                </div>
-              </div>
-
-              <div class="mt-4">
-                <b class="text-sm">{{ t("module_perf.contractApproval.timelineTitle") }}</b>
-                <PerfContractApprovalRecords class="mt-2" :records="records" />
-              </div>
-
-              <!-- 逐条意见与权重调整（当前后端可写能力） -->
-              <div
-                v-if="isPending && canApprove"
-                class="mt-4 rounded-md border border-(--el-border-color-lighter) p-3"
-              >
-                <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <b class="text-sm">{{ t("module_perf.contractApproval.actionTitle") }}</b>
-                  <ElTag size="small" type="warning" effect="plain">
-                    {{
-                      t("module_perf.contractApproval.currentNode", { node: nodeLabel(statusNode) })
-                    }}
-                  </ElTag>
-                </div>
-
-                <ElAlert
-                  v-if="detail.approval_status === 'pending_review'"
-                  class="mb-2"
-                  type="info"
-                  :closable="false"
-                  show-icon
-                  :title="t('module_perf.contractApproval.adjustmentHint')"
-                />
-                <ElAlert
-                  class="mb-2"
-                  type="info"
-                  :closable="false"
-                  show-icon
-                  :title="t('module_perf.contractApproval.opinionHint')"
-                />
-                <FaTable
-                  :data="targets"
-                  :columns="actionColumns"
-                  row-key="id"
-                  border
-                  size="small"
-                  :show-table-header="false"
-                  max-height="320"
-                  disable-row-drag
-                >
-                  <template #weight="{ row }">{{ row.weight ? `${row.weight}%` : "—" }}</template>
-                  <template #cap_score="{ row }">
-                    {{
-                      row.cap_score
-                        ? t("module_perf.contractTarget.scoreValue", { score: row.cap_score })
-                        : t("module_perf.contractApproval.capScoreDefault")
-                    }}
-                  </template>
-                  <template #weight_delta="{ row }">
-                    <ElInput
-                      v-model="adjustmentOf(row).weight_delta"
-                      size="small"
-                      placeholder="0"
-                    />
-                  </template>
-                  <template #cap_score_delta="{ row }">
-                    <ElInput
-                      v-model="adjustmentOf(row).cap_score_delta"
-                      size="small"
-                      placeholder="0"
-                    />
-                  </template>
-                  <template
-                    v-for="opinion in OPINION_COLUMNS"
-                    :key="opinion.field"
-                    #[opinion.field]="{ row }"
-                  >
-                    <ElInput
-                      v-if="statusNode === opinion.node"
-                      v-model="opinionOf(row)[opinion.field]"
-                      size="small"
-                      maxlength="1000"
-                      :placeholder="
-                        t('module_perf.contractApproval.opinionPlaceholder', {
-                          node: nodeLabel(statusNode),
-                        })
-                      "
-                    />
-                    <span v-else class="text-xs whitespace-normal text-(--el-text-color-secondary)">
-                      {{ row[opinion.field] || "—" }}
-                    </span>
-                  </template>
-                </FaTable>
-                <div
-                  v-if="detail.approval_status === 'pending_review'"
-                  class="mt-2 flex items-center justify-end gap-2 text-xs"
-                >
-                  <span>{{ t("module_perf.contractApproval.adjustedTotal") }}</span>
-                  <span
-                    class="text-sm font-semibold"
-                    :class="
-                      adjustedTotalValid ? 'text-(--el-color-success)' : 'text-(--el-color-danger)'
-                    "
-                  >
-                    {{ adjustedTotalStr }}%
-                  </span>
-                  <span v-if="!adjustedTotalValid" class="text-(--el-color-danger)">
-                    {{ t("module_perf.contractApproval.adjustInvalid") }}
-                  </span>
-                </div>
-              </div>
-
-              <!-- 底部审批决策区 -->
-              <FaSummaryBar v-if="isPending && canApprove" sticky class="mt-3">
-                <div class="flex w-full flex-wrap items-center justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-3">
-                    <span
-                      class="text-sm font-semibold"
-                      :class="weightOk ? 'text-(--el-color-success)' : 'text-(--el-color-danger)'"
-                    >
-                      {{ t("module_perf.contractApproval.decisionWeight") }}：{{
-                        currentWeightTotal
-                      }}
-                      / 100%
-                    </span>
-                    <span class="text-xs text-(--el-text-color-secondary)">
-                      {{
-                        t("module_perf.contractApproval.decisionModified", { count: modifiedCount })
-                      }}
-                    </span>
+                  <div v-else class="group-empty">
+                    {{ t("module_perf.contractTarget.group.empty") }}
                   </div>
-                  <span class="text-xs text-(--el-text-color-secondary)">
-                    {{ t("module_perf.contractApproval.noAddHint") }}
-                  </span>
                 </div>
-                <ElInput
-                  v-model="comment"
-                  class="mt-2"
-                  type="textarea"
-                  :rows="2"
-                  maxlength="1000"
-                  show-word-limit
-                  :placeholder="t('module_perf.contractApproval.commentPlaceholder')"
-                />
-                <template #actions>
-                  <ElButton
-                    type="danger"
-                    plain
-                    :loading="acting === 'reject'"
-                    @click="handleReject"
-                  >
-                    {{ rejectLabel }}
-                  </ElButton>
-                  <ElButton type="primary" :loading="acting === 'approve'" @click="handleApprove">
-                    {{ approveLabel }}
-                  </ElButton>
-                </template>
-              </FaSummaryBar>
-              <FaSummaryBar v-else class="mt-3">
-                <strong
-                  >{{ t("module_perf.contractApproval.decisionWeight") }}
-                  {{ currentWeightTotal }}%</strong
-                >
-                <template #actions>
-                  <ElTag :type="statusMeta(detail.approval_status).type">{{
-                    t(statusMeta(detail.approval_status).labelKey)
-                  }}</ElTag>
-                </template>
-              </FaSummaryBar>
-              <ElAlert
-                v-if="!(isPending && canApprove) && detail.legacy_in_flight"
-                class="mt-3"
-                type="warning"
-                :closable="false"
-                show-icon
-                :title="t('module_perf.contractVersion.legacyHint')"
-              />
-              <ElAlert
-                v-else-if="isPending && !canApprove"
-                class="mt-3"
-                type="info"
-                :closable="false"
-                show-icon
-                :title="
-                  t('module_perf.contractApproval.notAssignee', { node: nodeLabel(statusNode) })
-                "
-              />
-            </div>
-          </ElScrollbar>
-        </FaCard>
-      </ElCol>
-    </ElRow>
+              </div>
 
-    <PerfContractReviewDialog
-      v-model="reviewPanel.visible"
-      :review="reviewPanel.review"
-      :loading="reviewPanel.loading"
-      :allow-proceed="false"
+              <div v-if="detail.legacy_in_flight" class="legacy-alert">
+                {{ t("module_perf.contractVersion.legacyHint") }}
+              </div>
+            </div>
+          </div>
+        </template>
+      </main>
+    </div>
+
+    <!-- 底部吸底紧凑审批决策栏 -->
+    <footer v-if="showDecisionBar" class="sticky-decision-bar">
+      <div class="sticky-inner">
+        <div class="weight-indicator">
+          <span>{{ t("module_perf.contractApproval.decision.weightLabel") }}</span>
+          <span class="weight-value" :class="weightOk ? 'is-ok' : 'is-bad'">
+            {{ formatNumber(currentWeightTotal) }}%
+          </span>
+          <span v-if="!weightOk" class="tag tag-red">
+            {{ t("module_perf.contractApproval.decision.weightMust") }}
+          </span>
+          <span v-if="modifiedCount" class="tag tag-orange">
+            {{ t("module_perf.contractApproval.decision.editedCount", { count: modifiedCount }) }}
+          </span>
+        </div>
+        <div class="opinion-wrap">
+          <textarea
+            v-model="comment"
+            class="opinion-input"
+            maxlength="1000"
+            :placeholder="t('module_perf.contractApproval.commentPlaceholder')"
+          ></textarea>
+        </div>
+        <div class="decision-actions">
+          <button
+            type="button"
+            class="btn btn-danger-outline"
+            :disabled="acting === 'reject'"
+            @click="handleReject"
+          >
+            {{ rejectLabel }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="!weightOk || acting === 'approve'"
+            @click="handleApprove"
+          >
+            {{ approveLabel }}
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 合约规则审查报告 -->
+    <FaDialog
+      v-model="ruleModalVisible"
+      :title="t('module_perf.contractApproval.rule.title')"
+      width="560px"
+      dialog-class="approval-rule-dialog"
+    >
+      <div class="rule-modal-body">
+        <div class="rule-row" :class="weightOk ? 'is-ok' : 'is-bad'">
+          {{
+            weightOk
+              ? t("module_perf.contractApproval.rule.weightOk")
+              : t("module_perf.contractApproval.rule.weightBad", {
+                  total: formatNumber(currentWeightTotal),
+                })
+          }}
+        </div>
+        <div class="rule-row" :class="hasStrategyTarget ? 'is-ok' : 'is-bad'">
+          {{
+            hasStrategyTarget
+              ? t("module_perf.contractApproval.rule.strategyOk")
+              : t("module_perf.contractApproval.rule.strategyBad")
+          }}
+        </div>
+        <div class="rule-row is-warn">
+          {{ t("module_perf.contractApproval.rule.nonLibHint", { count: nonLibCount }) }}
+        </div>
+      </div>
+      <template #footer>
+        <div class="modal-footer-inner">
+          <button type="button" class="btn btn-primary btn-sm" @click="ruleModalVisible = false">
+            {{ t("module_perf.contractApproval.rule.ok") }}
+          </button>
+        </div>
+      </template>
+    </FaDialog>
+
+    <!-- 逐条意见 -->
+    <FaDialog
+      v-model="noteDialog.visible"
+      :title="noteDialogTitle"
+      width="560px"
+      dialog-class="approval-note-dialog"
+    >
+      <textarea
+        v-model="noteDialog.text"
+        class="inline-textarea note-textarea"
+        rows="4"
+        maxlength="1000"
+        :placeholder="t('module_perf.contractApproval.itemNote.placeholder')"
+      ></textarea>
+      <template #footer>
+        <div class="modal-footer-inner">
+          <button type="button" class="btn btn-sm" @click="noteDialog.visible = false">
+            {{ t("common.cancel") }}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" @click="saveItemNote">
+            {{ t("module_perf.contractApproval.itemNote.save") }}
+          </button>
+        </div>
+      </template>
+    </FaDialog>
+
+    <ContractTargetLibraryDrawer
+      v-model="libraryVisible"
+      :dept-id="detail?.dept_id"
+      :period-id="detail?.period_id"
+      :type-options="manualTypeOptions"
+      :write-types="null"
+      :dimension-visible="true"
+      :dimension-editable="true"
+      @confirm="handleLibraryConfirm"
+    />
+    <ContractTargetManualDialog
+      v-model="manualVisible"
+      :type-options="manualTypeOptions"
+      :source-dept-options="sourceDeptOptions"
+      :contract-id="detail?.id"
+      :dept-id="detail?.dept_id"
+      :period-id="detail?.period_id"
+      :targets="editRows"
+      @confirm="handleManualConfirm"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import FaSummaryBar from "@/components/actions/fa-summary-bar/index.vue";
-import type { CardTone } from "@/components/cards/card.types";
-import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
-defineOptions({
-  name: "ModulePerfContractApproval",
-  inheritAttrs: false,
-});
-
-import { ArrowRight, Check, Delete } from "@element-plus/icons-vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { ElMessage } from "element-plus";
 import { formatToDateTime } from "@utils";
 import { useAuth } from "@/hooks/core/useAuth";
 import { useUserStore } from "@stores";
 import PerfContractAPI, {
   type ContractApprovalStatus,
+  type PerfContractApprovalTargetAdd,
+  type PerfContractApprovalTargetEdit,
   type PerfContractDetail,
   type PerfContractItem,
+  type PerfContractLibraryOption,
   type PerfContractPeriodOption,
-  type PerfContractTargetAdjustment,
   type PerfContractTargetItem,
   type PerfContractTargetOpinion,
-  type PerfContractApprovalTargetEdit,
 } from "@/api/module_perf/contract";
 import type { ColumnOption } from "@/types/component";
 import FaTable from "@/components/tables/fa-table/index.vue";
-import PerfEditableCell from "@/views/module_perf/components/editable-cell.vue";
-import PerfContractApprovalRecords from "../components/contract-approval-records.vue";
+import FaDialog from "@/components/modal/fa-dialog/index.vue";
 import PerfContractAiBrief from "../components/contract-ai-brief.vue";
-import PerfContractReviewDialog from "../components/contract-review-dialog.vue";
-import PerfContractAiAPI, { type ContractAiReview } from "@/api/module_perf/contract-ai";
+import ContractTargetLibraryDrawer from "../components/contract-target-library-drawer.vue";
+import ContractTargetManualDialog from "../components/contract-target-manual-dialog.vue";
+import { manualTypes, type ManualTargetForm } from "../components/advisor";
 import {
   APPROVAL_NODE_LABEL_KEYS,
-  CONTRACT_STATUS_META,
-  CONTRACT_STATUS_NODE,
   CONTRACT_TARGET_GROUPS,
   OPINION_COLUMNS,
   normalizeContractTargetType,
   periodSelectOptions,
   resolveApiError,
 } from "../components/contract-meta";
+
+defineOptions({
+  name: "ModulePerfContractApproval",
+  inheritAttrs: false,
+});
 
 const { t } = useI18n();
 const { hasAuth } = useAuth();
@@ -784,6 +736,14 @@ const REVIEWED_STATUSES =
   "pending_review,pending_emt,pending_coo,pending_ceo,ceo_approved,rejected";
 
 type ApprovalTab = "todo" | "ready_coo" | "all" | "rejected";
+type ApprovalStatusKind =
+  | "pending_emt"
+  | "pending_ops"
+  | "ready_coo"
+  | "pending_coo"
+  | "approved"
+  | "rejected"
+  | "other";
 
 const STEPS = [
   { key: "submit", labelKey: "module_perf.contractApproval.stepper.submit" },
@@ -793,41 +753,135 @@ const STEPS = [
   { key: "coo", labelKey: "module_perf.contractApproval.stepper.coo" },
 ] as const;
 
-interface StatCard {
-  key: string;
-  labelKey: string;
-  hintKey: string;
-  value: number;
-  tone: CardTone;
-  tab: ApprovalTab;
-  status?: ContractApprovalStatus;
-  disabled?: boolean;
+const STATUS_META: Record<ApprovalStatusKind, { labelKey: string; tagClass: string }> = {
+  pending_emt: {
+    labelKey: "module_perf.contractApproval.status.pending_emt",
+    tagClass: "tag-orange",
+  },
+  pending_ops: {
+    labelKey: "module_perf.contractApproval.status.pending_ops",
+    tagClass: "tag-blue",
+  },
+  ready_coo: {
+    labelKey: "module_perf.contractApproval.status.ready_coo",
+    tagClass: "tag-purple",
+  },
+  pending_coo: {
+    labelKey: "module_perf.contractApproval.status.pending_coo",
+    tagClass: "tag-teal",
+  },
+  approved: {
+    labelKey: "module_perf.contractApproval.status.approved",
+    tagClass: "tag-green",
+  },
+  rejected: {
+    labelKey: "module_perf.contractApproval.status.rejected",
+    tagClass: "tag-red",
+  },
+  other: {
+    labelKey: "module_perf.contractApproval.status.pending_ops",
+    tagClass: "tag-gray",
+  },
+};
+
+const GROUP_STYLES: Record<string, { tagClass: string; hintKey: string }> = {
+  strategy: {
+    tagClass: "tag-purple",
+    hintKey: "module_perf.contractApproval.groupHints.strategy",
+  },
+  finance: {
+    tagClass: "tag-orange",
+    hintKey: "module_perf.contractApproval.groupHints.finance",
+  },
+  business: {
+    tagClass: "tag-blue",
+    hintKey: "module_perf.contractApproval.groupHints.business",
+  },
+  team: {
+    tagClass: "tag-teal",
+    hintKey: "module_perf.contractApproval.groupHints.team",
+  },
+};
+
+const SOURCE_META: Record<string, { labelKey: string; tagClass: string }> = {
+  strategy: {
+    labelKey: "module_perf.contractApproval.sources.strategy",
+    tagClass: "tag-gray",
+  },
+  library: {
+    labelKey: "module_perf.contractApproval.sources.library",
+    tagClass: "tag-gray",
+  },
+  manual: {
+    labelKey: "module_perf.contractApproval.sources.manual",
+    tagClass: "tag-orange",
+  },
+  ai: {
+    labelKey: "module_perf.contractApproval.sources.ai",
+    tagClass: "tag-orange",
+  },
+};
+
+const ATTRIBUTE_OPTIONS = [
+  { value: "权重指标" },
+  { value: "底限型指标" },
+  { value: "红黑榜" },
+] as const;
+
+type OpinionField = "review_opinion" | "emt_opinion" | "coo_opinion" | "ceo_opinion";
+type EditableTargetField =
+  | "measure_dimension"
+  | "attribute"
+  | "annual_target"
+  | "weight"
+  | "cap_score"
+  | "data_source_dept";
+
+const EDITABLE_TARGET_FIELDS: EditableTargetField[] = [
+  "measure_dimension",
+  "attribute",
+  "annual_target",
+  "weight",
+  "cap_score",
+  "data_source_dept",
+];
+
+interface EditTargetRow extends PerfContractTargetItem {
+  row_key: string;
+  _deleted: boolean;
+  /** 本节点新增、尚未入库的指标行 */
+  _new: boolean;
+  _old: PerfContractTargetItem;
+  _note: string;
+  _oldNote: string;
 }
 
 interface TabItem {
   key: ApprovalTab;
   labelKey: string;
   count: number;
-  disabled?: boolean;
 }
 
-interface ApprovalSearchForm {
-  period_id?: number;
-  approval_status?: ContractApprovalStatus;
-  keyword?: string;
+interface StatCard {
+  key: "todo" | "emt" | "ops" | "ready" | "coo";
+  labelKey: string;
+  hintKey: string;
+  value: number;
+  color: string;
+  active: boolean;
 }
 
 const periods = ref<PerfContractPeriodOption[]>([]);
 const activeTab = ref<ApprovalTab>("todo");
-const searchForm = ref<ApprovalSearchForm>({});
-const searchItems = computed<SearchFormItem[]>(() => [
-  { key: "period_id", label: t("module_perf.contractApproval.filterPeriod") },
-  { key: "keyword", label: t("module_perf.contractApproval.filterKeywordLabel") },
-]);
+const searchForm = ref<{
+  period_id?: number;
+  approval_status?: ContractApprovalStatus;
+  /** 当前待办节点：区分共用 pending_review 的运营初审与缓冲池 */
+  current_node?: string;
+  keyword?: string;
+}>({});
 const contracts = ref<PerfContractItem[]>([]);
 const total = ref(0);
-const pageNo = ref(1);
-const pageSize = ref(10);
 const listLoading = ref(false);
 const listError = ref(false);
 const activeId = ref<number>();
@@ -838,94 +892,151 @@ const acting = ref<"approve" | "reject" | "">("");
 const stats = reactive({ todo: 0, emt: 0, ops: 0, ready: 0, coo: 0, all: 0, rejected: 0 });
 const selectedIds = ref<number[]>([]);
 const batchSubmitting = ref(false);
-const reviewPanel = reactive<{
-  visible: boolean;
-  loading: boolean;
-  review: ContractAiReview | null;
-}>({
-  visible: false,
-  loading: false,
-  review: null,
-});
-const adjustments = reactive<Record<number, { weight_delta: string; cap_score_delta: string }>>({});
-const opinions = reactive<Record<number, Record<OpinionField, string>>>({});
 const editRows = ref<EditTargetRow[]>([]);
-
-type OpinionField = "review_opinion" | "emt_opinion" | "coo_opinion" | "ceo_opinion";
-type EditableTargetField =
-  | "measure_dimension"
-  | "attribute"
-  | "annual_target"
-  | "weight"
-  | "data_source_dept";
-
-interface EditTargetRow extends PerfContractTargetItem {
-  row_key: string;
-  _deleted: boolean;
-  _old: PerfContractTargetItem;
-}
+const leftCollapsed = ref(false);
+const assistExpanded = ref(false);
+const ruleModalVisible = ref(false);
+const manualVisible = ref(false);
+const libraryVisible = ref(false);
+const sourceDepts = ref<string[]>([]);
+let newRowSeq = 0;
+const noteDialog = reactive<{ visible: boolean; row: EditTargetRow | null; text: string }>({
+  visible: false,
+  row: null,
+  text: "",
+});
+let filterTimer: ReturnType<typeof setTimeout> | null = null;
 
 const periodOptions = computed(() => periodSelectOptions(periods.value));
-const sourceDeptOptions = ref<string[]>([]);
-const ATTRIBUTE_OPTIONS = [
-  { label: "权重指标", value: "权重指标" },
-  { label: "底限型指标", value: "底限型指标" },
-  { label: "红黑榜指标", value: "红黑榜" },
-];
-const targets = computed(() => detail.value?.targets ?? []);
-const records = computed(() => detail.value?.approval_records ?? []);
-const isPending = computed(() =>
-  Boolean(CONTRACT_STATUS_NODE[detail.value?.approval_status ?? ""])
+const periodValue = computed({
+  get: () => (searchForm.value.period_id ? String(searchForm.value.period_id) : ""),
+  set: (value: string) => {
+    searchForm.value.period_id = value ? Number(value) : undefined;
+    handleFilter();
+  },
+});
+
+const activeRow = computed(() => contracts.value.find((row) => row.id === activeId.value));
+const detailStatusKind = computed<ApprovalStatusKind>(() =>
+  statusKindOf({
+    approval_status: detail.value?.approval_status,
+    current_node: detail.value?.current_node ?? activeRow.value?.current_node,
+  })
 );
-const statusNode = computed(() => CONTRACT_STATUS_NODE[detail.value?.approval_status ?? ""] ?? "");
+const detailStatus = computed(() => STATUS_META[detailStatusKind.value]);
+const isPending = computed(() =>
+  ["pending_emt", "pending_ops", "ready_coo", "pending_coo"].includes(detailStatusKind.value)
+);
 const canApprove = computed(
   () =>
     Boolean(detail.value?.can_approve) &&
-    Boolean(props.taskId || hasAuth("module_perf:contract:approve"))
+    Boolean(props.taskId || hasAuth("module_perf:contract:approve")) &&
+    isPending.value &&
+    detailStatusKind.value !== "ready_coo"
+);
+const canEditTargets = computed(() => canApprove.value);
+/** 新增指标与赋分上限/超额赋分值仅总裁办运营初审节点可编辑 */
+const canEditOpsFields = computed(
+  () => canApprove.value && detailStatusKind.value === "pending_ops"
+);
+const canAddTargets = computed(() => canEditOpsFields.value);
+const showDecisionBar = computed(() => canApprove.value);
+const manualTypeOptions = computed(() =>
+  ["有战略指标-非经营体", "无战略指标-非经营体"].includes(detail.value?.dept_type ?? "")
+    ? manualTypes.filter((item) => item !== "财务指标")
+    : [...manualTypes]
+);
+const sourceDeptOptions = computed(() =>
+  sourceDepts.value.map((item) => ({ label: item, value: item }))
 );
 const canUseCooBuffer = computed(() => {
   const roles = (userStore.info?.roles ?? []).map((role: { code?: string }) => role.code ?? "");
   return roles.includes("president_office_ops") || Boolean(userStore.basicInfo.admin_privilege);
 });
-const canEditTargets = computed(() => canApprove.value && isPending.value);
-const currentWeightTotal = computed(() => {
-  if (!canEditTargets.value) {
-    return Number.parseFloat(detail.value?.weight_total ?? "0") || 0;
+
+const currentStep = computed(() => {
+  switch (detailStatusKind.value) {
+    case "pending_emt":
+      return 2;
+    case "pending_ops":
+      return 3;
+    case "ready_coo":
+      return 4;
+    case "pending_coo":
+      return 5;
+    case "approved":
+      return 6;
+    case "rejected":
+      return 1;
+    default:
+      return 1;
   }
-  return round2(
-    editRows.value
-      .filter((row) => !row._deleted && attributeOf(row) === "权重指标")
-      .reduce((sum, row) => sum + (parseWeight(row.weight) ?? 0), 0)
-  );
 });
-const weightOk = computed(() => Math.abs(currentWeightTotal.value - 100) <= 0.01);
-const manualCount = computed(() => targets.value.filter((row) => row.source === "manual").length);
-const localDiffs = computed(() => {
-  const diffs: Array<{
-    target: EditTargetRow;
-    field: EditableTargetField;
-    oldValue: string;
-    newValue: string;
-  }> = [];
-  for (const row of editRows.value) {
-    if (row._deleted) continue;
-    for (const field of EDITABLE_TARGET_FIELDS) {
-      if (!isTargetChanged(row, field)) continue;
-      diffs.push({
-        target: row,
-        field,
-        oldValue: fieldDisplayValue(field, row._old[field]),
-        newValue: fieldDisplayValue(field, row[field]),
-      });
+
+const tabs = computed<TabItem[]>(() => {
+  const list: TabItem[] = [
+    { key: "todo", labelKey: "module_perf.contractApproval.tabs.todo", count: stats.todo },
+  ];
+  if (canUseCooBuffer.value) {
+    list.push({
+      key: "ready_coo",
+      labelKey: "module_perf.contractApproval.tabs.ready",
+      count: stats.ready,
+    });
+  }
+  list.push(
+    { key: "all", labelKey: "module_perf.contractApproval.tabs.all", count: stats.all },
+    {
+      key: "rejected",
+      labelKey: "module_perf.contractApproval.tabs.rejected",
+      count: stats.rejected,
     }
-  }
-  return diffs;
+  );
+  return list;
 });
-const modifiedCount = computed(
-  () =>
-    Object.values(adjustments).filter((item) => item.weight_delta || item.cap_score_delta).length +
-    localDiffs.value.length
-);
+
+const approvalStats = computed<StatCard[]>(() => [
+  {
+    key: "todo",
+    labelKey: "module_perf.contractApproval.stats.todo",
+    hintKey: "module_perf.contractApproval.stats.todoHint",
+    value: stats.todo,
+    color: "var(--ca-blue)",
+    active: activeTab.value === "todo",
+  },
+  {
+    key: "emt",
+    labelKey: "module_perf.contractApproval.stats.emt",
+    hintKey: "module_perf.contractApproval.stats.emtHint",
+    value: stats.emt,
+    color: "#d97706",
+    active: activeTab.value === "all" && searchForm.value.approval_status === "pending_emt",
+  },
+  {
+    key: "ops",
+    labelKey: "module_perf.contractApproval.stats.ops",
+    hintKey: "module_perf.contractApproval.stats.opsHint",
+    value: stats.ops,
+    color: "var(--ca-teal)",
+    active: activeTab.value === "all" && searchForm.value.approval_status === "pending_review",
+  },
+  {
+    key: "ready",
+    labelKey: "module_perf.contractApproval.stats.ready",
+    hintKey: "module_perf.contractApproval.stats.readyHint",
+    value: stats.ready,
+    color: "var(--ca-purple)",
+    active: activeTab.value === "ready_coo",
+  },
+  {
+    key: "coo",
+    labelKey: "module_perf.contractApproval.stats.coo",
+    hintKey: "module_perf.contractApproval.stats.cooHint",
+    value: stats.coo,
+    color: "var(--ca-success)",
+    active: activeTab.value === "all" && searchForm.value.approval_status === "pending_coo",
+  },
+]);
 
 const emptyListText = computed(() => {
   if (activeTab.value === "rejected") return t("module_perf.contractApproval.emptyRejected");
@@ -934,106 +1045,23 @@ const emptyListText = computed(() => {
   return t("module_perf.contractApproval.emptyList");
 });
 
-const statCards = computed<StatCard[]>(() => [
-  {
-    key: "todo",
-    labelKey: "module_perf.contractApproval.stats.todo",
-    hintKey: "module_perf.contractApproval.stats.todoHint",
-    value: stats.todo,
-    tone: "primary",
-    tab: "todo",
-  },
-  {
-    key: "emt",
-    labelKey: "module_perf.contractApproval.stats.emt",
-    hintKey: "module_perf.contractApproval.stats.emtHint",
-    value: stats.emt,
-    tone: "warning",
-    tab: "all",
-    status: "pending_emt",
-  },
-  {
-    key: "ops",
-    labelKey: "module_perf.contractApproval.stats.ops",
-    hintKey: "module_perf.contractApproval.stats.opsHint",
-    value: stats.ops,
-    tone: "primary",
-    tab: "all",
-    status: "pending_review",
-  },
-  {
-    key: "ready",
-    labelKey: "module_perf.contractApproval.stats.ready",
-    hintKey: "module_perf.contractApproval.stats.readyHint",
-    value: stats.ready,
-    tone: "info",
-    tab: "ready_coo",
-    disabled: !canUseCooBuffer.value,
-  },
-  {
-    key: "coo",
-    labelKey: "module_perf.contractApproval.stats.coo",
-    hintKey: "module_perf.contractApproval.stats.cooHint",
-    value: stats.coo,
-    tone: "success",
-    tab: "all",
-    status: "pending_coo",
-  },
-]);
-
-const approvalStats = computed(() =>
-  statCards.value.map((card) => ({
-    key: card.key,
-    label: t(card.labelKey),
-    value: card.value,
-    description: card.disabled
-      ? `${t(card.hintKey)} · ${t("module_perf.contractApproval.stats.pendingBackend")}`
-      : t(card.hintKey),
-    tone: card.tone,
-    disabled: card.disabled,
-    active: activeTab.value === card.tab && searchForm.value.approval_status === card.status,
-  }))
-);
-
-const tabs = computed<TabItem[]>(() => [
-  {
-    key: "todo",
-    labelKey: "module_perf.contractApproval.tabs.todo",
-    count: stats.todo,
-  },
-  {
-    key: "ready_coo",
-    labelKey: "module_perf.contractApproval.tabs.ready",
-    count: stats.ready,
-    disabled: !canUseCooBuffer.value,
-  },
-  {
-    key: "all",
-    labelKey: "module_perf.contractApproval.tabs.all",
-    count: stats.all,
-  },
-  {
-    key: "rejected",
-    labelKey: "module_perf.contractApproval.tabs.rejected",
-    count: stats.rejected,
-  },
-]);
-
-const currentStep = computed(() => {
+const statusNode = computed(() => {
+  if (detail.value?.current_node) return detail.value.current_node;
   switch (detail.value?.approval_status) {
     case "pending_emt":
-      return 1;
+      return "emt";
     case "pending_review":
-      return 2;
+      return "review";
     case "pending_coo":
-      return 4;
-    case "ceo_approved":
-      return STEPS.length;
+      return "coo";
+    case "pending_ceo":
+      return "ceo";
     default:
-      return 0;
+      return "";
   }
 });
 
+const records = computed(() => detail.value?.approval_records ?? []);
 const lastNodeRecord = computed(() => {
   const list = records.value.filter((record) =>
     ["submit", "resubmit", "approve", "reject"].includes(record.action ?? "")
@@ -1041,9 +1069,58 @@ const lastNodeRecord = computed(() => {
   return list[list.length - 1] ?? null;
 });
 const lastAdjustments = computed(() => lastNodeRecord.value?.adjustments ?? []);
-const lastTargetDiffs = computed<Record<string, unknown>[]>(
-  () => lastNodeRecord.value?.target_diffs ?? []
+const lastTargetDiffs = computed<Array<Record<string, unknown>>>(
+  () => (lastNodeRecord.value?.target_diffs ?? []) as Array<Record<string, unknown>>
 );
+const prevDiffCount = computed(() => lastAdjustments.value.length + lastTargetDiffs.value.length);
+
+const currentWeightTotal = computed(() =>
+  round2(
+    editRows.value
+      .filter((row) => !row._deleted && attributeOf(row) === "权重指标")
+      .reduce((sum, row) => sum + (parseWeight(row.weight) ?? 0), 0)
+  )
+);
+const missingWeightRows = computed(() =>
+  editRows.value.filter(
+    (row) => !row._deleted && attributeOf(row) === "权重指标" && parseWeight(row.weight) === null
+  )
+);
+const weightOk = computed(
+  () => missingWeightRows.value.length === 0 && Math.abs(currentWeightTotal.value - 100) <= 0.01
+);
+const nonLibCount = computed(
+  () =>
+    editRows.value.filter(
+      (row) => !row._deleted && !["library", "strategy"].includes(row.source ?? "")
+    ).length
+);
+const hasStrategyTarget = computed(() =>
+  editRows.value.some(
+    (row) => !row._deleted && normalizeContractTargetType(row.index_type) === "战略指标"
+  )
+);
+
+const modifiedCount = computed(() => {
+  let count = 0;
+  for (const row of editRows.value) {
+    if (row._deleted) count += 1;
+    else if (isRowEdited(row)) count += 1;
+  }
+  return count;
+});
+
+const assistChecks = computed(() => {
+  const weight = formatNumber(currentWeightTotal.value);
+  return [
+    weightOk.value
+      ? t("module_perf.contractApproval.aiStructure", { weight })
+      : t("module_perf.contractApproval.assist.checkStructureBad", { weight }),
+    nonLibCount.value
+      ? t("module_perf.contractApproval.aiManual", { count: nonLibCount.value })
+      : t("module_perf.contractApproval.aiLibrary"),
+  ];
+});
 
 const groupedTargets = computed(() =>
   CONTRACT_TARGET_GROUPS.map((group) => {
@@ -1065,169 +1142,183 @@ const groupedTargets = computed(() =>
 const groupColumns = computed<ColumnOption[]>(() => [
   {
     prop: "index_name",
-    label: t("module_perf.contractTarget.col.index"),
-    minWidth: 190,
-    useSlot: true,
-  },
-  {
-    prop: "measure_dimension",
-    label: t("module_perf.contractTarget.col.dimension"),
-    minWidth: 200,
-    useSlot: true,
-  },
-  {
-    prop: "attribute",
-    label: t("module_perf.contractTarget.col.attribute"),
-    width: 110,
-    useSlot: true,
-  },
-  {
-    prop: "annual_target",
-    label: t("module_perf.contractTarget.col.target"),
-    minWidth: 140,
-    useSlot: true,
-  },
-  {
-    prop: "weight",
-    label: t("module_perf.contractTarget.col.weight"),
-    width: 100,
-    useSlot: true,
-  },
-  {
-    prop: "data_source_dept",
-    label: t("module_perf.contractTarget.col.dataSource"),
+    label: t("module_perf.contractApproval.cols.name"),
     minWidth: 150,
     useSlot: true,
   },
   {
+    prop: "measure_dimension",
+    label: t("module_perf.contractApproval.cols.formula"),
+    minWidth: 190,
+    useSlot: true,
+  },
+  {
+    prop: "source",
+    label: t("module_perf.contractApproval.cols.source"),
+    width: 102,
+    useSlot: true,
+  },
+  {
+    prop: "attribute",
+    label: t("module_perf.contractApproval.cols.attribute"),
+    width: 118,
+    useSlot: true,
+  },
+  {
+    prop: "annual_target",
+    label: t("module_perf.contractApproval.cols.target"),
+    minWidth: 100,
+    useSlot: true,
+  },
+  {
+    prop: "weight",
+    label: t("module_perf.contractApproval.cols.weight"),
+    width: 78,
+    useSlot: true,
+  },
+  {
+    prop: "cap_score",
+    label: t("module_perf.contractApproval.cols.capScore"),
+    width: 92,
+    useSlot: true,
+  },
+  {
+    prop: "excess_score",
+    label: t("module_perf.contractApproval.cols.excessScore"),
+    width: 96,
+    useSlot: true,
+  },
+  {
+    prop: "data_source_dept",
+    label: t("module_perf.contractApproval.cols.dataSource"),
+    minWidth: 100,
+    useSlot: true,
+  },
+  {
     prop: "operation",
-    label: t("module_perf.contractTarget.col.operation"),
-    width: 80,
+    label: t("module_perf.contractApproval.cols.operation"),
+    width: 100,
     useSlot: true,
   },
 ]);
 
-const adjustedTotal = computed(() => {
-  const base = Number.parseFloat(detail.value?.weight_total ?? "0");
-  let totalValue = Number.isFinite(base) ? base : 0;
-  for (const item of Object.values(adjustments)) {
-    const delta = Number.parseFloat(item.weight_delta || "0");
-    if (Number.isFinite(delta)) totalValue += delta;
-  }
-  return Math.round(totalValue * 100) / 100;
-});
-const adjustedTotalStr = computed(() =>
-  Number.isInteger(adjustedTotal.value)
-    ? String(adjustedTotal.value)
-    : adjustedTotal.value.toFixed(2)
-);
-const adjustedTotalValid = computed(() => Math.abs(adjustedTotal.value - 100) <= 0.01);
-
 const approveLabel = computed(() => {
-  if (detail.value?.approval_status === "pending_review") {
-    return t("module_perf.contractApproval.passOps");
+  switch (detailStatusKind.value) {
+    case "pending_emt":
+      return t("module_perf.contractApproval.passEmt");
+    case "pending_ops":
+      return t("module_perf.contractApproval.passOps");
+    case "pending_coo":
+      return t("module_perf.contractApproval.passCoo");
+    default:
+      return t("module_perf.contractApproval.passEmt");
   }
-  if (detail.value?.approval_status === "pending_coo") {
-    return t("module_perf.contractApproval.passCoo");
-  }
-  return t("module_perf.contractApproval.passEmt");
 });
 const rejectLabel = computed(() =>
-  detail.value?.approval_status === "pending_coo"
+  detailStatusKind.value === "pending_coo"
     ? t("module_perf.contractApproval.rejectToOps")
     : t("module_perf.contractApproval.rejectToB")
 );
 
-const actionColumns = computed<ColumnOption[]>(() => {
-  const columns: ColumnOption[] = [
-    {
-      prop: "index_name",
-      label: t("module_perf.contractTarget.col.index"),
-      minWidth: 160,
-      showOverflowTooltip: true,
-    },
-    { prop: "weight", label: t("module_perf.contractTarget.col.weight"), width: 90, useSlot: true },
-    {
-      prop: "cap_score",
-      label: t("module_perf.contractTarget.col.capScore"),
-      width: 90,
-      useSlot: true,
-    },
-  ];
-  if (detail.value?.approval_status === "pending_review") {
-    columns.push(
-      {
-        prop: "weight_delta",
-        label: t("module_perf.contractApproval.adjustWeight"),
-        width: 110,
-        useSlot: true,
-      },
-      {
-        prop: "cap_score_delta",
-        label: t("module_perf.contractApproval.adjustCap"),
-        width: 110,
-        useSlot: true,
-      }
-    );
+const allSelected = computed(
+  () =>
+    contracts.value.length > 0 &&
+    contracts.value.every((row) => row.id !== undefined && selectedIds.value.includes(row.id))
+);
+const noteDialogTitle = computed(() =>
+  noteDialog.row
+    ? t("module_perf.contractApproval.itemNote.title", {
+        name: noteDialog.row.index_name || "—",
+      })
+    : ""
+);
+
+function statusKindOf(row?: {
+  approval_status?: string | null;
+  current_node?: string | null;
+}): ApprovalStatusKind {
+  if (!row) return "other";
+  if (row.approval_status === "pending_review") {
+    return row.current_node === "coo_submit" ? "ready_coo" : "pending_ops";
   }
-  columns.push(
-    ...OPINION_COLUMNS.map((opinion) => ({
-      prop: opinion.field,
-      label: t(opinion.labelKey),
-      minWidth: 150,
-      useSlot: true,
-    }))
-  );
-  return columns;
-});
+  if (row.approval_status === "pending_emt") return "pending_emt";
+  if (row.approval_status === "pending_coo") return "pending_coo";
+  if (row.approval_status === "ceo_approved") return "approved";
+  if (row.approval_status === "rejected") return "rejected";
+  return "other";
+}
+
+function statusMeta(row: PerfContractItem) {
+  return STATUS_META[statusKindOf(row)];
+}
+
+function groupStyle(key: string) {
+  return GROUP_STYLES[key] ?? GROUP_STYLES.team!;
+}
+
+function sourceMeta(row: PerfContractTargetItem) {
+  return SOURCE_META[row.source ?? "manual"] ?? SOURCE_META.manual!;
+}
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function attributeOf(row: PerfContractTargetItem): string {
-  return row.attribute === "底限型指标" || row.attribute === "红黑榜" ? row.attribute : "权重指标";
+function formatNumber(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "0";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(value);
+  return Number.isInteger(number) ? String(number) : number.toFixed(2);
 }
 
-function attributeLabel(row: PerfContractTargetItem): string {
-  return t(`module_perf.contractTarget.attribute.${attributeOf(row)}`);
+function formatWeightText(value?: string | null): string {
+  if (value === null || value === undefined || value === "") return "—";
+  return formatNumber(value);
 }
 
-const SOURCE_LABEL_KEYS: Record<string, string> = {
-  manual: "module_perf.contractTarget.source.manual",
-  library: "module_perf.contractTarget.source.library",
-  strategy: "module_perf.contractTarget.source.strategy",
-  ai: "module_perf.contractTarget.source.ai",
-};
+function weightTotalOk(value?: string | null): boolean {
+  const number = Number(value);
+  return Number.isFinite(number) && Math.abs(number - 100) <= 0.01;
+}
 
-function sourceLabelKey(row: PerfContractTargetItem): string {
-  return SOURCE_LABEL_KEYS[row.source ?? "manual"] ?? "module_perf.contractTarget.source.manual";
+function parseWeight(value?: string | null): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function weightOf(row: PerfContractTargetItem): number {
-  const value = Number.parseFloat(row.weight ?? "");
-  return Number.isFinite(value) ? value : 0;
+  return parseWeight(row.weight) ?? 0;
 }
 
-const EDITABLE_TARGET_FIELDS: EditableTargetField[] = [
-  "measure_dimension",
-  "attribute",
-  "annual_target",
-  "weight",
-  "data_source_dept",
-];
-
-function cloneEditRow(target: PerfContractTargetItem): EditTargetRow {
-  return {
-    ...target,
-    row_key: target.uuid || String(target.id ?? ""),
-    _deleted: false,
-    _old: { ...target },
-  };
+function capScoreText(row: PerfContractTargetItem): string {
+  const cap = parseWeight(row.cap_score);
+  return cap === null ? "—" : `${formatNumber(cap)}分`;
 }
 
-function resetTargetEdits(): void {
-  editRows.value = targets.value.map(cloneEditRow);
+function excessScoreValue(row: PerfContractTargetItem): number | null {
+  const weight = parseWeight(row.weight);
+  const cap = parseWeight(row.cap_score);
+  if (weight === null || cap === null) return null;
+  return round2((weight * (cap - 100)) / 100);
+}
+
+function excessScoreInput(row: PerfContractTargetItem): string {
+  const value = excessScoreValue(row);
+  return value === null ? "" : formatNumber(value);
+}
+
+function excessScoreText(row: PerfContractTargetItem): string {
+  const value = excessScoreValue(row);
+  return value === null ? "—" : `${formatNumber(value)}分`;
+}
+
+function attributeOf(row: PerfContractTargetItem): string {
+  const value = String(row.attribute ?? "");
+  if (value === "底限型指标" || value === "红黑榜" || value === "红黑榜指标") {
+    return value === "红黑榜指标" ? "红黑榜" : value;
+  }
+  return "权重指标";
 }
 
 function normalizeAttributeValue(value?: string | null): string {
@@ -1237,56 +1328,183 @@ function normalizeAttributeValue(value?: string | null): string {
   return "权重指标";
 }
 
-function parseWeight(value?: string | null): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : null;
+function attributeLabel(value: string): string {
+  return t(`module_perf.contractTarget.attribute.${value}`);
 }
 
-function isTargetChanged(row: EditTargetRow, field: EditableTargetField): boolean {
-  if (field === "attribute") {
-    return normalizeAttributeValue(row.attribute) !== normalizeAttributeValue(row._old.attribute);
-  }
-  if (field === "weight") {
-    return parseWeight(row.weight) !== parseWeight(row._old.weight);
-  }
-  return String(row[field] ?? "").trim() !== String(row._old[field] ?? "").trim();
+function shortTime(value?: string | null): string {
+  return value ? formatToDateTime(value).slice(5, 16) : "—";
 }
 
-function fieldDisplayValue(field: EditableTargetField, value: unknown): string {
-  if (value === null || value === undefined || value === "") {
-    return t("module_perf.myContract.amendOldEmpty");
-  }
-  if (field === "attribute") {
-    return t(`module_perf.contractTarget.attribute.${normalizeAttributeValue(String(value))}`);
-  }
-  if (field === "weight") return `${value}%`;
-  return String(value);
+function fullTime(value?: string | null): string {
+  return value ? formatToDateTime(value) : "—";
+}
+
+function nodeLabel(node?: string): string {
+  const key = node ? APPROVAL_NODE_LABEL_KEYS[node] : undefined;
+  return key ? t(key) : (node ?? "—");
 }
 
 const DIFF_FIELD_LABEL_KEYS: Record<string, string> = {
-  measure_dimension: "module_perf.contractTarget.col.dimension",
-  attribute: "module_perf.contractTarget.col.attribute",
-  annual_target: "module_perf.contractTarget.col.target",
-  weight: "module_perf.contractTarget.col.weight",
-  data_source_dept: "module_perf.contractTarget.col.dataSource",
+  measure_dimension: "module_perf.contractApproval.cols.formula",
+  attribute: "module_perf.contractApproval.cols.attribute",
+  annual_target: "module_perf.contractApproval.cols.target",
+  weight: "module_perf.contractApproval.cols.weight",
+  cap_score: "module_perf.contractApproval.cols.capScore",
+  data_source_dept: "module_perf.contractApproval.cols.dataSource",
 };
+
+function targetDiffAddText(diff: Record<string, unknown>): string {
+  return t("module_perf.contractApproval.diffAdded", { name: String(diff.item_name ?? "") });
+}
 
 function diffFieldLabel(field?: string): string {
   const key = field ? DIFF_FIELD_LABEL_KEYS[field] : undefined;
   return key ? t(key) : (field ?? "");
 }
 
-function targetDiffText(diff: Record<string, unknown>): string {
-  const name = String(diff.item_name ?? "");
-  if (diff.action === "delete_item") {
-    return t("module_perf.contractApproval.diffDeleted", { name });
-  }
-  return `${name} · ${diffFieldLabel(String(diff.field ?? ""))}`;
+function targetDiffDeleteText(diff: Record<string, unknown>): string {
+  return t("module_perf.contractApproval.diffDeleted", { name: String(diff.item_name ?? "") });
 }
 
-function handleEditAttribute(row: EditTargetRow): void {
-  if (row.attribute !== "权重指标") row.weight = "0";
+function adjustmentText(item: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (item.weight_delta) {
+    parts.push(t("module_perf.contractApproval.diffWeight", { value: String(item.weight_delta) }));
+  }
+  if (item.cap_score_delta) {
+    parts.push(t("module_perf.contractApproval.diffCap", { value: String(item.cap_score_delta) }));
+  }
+  return parts.join("，") || "—";
+}
+
+function opinionFieldForNode(node: string): OpinionField | null {
+  return OPINION_COLUMNS.find((column) => column.node === node)?.field ?? null;
+}
+
+function previousOpinion(row: PerfContractTargetItem): string {
+  const node = statusNode.value;
+  const field =
+    node === "review"
+      ? "emt_opinion"
+      : node === "coo"
+        ? "review_opinion"
+        : node === "ceo"
+          ? "coo_opinion"
+          : null;
+  if (field && row[field]) return String(row[field]);
+  if (field) return "";
+  for (const key of ["coo_opinion", "review_opinion", "emt_opinion", "ceo_opinion"] as const) {
+    if (row[key]) return String(row[key]);
+  }
+  return "";
+}
+
+function rowNote(row: EditTargetRow): string {
+  const current = row._note.trim();
+  if (current) return current;
+  return previousOpinion(row._old).trim();
+}
+
+function cloneEditRow(target: PerfContractTargetItem): EditTargetRow {
+  const field = opinionFieldForNode(statusNode.value);
+  const note = field ? String(target[field] ?? "") : "";
+  const normalized = { ...target, cap_score: target.cap_score ?? "" };
+  return {
+    ...normalized,
+    row_key: target.uuid || String(target.id ?? ""),
+    _deleted: false,
+    _new: false,
+    _old: { ...normalized },
+    _note: note,
+    _oldNote: note,
+  };
+}
+
+function newEditRow(
+  source: "manual" | "library",
+  extra: Partial<PerfContractTargetItem>
+): EditTargetRow {
+  newRowSeq += 1;
+  const base: PerfContractTargetItem = {
+    source,
+    strategy_name: "",
+    index_name: "",
+    index_type: "",
+    attribute: "权重指标",
+    data_source_dept: "",
+    measure_dimension: "",
+    annual_target: "",
+    weight: "",
+    cap_score: "100",
+    excess_score: "",
+    ...extra,
+  };
+  return {
+    ...base,
+    row_key: `new-${Date.now()}-${newRowSeq}`,
+    _deleted: false,
+    _new: true,
+    _old: { ...base },
+    _note: "",
+    _oldNote: "",
+  };
+}
+
+function resetTargetEdits(): void {
+  manualVisible.value = false;
+  libraryVisible.value = false;
+  editRows.value = (detail.value?.targets ?? []).map(cloneEditRow);
+}
+
+function isTargetChanged(row: EditTargetRow, field: EditableTargetField): boolean {
+  if (field === "attribute") {
+    return normalizeAttributeValue(row.attribute) !== normalizeAttributeValue(row._old.attribute);
+  }
+  if (field === "weight" || field === "cap_score") {
+    return parseWeight(row[field]) !== parseWeight(row._old[field]);
+  }
+  return String(row[field] ?? "").trim() !== String(row._old[field] ?? "").trim();
+}
+
+function isRowEdited(row: EditTargetRow): boolean {
+  if (row._deleted) return false;
+  if (row._new) return true;
+  if (row._note.trim() !== row._oldNote.trim()) return true;
+  return EDITABLE_TARGET_FIELDS.some((field) => isTargetChanged(row, field));
+}
+
+function groupRowClass({ row }: { row: Record<string, any> }): string {
+  return isRowEdited(row as EditTargetRow) ? "row-edited" : "";
+}
+
+function onFieldInput(row: EditTargetRow, field: EditableTargetField, event: Event): void {
+  const value = (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+  if (field === "measure_dimension") row.measure_dimension = value;
+  else if (field === "annual_target") row.annual_target = value;
+  else if (field === "data_source_dept") row.data_source_dept = value;
+}
+
+function onWeightInput(row: EditTargetRow, event: Event): void {
+  row.weight = (event.target as HTMLInputElement).value;
+}
+
+function onCapScoreInput(row: EditTargetRow, event: Event): void {
+  row.cap_score = (event.target as HTMLInputElement).value;
+}
+
+/** 赋分上限与超额赋分值联动：公式来自后端 excess = 权重 ×（赋分上限 − 100）/ 100 */
+function onExcessScoreInput(row: EditTargetRow, event: Event): void {
+  const excess = parseWeight((event.target as HTMLInputElement).value);
+  const weight = parseWeight(row.weight);
+  if (excess === null || weight === null || weight <= 0) return;
+  row.cap_score = formatNumber(round2(100 + (excess * 100) / weight));
+}
+
+function onAttributeChange(row: EditTargetRow, event: Event): void {
+  const value = normalizeAttributeValue((event.target as HTMLSelectElement).value);
+  row.attribute = value as PerfContractTargetItem["attribute"];
+  if (value !== "权重指标") row.weight = "0";
 }
 
 function deleteEditTarget(row: EditTargetRow): void {
@@ -1294,7 +1512,48 @@ function deleteEditTarget(row: EditTargetRow): void {
     ElMessage.error(t("module_perf.contractApproval.strategyNotDeletable"));
     return;
   }
+  if (row._new) {
+    editRows.value = editRows.value.filter((item) => item.row_key !== row.row_key);
+    return;
+  }
   row._deleted = true;
+}
+
+function handleManualConfirm(form: ManualTargetForm): void {
+  if (!canAddTargets.value) return;
+  editRows.value = [...editRows.value, newEditRow("manual", { ...form })];
+}
+
+function handleLibraryConfirm(selected: PerfContractLibraryOption[]): void {
+  if (!canAddTargets.value) return;
+  const added = selected.map((item) =>
+    newEditRow("library", {
+      index_name: item.name,
+      index_type: item.index_type,
+      attribute: normalizeAttributeValue(item.attribute) as PerfContractTargetItem["attribute"],
+      data_source_dept: item.source_dept ?? "",
+      measure_dimension: item.definition ?? "",
+      annual_target: "",
+      weight: "",
+      cap_score: "100",
+      index_library_id: String(item.id),
+    })
+  );
+  editRows.value = [...editRows.value, ...added];
+}
+
+function openItemNote(row: EditTargetRow): void {
+  noteDialog.row = row;
+  noteDialog.text = row._note;
+  noteDialog.visible = true;
+}
+
+function saveItemNote(): void {
+  if (noteDialog.row) {
+    noteDialog.row._note = noteDialog.text.trim();
+  }
+  noteDialog.visible = false;
+  ElMessage.success(t("module_perf.contractApproval.itemNote.saved"));
 }
 
 function buildTargetEdits(): PerfContractApprovalTargetEdit[] {
@@ -1311,6 +1570,8 @@ function buildTargetEdits(): PerfContractApprovalTargetEdit[] {
         ) as PerfContractApprovalTargetEdit["attribute"];
       } else if (field === "weight") {
         payload.weight = row.weight ?? null;
+      } else if (field === "cap_score") {
+        payload.cap_score = row.cap_score ?? null;
       } else if (field === "measure_dimension") {
         payload.measure_dimension = row.measure_dimension ?? null;
       } else if (field === "annual_target") {
@@ -1324,99 +1585,57 @@ function buildTargetEdits(): PerfContractApprovalTargetEdit[] {
   return edits;
 }
 
+function buildTargetAdds(): PerfContractApprovalTargetAdd[] {
+  return editRows.value
+    .filter((row) => row._new && !row._deleted)
+    .map((row) => {
+      const payload: PerfContractApprovalTargetAdd = {
+        source: row.source === "library" ? "library" : "manual",
+        index_name: row.index_name ?? "",
+        index_type: row.index_type ?? "",
+        attribute: normalizeAttributeValue(
+          row.attribute
+        ) as PerfContractApprovalTargetAdd["attribute"],
+        data_source_dept: row.data_source_dept ?? "",
+        measure_dimension: row.measure_dimension ?? "",
+        annual_target: row.annual_target ?? "",
+        weight: row.weight ?? "",
+        cap_score: row.cap_score ?? "",
+      };
+      if (payload.source === "library") {
+        payload.index_library_id = row.index_library_id ? String(row.index_library_id) : undefined;
+      }
+      return payload;
+    });
+}
+
 function buildTargetDeletes(): number[] {
   return editRows.value.filter((row) => row._deleted && row.id).map((row) => row.id as number);
 }
 
-function formatTime(value?: string | null): string {
-  return value ? formatToDateTime(value) : "—";
-}
-
-function adjustmentText(item: Record<string, unknown>): string {
-  const parts: string[] = [];
-  if (item.weight_delta) {
-    parts.push(t("module_perf.contractApproval.diffWeight", { value: String(item.weight_delta) }));
+function buildOpinions(): PerfContractTargetOpinion[] {
+  const field = opinionFieldForNode(statusNode.value);
+  if (!field) return [];
+  const result: PerfContractTargetOpinion[] = [];
+  for (const row of editRows.value) {
+    if (!row.id || row._deleted) continue;
+    const next = row._note.trim();
+    if (next === row._oldNote.trim()) continue;
+    const item: PerfContractTargetOpinion = { target_id: row.id };
+    item[field] = next;
+    result.push(item);
   }
-  if (item.cap_score_delta) {
-    parts.push(t("module_perf.contractApproval.diffCap", { value: String(item.cap_score_delta) }));
-  }
-  return parts.join("，") || "—";
-}
-
-function statusMeta(status?: string) {
-  return CONTRACT_STATUS_META[(status as keyof typeof CONTRACT_STATUS_META) ?? "draft"];
-}
-
-function nodeLabel(node?: string): string {
-  const key = node ? APPROVAL_NODE_LABEL_KEYS[node] : undefined;
-  return key ? t(key) : (node ?? "—");
-}
-
-function stepClass(index: number): string {
-  if (index < currentStep.value) return "bg-(--el-color-success) text-white";
-  if (index === currentStep.value) return "bg-(--el-color-primary) text-white";
-  return "bg-(--el-fill-color) text-(--el-text-color-secondary)";
-}
-
-function adjustmentOf(row: { id?: number }): { weight_delta: string; cap_score_delta: string } {
-  const key = row.id ?? 0;
-  if (!adjustments[key]) adjustments[key] = { weight_delta: "", cap_score_delta: "" };
-  return adjustments[key];
-}
-
-function resetAdjustments(): void {
-  for (const key of Object.keys(adjustments)) delete adjustments[Number(key)];
-  for (const target of targets.value) {
-    if (!target.id) continue;
-    adjustments[target.id] = { weight_delta: "", cap_score_delta: "" };
-  }
-}
-
-function opinionOf(row: { id?: number }): Record<OpinionField, string> {
-  const key = row.id ?? 0;
-  if (!opinions[key]) {
-    opinions[key] = { review_opinion: "", emt_opinion: "", coo_opinion: "", ceo_opinion: "" };
-  }
-  return opinions[key];
-}
-
-function resetOpinions(): void {
-  for (const key of Object.keys(opinions)) delete opinions[Number(key)];
-}
-
-/** 简报只生成审核意见草稿；审批人可编辑，最终仍由原审批按钮提交。 */
-function applyBriefOpinion(text: string): void {
-  const draft = text.trim();
-  if (!draft) return;
-  comment.value = comment.value.trim() ? `${comment.value.trim()}\n${draft}` : draft;
-  ElMessage.success(t("module_perf.contractAi.opinionFilled"));
-}
-
-/** 审批查看确定性 RulePack 结果；只读，不提供提交动作。 */
-async function openContractReview(): Promise<void> {
-  const contractId = detail.value?.id;
-  if (!contractId) return;
-  reviewPanel.visible = true;
-  reviewPanel.loading = true;
-  reviewPanel.review = null;
-  try {
-    const res = await PerfContractAiAPI.review({ contract_id: contractId });
-    reviewPanel.review = res.data.data;
-  } catch {
-    ElMessage.warning(t("module_perf.contractAi.reviewFailed"));
-  } finally {
-    reviewPanel.loading = false;
-  }
+  return result;
 }
 
 async function loadOptions(): Promise<void> {
   try {
     const res = await PerfContractAPI.contractOptions();
     periods.value = res.data.data?.periods ?? [];
-    sourceDeptOptions.value = res.data.data?.source_depts ?? [];
+    sourceDepts.value = res.data.data?.source_depts ?? [];
   } catch {
     periods.value = [];
-    sourceDeptOptions.value = [];
+    sourceDepts.value = [];
   }
 }
 
@@ -1427,7 +1646,6 @@ function listQuery() {
   };
 }
 
-/** 顶部统计：后端一次聚合查询返回各状态数量，与各列表接口同口径 */
 async function loadStats(): Promise<void> {
   try {
     const res = await PerfContractAPI.approvalStats(listQuery());
@@ -1448,11 +1666,7 @@ async function loadList(keepSelection = false): Promise<void> {
   listLoading.value = true;
   listError.value = false;
   try {
-    const base = {
-      ...listQuery(),
-      page_no: pageNo.value,
-      page_size: pageSize.value,
-    };
+    const base = { ...listQuery(), page_no: 1, page_size: 100 };
     const res =
       activeTab.value === "todo"
         ? await PerfContractAPI.pendingApproval({ ...base, todo: true })
@@ -1463,9 +1677,13 @@ async function loadList(keepSelection = false): Promise<void> {
             : await PerfContractAPI.listContract({
                 ...base,
                 approval_status: searchForm.value.approval_status || REVIEWED_STATUSES,
+                current_node: searchForm.value.current_node,
               });
     contracts.value = res.data.data?.items ?? [];
     total.value = res.data.data?.total ?? 0;
+    selectedIds.value = selectedIds.value.filter((id) =>
+      contracts.value.some((row) => row.id === id)
+    );
     const stillThere = contracts.value.some((row) => row.id === activeId.value);
     if (!keepSelection || !stillThere) {
       const first = contracts.value[0];
@@ -1473,6 +1691,7 @@ async function loadList(keepSelection = false): Promise<void> {
       else {
         activeId.value = undefined;
         detail.value = null;
+        resetTargetEdits();
       }
     }
   } catch {
@@ -1495,8 +1714,6 @@ async function selectContract(row: PerfContractItem): Promise<void> {
       props.taskId ? { id: props.taskId } : undefined
     );
     detail.value = res.data.data ?? null;
-    resetAdjustments();
-    resetOpinions();
     resetTargetEdits();
   } catch {
     detail.value = null;
@@ -1505,93 +1722,66 @@ async function selectContract(row: PerfContractItem): Promise<void> {
   }
 }
 
-function buildAdjustments(): PerfContractTargetAdjustment[] {
-  const result: PerfContractTargetAdjustment[] = [];
-  for (const target of targets.value) {
-    if (!target.id) continue;
-    const item = adjustments[target.id];
-    if (!item) continue;
-    const hasDelta =
-      (item.weight_delta ?? "").trim() !== "" || (item.cap_score_delta ?? "").trim() !== "";
-    if (!hasDelta) continue;
-    result.push({
-      target_id: target.id,
-      weight_delta: item.weight_delta.trim() || undefined,
-      cap_score_delta: item.cap_score_delta.trim() || undefined,
-    });
+function toastForApproved(kind: ApprovalStatusKind, dept: string): void {
+  if (kind === "pending_emt") {
+    ElMessage.success(t("module_perf.contractApproval.toasts.approvedEmt", { dept }));
+  } else if (kind === "pending_ops") {
+    ElMessage.success(t("module_perf.contractApproval.toasts.approvedOps", { dept }));
+  } else if (kind === "pending_coo") {
+    ElMessage.success(t("module_perf.contractApproval.toasts.approvedCoo", { dept }));
+  } else {
+    ElMessage.success(t("module_perf.contractApproval.approveSuccess"));
   }
-  return result;
-}
-
-/** 只提交当前节点这一列的意见；空输入不提交（避免清空历史意见） */
-function buildOpinions(): PerfContractTargetOpinion[] {
-  const column = OPINION_COLUMNS.find((item) => item.node === statusNode.value);
-  if (!column) return [];
-  const result: PerfContractTargetOpinion[] = [];
-  for (const target of targets.value) {
-    if (!target.id) continue;
-    const text = (opinionOf(target)[column.field] ?? "").trim();
-    if (!text) continue;
-    const item: PerfContractTargetOpinion = { target_id: target.id };
-    item[column.field] = text;
-    result.push(item);
-  }
-  return result;
 }
 
 async function handleApprove(): Promise<void> {
-  if (!detail.value?.id || !isPending.value || !detail.value.can_approve) return;
-  if (detail.value.approval_status === "pending_review" && !adjustedTotalValid.value) {
-    ElMessage.error(t("module_perf.contractApproval.adjustInvalid"));
+  if (!detail.value?.id || !canApprove.value) return;
+  if (missingWeightRows.value.length) {
+    ElMessage.error(t("module_perf.contractApproval.weightIncomplete"));
     return;
   }
   if (!weightOk.value) {
-    ElMessage.error(
-      t("module_perf.contractApproval.weightMust100", { total: String(currentWeightTotal.value) })
-    );
+    ElMessage.error(t("module_perf.contractApproval.weightMust100"));
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      t("module_perf.contractApproval.approveConfirm", { node: nodeLabel(statusNode.value) }),
-      t("module_perf.contractApproval.approve"),
-      {
-        type: "warning",
-        confirmButtonText: t("module_perf.contractTarget.confirm"),
-        cancelButtonText: t("module_perf.contractTarget.cancel"),
-      }
-    );
-  } catch {
+  const invalidCap = editRows.value.some((row) => {
+    if (row._deleted) return false;
+    if (!row._new && !isTargetChanged(row, "cap_score")) return false;
+    const cap = parseWeight(row.cap_score);
+    return cap === null || cap < 0 || cap > 150;
+  });
+  if (invalidCap) {
+    ElMessage.error(t("module_perf.contractApproval.capInvalid"));
     return;
   }
+  const dept = detail.value.dept_name || "";
+  const beforeKind = detailStatusKind.value;
   acting.value = "approve";
   try {
     const targetEdits = buildTargetEdits();
     const targetDeletes = buildTargetDeletes();
+    const targetAdds = buildTargetAdds();
+    const opinions = buildOpinions();
     const res = await PerfContractAPI.approveContract(
       {
         contract_id: detail.value.id,
         comment: comment.value.trim() || undefined,
-        adjustments:
-          detail.value.approval_status === "pending_review" ? buildAdjustments() : undefined,
-        opinions: buildOpinions(),
+        opinions: opinions.length ? opinions : undefined,
         target_edits: targetEdits.length ? targetEdits : undefined,
         target_deletes: targetDeletes.length ? targetDeletes : undefined,
+        target_adds: targetAdds.length ? targetAdds : undefined,
       },
       props.taskId
     );
     detail.value = res.data.data;
     resetTargetEdits();
-    ElMessage.success(t("module_perf.contractApproval.approveSuccess"));
+    comment.value = "";
+    toastForApproved(beforeKind, dept);
     if (props.taskId) {
       emit("taskComplete");
       return;
     }
     await Promise.all([loadList(true), loadStats()]);
-    if (detail.value) {
-      resetAdjustments();
-      resetOpinions();
-    }
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.contractApproval.actionFailed")));
   } finally {
@@ -1600,11 +1790,13 @@ async function handleApprove(): Promise<void> {
 }
 
 async function handleReject(): Promise<void> {
-  if (!detail.value?.id || !isPending.value || !detail.value.can_approve) return;
+  if (!detail.value?.id || !canApprove.value) return;
   if (!comment.value.trim()) {
     ElMessage.error(t("module_perf.contractApproval.rejectCommentRequired"));
     return;
   }
+  const dept = detail.value.dept_name || "";
+  const beforeKind = detailStatusKind.value;
   acting.value = "reject";
   try {
     const res = await PerfContractAPI.rejectContract(
@@ -1616,7 +1808,12 @@ async function handleReject(): Promise<void> {
     );
     detail.value = res.data.data;
     resetTargetEdits();
-    ElMessage.success(t("module_perf.contractApproval.rejectSuccess"));
+    comment.value = "";
+    if (beforeKind === "pending_coo") {
+      ElMessage.success(t("module_perf.contractApproval.toasts.rejectedToOps", { dept }));
+    } else {
+      ElMessage.success(t("module_perf.contractApproval.toasts.rejectedToB", { dept }));
+    }
     if (props.taskId) {
       emit("taskComplete");
       return;
@@ -1629,14 +1826,33 @@ async function handleReject(): Promise<void> {
   }
 }
 
-function toggleSelection(id: number): void {
+function toggleSelection(id: number, checked?: boolean): void {
   const index = selectedIds.value.indexOf(id);
-  if (index >= 0) selectedIds.value.splice(index, 1);
-  else selectedIds.value.push(id);
+  if (checked === undefined ? index < 0 : checked) {
+    if (index < 0) selectedIds.value.push(id);
+  } else if (index >= 0) {
+    selectedIds.value.splice(index, 1);
+  }
+}
+
+function onRowCheckChange(row: PerfContractItem, event: Event): void {
+  if (!row.id) return;
+  toggleSelection(row.id, (event.target as HTMLInputElement).checked);
+}
+
+function onCheckAllChange(event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked;
+  selectedIds.value = checked
+    ? contracts.value.map((row) => row.id).filter((id): id is number => id !== undefined)
+    : [];
 }
 
 async function handleBatchSubmit(): Promise<void> {
-  if (!selectedIds.value.length || batchSubmitting.value) return;
+  if (!selectedIds.value.length) {
+    ElMessage.warning(t("module_perf.contractApproval.page.batchEmpty"));
+    return;
+  }
+  if (batchSubmitting.value) return;
   batchSubmitting.value = true;
   try {
     const res = await PerfContractAPI.batchSubmitCoo({ contract_ids: [...selectedIds.value] });
@@ -1650,7 +1866,9 @@ async function handleBatchSubmit(): Promise<void> {
       );
     } else {
       ElMessage.success(
-        t("module_perf.contractApproval.batch.success", { count: result?.submitted.length ?? 0 })
+        t("module_perf.contractApproval.batch.success", {
+          count: result?.submitted.length ?? 0,
+        })
       );
     }
     selectedIds.value = [];
@@ -1662,33 +1880,54 @@ async function handleBatchSubmit(): Promise<void> {
   }
 }
 
-function handleTabClick(tab: { key: ApprovalTab; disabled?: boolean }): void {
-  if (tab.disabled) return;
-  activeTab.value = tab.key;
+function handleTabClick(key: ApprovalTab): void {
+  activeTab.value = key;
   searchForm.value.approval_status = undefined;
+  searchForm.value.current_node = undefined;
   selectedIds.value = [];
-  pageNo.value = 1;
   void Promise.all([loadList(), loadStats()]);
 }
 
-function handleStatClick(key: string): void {
-  const card = statCards.value.find((item) => item.key === key);
-  if (!card || card.disabled) return;
-  activeTab.value = card.tab;
-  searchForm.value.approval_status = card.status;
+function handleStatClick(key: StatCard["key"]): void {
+  if (key === "todo") {
+    handleTabClick("todo");
+    return;
+  }
+  if (key === "ready") {
+    if (canUseCooBuffer.value) handleTabClick("ready_coo");
+    else {
+      activeTab.value = "all";
+      searchForm.value.approval_status = undefined;
+      searchForm.value.current_node = undefined;
+      selectedIds.value = [];
+      void Promise.all([loadList(), loadStats()]);
+    }
+    return;
+  }
+  activeTab.value = "all";
+  searchForm.value.approval_status =
+    key === "emt" ? "pending_emt" : key === "ops" ? "pending_review" : "pending_coo";
+  // 待运营初审只取运营初审节点，排除已初审待提交 COO 缓冲池
+  searchForm.value.current_node = key === "ops" ? "review" : undefined;
   selectedIds.value = [];
-  pageNo.value = 1;
   void Promise.all([loadList(), loadStats()]);
 }
 
 function handleFilter(): void {
-  pageNo.value = 1;
   void Promise.all([loadList(), loadStats()]);
+}
+
+function handleKeywordInput(): void {
+  if (filterTimer) clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => {
+    filterTimer = null;
+    handleFilter();
+  }, 300);
 }
 
 onMounted(async () => {
   if (props.taskContractId && props.taskId) {
-    await selectContract({ id: props.taskContractId });
+    await Promise.all([loadOptions(), selectContract({ id: props.taskContractId })]);
     return;
   }
   await loadOptions();
@@ -1697,34 +1936,1102 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* Tab 按钮在深浅主题都要有明确边界：未选中用浅填充底 + 主文本色，避免深色下与卡片底色融在一起；
-   选中态固定白字，不依赖 EP 的 --el-color-white（深色主题下可能被换色）。 */
-.approval-tabs :deep(.el-button--default) {
-  --el-button-bg-color: var(--el-fill-color-light);
-  --el-button-border-color: var(--el-border-color);
-  --el-button-text-color: var(--el-text-color-primary);
+.contract-approval {
+  --ca-primary: #df603b;
+  --ca-primary-hover: #c9502d;
+  --ca-primary-soft: #fff3ef;
+  --ca-teal: #2e5763;
+  --ca-teal-soft: #e6f0f3;
+  --ca-blue: #2563eb;
+  --ca-blue-soft: #eff6ff;
+  --ca-success: #15803d;
+  --ca-success-soft: #dcfce7;
+  --ca-warning: #b45309;
+  --ca-warning-soft: #fef3c7;
+  --ca-danger: #dc2626;
+  --ca-danger-soft: #fee2e2;
+  --ca-purple: #7c3aed;
+  --ca-purple-soft: #f3e8ff;
+  --ca-card: var(--el-bg-color, #fff);
+  --ca-border: #e5e7eb;
+  --ca-text: #1f2937;
+  --ca-text-sub: #4b5563;
+  --ca-text-muted: #9ca3af;
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ca-text);
 }
 
-.approval-tabs :deep(.el-button--primary) {
-  --el-button-text-color: #fff;
+.contract-approval * {
+  box-sizing: border-box;
 }
 
-.approval-panes {
-  min-height: var(--fa-list-min-height);
+.btn {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ca-text);
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--ca-card);
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  transition: all 0.15s;
 }
 
-.approval-panes .fa-table-card {
-  margin-top: 0;
+.btn:hover {
+  background: #f9fafb;
+  border-color: #9ca3af;
 }
 
-@media (width < 1200px) {
-  .approval-panes {
-    flex: none;
-    row-gap: var(--fa-card-gap);
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.btn-primary {
+  color: #fff;
+  background: var(--ca-primary);
+  border-color: var(--ca-primary);
+}
+
+.btn-primary:hover {
+  background: var(--ca-primary-hover);
+  border-color: var(--ca-primary-hover);
+}
+
+.btn-danger-outline {
+  color: var(--ca-danger);
+  background: var(--ca-card);
+  border-color: #fca5a5;
+}
+
+.btn-danger-outline:hover {
+  background: var(--ca-danger-soft);
+}
+
+.btn-sm {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.btn-link {
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ca-blue);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.btn-link:hover {
+  text-decoration: underline;
+}
+
+.btn-link.danger {
+  color: var(--ca-danger);
+}
+
+/* 顶部紧凑工具条 */
+.top-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-border);
+  border-radius: 8px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.tab-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ca-text-sub);
+  cursor: pointer;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  transition: all 0.15s;
+}
+
+.tab-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.tab-btn.active {
+  color: #fff;
+  background: var(--ca-primary);
+  border-color: var(--ca-primary);
+}
+
+.tab-cnt {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgb(0 0 0 / 8%);
+  border-radius: 999px;
+}
+
+.tab-btn.active .tab-cnt {
+  color: #fff;
+  background: rgb(255 255 255 / 25%);
+}
+
+.search-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.search-group select,
+.search-group input {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--ca-text);
+  outline: none;
+  background: var(--ca-card);
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+}
+
+.search-group input {
+  width: 190px;
+}
+
+/* 超紧凑 5 态统计横条 */
+.stats-strip {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+.stat-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 13px;
+  cursor: pointer;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-border);
+  border-radius: 8px;
+  transition: all 0.15s;
+}
+
+.stat-mini:hover {
+  background: #fafbfc;
+  border-color: #cbd5e1;
+}
+
+.stat-mini.active {
+  background: var(--ca-blue-soft);
+  border-color: var(--ca-blue);
+}
+
+.s-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.s-sub {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--ca-text-muted);
+}
+
+.s-num {
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+}
+
+/* 左右分栏工作台 */
+.workspace {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.left-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 280px;
+  overflow: hidden;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-border);
+  border-radius: 8px;
+  transition: width 0.22s ease;
+}
+
+.left-pane.collapsed {
+  width: 42px;
+  cursor: pointer;
+}
+
+.left-header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--ca-border);
+}
+
+.left-title {
+  font-size: 13px;
+  color: #111827;
+}
+
+.left-header__right {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.left-count {
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+.collapse-icon-btn {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  color: #4b5563;
+  cursor: pointer;
+  background: var(--ca-card);
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+}
+
+.collapse-icon-btn:hover {
+  color: var(--ca-primary);
+  background: var(--ca-primary-soft);
+  border-color: var(--ca-primary);
+}
+
+.left-batch-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 12px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fde68a;
+}
+
+.left-check-all {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 600;
+  color: #92400e;
+  cursor: pointer;
+}
+
+.left-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.left-state {
+  padding: 30px 10px;
+  font-size: 12.5px;
+  color: var(--ca-text-muted);
+  text-align: center;
+}
+
+.contract-item {
+  padding: 10px 11px;
+  cursor: pointer;
+  background: var(--ca-card);
+  border: 1px solid #e5e7eb;
+  border-radius: 7px;
+  transition: all 0.14s;
+}
+
+.contract-item:hover {
+  background: #fafbfc;
+  border-color: #cbd5e1;
+}
+
+.contract-item.active {
+  background: var(--ca-primary-soft);
+  border-color: var(--ca-primary);
+  box-shadow: 0 2px 6px rgb(223 96 59 / 12%);
+}
+
+.ci-top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ci-dept {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.ci-meta {
+  margin-bottom: 5px;
+  font-size: 11.5px;
+  color: var(--ca-text-sub);
+}
+
+.ci-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ca-text-muted);
+}
+
+.ci-weight {
+  font-weight: 600;
+}
+
+.ci-weight.is-ok {
+  color: var(--ca-success);
+}
+
+.ci-weight.is-bad {
+  color: var(--ca-danger);
+}
+
+.left-collapsed-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  padding: 14px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ca-teal);
+  user-select: none;
+  background: #f8fafc;
+}
+
+.left-collapsed-strip:hover {
+  color: var(--ca-primary);
+  background: var(--ca-primary-soft);
+}
+
+.left-collapsed__icon {
+  font-size: 15px;
+}
+
+.vertical-text {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 2px;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+/* 右侧 */
+.right-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-border);
+  border-radius: 8px;
+}
+
+.right-empty {
+  padding: 70px 20px;
+  color: var(--ca-text-muted);
+  text-align: center;
+}
+
+.detail-header {
+  padding: 13px 18px 11px;
+  border-bottom: 1px solid var(--ca-border);
+  border-radius: 8px 8px 0 0;
+}
+
+.dh-row1 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.dh-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.dh-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.dh-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--ca-text-sub);
+}
+
+.dh-tip {
+  font-weight: 500;
+  color: var(--ca-primary);
+}
+
+.dh-muted {
+  color: #6b7280;
+}
+
+/* 5 步进度条 */
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.step-item {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  color: #9ca3af;
+}
+
+.step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b7280;
+  background: #e5e7eb;
+  border-radius: 50%;
+}
+
+.step-item.done {
+  color: var(--ca-success);
+}
+
+.step-item.done .step-dot {
+  color: #fff;
+  background: var(--ca-success);
+}
+
+.step-item.current {
+  font-weight: 700;
+  color: var(--ca-primary);
+}
+
+.step-item.current .step-dot {
+  color: #fff;
+  background: var(--ca-primary);
+}
+
+.step-sep {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.detail-body {
+  padding-bottom: 8px;
+}
+
+/* 可折叠辅助信息摘要条 */
+.assist-bar {
+  margin: 12px 18px 0;
+  overflow: hidden;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+}
+
+.assist-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.assist-summary:hover {
+  background: #f1f5f9;
+}
+
+.assist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.assist-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: #374151;
+}
+
+.assist-sep {
+  color: #cbd5e1;
+}
+
+.assist-warn {
+  color: var(--ca-warning);
+}
+
+.assist-ok {
+  color: var(--ca-success);
+}
+
+.toggle-link {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ca-blue);
+  cursor: pointer;
+}
+
+.assist-detail {
+  display: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--ca-card);
+  border-top: 1px solid #e2e8f0;
+}
+
+.assist-detail.open {
+  display: grid;
+}
+
+.assist-box {
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  background: #fafbfc;
+  border: 1px solid #eef2f7;
+  border-radius: 6px;
+}
+
+.assist-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.assist-box-time {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ca-text-muted);
+}
+
+.assist-summary-text {
+  color: #374151;
+}
+
+.assist-muted {
+  margin-top: 4px;
+  color: var(--ca-text-muted);
+}
+
+.diff-line {
+  padding: 4px 7px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: #78350f;
+  background: #fffbeb;
+  border-left: 3px solid #f59e0b;
+  border-radius: 3px;
+}
+
+/* 四类指标分组主表 */
+.indicators-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 18px 20px;
+}
+
+.indicators-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.indicators-hint {
+  font-size: 12px;
+  color: var(--ca-text-muted);
+}
+
+.group-card {
+  overflow: hidden;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-border);
+  border-radius: 8px;
+}
+
+.group-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--ca-border);
+}
+
+.group-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.group-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #6b7280;
+}
+
+.group-weight {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ca-teal);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.group-empty {
+  padding: 16px;
+  font-size: 12px;
+  color: var(--ca-text-muted);
+  text-align: center;
+}
+
+.approval-group-table :deep(.el-table) {
+  --el-table-border-color: transparent;
+  --el-table-row-hover-bg-color: #f8fafc;
+
+  font-size: 12.5px;
+  color: #111827;
+  background: transparent;
+}
+
+.approval-group-table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.approval-group-table :deep(.cell) {
+  padding: 0;
+}
+
+.approval-group-table :deep(th.el-table__cell) {
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+  white-space: nowrap;
+  background: #fcfcfd;
+  border-bottom: 1px solid var(--ca-border);
+}
+
+.approval-group-table :deep(td.el-table__cell) {
+  padding: 10px;
+  vertical-align: top;
+  background: var(--ca-card);
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.approval-group-table :deep(.el-table__row.row-edited td.el-table__cell) {
+  background: #fffbeb;
+}
+
+.approval-group-table :deep(.el-table__row:hover td.el-table__cell) {
+  background: #f8fafc;
+}
+
+.approval-group-table :deep(.el-table__row.row-edited:hover td.el-table__cell) {
+  background: #fef3c7;
+}
+
+.inline-input,
+.inline-select,
+.inline-textarea {
+  width: 100%;
+  padding: 5px 7px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #111827;
+  outline: none;
+  background: var(--ca-card);
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+}
+
+.inline-input:focus,
+.inline-select:focus,
+.inline-textarea:focus {
+  border-color: var(--ca-primary);
+  box-shadow: 0 0 0 2px rgb(223 96 59 / 12%);
+}
+
+.inline-textarea {
+  min-height: 46px;
+  resize: vertical;
+}
+
+.inline-select {
+  height: 29px;
+  padding: 4px;
+}
+
+.weight-input {
+  font-weight: 600;
+  text-align: right;
+}
+
+.locked-text {
+  font-weight: 600;
+  color: #111827;
+}
+
+.cell-plain {
+  color: #4b5563;
+}
+
+.cell-strong {
+  color: #111827;
+}
+
+.op-muted {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--ca-text-muted);
+}
+
+.lock-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-left: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ca-purple);
+  background: var(--ca-purple-soft);
+  border-radius: 4px;
+}
+
+.edited-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ca-warning);
+  background: var(--ca-warning-soft);
+  border-radius: 4px;
+}
+
+.item-note {
+  padding: 3px 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ca-warning);
+  background: #fffbeb;
+  border-radius: 4px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+
+.tag-purple {
+  color: var(--ca-purple);
+  background: var(--ca-purple-soft);
+}
+
+.tag-orange {
+  color: #c2410c;
+  background: #ffedd5;
+}
+
+.tag-blue {
+  color: var(--ca-blue);
+  background: var(--ca-blue-soft);
+}
+
+.tag-teal {
+  color: var(--ca-teal);
+  background: var(--ca-teal-soft);
+}
+
+.tag-green {
+  color: var(--ca-success);
+  background: var(--ca-success-soft);
+}
+
+.tag-red {
+  color: var(--ca-danger);
+  background: var(--ca-danger-soft);
+}
+
+.tag-gray {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.legacy-alert {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--ca-warning);
+  background: var(--ca-warning-soft);
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+}
+
+/* 吸底紧凑审批决策栏 */
+.sticky-decision-bar {
+  flex: none;
+  padding: 10px 22px;
+  background: var(--ca-card);
+  border-top: 1px solid #d1d5db;
+  box-shadow: 0 -4px 16px rgb(15 23 42 / 8%);
+}
+
+.sticky-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+
+.weight-indicator {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.weight-value {
+  font-size: 16px;
+}
+
+.weight-value.is-ok {
+  color: var(--ca-success);
+}
+
+.weight-value.is-bad {
+  color: var(--ca-danger);
+}
+
+.opinion-wrap {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 260px;
+}
+
+.opinion-input {
+  flex: 1;
+  height: 36px;
+  padding: 7px 11px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ca-text);
+  resize: none;
+  outline: none;
+  background: var(--ca-card);
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  transition: height 0.15s;
+}
+
+.opinion-input:focus {
+  height: 68px;
+  border-color: var(--ca-primary);
+}
+
+.decision-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* 弹窗内容 */
+.rule-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rule-row {
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+.rule-row.is-ok {
+  color: var(--ca-success);
+  background: var(--ca-success-soft);
+}
+
+.rule-row.is-bad {
+  color: var(--ca-danger);
+  background: var(--ca-danger-soft);
+}
+
+.rule-row.is-warn {
+  font-weight: 400;
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.note-textarea {
+  width: 100%;
+  min-height: 90px;
+  resize: vertical;
+}
+
+.modal-footer-inner {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* 弹窗通过 Teleport 挂到 body：用全局选择器贴近 1217 原型样式 */
+:global(.approval-rule-dialog),
+:global(.approval-note-dialog) {
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+:global(.approval-rule-dialog .core-overlay-dialog__actions .core-overlay-icon-btn:first-child),
+:global(.approval-note-dialog .core-overlay-dialog__actions .core-overlay-icon-btn:first-child) {
+  display: none;
+}
+
+:global(.approval-rule-dialog .el-dialog__header),
+:global(.approval-note-dialog .el-dialog__header) {
+  padding: 14px 18px;
+  margin-right: 0;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+:global(.approval-rule-dialog .el-dialog__body),
+:global(.approval-note-dialog .el-dialog__body) {
+  padding: 16px 18px;
+}
+
+:global(.approval-rule-dialog .el-dialog__footer),
+:global(.approval-note-dialog .el-dialog__footer) {
+  padding: 11px 18px;
+  background: #f8fafc;
+  border-top: 1px solid #e5e7eb;
+}
+
+@media (width <= 1080px) {
+  .stats-strip {
+    grid-template-columns: repeat(3, 1fr);
   }
+}
 
-  .approval-panes > .el-col:not(:only-child) {
-    height: max(var(--fa-list-min-height), 45vh);
+@media (width <= 900px) {
+  .assist-detail.open {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -6,15 +6,16 @@
 
 from typing import Annotated
 
+from fastapi import APIRouter, Body, Depends, Path, Query, Security
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.common.response import ResponseSchema, SuccessResponse
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.dependencies import AuthPermission, db_getter
 from app.core.router_class import OperationLogRoute
 from app.modules.perf.inbox.constants import PERM_INBOX_QUERY
 from app.modules.perf.inbox.service import InboxService
-from fastapi import APIRouter, Body, Depends, Path, Query, Security
-from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from .contract_schema import (
     ContractApprovalStatsOutSchema,
@@ -40,6 +41,8 @@ from .contract_schema import (
     ContractRemindSchema,
     ContractSignedOutSchema,
     ContractSignedQueryParam,
+    ContractSignInitiateBatchOutSchema,
+    ContractSignInitiateBatchSchema,
     ContractSignInitiateSchema,
     ContractSignRejectSchema,
     ContractSignSchema,
@@ -147,6 +150,27 @@ async def sign_contract_task_controller(
     )
     return SuccessResponse(
         data=await ContractService(task_auth, db).sign(data), msg="合约签署成功"
+    )
+
+
+@ContractRouter.post(
+    "/task/reject-sign",
+    summary="按待办身份拒签合约",
+    response_model=ResponseSchema[ContractDetailOutSchema],
+)
+async def reject_contract_sign_task_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission([PERM_INBOX_QUERY]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: ContractSignRejectSchema,
+) -> JSONResponse:
+    task_auth = await InboxService(auth, db).task_auth(
+        "contract_sign",
+        data.contract_id,
+        permission="module_perf:contract:sign",
+    )
+    return SuccessResponse(
+        data=await ContractService(task_auth, db).reject_sign(data),
+        msg="拒签成功，已退回总裁办运营处理",
     )
 
 
@@ -635,6 +659,25 @@ async def initiate_contract_sign_controller(
     """审批通过后由总裁办运营发起签约。"""
     result = await ContractService(auth, db).initiate_sign(data)
     return SuccessResponse(data=result, msg="发起合约签约成功")
+
+
+@ContractRouter.post(
+    "/sign/initiate-batch",
+    summary="一键发起合约签约",
+    response_model=ResponseSchema[ContractSignInitiateBatchOutSchema],
+)
+async def initiate_contract_sign_batch_controller(
+    auth: Annotated[
+        AuthSchema, Security(AuthPermission(["module_perf:contract:edit"]))
+    ],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[
+        ContractSignInitiateBatchSchema, Body(description="一键发起签约参数")
+    ],
+) -> JSONResponse:
+    """批量发起当前筛选范围内审批通过且未发起签约的合约。"""
+    result = await ContractService(auth, db).initiate_sign_batch(data)
+    return SuccessResponse(data=result, msg="一键发起合约签约完成")
 
 
 @ContractRouter.post(

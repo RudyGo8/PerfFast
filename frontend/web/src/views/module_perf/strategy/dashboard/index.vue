@@ -518,7 +518,9 @@
         <div class="section-h">{{ label("detailQuarterTrack") }}</div>
         <div v-for="track in detailL1.quarters" :key="track.quarter" class="q-track-item">
           <div class="q-track-head">
-            <strong class="q-track-quarter">{{ track.quarter.toUpperCase() }} 季度</strong>
+            <strong class="q-track-quarter"
+              >{{ track.quarter.toUpperCase() }} {{ t("module_perf.strategy.map.quarter") }}</strong
+            >
             <span class="q-track-pills">
               <span
                 class="pill is-small"

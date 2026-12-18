@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from app.config.setting import settings
 from app.core.database import async_db_session
+from app.core.locale import english
 from app.core.logger import logger
 from app.modules.ai.harness.artifact import build_navigation, register_artifact_extractor
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
@@ -124,6 +125,10 @@ def match_pages(pages: list[dict], query: str) -> list[dict]:
 
 
 def _answer(items: list[dict], query: str) -> str:
+    if english():
+        if not items:
+            return f'No accessible pages match "{query}". Check the sidebar for available pages.'
+        return "Open a matching page below: " + ", ".join(item["title"] for item in items)
     if not items:
         return f"没有找到与「{query}」匹配且你有权访问的页面，可以在左侧菜单中查看可用功能。"
     names = "、".join(item["title"] for item in items)

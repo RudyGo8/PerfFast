@@ -129,13 +129,7 @@
     </FaCard>
 
     <FaCard v-else class="fa-table-card tracking-card">
-      <FaTableHeader
-        class="tracking-toolbar"
-        layout="refresh,fullscreen"
-        full-class="tracking-card"
-        :loading="loading || periodsLoading"
-        @refresh="refreshAll"
-      >
+      <FaTableHeader class="tracking-toolbar" layout="fullscreen" full-class="tracking-card">
         <template #left>
           <div class="toolbar-left">
             <span class="toolbar-count">
@@ -202,7 +196,7 @@
           />
         </template>
         <template #actions="{ row }">
-          <ElSpace :size="8" wrap>
+          <ElSpace direction="vertical" :size="4">
             <button
               v-if="canWrite && row.editable"
               type="button"
@@ -370,14 +364,14 @@ const { columns, data, loading, pagination, handleSizeChange, handleCurrentChang
           prop: "strategy_l1_name",
           className: "tracking-text is-strategy-l1-name",
           label: label("colObjective"),
-          minWidth: 185,
+          minWidth: 200,
           fixed: "left",
           showOverflowTooltip: true,
         },
         {
           prop: "strategy_name",
           label: label("colStrategy"),
-          minWidth: 140,
+          width: 196,
           useSlot: true,
           slotName: "strategy",
         },
@@ -392,7 +386,7 @@ const { columns, data, loading, pagination, handleSizeChange, handleCurrentChang
           prop: "strategy_target",
           className: "tracking-text is-strategy-target",
           label: label("colAnnualTarget"),
-          minWidth: 185,
+          minWidth: 245,
           showOverflowTooltip: true,
           formatter: (row: PerfStrategyTrackingItem) => row.strategy_target ?? "—",
         },
@@ -401,7 +395,7 @@ const { columns, data, loading, pagination, handleSizeChange, handleCurrentChang
           className: "tracking-text is-quarterly-target",
           labelClassName: "is-quarterly-target",
           label: label("colQuarterTarget", { quarter: quarterLabel.value || "—" }),
-          minWidth: 185,
+          minWidth: 205,
           showOverflowTooltip: true,
           formatter: (row: PerfStrategyTrackingItem) => row.quarterly_target ?? "—",
         },
@@ -409,7 +403,7 @@ const { columns, data, loading, pagination, handleSizeChange, handleCurrentChang
           prop: "quarterly_actual",
           className: "tracking-text is-quarterly-actual",
           label: label("colActual"),
-          minWidth: 210,
+          minWidth: 290,
           showOverflowTooltip: true,
           useSlot: true,
           slotName: "actual",
@@ -431,10 +425,10 @@ const { columns, data, loading, pagination, handleSizeChange, handleCurrentChang
         {
           prop: "actions",
           label: label("colActions"),
-          width: 120,
+          width: 96,
           useSlot: true,
           slotName: "actions",
-          align: "right" as const,
+          align: "center" as const,
         },
       ],
     },

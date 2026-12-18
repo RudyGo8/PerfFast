@@ -1454,7 +1454,7 @@ const QUALITY_STATUS_TEXT: Record<string, string> = {
   pending_review: "待初审",
   pending_emt: "待分管EMT审批",
   pending_coo: "待COO审批",
-  pending_ceo: "待CEO审批",
+  pending_ceo: "待终审",
   ceo_approved: "已审批通过",
   rejected: "已驳回",
   unsigned: "未签约",

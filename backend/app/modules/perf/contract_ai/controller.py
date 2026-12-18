@@ -33,6 +33,8 @@ from .schema import (
     ContractAiReviewOut,
     ContractAiReviewRequest,
     ContractDocumentOut,
+    ContractTranslationOut,
+    ContractTranslationRequest,
 )
 from .service import ContractAiService
 from .task import (
@@ -238,3 +240,13 @@ async def contract_ai_document_retry_controller(
 
 # 启动登记入口：与 P6 批量诊断一致，由 app lifespan 调用。
 __all__ = ["ContractAiRouter", "register_contract_ai_runners"]
+
+
+@ContractAiRouter.post("/translate", summary="翻译已保存的合约字段", response_model=ResponseSchema[ContractTranslationOut])
+async def contract_translation_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(READ_PERMISSIONS))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    data: Annotated[ContractTranslationRequest, Body()],
+) -> JSONResponse:
+    result = await ContractAiService(auth, db).translate(data)
+    return SuccessResponse(data=result, msg="Translation ready")

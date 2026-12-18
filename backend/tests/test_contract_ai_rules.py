@@ -162,3 +162,28 @@ def test_summary_counts_match_results():
     summary = summarize(results)
     assert summary["total"] == len(results)
     assert summary["pass"] + summary["warn"] + summary["fail"] + summary["unassessed"] == len(results)
+
+
+def test_org_completeness_lists_every_missing_type_even_at_full_weight():
+    results = evaluate(_context([_target()], contract={"dept_type": "经营体"}))
+    item, = _find(results, "contract-targets")
+    assert item["blocking"] and item["status"] == "fail"
+    assert "缺少：战略指标、财务指标、团队管理指标" in item["facts"]
+    assert _find(results, "team-weight")[0]["status"] == "unassessed"
+    assert _find(results, "weight-total")[0]["status"] == "pass"
+
+
+def test_org_completeness_matches_org_scope_and_accepts_legacy_team_type():
+    rows = [_target(weight="95"), _target(2, name="团队", index_type="团队管理与个人成长指标", weight="5")]
+    results = evaluate(_context(rows, contract={"dept_type": "无战略指标-非经营体"}))
+    assert _find(results, "contract-targets")[0]["status"] == "pass"
+    assert not _find(results, "strategy-link")
+    assert _find(results, "team-weight")[0]["status"] == "pass"
+    results = evaluate(_context(rows, contract={"dept_type": "有战略指标-非经营体"}))
+    assert "缺少：战略指标" in _find(results, "contract-targets")[0]["facts"]
+    rows.append(_target(3, name="战略", index_type="战略指标", source="strategy", weight="0"))
+    results = evaluate(_context(rows, contract={"dept_type": "有战略指标-非经营体"}))
+    assert _find(results, "contract-targets")[0]["status"] == "pass"
+    rows.append(_target(4, name="财务", index_type="财务指标", weight="0"))
+    results = evaluate(_context(rows, contract={"dept_type": "经营体"}))
+    assert _find(results, "contract-targets")[0]["status"] == "pass"

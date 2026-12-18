@@ -396,6 +396,8 @@ class Settings(BaseSettings):
     # ================================================= #
     ANALYTICS_AI_TREND_PERIODS: int = 4  # 趋势/对比最多回溯的考核周期数（含当前周期）
     ANALYTICS_AI_MAX_ROWS: int = 200  # 单次分析返回的明细行上限
+    AI_TRANSLATION_CACHE_TTL_SECONDS: int = 300
+    AI_TRANSLATION_CACHE_SIZE: int = 256
     ANALYTICS_AI_REPORT_CACHE_TTL_SECONDS: int = 300  # 报告结果缓存有效期（按身份/范围/数据版本隔离）
     ANALYTICS_AI_REPORT_CACHE_SIZE: int = 64  # 报告缓存条数上限（进程内，超出按时间淘汰）
     ANALYTICS_AI_REPORT_TIMEOUT_SECONDS: float = 60  # 报告语义润色单次模型调用超时
@@ -534,6 +536,7 @@ class Settings(BaseSettings):
             "app.core.middlewares.CustomCORSMiddleware",
             "app.core.middlewares.RequestLogMiddleware",
             "app.core.middlewares.CustomGZipMiddleware",
+            "app.core.middlewares.LocaleMiddleware",
             "app.core.middlewares.CorrelationIdMiddleware",  # 请求上下文
         ]
         return MIDDLEWARES

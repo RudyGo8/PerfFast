@@ -61,3 +61,29 @@ describe("公共回答正文", () => {
     expect(answerText({ content: "当前没有权限查看申请事项。", artifacts })).toContain("权限");
   });
 });
+
+describe("English verified facts", () => {
+  const renderEnglish = (content: string, label = "Sales", value = "1200") =>
+    answerText({
+      content,
+      question: "Sales this quarter?",
+      artifacts: [
+        { ...cards, type: "metric_cards", data: { items: [{ ...row, label, value, unit: "" }] } },
+      ],
+    });
+  it("keeps risks, decimal values and unrelated periods", () => {
+    expect(renderEnglish("Verified facts:\nThis quarter, Sales: 1,200. Risk: 0.5%.")).toBe(
+      "Risk: 0.5%."
+    );
+    expect(renderEnglish("Last quarter, Sales: 1200.")).toBe("Last quarter, Sales: 1200.");
+    expect(
+      renderEnglish("- 华东 | 2026-11 | Sales: 1200 (Evidence e1; batch b; as of today)")
+    ).toBe("");
+  });
+  it("only drops verified zero counts", () => {
+    expect(renderEnglish("You have no pending tasks.", "Pending tasks", "0")).toBe("");
+    expect(renderEnglish("You have no pending tasks.", "Pending tasks", "1")).toBe(
+      "You have no pending tasks."
+    );
+  });
+});

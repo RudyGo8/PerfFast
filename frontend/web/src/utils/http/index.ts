@@ -13,7 +13,7 @@ import qs from "qs";
 import { ElMessage } from "element-plus";
 import { Auth } from "@/utils/auth";
 import { redirectToLogin } from "@/utils/auth";
-import { $t } from "@/locales";
+import { $t, requestLanguage } from "@/locales";
 import AuthAPI from "@/api/module_system/auth";
 import { ResultEnum } from "@/enums/api/result.enum";
 import { bumpDataRevision } from "@/utils/data-revision";
@@ -238,6 +238,7 @@ request.defaults.adapter = async (config) => {
 request.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const accessToken = Auth.getAccessToken();
+    config.headers.set("Accept-Language", requestLanguage());
     const auth = config.headers.Authorization;
     const extConfig = config as ExtendedRequestConfig;
 

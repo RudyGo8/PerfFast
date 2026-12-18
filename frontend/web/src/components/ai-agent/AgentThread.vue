@@ -3,7 +3,7 @@
     ref="scroller"
     class="agent-chat__messages"
     :class="{ 'is-compact': compact, 'agent-ai-compact': compact }"
-    aria-label="对话"
+    :aria-label="$t('aiAgent.thread.conversationAria')"
     @scroll.passive="trackScroll"
     @wheel.passive="onWheel"
     @click.capture="pauseForDetails"
@@ -18,10 +18,10 @@
               v-if="message.question && message === messages.at(-1)"
               class="agent-thread__resend"
             >
-              未收到完整回答
-              <ElButton size="small" text :disabled="busy" @click="emit('retry', message)"
-                >重试</ElButton
-              >
+              {{ $t("aiAgent.thread.incomplete") }}
+              <ElButton size="small" text :disabled="busy" @click="emit('retry', message)">{{
+                $t("aiAgent.thread.retry")
+              }}</ElButton>
             </div>
           </div>
         </div>
@@ -60,9 +60,10 @@
                 /> </template
             ></AgentTrace>
             <div v-if="!message.pending" class="agent-chat__message-actions">
-              <span v-if="message.content" title="复制回答"
+              <span v-if="message.content" :title="$t('aiAgent.thread.copyAnswer')"
                 ><FaCopyButton :text="message.content"
-                  ><ElIcon aria-label="复制回答"><DocumentCopy /></ElIcon></FaCopyButton
+                  ><ElIcon :aria-label="$t('aiAgent.thread.copyAnswer')"
+                    ><DocumentCopy /></ElIcon></FaCopyButton
               ></span>
               <span v-if="message.error" role="status" :class="{ 'is-error': !message.stopped }">{{
                 message.error
@@ -74,7 +75,7 @@
                 :disabled="busy"
                 text
                 @click="emit('retry', message)"
-                >重试</ElButton
+                >{{ $t("aiAgent.thread.retry") }}</ElButton
               >
             </div>
           </div>

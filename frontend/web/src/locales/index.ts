@@ -22,6 +22,7 @@
  */
 
 import { LanguageEnum } from "@/enums/appEnum";
+import { unref } from "vue";
 import { createI18n } from "vue-i18n";
 import type { I18n, I18nOptions } from "vue-i18n";
 import type { App } from "vue";
@@ -117,6 +118,9 @@ interface Translation {
  * 可在任何地方使用，无需导入 useI18n
  */
 export const $t = i18n.global.t as Translation;
+
+export const requestLanguage = () =>
+  unref(i18n.global.locale) === LanguageEnum.EN ? "en-US" : "zh-CN";
 
 export default i18n;
 

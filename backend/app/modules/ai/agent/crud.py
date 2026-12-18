@@ -6,6 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_schema import AuthSchema
+from app.core.locale import locale
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
 
 
@@ -103,7 +104,7 @@ class AgentMessageCRUD:
             owner_id=self.owner_id,
             role=role,
             content=content,
-            extra=extra or {},
+            extra={**(extra or {}), "locale": locale.get()},
         )
         self.db.add(row)
         await self.db.flush()

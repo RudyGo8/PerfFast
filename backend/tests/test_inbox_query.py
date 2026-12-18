@@ -31,8 +31,16 @@ from app.modules.perf.approval.workflow_constants import EVENT_CC_SENT, EVENT_CO
 from app.modules.perf.approval.workflow_notification import _publisher
 from app.modules.perf.approval.workflow_registry import workflow_adapters
 from app.modules.perf.audit.model import AuditLogModel
-from app.modules.perf.contract.contract_controller import get_contract_task_detail_controller, sign_contract_task_controller
-from app.modules.perf.contract.contract_schema import ContractQueryParam, ContractSignSchema
+from app.modules.perf.contract.contract_controller import (
+    get_contract_task_detail_controller,
+    reject_contract_sign_task_controller,
+    sign_contract_task_controller,
+)
+from app.modules.perf.contract.contract_schema import (
+    ContractQueryParam,
+    ContractSignRejectSchema,
+    ContractSignSchema,
+)
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.model import ContractApprovalModel, ContractModel
 from app.modules.perf.dashboard.dashboard_service import DashboardService
@@ -400,6 +408,36 @@ async def test_party_a_task_resolves_without_changing_coo_session(db):
     assert auth.identity["role_code"] == "coo"
     with pytest.raises(CustomException, match="无权"):
         await inbox.task_auth("contract_sign", 3, permission="module_perf:contract:sign")
+
+
+async def test_party_b_task_reject_sign_controller(db) -> None:
+    await _seed(db)
+    (await db.get(PeriodModel, 1)).is_current = True
+    db.add_all([
+        UserModel(id=OWNER_ID, username="party_b_signer", name="负责人乙", password="unused"),
+        DeptModel(id=4, name="财务部", code="party_b_finance"),
+        RoleModel(id=95, code="dept_head", name="部门负责人"),
+        MenuModel(id=95, name="审批待办", permission="module_perf:inbox:query", type=3),
+        MenuModel(id=96, name="签署合约", permission="module_perf:contract:sign", type=3),
+    ])
+    await db.flush()
+    db.add_all([
+        UserRolesModel(user_id=OWNER_ID, role_id=95),
+        RoleMenusModel(role_id=95, menu_id=95),
+        RoleMenusModel(role_id=95, menu_id=96),
+        PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=4, source={}),
+        PeriodRoleGrantModel(period_id=1, dept_id=4, role_id=95, user_id=OWNER_ID),
+    ])
+    await db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=OWNER_ID), permissions=["module_perf:inbox:query"])
+    response = await reject_contract_sign_task_controller(
+        auth,
+        db,
+        ContractSignRejectSchema(contract_id=3, party="b", reason="目标口径需调整"),
+    )
+    data = json.loads(response.body)["data"]
+    assert data["approval_status"] == "rejected" and data["sign_status"] == "sign_rejected"
+    assert data["reject_reason"] == "乙方拒签：目标口径需调整"
 
 
 async def test_party_b_signing_notifies_party_a_across_identities(db, monkeypatch):

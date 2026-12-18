@@ -173,6 +173,7 @@ import {
 } from "@utils";
 import { ElMessage } from "element-plus";
 import DeptTree from "./DeptTree.vue";
+import { orgTypeLabel } from "@/views/module_perf/review/org-type";
 
 const { t } = useI18n();
 
@@ -301,7 +302,7 @@ const {
         prop: "dept_type",
         label: t("module_perf.contractSummary.col.deptType"),
         minWidth: 110,
-        formatter: (row: PerfDeptItem) => row.dept_type || "—",
+        formatter: (row: PerfDeptItem) => orgTypeLabel(row.dept_type) || "—",
       },
       {
         prop: "system_name",

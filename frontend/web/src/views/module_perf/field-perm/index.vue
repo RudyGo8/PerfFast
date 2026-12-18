@@ -155,7 +155,7 @@ import type { ColumnOption } from "@/types/component";
 import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue";
 import { ElMessage } from "element-plus";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { hasAuth } = useAuth();
 
 /** 空串表示该「字段×角色」没有落库配置，服务端按基线规则生效，页面不臆造等级 */
@@ -239,11 +239,24 @@ const levelOptions = computed(() =>
   }))
 );
 
+function objectLabel(item: { object_code?: string; object_name?: string }) {
+  const key = `module_perf.fieldPerm.objects.${item.object_code ?? ""}`;
+  return te(key) ? t(key) : (item.object_name ?? String(item.object_code ?? ""));
+}
+function roleLabel(role: { code?: string; name?: string }) {
+  const key = `module_perf.fieldPerm.roles.${role.code ?? ""}`;
+  return te(key) ? t(key) : (role.name ?? String(role.code ?? ""));
+}
+function fieldLabel(field: { field_code?: string; field_name?: string }) {
+  const key = `module_perf.fieldPerm.fields.${field.field_code ?? ""}`;
+  return te(key) ? t(key) : (field.field_name ?? String(field.field_code ?? ""));
+}
+
 const objectOptions = computed(() =>
   objects.value
     .filter((item) => item.object_code)
     .map((item) => ({
-      label: item.object_name ?? String(item.object_code),
+      label: objectLabel(item),
       value: item.object_code as FieldPermissionObjectCode,
     }))
 );
@@ -251,7 +264,7 @@ const objectOptions = computed(() =>
 const roleOptions = computed(() =>
   roles.value
     .filter((role) => role.code)
-    .map((role) => ({ label: role.name ?? String(role.code), value: String(role.code) }))
+    .map((role) => ({ label: roleLabel(role), value: String(role.code) }))
 );
 
 const visibleRoles = computed(() => {
@@ -274,7 +287,7 @@ const matrixColumns = computed<ColumnOption[]>(() => [
   },
   ...visibleRoles.value.map((role) => ({
     prop: role.code as string,
-    label: role.name ?? role.code ?? "",
+    label: roleLabel(role),
     width: 150,
     align: "center" as const,
     useSlot: true,
@@ -353,7 +366,7 @@ async function loadConfig() {
         const fieldCode = String(field.field_code);
         return {
           field_code: fieldCode,
-          field_name: field.field_name ?? fieldCode,
+          field_name: fieldLabel(field),
           values: Object.fromEntries(
             roles.value
               .filter((role) => role.code)

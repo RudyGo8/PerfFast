@@ -15,6 +15,7 @@ from typing import Literal
 from uuid import uuid4
 
 from app.config.setting import settings
+from app.core.locale import locale as current_locale
 
 StepError = Literal[
     "transient",
@@ -150,6 +151,7 @@ class RunContext:
     evidence_book: object | None = None
     # 是否逐片输出正文（SSE 场景）；关闭时只返回完整答案。
     stream_answer: bool = False
+    locale: str = field(default_factory=current_locale.get)
     # 降级回答的展示口径：只列业务事实、按问题相关度排序，不展示证据编号与同步时间。
     compact_evidence: bool = False
     execution_level: str = ""

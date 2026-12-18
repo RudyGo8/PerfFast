@@ -4,6 +4,7 @@
   发起按钮以 `can_initiate` 为准；签约方拒签后退回运营修改并重新审批。
   1209 评审：筛选栏只用 5 个下拉（考核周期 / 签约状态 / 部门 / 签约甲方 / 签约乙方），无文本搜索框；
   统计卡点击即把签约状态下拉切到对应状态。详情抽屉展示指标、历史意见、签署记录与版本。
+  进入页面默认「待我签约」：列表只展示当前用户需要处理的合约（后端 `mine=true`）。
 -->
 <template>
   <div class="fa-full-height">
@@ -29,12 +30,23 @@
         v-model:columns="columnChecks"
         layout="refresh,size,columns"
         :loading="loading"
-        @refresh="loadData"
+        @refresh="refreshAll"
       >
         <template #left>
-          <span class="text-sm text-(--el-text-color-secondary)">
-            {{ t("module_perf.contract.total", { count: pagination.total }) }}
-          </span>
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="text-sm text-(--el-text-color-secondary)">
+              {{ t("module_perf.contract.total", { count: pagination.total }) }}
+            </span>
+            <ElButton
+              v-if="canInitiateAll && stats.init > 0"
+              type="primary"
+              plain
+              :loading="batchInitiating"
+              @click="handleInitiateAll"
+            >
+              {{ t("module_perf.pendingSign.initiateAll") }}
+            </ElButton>
+          </div>
         </template>
       </FaTableHeader>
 
@@ -102,17 +114,19 @@ const tableStore = useTableStore();
 const userStore = useUserStore();
 const { hasAuth } = useAuth();
 
-/** 签约状态筛选值：与后端 pending-sign 的 tab 一一对应，all 表示全部签约状态 */
+/** 签约状态筛选值：mine 表示只看当前用户待处理的合约；其余与后端 pending-sign 的 tab 一一对应 */
 type SignStatus =
   | "all"
+  | "mine"
   | "pending_init"
   | "pending_b"
   | "pending_a"
   | "pending_rejected"
   | "signed";
 
-/** 签约状态下拉项：与 5 张统计卡同一口径 */
+/** 签约状态下拉项：与统计卡同一口径 */
 const SIGN_STATUS_OPTIONS: Array<{ value: Exclude<SignStatus, "all">; labelKey: string }> = [
+  { value: "mine", labelKey: "module_perf.pendingSign.overview.mine" },
   { value: "pending_init", labelKey: "module_perf.pendingSign.overview.init" },
   { value: "pending_b", labelKey: "module_perf.pendingSign.overview.pendingB" },
   { value: "pending_a", labelKey: "module_perf.pendingSign.overview.pendingA" },
@@ -120,7 +134,7 @@ const SIGN_STATUS_OPTIONS: Array<{ value: Exclude<SignStatus, "all">; labelKey: 
   { value: "pending_rejected", labelKey: "module_perf.pendingSign.overview.rejected" },
 ];
 
-const stats = reactive({ init: 0, b: 0, a: 0, signed: 0, rejected: 0 });
+const stats = reactive({ mine: 0, init: 0, b: 0, a: 0, signed: 0, rejected: 0 });
 
 /** 签约总览只对运营/管理员/只读高层展示；签约双方聚焦个人待签任务 */
 const showOverview = computed(() => {
@@ -137,6 +151,9 @@ const canOpsHandle = computed(() => {
   const roles = (userStore.info?.roles ?? []).map((role: { code?: string }) => role.code ?? "");
   return roles.includes("president_office_ops") || Boolean(userStore.basicInfo.admin_privilege);
 });
+
+/** 一键发起签约：与单行发起同一角色闸门与权限 */
+const canInitiateAll = computed(() => canOpsHandle.value && hasAuth("module_perf:contract:edit"));
 
 interface SignSearchForm {
   period_id?: number;
@@ -171,6 +188,7 @@ const searchForm = ref<SignSearchForm>({});
 const statsByStatus = computed(
   () =>
     ({
+      mine: { value: stats.mine, tone: "emphasis" },
       pending_init: { value: stats.init, tone: "primary" },
       pending_b: { value: stats.b, tone: "warning" },
       pending_a: { value: stats.a, tone: "warning" },
@@ -248,6 +266,7 @@ const detailVisible = ref(false);
 const activeContractId = ref<number>();
 const signingId = ref<number>();
 const initiatingId = ref<number>();
+const batchInitiating = ref(false);
 const rejectingId = ref<number>();
 
 function rowActions(row: PerfContractItem): TableOperationAction[] {
@@ -295,6 +314,7 @@ function rowActions(row: PerfContractItem): TableOperationAction[] {
       key: "reject",
       label: t("module_perf.pendingSign.reject"),
       artType: "delete",
+      icon: "ri:close-circle-line",
       perm: "module_perf:contract:sign",
       disabled: rejectingId.value === row.id,
       run: () => void handleRejectSign(row),
@@ -317,7 +337,7 @@ const {
 } = useTable({
   core: {
     apiFn: PerfContractAPI.pendingSign,
-    apiParams: { page_no: 1, page_size: 10, tab: "all" },
+    apiParams: { page_no: 1, page_size: 10, tab: "all", mine: true },
     immediate: true,
     columnsFactory: () => [
       {
@@ -375,11 +395,11 @@ const {
       {
         prop: "operation",
         label: t("module_perf.pendingSign.operation"),
-        width: 160,
+        width: 190,
         align: "center",
         formatter: (row: PerfContractItem) =>
           renderTableOperationCell(rowActions(row), {
-            wrapperClass: "inline-flex flex-wrap items-center justify-center gap-1",
+            wrapperClass: "inline-flex items-center justify-center gap-1",
           }),
       },
     ],
@@ -402,7 +422,7 @@ function formatTime(value?: string | null): string {
   return value ? formatToDateTime(value) : "—";
 }
 
-/** 签约总览：5 态都复用签约列表接口的 total，与列表同一套筛选条件 */
+/** 签约总览：待我签约与 5 个签约状态都复用签约列表接口的 total，与列表同一套筛选条件 */
 async function loadStats(): Promise<void> {
   const base = {
     page_no: 1,
@@ -413,13 +433,15 @@ async function loadStats(): Promise<void> {
     party_b_id: searchForm.value.party_b_id,
   };
   try {
-    const [init, pendingB, pendingA, signed, rejected] = await Promise.all([
+    const [mine, init, pendingB, pendingA, signed, rejected] = await Promise.all([
+      PerfContractAPI.pendingSign({ ...base, tab: "all", mine: true }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_init" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_b" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_a" }),
       PerfContractAPI.pendingSign({ ...base, tab: "signed" }),
       PerfContractAPI.pendingSign({ ...base, tab: "pending_rejected" }),
     ]);
+    stats.mine = mine.data.data?.total ?? 0;
     stats.init = init.data.data?.total ?? 0;
     stats.b = pendingB.data.data?.total ?? 0;
     stats.a = pendingA.data.data?.total ?? 0;
@@ -440,20 +462,25 @@ async function loadData(): Promise<void> {
   await getData();
 }
 
+async function refreshAll(): Promise<void> {
+  await Promise.all([loadData(), loadStats()]);
+}
+
 async function handleSearch(): Promise<void> {
   const form = searchForm.value;
   replaceSearchParams({
-    tab: form.tab ?? "all",
+    tab: form.tab && form.tab !== "mine" ? form.tab : "all",
+    mine: form.tab === "mine",
     period_id: form.period_id,
     dept_id: form.dept_id,
     party_a_id: form.party_a_id,
     party_b_id: form.party_b_id,
   });
-  await Promise.all([loadData(), loadStats()]);
+  await refreshAll();
 }
 
 async function handleSearchReset(): Promise<void> {
-  searchForm.value = { period_id: defaultPeriodId.value };
+  searchForm.value = { period_id: defaultPeriodId.value, tab: "mine" };
   await handleSearch();
 }
 
@@ -482,7 +509,7 @@ async function handleSign(row: PerfContractItem): Promise<void> {
   try {
     await PerfContractAPI.signContract({ contract_id: row.id, party: row.sign_party });
     ElMessage.success(t("module_perf.pendingSign.signSuccess"));
-    await Promise.all([loadData(), loadStats()]);
+    await refreshAll();
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.signFailed")));
   } finally {
@@ -509,11 +536,54 @@ async function handleInitiate(row: PerfContractItem): Promise<void> {
   try {
     await PerfContractAPI.initiateSignContract({ contract_id: row.id });
     ElMessage.success(t("module_perf.pendingSign.initiateSuccess"));
-    await Promise.all([loadData(), loadStats()]);
+    await refreshAll();
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.initiateFailed")));
   } finally {
     initiatingId.value = undefined;
+  }
+}
+
+async function handleInitiateAll(): Promise<void> {
+  if (batchInitiating.value) return;
+  if (!stats.init) {
+    ElMessage.info(t("module_perf.pendingSign.initiateAllEmpty"));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      t("module_perf.pendingSign.initiateAllConfirm", { count: stats.init }),
+      t("module_perf.pendingSign.initiateAll"),
+      {
+        type: "warning",
+        confirmButtonText: t("module_perf.pendingSign.initiateAll"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+      }
+    );
+  } catch {
+    return;
+  }
+  batchInitiating.value = true;
+  try {
+    const form = searchForm.value;
+    const res = await PerfContractAPI.initiateSignContractBatch({
+      period_id: form.period_id,
+      dept_id: form.dept_id,
+      party_a_id: form.party_a_id,
+      party_b_id: form.party_b_id,
+    });
+    const initiated = res.data.data?.initiated.length ?? 0;
+    const failed = res.data.data?.failed.length ?? 0;
+    if (failed) {
+      ElMessage.warning(t("module_perf.pendingSign.initiateAllPartial", { ok: initiated, failed }));
+    } else {
+      ElMessage.success(t("module_perf.pendingSign.initiateAllSuccess", { count: initiated }));
+    }
+    await refreshAll();
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.initiateAllFailed")));
+  } finally {
+    batchInitiating.value = false;
   }
 }
 
@@ -546,7 +616,7 @@ async function handleRejectSign(row: PerfContractItem): Promise<void> {
       reason,
     });
     ElMessage.success(t("module_perf.pendingSign.rejectSuccess"));
-    await Promise.all([loadData(), loadStats()]);
+    await refreshAll();
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.rejectFailed")));
   } finally {
@@ -556,7 +626,7 @@ async function handleRejectSign(row: PerfContractItem): Promise<void> {
 
 onMounted(async () => {
   await loadPeriods();
-  searchForm.value = { period_id: defaultPeriodId.value };
+  searchForm.value = { period_id: defaultPeriodId.value, tab: "mine" };
   await handleSearch();
 });
 </script>

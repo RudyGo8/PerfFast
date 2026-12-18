@@ -15,7 +15,7 @@
           class="agent-chat__welcome-avatar"
           :scene="scene"
         />
-        <h2>我们从哪里开始？</h2>
+        <h2>{{ $t("aiAgent.chat.welcome") }}</h2>
         <!-- 快捷提问由后端按当前身份权限与页面场景生成，只展示可执行的能力。 -->
         <div v-if="channel.suggestions.length" class="agent-chat__suggestions">
           <button
@@ -40,9 +40,7 @@
           :autosize="compact ? { minRows: 1, maxRows: 4 } : { minRows: 2, maxRows: 6 }"
           resize="none"
           :disabled="channel.busy"
-          :placeholder="
-            placeholder || '输入业务问题，例如：总结当前页面的关键信息、有哪些需要关注的风险…'
-          "
+          :placeholder="placeholder || $t('aiAgent.chat.placeholder')"
           @keydown.enter.exact="handleEnter"
         />
         <div class="agent-chat__composer-bar">
@@ -51,8 +49,8 @@
               v-if="channel.busy"
               type="button"
               class="agent-chat__btn agent-chat__btn--stop"
-              aria-label="停止生成"
-              title="停止生成"
+              :aria-label="$t('aiAgent.chat.stop')"
+              :title="$t('aiAgent.chat.stop')"
               @click="store.stop(scene)"
             >
               <ElIcon><Close /></ElIcon>
@@ -63,8 +61,8 @@
               class="agent-chat__btn agent-chat__btn--send"
               :class="{ 'is-ready': draft.trim() }"
               :disabled="!draft.trim()"
-              aria-label="发送"
-              title="发送"
+              :aria-label="$t('aiAgent.chat.send')"
+              :title="$t('aiAgent.chat.send')"
               @click="submit"
             >
               <ElIcon><Promotion /></ElIcon>

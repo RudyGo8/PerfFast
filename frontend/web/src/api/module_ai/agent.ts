@@ -1,5 +1,6 @@
 import { request, type ExtendedRequestConfig } from "@utils";
 import { Auth } from "@/utils/auth";
+import { $t, requestLanguage } from "@/locales";
 
 import { parseAgentSse, type AgentStreamHandlers } from "./agent-sse";
 
@@ -398,13 +399,14 @@ export async function streamAgentChat(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "Accept-Language": requestLanguage(),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(data),
     signal,
   });
   if (!response.ok) {
-    let message = `请求失败（${response.status}）`;
+    let message = $t("aiAgent.errors.requestStatus", { status: response.status });
     try {
       const body = await response.json();
       message = body?.msg || body?.detail || message;
@@ -414,9 +416,9 @@ export async function streamAgentChat(
     throw new Error(message);
   }
   if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
-    throw new Error("未收到流式响应，请检查连接后重试。");
+    throw new Error($t("aiAgent.errors.noStream"));
   }
-  if (!response.body) throw new Error("浏览器不支持流式响应");
+  if (!response.body) throw new Error($t("aiAgent.errors.browserNoStream"));
   await parseAgentSse(response.body, handlers, signal);
 }
 

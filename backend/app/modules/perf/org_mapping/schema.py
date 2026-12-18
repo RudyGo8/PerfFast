@@ -79,3 +79,11 @@ class PeriodOption(BaseModel):
     period_code: str
     name: str
     is_current: bool = False
+
+
+class MappingUserOption(BaseModel):
+    """映射责任人下拉选项（启用、未删除且非超级管理员，与匹配口径一致）。"""
+
+    id: int
+    name: str
+    employee_no: str | None = None

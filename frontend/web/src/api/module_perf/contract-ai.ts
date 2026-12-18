@@ -438,6 +438,18 @@ export interface ContractAiDocument {
 }
 
 export const PerfContractAiAPI = {
+  translate(body: {
+    contract_id: number;
+    field: "rejection" | "measure_dimension";
+    target_uuid?: string;
+  }) {
+    return request<ApiResponse<{ source: string; translation: string }>>({
+      url: `${API_PATH}/translate`,
+      method: "post",
+      data: body,
+      showErrorMessage: false,
+    } as ExtendedRequestConfig);
+  },
   getContext(body: ContractAiDraftQuery) {
     return request<ApiResponse<ContractAiContext>>({
       url: `${API_PATH}/context`,

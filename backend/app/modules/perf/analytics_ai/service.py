@@ -27,9 +27,10 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
+from app.core.locale import locale
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
-from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.middleware import budgeted_call, user_facing_messages
 from app.modules.perf.analytics_ai.context import (
     ANALYTICS_STATUS_SCOPE,
     AnalysisContext,
@@ -1030,6 +1031,7 @@ class AnalyticsAiService:
             "dept": ctx.dept_id,
             "org_type": ctx.org_type,
             "period": ctx.period.period_code,
+            "locale": locale.get(),
             "report_type": report_type,
             "data_version": ctx.cache["scope"].data_version,
             "rule_version": RULE_VERSION,
@@ -1080,7 +1082,7 @@ class AnalyticsAiService:
         try:
             parsed: _ReportNarrative = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_ReportNarrative,
                 output_tokens=800,
                 timeout_seconds=settings.ANALYTICS_AI_REPORT_TIMEOUT_SECONDS,

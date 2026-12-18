@@ -9,6 +9,7 @@
  */
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
+import i18n, { $t } from "@/locales";
 
 import AgentAPI, {
   streamAgentChat,
@@ -352,6 +353,16 @@ export const useAgentStore = defineStore("agentStore", () => {
     });
   }
 
+  function localizeSuggestion(item: AgentSuggestion): AgentSuggestion {
+    const labelKey = `aiAgent.suggestions.${item.id}.label`;
+    const promptKey = `aiAgent.suggestions.${item.id}.prompt`;
+    return {
+      ...item,
+      label: i18n.global.te(labelKey) ? $t(labelKey) : item.label,
+      prompt: i18n.global.te(promptKey) ? $t(promptKey) : item.prompt,
+    };
+  }
+
   /** 重新获取某个入口的快捷提问；失败时保持空列表，不影响正常问答。 */
   async function loadSuggestions(scene: AgentScene, force = false): Promise<void> {
     const state = channel(scene);
@@ -361,7 +372,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     try {
       const response = await AgentAPI.suggestions(contextPayload(scene));
       if (channel(scene) !== state) return;
-      state.suggestions = response.data?.data?.items ?? [];
+      state.suggestions = (response.data?.data?.items ?? []).map(localizeSuggestion);
       ok = true;
     } catch {
       state.suggestions = [];
@@ -406,7 +417,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     });
     const session = response.data?.data;
     if (version !== state.version) return "";
-    if (!session) throw new Error("创建会话失败");
+    if (!session) throw new Error($t("aiAgent.errors.createSession"));
     sessions.value = [session, ...sessions.value];
     state.sessionId = session.session_id;
     state.title = session.title || "";
@@ -424,9 +435,9 @@ export const useAgentStore = defineStore("agentStore", () => {
     const response = await AgentAPI.sessionDetail(sessionId);
     if (version !== state.version) return;
     const session = response.data?.data;
-    if (!session) throw new Error("会话不存在");
+    if (!session) throw new Error($t("aiAgent.errors.sessionNotFound"));
     if (sceneOf(session) !== scene) {
-      throw new Error("该会话属于其他 AI 入口，请在对应入口继续");
+      throw new Error($t("aiAgent.errors.sessionOtherEntry"));
     }
     state.sessionId = session.session_id;
     state.title = session.title || "";
@@ -612,7 +623,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     };
 
     if (setupFailed) {
-      assistant.error = state.error = "会话准备失败，请重试。";
+      assistant.error = state.error = $t("aiAgent.errors.setupFailed");
       finish();
       return;
     }
@@ -703,8 +714,8 @@ export const useAgentStore = defineStore("agentStore", () => {
             if (!isCurrent()) return;
             assistant.error ||=
               assistant.content || buffered
-                ? "连接中断，回答可能不完整，请重试。"
-                : "连接中断，请重试。";
+                ? $t("aiAgent.errors.disconnectedPartial")
+                : $t("aiAgent.errors.disconnected");
             state.error = assistant.error;
             finish();
           },
@@ -714,7 +725,9 @@ export const useAgentStore = defineStore("agentStore", () => {
     } catch (exc: any) {
       if (!isCurrent()) return;
       assistant.error ||=
-        exc instanceof TypeError ? "连接中断，请重试。" : exc?.message || "请求失败，请稍后重试。";
+        exc instanceof TypeError
+          ? $t("aiAgent.errors.disconnected")
+          : exc?.message || $t("aiAgent.errors.requestFailed");
       state.error = assistant.error || "";
       finish();
     }
@@ -728,7 +741,7 @@ export const useAgentStore = defineStore("agentStore", () => {
     const pending = state.messages.find((item) => item.pending);
     if (pending) {
       pending.stopped = true;
-      pending.error ||= "已停止生成";
+      pending.error ||= $t("aiAgent.errors.stopped");
     }
     active?.abort();
     state.busy = false;

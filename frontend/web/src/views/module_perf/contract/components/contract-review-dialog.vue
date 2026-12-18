@@ -1,7 +1,7 @@
 <!--
   合约提交前 RulePack 审查结果（P7.3）。
 
-  只展示服务端确定性规则结果：强制阻断来自现有提交校验，提示项不改变提交条件；
+  强制阻断来自服务端提交校验，驳回重提时额外提示乙方人工核对审批意见。
   语义审查（如开启）只补充建议，不覆盖规则结论。
 -->
 <template>
@@ -46,7 +46,7 @@
           :title="warning"
         />
 
-        <AiRuleList :items="review.rules" />
+        <AiRuleList :items="reviewItems" />
 
         <div v-if="review.semantic.length" class="mt-4">
           <b class="text-sm">{{ t("module_perf.contractAi.semanticTitle") }}</b>
@@ -77,7 +77,13 @@
               :disabled="Boolean(blockingItems.length) || loading"
               @click="emit('proceed')"
             >
-              {{ t("module_perf.contractAi.proceedSubmit") }}
+              {{
+                t(
+                  rejectNotice
+                    ? "module_perf.contractAi.revisionSubmit"
+                    : "module_perf.contractAi.proceedSubmit"
+                )
+              }}
             </ElButton>
           </span>
         </FaInfoTip>
@@ -98,6 +104,7 @@ const props = withDefaults(
     modelValue: boolean;
     review: ContractAiReview | null;
     loading?: boolean;
+    rejectNotice?: { role: string; operator?: string; comment: string } | null;
     /** 审批查看时只读：只保留「返回核对」，不提供提交动作 */
     allowProceed?: boolean;
   }>(),
@@ -111,17 +118,40 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+// 自由文本意见由乙方核对。仅在重新提交时加入提示，不改写缓存中的审查结果。
+const reviewItems = computed(() => {
+  const notice = props.rejectNotice;
+  const rules = props.review?.rules ?? [];
+  if (!notice) return rules;
+  return [
+    {
+      code: "rejection-follow-up",
+      name: t("module_perf.contractAi.revisionCheck"),
+      status: "warn" as const,
+      object: [notice.role, notice.operator].filter(Boolean).join(" · "),
+      facts: [notice.comment],
+      suggestion: t("module_perf.contractAi.revisionHint"),
+    },
+    ...rules,
+  ];
+});
+
+const overallStatus = computed(() => {
+  const status = props.review?.status ?? "pass";
+  return props.rejectNotice && status === "pass" ? "warn" : status;
+});
+
 const blockingItems = computed(() =>
   (props.review?.rules ?? []).filter(
     (rule: ContractAiRule) => rule.blocking && rule.status === "fail"
   )
 );
 const overallType = computed(() => {
-  const status = props.review?.status;
+  const status = overallStatus.value;
   return status === "fail" ? "danger" : status === "warn" ? "warning" : "success";
 });
 const overallLabel = computed(() => {
-  const key = `module_perf.contractAi.overall.${props.review?.status ?? "pass"}`;
+  const key = `module_perf.contractAi.overall.${overallStatus.value}`;
   return t(key);
 });
 </script>

@@ -211,7 +211,9 @@
               <ElOption
                 v-for="dept in depts"
                 :key="dept.id"
-                :label="`${dept.name}（${dept.dept_type}）`"
+                :label="
+                  dept.dept_type ? `${dept.name}（${orgTypeLabel(dept.dept_type)}）` : dept.name
+                "
                 :value="dept.id"
               />
             </ElSelect>
@@ -540,7 +542,7 @@ const formTitle = computed(() =>
 );
 const selectedDept = computed(() => depts.value.find((dept) => dept.id === form.dept_id));
 const selectedDeptName = computed(() => selectedDept.value?.name ?? "—");
-const selectedOrgType = computed(() => selectedDept.value?.dept_type ?? "—");
+const selectedOrgType = computed(() => orgTypeLabel(selectedDept.value?.dept_type) || "—");
 const overallPreview = computed(() => {
   const total =
     Number(form.goal_trimmed_score ?? 0) +

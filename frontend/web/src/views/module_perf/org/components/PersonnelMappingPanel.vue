@@ -111,7 +111,7 @@
       @cancel="editDialog = false"
     >
       <div v-if="editRow" class="mapping-fields">
-        <label v-for="key in MAPPING_FIELDS" :key="key" class="mapping-filter">
+        <label v-for="key in BASIC_FIELDS" :key="key" class="mapping-filter">
           {{ t(`orgMapping.fields.${key}`) }}
           <ElSelect v-if="key === 'type'" v-model="editRow.type">
             <ElOption
@@ -123,15 +123,29 @@
           </ElSelect>
           <ElInput v-else v-model.trim="editRow[key]" clearable />
         </label>
-        <ElDivider class="col-span-full">{{ t("orgMapping.identities") }}</ElDivider>
-        <label v-for="role in MAPPING_ROLES" :key="role" class="mapping-filter">
-          {{ t(`orgMapping.roles.${role}`) }}
-          <ElInput
-            v-model.trim="editIdentities[role]"
-            clearable
-            :placeholder="t('orgMapping.identityPlaceholder')"
-          />
-        </label>
+        <template v-for="role in MAPPING_ROLES" :key="role">
+          <label class="mapping-filter">
+            {{ t(`orgMapping.roles.${role}`) }}
+            <ElSelect
+              v-model="editUsers[role]"
+              filterable
+              clearable
+              :placeholder="t('orgMapping.selectUser')"
+              @change="onPickUser(role, $event)"
+            >
+              <ElOption
+                v-for="user in userOptions"
+                :key="user.id"
+                :value="user.id"
+                :label="userOptionLabel(user)"
+              />
+            </ElSelect>
+          </label>
+          <label v-if="role === 'dept_head'" class="mapping-filter">
+            {{ t("orgMapping.fields.dept_head_employee_no") }}
+            <ElInput :model-value="editRow.dept_head_employee_no" disabled />
+          </label>
+        </template>
       </div>
     </FaDialog>
 
@@ -204,13 +218,23 @@ import {
   type MappingPreview,
   type MappingRole,
   type MappingRow,
+  type MappingUserOption,
 } from "@/api/module_perf/org_mapping";
 import { orgTypeOptions } from "../../review/org-type";
 import FaTable from "@/components/tables/fa-table/index.vue";
 import FaDialog from "@/components/modal/fa-dialog/index.vue";
 
 const props = defineProps<{ tab: "mapping" | "grants"; writable: boolean }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
+const ROLE_FIELD: Record<MappingRole, MappingField> = {
+  hrbp: "bp",
+  dept_head: "dept_head",
+  emt: "emt",
+  contract_party_a: "contract_party_a",
+};
+const BASIC_FIELDS = MAPPING_FIELDS.filter(
+  (key) => key !== "dept_head_employee_no" && !Object.values(ROLE_FIELD).includes(key)
+);
 const period = ref<number>();
 const periods = ref<MappingPeriod[]>([]);
 const rows = ref<MappingRow[]>([]);
@@ -221,7 +245,10 @@ const preview = ref<MappingPreview>();
 const previewDialog = ref(false);
 const editDialog = ref(false);
 const editRow = ref<MappingRow>();
+const editUsers = ref<Partial<Record<MappingRole, number>>>({});
 const editIdentities = ref<Partial<Record<MappingRole, string>>>({});
+const userOptions = ref<MappingUserOption[]>([]);
+let userOptionsRequest: Promise<void> | null = null;
 const adding = ref(false);
 const editIndex = ref(-1);
 const keyword = ref("");
@@ -270,7 +297,15 @@ const grantColumns = computed(() => [
 ]);
 const issueColumns = computed(() => [
   { prop: "row", label: t("orgMapping.row"), width: 82 },
-  { prop: "field", label: t("orgMapping.field"), minWidth: 150 },
+  {
+    prop: "field",
+    label: t("orgMapping.field"),
+    minWidth: 150,
+    formatter: (row: { field: string }) => {
+      const key = `orgMapping.fields.${row.field}`;
+      return te(key) ? t(key) : row.field;
+    },
+  },
   { prop: "message", label: t("orgMapping.issue"), minWidth: 300 },
 ]);
 const matches = (values: string[]) =>
@@ -381,10 +416,72 @@ function mappingFields(row?: MappingRow) {
   >;
 }
 
-function startAdd() {
+function loadUserOptions() {
+  userOptionsRequest ??= OrgMappingAPI.userOptions()
+    .then((response) => {
+      userOptions.value = response.data.data ?? [];
+    })
+    .catch(() => {
+      userOptionsRequest = null;
+    });
+  return userOptionsRequest;
+}
+watch(
+  canWrite,
+  (writable) => {
+    if (writable) void loadUserOptions();
+  },
+  { immediate: true }
+);
+
+const userOptionLabel = (user: MappingUserOption) =>
+  user.employee_no ? `${user.name}（${user.employee_no}）` : user.name;
+
+/** 打开编辑时按已有 user_ids、已确认授权、工号或唯一姓名回填责任人下拉 */
+function resolveExistingUsers(row: MappingRow) {
+  const resolved: Partial<Record<MappingRole, number>> = {};
+  const known = (id?: number) =>
+    id !== undefined && userOptions.value.some((user) => user.id === id) ? id : undefined;
+  for (const role of MAPPING_ROLES) {
+    const grant = grants.value.find(
+      (item) => item.department === row.department && item.role_code === role
+    );
+    let userId = known(row.user_ids?.[role]) ?? known(grant?.user_id);
+    if (userId === undefined && role === "dept_head" && row.dept_head_employee_no) {
+      userId = userOptions.value.find((user) => user.employee_no === row.dept_head_employee_no)?.id;
+    }
+    if (userId === undefined && row[ROLE_FIELD[role]]) {
+      const matches = userOptions.value.filter((user) => user.name === row[ROLE_FIELD[role]]);
+      if (matches.length === 1) userId = matches[0]?.id;
+    }
+    if (userId !== undefined) resolved[role] = userId;
+  }
+  return resolved;
+}
+
+function onPickUser(role: MappingRole, value: unknown) {
+  if (!editRow.value) return;
+  const userId = typeof value === "number" ? value : undefined;
+  const option =
+    userId === undefined ? undefined : userOptions.value.find((user) => user.id === userId);
+  delete editIdentities.value[role];
+  if (!option) {
+    delete editUsers.value[role];
+    editRow.value[ROLE_FIELD[role]] = "";
+    if (role === "dept_head") editRow.value.dept_head_employee_no = "";
+    return;
+  }
+  editUsers.value[role] = option.id;
+  editRow.value[ROLE_FIELD[role]] = option.name;
+  if (role === "dept_head") editRow.value.dept_head_employee_no = option.employee_no ?? "";
+}
+
+async function startAdd() {
+  await loadUserOptions();
   adding.value = true;
   editIndex.value = (draft.value ?? rows.value).length;
   editRow.value = mappingFields();
+  editUsers.value = {};
   editIdentities.value = {};
   editDialog.value = true;
 }
@@ -394,13 +491,24 @@ function removeRow(index: number) {
   preview.value = undefined;
 }
 
-function startEdit(index: number) {
-  adding.value = false;
+async function startEdit(index: number) {
   const row = (draft.value ?? rows.value)[index];
   if (!row) return;
+  await loadUserOptions();
+  adding.value = false;
   editIndex.value = index;
-  editRow.value = { ...row };
+  const draftRow = { ...row };
+  editUsers.value = resolveExistingUsers(draftRow);
   editIdentities.value = { ...row.identities };
+  for (const role of MAPPING_ROLES) {
+    const userId = editUsers.value[role];
+    const option =
+      userId === undefined ? undefined : userOptions.value.find((user) => user.id === userId);
+    if (!option) continue;
+    draftRow[ROLE_FIELD[role]] = option.name;
+    if (role === "dept_head") draftRow.dept_head_employee_no = option.employee_no ?? "";
+  }
+  editRow.value = draftRow;
   editDialog.value = true;
 }
 
@@ -410,10 +518,21 @@ function saveDraftRow() {
     ElMessage.warning(t("orgMapping.required"));
     return;
   }
+  const user_ids: Partial<Record<MappingRole, number>> = {};
+  for (const role of MAPPING_ROLES) {
+    const userId = editUsers.value[role];
+    if (typeof userId === "number") user_ids[role] = userId;
+  }
+  const identities: Partial<Record<MappingRole, string>> = {};
+  for (const role of MAPPING_ROLES) {
+    const identity = editIdentities.value[role];
+    if (identity) identities[role] = identity;
+  }
   const updated = [...(draft.value ?? rows.value)];
   updated[editIndex.value] = {
     ...mappingFields(editRow.value),
-    identities: { ...editIdentities.value },
+    user_ids,
+    identities,
   };
   draft.value = updated;
   preview.value = undefined;

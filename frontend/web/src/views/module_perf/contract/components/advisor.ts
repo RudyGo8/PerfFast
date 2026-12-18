@@ -1,8 +1,18 @@
-import type { PerfContractTargetItem } from "@/api/module_perf/contract";
+import type { ContractTargetAttribute, PerfContractTargetItem } from "@/api/module_perf/contract";
 
 type Row = Partial<PerfContractTargetItem>;
 export const manualTypes = ["财务指标", "业务指标", "团队管理指标"] as const;
 export const attributes = ["权重指标", "底限型指标", "红黑榜"] as const;
+
+/** 自主新增非库指标弹窗的 6 个必填字段 */
+export interface ManualTargetForm {
+  index_type: string;
+  index_name: string;
+  measure_dimension: string;
+  attribute: ContractTargetAttribute;
+  annual_target: string;
+  data_source_dept: string;
+}
 export const normalizedName = (value?: string | null) =>
   value?.replace(/\s+/g, "").toLowerCase() ?? "";
 const isTeam = (row: Row) =>

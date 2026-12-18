@@ -13,7 +13,9 @@
       <template v-else>
         <div v-for="row in rows" :key="row.quarter" class="q-compare-card">
           <div class="q-compare-head">
-            <strong class="q-compare-quarter">{{ row.quarter.toUpperCase() }} 季度</strong>
+            <strong class="q-compare-quarter"
+              >{{ row.quarter.toUpperCase() }} {{ t("module_perf.strategy.map.quarter") }}</strong
+            >
             <div class="q-compare-pills">
               <span
                 class="progress-label"

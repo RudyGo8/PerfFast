@@ -17,6 +17,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.locale import localize
+
 ArtifactType = Literal[
     "metric_cards",
     "table",
@@ -214,6 +216,8 @@ def build_from_evidence(book, *, title: str = "数据结果", version: dict[str,
 
     只采纳 ``verified`` / ``partial`` 的事实；``insufficient`` 一律不进入产物。
     """
+    if title == "数据结果":
+        title = localize(title, "Results")
     rows = [item for item in book.report() if item.get("verification_status") in {"verified", "partial"}]
     if not rows:
         return []
@@ -258,16 +262,16 @@ def build_from_evidence(book, *, title: str = "数据结果", version: dict[str,
     artifacts.append(
         Artifact.build(
             artifact_type="table",
-            title="明细",
+            title=localize("明细", "Details"),
             status=status,
             data={
                 "columns": [
-                    {"key": "metric", "label": "指标", "align": "left"},
-                    {"key": "subject", "label": "对象", "align": "left"},
-                    {"key": "period", "label": "期间", "align": "left"},
-                    {"key": "value", "label": "数值", "align": "right"},
-                    {"key": "unit", "label": "单位", "align": "left"},
-                    {"key": "status", "label": "核验", "align": "center"},
+                    {"key": "metric", "label": localize("指标", "Metric"), "align": "left"},
+                    {"key": "subject", "label": localize("对象", "Subject"), "align": "left"},
+                    {"key": "period", "label": localize("期间", "Period"), "align": "left"},
+                    {"key": "value", "label": localize("数值", "Value"), "align": "right"},
+                    {"key": "unit", "label": localize("单位", "Unit"), "align": "left"},
+                    {"key": "status", "label": localize("核验", "Verification"), "align": "center"},
                 ],
                 "rows": table_rows,
                 "total_count": len(rows),
@@ -294,7 +298,7 @@ def build_from_evidence(book, *, title: str = "数据结果", version: dict[str,
     artifacts.append(
         Artifact.build(
             artifact_type="evidence_list",
-            title="证据清单",
+            title=localize("证据清单", "Evidence"),
             status=status,
             data={
                 "items": [
@@ -338,7 +342,7 @@ def _trend_chart(rows: list[dict]) -> tuple[str, str, dict] | None:
             if all(period in series_data for period in periods)
         ]
         if series:
-            return "line_chart", f"{metric}趋势", {"categories": periods, "series": series}
+            return "line_chart", localize(f"{metric}趋势", f"{metric} trend"), {"categories": periods, "series": series}
     return None
 
 
@@ -358,7 +362,7 @@ def _distribution_chart(rows: list[dict]) -> tuple[str, str, dict] | None:
         names = list(subjects)[:8]
         return (
             "bar_chart",
-            f"{metric}对比（{period}）",
+            localize(f"{metric}对比（{period}）", f"{metric} comparison ({period})"),
             {"categories": names, "series": [{"name": period, "values": [float(subjects[name]) for name in names]}]},
         )
     return None

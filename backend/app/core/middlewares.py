@@ -14,9 +14,27 @@ from app.common.enums import RedisInitKeyConfig, SysParamKey
 from app.common.response import ErrorResponse
 from app.config.setting import settings
 from app.core.exceptions import CustomException
+from app.core.locale import locale, parse_locale
 from app.core.logger import logger, reset_correlation_id, set_correlation_id
 from app.core.redis_crud import RedisCURD
 from app.utils.ip_local_util import get_client_ip
+
+
+class LocaleMiddleware:
+    """Keep the locale alive until the last SSE frame is sent."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        token = locale.set(parse_locale(Headers(scope=scope).get("accept-language")))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            locale.reset(token)
 
 
 class CustomCORSMiddleware(CORSMiddleware):

@@ -16,6 +16,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config.setting import settings
+from app.core.locale import english
 from app.modules.ai.harness.contracts import current_run
 from app.modules.ai.harness.evidence import KNOWLEDGE_EXTRACTORS, KNOWLEDGE_TOOLS
 from app.modules.ai.harness.middleware import budgeted_call
@@ -143,14 +144,14 @@ _DEPT_FIELDS = frozenset({"dept", "dept_id", "dept_name", "org_scope"})
 
 # 模型可能用自由中文描述缺项（如「部门范围」「指标或数据对象范围」），按语义归类。
 _SCOPE_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("周期", "时间", "年度", "季度", "期间", "月份", "日期"), "period"),
-    (("部门", "组织", "机构", "对象", "范围"), "dept"),
+    (("周期", "时间", "年度", "季度", "期间", "月份", "日期", "period", "quarter", "time range"), "period"),
+    (("部门", "组织", "机构", "对象", "范围", "department", "organization"), "dept"),
 )
 
 
 def _field_kind(field: str) -> str | None:
     for words, kind in _SCOPE_KEYWORDS:
-        if any(word in field for word in words):
+        if any(word in field.lower() for word in words):
             return kind
     return None
 
@@ -370,4 +371,9 @@ def clarification_message(decision: IntentDecision, labels: dict[str, str] | Non
     """把缺失条件转成可直接返回给用户的澄清提示。"""
     labels = {**DEFAULT_FIELD_LABELS, **FIELD_LABEL_ALIASES, **(labels or {})}
     missing = list(dict.fromkeys(decision.missing_fields or ["intent"]))
+    if english():
+        names = {"entity": "the business object", "intent": "your request", "period": "the time period",
+                 "dept": "the department", "org_type": "the organization type", "org_scope": "the department"}
+        fields = [names.get(field, names.get(_field_kind(field) or field.split("_")[0], field.replace("_", " "))) for field in missing]
+        return "Please specify " + ", ".join(dict.fromkeys(fields)) + "."
     return "请补充" + "、".join(labels.get(field, field) for field in missing) + "，以便按正确范围执行。"

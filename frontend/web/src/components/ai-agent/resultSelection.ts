@@ -1,6 +1,7 @@
 import type { AgentArtifact, AgentEvidenceItem } from "@/api/module_ai/agent";
-const TREND_QUESTION = /趋势|变化|走势|环比|同比|对比|分布/;
-const RISK_QUESTION = /风险|异常|问题|缺口|校验|失败/;
+const TREND_QUESTION =
+  /趋势|变化|走势|环比|同比|对比|分布|trend|change|growth|distribution|compare/i;
+const RISK_QUESTION = /风险|异常|问题|缺口|校验|失败|risk|issue|anomal|gap|fail/i;
 
 /** 洞察对话按问题裁掉无关产物：图表只在问趋势时出现，风险卡片只在问风险时出现，同类只留一张。 */
 function pickArtifacts(list: AgentArtifact[], question: string): AgentArtifact[] {

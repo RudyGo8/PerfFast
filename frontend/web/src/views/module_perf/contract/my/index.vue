@@ -367,6 +367,8 @@ interface AmendRow extends PerfContractTargetItem {
 }
 
 const AUDIT_ROLES = ["president_office_ops", "admin", "superuser", "ceo", "coo", "emt"];
+/** 签约甲方/乙方；同时具备审计角色时仍看个人合约，不跳转合约总表 */
+const SIGNER_ROLES = ["contract_party_a", "dept_head"];
 const periods = ref<PerfContractPeriodOption[]>([]);
 const sourceDeptOptions = ref<string[]>([]);
 const searchForm = ref<ContractSearchForm>({});
@@ -386,9 +388,10 @@ const amendReason = ref("");
 const amendNode = ref<"emt" | "ops" | "coo">("emt");
 const onlyChanged = ref(false);
 
-/** 运营/管理员/高层不在此页看全量，统一引导到合约总表 */
+/** 运营/管理员/高层不在此页看全量，统一引导到合约总表；签约双方保留个人合约视图 */
 const showSummaryRedirect = computed(() => {
   const roles = (userStore.info?.roles ?? []).map((role: { code?: string }) => role.code ?? "");
+  if (roles.some((code) => SIGNER_ROLES.includes(code))) return false;
   return roles.some((code) => AUDIT_ROLES.includes(code));
 });
 

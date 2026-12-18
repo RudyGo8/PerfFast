@@ -20,23 +20,34 @@
         <div class="ai-title">
           <h2 id="agent-ai-title">{{ sceneMeta(scene).panelTitle }}</h2>
           <div class="ai-scope" :title="scope">
-            <ElIcon><Monitor /></ElIcon><span>当前页面：{{ scope }}</span>
+            <ElIcon><Monitor /></ElIcon
+            ><span>{{ $t("aiAgent.floating.currentPage", { scope }) }}</span>
           </div>
         </div>
         <div class="ai-controls">
           <button
             type="button"
             data-testid="open-full-assistant"
-            title="在完整助手中继续"
-            aria-label="在完整助手中继续"
+            :title="$t('aiAgent.floating.openFull')"
+            :aria-label="$t('aiAgent.floating.openFull')"
             @click="openFullAssistant"
           >
             <FullScreen />
           </button>
-          <button type="button" aria-label="最小化" title="最小化" @click="emit('minimize')">
+          <button
+            type="button"
+            :aria-label="$t('aiAgent.floating.minimize')"
+            :title="$t('aiAgent.floating.minimize')"
+            @click="emit('minimize')"
+          >
             <Minus />
           </button>
-          <button type="button" aria-label="关闭" title="关闭" @click="emit('close')">
+          <button
+            type="button"
+            :aria-label="$t('aiAgent.floating.close')"
+            :title="$t('aiAgent.floating.close')"
+            @click="emit('close')"
+          >
             <Close />
           </button>
         </div>
@@ -44,7 +55,7 @@
       <AgentThread v-if="messages.length" compact :scene="scene" @retry="retry" />
       <div v-else class="ai-body" :aria-busy="busy">
         <div class="ai-intro">
-          <h3>从当前业务开始</h3>
+          <h3>{{ $t("aiAgent.floating.intro") }}</h3>
           <button
             v-for="item in quickPrompts"
             :key="item.id"
@@ -62,9 +73,9 @@
             data-testid="start-analysis"
             @click="analyze()"
           >
-            开始分析
+            {{ $t("aiAgent.floating.start") }}
           </button>
-          <p v-else role="status" class="ai-status">正在分析当前业务数据…</p>
+          <p v-else role="status" class="ai-status">{{ $t("aiAgent.floating.analyzing") }}</p>
         </div>
       </div>
       <footer class="ai-composer">
@@ -75,8 +86,8 @@
             type="textarea"
             resize="none"
             :autosize="{ minRows: 1, maxRows: 5 }"
-            aria-label="继续追问"
-            placeholder="继续提问，或输入业务指令…"
+            :aria-label="$t('aiAgent.floating.followupAria')"
+            :placeholder="$t('aiAgent.floating.followupPlaceholder')"
             maxlength="6000"
             :disabled="busy"
             @keydown.enter.exact="onEnter"
@@ -86,8 +97,8 @@
               v-if="messages.length"
               type="button"
               class="ai-again"
-              title="重新分析"
-              aria-label="重新分析"
+              :title="$t('aiAgent.floating.reanalyze')"
+              :aria-label="$t('aiAgent.floating.reanalyze')"
               :disabled="busy"
               @click="reanalyze"
             >
@@ -97,7 +108,7 @@
               v-if="busy"
               type="button"
               class="ai-primary"
-              aria-label="停止生成"
+              :aria-label="$t('aiAgent.chat.stop')"
               @click="emitStop"
             >
               <Close />
@@ -106,7 +117,7 @@
               v-else
               type="submit"
               class="ai-primary"
-              aria-label="发送"
+              :aria-label="$t('aiAgent.chat.send')"
               :disabled="!input.trim()"
             >
               <Promotion />
@@ -129,6 +140,7 @@ import { useEventListener } from "@vueuse/core";
 import { agentPageContext, type AgentScene } from "./context";
 import { sceneAccentStyle, sceneMeta } from "./scenes";
 import { useAgentStore } from "@stores";
+import { $t } from "@/locales";
 import type { AgentChatMessage } from "@stores";
 
 const props = withDefaults(
@@ -184,7 +196,9 @@ const channel = computed(() => store.channel(props.scene));
 const messages = computed(() => channel.value.messages);
 const busy = computed(() => channel.value.busy);
 const context = computed(() => agentPageContext as Record<string, any>);
-const scopeTitle = computed(() => String(context.value.title || context.value.page || "当前页面"));
+const scopeTitle = computed(() =>
+  String(context.value.title || context.value.page || $t("aiAgent.floating.currentPageShort"))
+);
 const scopeEntity = computed(() => String(context.value.entity || ""));
 const filterSummary = computed(() => {
   const filters = context.value.filters as Record<string, string> | undefined;
@@ -210,23 +224,25 @@ const quickPrompts = computed(() => {
   return [
     {
       id: "summary",
-      label: title ? `总结「${title}」页面的关键信息` : "总结当前页面的关键信息",
-      prompt: "请总结当前页面的关键信息，并说明数据来源与统计口径。",
+      label: title
+        ? $t("aiAgent.floating.prompt.summaryWithTitle", { title })
+        : $t("aiAgent.floating.prompt.summary"),
+      prompt: $t("aiAgent.floating.prompt.summaryPrompt"),
     },
     {
       id: "risk",
-      label: "列出需要关注的风险、异常或缺口",
-      prompt: "列出当前页面需要关注的风险、异常或数据缺口，并说明依据。",
+      label: $t("aiAgent.floating.prompt.risk"),
+      prompt: $t("aiAgent.floating.prompt.riskPrompt"),
     },
     {
       id: "source",
-      label: "解释这些数据的口径、来源与适用范围",
-      prompt: "解释当前页面数据的统计口径、来源与适用范围。",
+      label: $t("aiAgent.floating.prompt.source"),
+      prompt: $t("aiAgent.floating.prompt.sourcePrompt"),
     },
   ];
 });
 
-function analyze(question = "请分析当前页面最值得关注的业务变化及其依据。") {
+function analyze(question = $t("aiAgent.floating.prompt.analyzeDefault")) {
   if (busy.value) return;
   void store.send(props.scene, question, { scene: props.scene });
 }

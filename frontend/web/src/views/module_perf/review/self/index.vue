@@ -920,7 +920,7 @@ async function uploadAttachment(options: UploadRequestOptions, row: PerfSelfEval
       headers: { "Content-Type": "multipart/form-data" },
     });
     const file = response.data.data;
-    if (!file?.file_url) throw new Error("上传失败");
+    if (!file?.file_url) throw new Error(t("module_perf.selfEvaluation.uploadFailed"));
     if (!row.attachments) row.attachments = [];
     row.attachments.push({
       name: file.origin_name || file.file_name || options.file.name,

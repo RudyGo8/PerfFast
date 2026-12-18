@@ -28,9 +28,10 @@ from app.config.setting import settings
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
+from app.core.locale import locale
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
-from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.middleware import budgeted_call, user_facing_messages
 from app.modules.perf.constants import OBJECT_SCORE_REVIEW, OBJECT_SELF_EVALUATION
 from app.modules.perf.contract_ai.model import ContractAiReportModel
 from app.modules.perf.contract_ai.schema import ContractAiCheck, ContractSemanticIssue
@@ -317,6 +318,7 @@ class EvaluationAiService:
         field_levels: dict[str, dict[str, str]] | None = None,
     ) -> str:
         payload = {
+            "locale": locale.get(),
             "rule_version": RULE_VERSION,
             "identity": self._identity(),
             "period_code": period_code,
@@ -679,7 +681,7 @@ class EvaluationAiService:
         try:
             parsed: _SemanticDraft = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_SemanticDraft,
                 output_tokens=2000,
                 timeout_seconds=settings.EVALUATION_AI_BRIEF_TIMEOUT_SECONDS,
@@ -811,7 +813,7 @@ class EvaluationAiService:
         try:
             parsed: _SemanticReview = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_SemanticReview,
                 output_tokens=2000,
                 timeout_seconds=settings.EVALUATION_AI_BRIEF_TIMEOUT_SECONDS,
@@ -976,7 +978,7 @@ class EvaluationAiService:
         try:
             parsed: _InitialOpinionText = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_InitialOpinionText,
                 output_tokens=800,
                 timeout_seconds=settings.EVALUATION_AI_BRIEF_TIMEOUT_SECONDS,

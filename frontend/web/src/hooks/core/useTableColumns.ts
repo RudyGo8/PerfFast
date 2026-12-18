@@ -7,13 +7,13 @@
 
 import { ref, computed, watch, type ComputedRef, type Ref } from "vue";
 import { useRoute } from "vue-router";
-import { $t } from "@/locales";
+import { $t, requestLanguage } from "@/locales";
 import type { ColumnOption } from "@/types/component";
 /** selection / expand / index 等占位 prop，避免与业务列冲突 */
 const SPECIAL_COLUMNS: Record<string, { prop: string; label: string }> = {
-  selection: { prop: "__selection__", label: $t("table.column.selection") },
-  expand: { prop: "__expand__", label: $t("table.column.expand") },
-  index: { prop: "__index__", label: $t("table.column.index") },
+  selection: { prop: "__selection__", label: "table.column.selection" },
+  expand: { prop: "__expand__", label: "table.column.expand" },
+  index: { prop: "__index__", label: "table.column.index" },
 };
 
 export const getColumnKey = <T>(col: ColumnOption<T>) =>
@@ -33,7 +33,7 @@ export const getColumnChecks = <T>(columns: ColumnOption<T>[]) =>
     const visibility = getColumnVisibility(col);
 
     if (special) {
-      return { ...col, prop: special.prop, label: special.label, checked: true, visible: true };
+      return { ...col, prop: special.prop, label: $t(special.label), checked: true, visible: true };
     }
     return { ...col, checked: visibility, visible: visibility };
   });
@@ -175,6 +175,15 @@ export function useTableColumns<T = any>(
 
   // 挂载时恢复列设置
   restoreColumnSettings();
+
+  // Update labels in place by key, retaining user order, visibility and dynamic columns.
+  watch(requestLanguage, () => {
+    const labels = new Map(columnsFactory().map((col) => [getColumnKey(col), col.label]));
+    dynamicColumns.value = dynamicColumns.value.map((col) => {
+      const label = labels.get(getColumnKey(col));
+      return label == null ? col : { ...col, label };
+    });
+  });
 
   // 当 dynamicColumns 变动时，重新生成 columnChecks 且保留已存在的显示状态
   // 无需 deep: dynamicColumns 为 ref，所有变更均替换整个数组，Vue 自动检测引用变化

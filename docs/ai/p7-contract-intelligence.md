@@ -10,7 +10,7 @@
 | --- | --- |
 | P7.1 编制顾问 | 新增合约上下文、指标推荐、草稿检查接口；复用智标推荐，不复制指标逻辑 |
 | P7.2 文档解析 | 统一解析接口 + 持久任务；DOCX/XLSX 原生支持，PDF 依赖未安装时明确不支持；来源定位到页/段/表格/单元格 |
-| P7.3 RulePack | `contract-review/v1`，20 条确定性结论；强制阻断只复用现有提交校验；内容哈希 + 规则版本绑定缓存 |
+| P7.3 RulePack | `contract-review/v3`，20 条确定性结论；强制阻断只复用现有提交校验；内容哈希 + 规则版本绑定缓存 |
 | P7.4 审核简报 | 确定性统计 + 可选 AI 风险分析；版本缓存；可异步任务；意见只回填草稿 |
 | P7.5 智约 | 新增 4 个只读工具与 `contract-governance` Skill；跨域推荐由 Supervisor 委派智标 |
 | 前端 | 编制页 AI 面板、提交前规则审查弹窗、审批页审核简报/规则审查；深浅主题截图 |
@@ -160,7 +160,7 @@ flowchart LR
 
 ### 4.1 版本与结果形态
 
-- `RULE_VERSION = "contract-review/v1"`；每条结果包含规则编号、名称、版本、场景、检查对象、PASS/WARN/FAIL、是否阻断、事实、位置、修复建议；
+- `RULE_VERSION = "contract-review/v3"`；每条结果包含规则编号、名称、版本、场景、检查对象、PASS/WARN/FAIL、是否阻断、事实、位置、修复建议；
 - **强制阻断只来自现有提交校验**，不新增业务口径；其余一律 WARN；
 - 未取得数据（如未加载指标库）不按 PASS 处理（当前规则在数据缺失时给出明确提示）。
 
@@ -168,13 +168,13 @@ flowchart LR
 
 | 规则组 | 编码 | 结果 | 阻断 | 依据 |
 | --- | --- | --- | --- | --- |
-| 指标完整性 | `contract-targets` | PASS/FAIL | 是 | 至少 1 条目标 |
+| 指标完整性 | `contract-targets` | PASS/FAIL/未评估 | 是 | 乙方整表提交时，每个适用指标类型至少 1 条。缺项逐一列出，团队管理新旧名称合并计算 |
 | 归档只读 | `contract-archived` | PASS/FAIL | 是 | 归档不可提交 |
 | 签署主体 | `contract-parties` | PASS/FAIL | 是 | EMT/乙方非空（现有 submit） |
 | 必填字段 | `target-required` | PASS/FAIL | 是 | `_check_targets_ready` |
 | 权重格式/范围 | `weight-format` / `weight-range` | PASS/FAIL | 是 | `parse_decimal` + `_assert_weight_range` |
 | 权重合计 | `weight-total` | PASS/FAIL | 是 | `_check_weight_total(require_complete=True)` |
-| 团队指标上限 | `team-weight` | PASS/FAIL | 是 | `_check_team_weight`（≤10%） |
+| 团队指标上限 | `team-weight` | PASS/FAIL/未评估 | 是 | 合计 ≤10%，缺少团队管理指标时上限未评估，由完整性规则阻断 |
 | 指标有效状态/引用 | `index-state` / `index-reference` | PASS/WARN | 否 | 指标库 status/is_deleted/UUID |
 | 重复指标/重复引用 | `duplicate-name` / `duplicate-reference` | PASS/WARN | 否 | 名称/库 UUID |
 | 定义完整性/快照 | `definition-missing` / `definition-snapshot` | PASS/WARN | 否 | 衡量维度、引用快照 |
@@ -183,6 +183,8 @@ flowchart LR
 | 战略承接 | `strategy-link` | PASS/WARN | 否 | 战略行与当前部门战略列表 |
 | 引用版本 | `index-version` | PASS/WARN | 否 | 快照与库当前名称/类型/版本 |
 | 赋分上限 | `cap-score` | PASS/WARN | 否 | 100–150 |
+
+乙方提交前审查和正式提交共用 `ORG_INDEX_TYPES`。经营体需战略、财务、业务和团队管理指标。有战略指标的非经营体免财务指标，无战略指标的非经营体再免战略指标。按考核周期的组织映射判定，无映射的周期沿用部门画像。无法识别的历史组织保留至少一条目标的校验，类型完整性显示未评估。分段编制不检查其他角色的缺项。
 
 ### 4.3 AI 语义审查
 

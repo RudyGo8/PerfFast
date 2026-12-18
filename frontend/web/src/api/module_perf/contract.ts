@@ -270,8 +270,10 @@ export interface PerfContractTargetSheet {
   contract?: PerfContractDetail | null;
   targets: PerfContractTargetItem[];
   field_permissions: Record<string, "hidden" | "read" | "edit">;
-  /** 当前身份可写的指标类型；null/undefined 表示不限 */
+  /** 仅返回可见类型的明细，其他类型只提供数量 */
   visible_index_types?: string[];
+  index_type_counts?: Record<string, number>;
+  /** 当前身份可写的指标类型；null/undefined 表示不限 */
   index_write_types?: string[] | null;
   /** 服务端权威判定：当前身份可保存该部门目标 */
   can_edit?: boolean;
@@ -383,9 +385,12 @@ export interface PerfContractFilter {
   period_id?: number;
   period_code?: string;
   dept_id?: number;
+  dept_type?: string;
   party_a_id?: number;
   party_b_id?: number;
   approval_status?: ContractApprovalStatus | string;
+  /** 当前待办节点（review/emt/coo_submit/coo），用于区分共用状态的两个运营节点 */
+  current_node?: string;
   sign_status?: ContractSignStatus | string;
   keyword?: string;
   /** 只看当前用户有审批待办的合约 */
@@ -401,6 +406,8 @@ export interface PerfContractQuery extends PageQuery, PerfContractFilter {}
 export interface PerfContractPendingSignQuery extends PageQuery {
   /** 签约状态筛选：all=全部签约状态（含已归档生效） */
   tab?: "all" | "pending_init" | "pending_b" | "pending_a" | "pending_rejected" | "signed";
+  /** 只看当前用户需要处理的合约（与待办中心 contract_sign 同口径） */
+  mine?: boolean;
   period_id?: number;
   dept_id?: number;
   party_a_id?: number;
@@ -447,7 +454,21 @@ export interface PerfContractApprovalTargetEdit {
   attribute?: ContractTargetAttribute;
   annual_target?: string | null;
   weight?: string | null;
+  cap_score?: string | null;
   data_source_dept?: string | null;
+}
+
+export interface PerfContractApprovalTargetAdd {
+  source: "manual" | "library";
+  index_name?: string;
+  index_type?: string;
+  attribute?: ContractTargetAttribute;
+  data_source_dept?: string;
+  measure_dimension?: string;
+  annual_target?: string;
+  weight?: string;
+  cap_score?: string;
+  index_library_id?: string;
 }
 
 export interface PerfContractApprovePayload {
@@ -457,10 +478,16 @@ export interface PerfContractApprovePayload {
   opinions?: PerfContractTargetOpinion[];
   target_edits?: PerfContractApprovalTargetEdit[];
   target_deletes?: number[];
+  target_adds?: PerfContractApprovalTargetAdd[];
 }
 
 export interface PerfContractBatchSubmitResult {
   submitted: number[];
+  failed: Array<{ contract_id: number; msg: string }>;
+}
+
+export interface PerfContractBatchInitiateResult {
+  initiated: number[];
   failed: Array<{ contract_id: number; msg: string }>;
 }
 
@@ -645,9 +672,27 @@ const PerfContractAPI = {
     });
   },
 
-  rejectSignContract(body: { contract_id: number; party: "a" | "b"; reason: string }) {
+  /** 一键发起签约：批量推进当前筛选范围内审批通过且未发起签约的合约 */
+  initiateSignContractBatch(body: {
+    period_id?: number;
+    dept_id?: number;
+    party_a_id?: number;
+    party_b_id?: number;
+  }) {
+    return request<ApiResponse<PerfContractBatchInitiateResult>>({
+      url: `${API_PATH}/sign/initiate-batch`,
+      method: "post",
+      data: body,
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
+  },
+
+  rejectSignContract(
+    body: { contract_id: number; party: "a" | "b"; reason: string },
+    fromTask = false
+  ) {
     return request<ApiResponse<PerfContractDetail>>({
-      url: `${API_PATH}/sign/reject`,
+      url: fromTask ? `${API_PATH}/task/reject-sign` : `${API_PATH}/sign/reject`,
       method: "post",
       data: body,
     });
@@ -672,7 +717,12 @@ const PerfContractAPI = {
   },
 
   /** 一键批量发起考核；`dry_run` 只取预览清单 */
-  launchEvaluationBatch(body: { period_id: number; dept_id?: number; dry_run?: boolean }) {
+  launchEvaluationBatch(body: {
+    period_id: number;
+    dept_id?: number;
+    dept_type?: string;
+    dry_run?: boolean;
+  }) {
     return request<ApiResponse<PerfContractEvaluationBatchResult>>({
       url: `${API_PATH}/evaluation/launch-batch`,
       method: "post",
@@ -691,7 +741,7 @@ const PerfContractAPI = {
     } as ExtendedRequestConfig);
   },
 
-  remindContractBatch(body: { period_id: number; dept_id?: number }) {
+  remindContractBatch(body: { period_id: number; dept_id?: number; dept_type?: string }) {
     return request<ApiResponse<{ count: number; targets: string[] }>>({
       url: `${API_PATH}/remind-batch`,
       method: "post",

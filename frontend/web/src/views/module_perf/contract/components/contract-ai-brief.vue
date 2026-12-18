@@ -9,7 +9,55 @@
   - 意见草稿由服务端按视角生成，必须由审批人编辑并走原有审批动作提交。
 -->
 <template>
-  <FaCard class="mt-3">
+  <div v-if="compact" class="ai-brief-compact">
+    <div class="assist-box-head">
+      <span>{{ t("module_perf.contractApproval.aiTitle") }}</span>
+      <div class="ai-brief-compact__actions">
+        <label class="ai-risk-toggle">
+          <input v-model="semantic" type="checkbox" />
+          {{ t("module_perf.contractAi.semanticToggle") }}
+        </label>
+        <button type="button" class="ai-brief-refresh" :disabled="loading" @click="generate(true)">
+          {{ brief ? t("module_perf.contractAi.refresh") : t("module_perf.contractAi.generate") }}
+        </button>
+      </div>
+    </div>
+    <div v-if="semantic" class="ai-brief-note is-warning">
+      {{ t("module_perf.contractAi.semanticEgress") }}
+    </div>
+    <div v-if="brief && brief.status === 'failed'" class="ai-brief-note is-error">
+      {{ brief.error || t("module_perf.contractAi.briefFailed") }}
+      <button type="button" class="ai-brief-link" @click="retry">
+        {{ t("module_perf.contractAi.retry") }}
+      </button>
+    </div>
+    <div v-if="!brief && loading" class="ai-brief-line">
+      {{ t("module_perf.contractAi.briefLoading") }}
+    </div>
+    <div v-if="brief && isPending" class="ai-brief-line">
+      {{ t("module_perf.contractAi.briefGenerating") }}
+      <button type="button" class="ai-brief-link" @click="cancel">
+        {{ t("module_perf.contractAi.cancelTask") }}
+      </button>
+    </div>
+    <div v-for="(line, index) in checks" :key="`check-${index}`" class="ai-brief-line">
+      • {{ line }}
+    </div>
+    <template v-if="brief && brief.status === 'completed'">
+      <div v-for="(line, index) in brief.key_checks" :key="`key-${index}`" class="ai-brief-line">
+        • {{ line }}
+      </div>
+      <div v-if="brief.semantic_summary" class="ai-brief-line">• {{ brief.semantic_summary }}</div>
+    </template>
+    <div
+      v-for="warning in brief?.warnings ?? []"
+      :key="`warn-${warning}`"
+      class="ai-brief-line is-muted"
+    >
+      • {{ warning }}
+    </div>
+  </div>
+  <FaCard v-else class="mt-3">
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
       <b class="text-sm">{{ t("module_perf.contractAi.briefTitle") }}</b>
       <div class="flex flex-wrap items-center gap-2">
@@ -381,7 +429,10 @@ import PerfContractAiAPI, { type ContractAiBrief } from "@/api/module_perf/contr
 
 defineOptions({ name: "PerfContractAiBrief" });
 
-const props = defineProps<{ contractId?: number | null }>();
+const props = withDefaults(
+  defineProps<{ contractId?: number | null; compact?: boolean; checks?: string[] }>(),
+  { compact: false, checks: () => [] }
+);
 const emit = defineEmits<{ "use-as-opinion": [string] }>();
 
 const { t } = useI18n();
@@ -520,3 +571,98 @@ watch(
   }
 );
 </script>
+
+<style scoped>
+.ai-brief-compact {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+
+.assist-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.ai-brief-compact__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ai-risk-toggle {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ai-brief-refresh {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 5px;
+}
+
+.ai-brief-refresh:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.ai-brief-refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ai-brief-line {
+  margin-top: 4px;
+  line-height: 1.55;
+  color: var(--el-text-color-regular);
+}
+
+.ai-brief-line.is-muted {
+  color: var(--el-text-color-secondary);
+}
+
+.ai-brief-note {
+  padding: 4px 7px;
+  margin-top: 4px;
+  line-height: 1.5;
+  border-radius: 4px;
+}
+
+.ai-brief-note.is-warning {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+
+.ai-brief-note.is-error {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+
+.ai-brief-link {
+  padding: 0;
+  margin-left: 6px;
+  font-size: inherit;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+</style>

@@ -176,6 +176,19 @@
           detail.sign_party &&
           (fromTask || hasAuth('module_perf:contract:sign'))
         "
+        type="danger"
+        plain
+        :loading="rejecting"
+        @click="handleRejectSign"
+      >
+        {{ t("module_perf.pendingSign.reject") }}
+      </ElButton>
+      <ElButton
+        v-if="
+          detail?.can_sign &&
+          detail.sign_party &&
+          (fromTask || hasAuth('module_perf:contract:sign'))
+        "
         type="primary"
         :loading="signing"
         @click="handleSign"
@@ -223,6 +236,7 @@ const loading = ref(false);
 const error = ref(false);
 const tab = ref("overview");
 const signing = ref(false);
+const rejecting = ref(false);
 const resetting = ref(false);
 
 function statusMeta(status?: string) {
@@ -323,6 +337,47 @@ async function handleSign(): Promise<void> {
     ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.signFailed")));
   } finally {
     signing.value = false;
+  }
+}
+
+async function handleRejectSign(): Promise<void> {
+  const contract = detail.value;
+  if (!contract?.id || !contract.sign_party || rejecting.value) return;
+  let reason: string;
+  try {
+    const result = await ElMessageBox.prompt(
+      t("module_perf.pendingSign.rejectHint", { dept: contract.dept_name ?? "" }),
+      t("module_perf.pendingSign.rejectTitle", {
+        party: t(signPartyLabelKey(contract.sign_party)),
+      }),
+      {
+        type: "warning",
+        inputType: "textarea",
+        inputPlaceholder: t("module_perf.pendingSign.rejectReasonPlaceholder"),
+        inputValidator: (value: string) =>
+          Boolean(value?.trim()) || t("module_perf.pendingSign.rejectReasonRequired"),
+        confirmButtonText: t("module_perf.pendingSign.reject"),
+        cancelButtonText: t("module_perf.pendingSign.cancel"),
+      }
+    );
+    reason = result.value.trim();
+  } catch {
+    return;
+  }
+  rejecting.value = true;
+  try {
+    await PerfContractAPI.rejectSignContract(
+      { contract_id: contract.id, party: contract.sign_party, reason },
+      props.fromTask
+    );
+    ElMessage.success(t("module_perf.pendingSign.rejectSuccess"));
+    if (props.fromTask) emit("update:modelValue", false);
+    else await load();
+    emit("changed");
+  } catch (error: unknown) {
+    ElMessage.error(resolveApiError(error, t("module_perf.pendingSign.rejectFailed")));
+  } finally {
+    rejecting.value = false;
   }
 }
 

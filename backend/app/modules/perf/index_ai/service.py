@@ -26,7 +26,7 @@ from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
 from app.modules.ai.harness.evidence import EvidenceBook, register_evidence_extractor
-from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.middleware import budgeted_call, user_facing_messages
 from app.modules.ai.knowledge.access import KnowledgeAccess
 from app.modules.ai.knowledge.chunker import knowledge_terms
 from app.modules.ai.knowledge.model import KnowledgeDocumentModel
@@ -557,7 +557,7 @@ class IndexAdvisorService:
             ),
         ]
         try:
-            parsed = await budgeted_call(model, messages, schema=RecommendationReview, output_tokens=3000)
+            parsed = await budgeted_call(model, user_facing_messages(messages), schema=RecommendationReview, output_tokens=3000)
         except Exception as exc:
             logger.warning(f"指标推荐 LLM 复核失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
             return None
@@ -597,7 +597,7 @@ class IndexAdvisorService:
                     ),
                 ]
                 parsed: QualityReview = await budgeted_call(
-                    model, messages, schema=QualityReview, output_tokens=3000
+                    model, user_facing_messages(messages), schema=QualityReview, output_tokens=3000
                 )
                 summary = parsed.summary.strip()
                 known = {issue.code for issue in issues}
@@ -937,7 +937,7 @@ class IndexAdvisorService:
         ]
         try:
             parsed: DuplicateReview = await budgeted_call(
-                model, messages, schema=DuplicateReview, output_tokens=3000
+                model, user_facing_messages(messages), schema=DuplicateReview, output_tokens=3000
             )
         except Exception as exc:
             logger.warning(f"指标口径差异 LLM 失败 错误类型={type(exc).__name__} 错误={str(exc)[:200]}")
@@ -1057,7 +1057,7 @@ class IndexAdvisorService:
             queue_ms = int((perf_counter() - queue_started) * 1000)
             model_started = perf_counter()
             parsed: IndexDraftReview = await budgeted_call(
-                model, messages, schema=IndexDraftReview, output_tokens=1200
+                model, user_facing_messages(messages), schema=IndexDraftReview, output_tokens=1200
             )
             model_ms = int((perf_counter() - model_started) * 1000)
             validate_started = perf_counter()

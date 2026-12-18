@@ -2,7 +2,7 @@
 
 规则边界：
 - **强制阻断（FAIL + blocking）只来自现有提交校验**（目标名称/目标值、权重范围与合计、
-  团队管理指标上限、至少一条指标、甲乙双方、归档只读），不新增业务口径；
+  团队管理指标上限、组织必备指标类型、至少一条指标、甲乙双方、归档只读），不新增业务口径；
 - 其余为辅助治理提示（WARN）：指标停用/缺引用、重复指标、定义缺失、目标值格式、
   部门适用性、战略承接、引用版本变化、赋分上限、指标属性结构；
 - 未取得数据（如尚未加载指标库）标为 ``unassessed``，不按 PASS 处理。
@@ -17,15 +17,16 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.core.exceptions import CustomException
-from app.modules.perf.constants import ATTRIBUTE_WEIGHT
+from app.modules.perf.constants import ATTRIBUTE_WEIGHT, INDEX_TYPE_STRATEGY, ORG_INDEX_TYPES, TEAM_INDEX_TYPES
 from app.modules.perf.contract.contract_service import (
     DEFAULT_CAP_SCORE,
     EMPTY_TARGET_VALUES,
     MAX_CAP_SCORE,
     ContractService,
+    missing_index_types,
 )
 
-RULE_VERSION = "contract-review/v2"
+RULE_VERSION = "contract-review/v3"
 
 _NUMBER = re.compile(r"[0-9０-９]")
 
@@ -109,11 +110,26 @@ def _pass(code: str, name: str, detail: str, *, facts: list[str] | None = None) 
 def _contract_ready(ctx: ReviewContext) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     contract = ctx.contract
-    if not ctx.targets:
+    org_type = contract.get("dept_type") or ""
+    missing_types = missing_index_types(org_type, {row.index_type for row in ctx.targets})
+    count = f"目标行 {len(ctx.targets)} 条"
+    facts = [count, f"考核周期：{contract.get('period_code') or '—'}"]
+    if org_type:
+        facts.append(f"组织类型：{org_type}")
+    if missing_types or not ctx.targets:
+        reason = f"缺少：{'、'.join(missing_types)}" if missing_types else count
         results.append(
-            _result("contract-targets", "指标完整性", "fail", obj="合约", blocking=True,
-                    facts=["目标行 0 条"], suggestion="至少配置 1 个指标后再提交")
+            _result("contract-targets", "指标完整性", "fail", obj=org_type or "合约", blocking=True,
+                    facts=[reason, *facts] if missing_types else facts,
+                    suggestion="每个缺少的指标类型至少补充 1 条后再提交" if missing_types else "至少配置 1 个指标后再提交")
         )
+    elif contract.get("dept_type") is not None and org_type not in ORG_INDEX_TYPES:
+        results.append(
+            _result("contract-targets", "指标完整性", "unassessed", obj="合约",
+                    facts=["未识别本周期组织类型", *facts], suggestion="请核对考核周期的组织映射")
+        )
+    else:
+        results.append(_pass("contract-targets", "指标完整性", count, facts=facts))
     if contract.get("archived_at"):
         results.append(
             _result("contract-archived", "归档只读", "fail", obj="合约", blocking=True,
@@ -124,15 +140,6 @@ def _contract_ready(ctx: ReviewContext) -> list[dict[str, Any]]:
         results.append(
             _result("contract-parties", "签署主体完整", "fail", obj="合约", blocking=True,
                     facts=[f"缺失：{'、'.join(missing)}"], suggestion="补齐分管 EMT 与被考核人后再提交")
-        )
-    if not results:
-        results.append(
-            _pass(
-                "contract-targets",
-                "指标完整性",
-                f"目标行 {len(ctx.targets)} 条",
-                facts=[f"目标行 {len(ctx.targets)} 条", f"考核周期：{contract.get('period_code') or '—'}"],
-            )
         )
     return results
 
@@ -191,6 +198,14 @@ def _weight_rules(ctx: ReviewContext) -> list[dict[str, Any]]:
         )
     else:
         results.append(_pass("weight-total", "权重合计", "权重合计 100%", facts=[f"当前合计：{total}%"]))
+    if ctx.contract.get("dept_type") in ORG_INDEX_TYPES and not any(
+        row.index_type in TEAM_INDEX_TYPES for row in ctx.targets
+    ):
+        results.append(
+            _result("team-weight", "团队管理指标上限", "unassessed", obj="合约",
+                    facts=["尚无团队管理指标"], suggestion="补充团队管理指标后再检查权重上限")
+        )
+        return results
     try:
         ContractService._check_team_weight([target.row for target in ctx.targets])
     except CustomException as exc:
@@ -332,6 +347,11 @@ def _strategy_link(ctx: ReviewContext) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     strategy_rows = [target for target in ctx.targets if target.source == "strategy"]
     if not strategy_rows:
+        required = ORG_INDEX_TYPES.get(ctx.contract.get("dept_type"))
+        if required is not None:
+            # 不适用时免查，缺少整类时由指标完整性统一提示。
+            if INDEX_TYPE_STRATEGY not in required or not any(t.index_type == INDEX_TYPE_STRATEGY for t in ctx.targets):
+                return []
         results.append(
             _result("strategy-link", "战略目标关联", "warn", obj="合约",
                     facts=["当前合约没有战略承接行"], suggestion="确认部门战略承接是否已同步；如无战略目标可忽略")

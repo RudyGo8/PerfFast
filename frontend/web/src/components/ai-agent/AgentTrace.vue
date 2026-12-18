@@ -2,11 +2,7 @@
   <header class="agent-byline" role="status">
     <slot name="avatar" />
     <strong>AI {{ agentName(identity.primary) }}</strong>
-    <ElIcon
-      v-if="!pending && status.endsWith('完成') && status !== '部分完成' && status !== '未完成'"
-      color="var(--el-color-success)"
-      ><Check
-    /></ElIcon>
+    <ElIcon v-if="succeeded" color="var(--el-color-success)"><Check /></ElIcon>
     <span :class="{ 'agent-trace__live': pending }"
       >{{ pending ? liveLabel : status }}<template v-if="elapsed"> · {{ elapsed }}</template></span
     >
@@ -19,8 +15,12 @@
     <slot name="result" />
     <section v-if="hasContent" class="agent-trace">
       <details class="agent-trace__details">
-        <summary>执行详情（Trace）</summary>
-        <ol v-if="timeline.length" class="agent-trace__steps" aria-label="执行过程">
+        <summary>{{ $t("aiAgent.trace.details") }}</summary>
+        <ol
+          v-if="timeline.length"
+          class="agent-trace__steps"
+          :aria-label="$t('aiAgent.trace.processAria')"
+        >
           <li v-for="row in timeline" :key="row.key" :class="'is-' + row.status">
             <span>{{ row.label }}</span>
             <span class="agent-trace__meta"
@@ -29,11 +29,11 @@
           </li>
         </ol>
         <div v-if="intent && !message.stages?.length" class="agent-trace__row">
-          <span class="agent-trace__key">意图</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.intent") }}</span>
           <span>{{ intentLabel }}</span>
         </div>
         <div v-if="tasks.length" class="agent-trace__row">
-          <span class="agent-trace__key">分工</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.division") }}</span>
           <span class="agent-trace__tasks">
             <span
               v-for="task in tasks"
@@ -43,18 +43,29 @@
             >
               {{ task.title || agentName(task.agent) }}
               <span class="agent-trace__task-meta">
-                {{ statusLabel(task.status) }} · {{ task.step_ids.length }} 步
-                <template v-if="task.evidence_count"> · 证据 {{ task.evidence_count }} 项</template>
+                {{ statusLabel(task.status) }} ·
+                {{ $t("aiAgent.trace.steps", { count: task.step_ids.length }) }}
+                <template v-if="task.evidence_count">
+                  ·
+                  {{ $t("aiAgent.result.evidenceCount", { count: task.evidence_count }) }}</template
+                >
                 <template v-if="task.duration_ms"> · {{ seconds(task.duration_ms) }}</template>
                 <template v-if="task.dependencies.length">
-                  · 等待 {{ task.dependencies.map(dependencyLabel).join("、") }}
+                  ·
+                  {{
+                    $t("aiAgent.trace.waiting", {
+                      names: task.dependencies
+                        .map(dependencyLabel)
+                        .join($t("aiAgent.common.listSeparator")),
+                    })
+                  }}
                 </template>
               </span>
             </span>
           </span>
         </div>
         <div v-if="identity.multi && participants.length" class="agent-trace__row">
-          <span class="agent-trace__key">参与</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.participants") }}</span>
           <span class="agent-trace__participants">
             <span v-for="item in participants" :key="item.agent" class="agent-trace__participant">
               <AgentAvatar :agent="item.agent" :size="30" />
@@ -63,36 +74,40 @@
           </span>
         </div>
         <div v-if="skills.length" class="agent-trace__row">
-          <span class="agent-trace__key">技能</span>
-          <span>{{ skills.map((item) => `${item.name} v${item.version}`).join("、") }}</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.skills") }}</span>
+          <span>{{
+            skills
+              .map((item) => `${item.name} v${item.version}`)
+              .join($t("aiAgent.common.listSeparator"))
+          }}</span>
         </div>
         <div v-if="memory?.injected" class="agent-trace__row">
-          <span class="agent-trace__key">记忆</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.memory") }}</span>
           <span>{{ memorySummary }}</span>
         </div>
         <div v-if="evidence.length || knowledge.length" class="agent-trace__row">
-          <span class="agent-trace__key">来源</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.sources") }}</span>
           <span>{{ sourceSummary }}</span>
         </div>
         <div v-if="verification.length" class="agent-trace__row">
-          <span class="agent-trace__key">证据</span>
+          <span class="agent-trace__key">{{ $t("aiAgent.trace.evidence") }}</span>
           <span>{{ verificationSummary }}</span>
         </div>
         <details v-if="hasAdvanced" class="agent-trace__details agent-trace__advanced">
           <summary>
-            <span>高级详情</span>
-            <span class="agent-trace__meta">执行等级、模型调用与预算</span>
+            <span>{{ $t("aiAgent.trace.advanced") }}</span>
+            <span class="agent-trace__meta">{{ $t("aiAgent.trace.advancedHint") }}</span>
           </summary>
           <div v-if="level" class="agent-trace__row">
-            <span class="agent-trace__key">等级</span>
-            <span>{{ level }} · {{ LEVEL_LABEL[level] }}</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.level") }}</span>
+            <span>{{ level }} · {{ levelLabel(level) }}</span>
           </div>
           <div v-if="planModeLabel" class="agent-trace__row">
-            <span class="agent-trace__key">规划</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.planning") }}</span>
             <span>{{ planModeLabel }}</span>
           </div>
           <div v-if="trace?.model" class="agent-trace__row">
-            <span class="agent-trace__key">模型</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.model") }}</span>
             <span>{{ trace.model }}</span>
           </div>
           <div v-if="trace?.model_route" class="agent-trace__row">
@@ -109,38 +124,45 @@
                   ? $t("modelRouting.tokensUnknown")
                   : `${call.total_tokens} Token`
               }}
-              <template v-if="call.error"> · 调用失败</template>
+              <template v-if="call.error"> · {{ $t("aiAgent.trace.callFailed") }}</template>
               <template v-if="call.fallback_reason">
                 · {{ $t("modelRouting.fallbackReason", { reason: call.fallback_reason }) }}
               </template>
             </span>
           </div>
           <div v-if="modelCalls || toolCalls" class="agent-trace__row">
-            <span class="agent-trace__key">调用</span>
-            <span>模型 {{ modelCalls }} 次 · 工具 {{ toolCalls }} 次</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.calls") }}</span>
+            <span>{{
+              $t("aiAgent.trace.callsSummary", { models: modelCalls, tools: toolCalls })
+            }}</span>
           </div>
           <div v-if="tokens" class="agent-trace__row">
             <span class="agent-trace__key">Token</span>
             <span>{{ tokens }}</span>
           </div>
           <div v-if="trace?.duration_ms !== undefined" class="agent-trace__row">
-            <span class="agent-trace__key">耗时</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.duration") }}</span>
             <span>{{ seconds(trace.duration_ms) }}</span>
           </div>
           <div v-if="budgetSummary" class="agent-trace__row">
-            <span class="agent-trace__key">预算</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.budget") }}</span>
             <span>{{ budgetSummary }}</span>
           </div>
           <div v-if="trace?.deduped_steps" class="agent-trace__row">
-            <span class="agent-trace__key">去重</span>
-            <span>{{ trace.deduped_steps }} 个只读步骤复用了已有结果</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.dedup") }}</span>
+            <span>{{ $t("aiAgent.trace.dedupSummary", { count: trace.deduped_steps }) }}</span>
           </div>
           <div v-if="evidence.length || artifacts.length" class="agent-trace__row">
-            <span class="agent-trace__key">产物</span>
-            <span>证据 {{ evidence.length }} 项 · 结构化产物 {{ artifacts.length }} 个</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.outputs") }}</span>
+            <span>{{
+              $t("aiAgent.trace.outputsSummary", {
+                evidence: evidence.length,
+                artifacts: artifacts.length,
+              })
+            }}</span>
           </div>
           <div v-if="memoryDetail" class="agent-trace__row">
-            <span class="agent-trace__key">记忆</span>
+            <span class="agent-trace__key">{{ $t("aiAgent.trace.memory") }}</span>
             <span>{{ memoryDetail }}</span>
           </div>
         </details>
@@ -152,6 +174,7 @@
 
 <script setup lang="ts">
 import { Check } from "@element-plus/icons-vue";
+import { $t } from "@/locales";
 import { computed } from "vue";
 import type { AgentChatMessage } from "@stores";
 import type { AgentBudget, AgentTraceStep } from "@/api/module_ai/agent";
@@ -187,15 +210,14 @@ const level = computed(() => trace.value?.execution_level ?? "");
 const memorySummary = computed(() => {
   const value = memory.value;
   if (!value?.injected) return "";
-  const scopeLabel: Record<string, string> = { personal: "个人", dept: "部门", org: "组织" };
   const names = (value.items ?? [])
-    .map((item) => `${item.title}（${scopeLabel[item.scope] ?? item.scope}）`)
-    .join("、");
+    .map((item) => `${item.title}（${$t(`aiAgent.memory.scopes.${item.scope}`)}）`)
+    .join($t("aiAgent.common.listSeparator"));
   // 注入是进入上下文，引用是回答正文真的用到；两者分开显示，不虚报使用量。
   const cited = value.cited ?? 0;
   const usage = cited
-    ? `注入 ${value.injected} 条，回答引用 ${cited} 条`
-    : `注入 ${value.injected} 条`;
+    ? $t("aiAgent.trace.memoryUsageCited", { injected: value.injected, cited })
+    : $t("aiAgent.trace.memoryUsage", { injected: value.injected });
   return `${usage}：${names}`;
 });
 const pending = computed(() => !!props.message.pending);
@@ -214,25 +236,28 @@ const hasContent = computed(
     !!trace.value
 );
 
-const LEVEL_LABEL: Record<string, string> = {
-  L0: "规则快路径",
-  L1: "单智能体",
-  L2: "跨域协作",
-  L3: "复杂任务",
-};
-const PLAN_MODE_LABEL: Record<string, string> = {
-  fast: "按意图快速生成",
-  model: "模型规划",
-  fallback: "结构化失败后回退到意图工具",
-  provider: "业务提供器",
-  none: "无需执行计划",
-};
-const GROUNDING_LABEL: Record<string, string> = {
-  deterministic: "确定性规则回答",
-  evidence: "按证据原文回答",
-  fallback: "数值未通过核验，已回退为证据原文",
-  fallback_error: "回答模型异常，已降级为证据原文",
-};
+const LEVEL_KEYS = new Set(["L0", "L1", "L2", "L3"]);
+const PLAN_MODE_KEYS = new Set(["fast", "model", "fallback", "provider", "none"]);
+const GROUNDING_KEYS = new Set(["deterministic", "evidence", "fallback", "fallback_error"]);
+const INTENT_KEYS = new Set(["general", "clarify", "execute", "knowledge", "mixed"]);
+const STATUS_KEYS = new Set([
+  "running",
+  "completed",
+  "partial",
+  "failed",
+  "skipped",
+  "pending",
+  "cancelled",
+]);
+function levelLabel(level: string) {
+  return LEVEL_KEYS.has(level) ? $t(`aiAgent.trace.levels.${level}`) : "";
+}
+function planModeText(mode: string) {
+  return PLAN_MODE_KEYS.has(mode) ? $t(`aiAgent.trace.planModes.${mode}`) : "";
+}
+function groundingText(grounding: string) {
+  return GROUNDING_KEYS.has(grounding) ? $t(`aiAgent.trace.grounding.${grounding}`) : grounding;
+}
 
 const identity = computed(() =>
   resolveRunIdentity({
@@ -255,23 +280,36 @@ const status = computed(() =>
     stepStatuses: steps.value.map((item) => item.status),
   })
 );
+const succeeded = computed(() => {
+  if (pending.value || props.message.stopped || props.message.error) return false;
+  const statuses = [...tasks.value, ...steps.value].map((item) => item.status).filter(Boolean);
+  if (
+    statuses.some((item) =>
+      ["failed", "cancelled", "partial", "skipped", "pending", "running"].includes(String(item))
+    )
+  )
+    return false;
+  return !["fallback", "fallback_error"].includes(trace.value?.grounding ?? "");
+});
 const riskLabels = computed<string[]>(() => {
   const labels: string[] = [];
   const grounding = trace.value?.grounding ?? "";
   if (grounding === "fallback" || grounding === "fallback_error") {
-    labels.push(GROUNDING_LABEL[grounding] ?? grounding);
+    labels.push(groundingText(grounding));
   }
   const insufficient = verification.value.filter((item) =>
     ["insufficient", "failed", "conflicting"].includes(String(item.verification_status ?? ""))
   ).length;
-  if (insufficient) labels.push(`证据不足或不一致 ${insufficient} 项`);
+  if (insufficient) labels.push($t("aiAgent.trace.insufficient", { count: insufficient }));
 
   return labels;
 });
 const sourceSummary = computed(() => {
   const parts: string[] = [];
-  if (evidence.value.length) parts.push(`核验证据 ${evidence.value.length} 项`);
-  if (knowledge.value.length) parts.push(`知识来源 ${knowledge.value.length} 篇`);
+  if (evidence.value.length)
+    parts.push($t("aiAgent.trace.verifiedEvidence", { count: evidence.value.length }));
+  if (knowledge.value.length)
+    parts.push($t("aiAgent.trace.knowledgeSources", { count: knowledge.value.length }));
   return parts.join(" · ");
 });
 
@@ -292,17 +330,14 @@ const toolCalls = computed(() => Number(used.value.tools ?? trace.value?.budget_
 const tokens = computed(() =>
   Number(trace.value?.token_usage?.total_tokens ?? used.value.tokens ?? 0)
 );
-const planModeLabel = computed(() => {
-  const mode = trace.value?.plan_mode ?? "";
-  return PLAN_MODE_LABEL[mode] ?? "";
-});
+const planModeLabel = computed(() => planModeText(trace.value?.plan_mode ?? ""));
 const budgetSummary = computed(() => {
   const value = budget.value;
   if (!value) return "";
   const limits: string[] = [];
   const pairs: Array<[string, string]> = [
-    ["models", "模型"],
-    ["tools", "工具"],
+    ["models", $t("aiAgent.trace.model")],
+    ["tools", $t("aiAgent.trace.toolLabel")],
     ["tokens", "Token"],
   ];
   for (const [key, label] of pairs) {
@@ -312,22 +347,27 @@ const budgetSummary = computed(() => {
   }
   const secondsLimit = Number(value.max_seconds ?? 0);
   // 用时在「耗时」行单独展示；预算行只说明上限，避免把未计量的秒数写成 0。
-  if (secondsLimit) limits.push(`时长上限 ${secondsLimit}s`);
+  if (secondsLimit) limits.push($t("aiAgent.trace.budgetLimitSeconds", { seconds: secondsLimit }));
   return limits.join(" · ");
 });
 const memoryDetail = computed(() => {
   const value = memory.value;
   if (!value || !value.retrieved) return "";
   const parts = [
-    `检索 ${value.retrieved}`,
-    `命中 ${value.matched ?? 0}`,
-    `注入 ${value.injected}`,
-    `过滤 ${value.filtered}`,
-    `来源失效 ${value.source_invalid ?? 0}`,
-    `引用 ${value.cited ?? 0}`,
+    $t("aiAgent.trace.memoryDetail.retrieved", { count: value.retrieved }),
+    $t("aiAgent.trace.memoryDetail.matched", { count: value.matched ?? 0 }),
+    $t("aiAgent.trace.memoryDetail.injected", { count: value.injected }),
+    $t("aiAgent.trace.memoryDetail.filtered", { count: value.filtered }),
+    $t("aiAgent.trace.memoryDetail.sourceInvalid", { count: value.source_invalid ?? 0 }),
+    $t("aiAgent.trace.memoryDetail.cited", { count: value.cited ?? 0 }),
   ];
-  if (value.tokens) parts.push(`${value.tokens} tokens`);
-  parts.push(value.vector_used ? "向量检索" : "关键词检索");
+  if (value.tokens)
+    parts.push($t("aiAgent.trace.memoryDetail.tokenCount", { count: value.tokens }));
+  parts.push(
+    value.vector_used
+      ? $t("aiAgent.trace.memoryDetail.vector")
+      : $t("aiAgent.trace.memoryDetail.keyword")
+  );
   return parts.join(" · ");
 });
 const hasAdvanced = computed(
@@ -344,19 +384,19 @@ const hasAdvanced = computed(
     !!memoryDetail.value
 );
 
-const STAGE_LABEL: Record<string, string> = {
-  intent: "识别意图",
-  plan: "制定计划",
-  execute: "执行任务",
-  verify: "核验证据",
-  synthesize: "生成回答",
-};
+function stageLabel(stage: string) {
+  return ["intent", "plan", "execute", "verify", "synthesize"].includes(stage)
+    ? $t(`aiAgent.trace.stages.${stage}`)
+    : stage;
+}
 function toolSummary(step: AgentTraceStep, counts?: Record<string, number>) {
-  if (step.status === "failed") return "未取得有效结果";
-  if (step.empty) return "未查到记录";
+  if (step.status === "failed") return $t("aiAgent.trace.tool.failed");
+  if (step.empty) return $t("aiAgent.trace.tool.empty");
   const count = step.step_id && counts?.[step.step_id];
-  if (count) return "取得 " + count + " 项依据";
-  return step.tool && step.status === "completed" && step.empty === false ? "已返回结果" : "";
+  if (count) return $t("aiAgent.trace.tool.evidenceCount", { count });
+  return step.tool && step.status === "completed" && step.empty === false
+    ? $t("aiAgent.trace.tool.returned")
+    : "";
 }
 const timeline = computed(() => {
   const stages = props.message.stages ?? [];
@@ -364,12 +404,12 @@ const timeline = computed(() => {
   const rows = stages.map((stage) => ({
     key: stage.stage as string,
     status: stage.status as string,
-    label: STAGE_LABEL[stage.stage] || stage.stage,
+    label: stageLabel(stage.stage),
     detail:
       stage.stage === "intent" && intent.value
         ? intentLabel.value
         : stage.stage === "plan" && props.message.plan?.length
-          ? props.message.plan.length + " 步"
+          ? $t("aiAgent.trace.steps", { count: props.message.plan.length })
           : "",
   }));
   const tools = steps.value
@@ -388,35 +428,38 @@ const timeline = computed(() => {
 });
 const liveLabel = computed(() => {
   const task = tasks.value.find((item) => item.status === "running");
-  if (task) return (task.title || agentName(task.agent)) + "正在执行";
+  if (task) {
+    return $t("aiAgent.trace.workingOn", { name: task.title || agentName(task.agent) });
+  }
   // 规则快路径没有子任务事件：按执行步骤的真实归属显示业务助手。
   if (
     identity.value.primary !== "manager" &&
     steps.value.some((step) => step.status === "running")
   ) {
-    return `${AGENT_BRANDS[identity.value.primary].name}正在执行`;
+    return $t("aiAgent.trace.workingOn", {
+      name: AGENT_BRANDS[identity.value.primary].name,
+    });
   }
   const active = [...timeline.value].reverse().find((row) => row.status === "running");
-  return active ? "正在" + active.label : props.message.accepted ? "已受理" : "等待响应";
+  return active
+    ? $t("aiAgent.trace.activeStage", { label: active.label })
+    : props.message.accepted
+      ? $t("aiAgent.trace.accepted")
+      : $t("aiAgent.trace.waitingResponse");
 });
 const intentLabel = computed(() => {
   const value = intent.value ?? {};
   const kind = value.intent ? String(value.intent) : "";
-  const labels: Record<string, string> = {
-    general: "通用问答",
-    clarify: "需要补充信息",
-    execute: "业务查询",
-    knowledge: "知识检索",
-    mixed: "综合查询",
-  };
-  return labels[kind] || "已识别";
+  return INTENT_KEYS.has(kind)
+    ? $t(`aiAgent.trace.intents.${kind}`)
+    : $t("aiAgent.trace.intents.identified");
 });
 const verificationSummary = computed(() => {
   const values = verification.value
     .map((item: { verification_status?: string }) => item.verification_status)
     .filter((value): value is string => Boolean(value));
   const verified = values.filter((value: string) => value === "verified").length;
-  return `${verified} / ${values.length} 项已核验`;
+  return $t("aiAgent.trace.verifiedSummary", { verified, total: values.length });
 });
 function seconds(duration: number) {
   return duration < 1000 ? duration + " ms" : `${(duration / 1000).toFixed(1)}s`;
@@ -427,22 +470,13 @@ function dependencyLabel(taskId: string) {
   return task?.title || agentName(task?.agent) || taskId;
 }
 function statusLabel(status?: string) {
-  if (!pending.value && status === "running") return props.message.stopped ? "已停止" : "未完成";
-  return (
-    (
-      {
-        running: "进行中",
-        completed: "完成",
-        partial: "部分完成",
-        failed: "失败",
-        skipped: "跳过",
-        pending: "等待",
-        cancelled: "已取消",
-      } as Record<string, string>
-    )[status ?? ""] ??
-    status ??
-    "等待"
-  );
+  if (!pending.value && status === "running") {
+    return props.message.stopped
+      ? $t("aiAgent.trace.statuses.stopped")
+      : $t("aiAgent.trace.statuses.unfinished");
+  }
+  if (status && STATUS_KEYS.has(status)) return $t(`aiAgent.trace.statuses.${status}`);
+  return status || $t("aiAgent.trace.statuses.waiting");
 }
 </script>
 

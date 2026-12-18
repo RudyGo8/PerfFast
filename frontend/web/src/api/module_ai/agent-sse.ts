@@ -1,3 +1,4 @@
+import { $t } from "@/locales";
 /**
  * Agent SSE 解析器：从 ReadableStream 解析 `text/event-stream`。
  * 处理跨 chunk 分帧、CRLF、多行 data、[DONE] 终止与无尾随空行的末帧。
@@ -36,9 +37,9 @@ function dispatchFrame(
   try {
     data = JSON.parse(dataStr);
   } catch {
-    throw new Error("流式数据损坏，请重试。");
+    throw new Error($t("aiAgent.errors.sseCorrupt"));
   }
-  if (!data || typeof data.type !== "string") throw new Error("流式事件格式异常，请重试。");
+  if (!data || typeof data.type !== "string") throw new Error($t("aiAgent.errors.sseFormat"));
   if (data.type === "content") {
     handlers.onContent?.(String(data.content ?? ""));
     return;
@@ -48,7 +49,7 @@ function dispatchFrame(
     return;
   }
   if (data.type === "error") {
-    handlers.onError?.(String(data.content ?? data.error ?? "未知错误"));
+    handlers.onError?.(String(data.content ?? data.error ?? $t("aiAgent.errors.unknown")));
     return;
   }
   handlers.onEvent?.(data);

@@ -4,7 +4,8 @@
  */
 import { onActivated, onBeforeUnmount, onDeactivated, reactive, readonly, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { useI18n } from "vue-i18n";
+import { requestLanguage } from "@/locales";
+import { formatMenuTitle } from "@/utils/navigation";
 
 /**
  * 入口场景：完整问答页 / 全局悬浮 / 工作台 / 业务页内嵌 / 策略分析 / 数据诊断。
@@ -135,7 +136,6 @@ export function useAgentPageContext(getter: () => AgentPageContext): void {
 /** 兜底：按路由名称/标题生成上下文，页面未显式发布时也能描述当前页面。 */
 export function useRouteAgentContext(): void {
   const route = useRoute();
-  const { t } = useI18n();
   const publish = () => {
     const filters: Record<string, string> = {};
     for (const [key, value] of Object.entries(route.query)) {
@@ -144,8 +144,8 @@ export function useRouteAgentContext(): void {
       }
     }
     const rawTitle = String(route.meta?.title ?? "");
-    // 菜单标题是 i18n key（如 menu.home.title），先翻译再发布；翻译缺失时保留原值。
-    const title = /^[a-z][a-z0-9_.]*$/.test(rawTitle) ? t(rawTitle) : rawTitle;
+    // 菜单标题是 i18n key 或后端中文名：统一走 formatMenuTitle 翻译，翻译缺失时保留原值。
+    const title = formatMenuTitle(rawTitle) || rawTitle;
     // 路由里带的范围字段同时提升为扁平字段，后端按同一 Schema 读取。
     const lift = (key: string) =>
       typeof route.query[key] === "string" ? String(route.query[key]) : undefined;
@@ -162,5 +162,12 @@ export function useRouteAgentContext(): void {
     });
   };
   watch(() => route.fullPath, publish, { immediate: true, flush: "sync" });
+  // Keep the page's own filters and business context when switching languages.
+  watch(requestLanguage, () => {
+    const raw = String(route.meta?.title ?? "");
+    if (raw && state.page === String(route.name ?? route.path)) {
+      setAgentPageContext({ title: formatMenuTitle(raw) });
+    }
+  });
   onBeforeUnmount(resetAgentPageContext);
 }

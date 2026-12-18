@@ -19,6 +19,7 @@ from app.config.setting import settings
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
+from app.core.locale import localize
 from app.core.logger import logger
 from app.modules.ai.agent import tools as _agent_tools  # noqa: F401  注册内置 RAG 工具
 from app.modules.ai.agent.crud import AgentMessageCRUD
@@ -60,7 +61,7 @@ def identity_key(identity: dict | None) -> tuple:
 def assert_session_identity(session, auth: AuthSchema) -> None:
     """会话与当前请求的业务身份必须一致，避免切身份后读取他人数据。"""
     if identity_key(session.identity) != identity_key(auth.identity):
-        raise CustomException(msg="会话身份已变更，请新建会话后重试", code=RET.CONFLICT.code)
+        raise CustomException(msg=localize("会话身份已变更，请新建会话后重试", "Your identity changed. Start a new conversation."), code=RET.CONFLICT.code)
 
 
 def history_messages(rows) -> list[BaseMessage]:
@@ -212,7 +213,7 @@ class AgentRunner:
             error = exc.msg
             logger.warning(f"Agent 轮次被拒绝 session={session.session_id} code={exc.code}")
         except Exception as exc:
-            error = "处理失败，请稍后重试。"
+            error = localize("处理失败，请稍后重试。", "Request failed. Please try again shortly.")
             logger.warning(f"Agent 轮次执行失败 session={session.session_id} 错误类型={type(exc).__name__}")
         finally:
             current_run.reset(token)
@@ -239,6 +240,7 @@ class AgentRunner:
         measured = [call["total_tokens"] for call in calls if call["total_tokens"] is not None]
         trace = {
             **runtime_trace,
+            "locale": context.locale,
             "model": model,
             "model_calls": list(calls),
             "model_fallback_reason": context.budget.model_fallback_reason,
@@ -306,7 +308,7 @@ class AgentRunner:
                 )
             except Exception as exc:
                 logger.warning(f"Agent 流式轮次失败 session={session.session_id} 错误类型={type(exc).__name__}")
-                await queue.put({"type": "error", "content": "处理失败，请稍后重试。"})
+                await queue.put({"type": "error", "content": localize("处理失败，请稍后重试。", "Request failed. Please try again shortly.")})
                 await queue.put({"type": "done", "session_id": session.session_id, "error": "failed"})
             # 客户端取消时直接退出，避免在无人消费的满队列上等待结束标记。
             await queue.put(None)

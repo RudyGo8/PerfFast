@@ -37,7 +37,10 @@ export const CONTRACT_SIGN_META: Record<
 /** 审批 / 签约状态下拉项：搜索栏与筛选共用一份，页面不再各自推导 */
 export const CONTRACT_STATUS_OPTIONS = (
   Object.keys(CONTRACT_STATUS_META) as ContractApprovalStatus[]
-).map((value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey }));
+)
+  // pending_ceo 为旧审批链的历史状态（现行流程 COO 终审即完成），不作为筛选项
+  .filter((value) => value !== "pending_ceo")
+  .map((value) => ({ value, labelKey: CONTRACT_STATUS_META[value].labelKey }));
 
 export const CONTRACT_SIGN_OPTIONS = (Object.keys(CONTRACT_SIGN_META) as ContractSignStatus[]).map(
   (value) => ({ value, labelKey: CONTRACT_SIGN_META[value].labelKey })
@@ -89,6 +92,7 @@ export const APPROVAL_NODE_LABEL_KEYS: Record<string, string> = {
   submit: "module_perf.contractApproval.node.submit",
   review: "module_perf.contractApproval.chain.review",
   emt: "module_perf.contractApproval.chain.emt",
+  coo_submit: "module_perf.contractApproval.chain.cooSubmit",
   coo: "module_perf.contractApproval.chain.coo",
   ceo: "module_perf.contractApproval.chain.ceo",
   sign: "module_perf.contractApproval.node.sign",
@@ -129,7 +133,6 @@ export const OPINION_COLUMNS: Array<{
   },
   { node: "emt", field: "emt_opinion", labelKey: "module_perf.contractTarget.col.emtOpinion" },
   { node: "coo", field: "coo_opinion", labelKey: "module_perf.contractTarget.col.cooOpinion" },
-  { node: "ceo", field: "ceo_opinion", labelKey: "module_perf.contractTarget.col.ceoOpinion" },
 ];
 
 export function approvalActionTagType(

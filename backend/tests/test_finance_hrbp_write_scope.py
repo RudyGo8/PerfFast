@@ -2,7 +2,7 @@
 
 覆盖：
 1. 指标类型范围：财务只写财务指标、人力BP 只写团队管理指标，被考核人/编制人/运营不限；
-2. 部门范围：财务全部考核部门，人力BP 只认当前周期人员映射的责任部门；
+2. 部门范围：财务仅经营体，人力BP 只认当前周期人员映射的责任部门；
 3. 经营合约目标制定：只能新增/修改本角色类型的目标值与权重，其他类型改动、删除均 403；
 4. 指标自评：只能写本角色类型的完成进度与完成情况；
 5. 字段权限基线：财务/人力BP 仅目标值/权重（合约）与完成情况/进度（自评）可编辑。
@@ -27,10 +27,12 @@ from app.modules.perf.constants import (
     INDEX_TYPE_TEAM,
     INDEX_TYPE_TEAM_LEGACY,
 )
-from app.modules.perf.contract.contract_schema import ContractTargetInSchema
+from app.modules.perf.contract.contract_schema import ContractSubmitSchema, ContractTargetInSchema, ContractTargetSaveSchema
 from app.modules.perf.contract.contract_service import ContractService
 from app.modules.perf.contract.contract_tracking_service import ContractTrackingService
 from app.modules.perf.contract.model import ContractModel, ContractTargetModel
+from app.modules.perf.contract_ai.schema import ContractAiReviewRequest
+from app.modules.perf.contract_ai.service import ContractAiService
 from app.modules.perf.org.field_perm_service import get_field_permissions
 from app.modules.perf.org.model import DeptProfileModel
 from app.modules.perf.org.scope import IDENTITY_KIND_ROLE, writable_index_types
@@ -67,7 +69,8 @@ async def policy_db():
                     UserRolesModel(user_id=11, role_id=2),
                     UserRolesModel(user_id=12, role_id=3),
                     # 当前周期人员映射：人力BP 只负责考核一部
-                    PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={}),
+                    PeriodOrgMappingModel(period_id=1, row_number=1, dept_id=1, source={"type": "经营体"}),
+                    PeriodOrgMappingModel(period_id=1, row_number=2, dept_id=2, source={"type": "有战略指标-非经营体"}),
                     PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=2, user_id=11),
                     ContractModel(
                         id=1,
@@ -117,18 +120,6 @@ def target_item(**overrides) -> ContractTargetInSchema:
     return ContractTargetInSchema.model_validate(payload)
 
 
-def full_table(*replaced: ContractTargetInSchema) -> list[ContractTargetInSchema]:
-    """整表保存契约：调用方必须原样带回所有既有行，受限角色只改自己类型。"""
-    rows = {
-        1: target_item(id=1, index_name="营业收入", index_type=INDEX_TYPE_FINANCE, annual_target="100", weight="50"),
-        2: target_item(id=2, index_name="客户满意度", index_type=INDEX_TYPE_BUSINESS, annual_target="90", weight="50"),
-        3: target_item(id=3, index_name="团队建设", index_type=INDEX_TYPE_TEAM, annual_target="完成3项", weight="0"),
-    }
-    for item in replaced:
-        rows[item.id] = item
-    return list(rows.values())
-
-
 def test_writable_index_types_follow_role():
     assert writable_index_types({"dept_head"}) is None
     assert writable_index_types({"editor"}) is None
@@ -164,7 +155,7 @@ async def test_combined_admin_cannot_write_contract_in_disabled_period(policy_db
     period.status = 1
     await policy_db.flush()
     auth = AuthSchema(user=CoreUserSchema(id=10, is_superuser=True), role_permissions={})
-    with pytest.raises(CustomException, match="无权操作该部门"):
+    with pytest.raises(CustomException, match="无权访问该部门数据"):
         await ContractService(auth, policy_db)._assert_dept_writable(1, 1)
 
 
@@ -182,7 +173,7 @@ async def test_combined_roles_keep_their_own_department_write_policy(policy_db):
     assert await service._index_write_types(1, 1) is None
     assert await service._index_write_types(2, 1) == frozenset({INDEX_TYPE_FINANCE})
     await service._assert_dept_writable(1, 1, submit=True)
-    with pytest.raises(CustomException, match="无权操作该部门"):
+    with pytest.raises(CustomException, match="无权访问该部门数据"):
         await service._assert_dept_writable(2, 1, submit=True)
 
     tracking = ContractTrackingService(auth, policy_db)
@@ -191,90 +182,136 @@ async def test_combined_roles_keep_their_own_department_write_policy(policy_db):
         await tracking._assert_write_role(2, 1)
 
 
-async def test_finance_can_edit_finance_only(policy_db):
+async def test_finance_options_follow_period_mapping(policy_db):
+    service = ContractService(auth_for(10, "finance"), policy_db)
+    for period in (None, 1):
+        assert [dept.dept_id for dept in (await service.options(period)).depts] == [1]
+    with pytest.raises(CustomException, match="无权访问"):
+        await service.target_sheet(None, 2, 1)
+
+
+@pytest.mark.parametrize(("user", "role", "own_id", "weight", "other_id"), [
+    (10, "finance", 1, "11", 2),
+    (11, "hrbp", 3, "5", 1),
+])
+@pytest.mark.parametrize("aggregate", [False, True])
+async def test_section_submission_preserves_hidden_targets(policy_db, user, role, own_id, weight, other_id, aggregate):
+    auth = auth_for(user, role)
+    if aggregate:
+        auth = auth.model_copy(update={
+            "identity": None,
+            "role_permissions": {role: frozenset({"module_perf:contract:edit"})},
+            "allowed_role_codes": frozenset({role}),
+        })
+    service = ContractService(auth, policy_db)
+    sheet = await service.target_sheet(1, None, None)
+    assert sheet.can_submit_section and not sheet.can_submit
+    assert [row.id for row in sheet.targets] == [own_id]
+    assert sheet.contract.targets == sheet.targets
+    assert sheet.index_type_counts == {INDEX_TYPE_FINANCE: 1, INDEX_TYPE_BUSINESS: 1, INDEX_TYPE_TEAM: 1}
+    with pytest.raises(CustomException, match="无权访问"):
+        await service.target_sheet(None, 2, 1)
+    with pytest.raises(CustomException, match="当前身份无权"):
+        await service._assert_dept_writable(1, 1, submit=True)
+    payload = ContractTargetSaveSchema(
+        contract_id=1, dept_id=1, period_id=1,
+        targets=[target_item(id=own_id, annual_target="120", weight=weight)],
+    )
+    saved = await service.save_targets(payload)
+    assert [row.id for row in saved.targets] == [own_id]
+    result = await service.submit_section(payload)
+    assert result.section_ready[role] and result.contract.approval_status == "draft"
+    assert [row.id for row in result.targets] == [own_id]
+    assert result.index_type_counts == sheet.index_type_counts
+    assert [(row.id, row.annual_target, row.weight) for row in await service._targets(1)] == [
+        (1, "120", Decimal("11")) if role == "finance" else (1, "100", Decimal("50")),
+        (2, "90", Decimal("50")),
+        (3, "120", Decimal("5")) if role == "hrbp" else (3, "完成3项", Decimal("0")),
+    ]
+    with pytest.raises(CustomException, match="无权维护"):
+        await service.save_targets(payload.model_copy(update={"targets": [target_item(id=other_id, annual_target="999")]}))
+    with pytest.raises(CustomException, match="只能新增"):
+        await service.save_targets(payload.model_copy(update={"targets": [
+            target_item(index_name="越权指标", index_type=INDEX_TYPE_BUSINESS),
+        ]}))
+
+
+async def test_finance_add_and_missing_own_row(policy_db):
     service = ContractService(auth_for(10, "finance"), policy_db)
     contract = await policy_db.get(ContractModel, 1)
-
-    await service._assert_dept_writable(1, 1)
-    with pytest.raises(CustomException, match="当前身份无权"):
-        await service._assert_dept_writable(1, 1, submit=True)
-
-    await service._sync_targets(
-        contract=contract,
-        items=full_table(
-            target_item(id=1, index_name="营业收入", index_type=INDEX_TYPE_FINANCE, annual_target="120", weight="50"),
-        ),
-    )
-    assert (await policy_db.get(ContractTargetModel, 1)).annual_target == "120"
-    assert (await policy_db.get(ContractTargetModel, 2)).annual_target == "90"
-
-    with pytest.raises(CustomException, match="不能修改"):
-        await service._sync_targets(
-            contract=contract,
-            items=full_table(
-                target_item(id=2, index_name="客户满意度", index_type=INDEX_TYPE_BUSINESS, annual_target="999", weight="50"),
-            ),
-        )
-
-    with pytest.raises(CustomException, match="只能新增"):
-        await service._sync_targets(
-            contract=contract,
-            items=[
-                *full_table(),
-                target_item(source="manual", index_name="新业务指标", index_type=INDEX_TYPE_BUSINESS),
-            ],
-        )
-
-    await service._sync_targets(
-        contract=contract,
-        items=[
-            *full_table(),
-            target_item(source="manual", index_name="成本控制", index_type=INDEX_TYPE_FINANCE),
-        ],
-    )
+    own = target_item(id=1, annual_target="120", weight="8")
+    await service._sync_targets(contract=contract, items=[
+        own, target_item(index_name="成本控制", index_type=INDEX_TYPE_FINANCE, annual_target="30", weight="3"),
+    ])
     assert await policy_db.scalar(select(ContractTargetModel.id).where(ContractTargetModel.index_name == "成本控制"))
-
     with pytest.raises(CustomException, match="不能删除"):
-        await service._sync_targets(
-            contract=contract,
-            items=[target_item(id=1, index_name="营业收入", index_type=INDEX_TYPE_FINANCE, annual_target="120", weight="50")],
-        )
+        await service._sync_targets(contract=contract, items=[own])
 
 
-async def test_hrbp_can_edit_team_only_in_mapped_dept(policy_db):
-    service = ContractService(auth_for(11, "hrbp"), policy_db)
+async def test_finance_eleven_percent_is_ready_but_not_approvable(policy_db):
+    for row_id in (2, 3):
+        await policy_db.delete(await policy_db.get(ContractTargetModel, row_id))
     contract = await policy_db.get(ContractModel, 1)
+    contract.party_b_id = 12
+    contract.emt_id = contract.party_a_id = 10
+    policy_db.add(PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=3, user_id=12))
+    await policy_db.flush()
 
-    await service._assert_dept_writable(1, 1)
-    with pytest.raises(CustomException, match="无权操作该部门合约"):
-        await service._assert_dept_writable(2, 1)
-    with pytest.raises(CustomException, match="当前身份无权"):
-        await service._assert_dept_writable(1, 1, submit=True)
+    finance = ContractService(auth_for(10, "finance"), policy_db)
+    result = await finance.submit_section(ContractTargetSaveSchema(
+        contract_id=1, dept_id=1, period_id=1,
+        targets=[
+            target_item(id=1, annual_target="2300万", weight="8"),
+            target_item(index_name="人均利润", index_type=INDEX_TYPE_FINANCE, annual_target="300万", weight="3"),
+        ],
+    ))
+    assert result.section_ready["finance"]
+    head = ContractService(AuthSchema(user=CoreUserSchema(id=12), identity={
+        "kind": "dept", "role_code": "dept_head", "dept_id": 1,
+    }), policy_db)
+    sheet = await head.target_sheet(1, None, None)
+    assert sheet.can_submit and sheet.section_ready["finance"]
+    assert [row.annual_target for row in sheet.targets] == ["2300万", "300万"]
+    with pytest.raises(CustomException, match="指标权重合计必须等于 100，当前为 11"):
+        await head.submit(ContractSubmitSchema(contract_id=1))
 
-    await service._sync_targets(
-        contract=contract,
-        items=full_table(
-            target_item(id=3, index_name="团队建设", index_type=INDEX_TYPE_TEAM, annual_target="完成5项", weight="0"),
-        ),
-    )
-    assert (await policy_db.get(ContractTargetModel, 3)).annual_target == "完成5项"
 
-    with pytest.raises(CustomException, match="不能修改"):
-        await service._sync_targets(
-            contract=contract,
-            items=full_table(
-                target_item(id=1, index_name="营业收入", index_type=INDEX_TYPE_FINANCE, annual_target="999", weight="50"),
-            ),
-        )
+async def test_head_review_and_submit_use_period_org_type(policy_db):
+    contract = await policy_db.get(ContractModel, 1)
+    await policy_db.delete(await policy_db.get(ContractTargetModel, 1))
+    business = await policy_db.get(ContractTargetModel, 2)
+    business.weight = Decimal("100")
+    contract.dept_type = "无战略指标-非经营体"  # 旧快照，以当期人员映射的经营体为准
+    contract.party_b_id = 12
+    contract.emt_id = contract.party_a_id = 10
+    policy_db.add(PeriodRoleGrantModel(period_id=1, dept_id=1, role_id=3, user_id=12))
+    await policy_db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=12), identity={
+        "kind": "dept", "role_code": "dept_head", "dept_id": 1,
+    })
+    request = ContractAiReviewRequest(contract_id=1)
+    review = await ContractAiService(auth, policy_db).review(request)
+    check = next(rule for rule in review.rules if rule.code == "contract-targets")
+    assert check.blocking and "缺少：战略指标、财务指标" in check.facts
+    with pytest.raises(CustomException, match="缺少：战略指标、财务指标"):
+        await ContractService(auth, policy_db).submit(ContractSubmitSchema(contract_id=1))
 
-    with pytest.raises(CustomException, match="只能新增"):
-        await service._sync_targets(
-            contract=contract,
-            items=[
-                *full_table(),
-                target_item(source="manual", index_name="越权财务指标", index_type=INDEX_TYPE_FINANCE),
-            ],
-        )
+    # 仅修改组织类型，审查缓存也必须失效。
+    mapping = await policy_db.scalar(select(PeriodOrgMappingModel).where(PeriodOrgMappingModel.dept_id == 1))
+    mapping.source = {"type": "无战略指标-非经营体"}
+    await policy_db.flush()
+    revised = await ContractAiService(auth, policy_db).review(request, persist=False)
+    assert not revised.cached and revised.content_hash != review.content_hash
+    assert next(rule for rule in revised.rules if rule.code == "contract-targets").status == "pass"
+
+
+async def test_hrbp_submit_checks_team_limit(policy_db):
+    service = ContractService(auth_for(11, "hrbp"), policy_db)
+    with pytest.raises(CustomException, match="不能超过 10%"):
+        await service.submit_section(ContractTargetSaveSchema(
+            contract_id=1, dept_id=1, period_id=1,
+            targets=[target_item(id=3, annual_target="120", weight="11")],
+        ))
 
 
 async def test_self_eval_write_scope_by_indicator_type(policy_db):

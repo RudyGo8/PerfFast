@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
+from app.core.locale import english
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,49 @@ RULES: tuple[SuggestionRule, ...] = (
     ),
 )
 
+EN_SUGGESTIONS = {
+    "page_contract": {
+        "label": "Contract overview",
+        "prompt": "Summarize the business contract progress for the current assessment period on this page and point out anomalies I need to handle."
+    },
+    "page_index": {
+        "label": "Metric definitions",
+        "prompt": "Find relevant metrics in the metric library and explain their definitions and applicable departments."
+    },
+    "page_metric_recommend": {
+        "label": "Metric recommendations",
+        "prompt": "Recommend suitable performance metrics for my department and explain the basis."
+    },
+    "page_inbox": {
+        "label": "To-do priorities",
+        "prompt": "Sort my to-dos by priority and identify which carry overdue risk."
+    },
+    "todo": {
+        "label": "My to-dos",
+        "prompt": "What are my to-dos? List them by priority and flag any overdue risks."
+    },
+    "contract": {
+        "label": "Contract progress",
+        "prompt": "How is the approval and signing progress of this quarter's business contracts?"
+    },
+    "index": {
+        "label": "Find metrics",
+        "prompt": "Find business contract related metrics in the metric library."
+    },
+    "summary": {
+        "label": "Performance summary",
+        "prompt": "What are the performance summary scores of each department in this period?"
+    },
+    "strategy": {
+        "label": "Strategy tracking",
+        "prompt": "What is the quarterly tracking progress of the current strategy themes?"
+    },
+    "knowledge": {
+        "label": "Policies",
+        "prompt": "What is the approval process in the business contract management policy?"
+    }
+}
+
 MAX_SUGGESTIONS = 4
 
 
@@ -115,7 +159,8 @@ def build_suggestions(
         seen.add(rule.id)
         if rule.permission and not (is_admin or rule.permission in permissions):
             continue
-        items.append({"id": rule.id, "label": rule.label, "prompt": rule.prompt})
+        copy = EN_SUGGESTIONS.get(rule.id) if english() else None
+        items.append({"id": rule.id, **(copy or {"label": rule.label, "prompt": rule.prompt})})
         if len(items) >= limit:
             break
     return items

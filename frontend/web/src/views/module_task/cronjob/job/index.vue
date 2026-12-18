@@ -927,8 +927,14 @@ function getSchedulerStatusType(status: string) {
   }
 }
 
+const SCHEDULER_STATUS_KEYS: Record<string, string> = {
+  运行中: "module_task.cronjob.job.running",
+  暂停: "module_task.cronjob.job.pause",
+  停止: "module_task.cronjob.job.stopped",
+};
 function getSchedulerStatusLabel(status: string) {
-  return status || t("module_task.cronjob.job.unknown");
+  const key = SCHEDULER_STATUS_KEYS[status];
+  return key ? t(key) : status || t("module_task.cronjob.job.unknown");
 }
 
 function getJobStatusType(status: number) {

@@ -25,7 +25,8 @@ export function answerText(message: Answer, focus?: boolean): string {
     !message.artifacts?.length &&
     !verification?.length &&
     !evidence?.length &&
-    !content.includes("已核验")
+    !content.includes("已核验") &&
+    !/verified facts/i.test(content)
   )
     return content;
   const artifacts = selectArtifacts(
@@ -48,6 +49,13 @@ export function answerText(message: Answer, focus?: boolean): string {
       facts.add(compact(prefix) + ":" + value);
       facts.add(compact(prefix) + value);
     }
+    if (
+      String(row.value) === "0" &&
+      /^(?:my )?(?:total )?(?:pending tasks|to-dos|pending items)$/i.test(label)
+    ) {
+      const name = label.replace(/^(?:my )?(?:total )?/i, "").toLowerCase();
+      facts.add(compact("no " + name));
+    }
     if (String(row.value) === "0" && /总数$/.test(label)) {
       const name = label.replace(/^我的/, "").replace(/总数$/, "");
       facts.add("没有" + name);
@@ -62,15 +70,28 @@ export function answerText(message: Answer, focus?: boolean): string {
     .map((line) => {
       if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
       if (fenced || !line.trim()) return line;
-      if (/^\s*(?:#{1,6}\s*)?\**已核验的?事实(?:如下)?[：:*\s]*$/.test(line)) return null;
+      if (/^\s*(?:#{1,6}\s*)?\**(?:已核验的?事实(?:如下)?|verified facts)[：:*\s]*$/i.test(line))
+        return null;
       if (!facts.size) return line;
       // EvidenceBook 的来源括号内含分号，只对比业务事实。
       const plain = line.replace(/（依据 [^）]*?；来源批次 [^）]*?；来源时点 [^）]*）/g, "");
-      const parts = plain.split(/(?<=[；。，])/);
+      const parts = plain
+        .replace(/ \(Evidence [^()]*?; batch [^()]*?; as of [^()]*?\)/g, "")
+        .split(/(?<=[；。，;])|(?<=\.)(?=\s)/);
       const kept = parts.filter((part) => {
-        const key = compact(part.replace(/^\s*(?:[-*+]\s+|\d+[.)、]\s*)?/, ""))
+        let text = part.replace(/^\s*(?:[-*+]\s+|\d+[.)、]\s*)?/, "").trim();
+        const periodEn = text.match(/^(?:this|last) (?:month|quarter|year)\b/i)?.[0];
+        if (periodEn && question?.toLowerCase().includes(periodEn.toLowerCase())) {
+          text = text.slice(periodEn.length).replace(/^[,:\s]+/, "");
+        }
+        const key = compact(
+          text.replace(
+            /^(?:you have |there are )?(no (?:pending tasks|to-dos|pending items))[.;]?$/i,
+            (_, name: string) => name.toLowerCase()
+          )
+        )
           .replace(/^(?:你当前|当前)(?=没有)/, "")
-          .replace(/[；。，]$/, "")
+          .replace(/[；。，.;]$/, "")
           .replace(/[：为是=](?=[+-]?\d)/, ":");
         if (facts.has(key)) return false;
         // 问题中的相对时间可能被模型原样带回，卡片仍保留实际期间。

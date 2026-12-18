@@ -39,6 +39,7 @@ const MENU_CN_MAP: Record<string, string> = {
   仪表盘: "menuNames.strategyDashboard",
   战略地图: "menuNames.strategyMap",
   季度监控: "menuNames.quarterlyTracking",
+  季度跟踪: "menuNames.quarterlyTracking",
   策略管理: "menuNames.strategyManagement",
   经营合约编制: "menuNames.contractPreparation",
   目标制定: "menuNames.contractTarget",

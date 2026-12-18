@@ -7,6 +7,8 @@ Harness 的执行身份（权限在任务恢复时重新加载）。工具统一
 
 from typing import Any
 
+from langchain_core.tools import StructuredTool
+
 from app.config.setting import settings
 from app.core.database import async_db_session
 from app.core.logger import logger
@@ -29,13 +31,11 @@ from app.modules.perf.review.schema import SummaryQueryParam
 from app.modules.perf.review.service import ReviewService, SummaryService
 from app.modules.perf.strategy.strategy_schema import StrategyTreeQueryParam
 from app.modules.perf.strategy.strategy_service import StrategyService
-from langchain_core.tools import StructuredTool
 
 from .agents import register_perf_agents
 from .analytics import register_analytics_tools
-from .context import error_payload, fact
+from .context import error_payload, fact, ok_payload, resolve_scope, tool_auth
 from .context import facts_extractor as _facts_extractor
-from .context import ok_payload, resolve_scope, tool_auth
 from .contract import register_contract_tools
 from .evaluation import register_evaluation_tools
 from .memory_sources import register_perf_memory_sources
@@ -202,7 +202,7 @@ APPROVAL_STATUS_LABELS = {
     "pending_review": "待初审",
     "pending_emt": "待分管EMT审批",
     "pending_coo": "待COO审批",
-    "pending_ceo": "待CEO审批",
+    "pending_ceo": "待终审",
     "ceo_approved": "已审批通过",
     "rejected": "已驳回",
 }

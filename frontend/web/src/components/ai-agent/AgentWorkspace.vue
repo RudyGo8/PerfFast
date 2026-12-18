@@ -6,7 +6,7 @@
       :id="dockId"
       class="agent-ai-dock"
       data-testid="agent-dock"
-      aria-label="AI 助手"
+      :aria-label="$t('aiAgent.assistantLabel')"
     />
     <AgentLauncher :scene="scene" :target="`#${dockId}`" @dock-change="docked = $event" />
   </div>

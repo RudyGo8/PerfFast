@@ -25,6 +25,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.config.setting import settings
+from app.core.locale import localize
 from app.core.logger import logger
 from app.modules.ai.harness.agents import AGENT_REGISTRY, AgentRegistry, SubAgentResult, dispatch_plan
 from app.modules.ai.harness.artifact import build_from_evidence, extract_artifacts
@@ -149,9 +150,9 @@ async def synthesize_node(state: AgentState, *, model) -> dict:
     _run()
     evidence = state.get("evidence", [])
     if not evidence:
-        return {"answer": "未能获取到可支撑回答的证据，请补充信息或缩小请求范围。"}
+        return {"answer": localize("未能获取到可支撑回答的证据，请补充信息或缩小请求范围。", "Insufficient evidence. Please add details or narrow the scope.")}
     prompt = [
-        SystemMessage(content=SYSTEM_PROMPT),
+        SystemMessage(content=SYSTEM_PROMPT + localize("", "\nRespond in English. Preserve names, units, numbers and citations.")),
         HumanMessage(
             content="以下是本轮收集到的证据，请据此给出结论；不确定处直接说明。\n\n"
             + "\n\n".join(f"[{index + 1}] {item}" for index, item in enumerate(evidence))
@@ -263,6 +264,7 @@ EMPTY_STATUSES = frozenset({"empty", "not_found"})
 # 需要组织语言的分析型问法：单个工具的确定性文本不能代替回答。
 ANALYTICAL_QUESTION = re.compile(
     r"(分析|对比|比较|趋势|原因|建议|如何|怎么|为什么|分别|各部门|哪些部门|名单|排名|占比|环比|同比|说明|解释|依据|口径|风险|进度)"
+    r"|\b(analy[sz]e|analysis|compare|comparison|trends?|why|how|explain|risks?|progress|recommendations?|rankings?)\b", re.I
 )
 
 
@@ -581,7 +583,12 @@ def page_hint(scope: dict | None) -> str:
 
 def answer_messages(system: str, human: str, history: list[BaseMessage] | None) -> list[BaseMessage]:
     """回答上下文统一预算：系统指令独立，历史按 Token 裁剪，当前问题与证据优先保留。"""
-    system += "\n用简洁、专业的中文直接回答，先给结论，按需补充关键依据或操作。不要重复问题、罗列无关信息或输出工具名、错误代码。"
+    system += localize(
+        "\n用简洁、专业的中文直接回答，先给结论，按需补充关键依据或操作。不要重复问题、罗列无关信息或输出工具名、错误代码。",
+        "\nAnswer concisely and professionally in English, even when earlier turns or evidence are in Chinese. "
+        "Lead with the conclusion and include relevant evidence or actions. Translate business labels "
+        "but preserve proper names, citations, numbers, units and identifiers. Omit tool names and error codes.",
+    )
     overhead = count_tokens_approximately([SystemMessage(content=system)])
     budget = max(512, settings.AI_HARNESS_CONTEXT_TOKENS - overhead)
     try:
@@ -641,7 +648,7 @@ def simple_answer(state: PlannedState, book: EvidenceBook) -> str | None:
         return None
     if any(book.verify(claim) != "verified" for claim in book.claims()):
         return None
-    return "；".join(format_fact(item).removeprefix("- ").strip() for item in book.items) + "。"
+    return localize("；", "; ").join(format_fact(item).removeprefix("- ").strip() for item in book.items) + localize("。", ".")
 
 
 def direct_answer(state: PlannedState) -> str | None:
@@ -829,7 +836,7 @@ def build_planned_workflow(
             return await direct_answer()
         if not allowed:
             # 身份没有任何可用工具：如实说明权限边界，不用整轮失败顶替回答。
-            return await direct_answer("（当前账号没有可用的数据查询权限，本次回答不含企业数据。）")
+            return await direct_answer(localize("（当前账号没有可用的数据查询权限，本次回答不含企业数据。）", "Your account has no data access. This answer excludes company data."))
         scope = dict(state.get("scope") or ctx.resolved_scope or {})
         if ctx.resolved_scope and scope != ctx.resolved_scope:
             raise PermissionError("恢复任务不能修改已冻结的查询范围")
@@ -876,7 +883,7 @@ def build_planned_workflow(
                 # 意图已确认的工具序列（仍走完整计划校验），不因一次格式异常丢掉整轮查询。
                 if not decision.tools:
                     # 意图也没给出工具（多为通用咨询被误判为查数）：按通用问答作答并说明边界。
-                    return await direct_answer("（本次回答未调用业务数据工具，涉及企业数据的结论未经核验。）")
+                    return await direct_answer(localize("（本次回答未调用业务数据工具，涉及企业数据的结论未经核验。）", "No business data was queried. Company-specific conclusions are unverified."))
                 try:
                     plan = plan_from_tools(
                         decision.tools,
@@ -893,7 +900,7 @@ def build_planned_workflow(
                     )
                 except ValueError:
                     # 意图工具也不可用（工具被智能体权限收窄等）：降级为通用问答并说明边界。
-                    return await direct_answer("（本轮没有取到可核验的业务数据，涉及企业数据的结论未经核验。）")
+                    return await direct_answer(localize("（本轮没有取到可核验的业务数据，涉及企业数据的结论未经核验。）", "No verifiable business data was available. Company-specific conclusions are unverified."))
                 trace["plan_mode"] = "fallback"
         elif plan is None:
             plan = await _resolve_plan(plan_provider, decision, allowed)
@@ -1463,14 +1470,14 @@ def build_planned_workflow(
         tail = ""
         if missing:
             denied = any(step.get("error_type") == "permission_denied" for step in missing)
-            tail = "\n当前账号无权查看所请求的部分数据。" if denied else "\n部分数据暂未获取，无法核实完整结果。"
+            tail = localize("\n当前账号无权查看所请求的部分数据。", "\nYou do not have access to some requested data.") if denied else localize("\n部分数据暂未获取，无法核实完整结果。", "\nSome data was unavailable. The full result could not be verified.")
         elif empty_tools:
-            tail = "\n当前范围内未查到相关记录。"
+            tail = localize("\n当前范围内未查到相关记录。", "\nNo matching records were found in this scope.")
         if "unavailable" in knowledge_states:
-            tail += "\n制度知识库服务暂不可用，本轮未取得制度原文。"
+            tail += localize("\n制度知识库服务暂不可用，本轮未取得制度原文。", "\nThe policy library is temporarily unavailable. No policy text was retrieved.")
         elif knowledge_missed:
             # 只说明制度检索结果，不影响已取得的业务数据结论。
-            tail += "\n知识库已检索，但没有命中的制度原文；涉及制度的结论未纳入本轮回答。"
+            tail += localize("\n知识库已检索，但没有命中的制度原文；涉及制度的结论未纳入本轮回答。", "\nNo matching policy text was found. Policy conclusions are excluded.")
         await _stage(ctx, "synthesize", "running")
         await _emit(ctx, {"step_id": "synthesize", "node": "基于已核验证据组织回答"}, status="running")
         version = next((item.version for item in book.items if item.version), {})
@@ -1500,7 +1507,7 @@ def build_planned_workflow(
             if tail:
                 answer, tail = tail.strip(), ""
             elif book.knowledge:
-                answer = "未找到相关原文，请提供文件名或条款关键词。"
+                answer = localize("未找到相关原文，请提供文件名或条款关键词。", "No matching text was found. Please provide a file name or clause keywords.")
         if answer is None:
             # 工作台洞察等紧凑入口：只列业务事实并按问题相关度排序，证据编号与同步时点交给证据清单。
             evidence_text = book.render(

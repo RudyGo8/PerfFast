@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from app.config.setting import settings
+from app.core.locale import locale, parse_locale
 from app.core.logger import logger
 from app.modules.ai.harness.checkpoint import open_checkpointer
 from app.modules.ai.harness.contracts import Budget, Principal, RunContext, current_run
@@ -94,7 +95,9 @@ async def execute_task(
         # 恢复任务一律重新鉴权，任务里的权限快照只作审计用。
         principal: Principal = await load_principal(task.owner_id)
         budget = _budget_from_snapshot(task.budget or {})
+        language = parse_locale((task.resolved_scope or {}).get("locale"))
         ctx = RunContext(
+            locale=language,
             principal=principal,
             allowed_tools=frozenset(),
             task_id=task.task_id,
@@ -103,6 +106,7 @@ async def execute_task(
             budget=budget,
             persist_budget=_renew,
         )
+        language_token = locale.set(language)
         token = current_run.set(ctx)
         try:
             registered = TASK_RUNNERS.get(task_kind(task))
@@ -120,6 +124,7 @@ async def execute_task(
                 )
         finally:
             current_run.reset(token)
+            locale.reset(language_token)
 
         ok = await store.commit(
             task.task_id,

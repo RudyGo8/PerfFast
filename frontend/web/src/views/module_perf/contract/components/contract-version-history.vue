@@ -468,7 +468,6 @@ const TARGET_FIELD_LABEL_KEYS: Record<string, string> = {
   review_opinion: "module_perf.contractTarget.col.reviewOpinion",
   emt_opinion: "module_perf.contractTarget.col.emtOpinion",
   coo_opinion: "module_perf.contractTarget.col.cooOpinion",
-  ceo_opinion: "module_perf.contractTarget.col.ceoOpinion",
 };
 
 function fieldLabel(name: string): string {

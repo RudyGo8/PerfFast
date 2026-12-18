@@ -17,6 +17,7 @@ from app.config.setting import settings
 from app.core.base_schema import AuthSchema, PageResultSchema, PaginationQueryParam
 from app.core.database import async_db_session
 from app.core.exceptions import CustomException
+from app.core.locale import localize
 from app.modules.ai.agent.crud import AgentMessageCRUD, AgentSessionCRUD, utcnow
 from app.modules.ai.agent.lock import AgentSessionLock, release_safely
 from app.modules.ai.agent.model import AiAgentMessageModel, AiAgentSessionModel
@@ -41,6 +42,10 @@ from app.modules.ai.memory.service import extract_turn_memories
 
 # 流式对话并发上限：模型调用长尾不定，超出名额先排队，超时明确返回繁忙。
 _capacity = asyncio.Semaphore(settings.AI_AGENT_MAX_CONCURRENCY)
+
+
+def _error_frame(message: str) -> str:
+    return "data: " + json.dumps({"type": "error", "content": message}, ensure_ascii=False) + "\n\n"
 
 
 class AgentSessionService:
@@ -85,7 +90,7 @@ class AgentSessionService:
     async def _get(self, session_id: str) -> AiAgentSessionModel:
         row = await self.crud.get(session_id)
         if row is None:
-            raise CustomException(msg="会话不存在", code=RET.NOT_FOUND.code)
+            raise CustomException(msg=localize("会话不存在", "Conversation not found."), code=RET.NOT_FOUND.code)
         return row
 
     async def create(self, data: AgentSessionCreateSchema) -> AgentSessionOutSchema:
@@ -178,7 +183,7 @@ class AgentChatService:
     def _check(self, session) -> None:
         assert_session_identity(session, self.auth)
         if session.status == 1:
-            raise CustomException(msg="会话已归档，不能继续对话", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("会话已归档，不能继续对话", "This conversation has been archived. Start a new one."), code=RET.CONFLICT.code)
 
     @staticmethod
     def scene_mismatch(session, page_context: dict | None) -> bool:
@@ -216,13 +221,13 @@ class AgentChatService:
         session = await self.sessions._get(session_id)
         self._check(session)
         if self.scene_mismatch(session, page_context):
-            raise CustomException(msg="该会话属于其他 AI 入口，请在对应入口继续对话", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("该会话属于其他 AI 入口，请在对应入口继续对话", "Please continue this conversation where you started it."), code=RET.CONFLICT.code)
         # 调用方自持事务（如测试）时复用同一连接，避免另开连接写同一行导致锁等待。
         managed = bool(self.db.info.get("request_managed"))
         lock_db = None if managed else self.db
         token = await AgentSessionLock().acquire(session.session_id, int(session.owner_id), db=lock_db)
         if token is None:
-            raise CustomException(msg="此会话正在回答，请稍后重试", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("此会话正在回答，请稍后重试", "A reply is in progress. Please try again shortly."), code=RET.CONFLICT.code)
         try:
             history = await self.runner.history(session)
             await self.sessions.add_turn_messages(session, message)
@@ -248,7 +253,7 @@ class AgentChatService:
         try:
             await asyncio.wait_for(_capacity.acquire(), settings.AI_AGENT_QUEUE_TIMEOUT_SECONDS)
         except TimeoutError:
-            yield 'data: {"type": "error", "content": "服务繁忙，请稍后重试。"}\n\n'
+            yield _error_frame(localize("服务繁忙，请稍后重试。", "The service is busy. Please try again shortly."))
             yield "data: [DONE]\n\n"
             return
         try:
@@ -256,7 +261,7 @@ class AgentChatService:
                 session = await AgentSessionService(self.auth, db)._get(session_id)
                 self._check(session)
                 if self.scene_mismatch(session, page_context):
-                    yield 'data: {"type": "error", "content": "该会话属于其他 AI 入口，请在对应入口继续对话"}\n\n'
+                    yield _error_frame(localize("该会话属于其他 AI 入口，请在对应入口继续对话", "Please continue this conversation where you started it."))
                     yield "data: [DONE]\n\n"
                     return
                 history = await AgentMessageCRUD(self.auth, db).history(
@@ -273,7 +278,7 @@ class AgentChatService:
                 authorized_scope = await resolve_authorized_scope(self.auth, db)
             lock_token = await AgentSessionLock().acquire(session_id, owner_id)
             if lock_token is None:
-                yield 'data: {"type": "error", "content": "此会话正在回答，请稍后重试。"}\n\n'
+                yield _error_frame(localize("此会话正在回答，请稍后重试。", "A reply is in progress. Please try again shortly."))
                 yield "data: [DONE]\n\n"
                 return
             try:
@@ -331,7 +336,7 @@ class AgentTaskService:
     async def _get(self, task_id: str):
         task = await self.store.get(task_id, self.owner_id)
         if task is None:
-            raise CustomException(msg="任务不存在", code=RET.NOT_FOUND.code)
+            raise CustomException(msg=localize("任务不存在", "Task not found."), code=RET.NOT_FOUND.code)
         return task
 
     async def create(self, data: AgentTaskCreateSchema) -> dict:
@@ -364,14 +369,14 @@ class AgentTaskService:
     async def cancel(self, task_id: str) -> dict:
         await self._get(task_id)
         if not await self.store.cancel(task_id, self.owner_id):
-            raise CustomException(msg="任务已结束，不能取消", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("任务已结束，不能取消", "This task has ended and cannot be canceled."), code=RET.CONFLICT.code)
         return serialize_task(await self._get(task_id))
 
     async def resume(self, task_id: str) -> dict:
         task = await self._get(task_id)
         identity = (task.resolved_scope or {}).get("identity")
         if identity_key(identity) != identity_key(self.auth.identity):
-            raise CustomException(msg="任务身份已变更，不能恢复", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("任务身份已变更，不能恢复", "The task identity changed. It cannot be resumed."), code=RET.CONFLICT.code)
         if not await self.store.resume(task_id, self.owner_id):
-            raise CustomException(msg="任务当前状态不可恢复", code=RET.CONFLICT.code)
+            raise CustomException(msg=localize("任务当前状态不可恢复", "This task cannot be resumed in its current state."), code=RET.CONFLICT.code)
         return serialize_task(await self._get(task_id))

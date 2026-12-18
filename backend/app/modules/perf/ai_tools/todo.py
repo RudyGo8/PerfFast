@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from app.config.setting import settings
 from app.core.database import async_db_session
+from app.core.locale import english, localize
 from app.core.logger import logger
 from app.modules.ai.harness.artifact import build_navigation, register_artifact_extractor
 from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolSpec
@@ -119,6 +120,22 @@ def _path(detail_path: str | None, allowed: set[str], fallback: str) -> str:
 
 
 def _answer(summary: dict, rows: list[dict], inbox_path: str) -> str:
+    if english():
+        if not summary["total"]:
+            return "You have no pending tasks."
+        lines = [
+            f"Pending tasks: {summary['total']}. Analyzed: {summary['analyzed']}. "
+            f"Overdue: {summary['overdue']}. Due soon: {summary['due_soon']}. High priority: {summary['high']}."
+        ]
+        top = [row for row in rows if row["priority"] == PRIORITY_HIGH][:3] or rows[:3]
+        if top:
+            lines.append("Handle first:")
+            for index, row in enumerate(top, start=1):
+                wait = f" (waiting days: {row['waiting_days']})" if row["waiting_days"] is not None else ""
+                lines.append(f"{index}. {row['title']}{wait}")
+        if inbox_path:
+            lines.append(f"View all tasks in the approvals inbox ({inbox_path}).")
+        return "\n".join(lines)
     if not summary["total"]:
         return "你当前没有待办事项。"
     parts = [f"你有 {summary['total']} 条待办（已分析 {summary['analyzed']} 条）"]
@@ -209,9 +226,9 @@ async def _todo_brief(**kwargs) -> dict:
             source_table="perf_inbox",
             facts=[
                 fact("我的待办总数", "当前身份", summary["total"], "条"),
-                fact("待办逾期数", f"已分析 {summary['analyzed']} 条", summary["overdue"], "条"),
-                fact("待办即将到期数", f"已分析 {summary['analyzed']} 条", summary["due_soon"], "条"),
-                fact("高优先级待办数", f"已分析 {summary['analyzed']} 条", summary["high"], "条"),
+                fact("待办逾期数", localize(f"已分析 {summary['analyzed']} 条", f"Analyzed {summary['analyzed']} tasks"), summary["overdue"], "条"),
+                fact("待办即将到期数", localize(f"已分析 {summary['analyzed']} 条", f"Analyzed {summary['analyzed']} tasks"), summary["due_soon"], "条"),
+                fact("高优先级待办数", localize(f"已分析 {summary['analyzed']} 条", f"Analyzed {summary['analyzed']} tasks"), summary["high"], "条"),
             ],
             warnings=["风险与优先级按考核周期结束日期与等待时长确定性计算，不替代业务审批判断。"],
             answer=_answer(summary, rows, inbox_path),

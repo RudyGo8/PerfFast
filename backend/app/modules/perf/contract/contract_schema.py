@@ -11,11 +11,12 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from app.common.enums import RET
 from app.core.base_schema import BaseSchema
 from app.core.exceptions import CustomException
 from app.core.validator import DateTimeStr
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ContractTargetSource = Literal["strategy", "library", "ai", "manual"]
 ContractTargetAttribute = Literal["权重指标", "底限型指标", "红黑榜"]
@@ -112,7 +113,7 @@ class ContractTargetInSchema(BaseModel):
     )
     weight: str | None = Field(default=None, description="权重（%），空串=未填")
     cap_score: str | None = Field(
-        default=None, description="赋分上限（目标页只读，后端忽略该入参）"
+        default=None, description="赋分上限（目标页只读；审批新增指标时作为初始值）"
     )
     strategy_level2_id: str | None = Field(
         default=None, max_length=64, description="二级战略ID（新增 strategy 行时必填）"
@@ -259,7 +260,7 @@ class ContractSubmitSchema(BaseModel):
 
 
 class ContractApprovalTargetEditSchema(BaseModel):
-    """审核期在线编辑：只允许文档明确的五个字段，名称/类型/UUID 锁定。"""
+    """审核期在线编辑：名称/类型/UUID 锁定；赋分上限仅总裁办运营初审可改。"""
 
     id: int = Field(..., ge=1, description="目标行ID")
     measure_dimension: str | None = Field(
@@ -273,6 +274,9 @@ class ContractApprovalTargetEditSchema(BaseModel):
     )
     weight: str | None = Field(
         default=None, description="权重（%），底限/红黑榜固定为 0"
+    )
+    cap_score: str | None = Field(
+        default=None, description="赋分上限（0~150，仅总裁办运营初审可改）"
     )
     data_source_dept: str | None = Field(
         default=None, max_length=200, description="取数源部门"
@@ -293,6 +297,10 @@ class ContractApproveSchema(BaseModel):
     )
     target_deletes: list[int] | None = Field(
         default=None, description="审核期删除的非战略指标ID"
+    )
+    target_adds: list[ContractTargetInSchema] | None = Field(
+        default=None,
+        description="总裁办运营初审新增指标（仅 manual/library）",
     )
 
 
@@ -327,12 +335,13 @@ class ContractEvaluationLaunchSchema(BaseModel):
 
 
 class ContractEvaluationBatchLaunchSchema(BaseModel):
-    """一键批量发起考核：扫描当前筛选范围（周期/部门）内已签约且未发起的合约。"""
+    """一键批量发起考核：扫描当前筛选范围（周期/部门/部门类型）内已签约且未发起的合约。"""
 
     period_id: int = Field(..., ge=1, description="考核周期ID")
     dept_id: int | None = Field(
         default=None, ge=1, description="只发起指定部门（空=范围内全部）"
     )
+    dept_type: str | None = Field(default=None, max_length=50, description="部门类型")
     dry_run: bool = Field(default=False, description="只预览可发起的部门，不写库")
 
 
@@ -349,6 +358,7 @@ class ContractRemindBatchSchema(BaseModel):
     dept_id: int | None = Field(
         default=None, ge=1, description="只催办指定部门（空=范围内全部）"
     )
+    dept_type: str | None = Field(default=None, max_length=50, description="部门类型")
 
 
 class ContractRemindOutSchema(BaseModel):
@@ -393,6 +403,22 @@ class ContractSignInitiateSchema(BaseModel):
     """发起签约：审批通过后由总裁办运营发起，乙方才会收到待签任务。"""
 
     contract_id: int = Field(..., ge=1, description="合约ID")
+
+
+class ContractSignInitiateBatchSchema(BaseModel):
+    """一键发起签约：批量推进当前筛选范围内待运营发起的合约。"""
+
+    period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
+    dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    party_a_id: int | None = Field(default=None, ge=1, description="签约甲方ID")
+    party_b_id: int | None = Field(default=None, ge=1, description="签约乙方ID")
+
+
+class ContractSignInitiateBatchOutSchema(BaseModel):
+    initiated: list[int] = Field(default_factory=list, description="已发起签约合约ID")
+    failed: list[dict[str, Any]] = Field(
+        default_factory=list, description="失败合约与原因"
+    )
 
 
 class ContractSignRejectSchema(BaseModel):
@@ -647,6 +673,7 @@ class ContractTargetSheetOutSchema(BaseModel):
     """目标制定页整表数据：合约（可为空）+ 目标 + 部门/周期信息。"""
 
     visible_index_types: list[str] = Field(default_factory=list)
+    index_type_counts: dict[str, int] = Field(default_factory=dict, description="各类指标数量，含仅可查看数量的分类")
     contract: ContractDetailOutSchema | None = Field(
         default=None, description="合约（该部门本期未制定时为空）"
     )
@@ -709,10 +736,14 @@ class ContractQueryParam(BaseModel):
     period_id: int | None = Field(default=None, ge=1, description="考核周期ID")
     period_code: str | None = Field(default=None, max_length=20, description="周期编码")
     dept_id: int | None = Field(default=None, ge=1, description="考核部门ID")
+    dept_type: str | None = Field(default=None, max_length=50, description="部门类型")
     party_a_id: int | None = Field(default=None, ge=1, description="签约甲方ID")
     party_b_id: int | None = Field(default=None, ge=1, description="签约乙方ID")
     approval_status: str | None = Field(
         default=None, max_length=100, description="审批状态（逗号分隔多选）"
+    )
+    current_node: str | None = Field(
+        default=None, max_length=50, description="当前待办节点（review/emt/coo_submit/coo）"
     )
     sign_status: str | None = Field(
         default=None, max_length=100, description="签约状态（逗号分隔多选）"

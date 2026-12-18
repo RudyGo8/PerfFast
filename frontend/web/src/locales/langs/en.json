@@ -4,6 +4,423 @@
     "table": "Data details",
     "chart": "Chart"
   },
+  "aiAgent": {
+    "assistantLabel": "AI Assistant",
+    "loadError": "AI Zhihui failed to load. Please retry.",
+    "brands": {
+      "manager": {
+        "name": "Zhihui",
+        "role": "Enterprise AI Assistant",
+        "done": "Answered"
+      },
+      "knowledge": {
+        "name": "Zhishi",
+        "role": "Knowledge AI",
+        "done": "Retrieved"
+      },
+      "index": {
+        "name": "Zhibiao",
+        "role": "Metric AI",
+        "done": "Analyzed"
+      },
+      "contract": {
+        "name": "Zhiyue",
+        "role": "Contract AI",
+        "done": "Reviewed"
+      },
+      "evaluation": {
+        "name": "Zhiping",
+        "role": "Evaluation AI",
+        "done": "Evaluated"
+      },
+      "analytics": {
+        "name": "Zhixi",
+        "role": "Analytics AI",
+        "done": "Analyzed"
+      },
+      "data": {
+        "name": "Zhishu",
+        "role": "Data AI",
+        "done": "Diagnosed"
+      },
+      "navigator": {
+        "name": "Zhidao",
+        "role": "Navigation AI",
+        "done": "Navigated"
+      }
+    },
+    "scenes": {
+      "floating": {
+        "label": "AI Zhihui",
+        "panelTitle": "Zhihui · Global Assistant",
+        "hint": "AI Zhihui"
+      },
+      "assistant": {
+        "label": "AI Zhihui",
+        "panelTitle": "Zhihui · Smart Q&A",
+        "hint": "Enterprise AI assistant: business analysis and Q&A"
+      },
+      "workbench": {
+        "label": "AI Zhixi",
+        "panelTitle": "Zhixi · Smart Insights",
+        "hint": "Smart insights: performance analysis and risk diagnosis"
+      },
+      "embedded": {
+        "label": "AI Zhixi",
+        "panelTitle": "Zhixi · Business Analysis",
+        "hint": "Business analysis: current page data and risks"
+      },
+      "strategy": {
+        "label": "AI Zhixi",
+        "panelTitle": "Zhixi · Strategy Analysis",
+        "hint": "Strategy analysis: goal alignment, execution and risks"
+      },
+      "data": {
+        "label": "AI Zhishu",
+        "panelTitle": "Zhishu · Data Intelligence",
+        "hint": "Data intelligence: quality diagnosis, evidence coverage and demand suggestions"
+      },
+      "index": {
+        "label": "AI Zhibiao",
+        "panelTitle": "Zhibiao · Metric Intelligence",
+        "hint": "Metric intelligence: drafting, dedupe and health diagnosis"
+      },
+      "contract": {
+        "label": "AI Zhiyue",
+        "panelTitle": "Zhiyue · Contract Review",
+        "hint": "Contract intelligence: drafting assistance, pre-submit review and version diff"
+      },
+      "evaluation": {
+        "label": "AI Zhiping",
+        "panelTitle": "Zhiping · Smart Evaluation",
+        "hint": "Evaluation intelligence: evidence checks, score differences and review briefs"
+      }
+    },
+    "identity": {
+      "multiDone": "Collaborated",
+      "managerAnalyzed": "Analysis complete",
+      "managerAnswered": "Answered",
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "running": "In progress",
+      "partial": "Partially completed",
+      "unfinished": "Incomplete",
+      "degraded": "Degraded",
+      "done": "Completed"
+    },
+    "launcher": {
+      "restore": "Restore {label}"
+    },
+    "chat": {
+      "welcome": "Where shall we start?",
+      "placeholder": "Ask a business question, e.g. summarize the key information on this page or list the risks to watch…",
+      "stop": "Stop generating",
+      "send": "Send"
+    },
+    "floating": {
+      "currentPage": "Current page: {scope}",
+      "currentPageShort": "Current page",
+      "openFull": "Continue in the full assistant",
+      "minimize": "Minimize",
+      "close": "Close",
+      "intro": "Start from the current business",
+      "start": "Start analysis",
+      "analyzing": "Analyzing current business data…",
+      "followupAria": "Follow-up question",
+      "followupPlaceholder": "Ask a follow-up or enter a business instruction…",
+      "reanalyze": "Re-analyze",
+      "prompt": {
+        "summaryWithTitle": "Summarize the key information on the \"{title}\" page",
+        "summary": "Summarize the key information on the current page",
+        "summaryPrompt": "Summarize the key information on the current page and explain the data sources and calculation basis.",
+        "risk": "List the risks, anomalies or gaps to watch",
+        "riskPrompt": "List the risks, anomalies or data gaps to watch on the current page and explain the basis.",
+        "source": "Explain the definitions, sources and scope of this data",
+        "sourcePrompt": "Explain the calculation basis, sources and applicable scope of the current page data.",
+        "analyzeDefault": "Analyze the most noteworthy business changes on the current page and their basis."
+      }
+    },
+    "thread": {
+      "conversationAria": "Conversation",
+      "incomplete": "No complete answer received",
+      "retry": "Retry",
+      "copyAnswer": "Copy answer"
+    },
+    "result": {
+      "conflict": "Multiple conflicting values from different sources exist for the same metric; no confirmed value is shown: {values}",
+      "basis": "Analysis basis",
+      "evidenceCount": "{count} evidence items",
+      "knowledgeCitations": "Knowledge citations",
+      "pageNumber": "Page {page}",
+      "supported": "Supported by source",
+      "referenceOnly": "For reference only"
+    },
+    "common": {
+      "metric": "Metric",
+      "unlabeledSubject": "Unlabeled subject",
+      "dataResults": "Data results",
+      "valueConflict": "Value conflict",
+      "inconsistent": "Inconsistent",
+      "analysisBasis": "Analysis basis",
+      "value": "Value",
+      "unit": "Unit",
+      "verification": "Verification",
+      "subject": "Subject",
+      "period": "Period",
+      "evidenceId": "Evidence ID",
+      "listSeparator": ", ",
+      "withSubject": "{metric} ({subject})"
+    },
+    "artifact": {
+      "copyReport": "Copy report content",
+      "openPage": "Open page",
+      "unsupported": "This artifact type ({type}) is not supported for display yet. See the answer text above.",
+      "verified": "Verified",
+      "partial": "Partially verified",
+      "insufficient": "Insufficient evidence",
+      "block": "Block",
+      "warn": "Warning",
+      "info": "Info"
+    },
+    "trace": {
+      "details": "Execution details (Trace)",
+      "processAria": "Execution process",
+      "intent": "Intent",
+      "division": "Division",
+      "participants": "Participants",
+      "skills": "Skills",
+      "memory": "Memory",
+      "sources": "Sources",
+      "evidence": "Evidence",
+      "advanced": "Advanced details",
+      "advancedHint": "Execution level, model calls and budget",
+      "level": "Level",
+      "planning": "Planning",
+      "model": "Model",
+      "calls": "Calls",
+      "duration": "Duration",
+      "budget": "Budget",
+      "dedup": "Dedup",
+      "outputs": "Outputs",
+      "steps": "{count} steps",
+      "waiting": "Waiting for {names}",
+      "callFailed": "Call failed",
+      "callsSummary": "{models} model calls · {tools} tool calls",
+      "dedupSummary": "{count} read-only steps reused existing results",
+      "outputsSummary": "{evidence} evidence items · {artifacts} structured artifacts",
+      "memoryUsageCited": "{injected} injected, {cited} cited in answer",
+      "memoryUsage": "{injected} injected",
+      "levels": {
+        "L0": "Rule fast path",
+        "L1": "Single agent",
+        "L2": "Cross-domain collaboration",
+        "L3": "Complex task"
+      },
+      "planModes": {
+        "fast": "Fast intent-based generation",
+        "model": "Model planning",
+        "fallback": "Fall back to intent tools after structured failure",
+        "provider": "Business provider",
+        "none": "No execution plan needed"
+      },
+      "grounding": {
+        "deterministic": "Deterministic rule answer",
+        "evidence": "Answer from evidence text",
+        "fallback": "Values failed verification; fell back to evidence text",
+        "fallback_error": "Answer model error; degraded to evidence text"
+      },
+      "insufficient": "{count} insufficient or inconsistent evidence items",
+      "verifiedEvidence": "Verified evidence {count}",
+      "knowledgeSources": "Knowledge sources {count}",
+      "budgetLimitSeconds": "Time limit {seconds}s",
+      "memoryDetail": {
+        "retrieved": "Retrieved {count}",
+        "matched": "Matched {count}",
+        "injected": "Injected {count}",
+        "filtered": "Filtered {count}",
+        "sourceInvalid": "Invalid sources {count}",
+        "cited": "Cited {count}",
+        "tokenCount": "{count} tokens",
+        "vector": "Vector retrieval",
+        "keyword": "Keyword retrieval"
+      },
+      "stages": {
+        "intent": "Identify intent",
+        "plan": "Make plan",
+        "execute": "Execute tasks",
+        "verify": "Verify evidence",
+        "synthesize": "Generate answer"
+      },
+      "tool": {
+        "failed": "No valid result",
+        "empty": "No records found",
+        "evidenceCount": "Found {count} evidence items",
+        "returned": "Result returned"
+      },
+      "workingOn": "{name} is working",
+      "activeStage": "In progress: {label}",
+      "accepted": "Accepted",
+      "waitingResponse": "Waiting for response",
+      "intents": {
+        "general": "General Q&A",
+        "clarify": "More information needed",
+        "execute": "Business query",
+        "knowledge": "Knowledge retrieval",
+        "mixed": "Combined query",
+        "identified": "Identified"
+      },
+      "verifiedSummary": "{verified} / {total} verified",
+      "statuses": {
+        "running": "In progress",
+        "completed": "Completed",
+        "partial": "Partially completed",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "pending": "Waiting",
+        "cancelled": "Cancelled",
+        "stopped": "Stopped",
+        "unfinished": "Incomplete",
+        "waiting": "Waiting"
+      },
+      "toolLabel": "Tools"
+    },
+    "memory": {
+      "title": "Organizational memory",
+      "hint": "Only confirmed memories are used in answers; candidate memories take effect after confirmation.",
+      "register": "Register memory",
+      "scopePlaceholder": "Scope",
+      "statusPlaceholder": "Status",
+      "searchPlaceholder": "Search title / content",
+      "scopes": {
+        "personal": "Personal",
+        "dept": "Department",
+        "org": "Organization"
+      },
+      "statuses": {
+        "candidate": "Candidate",
+        "active": "Confirmed",
+        "stale": "Needs re-confirmation",
+        "revoked": "Revoked",
+        "expired": "Expired",
+        "superseded": "Superseded",
+        "rejected": "Rejected"
+      },
+      "kinds": {
+        "episodic": "Episodic",
+        "semantic": "Semantic",
+        "procedural": "Procedural"
+      },
+      "trust": {
+        "model_candidate": "Model candidate",
+        "rule_derived": "Rule-derived",
+        "user_confirmed": "User confirmed",
+        "admin_confirmed": "Admin confirmed"
+      },
+      "form": {
+        "content": "Content",
+        "kind": "Kind",
+        "scope": "Scope",
+        "title": "Title",
+        "contentRequired": "Please enter memory content"
+      },
+      "columns": {
+        "title": "Title",
+        "kind": "Kind",
+        "scope": "Scope",
+        "status": "Status",
+        "trust": "Trust",
+        "source": "Source",
+        "version": "Version",
+        "citations": "Citations",
+        "updated": "Updated",
+        "actions": "Actions"
+      },
+      "source": {
+        "manual": "Manual",
+        "expired": "Source expired"
+      },
+      "dialogs": {
+        "create": "Register candidate memory",
+        "edit": "Correct memory"
+      },
+      "messages": {
+        "contentRequired": "Please enter memory content",
+        "updated": "Memory updated; re-confirmation is required before it takes effect",
+        "created": "Registered as candidate memory; it will be used after confirmation",
+        "confirmed": "Memory confirmed",
+        "revokeConfirm": "Revoke “{title}”? It will no longer be used in answers.",
+        "revokeTitle": "Revoke memory",
+        "revoked": "Memory revoked",
+        "deleteConfirm": "Delete “{title}”?",
+        "deleteTitle": "Delete memory",
+        "deleted": "Memory deleted"
+      },
+      "actions": {
+        "confirm": "Confirm",
+        "edit": "Correct",
+        "revoke": "Revoke",
+        "delete": "Delete"
+      }
+    },
+    "errors": {
+      "createSession": "Failed to create session",
+      "sessionNotFound": "Session not found",
+      "sessionOtherEntry": "This session belongs to another AI entry; please continue from that entry",
+      "setupFailed": "Failed to prepare the session. Please retry.",
+      "disconnectedPartial": "Connection interrupted; the answer may be incomplete. Please retry.",
+      "disconnected": "Connection interrupted. Please retry.",
+      "requestFailed": "Request failed. Please retry later.",
+      "stopped": "Generation stopped",
+      "sseCorrupt": "Corrupted stream data. Please retry.",
+      "sseFormat": "Malformed stream event. Please retry.",
+      "unknown": "Unknown error",
+      "requestStatus": "Request failed ({status})",
+      "noStream": "No streaming response received. Check your connection and retry.",
+      "browserNoStream": "Browser does not support streaming responses"
+    },
+    "suggestions": {
+      "page_contract": {
+        "label": "Contract overview",
+        "prompt": "Summarize the business contract progress for the current assessment period on this page and point out anomalies I need to handle."
+      },
+      "page_index": {
+        "label": "Metric definitions",
+        "prompt": "Find relevant metrics in the metric library and explain their definitions and applicable departments."
+      },
+      "page_metric_recommend": {
+        "label": "Metric recommendations",
+        "prompt": "Recommend suitable performance metrics for my department and explain the basis."
+      },
+      "page_inbox": {
+        "label": "To-do priorities",
+        "prompt": "Sort my to-dos by priority and identify which carry overdue risk."
+      },
+      "todo": {
+        "label": "My to-dos",
+        "prompt": "What are my to-dos? List them by priority and flag any overdue risks."
+      },
+      "contract": {
+        "label": "Contract progress",
+        "prompt": "How is the approval and signing progress of this quarter's business contracts?"
+      },
+      "index": {
+        "label": "Find metrics",
+        "prompt": "Find business contract related metrics in the metric library."
+      },
+      "summary": {
+        "label": "Performance summary",
+        "prompt": "What are the performance summary scores of each department in this period?"
+      },
+      "strategy": {
+        "label": "Strategy tracking",
+        "prompt": "What is the quarterly tracking progress of the current strategy themes?"
+      },
+      "knowledge": {
+        "label": "Policies",
+        "prompt": "What is the approval process in the business contract management policy?"
+      }
+    }
+  },
   "modelRouting": {
     "effective": "Effective models",
     "purposes": {
@@ -850,8 +1267,7 @@
     "edit": "Edit mapping",
     "loadFailed": "Could not load organization mapping",
     "retry": "Retry",
-    "identities": "Identity matching",
-    "identityPlaceholder": "Bound employee number or verified Feishu Open ID",
+    "selectUser": "Select a user (search by name or employee ID)",
     "needsReview": "{count} items need review. Unmatched, ambiguous, or conflicting identities receive no automatic grant.",
     "blocked": "Resolve department matches and duplicates before syncing.",
     "added": "New grants ({count})",
@@ -2258,7 +2674,64 @@
       "saveConfirmTitle": "Confirm changes",
       "saveConfirmIntro": "The following {count} field permissions will be updated:",
       "saveConfirmMore": "…and {count} more",
-      "unconfigured": "Not configured"
+      "unconfigured": "Not configured",
+      "objects": {
+        "contract_target": "Contract target setting",
+        "self_evaluation": "Indicator self-evaluation",
+        "score_review": "Score review",
+        "data_collection": "Data collection",
+        "perf_summary": "Performance summary"
+      },
+      "fields": {
+        "indexName": "Metric name",
+        "indexType": "Metric type",
+        "attribute": "Metric attribute",
+        "dataSourceDept": "Data source",
+        "measureDim": "Measurement dimension",
+        "yearTarget": "Annual target",
+        "weight": "Weight",
+        "scoreCeiling": "Score cap",
+        "itemScore": "Item score",
+        "weightedScore": "Weighted score",
+        "actualValue": "Actual value",
+        "progressGrade": "Progress rating",
+        "selfEvalDesc": "Self-evaluation note",
+        "attachments": "Attachments",
+        "initialScore": "Initial review score",
+        "finalScore": "Final score",
+        "reviewComment": "Review comment",
+        "demandName": "Data demand",
+        "demandDesc": "Demand description",
+        "dataSource": "Data source",
+        "supportIndices": "Supported indicators",
+        "provideDept": "Providing department",
+        "owner": "Owner",
+        "status": "Status",
+        "updateNotes": "Update notes",
+        "dataAttachments": "Data attachments",
+        "dataLinks": "Data links",
+        "remark": "Remarks",
+        "feedback": "Operations feedback",
+        "deptName": "Department",
+        "deptHead": "Assessee",
+        "compositeScore": "Composite score",
+        "ranking": "Ranking",
+        "specialNote": "Special notes"
+      },
+      "roles": {
+        "dept_head": "Assessee / Contract Party B",
+        "editor": "Assistant editor",
+        "emt": "EMT supervisor",
+        "coo": "COO",
+        "ceo": "CEO",
+        "president_office_ops": "President's office operations",
+        "data_provider": "Data provider",
+        "hrbp": "HRBP role",
+        "contract_party_a": "Contract Party A",
+        "index_collab": "Indicator collaborator",
+        "finance": "Finance role",
+        "strategy_admin": "Strategy administrator"
+      }
     },
     "fieldLevel": {
       "hidden": "Hidden",
@@ -2569,9 +3042,9 @@
         "draft": "Draft",
         "pending_review": "Pending initial review",
         "pending_emt": "Pending EMT approval",
-        "pending_coo": "Pending COO approval",
-        "pending_ceo": "Pending CEO approval",
-        "ceo_approved": "Approved by CEO",
+        "pending_coo": "Pending COO final review",
+        "pending_ceo": "Pending final review",
+        "ceo_approved": "Approved by COO",
         "rejected": "Rejected"
       },
       "signStatus": {
@@ -2590,6 +3063,8 @@
         "signStatusAll": "All signature statuses",
         "dept": "Department",
         "deptAll": "All departments",
+        "deptType": "Department type",
+        "deptTypeAll": "All department types",
         "partyA": "Signing Party A",
         "partyAAll": "All Party A",
         "partyB": "Signing Party B",
@@ -2708,6 +3183,10 @@
       "semanticTitle": "AI semantic review (advisory only)",
       "backToEdit": "Back to edit",
       "blockingDisable": "Blocking issues must be fixed before submitting",
+      "revisionCheck": "Review previous feedback",
+      "revisionHint": "Check each request against your saved changes. Return to edit if anything is missing.",
+      "revisionSubmit": "Confirm changes and resubmit",
+      "revisionFallback": "Previous feedback: {comment} Please confirm you saved the requested changes.",
       "proceedSubmit": "Submit anyway",
       "overall": {
         "pass": "All passed",
@@ -2849,7 +3328,6 @@
         "reviewOpinion": "Initial review comment",
         "emtOpinion": "EMT-in-charge comment",
         "cooOpinion": "COO comment",
-        "ceoOpinion": "CEO comment",
         "operation": "Actions",
         "source": "Source",
         "excessScore": "Excess score",
@@ -2862,9 +3340,13 @@
       "statusReadOnly": "Current status: {status}. This contract is read-only.",
       "fromStrategy": "Sync strategy targets",
       "partyB": "Party B (department head)",
-      "rejectNoticeTitle": "Approval rejected",
-      "rejectNoticeTag": "Pending revision",
-      "rejectNoticeHint": "A rejected contract can be edited and saved as a draft without 409 errors; Party B must resubmit it for approval.",
+      "translate": "Translate to English",
+      "hideTranslation": "Hide translation",
+      "translationNote": "AI translation · Original text prevails",
+      "translationFailed": "Translation unavailable. Check the original or refresh and retry.",
+      "rejectNoticeTitle": "Rejection feedback",
+      "rejectNoticeEmpty": "The reviewer left no comments.",
+      "rejectNoticeHint": "Save the revised draft. Party B can then resubmit it for approval.",
       "rejectRole": {
         "partyB": "Party B",
         "ops": "President's Office Ops",
@@ -2953,10 +3435,11 @@
       "chain": {
         "review": "Presidential Office review",
         "emt": "EMT",
+        "cooSubmit": "Ops submit to COO",
         "coo": "COO",
         "ceo": "CEO"
       },
-      "listTitle": "Contracts awaiting approval",
+      "listTitle": "Contracts pending approval",
       "filterPeriod": "Period",
       "filterStatus": "Approval status",
       "filterKeyword": "Search department / Party B",
@@ -2969,7 +3452,7 @@
         "ops": "Pending ops review",
         "opsHint": "President's Office review",
         "ready": "Ready for COO",
-        "readyHint": "Buffer pool · batch submit",
+        "readyHint": "Buffer pool · batch-submit when ready",
         "coo": "Pending COO",
         "cooHint": "Reject returns to ops",
         "pendingBackend": "Pending backend"
@@ -2984,7 +3467,7 @@
       "batch": {
         "submit": "Batch submit to COO",
         "selected": "{count} selected",
-        "success": "{count} contracts submitted to COO",
+        "success": "{count} contracts batch-submitted to COO final review",
         "partial": "{ok} submitted, {failed} failed"
       },
       "stepper": {
@@ -2996,8 +3479,8 @@
       },
       "detailPartyB": "Party B",
       "targetCount": "{count} targets",
-      "editableHint": "You are at the current approval node: per-target comments and weight/cap adjustments are available (inline field edits and delete await backend).",
-      "readonlyHint": "Read-only preview",
+      "editableHint": "You are at the current approval node: edit unlocked fields, delete non-strategy targets and add per-target comments.",
+      "readonlyHint": "Read-only view",
       "diffTitle": "Previous node change summary",
       "diffAction": "Comment",
       "diffAdjust": "Adjustment {item}:",
@@ -3008,19 +3491,19 @@
       "diffDeleted": "{name} (deleted)",
       "localDiffTitle": "{count} local changes in this node",
       "strategyNotDeletable": "Strategy targets cannot be deleted",
-      "aiTitle": "Zhiyue · Contract quality pre-check",
+      "aiTitle": "Zhiyue · Contract quality pre-check brief",
       "aiWeightOk": "✓ Hard check passed",
-      "aiWeightBad": "⚠ Weight mismatch",
-      "aiStructure": "Structure & weight: all four target groups present, total weight {weight}% (red line 100%).",
-      "aiManual": "{count} manually added non-library targets found; verify definitions carefully.",
-      "aiLibrary": "All targets come from the standard library or strategy.",
+      "aiWeightBad": "✕ Weight mismatch",
+      "aiStructure": "Structure & weight: all four groups present, total weight {weight}% (hard check passed).",
+      "aiManual": "Contains {count} manually added non-library items; focus on definitions and data sources.",
+      "aiLibrary": "All items come from the standard library; definitions are consistent and non-duplicated.",
       "decisionWeight": "Current total weight",
       "decisionModified": "{count} items modified in this node",
       "noAddHint": "Reject to Party B if a new target is needed",
-      "weightMust100": "Total weight must be 100%, currently {total}%",
-      "passEmt": "Approve → ops review",
-      "passOps": "Initial review passed → submit to COO",
-      "passCoo": "COO approved → pending signing",
+      "weightMust100": "Total weight must equal 100% before approval",
+      "passEmt": "Approve → move to ops initial review",
+      "passOps": "Approve initial review → save to COO buffer",
+      "passCoo": "Approve final review → move to signing",
       "rejectToB": "Reject to Party B",
       "rejectToOps": "Reject to President's Office",
       "emptyRejected": "No rejected contracts",
@@ -3032,11 +3515,11 @@
       "detailEmt": "Responsible EMT",
       "detailWeight": "Total weight",
       "emptyList": "No contracts awaiting approval",
-      "emptyDetail": "Select a contract on the left to view details",
+      "emptyDetail": "Select a contract on the left to review",
       "targetsTitle": "Indicator detail",
       "emptyTargets": "No targets in this contract",
       "commentTitle": "Approval comment",
-      "commentPlaceholder": "Enter approval comment (required for rejection)",
+      "commentPlaceholder": "Enter approval comment (required for rejection)...",
       "approve": "Approve",
       "reject": "Reject",
       "timelineTitle": "Approval history",
@@ -3057,7 +3540,7 @@
       "approveConfirm": "Approve at \"{node}\"?",
       "approveSuccess": "Approved",
       "rejectSuccess": "Rejected",
-      "rejectCommentRequired": "A rejection reason is required",
+      "rejectCommentRequired": "Rejection reason is required",
       "actionFailed": "Action failed, please retry",
       "node": {
         "submit": "Submit",
@@ -3080,13 +3563,112 @@
       "modeAll": "All in flight",
       "emptyTodo": "No contracts are waiting for your approval",
       "notAssignee": "This node is handled by \"{node}\"; you have no to-do for it",
+      "bufferHint": "Initial review is complete. Select this contract in the \"Ready for COO\" tab and submit it to COO.",
       "submitCountLabel": "Submission round",
       "detailSubmittedAt": "Last submitted",
       "rejectReason": "Rejection reason",
       "recordCount": "{count} records",
       "signPartyA": "Party A signs",
       "signPartyB": "Party B signs",
-      "capScoreDefault": "100 pts"
+      "capScoreDefault": "100 pts",
+      "page": {
+        "collapse": "Collapse",
+        "expandList": "Expand list",
+        "collapseList": "Collapse list",
+        "total": "{count} contracts",
+        "selectAll": "Select all",
+        "batchSubmit": "Batch submit to COO ({count})",
+        "batchEmpty": "Select at least one initial-reviewed contract first",
+        "periodAll": "All periods",
+        "countShort": "{count} items"
+      },
+      "status": {
+        "pending_emt": "Pending EMT approval",
+        "pending_ops": "Pending ops initial review",
+        "ready_coo": "Ready for COO submission",
+        "pending_coo": "Pending COO final review",
+        "approved": "Final approved",
+        "rejected": "Rejected to Party B"
+      },
+      "cols": {
+        "name": "Indicator name",
+        "formula": "Definition & formula",
+        "source": "Source",
+        "attribute": "Indicator attribute",
+        "target": "Target",
+        "weight": "Weight (%)",
+        "capScore": "Score cap",
+        "excessScore": "Excess score",
+        "dataSource": "Data source",
+        "operation": "Actions"
+      },
+      "addManual": "Add non-library indicator",
+      "addLibrary": "Select library indicator",
+      "weightIncomplete": "Please fill in weights for all indicators",
+      "capInvalid": "Score cap must be between 0 and 150",
+      "diffAdded": "Added indicator “{name}”",
+      "groupHints": {
+        "strategy": "Auto-filled from strategy · name locked and non-deletable; weight and definition editable",
+        "finance": "Edit target, weight or delete inline",
+        "business": "Check definitions and data sources for manually added non-library items",
+        "team": "Organizational capability and talent pipeline items"
+      },
+      "sources": {
+        "strategy": "Strategy auto-filled",
+        "library": "Standard library",
+        "manual": "Manual (non-library)",
+        "ai": "AI suggestion (non-library)"
+      },
+      "row": {
+        "nameLocked": "Name locked",
+        "edited": "Modified in this node",
+        "added": "Added in this node",
+        "notePrefix": "Comment: ",
+        "notDeletable": "Cannot delete",
+        "readonly": "Read only",
+        "opinion": "Comment",
+        "delete": "Delete"
+      },
+      "assist": {
+        "prevChange": "Previous node: ",
+        "prevHas": "{count} changes/deletions",
+        "prevNone": "No target changes",
+        "precheck": "Zhiyue pre-check: ",
+        "precheckOk": "✓ Hard check passed",
+        "precheckBad": "✕ Weight mismatch",
+        "manualCount": "{count} manual non-library items",
+        "libraryOnly": "All standard library items",
+        "expand": "Expand details / AI brief ▼",
+        "collapse": "Collapse summary ▲",
+        "checkStructureBad": "Structure & weight: total weight {weight}% (must equal 100%)."
+      },
+      "rule": {
+        "title": "Contract rule review report",
+        "weightOk": "✓ Total weight hard check passed (100%)",
+        "weightBad": "✕ Total weight invalid (currently {total}%, must be 100%)",
+        "strategyOk": "✓ Strategy targets present with names locked",
+        "strategyBad": "✕ Missing strategy targets",
+        "nonLibHint": "Note: this contract contains {count} manually added non-library items; approvers should verify calculation definitions and data sources.",
+        "ok": "Got it"
+      },
+      "itemNote": {
+        "title": "Item comment · {name}",
+        "placeholder": "Enter specific review comments, definition questions or change notes for this target...",
+        "save": "Save comment",
+        "saved": "Item comment saved"
+      },
+      "decision": {
+        "weightLabel": "Total weight: ",
+        "weightMust": "Must equal 100%",
+        "editedCount": "{count} items changed in this node"
+      },
+      "toasts": {
+        "approvedEmt": "Approved “{dept}”; moved to President's Office initial review",
+        "approvedOps": "“{dept}” saved to the “Ready for COO” buffer",
+        "approvedCoo": "“{dept}” approved by COO; moved to contract signing",
+        "rejectedToOps": "“{dept}” rejected back to President's Office for re-check",
+        "rejectedToB": "“{dept}” rejected back to Party B for revision"
+      }
     },
     "pendingSign": {
       "dept": "Department",
@@ -3099,6 +3681,7 @@
       "updatedAt": "Updated at",
       "overviewTitle": "Signing overview",
       "overview": {
+        "mine": "Awaiting my signature",
         "init": "Awaiting ops initiation",
         "pendingB": "Awaiting Party B",
         "pendingA": "Awaiting Party A",
@@ -3121,6 +3704,12 @@
       "initiateConfirm": "Initiate signature for the contract of {dept}? Party B signs first.",
       "initiateSuccess": "Signature initiated, waiting for Party B",
       "initiateFailed": "Failed to initiate signature, please retry",
+      "initiateAll": "Initiate all signings",
+      "initiateAllConfirm": "Initiate signing for all {count} contract(s) in the current filter? Party B signs first.",
+      "initiateAllSuccess": "Initiated signing for {count} contract(s)",
+      "initiateAllPartial": "Initiated {ok}, {failed} failed",
+      "initiateAllFailed": "Failed to initiate signings, please retry",
+      "initiateAllEmpty": "No contracts waiting to initiate in the current filter",
       "reject": "Reject",
       "rejectTitle": "{party} rejects",
       "rejectHint": "Rejecting the contract of {dept} returns it to the President's Office operations for modification and re-approval.",

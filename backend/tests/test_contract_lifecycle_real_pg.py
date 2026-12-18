@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from app.modules.perf.contract.contract_schema import (
     ContractQueryParam,
     ContractRemindBatchSchema,
     ContractRemindSchema,
+    ContractSignInitiateBatchSchema,
     ContractSignInitiateSchema,
     ContractSignRejectSchema,
     ContractSignSchema,
@@ -43,6 +45,7 @@ from app.modules.perf.contract.model import ContractModel, ContractTargetModel, 
 from app.modules.perf.contract.workflow_adapter import _sink_manual_targets
 from app.modules.perf.inbox.service import InboxService
 from app.modules.perf.index.model import IndexChangeModel
+from app.modules.perf.org_mapping.model import PeriodOrgMappingModel
 from tests.contract_real_identities import RealActors, RealIdentityUnavailable, opened_real_db
 
 pytestmark = [
@@ -413,6 +416,92 @@ async def test_sign_rejection_returns_to_approval(real_db) -> None:
     signed = await ContractService(party_a, db).sign(ContractSignSchema(contract_id=detail.id, party="a"))
     assert signed.sign_status == "both_signed" and signed.version_no == 1
     assert [(record.party, record.action) for record in signed.sign_records] == [("b", "sign_b"), ("a", "sign_a")]
+
+
+async def test_sign_initiate_batch_by_filter() -> None:
+    """一键发起签约：按筛选范围批量推进待发起合约，单份失败不影响其他合约。"""
+    async with opened_real_db(dept_name="AI创新中心") as (db, actors):
+        head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
+        ops = actors.auth("president_office_ops")
+        used = select(ContractModel.dept_id).where(ContractModel.period_id == actors.period_id)
+        free_depts = (
+            await db.scalars(
+                select(PeriodOrgMappingModel.dept_id)
+                .where(
+                    PeriodOrgMappingModel.period_id == actors.period_id,
+                    PeriodOrgMappingModel.dept_id.not_in(used),
+                )
+                .order_by(PeriodOrgMappingModel.dept_id)
+                .limit(2)
+            )
+        ).all()
+        assert len(free_depts) == 2
+        ok_dept_id, bad_dept_id = free_depts
+
+        ok = ContractModel(
+            period_id=actors.period_id,
+            dept_id=ok_dept_id,
+            dept_name="一键发起签约部门",
+            approval_status="ceo_approved",
+            sign_status="unsigned",
+            submit_count=1,
+            party_a_id=actors.users["contract_party_a"][0],
+            party_a_name=actors.users["contract_party_a"][1],
+            party_b_id=actors.users["dept_head"][0],
+            party_b_name=actors.users["dept_head"][1],
+        )
+        db.add(ok)
+        await db.flush()
+        db.add(
+            ContractTargetModel(
+                contract_id=ok.id,
+                seq=1,
+                source="manual",
+                index_name="一键发起签约指标",
+                index_type="业务指标",
+                measure_dimension="维度",
+                annual_target="100%",
+                weight=Decimal("100"),
+            )
+        )
+        # 缺签约方的待发起合约：验证单份失败不影响其他合约
+        bad = ContractModel(
+            period_id=actors.period_id,
+            dept_id=bad_dept_id,
+            dept_name="一键发起异常合约",
+            approval_status="ceo_approved",
+            sign_status="unsigned",
+            submit_count=1,
+        )
+        db.add(bad)
+        await db.flush()
+
+        # 仅总裁办运营/管理员可一键发起
+        with pytest.raises(CustomException) as forbidden:
+            await ContractService(head, db).initiate_sign_batch(
+                ContractSignInitiateBatchSchema(period_id=actors.period_id)
+            )
+        assert forbidden.value.code == RET.FORBIDDEN.code
+
+        # 筛选不匹配：不发起
+        empty = await ContractService(ops, db).initiate_sign_batch(
+            ContractSignInitiateBatchSchema(period_id=actors.period_id, dept_id=99999999)
+        )
+        assert empty.initiated == [] and empty.failed == []
+        assert (await ContractService(ops, db).detail(ok.id)).sign_status == "unsigned"
+
+        result = await ContractService(ops, db).initiate_sign_batch(
+            ContractSignInitiateBatchSchema(period_id=actors.period_id)
+        )
+        assert ok.id in result.initiated
+        assert any(item["contract_id"] == bad.id for item in result.failed)
+        assert (await ContractService(ops, db).detail(ok.id)).sign_status == "sign_initiated"
+
+        # 已发起的合约不会被重复处理
+        again = await ContractService(ops, db).initiate_sign_batch(
+            ContractSignInitiateBatchSchema(period_id=actors.period_id)
+        )
+        assert ok.id not in again.initiated
 
 
 async def test_publish_rejects_unconfirmed_contract_chain(real_db) -> None:

@@ -230,7 +230,7 @@ const groupedSessions = computed<SessionGroup[]>(() => {
   const search = keyword.value.trim().toLowerCase();
   const filtered = search
     ? assistantSessions.value.filter((item) =>
-        (item.title || "未命名会话").toLowerCase().includes(search)
+        (item.title || t("module_ai.agent.untitled")).toLowerCase().includes(search)
       )
     : assistantSessions.value;
   if (!filtered.length) return [];

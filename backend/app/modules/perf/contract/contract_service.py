@@ -11,7 +11,7 @@
    任一签约方拒签则置 `sign_rejected` 并退回 `rejected` 重新审批。驳回后原单据可重新保存
    并重提（`submit_count + 1`），流程从初审重新开始。
 2. **权重不变式（G6 修复点）**：
-   - 目标页保存草稿时，若所有目标都已填权重，则合计必须 = 100（存在未填权重时允许存草稿）；
+   - 整表保存草稿时（财务、人力分段保存除外），若所有目标都已填权重，则合计必须 = 100（存在未填权重时允许存草稿）；
    - 提交/重提时必须 = 100（复刻 `validateSubmitRequirements`）；
    - 初审通过时（含目标调整后）必须 = 100 —— 源系统此处**没有**校验，可写出 105% 的合约，
      按看板 §6.4 G6 补齐，调整后不合法直接拒绝。
@@ -38,6 +38,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -79,11 +80,10 @@ from app.modules.perf.constants import (
     AUDIT_TYPE_SIGN,
     AUDIT_TYPE_SUBMIT,
     AUDIT_TYPE_UPDATE,
-    ALL_INDEX_TYPES,
-    ORG_INDEX_TYPES,
     INDEX_TYPE_FINANCE,
     INDEX_TYPE_STRATEGY,
     INDEX_TYPE_TEAM,
+    INDEX_TYPE_TEAM_LEGACY,
     MODULE_CONTRACT,
     NODE_CEO,
     NODE_COO,
@@ -91,6 +91,7 @@ from app.modules.perf.constants import (
     NODE_EMT,
     NODE_REVIEW,
     OBJECT_CONTRACT_TARGET,
+    ORG_INDEX_TYPES,
     ROLE_CEO,
     ROLE_CONTRACT_PARTY_A,
     ROLE_COO,
@@ -108,10 +109,9 @@ from app.modules.perf.index.model import IndexLibraryModel
 from app.modules.perf.index.schema import IndexQueryParam
 from app.modules.perf.org.field_perm_service import assert_editable_fields, effective_field_permissions, mask_hidden_fields
 from app.modules.perf.org.model import DeptProfileModel
-from app.modules.perf.org_mapping.model import PeriodOrgMappingModel
-from app.modules.perf.org_mapping.schema import MappingRow
 from app.modules.perf.org.scope import department_authorization, get_user_role_codes, period_dept_scope_filter, resolve_scope_dept_ids, roles_for_department, writable_index_types
 from app.modules.perf.org_mapping.model import PeriodOrgMappingModel, PeriodRoleGrantModel
+from app.modules.perf.org_mapping.schema import MappingRow
 from app.modules.perf.period.model import PeriodModel
 from app.modules.perf.strategy.model import StrategyL2Model
 from app.modules.perf.strategy.strategy_service import contract_strategy_rows
@@ -147,6 +147,8 @@ from .contract_schema import (
     ContractRemindSchema,
     ContractSignedOutSchema,
     ContractSignedTargetOutSchema,
+    ContractSignInitiateBatchOutSchema,
+    ContractSignInitiateBatchSchema,
     ContractSignInitiateSchema,
     ContractSignRecordOutSchema,
     ContractSignRejectSchema,
@@ -196,6 +198,10 @@ STATUS_NODE: dict[str, str] = {
     STATUS_PENDING_COO: NODE_COO,
     STATUS_PENDING_CEO: NODE_CEO,
 }
+# 无进行中实例的历史在途合约按状态回落到业务节点（与前端 CONTRACT_STATUS_NODE 同口径）
+LEGACY_NODE_STATUSES: dict[str, str] = {
+    node: status for status, node in STATUS_NODE.items()
+}
 NODE_LABEL: dict[str, str] = {
     NODE_REVIEW: "总裁办运营初审",
     NODE_EMT: "EMT 审批",
@@ -211,6 +217,9 @@ ENGINE_NODE_TO_BUSINESS: dict[str, str] = {
     "emt_review": NODE_EMT,
     "coo_submit": NODE_COO_SUBMIT,
     "coo_review": NODE_COO,
+}
+BUSINESS_NODE_TO_ENGINE: dict[str, str] = {
+    business: engine for engine, business in ENGINE_NODE_TO_BUSINESS.items()
 }
 # 审批节点 → 该节点唯一可写的逐条意见列（其他列由服务端拒绝，防越权改写他人意见）
 NODE_OPINION_FIELD: dict[str, str] = {
@@ -377,6 +386,17 @@ def _excess_score(weight: Decimal | None, cap_score: Decimal | None) -> Decimal 
     return (weight * (cap_score - DEFAULT_CAP_SCORE) / WEIGHT_TARGET).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def missing_index_types(org_type: str, present: set[str | None]) -> list[str]:
+    """按组织类型检查必备分类，团队管理新旧名称计作同一类。旧组织无映射时沿用原校验。"""
+    required = ORG_INDEX_TYPES.get(org_type, frozenset())
+    if INDEX_TYPE_TEAM_LEGACY in present:
+        present = present | {INDEX_TYPE_TEAM}
+    return [
+        kind for kind in ALL_INDEX_TYPES
+        if kind != INDEX_TYPE_TEAM_LEGACY and kind in required and kind not in present
+    ]
+
+
 def _team_weight_total(targets: list[ContractTargetModel]) -> Decimal:
     """团队管理指标权重合计（含旧名兼容）；底限型/红黑榜不占权重。"""
     return sum(
@@ -423,9 +443,16 @@ class ContractService:
 
     async def _visible_types(self, dept_id: int, period_id: int | None) -> frozenset[str]:
         org_type = await self._org_type(dept_id, period_id)
-        if await self._finance_only():
-            return frozenset({INDEX_TYPE_FINANCE}) if org_type == "经营体" else frozenset()
-        return ORG_INDEX_TYPES.get(org_type, frozenset(ALL_INDEX_TYPES))
+        applicable = ORG_INDEX_TYPES.get(org_type, frozenset(ALL_INDEX_TYPES))
+        section = await self._section_detail_types(dept_id, period_id)
+        return applicable if section is None else applicable & section
+
+    async def _section_detail_types(self, dept_id: int, period_id: int | None) -> frozenset[str] | None:
+        """财务、人力只读写本人负责的明细，其他身份沿用原有可见范围。"""
+        types = await self._index_write_types(dept_id, period_id)
+        if types and types & (CONTRACT_SECTION_TYPES["finance"] | CONTRACT_SECTION_TYPES["hrbp"]):
+            return types
+        return None
 
     # ==================== 查询：列表 / 详情 / 选项 ====================
 
@@ -478,8 +505,8 @@ class ContractService:
                 failed.append({"contract_id": contract_id, "msg": exc.msg})
         return ContractBatchSubmitOutSchema(submitted=submitted, failed=failed)
 
-    def _coo_submit_contract_ids(self):
-        """有进行中实例、且当前待办节点为 coo_submit 的合约ID子查询。"""
+    def _pending_node_contract_ids(self, node_key: str):
+        """有进行中实例、且当前待办节点为指定引擎节点的合约ID子查询。"""
         return (
             select(ApprovalInstanceModel.biz_id)
             .select_from(ApprovalInstanceModel)
@@ -491,9 +518,13 @@ class ContractService:
                 ApprovalInstanceModel.is_deleted.is_(False),  # noqa: E712
                 WorkflowTaskModel.status == TASK_PENDING,
                 WorkflowTaskModel.is_deleted.is_(False),  # noqa: E712
-                ApprovalNodeModel.node_key == NODE_COO_SUBMIT,
+                ApprovalNodeModel.node_key == node_key,
             )
         )
+
+    def _coo_submit_contract_ids(self):
+        """已初审待提交 COO 缓冲池（当前待办节点为 coo_submit）的合约ID子查询。"""
+        return self._pending_node_contract_ids(NODE_COO_SUBMIT)
 
     async def pending_sign(self, page_no: int, page_size: int, search: ContractPendingSignQueryParam) -> PageResultSchema[ContractOutSchema]:
         """签约列表：按签约状态区分「待发起」「待乙方签」「待甲方签」「已拒签」「已归档生效」。
@@ -744,7 +775,7 @@ class ContractService:
             raise CustomException(msg="请选择考核部门与考核周期", code=RET.PARAMERR.code)
         await self._assert_dept_readable(dept_id, period_id)
 
-        dept = await self._get_dept(dept_id)
+        await self._get_dept(dept_id)
         period = await self._get_period(period_id)
         if contract is None:
             contract = await self._find_contract(dept_id=dept_id, period_id=period_id)
@@ -769,8 +800,10 @@ class ContractService:
             option.dept_type = await self._org_type(dept_id, period_id)
         can_submit_section = can_edit and not can_submit and bool(await self._section_keys(dept_id, period_id))
         if contract is not None:
-            detail = await self._to_detail(contract)
+            targets = await self._targets(contract.id)
+            detail = await self._to_detail(contract, targets)
             return ContractTargetSheetOutSchema(
+                index_type_counts=Counter(row.index_type for row in targets if row.index_type),
                 contract=detail,
                 targets=detail.targets,
                 field_permissions=field_permissions,
@@ -779,7 +812,7 @@ class ContractService:
                 can_submit=can_submit,
                 can_submit_section=can_submit_section,
                 section_ready=ready,
-            visible_index_types=sorted(visible),
+                visible_index_types=sorted(visible),
                 dept=option,
                 period=self._period_option(period),
             )
@@ -830,8 +863,9 @@ class ContractService:
                 version_no=contract.version_no,
                 snapshot_origin="live",
             )
-        if await self._finance_only():
-            out.targets = [target for target in out.targets if target.index_type == INDEX_TYPE_FINANCE]
+        section = await self._section_detail_types(contract.dept_id, contract.period_id)
+        if section is not None:
+            out.targets = [target for target in out.targets if target.index_type in section]
         out.targets = [mask_hidden_fields(target, levels, TARGET_FIELD_ALIASES) for target in out.targets]
         return out
 
@@ -855,9 +889,10 @@ class ContractService:
         ).scalars().all()
         levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         snapshots = [self._masked_snapshot(row.snapshot, levels) for row in rows]
-        if await self._finance_only():
+        section = await self._section_detail_types(contract.dept_id, contract.period_id)
+        if section is not None:
             for snapshot in snapshots:
-                snapshot["targets"] = [t for t in snapshot["targets"] if t.get("index_type") == INDEX_TYPE_FINANCE]
+                snapshot["targets"] = [t for t in snapshot["targets"] if t.get("index_type") in section]
         # rows 为新→旧；同一轮遍历中当前行的“上一版本”是它后面最近的一条带旧版本号记录
         result: list[ContractVersionOutSchema] = []
         for index, row in enumerate(rows):
@@ -1146,7 +1181,7 @@ class ContractService:
 
         - 写入前锁合约行（并发保存/提交串行化），新建时用嵌套事务兜住 dept+period 唯一键竞争；
         - 战略指标按部门战略承接自动带入并去重，再整表同步（同一次保存内不会产生重复行）；
-        - G6 第一道闸：所有目标都已填权重时合计必须 = 100；存在未填权重则允许存草稿。
+        - G6 第一道闸：整表保存时，若所有目标都已填权重，合计必须 = 100；存在未填权重则允许存草稿。
         """
         dept = await self._get_dept(data.dept_id)
         period = await self._get_period(data.period_id)
@@ -1218,6 +1253,8 @@ class ContractService:
         targets = await self._targets(contract.id)
         for key in sorted(sections):
             self._check_section_ready(targets, key)
+            if key == "hrbp":
+                self._check_team_weight(targets)
             setattr(contract, f"{key}_ready", True)
         contract.updated_id = self._user_id()
         await self.db.flush()
@@ -1291,6 +1328,13 @@ class ContractService:
             raise CustomException(msg="提交审批需由被考核人办理", code=RET.FORBIDDEN.code)
         if contract.party_b_id != self._user_id():
             raise CustomException(msg="仅被考核人本人可提交经营合约审批", code=RET.FORBIDDEN.code)
+        org_type = await self._org_type(contract.dept_id, contract.period_id)
+        missing = missing_index_types(org_type, {row.index_type for row in targets})
+        if missing:
+            raise CustomException(
+                msg=f"指标类型不完整（{org_type}），缺少：{'、'.join(missing)}",
+                code=RET.PARAMERR.code,
+            )
         # 流程必须已发布且等于已确认的四级审批链，避免运行未确认规则
         await require_contract_workflow(self.db)
 
@@ -1385,10 +1429,18 @@ class ContractService:
         before = self._contract_snapshot(contract)
         opinions = await self._apply_opinions(contract=contract, node=node, items=data.opinions or [])
         adjustments = await self._apply_adjustments(contract=contract, node=node, items=data.adjustments or [])
-        target_diffs = await self._apply_target_edits(
+        target_diffs = await self._apply_target_adds(
             contract=contract,
-            items=data.target_edits,
-            delete_ids=data.target_deletes,
+            node=node,
+            items=data.target_adds,
+        )
+        target_diffs.extend(
+            await self._apply_target_edits(
+                contract=contract,
+                node=node,
+                items=data.target_edits,
+                delete_ids=data.target_deletes,
+            )
         )
         if node == NODE_REVIEW:
             # G6：初审无论是否调整都复核权重合计与团队管理指标上限
@@ -1562,6 +1614,8 @@ class ContractService:
         ]
         if data.dept_id is not None:
             conditions.append(ContractModel.dept_id == data.dept_id)
+        if data.dept_type:
+            conditions.append(ContractModel.dept_type == data.dept_type)
         scope = await self._scope(data.period_id)
         if scope is not None:
             conditions.append(ContractModel.dept_id.in_(scope) if scope else ContractModel.id < 0)
@@ -1655,6 +1709,8 @@ class ContractService:
         ]
         if data.dept_id is not None:
             conditions.append(ContractModel.dept_id == data.dept_id)
+        if data.dept_type:
+            conditions.append(ContractModel.dept_type == data.dept_type)
         scope = await self._scope(data.period_id)
         if scope is not None:
             conditions.append(ContractModel.dept_id.in_(scope) if scope else ContractModel.id < 0)
@@ -1911,6 +1967,48 @@ class ContractService:
             await self.db.flush()
         return detail
 
+    async def initiate_sign_batch(
+        self, data: ContractSignInitiateBatchSchema
+    ) -> ContractSignInitiateBatchOutSchema:
+        """一键发起签约：批量推进当前筛选范围内待运营发起的合约，单份失败不影响其他合约。"""
+        codes = await get_user_role_codes(self.auth, self.db)
+        if not (has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes):
+            raise CustomException(msg="仅总裁办运营可发起签约", code=RET.FORBIDDEN.code)
+        conditions: list[Any] = [
+            ContractModel.is_deleted.is_(False),
+            ContractModel.approval_status == STATUS_CEO_APPROVED,
+            ContractModel.sign_status == SIGN_UNSIGNED,
+            ContractModel.archived_at.is_(None),
+        ]
+        if data.period_id is not None:
+            conditions.append(ContractModel.period_id == data.period_id)
+        if data.dept_id is not None:
+            conditions.append(ContractModel.dept_id == data.dept_id)
+        if data.party_a_id is not None:
+            conditions.append(ContractModel.party_a_id == data.party_a_id)
+        if data.party_b_id is not None:
+            conditions.append(ContractModel.party_b_id == data.party_b_id)
+        conditions.append(await self._period_scope_condition(data.period_id))
+        contract_ids = (
+            await self.db.execute(
+                select(ContractModel.id)
+                .where(and_(*conditions))
+                .order_by(ContractModel.id)
+            )
+        ).scalars().all()
+        initiated: list[int] = []
+        failed: list[dict[str, Any]] = []
+        for contract_id in contract_ids:
+            try:
+                async with self.db.begin_nested():
+                    await self.initiate_sign(
+                        ContractSignInitiateSchema(contract_id=contract_id)
+                    )
+                initiated.append(contract_id)
+            except CustomException as exc:
+                failed.append({"contract_id": contract_id, "msg": exc.msg})
+        return ContractSignInitiateBatchOutSchema(initiated=initiated, failed=failed)
+
     async def reject_sign(self, data: ContractSignRejectSchema) -> ContractDetailOutSchema:
         """签约方拒签：记录拒签方与原因，合约退回已驳回，由运营修改后重新提交审批。
 
@@ -2097,9 +2195,7 @@ class ContractService:
         """
         existing_rows = await self._ensure_strategy_targets(contract, existing_rows)
         visible = await self._visible_types(contract.dept_id, contract.period_id)
-        finance = await self._finance_only()
-        if finance:
-            existing_rows.sort(key=lambda row: row.seq)
+        partial = await self._section_detail_types(contract.dept_id, contract.period_id) is not None
         by_id = {row.id: row for row in existing_rows}
         by_uuid = {row.uuid: row for row in existing_rows}
         # 战略/指标库引用一次性预加载，循环内只做字典查找（原先每个新行各查一次）
@@ -2199,7 +2295,7 @@ class ContractService:
         for row in existing_rows:
             if row.id in matched:
                 continue
-            if finance and row.index_type != INDEX_TYPE_FINANCE:
+            if partial and row.index_type not in visible:
                 continue
             if row.index_type not in visible:
                 if write_types is not None:
@@ -2217,9 +2313,14 @@ class ContractService:
             deleted.add(row.id)
             await self.db.delete(row)
 
-        if finance:
-            # 财务只回传自己的行，其他行和原始顺序保持不变。
-            plan = [*existing_rows, *(row for row in plan if row.id not in matched)]
+        if partial:
+            # 已有行原位更新，仅追加新行，避免重排或写入其他段。整表权重由乙方提交时校验。
+            last_seq = max((row.seq for row in existing_rows), default=0)
+            additions = [row for row in plan if row.id not in matched]
+            for seq, row in enumerate(additions, start=last_seq + 1):
+                row.seq = seq
+            await self.db.flush()
+            return [*existing_rows, *additions]
 
         # 先挪到负数临时序号，再统一编号，规避唯一键 (contract_id, seq) 的中途冲突
         for row in existing_rows:
@@ -2231,8 +2332,7 @@ class ContractService:
         await self.db.flush()
 
         # G6 第一道闸：权重齐备时必须 = 100
-        if not finance:
-            self._check_weight_total(_weight_values(plan), require_complete=False)
+        self._check_weight_total(_weight_values(plan), require_complete=False)
         return plan
 
     async def _preload_target_sources(
@@ -2689,13 +2789,15 @@ class ContractService:
         self,
         *,
         contract: ContractModel,
+        node: str,
         items: list[ContractApprovalTargetEditSchema] | None,
         delete_ids: list[int] | None,
     ) -> list[dict[str, Any]]:
         """审核期在线编辑/删除非战略指标，并生成字段级变更留痕。
 
         锁定边界（1209 文档）：指标名称、指标类型、指标 UUID 不可改；战略指标不可删除。
-        其余 `定义与公式 / 指标属性 / 目标值 / 权重 / 取数源` 可由当前审批人直接修改。
+        其余 `定义与公式 / 指标属性 / 目标值 / 权重 / 取数源` 可由当前审批人直接修改；
+        新增的 `赋分上限` 仅总裁办运营初审节点可改。
         修改后强制校验权重合计 = 100（底限型/红黑榜不占权重）。
         """
         edits = items or []
@@ -2725,11 +2827,22 @@ class ContractService:
             target = by_id.get(item.id)
             if target is None:
                 raise CustomException(msg=f"目标不存在：{item.id}", code=RET.PARAMERR.code)
-            for field in ("measure_dimension", "attribute", "annual_target", "weight", "data_source_dept"):
+            for field in ("measure_dimension", "attribute", "annual_target", "weight", "cap_score", "data_source_dept"):
                 if field not in item.model_fields_set:
                     continue
                 value = getattr(item, field)
-                if field == "attribute":
+                if field == "cap_score":
+                    if node != NODE_REVIEW:
+                        raise CustomException(msg="仅总裁办运营初审节点可修改赋分上限", code=RET.PARAMERR.code)
+                    new_cap = parse_decimal(value, "赋分上限")
+                    if new_cap is None:
+                        raise CustomException(msg="赋分上限不能为空", code=RET.PARAMERR.code)
+                    if new_cap < 0 or new_cap > MAX_CAP_SCORE:
+                        raise CustomException(msg=f"赋分上限必须在 0 ~ {decimal_to_str(MAX_CAP_SCORE)} 之间", code=RET.PARAMERR.code)
+                    old_cap = decimal_to_str(target.cap_score)
+                    target.cap_score = new_cap
+                    record(target, "cap_score", old_cap, decimal_to_str(new_cap))
+                elif field == "attribute":
                     old = target.attribute
                     new_attribute = self._normalize_attribute(value)
                     target.attribute = new_attribute
@@ -2774,6 +2887,87 @@ class ContractService:
             self._check_weight_total(_weight_values(remaining), require_complete=True)
             self._check_team_weight(remaining)
         return diffs
+
+    async def _apply_target_adds(
+        self,
+        *,
+        contract: ContractModel,
+        node: str,
+        items: list[ContractTargetInSchema] | None,
+    ) -> list[dict[str, Any]]:
+        """总裁办运营初审新增指标：仅支持指标库指标或自主新增非库指标。
+
+        复用目标制定的创建规则（战略不可手工新增、指标库取真实主数据并落快照），
+        非库指标来源记为 manual，合约终审通过后由 `_sink_manual_targets` 沉淀至待确认指标库。
+        """
+        if not items:
+            return []
+        if node != NODE_REVIEW:
+            raise CustomException(msg="仅总裁办运营初审节点可新增指标", code=RET.PARAMERR.code)
+        for item in items:
+            if item.id is not None or item.uuid:
+                raise CustomException(msg="新增指标不能携带已有目标ID", code=RET.PARAMERR.code)
+            if item.source not in (SOURCE_MANUAL, SOURCE_LIBRARY):
+                raise CustomException(msg="仅支持新增指标库指标或非库指标", code=RET.PARAMERR.code)
+            if item.strategy_level2_id:
+                raise CustomException(msg="战略指标由部门战略承接带入，不能手工新增", code=RET.PARAMERR.code)
+        existing = await self._targets(contract.id)
+        strategy_sources, level1_names, libraries_by_id, libraries_by_uuid = await self._preload_target_sources(
+            contract=contract,
+            items=items,
+            existing_rows=[],
+        )
+        max_seq = max((row.seq for row in existing), default=0)
+        visible = await self._visible_types(contract.dept_id, contract.period_id)
+        added: list[ContractTargetModel] = []
+        for offset, item in enumerate(items, start=1):
+            if item.source == SOURCE_MANUAL:
+                for field, label in (
+                    ("index_name", "指标名称"),
+                    ("index_type", "指标类型"),
+                    ("measure_dimension", "定义与公式"),
+                    ("annual_target", "目标值"),
+                    ("data_source_dept", "取数源"),
+                ):
+                    if not (getattr(item, field) or "").strip():
+                        raise CustomException(msg=f"新增指标缺少{label}", code=RET.PARAMERR.code)
+                self._assert_manual_index_type(item.index_type)
+            row = self._build_new_target(
+                contract=contract,
+                item=item,
+                temp_seq=max_seq + offset,
+                strategy_sources=strategy_sources,
+                level1_names=level1_names,
+                libraries_by_id=libraries_by_id,
+            )
+            row.seq = max_seq + offset
+            if row.index_type not in visible:
+                raise CustomException(msg="指标类型不适用于当前组织或身份", code=RET.FORBIDDEN.code)
+            if item.source == SOURCE_LIBRARY and item.measure_dimension is not None:
+                row.measure_dimension = item.measure_dimension
+            if "cap_score" in item.model_fields_set and item.cap_score not in (None, ""):
+                cap = parse_decimal(item.cap_score, "赋分上限")
+                if cap is None or cap < 0 or cap > MAX_CAP_SCORE:
+                    raise CustomException(msg=f"赋分上限必须在 0 ~ {decimal_to_str(MAX_CAP_SCORE)} 之间", code=RET.PARAMERR.code)
+                row.cap_score = cap
+            self.db.add(row)
+            added.append(row)
+        if not added:
+            return []
+        self._check_targets_ready(added)
+        await self.db.flush()
+        return [
+            {
+                "item_id": row.id,
+                "item_uuid": row.uuid,
+                "item_name": row.index_name,
+                "action": "add_item",
+                "field": "source",
+                "old": None,
+                "new": row.source,
+            }
+            for row in added
+        ]
 
     async def _apply_opinions(self, *, contract: ContractModel, node: str, items: list[ContractTargetOpinionSchema]) -> list[dict[str, Any]]:
         """写入当前节点的逐条意见（四列互不覆盖），并返回本次写入快照。
@@ -2986,8 +3180,6 @@ class ContractService:
             if dept_id is not None
             else await get_user_role_codes(self.auth, self.db)
         )
-        if ROLE_FINANCE in roles:
-            return frozenset({INDEX_TYPE_FINANCE})
         return writable_index_types(roles)
 
     async def _assert_visible(self, contract: ContractModel) -> None:
@@ -3028,6 +3220,8 @@ class ContractService:
             conditions.append(ContractModel.period_id == period_id if period_id is not None else ContractModel.id < 0)
         if search.dept_id is not None:
             conditions.append(ContractModel.dept_id == search.dept_id)
+        if search.dept_type:
+            conditions.append(ContractModel.dept_type == search.dept_type)
         if search.party_a_id is not None:
             conditions.append(ContractModel.party_a_id == search.party_a_id)
         if search.party_b_id is not None:
@@ -3040,6 +3234,23 @@ class ContractService:
         if search.sign_status:
             selected = self._split_statuses(search.sign_status)
             conditions.append(ContractModel.sign_status.in_(selected) if selected else ContractModel.id < 0)
+        if search.current_node:
+            node_key = BUSINESS_NODE_TO_ENGINE.get(search.current_node)
+            node_match = (
+                ContractModel.id.in_(self._pending_node_contract_ids(node_key))
+                if node_key
+                else ContractModel.id < 0
+            )
+            legacy_status = LEGACY_NODE_STATUSES.get(search.current_node)
+            if legacy_status:
+                node_match = or_(
+                    node_match,
+                    and_(
+                        ContractModel.approval_status == legacy_status,
+                        ContractModel.id.not_in(self._pending_instance_subquery()),
+                    ),
+                )
+            conditions.append(node_match)
         if search.keyword:
             conditions.append(self._keyword_condition(search.keyword))
         if search.todo:
@@ -3115,7 +3326,20 @@ class ContractService:
             agg_stmt = agg_stmt.where(ContractTargetModel.index_type == INDEX_TYPE_FINANCE)
         agg = {contract_id: (count, weight, cap, team_weight) for contract_id, count, weight, cap, team_weight in (await self.db.execute(agg_stmt)).all()}
         flags = await self._access_flags(rows)
-        node_rows = (
+        current_nodes = await self._current_node_map(ids)
+        items: list[ContractOutSchema] = []
+        for row in rows:
+            out = self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id))
+            out.current_node = current_nodes.get(row.id)
+            levels = await self._target_field_levels(row.dept_id, row.period_id)
+            items.append(mask_hidden_fields(out, levels, TARGET_AGGREGATE_ALIASES))
+        return items
+
+    async def _current_node_map(self, ids: list[int]) -> dict[int, str]:
+        """合约 → 当前待办业务节点编码（列表与详情共用）。"""
+        if not ids:
+            return {}
+        rows = (
             await self.db.execute(
                 select(ApprovalInstanceModel.biz_id, ApprovalNodeModel.node_key)
                 .select_from(ApprovalInstanceModel)
@@ -3132,16 +3356,7 @@ class ContractService:
                 .order_by(WorkflowTaskModel.id.asc())
             )
         ).all()
-        current_nodes = {
-            biz_id: ENGINE_NODE_TO_BUSINESS.get(node_key, node_key) for biz_id, node_key in node_rows
-        }
-        items: list[ContractOutSchema] = []
-        for row in rows:
-            out = self._to_out(row=row, period=periods.get(row.period_id), agg=agg.get(row.id), flags=flags.get(row.id))
-            out.current_node = current_nodes.get(row.id)
-            levels = await self._target_field_levels(row.dept_id, row.period_id)
-            items.append(mask_hidden_fields(out, levels, TARGET_AGGREGATE_ALIASES))
-        return items
+        return {biz_id: ENGINE_NODE_TO_BUSINESS.get(node_key, node_key) for biz_id, node_key in rows}
 
     def _to_out(
         self,
@@ -3233,6 +3448,8 @@ class ContractService:
                 WorkflowTaskModel.round == ApprovalInstanceModel.round,
                 WorkflowTaskModel.is_deleted.is_(False),
                 WorkflowTaskModel.assignee_id == self._user_id(),
+                # 缓冲池任务只能由「已初审待提交 COO」批量提交推进，不算普通审批待办
+                ApprovalNodeModel.node_key != NODE_COO_SUBMIT,
             )
         )
         approval_auth = self.auth
@@ -3294,12 +3511,15 @@ class ContractService:
             ),
             flags=flags.get(contract.id),
         )
+        base.current_node = (await self._current_node_map([contract.id])).get(contract.id)
         detail = ContractDetailOutSchema(**base.model_dump())
         levels = await self._target_field_levels(contract.dept_id, contract.period_id)
         detail.targets = [mask_hidden_fields(self._to_target_out(target), levels, TARGET_FIELD_ALIASES) for target in targets]
         detail.approval_records = [ContractApprovalOutSchema.model_validate(record) for record in records]
         detail.sign_records = self._sign_records(contract, detail.approval_records)
-        if await self._finance_only() or any(levels.get(code) == "hidden" for code in TARGET_FIELD_ALIASES):
+        if await self._section_detail_types(contract.dept_id, contract.period_id) is not None or any(
+            levels.get(code) == "hidden" for code in TARGET_FIELD_ALIASES
+        ):
             for record in detail.approval_records:
                 record.adjustments = None
                 record.opinions = None

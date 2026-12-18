@@ -30,9 +30,11 @@ from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema
 from app.core.database import release_db_session
 from app.core.exceptions import CustomException
+from app.core.locale import locale
 from app.core.logger import logger
 from app.modules.ai.agent.model_runtime import load_chat_model
-from app.modules.ai.harness.middleware import budgeted_call
+from app.modules.ai.harness.middleware import budgeted_call, user_facing_messages
+from app.modules.ai.harness.translation import translate_english
 from app.modules.perf.constants import (
     ALL_INDEX_TYPES,
     ATTRIBUTE_WEIGHT,
@@ -86,9 +88,12 @@ from .schema import (
     ContractAiTargetOut,
     ContractRuleResult,
     ContractSemanticIssue,
+    ContractTranslationOut,
+    ContractTranslationRequest,
 )
 
 # ==================== 语义审查的严格输出契约 ====================
+
 
 class _SemanticIssue(BaseModel):
     category: str = Field(description="类别：职责匹配/战略关联/定义歧义/语义重复/目标风险/体系缺口")
@@ -149,6 +154,36 @@ class ContractAiService:
         self.contracts = ContractService(auth, db)
 
     # ==================== 作用域与上下文 ====================
+
+    async def translate(self, data: ContractTranslationRequest) -> ContractTranslationOut:
+        sheet = await self.contracts.target_sheet(data.contract_id, None, None)
+        detail = sheet.contract
+        source = None
+        if data.field == "rejection" and detail and detail.approval_status == "rejected":
+            latest = next((r for r in reversed(detail.approval_records) if r.action == "reject"), None)
+            source = (detail.reject_reason or "").strip() or (latest.comment if latest else None)
+        elif data.field == "measure_dimension" and data.target_uuid:
+            if sheet.field_permissions.get("measureDim") in {"edit", "read"}:
+                row = next((r for r in sheet.targets if r.uuid == data.target_uuid), None)
+                source = row.measure_dimension if row else None
+        if not source or not source.strip():
+            raise CustomException(msg="Text unavailable. Refresh the contract.", code=RET.NOT_FOUND.code)
+
+        async def get_model():
+            model, _ = await load_chat_model(self.db, "fast")
+            await release_db_session(self.db)
+            return model
+
+        try:
+            text = await translate_english(
+                source.strip(), scope={"identity": self._identity(), **data.model_dump()}, get_model=get_model
+            )
+        except CustomException:
+            raise
+        except Exception as exc:
+            logger.warning(f"合约翻译不可用 错误类型={type(exc).__name__}")
+            raise CustomException(msg="Translation unavailable. Refer to the original.") from exc
+        return ContractTranslationOut(source=source.strip(), translation=text)
 
     async def _current_period_id(self) -> int | None:
         row = await self.db.scalar(
@@ -542,7 +577,7 @@ class ContractAiService:
         try:
             parsed: _ContractRerank = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_ContractRerank,
                 output_tokens=1200,
                 timeout_seconds=20,
@@ -587,10 +622,7 @@ class ContractAiService:
         if not sheet.can_edit or (sheet.contract and sheet.contract.approval_status not in EDITABLE_STATUSES):
             return []
         policy = sheet.index_write_types
-        return [
-            kind for kind in ALL_INDEX_TYPES
-            if kind != INDEX_TYPE_STRATEGY and (policy is None or kind in policy)
-        ]
+        return [kind for kind in ALL_INDEX_TYPES if kind != INDEX_TYPE_STRATEGY and (policy is None or kind in policy)]
 
     async def recommend(self, data: ContractAiDraftRequest) -> ContractAiRecommendOut:
         started = perf_counter()
@@ -770,9 +802,7 @@ class ContractAiService:
         elif not index_type:
             index_type = "业务指标"
         attribute = draft.attribute if draft.attribute in INDEX_ATTRIBUTES else ATTRIBUTE_WEIGHT
-        dimension = "\n".join(
-            part for part in [draft.definition.strip(), draft.measure_dimension.strip()] if part
-        )[:500]
+        dimension = "\n".join(part for part in [draft.definition.strip(), draft.measure_dimension.strip()] if part)[:500]
         data_source = draft.source_dept_name if draft.source_dept_name in source_depts else ""
         if not data_source:
             warnings.append("未匹配到取数源部门，请人工选择")
@@ -940,9 +970,7 @@ class ContractAiService:
             stats={
                 "target_count": len(rows),
                 "weight_total": decimal_to_str(total_weight) or "0",
-                "team_weight_total": decimal_to_str(
-                    sum((row.weight for row in rules if row.index_type in TEAM_INDEX_TYPES and row.weight is not None), Decimal("0"))
-                ) or "0",
+                "team_weight_total": decimal_to_str(team_weight) or "0",
                 "type_distribution": type_counts,
                 "attribute_distribution": attribute_counts,
                 "strategy_count": sum(1 for row in rules if row.source == "strategy"),
@@ -982,9 +1010,14 @@ class ContractAiService:
         rules = self._rule_targets(rows)
         libraries = await self._libraries([row.index_library_uuid for row in rows if row.index_library_uuid])
         strategies = await self._strategies(detail.dept_id, detail.period_id)
+        # 仅整表审查判断缺项，避免把分段角色不可见的指标当作未编制。
+        org_type = None
+        if await self.contracts._section_detail_types(detail.dept_id, detail.period_id) is None:
+            org_type = await self.contracts._org_type(detail.dept_id, detail.period_id)
         ctx = ReviewContext(
             contract={
                 "dept_name": detail.dept_name,
+                "dept_type": org_type,
                 "period_code": detail.period_code,
                 "emt_id": detail.emt_id,
                 "party_b_id": detail.party_b_id,
@@ -996,7 +1029,15 @@ class ContractAiService:
             period_active=(period.status == 0) if period else False,
         )
         approvals = await self._approval_fingerprint(contract_id)
-        content_hash = self._content_hash(detail, rows, libraries, ctx.strategy_ids, self._identity(), approvals)
+        content_hash = self._content_hash(
+            detail,
+            rows,
+            libraries,
+            ctx.strategy_ids,
+            self._identity(),
+            approvals,
+            org_type=org_type,
+        )
         return {
             "detail": detail,
             "rows": rows,
@@ -1047,15 +1088,19 @@ class ContractAiService:
         strategy_ids: set[str],
         identity: dict[str, Any],
         approvals: dict[str, int] | None = None,
+        *,
+        org_type: str | None = None,
     ) -> str:
         """内容 + 相关数据快照 + 有效身份 + 审核流水 + 规则版本；任一变化即失效。"""
         payload = {
+            "locale": locale.get(),
             "rule_version": RULE_VERSION,
             "identity": identity,
             "approvals": approvals or {},
             "contract": {
                 "id": detail.id,
                 "dept_id": detail.dept_id,
+                "dept_type": org_type,
                 "period_id": detail.period_id,
                 "version_no": detail.version_no,
             },
@@ -1151,7 +1196,6 @@ class ContractAiService:
             await self.db.rollback()
             logger.warning(f"合约 AI 缓存写入失败 kind={kind} contract={contract_id}")
             return False
-
 
     # ==================== RulePack 审查 ====================
 
@@ -1264,7 +1308,7 @@ class ContractAiService:
         try:
             parsed: _SemanticReview = await budgeted_call(
                 model,
-                messages,
+                user_facing_messages(messages),
                 schema=_SemanticReview,
                 output_tokens=2000,
                 timeout_seconds=settings.CONTRACT_AI_BRIEF_TIMEOUT_SECONDS,
@@ -1525,11 +1569,7 @@ class ContractAiService:
             key=lambda item: Decimal(item["weight"] or "0"),
             reverse=True,
         )[:5]
-        weighted = [
-            weight
-            for row, weight in parsed
-            if weight is not None and (row.attribute or ATTRIBUTE_WEIGHT) == ATTRIBUTE_WEIGHT
-        ]
+        weighted = [weight for row, weight in parsed if weight is not None and (row.attribute or ATTRIBUTE_WEIGHT) == ATTRIBUTE_WEIGHT]
         return {
             "total": decimal_to_str(total) or "0",
             "team_total": decimal_to_str(team_total) or "0",

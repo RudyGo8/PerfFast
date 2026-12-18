@@ -3,9 +3,13 @@
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.exceptions import CustomException
+from app.core.locale import english, localize
 from app.modules.ai.config.model import (
     AiModelBindingModel,
     AiModelConfigModel,
@@ -14,8 +18,6 @@ from app.modules.ai.config.model import (
 from app.modules.ai.config.schema import ModelPurpose
 from app.modules.ai.harness.middleware import ModelRoute, ModelTarget
 from app.utils.crypto_util import CryptoUtil
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是 AI驱动战略绩效平台智能助手，由AI创新部开发~"
@@ -36,6 +38,17 @@ DEFAULT_SYSTEM_PROMPT = (
     "不得越权访问数据、擅自修改业务数据或替代正式审批决策。"
     "回答应专业、准确、自然、简洁，"
     "优先提供核心结论、关键依据及可执行建议。"
+)
+
+DEFAULT_SYSTEM_PROMPT_EN = (
+    "You are the strategy and performance assistant developed by the AI Innovation department. "
+    "Help with strategy, metrics, performance contracts, evaluations and business analysis. "
+    "Prefer explicit constraints in the current question, then page filters and scope, then relevant history. "
+    "Ask only for essential missing information. Use verified evidence from this turn for company facts, "
+    "numbers and policies. Distinguish facts from analysis, risks and recommendations. Never invent data, "
+    "sources, rules or conclusions. Explain gaps and use available evidence if a tool fails. "
+    "Answer general questions directly. Never exceed permissions, modify records without authorization "
+    "or make formal approval decisions. Respond in clear, concise English."
 )
 
 OPENAI_COMPATIBLE_PROVIDERS = frozenset({"openai", "custom", "local"})
@@ -176,7 +189,7 @@ def build_chat_client(
     connection = model_connection(row, purpose, use_env=use_env)
     if not connection.name or not connection.api_key:
         raise CustomException(
-            msg="未配置可用的 AI 模型或 API Key，请检查模型配置",
+            msg=localize("未配置可用的 AI 模型或 API Key，请检查模型配置", "Check your AI model and API key configuration."),
             code=RET.BAD_REQUEST.code,
         )
     params = model_params(row, purpose) if use_env else dict(row.params or {})
@@ -304,7 +317,7 @@ async def load_chat_model(
         raise ValueError("Embedding 请走现有向量服务")
     selected = await resolved_models(db, (purpose,))
     if purpose not in selected:
-        raise CustomException(msg="未配置备用模型", code=RET.BAD_REQUEST.code)
+        raise CustomException(msg=localize("未配置备用模型", "No fallback model configured."), code=RET.BAD_REQUEST.code)
     row, _ = selected[purpose]
     model = build_chat_client(row, purpose, timeout=timeout)
     return model, model_connection(row, purpose).name
@@ -351,9 +364,12 @@ async def load_chat_models(db: AsyncSession) -> dict[str, ModelTarget]:
 
 async def load_system_prompt(db: AsyncSession) -> tuple[str, str]:
     """返回 (提示词, 模板编码)；未配置时使用通用默认提示词。"""
+    code = settings.AI_AGENT_SYSTEM_PROMPT_CODE
+    if english():
+        code += ".en"
     row = await db.scalar(
         select(AiPromptTemplateModel).where(
-            AiPromptTemplateModel.code == settings.AI_AGENT_SYSTEM_PROMPT_CODE,
+            AiPromptTemplateModel.code == code,
             AiPromptTemplateModel.scene == "agent",
             AiPromptTemplateModel.status == 0,
             AiPromptTemplateModel.is_deleted.is_(False),
@@ -361,4 +377,4 @@ async def load_system_prompt(db: AsyncSession) -> tuple[str, str]:
     )
     if row is not None and row.content.strip():
         return row.content.strip(), row.code
-    return DEFAULT_SYSTEM_PROMPT, ""
+    return (DEFAULT_SYSTEM_PROMPT_EN if english() else DEFAULT_SYSTEM_PROMPT), ""

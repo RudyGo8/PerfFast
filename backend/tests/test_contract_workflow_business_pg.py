@@ -300,17 +300,33 @@ async def test_contract_approval_reject_resubmit_and_signature(pg) -> None:
     }
     async with maker() as db, db.begin():
         # 运营初审 → 进入「运营提交 COO」节点，状态仍投影为 pending_review
-        assert (await ContractService(ops, db).approve(ContractApproveSchema(contract_id=contract_id))).approval_status == "pending_review"
+        reviewed = await ContractService(ops, db).approve(ContractApproveSchema(contract_id=contract_id))
+        assert reviewed.approval_status == "pending_review"
+        assert reviewed.current_node == "coo_submit"
+        # 缓冲池与「待运营初审」隔离：不再算普通审批待办，也不出现在运营初审筛选里
+        assert not reviewed.can_approve
+        ops_review_page = await ContractService(ops, db).page(
+            1, 50, ContractQueryParam(approval_status="pending_review", current_node="review")
+        )
+        assert all(item.id != contract_id for item in ops_review_page.items)
+        all_review_page = await ContractService(ops, db).page(
+            1, 50, ContractQueryParam(approval_status="pending_review")
+        )
+        buffered_in_all = next(item for item in all_review_page.items if item.id == contract_id)
+        assert buffered_in_all.current_node == "coo_submit"
     async with maker() as db, db.begin():
         # 运营初审通过后进入缓冲池，当前待办节点为 coo_submit；批量提交才推进 COO
         buffer_page = await ContractService(ops, db).coo_buffer(1, 10, ContractQueryParam())
         buffered = next(item for item in buffer_page.items if item.id == contract_id)
         assert buffered.current_node == "coo_submit"
+        assert not buffered.can_approve
         result = await ContractService(ops, db).batch_submit_coo(
             ContractBatchSubmitSchema(contract_ids=[contract_id])
         )
         assert result.submitted == [contract_id]
-        assert (await ContractService(ops, db).detail(contract_id)).approval_status == "pending_coo"
+        submitted = await ContractService(ops, db).detail(contract_id)
+        assert submitted.approval_status == "pending_coo"
+        assert submitted.current_node == "coo"
     async with maker() as db, db.begin():
         signed_ready = await ContractService(coo, db).approve(ContractApproveSchema(contract_id=contract_id))
     assert signed_ready.approval_status == "ceo_approved" and signed_ready.sign_status == "unsigned"

@@ -28,7 +28,9 @@
       @minimize="minimize"
       @close="close"
     />
-    <p v-if="loadError" role="alert" class="agent-ai-load-error">AI 智汇加载失败，请重试</p>
+    <p v-if="loadError" role="alert" class="agent-ai-load-error">
+      {{ $t("aiAgent.loadError") }}
+    </p>
   </template>
 </template>
 <script setup lang="ts">
@@ -44,6 +46,7 @@ import {
 } from "vue";
 import { useRoute } from "vue-router";
 import { useAgentStore, useUserStore } from "@stores";
+import { $t } from "@/locales";
 import { checkPerm } from "@/utils/checkPerm";
 import { agentPageContext, setAgentScene, useRouteAgentContext, type AgentScene } from "./context";
 import { agentOpenRequest } from "./open";
@@ -85,11 +88,13 @@ onMounted(() => {
 
 const launcherLabel = computed(() => {
   const label = sceneMeta(props.scene).label;
-  return minimized.value ? `恢复${label}` : label;
+  return minimized.value ? $t("aiAgent.launcher.restore", { label }) : label;
 });
 // Tooltip 取场景提示文案；无障碍名称仍是外部入口名称。
 const launcherTip = computed(() =>
-  minimized.value ? `恢复${sceneMeta(props.scene).label}` : sceneMeta(props.scene).hint
+  minimized.value
+    ? $t("aiAgent.launcher.restore", { label: sceneMeta(props.scene).label })
+    : sceneMeta(props.scene).hint
 );
 const hasContext = computed(() => !!agentPageContext.page || !!agentPageContext.path);
 // 与 SopFast 一致：入口只出现在业务页。兜底上下文对所有路由都成立，

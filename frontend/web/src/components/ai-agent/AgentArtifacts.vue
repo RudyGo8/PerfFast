@@ -14,7 +14,7 @@
           <ElIcon v-if="artifact.type === 'metric_cards'"><Tickets /></ElIcon>{{ artifact.title }}
         </h5>
         <div class="agent-artifact__head-right">
-          <span v-if="artifact.type === 'brief'" title="复制报告内容">
+          <span v-if="artifact.type === 'brief'" :title="$t('aiAgent.artifact.copyReport')">
             <FaCopyButton :text="briefText(artifact)" />
           </span>
           <ElTag
@@ -124,20 +124,22 @@
             :disabled="!isLocal(item.path)"
             @click="openPage(item.path)"
           >
-            打开页面 <ElIcon><TopRight /></ElIcon>
+            {{ $t("aiAgent.artifact.openPage") }} <ElIcon><TopRight /></ElIcon>
           </ElButton>
         </li>
       </ul>
 
       <!-- 未知类型只降级这一张卡片，不影响同一条回答里的其他产物。 -->
       <p v-else class="agent-artifact__unsupported">
-        暂不支持展示该产物类型（{{ artifact.type }}），请查看上方回答正文。
+        {{ $t("aiAgent.artifact.unsupported", { type: artifact.type }) }}
       </p>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
+import { $t } from "@/locales";
 import {
   CircleCheckFilled,
   Menu,
@@ -177,30 +179,31 @@ function briefText(artifact: AgentArtifact) {
     .join("\n\n");
 }
 
-const evidenceColumns = [
-  { key: "metric", label: "指标" },
-  { key: "value", label: "数值", align: "right" },
-  { key: "unit", label: "单位" },
-  { key: "status", label: "核验" },
-  { key: "subject", label: "对象" },
-  { key: "period", label: "期间" },
-  { key: "evidence_id", label: "依据编号" },
-];
+const evidenceColumns = computed(() => [
+  { key: "metric", label: $t("aiAgent.common.metric") },
+  { key: "value", label: $t("aiAgent.common.value"), align: "right" },
+  { key: "unit", label: $t("aiAgent.common.unit") },
+  { key: "status", label: $t("aiAgent.common.verification") },
+  { key: "subject", label: $t("aiAgent.common.subject") },
+  { key: "period", label: $t("aiAgent.common.period") },
+  { key: "evidence_id", label: $t("aiAgent.common.evidenceId") },
+]);
 function metricIcon(label: string) {
-  if (/逾期|超时/.test(label)) return Clock;
-  if (/到期|日期/.test(label)) return Calendar;
-  if (/优先|目标/.test(label)) return Flag;
+  if (/逾期|超时|overdue|late/i.test(label)) return Clock;
+  if (/到期|日期|due|date|expire/i.test(label)) return Calendar;
+  if (/优先|目标|priority|target|goal/i.test(label)) return Flag;
   return DataAnalysis;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  verified: "已核验",
-  partial: "部分核验",
-  insufficient: "证据不足",
+const STATUS_KEYS: Record<string, string> = {
+  verified: "aiAgent.artifact.verified",
+  partial: "aiAgent.artifact.partial",
+  insufficient: "aiAgent.artifact.insufficient",
 };
 
 function statusLabel(status?: string) {
-  return STATUS_LABEL[status || ""] || status || "—";
+  const key = STATUS_KEYS[status || ""];
+  return key ? $t(key) : status || "—";
 }
 
 function statusType(status?: string) {
@@ -212,10 +215,12 @@ function isChart(artifact: AgentArtifact) {
 }
 
 function severityLabel(severity?: string) {
-  return (
-    ({ block: "阻断", warn: "警告", info: "提示" } as Record<string, string>)[severity || ""] ||
-    "提示"
-  );
+  const keys: Record<string, string> = {
+    block: "aiAgent.artifact.block",
+    warn: "aiAgent.artifact.warn",
+    info: "aiAgent.artifact.info",
+  };
+  return $t(keys[severity || ""] || "aiAgent.artifact.info");
 }
 
 function severityType(severity?: string) {

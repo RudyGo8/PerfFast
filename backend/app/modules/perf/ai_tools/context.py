@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from app.common.enums import RET
 from app.core.base_schema import AuthSchema, CoreUserSchema
 from app.core.exceptions import CustomException
+from app.core.locale import english
 from app.modules.ai.harness.contracts import current_run
 from app.modules.ai.harness.evidence import Fact
 
@@ -107,6 +108,55 @@ def facts_extractor(payload: dict):
             continue
 
 
+# Translate known business labels only. Unknown names and financial scales stay intact.
+_METRICS_EN = {
+    "我的待办总数": "My pending tasks",
+    "待办逾期数": "Overdue tasks",
+    "待办即将到期数": "Tasks due soon",
+    "高优先级待办数": "High-priority tasks",
+    "待办/已办任务数量": "Task count",
+    "考核周期数量": "Assessment periods",
+    "组织部门数量": "Departments",
+    "组织用户数量": "Users",
+    "指标数量": "Metrics",
+    "指标总数": "Total metrics",
+    "指标版本": "Metric version",
+    "指标条数": "Metric rows",
+    "指标历史使用次数": "Historical metric uses",
+    "指标达成率": "Metric attainment",
+    "指标健康度": "Metric health",
+    "指标检索命中数": "Matching metrics",
+    "指标推荐数量": "Recommended metrics",
+    "经营合约数量": "Business contracts",
+    "合约目标条数": "Contract targets",
+    "当前合约指标数": "Current contract metrics",
+    "战略主题数量": "Strategic themes",
+    "战略承接数量": "Linked strategies",
+    "自评指标数量": "Self-assessment metrics",
+    "评价指标条数": "Evaluation metrics",
+    "自评加权得分": "Weighted self-assessment score",
+    "初审加权得分": "Weighted initial review score",
+    "最终得分": "Final score",
+    "综合得分均值": "Average overall score",
+    "权重合计": "Total weight",
+    "团队管理指标权重": "Team management weight",
+    "强制阻断规则数": "Blocking rules",
+    "审查规则总数": "Review rules",
+    "提示规则数": "Warnings",
+    "未评估规则数": "Unassessed rules",
+    "同比增长率": "Year-over-year growth",
+    "环比变化": "Change from previous period",
+}
+_SCOPES_EN = {
+    "当前身份": "Current role", "当前范围": "Current scope", "全部": "All",
+    "当前年度": "Current year", "当前部门": "Current department", "工作台": "Workspace",
+}
+_UNITS_EN = {
+    "条": "records", "个": "items", "项": "items", "份": "documents", "人": "people",
+    "次": "times", "分": "points", "版": "version", "天": "days", "元": "yuan", "万元": "ten thousand yuan",
+}
+
+
 def fact(metric: str, subject: str, value: Any, unit: str = "", period: str = "") -> dict[str, Any] | None:
     """业务事实：数值由 Service 返回，证据册按 ``required_domains`` 复核来源。
 
@@ -119,6 +169,10 @@ def fact(metric: str, subject: str, value: Any, unit: str = "", period: str = ""
         return None
     if not number.is_finite():
         return None
+    if english():
+        metric = _METRICS_EN.get(metric, metric)
+        subject = _SCOPES_EN.get(subject, subject)
+        unit = _UNITS_EN.get(unit, unit)
     return {
         "metric": metric,
         "subject": subject,
