@@ -317,6 +317,13 @@ request.interceptors.response.use(
       return Promise.reject(new HttpError($t("httpMsg.requestCancelled"), ApiStatus.error));
     }
 
+    // 请求拦截器/配置代码抛出的普通异常不是网络错误，保留原始错误避免被误报掩盖
+    if ((error as unknown as { isAxiosError?: boolean }).isAxiosError !== true) {
+      console.error("请求处理异常:", error);
+      ElMessage.error($t("httpMsg.requestFailed"));
+      return Promise.reject(error);
+    }
+
     // ── 网络错误（无响应体） ──
     if (!error.response) {
       let errorMessage = $t("httpMsg.networkError");

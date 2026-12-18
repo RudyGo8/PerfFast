@@ -86,4 +86,26 @@ export default [
       "@typescript-eslint/no-empty-object-type": "off",
     },
   },
+  // 单测 mock 守卫：@/locales 由 vitest.setup 全局安装真实实例，禁止手写局部对象整体替换，
+  // 否则模块新增导出时测试会因缺少导出而误报成业务/网络错误。
+  {
+    files: ["**/*.{spec,test}.{ts,js}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.object.name='vi'][callee.property.name='mock'][arguments.0.value='@/locales'][arguments.1.type='ArrowFunctionExpression'][arguments.1.params.length=0]",
+          message:
+            "不要手写局部对象 mock @/locales：vitest.setup 已安装真实 i18n；确需覆盖请用 importOriginal 扩展真实导出。",
+        },
+        {
+          selector:
+            "CallExpression[callee.object.name='vi'][callee.property.name='mock'][arguments.0.value='@/locales'][arguments.1.type='FunctionExpression'][arguments.1.params.length=0]",
+          message:
+            "不要手写局部对象 mock @/locales：vitest.setup 已安装真实 i18n；确需覆盖请用 importOriginal 扩展真实导出。",
+        },
+      ],
+    },
+  },
 ];

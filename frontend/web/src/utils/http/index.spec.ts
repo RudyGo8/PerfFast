@@ -9,7 +9,6 @@ vi.mock("@/utils/auth", () => ({
   Auth: { getAccessToken: () => null },
   redirectToLogin: vi.fn(),
 }));
-vi.mock("@/locales", () => ({ $t: (key: string) => key }));
 
 describe("department deletion conflicts", () => {
   it.each([
