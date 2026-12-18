@@ -106,7 +106,7 @@
       v-model="editDialog"
       :title="t(adding ? 'orgMapping.add' : 'orgMapping.edit')"
       width="700px"
-      :form-mode="adding ? 'add' : 'update'"
+      :form-mode="adding ? 'create' : 'update'"
       @confirm="saveDraftRow"
       @cancel="editDialog = false"
     >
@@ -198,6 +198,7 @@ import {
   MAPPING_FIELDS,
   MAPPING_ROLES,
   OrgMappingAPI,
+  type MappingField,
   type MappingGrant,
   type MappingPeriod,
   type MappingPreview,
@@ -373,10 +374,17 @@ async function onFile(upload: UploadFile) {
   }
 }
 
+function mappingFields(row?: MappingRow) {
+  return Object.fromEntries(MAPPING_FIELDS.map((key) => [key, row?.[key] ?? ""])) as Record<
+    MappingField,
+    string
+  >;
+}
+
 function startAdd() {
   adding.value = true;
   editIndex.value = (draft.value ?? rows.value).length;
-  editRow.value = Object.fromEntries(MAPPING_FIELDS.map((key) => [key, ""])) as MappingRow;
+  editRow.value = mappingFields();
   editIdentities.value = {};
   editDialog.value = true;
 }
@@ -404,7 +412,7 @@ function saveDraftRow() {
   }
   const updated = [...(draft.value ?? rows.value)];
   updated[editIndex.value] = {
-    ...(Object.fromEntries(MAPPING_FIELDS.map((key) => [key, editRow.value![key]])) as MappingRow),
+    ...mappingFields(editRow.value),
     identities: { ...editIdentities.value },
   };
   draft.value = updated;
