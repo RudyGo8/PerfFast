@@ -95,8 +95,8 @@
             <button
               type="button"
               class="btn btn-primary btn-sm"
-              :disabled="batchSubmitting"
-              @click="handleBatchSubmit"
+              :disabled="cooSubmitting"
+              @click="submitToCoo('batch')"
             >
               {{
                 t("module_perf.contractApproval.page.batchSubmit", { count: selectedIds.length })
@@ -143,6 +143,12 @@
                     row.party_b_name || "—"
                   }}
                   ｜ {{ t("module_perf.contractApproval.detailEmt") }}：{{ row.emt_name || "—" }}
+                </div>
+                <div
+                  v-if="row.current_node === 'coo_submit' && row.reject_reason"
+                  class="ci-meta text-danger"
+                >
+                  {{ t("module_perf.contractApproval.cooReturned") }}
                 </div>
                 <div class="ci-foot">
                   <span
@@ -237,6 +243,15 @@
                 {{ t("module_perf.contractApproval.readonlyHint") }}
               </span>
             </div>
+            <el-alert
+              v-if="detailStatusKind === 'ready_coo' && detail.reject_reason"
+              class="mt-2"
+              type="warning"
+              show-icon
+              :closable="false"
+              :title="t('module_perf.contractApproval.cooReturned')"
+              :description="detail.reject_reason"
+            />
             <div class="stepper">
               <template v-for="(step, index) in STEPS" :key="step.key">
                 <span
@@ -599,6 +614,16 @@
         </div>
       </div>
     </footer>
+    <footer v-else-if="canSubmitCurrent" class="sticky-decision-bar coo-actions">
+      <button
+        type="button"
+        class="btn btn-primary"
+        :disabled="cooSubmitting || listLoading || detailLoading"
+        @click="submitToCoo('single')"
+      >
+        {{ t("module_perf.contractApproval.page.submitCurrent") }}
+      </button>
+    </footer>
 
     <!-- 合约规则审查报告 -->
     <FaDialog
@@ -891,7 +916,7 @@ const comment = ref("");
 const acting = ref<"approve" | "reject" | "">("");
 const stats = reactive({ todo: 0, emt: 0, ops: 0, ready: 0, coo: 0, all: 0, rejected: 0 });
 const selectedIds = ref<number[]>([]);
-const batchSubmitting = ref(false);
+const cooSubmitting = ref(false);
 const editRows = ref<EditTargetRow[]>([]);
 const leftCollapsed = ref(false);
 const assistExpanded = ref(false);
@@ -953,6 +978,15 @@ const canUseCooBuffer = computed(() => {
   const roles = (userStore.info?.roles ?? []).map((role: { code?: string }) => role.code ?? "");
   return roles.includes("president_office_ops") || Boolean(userStore.basicInfo.admin_privilege);
 });
+
+const canSubmitCurrent = computed(
+  () =>
+    activeTab.value === "ready_coo" &&
+    canUseCooBuffer.value &&
+    hasAuth("module_perf:contract:approve") &&
+    detailStatusKind.value === "ready_coo" &&
+    Boolean(activeRow.value && detail.value?.id === activeRow.value.id)
+);
 
 const currentStep = computed(() => {
   switch (detailStatusKind.value) {
@@ -1847,17 +1881,32 @@ function onCheckAllChange(event: Event): void {
     : [];
 }
 
-async function handleBatchSubmit(): Promise<void> {
-  if (!selectedIds.value.length) {
+async function submitToCoo(mode: "single" | "batch"): Promise<void> {
+  if (cooSubmitting.value) return;
+  const single = mode === "single";
+  let ids: number[];
+  if (single) {
+    if (!canSubmitCurrent.value || listLoading.value || detailLoading.value || !detail.value?.id)
+      return;
+    ids = [detail.value.id];
+  } else {
+    ids = [...selectedIds.value];
+  }
+  if (!ids.length) {
     ElMessage.warning(t("module_perf.contractApproval.page.batchEmpty"));
     return;
   }
-  if (batchSubmitting.value) return;
-  batchSubmitting.value = true;
+  cooSubmitting.value = true;
   try {
-    const res = await PerfContractAPI.batchSubmitCoo({ contract_ids: [...selectedIds.value] });
+    const res = await PerfContractAPI.batchSubmitCoo({ contract_ids: ids });
     const result = res.data.data;
-    if (result?.failed?.length) {
+    if (single) {
+      if (result?.submitted.length === 1 && result.submitted[0] === ids[0]) {
+        ElMessage.success(t("module_perf.contractApproval.page.submitCurrentSuccess"));
+      } else {
+        ElMessage.error(result?.failed[0]?.msg || t("module_perf.contractApproval.actionFailed"));
+      }
+    } else if (result?.failed?.length) {
       ElMessage.warning(
         t("module_perf.contractApproval.batch.partial", {
           ok: result.submitted.length,
@@ -1871,12 +1920,12 @@ async function handleBatchSubmit(): Promise<void> {
         })
       );
     }
-    selectedIds.value = [];
+    if (!single) selectedIds.value = [];
     await Promise.all([loadList(true), loadStats()]);
   } catch (error: unknown) {
     ElMessage.error(resolveApiError(error, t("module_perf.contractApproval.actionFailed")));
   } finally {
-    batchSubmitting.value = false;
+    cooSubmitting.value = false;
   }
 }
 
@@ -2885,6 +2934,11 @@ onMounted(async () => {
   background: var(--ca-card);
   border-top: 1px solid #d1d5db;
   box-shadow: 0 -4px 16px rgb(15 23 42 / 8%);
+}
+
+.coo-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .sticky-inner {

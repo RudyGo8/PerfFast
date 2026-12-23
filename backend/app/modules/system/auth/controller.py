@@ -14,10 +14,13 @@ from app.core.logger import logger
 from app.core.router_class import OperationLogRoute
 from app.core.security import CustomOAuth2PasswordRequestForm
 
-from .oauth_service import OAuthProvider, finish_oauth_login, start_oauth_login
+from .feishu_oauth_service import exchange_feishu_ticket, finish_feishu_login, start_feishu_login
+from .oauth_service import OAuthProvider, finish_oauth_login, list_oauth_providers, start_oauth_login
 from .schema import (
     CaptchaOutSchema,
     LoginOutSchema,
+    OAuthProviderOutSchema,
+    OAuthTicketExchangeSchema,
     SliderCompleteOutSchema,
     SliderCompleteSchema,
     WxLoginSchema,
@@ -92,11 +95,67 @@ async def logout_controller(
     return ErrorResponse(msg="退出失败")
 
 
+@AuthRouter.get(
+    "/oauth/providers",
+    summary="查询可用第三方登录渠道",
+    response_model=ResponseSchema[list[OAuthProviderOutSchema]],
+)
+async def oauth_providers_controller() -> JSONResponse:
+    """返回各第三方登录渠道的开启状态；前端按此隐藏未开启的入口。"""
+    return SuccessResponse(data=list_oauth_providers(), msg="查询第三方登录渠道成功")
+
+
+@AuthRouter.post(
+    "/oauth/ticket/exchange",
+    summary="一次性登录票据换取令牌",
+    response_model=ResponseSchema[JWTOutSchema],
+)
+async def oauth_ticket_exchange_controller(
+    redis: Annotated[Redis, Depends(redis_getter)],
+    body: Annotated[OAuthTicketExchangeSchema, Body(description="登录票据")],
+) -> JSONResponse:
+    """飞书授权回调只回跳一次性票据，前端在此用票据换取系统 JWT（60 秒有效、一次性消费）。"""
+    token: JWTOutSchema = await exchange_feishu_ticket(redis=redis, ticket=body.ticket)
+    return SuccessResponse(data=token, msg="登录成功")
+
+
+@AuthRouter.get("/oauth/feishu/login", summary="飞书OAuth授权跳转")
+async def feishu_oauth_login_redirect_controller(
+    request: Request,
+    redis: Annotated[Redis, Depends(redis_getter)],
+    redirect_uri: Annotated[str | None, Query(description="授权完成后浏览器回到的前端登录页完整 URL")] = None,
+) -> RedirectResponse:
+    """跳转飞书官方授权页；未开启、配置缺失或回跳地址非法时降级为错误重定向。"""
+    url: str = await start_feishu_login(request=request, redis=redis, redirect_uri=redirect_uri)
+    return RedirectContentResponse(url, 302)
+
+
+@AuthRouter.get("/oauth/feishu/callback", summary="飞书OAuth回调", include_in_schema=False)
+async def feishu_oauth_callback_controller(
+    request: Request,
+    redis: Annotated[Redis, Depends(redis_getter)],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    code: Annotated[str | None, Query(description="飞书授权码")] = None,
+    state: Annotated[str | None, Query(description="OAuth 状态参数")] = None,
+    error: Annotated[str | None, Query(description="飞书授权错误码，用户取消为 access_denied")] = None,
+) -> RedirectResponse:
+    """处理飞书回调：校验 state/PKCE → 身份与租户校验 → 回跳前端并携带一次性票据。"""
+    url: str = await finish_feishu_login(
+        request=request,
+        redis=redis,
+        db=db,
+        code=code,
+        state=state,
+        error=error,
+    )
+    return RedirectContentResponse(url, 302)
+
+
 @AuthRouter.get("/oauth/{provider}/login", summary="第三方OAuth跳转")
 async def oauth_login_redirect_controller(
     request: Request,
     redis: Annotated[Redis, Depends(redis_getter)],
-    provider: Annotated[OAuthProvider, Path(description="wechat | qq | github | gitee")],
+    provider: Annotated[OAuthProvider, Path(description="wechat | qq | github | gitee | feishu")],
     redirect_uri: Annotated[str | None, Query(description="OAuth 完成后浏览器回到的前端登录页完整 URL")] = None,
 ) -> RedirectResponse:
     """跳转第三方授权页；入参缺失或渠道密钥未配置时自动降级为错误重定向。"""
@@ -114,7 +173,7 @@ async def oauth_callback_controller(
     request: Request,
     redis: Annotated[Redis, Depends(redis_getter)],
     db: Annotated[AsyncSession, Depends(db_getter)],
-    provider: Annotated[OAuthProvider, Path(description="wechat | qq | github | gitee")],
+    provider: Annotated[OAuthProvider, Path(description="wechat | qq | github | gitee | feishu")],
     code: Annotated[str | None, Query(description="OAuth 授权码")] = None,
     state: Annotated[str | None, Query(description="OAuth 状态参数")] = None,
 ) -> RedirectResponse:

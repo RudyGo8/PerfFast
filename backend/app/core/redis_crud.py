@@ -123,6 +123,25 @@ class RedisCURD:
             logger.error(f"获取缓存失败: {e!s}")
             return None
 
+    async def getdel(self, key: str) -> Any:
+        """原子读取并删除（一次性凭证消费）。
+
+        使用 Lua 脚本把 GET + DEL 合并为一个原子操作，并发请求中只有一个能拿到值，
+        用于 OAuth state / 登录票据等一次性凭证，杜绝重放。
+        """
+        try:
+            script = """
+            local value = redis.call('get', KEYS[1])
+            if value then
+                redis.call('del', KEYS[1])
+            end
+            return value
+            """
+            return await self.redis.eval(script, 1, key)  # pyright: ignore[reportGeneralTypeIssues]
+        except Exception as e:
+            logger.error(f"原子消费缓存失败: {key}: {e!s}")
+            return None
+
     async def set(self, key: str, value: Any, expire: int | None = None) -> bool:
         """设置缓存
 

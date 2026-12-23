@@ -476,7 +476,8 @@ class WorkflowRuntimeEngine:
 
         if action == ACTION_REJECT:
             await self._reject_instance(
-                db, instance=instance, node=node, node_def=node_def, context=context, operator=operator, comment=comment
+                db, instance=instance, node=node, node_def=node_def, document=document,
+                context=context, operator=operator, comment=comment,
             )
         else:
             await self._complete_task_node(
@@ -498,7 +499,7 @@ class WorkflowRuntimeEngine:
             node_code=node.node_key,
             node_id=node.id,
             task_id=task.id,
-            round=instance.round,
+            round=node.round,
             from_status=INSTANCE_PENDING,
             to_status=instance.status,
             comment=comment,
@@ -1221,6 +1222,29 @@ class WorkflowRuntimeEngine:
                 db, instance=instance, document=document, tokens=list(queue), context=context, operator=None
             )
 
+    async def _activate_return_node(
+        self,
+        db: AsyncSession,
+        *,
+        instance: ApprovalInstanceModel,
+        document: WorkflowDefinitionDocument,
+        target: str,
+        context: WorkflowContext,
+        operator: PersonRef,
+    ) -> None:
+        """锁定实例后开启新轮次，保留原轮次节点与任务，直接生成退回节点的待办。"""
+        limit = document.settings.max_rounds
+        if limit is not None and instance.round >= limit:
+            raise CustomException(msg=f"已达到最大执行轮次：{limit}", code=RET.CONFLICT.code)
+        instance.round += 1
+        instance.reject_target = target
+        instance.updated_id = operator.user_id
+        instance.version += 1
+        await db.flush()
+        await self._run_tokens(
+            db, instance=instance, document=document, tokens=[_Token(target)], context=context, operator=operator
+        )
+
     async def _reject_instance(
         self,
         db: AsyncSession,
@@ -1228,6 +1252,7 @@ class WorkflowRuntimeEngine:
         instance: ApprovalInstanceModel,
         node: ApprovalNodeModel,
         node_def: WorkflowNodeSchema,
+        document: WorkflowDefinitionDocument,
         context: WorkflowContext,
         operator: PersonRef,
         comment: str | None,
@@ -1239,6 +1264,15 @@ class WorkflowRuntimeEngine:
         node.comment = comment
         node.updated_id = operator.user_id
         await self._cancel_active(db, instance, operator, status=NODE_STATUS_CANCELLED, task_status=TASK_CANCELLED)
+        adapter = self._adapter(instance.biz_type)
+        # 仅业务明确允许的节点对直接退回。其余驳回仍终止本轮，等待原提交人重提。
+        if node.reject_to and (node.node_key, node.reject_to) in getattr(adapter, "direct_return_edges", ()):
+            await adapter.on_reject(db, context=context, node=node_def, reason=comment)
+            await self._activate_return_node(
+                db, instance=instance, document=document, target=node.reject_to, context=context, operator=operator
+            )
+            return
+
         instance.status = INSTANCE_REJECTED
         instance.completed_at = now
         instance.active_key = None
@@ -1248,7 +1282,6 @@ class WorkflowRuntimeEngine:
         instance.updated_id = operator.user_id
         instance.version += 1
         await db.flush()
-        adapter = self._adapter(instance.biz_type)
         await adapter.on_reject(db, context=context, node=node_def, reason=comment)
         await adapter.on_terminal(db, context, INSTANCE_REJECTED)
         await self._emit(

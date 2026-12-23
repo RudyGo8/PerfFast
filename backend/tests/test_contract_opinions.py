@@ -24,6 +24,8 @@ from app.common.enums import RET
 from app.core.exceptions import CustomException
 from app.modules.perf.contract.contract_schema import (
     ContractApproveSchema,
+    ContractBatchSubmitSchema,
+    ContractQueryParam,
     ContractRejectSchema,
     ContractSubmitSchema,
     ContractTargetInSchema,
@@ -45,7 +47,7 @@ pytestmark = [
 @pytest_asyncio.fixture(loop_scope="session")
 async def real_db():
     try:
-        async with opened_real_db() as (db, actors):
+        async with opened_real_db(dept_name="总裁办", require_strategy=False) as (db, actors):
             yield db, actors
     except RealIdentityUnavailable as exc:
         pytest.skip(str(exc))
@@ -80,7 +82,7 @@ def _save_schema(actors: RealActors, rows: list[dict[str, Any]], contract_id: in
 
 
 async def _prepare(db: AsyncSession, actors: RealActors) -> Any:
-    """两条手工指标 + 战略承接（权重 0），合计 100 后提交初审。"""
+    """两条业务指标，运营补齐团队管理指标，合计 100 后提交 EMT。"""
     head = actors.auth("dept_head", kind="dept", dept_id=actors.dept_id)
     detail = await ContractService(head, db).save_targets(
         _save_schema(
@@ -95,6 +97,9 @@ async def _prepare(db: AsyncSession, actors: RealActors) -> Any:
     detail = await ContractService(head, db).save_targets(
         _save_schema(actors, _payload(detail, weights=weights), contract_id=detail.id)
     )
+    rows = _payload(detail)
+    rows.append({"source": "manual", "index_name": "团队指标", "index_type": "团队管理指标", "measure_dimension": "维度", "annual_target": "100%", "weight": "0"})
+    await ContractService(actors.auth("president_office_ops"), db).save_targets(_save_schema(actors, rows, detail.id))
     submitted = await ContractService(head, db).submit(ContractSubmitSchema(contract_id=detail.id))
     assert submitted.approval_status == "pending_emt" and submitted.weight_total == "100"
     return submitted
@@ -111,8 +116,7 @@ async def test_approval_nodes_write_their_own_opinion(real_db) -> None:
     emt = actors.auth("emt")
     coo = actors.auth("coo")
     detail = await _prepare(db, actors)
-    manual = [target.id for target in detail.targets if target.source == "manual"]
-    first, second = manual
+    first, second = [target.id for target in detail.targets if target.index_name in {"意见指标A", "意见指标B"}]
 
     detail = await ContractService(emt, db).approve(
         ContractApproveSchema(contract_id=detail.id, opinions=[ContractTargetOpinionSchema(target_id=first, emt_opinion="EMT：同意，关注毛利率")])
@@ -217,3 +221,72 @@ async def test_opinions_survive_reject_and_resubmit(real_db) -> None:
         "coo_opinion": None,
         "ceo_opinion": None,
     }
+
+
+async def test_coo_rejection_returns_to_ops_without_party_b_resubmit(real_db) -> None:
+    db, actors = real_db
+    head = ContractService(actors.auth("dept_head", kind="dept", dept_id=actors.dept_id), db)
+    ops = ContractService(actors.auth("president_office_ops"), db)
+    coo = ContractService(actors.auth("coo"), db)
+    detail = await _prepare(db, actors)
+    approve = ContractApproveSchema(contract_id=detail.id)
+    await ContractService(actors.auth("emt"), db).approve(approve)
+    await ops.approve(approve)
+    await ops.approve(approve)
+    for attempt in (1, 2):
+        returned = await coo.reject(ContractRejectSchema(contract_id=detail.id, comment="请运营复核"))
+        assert returned.approval_status == "pending_review"
+        assert returned.current_node == "coo_submit"
+        assert returned.reject_reason == "请运营复核"
+        sheet = await head.target_sheet(None, actors.dept_id, actors.period_id)
+        assert not sheet.can_edit and not sheet.can_submit
+        with pytest.raises(CustomException):
+            await head.submit(ContractSubmitSchema(contract_id=detail.id))
+        buffer = await ops.coo_buffer(1, 100, ContractQueryParam(dept_id=actors.dept_id))
+        row = next(item for item in buffer.items if item.id == detail.id)
+        assert row.current_node == "coo_submit" and row.reject_reason == "请运营复核"
+        batch = await ops.batch_submit_coo(ContractBatchSubmitSchema(contract_ids=[detail.id]))
+        assert batch.submitted == [detail.id]
+        sent = await ops.detail(detail.id)
+        assert [(record.node, record.round) for record in sent.approval_records[-2:]] == [
+            ("coo", attempt), ("coo_submit", attempt + 1)
+        ]
+        assert sent.approval_status == "pending_coo"
+        assert sent.reject_reason is None
+        assert sent.submit_count == attempt
+    assert (await coo.approve(approve)).approval_status == "ceo_approved"
+
+
+async def test_repair_previous_coo_return_once(real_db, monkeypatch) -> None:
+    from app.modules.perf.contract.workflow_adapter import ContractWorkflowAdapter
+    from scripts.repair_contract_coo_return import restore
+
+    db, actors = real_db
+    ops = ContractService(actors.auth("president_office_ops"), db)
+    coo = ContractService(actors.auth("coo"), db)
+    detail = await _prepare(db, actors)
+    approve = ContractApproveSchema(contract_id=detail.id)
+    await ContractService(actors.auth("emt"), db).approve(approve)
+    await ops.approve(approve)
+    await ops.approve(approve)
+    with monkeypatch.context() as patch:
+        patch.setattr(ContractWorkflowAdapter, "direct_return_edges", frozenset())
+        old = await coo.reject(ContractRejectSchema(contract_id=detail.id, comment="请运营复核"))
+    assert old.approval_status == "rejected"
+    assert await restore(ops, detail.id)
+    assert (await ops.detail(detail.id)).approval_status == "rejected"
+    assert await restore(ops, detail.id, apply=True)
+    assert not await restore(ops, detail.id, apply=True)
+    assert (await ops.detail(detail.id)).current_node == "coo_submit"
+    assert (await ops.approve(approve)).approval_status == "pending_coo"
+
+
+async def test_emt_rejection_still_returns_to_party_b(real_db) -> None:
+    db, actors = real_db
+    head = ContractService(actors.auth("dept_head", kind="dept", dept_id=actors.dept_id), db)
+    detail = await _prepare(db, actors)
+    returned = await ContractService(actors.auth("emt"), db).reject(
+        ContractRejectSchema(contract_id=detail.id, comment="请乙方调整")
+    )
+    assert returned.approval_status == "rejected"
+    assert (await head.submit(ContractSubmitSchema(contract_id=detail.id))).approval_status == "pending_emt"

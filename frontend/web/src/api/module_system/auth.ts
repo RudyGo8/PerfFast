@@ -1,9 +1,17 @@
 import { request } from "@utils";
+import type { ExtendedRequestConfig } from "@/utils/http";
 
 const API_PATH = "/system/auth";
 
 /** 方案提供方 */
-export type OAuthProvider = "wechat" | "qq" | "github" | "gitee";
+export type OAuthProvider = "wechat" | "qq" | "github" | "gitee" | "feishu";
+
+/** 第三方登录渠道开关 */
+export interface OAuthProviderInfo {
+  provider: OAuthProvider;
+  label: string;
+  enabled: boolean;
+}
 
 const AuthAPI = {
   /**
@@ -52,6 +60,24 @@ const AuthAPI = {
       method: "post",
       data: { captcha_key: captchaKey, position },
     });
+  },
+
+  /** 第三方登录渠道开关（未开启的渠道隐藏入口） */
+  oauthProviders() {
+    return request<ApiResponse<OAuthProviderInfo[]>>({
+      url: `${API_PATH}/oauth/providers`,
+      method: "get",
+    });
+  },
+
+  /** 飞书授权回调的一次性票据换取系统 JWT（60 秒有效、一次性消费） */
+  exchangeOAuthTicket(ticket: string) {
+    return request<ApiResponse<JWTOut>>({
+      url: `${API_PATH}/oauth/ticket/exchange`,
+      method: "post",
+      data: { ticket },
+      showSuccessMessage: false,
+    } as ExtendedRequestConfig);
   },
 };
 

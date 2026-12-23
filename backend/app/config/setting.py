@@ -180,10 +180,16 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************* 飞书 / 数据中心 ******************* #
     # ================================================= #
-    # 仅用于数据中心「飞书多维表格」数据源的只读校验/同步；不在库里保存凭据。
-    # 未配置时数据源配置页明确返回 not_configured，不伪造连接成功。
+    # 除数据中心「飞书多维表格」数据源的只读校验/同步外，也用于飞书 OAuth 授权登录；
+    # 凭据只从环境变量读取，不写入代码、日志或数据库。
     FEISHU_APP_ID: str = ""
     FEISHU_APP_SECRET: str = ""
+    # 飞书 OAuth 授权登录（默认关闭）：开启后登录页展示飞书入口，同时要求配置可信企业租户
+    FEISHU_LOGIN_ENABLED: bool = False
+    # 飞书开放平台登记的授权回调地址；留空时按当前请求地址推导
+    FEISHU_REDIRECT_URI: str = ""
+    # 可信企业租户白名单（user_info.tenant_key）；未配置或未命中时禁止飞书登录
+    FEISHU_TENANT_WHITELIST: list[str] = []
 
     # ================================================= #
     # ******************* 外部 HTTP（httpx）******************* #
@@ -225,6 +231,10 @@ class Settings(BaseSettings):
         "/api/v1/system/auth/captcha/get",
         "/api/v1/system/auth/captcha/slider/complete",
         "/api/v1/system/auth/logout",
+        "/api/v1/system/auth/oauth/providers",
+        "/api/v1/system/auth/oauth/feishu/login",
+        "/api/v1/system/auth/oauth/feishu/callback",
+        "/api/v1/system/auth/oauth/ticket/exchange",
         "/api/v1/system/param/info",
         "/api/v1/system/dict/info",
         "/api/v1/system/user/current/info",

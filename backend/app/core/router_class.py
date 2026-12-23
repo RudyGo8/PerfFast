@@ -22,6 +22,8 @@ _SENSITIVE_KEYS: set[str] = {
     "token",
     "access_token",
     "refresh_token",
+    "ticket",
+    "code_verifier",
     "api_key",
     "apikey",
     "secret",
