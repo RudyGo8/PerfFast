@@ -244,6 +244,10 @@ class IdentityMigrationService:
             if row.staff_status != active_status:
                 self._exception(plan, "skipped", "unknown_staff_status", user, job=job)
                 continue
+            # 工号唯一性冲突/历史账号复用：姓名不一致时不做身份绑定，交人工复核。
+            if (user.name or "").strip() != row.name.strip():
+                self._exception(plan, "conflict", "name_mismatch", user, job=job)
+                continue
 
             conflict_reason: str | None = None
             if user.feishu_tenant_key and user.feishu_tenant_key != tenant_key:

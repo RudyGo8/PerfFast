@@ -199,6 +199,16 @@ async def test_duplicate_and_missing_warehouse_identity_are_conflicts(env, monke
     assert user is not None and user.name == "原名"
 
 
+async def test_unbound_account_with_different_name_is_not_bound(env) -> None:
+    _engine, maker = env
+    user_id = await _add_user(maker, username="1234", name="测试责任权限人员", employee_no="1234")
+    report = await _service(env, FakeSource([_row("1234", "孙溪溪", "uid_1234")])).sync(mode="incremental", dry_run=False)
+    assert report.conflict_count == 1 and report.details["skip_reasons"] == {"name_mismatch": 1}
+    user = await _get_user(maker, user_id)
+    assert user is not None and user.name == "测试责任权限人员"
+    assert user.feishu_tenant_key is None and user.feishu_user_id is None
+
+
 async def test_repeated_sync_is_idempotent_and_issues_no_update(env) -> None:
     engine, maker = env
     user_id = await _add_user(

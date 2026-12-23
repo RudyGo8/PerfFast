@@ -223,6 +223,16 @@ async def test_conflicts_and_skips_are_reported_without_overwrite(env) -> None:
     assert identity_conflict.feishu_user_id is None
 
 
+async def test_name_mismatch_is_conflict_and_not_bound(env) -> None:
+    _engine, maker = env
+    test_account_id = await _add_user(maker, username="123", name="测试责任权限人员", employee_no="1234")
+    report = await _service(env, FakeSource([_row("1234", "孙溪溪", "uid_1234")])).run(apply=True)
+    assert report.pending == 0 and report.conflicts == 1
+    assert any(item["user_id"] == test_account_id and item["reason"] == "name_mismatch" for item in report.exceptions)
+    user = await _user(maker, test_account_id)
+    assert user.feishu_tenant_key is None and user.feishu_user_id is None
+
+
 async def test_open_id_verification_failure_is_warning_only(env) -> None:
     _engine, maker = env
     user_id = await _add_user(maker, username="900", name="待核验", employee_no="900")

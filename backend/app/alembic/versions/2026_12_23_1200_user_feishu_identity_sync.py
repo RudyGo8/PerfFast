@@ -32,6 +32,12 @@ def upgrade() -> None:
             )
         )
         batch_op.add_column(sa.Column("last_sync_at", sa.DateTime(timezone=True), nullable=True, comment="最近一次主数据变更同步时间"))
+        batch_op.alter_column(
+            "feishu_open_id",
+            existing_type=sa.String(length=64),
+            existing_nullable=True,
+            comment="当前飞书应用 Open ID 缓存",
+        )
         batch_op.create_unique_constraint("uq_sys_user_feishu_identity", ["feishu_tenant_key", "feishu_user_id"])
 
     op.create_table(
@@ -68,6 +74,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_sys_user_sync_log")),
         comment="人员主数据同步批次表",
     )
+    op.create_index(op.f("ix_sys_user_sync_log_id"), "sys_user_sync_log", ["id"], unique=False)
     op.create_index(op.f("ix_sys_user_sync_log_uuid"), "sys_user_sync_log", ["uuid"], unique=True)
     op.create_index(op.f("ix_sys_user_sync_log_is_deleted"), "sys_user_sync_log", ["is_deleted"], unique=False)
     op.create_index(op.f("ix_sys_user_sync_log_created_time"), "sys_user_sync_log", ["created_time"], unique=False)
@@ -81,10 +88,17 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_sys_user_sync_log_created_time"), table_name="sys_user_sync_log")
     op.drop_index(op.f("ix_sys_user_sync_log_is_deleted"), table_name="sys_user_sync_log")
     op.drop_index(op.f("ix_sys_user_sync_log_uuid"), table_name="sys_user_sync_log")
+    op.drop_index(op.f("ix_sys_user_sync_log_id"), table_name="sys_user_sync_log")
     op.drop_table("sys_user_sync_log")
 
     with op.batch_alter_table("sys_user", schema=None) as batch_op:
         batch_op.drop_constraint("uq_sys_user_feishu_identity", type_="unique")
+        batch_op.alter_column(
+            "feishu_open_id",
+            existing_type=sa.String(length=64),
+            existing_nullable=True,
+            comment="管理员核验的飞书 Open ID",
+        )
         batch_op.drop_column("last_sync_at")
         batch_op.drop_column("employment_status")
         batch_op.drop_column("feishu_user_id")

@@ -379,6 +379,10 @@ class UserSyncService:
             if self._is_protected(local_user):
                 self._skip(plan, "skipped", "protected_account", row=row, local_user=local_user)
                 continue
+            # 未建立稳定身份的本地账号若与数仓姓名不一致（疑似测试/复用账号），不自动绑定或改名。
+            if local_user.name != row.name and not (local_user.feishu_tenant_key and local_user.feishu_user_id):
+                self._skip(plan, "conflict", "name_mismatch", row=row, local_user=local_user)
+                continue
             if local_user.feishu_tenant_key and local_user.feishu_tenant_key != tenant_key:
                 self._skip(plan, "conflict", "tenant_conflict", row=row, local_user=local_user)
                 continue

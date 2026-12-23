@@ -100,16 +100,15 @@ dw_cd_base_department_copy   │                         ├─ 冲突/跳过 ->
 - 默认 **dry-run**；`--apply` 才写库并先生成 `0600` 原值备份 JSON（默认 `/tmp/perffast_identity_migration_backup_*.json`，可用 `--backup-file` 指定）。
 - 只写白名单字段：`feishu_tenant_key`、`feishu_user_id`、`feishu_open_id`（可选核验）、缺失的 `employee_no`；不改密码、角色、管理员标识、业务权限。
 - 匹配规则：`employee_no == job_number` 精确匹配；本地缺 `employee_no` 时仅允许纯数字 `username == job_number` 这一精确历史约定（报告 `match_by=legacy_username`）；**不使用姓名/手机号/邮箱模糊匹配**。
-- 冲突/异常（跳过并输出清单）：租户冲突、`user_id` 冲突、身份归属冲突、数仓重复工号/用户 ID、`open_id` 冲突、已删除账号、停用账号、受保护管理员、数仓已离职/未知状态、数仓缺失；`--verify-open-id`（默认开启）调用飞书通讯录核验失败仅记 warning，不阻断身份字段迁移。
+- 冲突/异常（跳过并输出清单）：租户冲突、`user_id` 冲突、身份归属冲突、数仓重复工号/用户 ID、**本地姓名与数仓姓名不一致（疑似工号复用/测试账号，`name_mismatch`）**、`open_id` 冲突、已删除账号、停用账号、受保护管理员、数仓已离职/未知状态、数仓缺失；`--verify-open-id`（默认开启）调用飞书通讯录核验失败仅记 warning，不阻断身份字段迁移。
 - 幂等：第二次 `--apply` 无变更、不产生备份；apply 后自动执行一致性校验（`consistency.pending_after`）；CLI 在仍有 pending 或失败时返回非零退出码。
 
 ### 预检结果（基于 dev 库只读数据 + 数仓只读快照，经临时 SQLite 副本执行 dry-run，不写任何业务库）
 
-- 扫描候选本地账号：**50**；匹配：**47**（`employee_no` 34 人 + 历史纯数字 `username` 13 人）；待写入：**47**；冲突：**0**；跳过：**3**（均为测试/占位账号不在数仓：`00087 审计测试员工`、`PHASE1-70001 phase1_mapping_actor`、`1234 测试责任权限人员`）。
+- 扫描候选本地账号：**50**；匹配：**47**（`employee_no` 34 人 + 历史纯数字 `username` 13 人）；待写入：**47**；冲突：**1**；跳过：**2**（`00087 审计测试员工`、`PHASE1-70001 phase1_mapping_actor` 不在数仓）。
+- 冲突 1 条为 `name_mismatch`：本地测试账号 `测试责任权限人员`（id=89，employee_no `1234`）与数仓当前工号 `1234` 的真实员工姓名不一致（数仓已出现同名工号），已跳过不绑定、不改名，避免真实员工登录到高权限测试账号；需数据治理后人工处理。
 - 47 人中：13 人将回填缺失 `employee_no`；47 人旧 `feishu_open_id` 与当前应用解析值全部不一致（其中 10 人原本为空）；47 人将写入 `feishu_tenant_key` 与 `feishu_user_id`；`open_id_unverified` 告警 0。
 - 葛超（id=90）在待写入清单中，`role_review` 输出建议“不自动授予业务角色”，依据见上文。
-
-> 说明：实际脚本对真实库运行时需先应用 2026_12_23 迁移（dev 启动会自动执行）；上述预检是在读取快照后用同一套迁移 Service 在临时副本上执行的等价 dry-run。
 
 ## 6. 人员生命周期规则（P2 同步 Service）
 
@@ -167,7 +166,7 @@ Service：`app/modules/system/user/user_sync_service.py`；数据源：`user_syn
 - `app/core/ap_scheduler.py`：启动时按开关注册人员同步任务
 - `scripts/migrate_user_feishu_identity.py`、`scripts/sync_users_from_dw.py`：仅参数解析与调用 Service 的 CLI
 
-测试：`tests/test_feishu_oauth.py`（扩展 5 个用例，共 20）、`tests/test_user_sync.py`（新增 13）、`tests/test_identity_migration.py`（新增 6，含迁移 upgrade/downgrade）。
+测试：`tests/test_feishu_oauth.py`（扩展 5 个用例，共 20）、`tests/test_user_sync.py`（新增 14，含未绑定账号姓名不一致保护）、`tests/test_identity_migration.py`（新增 7，含迁移 upgrade/downgrade 与姓名不一致冲突）。
 
 文档：`docs/architecture/feishu-identity-sync.md`（本文）。
 
@@ -178,12 +177,13 @@ Service：`app/modules/system/user/user_sync_service.py`；数据源：`user_syn
 | 范围 | 结果 |
 | --- | --- |
 | `tests/test_feishu_oauth.py` | 20 passed：渠道开关/回跳校验/PKCE/state 一次性/票据一次性、租户白名单（含空）、user_id 正常登录、open_id 缓存自愈、缺失 user_id、取消 open_id 兜底、身份冲突、并发更新、停用/离职/删除/未绑定、飞书错误码、审计脱敏 |
-| `tests/test_user_sync.py` | 13 passed：范围内建号与前导零、默认不建号、重复工号/user_id 冲突、重复同步零 UPDATE、离职失效会话且保留数据角色、人工停用保护、管理员保护、调岗复核清单、复职权限保护、失败/空/骤降/批量停用保护、单双人同步与 dry-run、调度互斥、身份字段不可经用户 schema 写入 |
-| `tests/test_identity_migration.py` | 6 passed：dry-run 只读、精确对账（含历史 username 回填、拒绝姓名匹配）、apply 备份/幂等/权限密码不变、各类冲突异常、open_id 核验告警、角色复核输出、迁移 upgrade/downgrade 与唯一约束 |
+| `tests/test_user_sync.py` | 14 passed：范围内建号与前导零、默认不建号、重复工号/user_id 冲突、重复同步零 UPDATE、离职失效会话且保留数据角色、人工停用保护、管理员保护、调岗复核清单、复职权限保护、失败/空/骤降/批量停用保护、单双人同步与 dry-run、调度互斥、身份字段不可经用户 schema 写入 |
+| `tests/test_identity_migration.py` | 7 passed：dry-run 只读、精确对账（含历史 username 回填、拒绝姓名匹配）、apply 备份/幂等/权限密码不变、各类冲突异常、open_id 核验告警、角色复核输出、迁移 upgrade/downgrade 与唯一约束 |
 | `tests/test_migrations.py` | 2 passed（模型 metadata 与自举库零漂移） |
 | 既有回归 `test_captcha_policy / test_user_authorization / test_role_dept_safety / test_role_menu_seeding` | 45 passed |
 | `tests/test_identity_api.py` | 8 passed / 1 failed（`test_contract_authorization_uses_identity_period_and_field_controls` 在未改动的 clean HEAD 上同样失败，属既有问题，与本次改动无关） |
 | 静态检查 | 改动文件 `ruff check` 全通过 |
+| 合计（新/改动测试 + 迁移守卫） | **43 passed**（最终一轮） |
 
 ## 10. 上线步骤与回滚方案
 
