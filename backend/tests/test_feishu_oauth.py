@@ -20,7 +20,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config.setting import settings
@@ -31,6 +31,7 @@ from app.modules.system.user.model import UserModel
 from app.utils.password_util import PwdUtil
 
 FEISHU_OPEN_ID = "ou_test_open_id_0001"
+FEISHU_USER_ID = "uid_test_feishu_0001"
 FEISHU_TENANT = "tenant_test_001"
 APP_ID = "cli_test_feishu_app"
 APP_SECRET = "test-feishu-app-secret-not-real"
@@ -88,6 +89,7 @@ def _install_feishu_http(
     monkeypatch: pytest.MonkeyPatch,
     *,
     open_id: str = FEISHU_OPEN_ID,
+    user_id: str | None = FEISHU_USER_ID,
     tenant_key: str | None = FEISHU_TENANT,
     token_response: tuple[object, int] | None = None,
     user_info_response: tuple[object, int] | None = None,
@@ -109,7 +111,7 @@ def _install_feishu_http(
                 {
                     "code": 0,
                     "msg": "success",
-                    "data": {"open_id": open_id, "tenant_key": tenant_key, "name": "飞书测试用户"},
+                    "data": {"open_id": open_id, "user_id": user_id, "tenant_key": tenant_key, "name": "飞书测试用户"},
                 },
                 200,
             )
@@ -121,20 +123,40 @@ def _install_feishu_http(
     return _FakeFeishuClient.calls
 
 
-async def _seed_feishu_user(*, open_id: str, status: int = 0, deleted: bool = False, username: str | None = None) -> str:
+async def _seed_feishu_user(
+    *,
+    open_id: str = FEISHU_OPEN_ID,
+    user_id: str | None = FEISHU_USER_ID,
+    tenant_key: str = FEISHU_TENANT,
+    status: int = 0,
+    deleted: bool = False,
+    employment_status: str = "active",
+    username: str | None = None,
+    old_open_id: str | None = None,
+) -> str:
+    """写入测试用户；feishu_open_id 默认等于 open_id，可用 old_open_id 模拟应用切换前的旧缓存。"""
     username = username or f"feishu_user_{uuid4().hex[:8]}"
     engine = create_async_engine(settings.ASYNC_DB_URI)
     try:
         async with AsyncSession(engine) as db, db.begin():
-            existing = (await db.execute(select(UserModel).where(UserModel.feishu_open_id == open_id))).scalars().first()
-            if existing is not None:
+            conditions = [UserModel.feishu_open_id == open_id, UserModel.username == username]
+            if old_open_id:
+                conditions.append(UserModel.feishu_open_id == old_open_id)
+            if tenant_key and user_id:
+                conditions.append((UserModel.feishu_tenant_key == tenant_key) & (UserModel.feishu_user_id == user_id))
+            existing_rows = (await db.execute(select(UserModel).where(or_(*conditions)))).scalars().all()
+            for existing in existing_rows:
                 await db.delete(existing)
+            if existing_rows:
                 await db.flush()
             user = UserModel(
                 username=username,
                 password=PwdUtil.hash_password("Feishu@123"),
                 name="飞书测试用户",
-                feishu_open_id=open_id,
+                feishu_open_id=old_open_id or open_id,
+                feishu_tenant_key=tenant_key,
+                feishu_user_id=user_id,
+                employment_status=employment_status,
                 status=status,
                 is_superuser=False,
             )
@@ -143,6 +165,15 @@ async def _seed_feishu_user(*, open_id: str, status: int = 0, deleted: bool = Fa
             db.add(user)
             await db.flush()
         return username
+    finally:
+        await engine.dispose()
+
+
+async def _read_user_by_username(username: str) -> UserModel | None:
+    engine = create_async_engine(settings.ASYNC_DB_URI)
+    try:
+        async with AsyncSession(engine) as db:
+            return (await db.execute(select(UserModel).where(UserModel.username == username))).scalars().first()
     finally:
         await engine.dispose()
 
@@ -249,7 +280,9 @@ def test_feishu_login_builds_pkce_authorize_url(test_client: TestClient, feishu_
         token_calls.append({"method": method, "url": url, "kwargs": kwargs})
         if url == feishu_oauth_service._TOKEN_URL:
             return _FakeResponse({"code": 0, "access_token": "u-token", "expires_in": 7200, "token_type": "Bearer"})
-        return _FakeResponse({"code": 0, "data": {"open_id": FEISHU_OPEN_ID, "tenant_key": FEISHU_TENANT, "name": "测试"}})
+        return _FakeResponse(
+            {"code": 0, "data": {"open_id": FEISHU_OPEN_ID, "user_id": FEISHU_USER_ID, "tenant_key": FEISHU_TENANT, "name": "测试"}}
+        )
 
     _FakeFeishuClient.handler = staticmethod(handler)
     monkeypatch.setattr(feishu_oauth_service.httpx, "AsyncClient", _FakeFeishuClient)
@@ -374,7 +407,8 @@ def test_feishu_callback_requires_trusted_tenant(
 def test_feishu_callback_rejects_unbound_disabled_and_deleted_users(test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch) -> None:
     # 未绑定：不自动注册、不按姓名匹配
     open_unbound = "ou_unbound_00000001"
-    _install_feishu_http(monkeypatch, open_id=open_unbound)
+    uid_unbound = "uid_unbound_00000001"
+    _install_feishu_http(monkeypatch, open_id=open_unbound, user_id=uid_unbound)
     state, _ = _state_from_authorize_url(_start_login(test_client))
     location = _callback(test_client, state=state, code="auth-code-6")
     assert _query(location)["oauth_error"] == "该飞书账号未绑定系统用户，请联系管理员"
@@ -382,8 +416,9 @@ def test_feishu_callback_rejects_unbound_disabled_and_deleted_users(test_client:
 
     # 停用账号
     open_disabled = "ou_disabled_00000001"
-    asyncio.run(_seed_feishu_user(open_id=open_disabled, status=1))
-    _install_feishu_http(monkeypatch, open_id=open_disabled)
+    uid_disabled = "uid_disabled_00000001"
+    asyncio.run(_seed_feishu_user(open_id=open_disabled, user_id=uid_disabled, status=1))
+    _install_feishu_http(monkeypatch, open_id=open_disabled, user_id=uid_disabled)
     state, _ = _state_from_authorize_url(_start_login(test_client))
     location = _callback(test_client, state=state, code="auth-code-7")
     assert _query(location)["oauth_error"] == "该账号已停用，无法登录"
@@ -391,11 +426,21 @@ def test_feishu_callback_rejects_unbound_disabled_and_deleted_users(test_client:
 
     # 已删除账号
     open_deleted = "ou_deleted_00000001"
-    asyncio.run(_seed_feishu_user(open_id=open_deleted, deleted=True))
-    _install_feishu_http(monkeypatch, open_id=open_deleted)
+    uid_deleted = "uid_deleted_00000001"
+    asyncio.run(_seed_feishu_user(open_id=open_deleted, user_id=uid_deleted, deleted=True))
+    _install_feishu_http(monkeypatch, open_id=open_deleted, user_id=uid_deleted)
     state, _ = _state_from_authorize_url(_start_login(test_client))
     location = _callback(test_client, state=state, code="auth-code-8")
     assert _query(location)["oauth_error"] == "该账号已删除，无法登录"
+
+    # 离职账号（在职状态独立于人工停用）
+    open_resigned = "ou_resigned_0000001"
+    uid_resigned = "uid_resigned_0000001"
+    asyncio.run(_seed_feishu_user(open_id=open_resigned, user_id=uid_resigned, employment_status="resigned"))
+    _install_feishu_http(monkeypatch, open_id=open_resigned, user_id=uid_resigned)
+    state, _ = _state_from_authorize_url(_start_login(test_client))
+    location = _callback(test_client, state=state, code="auth-code-8b")
+    assert _query(location)["oauth_error"] == "该账号已离职，无法登录"
 
     # 审计：失败日志 username 为脱敏后的 open_id，不落明文
     logs = asyncio.run(_read_login_logs("feishu_"))
@@ -458,3 +503,91 @@ def test_generic_oauth_entry_refuses_feishu(monkeypatch: pytest.MonkeyPatch) -> 
 
     location = asyncio.run(run())
     assert _query(location)["oauth_error"] == "请使用飞书授权登录专用入口"
+
+
+def test_feishu_login_matches_by_user_id_and_refreshes_open_id_cache(
+    test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """更换飞书应用后 open_id 变化：按 tenant_key + user_id 登录成功并自动更新缓存。"""
+    old_open_id = "ou_old_app_open_id_0001"
+    new_open_id = "ou_new_app_open_id_0001"
+    username = asyncio.run(_seed_feishu_user(open_id=new_open_id, old_open_id=old_open_id))
+    _install_feishu_http(monkeypatch, open_id=new_open_id)
+    state, _ = _state_from_authorize_url(_start_login(test_client))
+    location = _callback(test_client, state=state, code="auth-code-open-id")
+    assert _query(location).get("oauth_ticket")
+    user = asyncio.run(_read_user_by_username(username))
+    assert user is not None and user.feishu_open_id == new_open_id
+
+
+def test_feishu_login_rejects_missing_user_id(
+    test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_feishu_http(monkeypatch, user_id=None)
+    asyncio.run(_seed_feishu_user())
+    state, _ = _state_from_authorize_url(_start_login(test_client))
+    location = _callback(test_client, state=state, code="auth-code-no-uid")
+    assert _query(location)["oauth_error"] == "飞书身份信息缺少 user_id，请检查应用权限或联系管理员"
+    assert "oauth_ticket" not in _query(location)
+
+
+def test_feishu_login_does_not_fallback_to_open_id(
+    test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """迁移后仅按 tenant_key + user_id 匹配：open_id 相同的旧绑定不再兜底放行。"""
+    asyncio.run(_seed_feishu_user(open_id=FEISHU_OPEN_ID, user_id="uid_other_account_0001"))
+    _install_feishu_http(monkeypatch, open_id=FEISHU_OPEN_ID, user_id=FEISHU_USER_ID)
+    state, _ = _state_from_authorize_url(_start_login(test_client))
+    location = _callback(test_client, state=state, code="auth-code-no-fallback")
+    assert _query(location)["oauth_error"] == "该飞书账号未绑定系统用户，请联系管理员"
+
+
+def test_feishu_login_rejects_identity_conflict_with_other_account(
+    test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两个身份 ID 指向不同账号：拒绝登录，且不覆盖任何一方绑定。"""
+    matched_username = asyncio.run(
+        _seed_feishu_user(open_id="ou_matched_old_id_0001", user_id=FEISHU_USER_ID, username=f"matched_{uuid4().hex[:6]}")
+    )
+    holder_username = asyncio.run(
+        _seed_feishu_user(open_id=FEISHU_OPEN_ID, user_id="uid_holder_account_01", username=f"holder_{uuid4().hex[:6]}")
+    )
+    _install_feishu_http(monkeypatch, open_id=FEISHU_OPEN_ID, user_id=FEISHU_USER_ID)
+    state, _ = _state_from_authorize_url(_start_login(test_client))
+    location = _callback(test_client, state=state, code="auth-code-conflict")
+    assert _query(location)["oauth_error"] == "飞书身份绑定冲突，请联系管理员"
+    matched_user = asyncio.run(_read_user_by_username(matched_username))
+    holder = asyncio.run(_read_user_by_username(holder_username))
+    assert matched_user is not None and matched_user.feishu_open_id == "ou_matched_old_id_0001"
+    assert holder is not None and holder.feishu_open_id == FEISHU_OPEN_ID
+
+
+def test_feishu_login_concurrent_open_id_updates_are_consistent(
+    test_client: TestClient, feishu_settings: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """并发回调更新同一账号 open_id：不抛出数据库异常，登录均可完成且缓存一致。"""
+    new_open_id = "ou_concurrent_open_0001"
+    username = asyncio.run(_seed_feishu_user(open_id="ou_concurrent_old_0001"))
+    _install_feishu_http(monkeypatch, open_id=new_open_id)
+
+    # 用两个独立会话并发调用身份匹配（SQLite 下通过 WAL/busy_timeout 串行化写入）
+    async def concurrent_two() -> None:
+        from sqlalchemy.ext.asyncio import async_sessionmaker
+
+        engine = create_async_engine(settings.ASYNC_DB_URI)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async def one() -> None:
+                async with maker() as db:
+                    await feishu_oauth_service._match_bound_user(
+                        db, tenant_key=FEISHU_TENANT, user_id=FEISHU_USER_ID, open_id=new_open_id
+                    )
+                    await db.commit()
+
+            await asyncio.gather(one(), one())
+        finally:
+            await engine.dispose()
+
+    asyncio.run(concurrent_two())
+    user = asyncio.run(_read_user_by_username(username))
+    assert user is not None and user.feishu_open_id == new_open_id

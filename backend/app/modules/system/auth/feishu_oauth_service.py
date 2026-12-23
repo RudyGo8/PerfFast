@@ -9,7 +9,8 @@
 安全约定：
 - `state` 与 PKCE `code_verifier` 存 Redis，回调时原子消费（GET+DEL），重复使用直接失效；
 - 只允许白名单内的企业租户（`user_info.tenant_key`）登录，未配置白名单时 fail-closed；
-- 仅按 `sys_user.feishu_open_id` 精确匹配既有用户，不自动注册、不分配默认角色、不做姓名匹配；
+- 身份主键为租户级 `(feishu_tenant_key, feishu_user_id)`，`feishu_open_id` 仅作当前应用缓存，
+  登录成功后自动校验并回写；不以姓名/手机号/邮箱匹配，不自动注册、不自动分配角色；
 - 回调不在 URL 中携带 JWT：换取登录态后签发 60 秒一次性票据，由前端调用
   `POST /system/auth/oauth/ticket/exchange` 换取系统 JWT；
 - 回跳地址只允许 `OAUTH_ALLOWED_HOSTS` 内的来源，防止开放重定向；
@@ -23,20 +24,23 @@ import hashlib
 import json
 import secrets
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 import ua_parser
 from fastapi import Request
 from redis.asyncio.client import Redis
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config.setting import settings
-from app.core.base_schema import AuthSchema, JWTOutSchema
+from app.core.base_schema import JWTOutSchema
 from app.core.exceptions import CustomException
 from app.core.logger import logger
 from app.core.redis_crud import RedisCURD
-from app.modules.system.user.crud import UserCRUD
+from app.modules.system.role.model import RoleModel
 from app.modules.system.user.model import UserModel
 from app.utils.ip_local_util import IpLocalUtil, get_client_ip
 
@@ -51,6 +55,8 @@ FEISHU_TICKET_TTL_SECONDS = 60
 _AUTHORIZE_URL = "https://accounts.feishu.cn/open-apis/authen/v1/authorize"
 _TOKEN_URL = "https://open.feishu.cn/open-apis/authen/v2/oauth/token"
 _USER_INFO_URL = "https://open.feishu.cn/open-apis/authen/v1/user_info"
+_TENANT_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+_CONTACT_USER_URL = "https://open.feishu.cn/open-apis/contact/v3/users"
 
 # 飞书开放平台常见错误码 → 前端可读的中文提示（不向用户透出原始错误描述）
 _FEISHU_ERROR_MESSAGES: dict[int, str] = {
@@ -234,19 +240,70 @@ def _check_tenant(tenant_key: str) -> None:
         raise CustomException(msg="仅允许本企业成员使用飞书登录")
 
 
-async def _match_bound_user(db: AsyncSession, open_id: str) -> UserModel:
-    """按 feishu_open_id 精确匹配已有用户；未绑定/已删除/停用一律拒绝，不自动注册。"""
-    user = await UserCRUD(AuthSchema(), db).get(
-        feishu_open_id=open_id,
-        include_deleted=True,
-        preload=["roles", "roles.menus"],
+async def fetch_feishu_open_id(user_id: str) -> str:
+    """按飞书租户级 user_id 查询当前应用下的 open_id（迁移/核验脚本使用）。"""
+    app_id, app_secret = _require_credentials()
+    token_data = await _request_json(
+        "POST",
+        _TENANT_TOKEN_URL,
+        default_error="飞书应用认证失败，请联系管理员",
+        json={"app_id": app_id, "app_secret": app_secret},
     )
+    tenant_token = str(token_data.get("tenant_access_token") or "").strip()
+    if not tenant_token:
+        raise CustomException(msg="飞书应用认证失败，请联系管理员")
+    data = await _request_json(
+        "GET",
+        f"{_CONTACT_USER_URL}/{quote(user_id, safe='')}",
+        default_error="飞书用户信息获取失败",
+        params={"user_id_type": "user_id"},
+        headers={"Authorization": f"Bearer {tenant_token}"},
+    )
+    payload = data.get("data")
+    user = payload.get("user") if isinstance(payload, dict) else None
+    open_id = str(user.get("open_id") or "").strip() if isinstance(user, dict) else ""
+    if not open_id:
+        raise CustomException(msg="飞书用户信息不完整，无法校验身份")
+    return open_id
+
+
+async def _match_bound_user(db: AsyncSession, *, tenant_key: str, user_id: str, open_id: str) -> UserModel:
+    """按租户级 `(tenant_key, user_id)` 精确匹配既有用户，并在校验通过后刷新 open_id 缓存。"""
+    user = (
+        await db.scalars(
+            select(UserModel)
+            .where(UserModel.feishu_tenant_key == tenant_key, UserModel.feishu_user_id == user_id)
+            .options(selectinload(UserModel.roles).selectinload(RoleModel.menus))
+            .with_for_update()
+        )
+    ).first()
     if user is None:
         raise CustomException(msg="该飞书账号未绑定系统用户，请联系管理员")
     if user.is_deleted:
         raise CustomException(msg="该账号已删除，无法登录")
     if user.status != 0:
         raise CustomException(msg="该账号已停用，无法登录")
+    if user.employment_status != "active":
+        raise CustomException(msg="该账号已离职，无法登录")
+
+    # 两个身份 ID 指向不同账号：拒绝登录并告警，不静默覆盖任何一方绑定。
+    holder = await db.scalar(
+        select(UserModel.id).where(UserModel.feishu_open_id == open_id, UserModel.id != user.id)
+    )
+    if holder is not None:
+        logger.warning("飞书身份绑定冲突: open_id={} 已绑定到其他账号 id={}", _mask_open_id(open_id), holder)
+        raise CustomException(msg="飞书身份绑定冲突，请联系管理员")
+
+    if user.feishu_open_id != open_id:
+        user.feishu_open_id = open_id
+        try:
+            await db.flush()
+            # 身份缓存更新提交成功后才能签发登录凭证，避免事务失败却已下发会话。
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            logger.warning("飞书身份绑定冲突（唯一约束）: open_id={}", _mask_open_id(open_id))
+            raise CustomException(msg="飞书身份绑定冲突，请联系管理员") from None
     return user
 
 
@@ -410,13 +467,17 @@ async def finish_feishu_login(
             raise CustomException(msg="飞书授权登录失败，请重新发起登录")
 
         profile = await _fetch_user_info(access_token)
+        tenant_key = str(profile.get("tenant_key") or "").strip()
+        user_id = str(profile.get("user_id") or "").strip()
         open_id = str(profile.get("open_id") or "").strip()
+        open_id_hint = open_id or None
+        _check_tenant(tenant_key)
+        if not user_id:
+            raise CustomException(msg="飞书身份信息缺少 user_id，请检查应用权限或联系管理员")
         if not open_id:
-            raise CustomException(msg="飞书用户信息不完整，无法登录")
-        open_id_hint = open_id
-        _check_tenant(str(profile.get("tenant_key") or "").strip())
+            raise CustomException(msg="飞书身份信息缺少 open_id，请联系管理员")
 
-        user = await _match_bound_user(db, open_id)
+        user = await _match_bound_user(db, tenant_key=tenant_key, user_id=user_id, open_id=open_id)
         user = await LoginService.prepare_user_for_login(db=db, user=user)
         token = await LoginService.create_token(
             request=request,

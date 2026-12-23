@@ -265,6 +265,17 @@ class LoginService:
                 msg="用户已被停用",
             )
             raise CustomException(msg="用户已被停用")
+        if user.employment_status != "active":
+            await _write_login_log(
+                username=_login_username,
+                status=2,
+                login_ip=request_ip,
+                login_location=login_location,
+                request_os=_login_os,
+                request_browser=_login_browser,
+                msg="该账号已离职，无法登录",
+            )
+            raise CustomException(msg="该账号已离职，无法登录")
 
         user = await UserCRUD(auth, db).update_last_login(id=user.id)
         if not user:
@@ -296,9 +307,11 @@ class LoginService:
 
     @staticmethod
     async def prepare_user_for_login(db: AsyncSession, user: UserModel) -> UserModel:
-        """登录前可用性校验并刷新最后登录时间（微信小程序 / OAuth 自动注册登录共用）。"""
+        """登录前可用性校验并刷新最后登录时间（飞书 / OAuth / 微信小程序登录共用）。"""
         if user.status == 1:
             raise CustomException(msg="用户已被停用")
+        if user.employment_status != "active":
+            raise CustomException(msg="该账号已离职，无法登录")
         refreshed = await UserCRUD(AuthSchema(), db).update_last_login(id=user.id)
         if not refreshed:
             raise CustomException(msg="用户不存在")
@@ -376,7 +389,11 @@ class LoginService:
     @staticmethod
     def session_is_active(user: UserModel, session: dict[str, Any]) -> bool:
         # Legacy sessions predate account revocation and carry implicit revision 0.
-        return user.status == 0 and session.get("auth_revision", 0) == user.auth_revision
+        return (
+            user.status == 0
+            and getattr(user, "employment_status", "active") == "active"
+            and session.get("auth_revision", 0) == user.auth_revision
+        )
 
     @classmethod
     async def create_token(
