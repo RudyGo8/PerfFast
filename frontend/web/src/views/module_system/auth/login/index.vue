@@ -42,42 +42,27 @@
                       <p class="sub-title">{{ panelSubTitle }}</p>
                     </div>
 
-                    <template v-if="authPanel === 'login'">
-                      <template v-if="loginFlowMode === 'account'">
-                        <FaLoginAccountForm
-                          ref="accountFormRef"
-                          v-model:is-passing="isPassing"
-                          v-model:is-click-pass="isClickPass"
-                          v-model:login-form="loginForm"
-                          :rules="rules"
-                          :captcha-state="captchaState"
-                          :code-loading="codeLoading"
-                          :form-key="formKey"
-                          :is-dark="isDark"
-                          :loading="loading"
-                          @submit="handleSubmit"
-                          @get-captcha="getCaptcha"
-                          @open-mobile="openMobileLogin"
-                          @open-qr="openQrLogin"
-                          @forget="setAuthPanel('forget')"
-                          @register="setAuthPanel('register')"
-                          @slider-pass="handleSliderPass"
-                          @request-puzzle="handlePuzzleRequest"
-                        />
-                      </template>
-
-                      <FaLoginMobilePanel
-                        v-else-if="loginFlowMode === 'mobile'"
-                        @back="backToAccountLogin"
-                        @register="setAuthPanel('register')"
-                      />
-
-                      <FaLoginQrPanel
-                        v-else-if="loginFlowMode === 'qr'"
-                        @back="backToAccountLogin"
-                        @register="setAuthPanel('register')"
-                      />
-                    </template>
+                    <FaLoginAccountForm
+                      v-if="authPanel === 'login'"
+                      ref="accountFormRef"
+                      v-model:is-passing="isPassing"
+                      v-model:is-click-pass="isClickPass"
+                      v-model:login-form="loginForm"
+                      :rules="rules"
+                      :captcha-state="captchaState"
+                      :code-loading="codeLoading"
+                      :form-key="formKey"
+                      :is-dark="isDark"
+                      :loading="loading"
+                      :feishu-enabled="feishuEnabled"
+                      @submit="handleSubmit"
+                      @get-captcha="getCaptcha"
+                      @forget="setAuthPanel('forget')"
+                      @register="setAuthPanel('register')"
+                      @slider-pass="handleSliderPass"
+                      @request-puzzle="handlePuzzleRequest"
+                      @feishu-login="handleFeishuLogin"
+                    />
 
                     <FaLoginRegisterPanel
                       v-else-if="authPanel === 'register'"
@@ -140,7 +125,7 @@ import AuthAPI, { type CaptchaInfo, type LoginFormData } from "@/api/module_syst
 
 import UserAPI, { type ForgetPasswordForm, type RegisterForm } from "@/api/module_system/user";
 import { useConfigStore, useAppStore, useSettingsStore, useUserStore } from "@stores";
-import { Auth, HttpError } from "@utils";
+import { Auth, HttpError, startOAuthLogin } from "@utils";
 import { ElMessage, ElNotification } from "element-plus";
 import type { FormRules } from "element-plus";
 import { useLoginPanelAlign } from "./components/composables/useLoginPanelAlign";
@@ -152,9 +137,6 @@ defineOptions({ name: "Login" });
 
 type AuthPanel = "login" | "register" | "forget";
 
-/** 登录区内：账号密码 ↔ 手机号 ↔ 扫码（扫码 / 手机号为演示交互） */
-type LoginFlowMode = "account" | "mobile" | "qr";
-
 const configStore = useConfigStore();
 const settingStore = useSettingsStore();
 const appStore = useAppStore();
@@ -164,28 +146,15 @@ const { t, locale } = useI18n();
 const { panelAlign } = useLoginPanelAlign();
 
 const authPanel = ref<AuthPanel>("login");
-const loginFlowMode = ref<LoginFlowMode>("account");
 
 const panelTitle = computed(() => {
   if (authPanel.value === "forget") return t("login.resetPassword");
-  if (
-    authPanel.value === "login" &&
-    (loginFlowMode.value === "mobile" || loginFlowMode.value === "qr")
-  ) {
-    return t("login.qrLoginTitle");
-  }
   return t("login.title");
 });
 
 const panelSubTitle = computed(() => {
   if (authPanel.value === "register") return t("register.subTitle");
   if (authPanel.value === "forget") return t("forgetPassword.subTitle");
-  if (authPanel.value === "login" && loginFlowMode.value === "mobile") {
-    return t("login.mobileLoginSubTitle");
-  }
-  if (authPanel.value === "login" && loginFlowMode.value === "qr") {
-    return t("login.qrLoginSubTitle");
-  }
   return t("login.subTitle");
 });
 
@@ -193,31 +162,10 @@ const userAgreementHref = computed(() => configStore.configData?.clause?.config_
 
 function setAuthPanel(panel: AuthPanel) {
   authPanel.value = panel;
-  if (panel !== "login") {
-    loginFlowMode.value = "account";
-  }
   nextTick(() => {
     accountFormRef.value?.clearValidate?.();
     registerPanelRef.value?.clearValidate?.();
     forgetPanelRef.value?.clearValidate?.();
-  });
-}
-
-function openMobileLogin() {
-  loginFlowMode.value = "mobile";
-}
-
-function openQrLogin() {
-  loginFlowMode.value = "qr";
-}
-
-function backToAccountLogin() {
-  loginFlowMode.value = "account";
-  nextTick(() => {
-    getCaptcha();
-    accountFormRef.value?.resetDragVerify?.();
-    isPassing.value = false;
-    isClickPass.value = false;
   });
 }
 
@@ -226,14 +174,16 @@ async function tryConsumeOAuthCallback() {
   const oauthError = q.oauth_error as string | undefined;
   const access = q.access_token as string | undefined;
   const refresh = q.refresh_token as string | undefined;
+  const ticket = q.oauth_ticket as string | undefined;
 
-  if (!oauthError && !(access && refresh)) return;
+  if (!oauthError && !(access && refresh) && !ticket) return;
 
   const rest: Record<string, unknown> = { ...q };
   delete rest.oauth_error;
   delete rest.access_token;
   delete rest.refresh_token;
   delete rest.token_type;
+  delete rest.oauth_ticket;
 
   if (oauthError) {
     ElMessage.error(decodeURIComponent(oauthError));
@@ -241,25 +191,40 @@ async function tryConsumeOAuthCallback() {
     return;
   }
 
-  if (access && refresh) {
-    try {
-      Auth.setTokens(access, refresh, true);
-      userStore.setToken(access, refresh);
-      userStore.setLoginStatus(true);
-      ElNotification({
-        title: t("login.oauthNoticeTitle"),
-        message: t("login.oauthLoginSuccess"),
-        type: "success",
-      });
-      await router.replace(resolveRedirectTarget(rest as LocationQuery));
-      if (settingStore.showGuide) {
-        appStore.showGuide(true);
+  try {
+    let tokenData: { access_token: string; refresh_token: string } | undefined;
+    if (ticket) {
+      // 飞书授权回调只带回一次性票据，换取系统 JWT 后才落到本地存储
+      const res = await AuthAPI.exchangeOAuthTicket(String(ticket));
+      const data = res.data.data;
+      if (!data?.access_token || !data?.refresh_token) {
+        throw new Error("invalid oauth ticket response");
       }
-    } catch (error) {
-      console.error("[Login] OAuth callback:", error);
-      ElMessage.error(t("login.oauthLoginFailed"));
-      await router.replace({ path: route.path, query: rest as LocationQuery });
+      tokenData = { access_token: data.access_token, refresh_token: data.refresh_token };
+    } else if (access && refresh) {
+      tokenData = { access_token: access, refresh_token: refresh };
     }
+    if (!tokenData) return;
+
+    Auth.setTokens(tokenData.access_token, tokenData.refresh_token, true);
+    userStore.setToken(tokenData.access_token, tokenData.refresh_token);
+    userStore.setLoginStatus(true);
+    ElNotification({
+      title: t("login.oauthNoticeTitle"),
+      message: t("login.oauthLoginSuccess"),
+      type: "success",
+    });
+    await router.replace(resolveRedirectTarget(rest as LocationQuery));
+    if (settingStore.showGuide) {
+      appStore.showGuide(true);
+    }
+  } catch (error) {
+    console.error("[Login] OAuth callback:", error);
+    // 业务错误已由 HTTP 拦截器展示后端中文提示，这里只兜底非 HTTP 异常
+    if (!(error instanceof HttpError)) {
+      ElMessage.error(t("login.oauthLoginFailed"));
+    }
+    await router.replace({ path: route.path, query: rest as LocationQuery });
   }
 }
 
@@ -271,7 +236,6 @@ watch(locale, () => {
 
 watch(authPanel, (panel) => {
   if (panel !== "login") return;
-  if (loginFlowMode.value !== "account") return;
   getCaptcha();
   accountFormRef.value?.resetDragVerify?.();
   isPassing.value = false;
@@ -289,6 +253,7 @@ const registerPanelRef = ref<InstanceType<typeof FaLoginRegisterPanel> | null>(n
 const forgetPanelRef = ref<InstanceType<typeof FaLoginForgetPanel> | null>(null);
 
 const loading = ref(false);
+const feishuEnabled = ref(false);
 const registerLoading = ref(false);
 const forgetLoading = ref(false);
 const codeLoading = ref(false);
@@ -462,8 +427,28 @@ function resolveRedirectTarget(query: LocationQuery): RouteLocationRaw {
   }
 }
 
+async function loadOAuthProviders() {
+  try {
+    const res = await AuthAPI.oauthProviders();
+    feishuEnabled.value = Boolean(
+      res.data.data?.some((item) => item.provider === "feishu" && item.enabled)
+    );
+  } catch {
+    feishuEnabled.value = false;
+  }
+}
+
+function handleFeishuLogin() {
+  const redirect =
+    typeof route.query.redirect === "string" && route.query.redirect
+      ? route.query.redirect
+      : undefined;
+  startOAuthLogin("feishu", redirect);
+}
+
 onMounted(async () => {
   await configStore.getConfig(true);
+  await loadOAuthProviders();
   await tryConsumeOAuthCallback();
   if (userStore.isLogin) {
     await router.replace(resolveRedirectTarget(route.query));
@@ -473,14 +458,14 @@ onMounted(async () => {
 });
 
 onActivated(() => {
-  if (authPanel.value !== "login" || loginFlowMode.value !== "account") return;
+  if (authPanel.value !== "login") return;
   getCaptcha();
 });
 
 watch(
   () => route.fullPath,
   () => {
-    if (authPanel.value !== "login" || loginFlowMode.value !== "account") return;
+    if (authPanel.value !== "login") return;
     getCaptcha();
   }
 );
@@ -491,7 +476,12 @@ const handleSubmit = async () => {
   try {
     const valid = await accountFormRef.value.validate?.();
     if (!valid) return;
+  } catch {
+    // 表单校验未通过：ElForm 已在字段下方给出提示，不当作登录失败处理
+    return;
+  }
 
+  try {
     if (!captchaReady.value) await getCaptcha();
     if (!captchaReady.value) return;
 
@@ -516,7 +506,7 @@ const handleSubmit = async () => {
       console.error("[Login] Unexpected error:", error);
       ElNotification({
         title: t("common.tips"),
-        message: error instanceof Error ? error.message : String(error),
+        message: error instanceof Error ? error.message : t("httpMsg.requestFailed"),
         type: "error",
       });
     }

@@ -108,11 +108,14 @@ export async function redirectToLogin(
 
 /**
  * 跳转浏览器至后端 OAuth 入口，授权完成后回到 `redirect_uri`（通常为当前站点 /login）。
+ * `redirect` 为登录页收到的站内目标路径时一并带上，授权成功后恢复原访问页面。
  */
-export function startOAuthLogin(provider: OAuthProvider): void {
+export function startOAuthLogin(provider: OAuthProvider, redirect?: string): void {
   const base = (import.meta.env.VITE_APP_BASE_API || "/api/v1").replace(/\/$/, "");
   const basePath = (import.meta.env.BASE_URL || "/").replace(/\/$/, "");
-  const redirectUri = `${window.location.origin}${basePath}/login`;
+  // 路由为 Hash 模式：登录页地址是 `/#/login`，query 需跟在 hash 路径之后
+  const loginUrl = `${window.location.origin}${basePath}/#/login`;
+  const redirectUri = redirect ? `${loginUrl}?redirect=${encodeURIComponent(redirect)}` : loginUrl;
   const url = `${base}/system/auth/oauth/${provider}/login?redirect_uri=${encodeURIComponent(redirectUri)}`;
   window.location.href = url;
 }

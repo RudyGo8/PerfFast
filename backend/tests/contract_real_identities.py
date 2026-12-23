@@ -48,7 +48,7 @@ class RealActors:
 
 
 @asynccontextmanager
-async def opened_real_db(*, dept_name: str | None = None) -> AsyncIterator[tuple[AsyncSession, RealActors]]:
+async def opened_real_db(*, dept_name: str | None = None, require_strategy: bool = True) -> AsyncIterator[tuple[AsyncSession, RealActors]]:
     """打开真实库的单个事务：发现身份、临时绑定缺失角色，退出时统一回滚。
 
     `dept_name` 为空时按 26H2 映射自动挑选「有战略承接且本期无合约」的部门；
@@ -72,7 +72,7 @@ async def opened_real_db(*, dept_name: str | None = None) -> AsyncIterator[tuple
             actors = (
                 await discover_real_actors(db)
                 if dept_name is None
-                else await discover_dept_actors(db, dept_name)
+                else await discover_dept_actors(db, dept_name, require_strategy=require_strategy)
             )
             for role_code in ("coo", "ceo"):
                 await bind_role(db, role_code, actors.users[role_code][0])
@@ -197,7 +197,7 @@ async def discover_real_actors(db: AsyncSession) -> RealActors:
     return await _actors_for_dept(db, candidates[0], period_id)
 
 
-async def discover_dept_actors(db: AsyncSession, dept_name: str) -> RealActors:
+async def discover_dept_actors(db: AsyncSession, dept_name: str, *, require_strategy: bool = True) -> RealActors:
     """固定部门（例如 AI创新中心）的真实编制身份；该部门允许已有合约。"""
     period_id = await _enabled_period_id(db)
     dept_id = await db.scalar(
@@ -208,7 +208,7 @@ async def discover_dept_actors(db: AsyncSession, dept_name: str) -> RealActors:
     )
     if dept_id is None:
         raise RealIdentityUnavailable(f"真实库缺少部门：{dept_name}")
-    return await _actors_for_dept(db, dept_id, period_id)
+    return await _actors_for_dept(db, dept_id, period_id, require_strategy=require_strategy)
 
 
 async def _enabled_period_id(db: AsyncSession) -> int:
@@ -224,7 +224,7 @@ async def _enabled_period_id(db: AsyncSession) -> int:
     return period_id
 
 
-async def _actors_for_dept(db: AsyncSession, dept_id: int, period_id: int) -> RealActors:
+async def _actors_for_dept(db: AsyncSession, dept_id: int, period_id: int, *, require_strategy: bool = True) -> RealActors:
     """按部门读取周期责任人与各职能角色持有人；缺失即抛错，由用例转成 skip。"""
     rows = (
         await db.execute(
@@ -269,7 +269,7 @@ async def _actors_for_dept(db: AsyncSession, dept_id: int, period_id: int) -> Re
     period = await db.get(PeriodModel, period_id)
     year = period.start_date.year if period and period.start_date else None
     strategy_count = len((await db.execute(contract_strategy_rows(dept_id, dept.name, year))).all())
-    if strategy_count == 0:
+    if require_strategy and strategy_count == 0:
         raise RealIdentityUnavailable(f"{dept.name} 没有战略承接行")
 
     return RealActors(dept_id=dept_id, period_id=period_id, strategy_count=strategy_count, users=users)

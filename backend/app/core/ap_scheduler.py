@@ -305,6 +305,9 @@ class SchedulerUtil:
             max_instances=1,
             replace_existing=True,
         )
+        from app.modules.system.user.user_sync_service import register_user_sync_jobs
+
+        register_user_sync_jobs()
         scheduler.start()
         scheduler.add_listener(cls._dispatch_job_event, EVENT_ALL)
         scheduler.resume()

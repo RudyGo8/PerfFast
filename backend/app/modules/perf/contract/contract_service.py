@@ -4,12 +4,12 @@
 `client/src/pages/contract-target/ContractTargetPage.tsx`（1678 行）。本文件按项目规范重写为
 异步 SQLAlchemy，口径不变：
 
-1. **审批由 P2 流程实例驱动**：`draft` ⇄ `rejected` →（提交/重提）`pending_review` → `pending_emt`
-   → `pending_coo` → `pending_ceo` → `ceo_approved`，这些状态只是 P2 节点进入事件的投影
+1. **审批由 P2 流程实例驱动**：乙方提交 → `pending_emt` → `pending_review`（初审、运营提交）
+   → `pending_coo` → `ceo_approved`，这些状态只是 P2 节点进入事件的投影
    （见 `workflow_adapter.py`），服务层不再自行推进审批；签约状态独立：
    `unsigned` →（运营发起）`sign_initiated` → `party_b_signed` → `both_signed`；
-   任一签约方拒签则置 `sign_rejected` 并退回 `rejected` 重新审批。驳回后原单据可重新保存
-   并重提（`submit_count + 1`），流程从初审重新开始。
+   任一签约方拒签则置 `sign_rejected` 并退回 `rejected` 重新审批。COO 驳回直接退回运营提交，
+   其他审批驳回由乙方修改重提，从 EMT 开始。
 2. **权重不变式（G6 修复点）**：
    - 整表保存草稿时（财务、人力分段保存除外），若所有目标都已填权重，则合计必须 = 100（存在未填权重时允许存草稿）；
    - 提交/重提时必须 = 100（复刻 `validateSubmitRequirements`）；
@@ -26,9 +26,9 @@
 6. **并发与审计**：审批并发由 P2 引擎的实例/任务行锁与乐观锁兜底；签约仍用
    `UPDATE ... WHERE sign_status = 期望值` 防并发。保存/提交/审批/驳回/签约均写
    `biz_audit_log` 行级快照，审批时间轴写 `biz_contract_approval` 供页面与待办读取。
-7. **与 P2 的边界**：四级审批链（运营→分管EMT→COO→CEO）通过版本化流程模板表达
+7. **与 P2 的边界**：四级审批链（分管EMT→运营初审→运营提交→COO）通过版本化流程模板表达
    （`workflow.py` 生成、`contract_approval` 发布），由 `ContractWorkflowAdapter` 接入
-   `WorkflowRuntimeEngine`；P2 只新增「发布前业务校验器」注册钩子，引擎本身未改。
+   `WorkflowRuntimeEngine`；适配器声明允许直接退回的节点对。
    偏离已确认链路的模板只能存草稿、禁止发布，运行期 `require_contract_workflow` 再次校验。
 8. **签署冻结**：甲乙双签完成后写入 `biz_contract_version`（V1 完整快照，只追加不修改），
    `signed_snapshot` 与后续自评优先读快照，目标 `uuid`/`id` 在保存、驳回、重提、签约后不变。
@@ -1483,7 +1483,7 @@ class ContractService:
         return await self._to_detail(contract)
 
     async def reject(self, data: ContractRejectSchema, *, expected_task_id: int | None = None) -> ContractDetailOutSchema:
-        """驳回：由 P2 任务推进，流程回调把合约置为 `rejected` 并写入驳回原因。"""
+        """COO 驳回直接退回运营提交，其他审批驳回由乙方修改重提。"""
         contract = await self._get_contract(data.contract_id, for_update=True)
         await self._assert_visible(contract)
         if has_admin_privilege(self.auth) and self.auth.role_permissions is None:
@@ -1501,6 +1501,9 @@ class ContractService:
             idempotency_key=f"contract:{contract.id}:act:{task.id}:reject",
         )
         await self._append_approval_record(contract, node=node, action=ACTION_REJECT, comment=data.comment)
+        # 驳回流水属于上一轮，后续运营提交和 COO 审批记入新轮次。
+        if node == NODE_COO and contract.approval_status == STATUS_PENDING_REVIEW:
+            contract.submit_count += 1
         await record_audit_log(
             self.db,
             operator_id=self._user_id(),

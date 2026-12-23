@@ -895,21 +895,10 @@
     "title": "欢迎登录",
     "subTitle": "请输入账号和密码",
     "versionLabel": "版本",
-    "mobileLogin": "手机号登录",
-    "mobileLoginSubTitle": "请输入您的手机号码以开始管理您的项目",
-    "mobilePhonePlaceholder": "手机号码",
-    "getSmsCode": "获取验证码",
-    "smsCodeSentMock": "验证码已发送（演示环境）",
-    "smsCodeRequired": "请输入 6 位短信验证码",
-    "mobileLoginPending": "手机号登录接口暂未接入，仅供界面演示",
-    "backToAccountLogin": "返回",
-    "qrLogin": "扫码登录",
-    "qrLoginTitle": "欢迎回来 📱",
-    "qrLoginSubTitle": "请用手机扫描二维码登录",
-    "qrLoginHint": "扫码后点击「确认」，即可完成登录",
     "oauthNoticeTitle": "通知",
     "oauthLoginSuccess": "第三方账号登录成功",
     "oauthLoginFailed": "第三方登录失败，请尝试账号密码登录",
+    "feishuLogin": "飞书授权登录",
     "comingSoon": "功能开发中，敬请期待",
     "accountLoginTab": "账号登录",
     "quickLoginTab": "快速登录",
@@ -966,11 +955,6 @@
       "captchaCode": {
         "required": "请输入验证码"
       },
-      "mobile": {
-        "required": "请输入手机号",
-        "invalid": "手机号格式不正确",
-        "exist": "手机号已存在"
-      },
       "email": {
         "required": "请输入邮箱",
         "invalid": "邮箱格式不正确",
@@ -989,7 +973,8 @@
       "wechat": "微信",
       "qq": "QQ",
       "github": "GitHub",
-      "gitee": "Gitee"
+      "gitee": "Gitee",
+      "feishu": "飞书"
     },
     "otherLoginMethods": "其他登录方式",
     "resetPassword": "重置密码",
@@ -3452,7 +3437,7 @@
         "ops": "待运营初审",
         "opsHint": "总裁办运营核验",
         "ready": "已初审待提交 COO",
-        "readyHint": "缓冲池 · 凑齐批量提交",
+        "readyHint": "支持单份或批量提交",
         "coo": "待 COO 终审",
         "cooHint": "驳回退总裁办运营",
         "pendingBackend": "待接入"
@@ -3563,7 +3548,8 @@
       "modeAll": "全部在途",
       "emptyTodo": "当前没有待我审批的合约",
       "notAssignee": "当前节点由「{node}」处理，您没有可办理的待办",
-      "bufferHint": "该合约已完成初审，请前往「已初审待提交 COO」板块勾选后批量提交 COO。",
+      "cooReturned": "COO 已驳回，待总裁办运营重新提交",
+      "bufferHint": "该合约已完成初审，可在「已初审待提交 COO」中单独提交或勾选多份批量提交。",
       "submitCountLabel": "提交轮次",
       "detailSubmittedAt": "最近提交",
       "rejectReason": "驳回原因",
@@ -3577,6 +3563,8 @@
         "collapseList": "收起左侧列表",
         "total": "共 {count} 条",
         "selectAll": "全选",
+        "submitCurrent": "提交当前合约至 COO",
+        "submitCurrentSuccess": "当前合约已提交至 COO 终审",
         "batchSubmit": "批量提交 COO ({count})",
         "batchEmpty": "请先勾选至少 1 份已初审合约",
         "periodAll": "全部考核周期",

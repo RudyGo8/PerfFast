@@ -74,3 +74,22 @@ class WxQrCodeOutSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     url: str = Field(..., description="小程序码图片 URL（已上传 OSS / 本地文件路径）")
+
+
+# =================================================== #
+# *************** 第三方 OAuth 登录 Schema *************** #
+# =================================================== #
+
+
+class OAuthProviderOutSchema(BaseModel):
+    """OAuth 登录渠道开关（前端据此决定是否展示入口）。"""
+
+    provider: str = Field(..., description="渠道标识：feishu / wechat / qq / github / gitee")
+    label: str = Field(..., description="渠道展示名称")
+    enabled: bool = Field(default=False, description="是否开启该渠道登录")
+
+
+class OAuthTicketExchangeSchema(BaseModel):
+    """一次性登录票据换取 JWT。"""
+
+    ticket: str = Field(..., min_length=16, max_length=128, description="回调下发的一次性登录票据")

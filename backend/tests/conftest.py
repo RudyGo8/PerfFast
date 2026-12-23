@@ -156,11 +156,17 @@ def _redis_dbsize() -> int:
     return len(_mock_redis_store)
 
 
-async def _redis_eval(script: str, number_of_keys: int, key: str, expected: str, value: str, expire: int) -> int:
-    if _mock_redis_store.get(key) != expected:
-        return 0
-    _mock_redis_store[key] = value
-    return 1
+async def _redis_eval(script: str, number_of_keys: int, *args: Any) -> Any:
+    """支持 compare_and_set（4 个参数）与原子 GET+DEL（1 个 key 参数）两类 Lua 脚本。"""
+    if len(args) == 4:
+        key, expected, value, expire = args
+        if _mock_redis_store.get(key) != expected:
+            return 0
+        _mock_redis_store[key] = value
+        return 1
+    if len(args) == 1:
+        return _mock_redis_store.pop(args[0], None)
+    return None
 
 
 _mock_redis = AsyncMock()

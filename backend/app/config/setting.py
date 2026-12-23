@@ -180,10 +180,46 @@ class Settings(BaseSettings):
     # ================================================= #
     # ******************* 飞书 / 数据中心 ******************* #
     # ================================================= #
-    # 仅用于数据中心「飞书多维表格」数据源的只读校验/同步；不在库里保存凭据。
-    # 未配置时数据源配置页明确返回 not_configured，不伪造连接成功。
+    # 除数据中心「飞书多维表格」数据源的只读校验/同步外，也用于飞书 OAuth 授权登录；
+    # 凭据只从环境变量读取，不写入代码、日志或数据库。
     FEISHU_APP_ID: str = ""
     FEISHU_APP_SECRET: str = ""
+    # 飞书 OAuth 授权登录（默认关闭）：开启后登录页展示飞书入口，同时要求配置可信企业租户
+    FEISHU_LOGIN_ENABLED: bool = False
+    # 飞书开放平台登记的授权回调地址；留空时按当前请求地址推导
+    FEISHU_REDIRECT_URI: str = ""
+    # 可信企业租户白名单（user_info.tenant_key）；未配置或未命中时禁止飞书登录
+    FEISHU_TENANT_WHITELIST: list[str] = []
+
+    # ================================================= #
+    # *************** 人员主数据同步（数仓 MySQL）*************** #
+    # ================================================= #
+    # 数仓只读连接；未配置凭据时同步/迁移命令给出明确报错，不影响服务启动
+    USER_SYNC_DW_HOST: str = ""
+    USER_SYNC_DW_PORT: int = 3306
+    USER_SYNC_DW_USER: str = ""
+    USER_SYNC_DW_PASSWORD: str = ""
+    USER_SYNC_DW_DATABASE: str = ""
+    # 定时同步默认关闭；完成权限与数据核验后再显式开启
+    USER_SYNC_ENABLED: bool = False
+    # 标准 5 段 cron 表达式（分 时 日 月 周），时区见 USER_SYNC_TIMEZONE
+    USER_SYNC_INCREMENTAL_CRON: str = "0 * * * *"
+    USER_SYNC_FULL_CRON: str = "0 2 * * *"
+    USER_SYNC_TIMEZONE: str = "Asia/Shanghai"
+    # 写入 sys_user 的飞书租户标识；留空时回退到 FEISHU_TENANT_WHITELIST 的唯一租户
+    USER_SYNC_TENANT_KEY: str = ""
+    # 数仓 staff_status 语义（当前数据分布 1=1073、2=203，业务含义待最终确认，可配置覆盖）
+    USER_SYNC_ACTIVE_STAFF_STATUS: str = "1"
+    USER_SYNC_RESIGNED_STAFF_STATUS: str = "2"
+    # 新员工自动建号：默认关闭；开启后也仅对显式配置的范围（部门 ID 或工号）生效
+    USER_SYNC_AUTO_CREATE: bool = False
+    USER_SYNC_SCOPE_DEPARTMENT_IDS: list[str] = []
+    USER_SYNC_SCOPE_EMPLOYEE_NOS: list[str] = []
+    # 批量停用保护阈值：拟停用人数超过当前在职受管账号数的该比例时整批阻断
+    USER_SYNC_MAX_DEACTIVATE_RATIO: float = 0.2
+    # 拉取数仓快照的超时（秒）与有限重试次数
+    USER_SYNC_TIMEOUT_SECONDS: float = 120.0
+    USER_SYNC_FETCH_RETRIES: int = 2
 
     # ================================================= #
     # ******************* 外部 HTTP（httpx）******************* #
@@ -225,6 +261,10 @@ class Settings(BaseSettings):
         "/api/v1/system/auth/captcha/get",
         "/api/v1/system/auth/captcha/slider/complete",
         "/api/v1/system/auth/logout",
+        "/api/v1/system/auth/oauth/providers",
+        "/api/v1/system/auth/oauth/feishu/login",
+        "/api/v1/system/auth/oauth/feishu/callback",
+        "/api/v1/system/auth/oauth/ticket/exchange",
         "/api/v1/system/param/info",
         "/api/v1/system/dict/info",
         "/api/v1/system/user/current/info",

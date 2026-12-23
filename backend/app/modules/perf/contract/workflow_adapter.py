@@ -36,6 +36,8 @@ from .model import ContractModel, ContractTargetModel
 from .workflow import (
     CONTRACT_BIZ_TYPE,
     CONTRACT_NODE_STATUS,
+    NODE_COO_REVIEW,
+    NODE_COO_SUBMIT,
     STATUS_CEO_APPROVED,
     STATUS_DRAFT,
     STATUS_REJECTED,
@@ -48,6 +50,7 @@ class ContractWorkflowAdapter:
     """经营合约审批适配器（固定四级链路由 P2 流程定义表达）。"""
 
     biz_type = CONTRACT_BIZ_TYPE
+    direct_return_edges = frozenset({(NODE_COO_REVIEW, NODE_COO_SUBMIT)})
 
     async def build_context(self, db: AsyncSession, instance_id: int) -> WorkflowContext:
         instance = await db.get(ApprovalInstanceModel, instance_id)
@@ -141,6 +144,8 @@ class ContractWorkflowAdapter:
             return
         contract = await _context_contract(db, context)
         contract.approval_status = status
+        if node.key == NODE_COO_REVIEW:
+            contract.reject_reason = None
         await db.flush()
 
     async def on_node_complete(self, db: AsyncSession, context: WorkflowContext, node: WorkflowNodeSchema) -> None:

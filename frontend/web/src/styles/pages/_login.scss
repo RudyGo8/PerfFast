@@ -263,14 +263,6 @@ html.dark .login-page-panel {
   min-height: 42px;
 }
 
-// 桌面端按钮保持原始高度；H5 由 ConfigProvider size="small" 接管
-@media (width >= 768px) {
-  .login-secondary-actions .login-secondary-btn {
-    height: 42px;
-    border-radius: 8px;
-  }
-}
-
 html.dark {
   .login-page-form .el-input__wrapper {
     background-color: rgb(255 255 255 / 6%) !important;
@@ -312,12 +304,6 @@ html.dark {
       color: var(--el-color-primary) !important;
       background: var(--el-color-primary-light-9) !important;
       border-color: var(--el-color-primary) !important;
-    }
-  }
-
-  @media (width >= 768px) {
-    .login-secondary-actions .login-secondary-btn {
-      height: 42px;
     }
   }
 }
@@ -386,63 +372,5 @@ html.dark .login-page-footer {
 
   .login-page-footer__record {
     color: rgb(255 255 255 / 35%);
-  }
-}
-
-.login-mobile-otp-cell {
-  box-sizing: border-box;
-  flex: 1;
-  min-width: 0;
-  max-width: 48px;
-  height: 40px;
-  padding: 0;
-  font-size: var(--font-size-h3);
-  font-weight: var(--font-weight-medium);
-  color: var(--el-text-color-primary);
-  text-align: center;
-  appearance: none;
-  outline: none;
-  background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color);
-  border-radius: 8px;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-
-  &:focus {
-    border-color: var(--el-color-primary);
-    box-shadow: 0 0 0 1px var(--el-color-primary) inset;
-  }
-}
-
-.login-mobile-sms-btn {
-  border-radius: 8px;
-}
-
-.login-mobile-actions {
-  .el-button + .el-button {
-    margin-left: 0 !important;
-  }
-
-  .el-button {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-  }
-}
-
-.login-qr-card {
-  box-sizing: border-box;
-}
-
-html.dark {
-  .login-mobile-otp-cell {
-    background: rgb(255 255 255 / 6%);
-    border-color: rgb(255 255 255 / 14%);
-
-    &:focus {
-      border-color: var(--el-color-primary);
-    }
   }
 }

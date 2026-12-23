@@ -1,4 +1,4 @@
-"""第三方 OAuth2 登录（微信开放平台扫码、QQ、GitHub、Gitee）。
+"""第三方 OAuth2 登录（微信开放平台扫码、QQ、GitHub、Gitee；飞书走专用授权流程）。
 
 各平台需在开放平台登记「授权回调域 / redirect_uri」为：
   {API}/system/auth/oauth/{provider}/callback
@@ -25,11 +25,28 @@ from app.core.redis_crud import RedisCURD
 from app.modules.system.user.crud import UserCRUD
 from app.modules.system.user.model import UserModel
 
+from .schema import OAuthProviderOutSchema
 from .service import LoginService, auto_register_login_user, sanitize_login_name
 
-OAuthProvider = Literal["wechat", "qq", "github", "gitee"]
+OAuthProvider = Literal["wechat", "qq", "github", "gitee", "feishu"]
 
 STATE_PREFIX = "oauth_state:"
+
+
+def list_oauth_providers() -> list[OAuthProviderOutSchema]:
+    """登录页可展示的第三方登录渠道及其开启状态。
+
+    飞书需显式开启 FEISHU_LOGIN_ENABLED 且配置应用凭据；
+    其余渠道路由未接入登录页，按凭据是否配置返回状态。
+    """
+    providers = (
+        ("feishu", "飞书", bool(settings.FEISHU_LOGIN_ENABLED and settings.FEISHU_APP_ID and settings.FEISHU_APP_SECRET)),
+        ("wechat", "微信", bool(settings.OAUTH_WECHAT_OPEN_APP_ID and settings.OAUTH_WECHAT_OPEN_APP_SECRET)),
+        ("qq", "QQ", bool(settings.OAUTH_QQ_APP_ID and settings.OAUTH_QQ_APP_SECRET)),
+        ("github", "GitHub", bool(settings.OAUTH_GITHUB_CLIENT_ID and settings.OAUTH_GITHUB_CLIENT_SECRET)),
+        ("gitee", "Gitee", bool(settings.OAUTH_GITEE_CLIENT_ID and settings.OAUTH_GITEE_CLIENT_SECRET)),
+    )
+    return [OAuthProviderOutSchema(provider=provider, label=label, enabled=enabled) for provider, label, enabled in providers]
 
 
 def _callback_url(request: Request, provider: OAuthProvider) -> str:
@@ -330,6 +347,8 @@ async def complete_oauth_login(
     code: str,
     state: str,
 ) -> tuple[JWTOutSchema, str]:
+    if provider == "feishu":
+        raise CustomException(msg="请使用飞书授权登录专用入口")
     rc = RedisCURD(redis)
     raw = await rc.get(f"{STATE_PREFIX}{state}")
     # 安全加固：state 一次性消费（read-then-delete）— 防止重放 / 跨上下文劫持
@@ -422,6 +441,9 @@ async def start_oauth_login(
     保证端点永远返回可跳转地址。
     """
     fallback = settings.OAUTH_FRONTEND_FALLBACK
+    if provider == "feishu":
+        # 飞书要求 PKCE、租户白名单与绑定用户校验，不具备通用渠道的自动注册能力
+        return _frontend_error_redirect(fallback, "请使用飞书授权登录专用入口")
     try:
         if not redirect_uri:
             raise CustomException(msg="缺少 redirect_uri 参数")
@@ -460,6 +482,8 @@ async def finish_oauth_login(
     （尽力还原发起时的前端地址，取不到则用系统默认值）。
     """
     fallback = settings.OAUTH_FRONTEND_FALLBACK
+    if provider == "feishu":
+        return _frontend_error_redirect(fallback, "请使用飞书授权登录专用入口")
 
     async def _frontend() -> str:
         return await _state_frontend_redirect(redis=redis, state=state, fallback=fallback)
