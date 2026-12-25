@@ -266,6 +266,7 @@ export function useCeremony() {
     }
 
     if (!isShowFireworks.value) {
+      settingStore.setShowFestivalText(true);
       return;
     }
 
