@@ -36,6 +36,7 @@ from app.modules.ai.harness.intent import IntentDecision, IntentRouter, clarific
 from app.modules.ai.harness.middleware import budgeted_call, budgeted_stream
 from app.modules.ai.harness.planning import (
     Plan,
+    PlanPermissionError,
     Step,
     plan_from_tools,
     propose_plan,
@@ -878,7 +879,19 @@ def build_planned_workflow(
                     required_tools=required_tools,
                 )
                 trace["plan_mode"] = "model"
-            except ValueError:
+            except ValueError as exc:
+                if isinstance(exc, PlanPermissionError) and not decision.tools:
+                    # 已知工具被拒且没有可回退的授权工具，不再让模型猜测业务结果。
+                    trace["plan_mode"] = "denied"
+                    trace["outcome"] = "blocked"
+                    await _stage(ctx, "plan", "completed", plan_mode="denied")
+                    return await finish(
+                        localize(
+                            "本次查询计划超出当前授权范围，未执行数据查询。请检查权限或调整查询范围。",
+                            "The plan exceeded your access scope. No data was queried. Check permissions or narrow the request.",
+                        ),
+                        outcome="blocked",
+                    )
                 # 部分 OpenAI 兼容模型对复杂 schema 的结构化输出会返回空；此时退回
                 # 意图已确认的工具序列（仍走完整计划校验），不因一次格式异常丢掉整轮查询。
                 if not decision.tools:

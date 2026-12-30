@@ -406,3 +406,22 @@ def test_history_is_trimmed_but_current_question_kept(monkeypatch):
     assert count_tokens_approximately(model.messages) <= 2000
     assert any("现在的问题是什么" in str(item.content) for item in model.messages)
     assert len(model.messages) < len(history)
+
+
+def test_disallowed_model_plan_stops_before_answer_generation(monkeypatch):
+    registry = _registry(("orch_a", _value_one), ("orch_b", _value_two))
+    model = _Model(plan=Plan(steps=[Step(step_id="s1", tool="orch_b")]))
+    result = _run(monkeypatch, registry, _ctx({"orch_a"}), router=_router(), model=model)
+    assert result["outcome"] == "blocked"
+    assert result["trace"]["plan_mode"] == "denied"
+    assert not result["tool_results"] and not result["artifacts"]
+    assert model.calls == 1
+    assert "orch_b" not in result["answer"]
+
+
+def test_unknown_model_tool_does_not_claim_permission_denial(monkeypatch):
+    model = _Model(plan=Plan(steps=[Step(step_id="s1", tool="missing_tool")]))
+    result = _run(monkeypatch, _registry(("orch_a", _value_one)), _ctx({"orch_a"}), router=_router(), model=model)
+    assert result["outcome"] != "blocked"
+    assert not result["tool_results"]
+    assert "未调用业务数据工具" in result["answer"]

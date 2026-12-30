@@ -67,6 +67,10 @@ def _freeze_arguments(step: Step, spec, scope: dict) -> None:
         step.arguments[key] = scope[key]
 
 
+class PlanPermissionError(ValueError):
+    """计划要求调用已注册但本轮未获授权的工具。"""
+
+
 def validate_plan(
     plan: Plan,
     *,
@@ -85,7 +89,9 @@ def validate_plan(
         if step.step_id in completed or not set(step.dependencies).issubset(completed):
             raise ValueError("计划依赖不存在、重复或形成循环")
         spec = registry.get(step.tool)
-        if spec is None or not spec.agent_enabled or step.tool not in allowed_tools:
+        if spec is not None and (not spec.agent_enabled or step.tool not in allowed_tools):
+            raise PlanPermissionError(f"计划包含未授权工具：{step.tool}")
+        if spec is None:
             raise ValueError(f"计划包含未授权工具：{step.tool}")
         if require_pending and (
             step.status != "pending" or step.attempts or step.evidence_refs or step.error or step.error_type
