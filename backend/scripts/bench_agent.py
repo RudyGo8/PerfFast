@@ -5,7 +5,7 @@
     ENVIRONMENT=dev .venv/bin/python scripts/bench_agent.py --model fake --role limited --tag limited
 
 数据边界：
-- 会话与消息写入临时 SQLite（只建两张 AI 会话表），不读取也不写入任何真实业务库；
+- 会话与消息写入临时 SQLite（含合成身份及授权记录），不读取也不写入任何真实业务库；
 - 工具返回本地合成载荷（``_SYNTHETIC``），不包含任何真实业务数据；
 - ``--model real`` 只把问题与合成载荷发给已配置的外部模型；``--model fake`` 不发起任何外部调用。
 
@@ -23,9 +23,11 @@ import json
 import os
 import sys
 import tempfile
+from dataclasses import replace
 from math import ceil
 from pathlib import Path
 from time import perf_counter
+from typing import cast
 
 # 必须在导入应用模块前锁定到临时 SQLite：引擎在 app.core.database 导入时创建。
 os.environ["DATABASE_TYPE"] = "sqlite"
@@ -40,8 +42,9 @@ os.environ["MAX_OVERFLOW"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.ai import UsageMetadata
 from langchain_core.tools import StructuredTool
-from sqlalchemy import select
+from sqlalchemy import Table, select
 
 from app.config.setting import settings
 from app.core.base_schema import AuthSchema, CoreUserSchema
@@ -57,9 +60,15 @@ from app.modules.ai.config.model import AiModelConfigModel, AiPromptTemplateMode
 from app.modules.ai.harness.agents import AgentRegistry
 from app.modules.ai.harness.intent import IntentDecision
 from app.modules.ai.harness.tools.gateway import ToolGateway
-from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry, ToolSpec
+from app.modules.ai.harness.tools.registry import TOOL_REGISTRY, ToolRegistry
 from app.modules.perf.ai_tools import register_perf_tools
-from app.modules.perf.constants import ROLE_SUPER_ADMIN
+from app.modules.perf.constants import ROLE_DEPT_HEAD, ROLE_SUPER_ADMIN
+from app.modules.perf.org.model import UserRoleDeptModel
+from app.modules.perf.org.scope import resolve_scope_dept_ids
+from app.modules.perf.period.model import PeriodModel
+from app.modules.system.dept.model import DeptModel
+from app.modules.system.role.model import RoleModel
+from app.modules.system.user.model import UserModel, UserRolesModel
 
 PAGE_CONTEXT = {
     "page": "contract",
@@ -81,6 +90,19 @@ DEFAULT_CASES: list[dict] = [
     {"name": "navigate_rule", "turns": ["打开审批待办中心页面"]},
     {"name": "multi_turn", "turns": ["当前组织一共有多少个部门？", "那用户呢？"]},
 ]
+
+# 受限身份仅能查询组织和周期。按场景和轮次声明预期，避免把意外拦截计为通过。
+LIMITED_DENIALS = {
+    ("simple_contract", 1),
+    ("clarify", 1),
+    ("rule_evidence", 1),
+    ("cross_domain", 1),
+    ("complex_parallel", 1),
+    ("knowledge", 1),
+    ("todo_rule", 1),
+    ("multi_turn", 2),
+}
+
 
 # ─────────────────────────── 合成工具数据（不含任何真实业务数据） ───────────────────────────
 
@@ -106,7 +128,7 @@ _SYNTHETIC: dict[str, tuple[str, dict, list[tuple[str, str, object, str]]]] = {
 }
 
 
-def _stub_gateway() -> ToolGateway:
+def _stub_gateway(auth: AuthSchema) -> ToolGateway:
     """按真实工具名与参数契约复制注册表，返回固定的合成载荷。"""
     registry = ToolRegistry()
     for name, (source_table, body, rows) in _SYNTHETIC.items():
@@ -119,6 +141,10 @@ def _stub_gateway() -> ToolGateway:
             if _tool == "search_knowledge":
                 return {"status": "empty", "query": kwargs.get("query", ""), "data": data}
             scope = {"dept_id": kwargs.get("dept_id"), "period_id": kwargs.get("period_id") or 3, "period_code": kwargs.get("period_code") or "26H2", "identity": {}}
+            if _tool == "perf_query_org" and not auth.is_admin:
+                items = [item for item in data["items"] if item["id"] == auth.user.dept_id]
+                data = {"items": items, "total": len(items)}
+                facts = [("组织部门数量", "当前范围", len(data["items"]), "个")]
             if _tool == "perf_todo_brief":
                 # P5.4：待办摘要带服务端确定性答复与待办入口，走快速路径不调用模型。
                 return {
@@ -139,6 +165,12 @@ def _stub_gateway() -> ToolGateway:
                     "answer": "你有 2 条待办（已分析 2 条），其中已逾期 1 条。优先处理：示例合约审批。",
                 }
             if _tool == "perf_navigate":
+                if not auth.is_admin and "module_perf:inbox:query" not in auth.permissions:
+                    return {
+                        "status": "ok", "scope": scope, "data": {"items": [], "total": 0},
+                        "facts": [], "provenance": [], "warnings": [],
+                        "answer": "未找到当前身份可访问的匹配页面。",
+                    }
                 return {
                     "status": "ok",
                     "scope": scope,
@@ -167,16 +199,12 @@ def _stub_gateway() -> ToolGateway:
             }
 
         registry.register(
-            ToolSpec(
-                name=name,
-                tool=StructuredTool.from_function(coroutine=stub, name=name, description=spec.description, args_schema=getattr(spec.tool, "args_schema", None)),
-                description=spec.description,
-                tags=list(spec.tags),
-                required_permissions=spec.required_permissions,
-                side_effect="read",
-                entity_keys=spec.entity_keys,
-                output_schema=spec.output_schema,
-                evidence_domains=spec.evidence_domains,
+            replace(
+                spec,
+                tool=StructuredTool.from_function(
+                    coroutine=stub, name=name, description=spec.description,
+                    args_schema=getattr(spec.tool, "args_schema", None),
+                ),
             )
         )
     return ToolGateway(registry)
@@ -198,7 +226,7 @@ class _Structured:
 class ScriptedModel:
     """按问题关键词给出固定意图、计划与回答；用于不依赖外部模型的链路验证。"""
 
-    def __init__(self, name="scripted", delay=0):
+    def __init__(self, name="scripted", delay: float = 0):
         self.model_name = name
         self.delay = delay
 
@@ -217,7 +245,7 @@ class ScriptedModel:
         text = self._answer(messages)
         for index in range(0, len(text), 6):
             part = text[index : index + 6]
-            usage = {"total_tokens": 60, "input_tokens": 40, "output_tokens": 20} if index + 6 >= len(text) else None
+            usage: UsageMetadata | None = {"total_tokens": 60, "input_tokens": 40, "output_tokens": 20} if index + 6 >= len(text) else None
             yield AIMessageChunk(content=part, usage_metadata=usage)
 
     @staticmethod
@@ -259,6 +287,10 @@ class ScriptedModel:
             return schema.model_validate({"intent": "execute", "goal": "查询", "tools": tools, "complex_task": "数量、指标" in question})
         if name == "Plan":
             steps = [{"step_id": "s1", "tool": "perf_query_contracts", "arguments": {"period_code": "26H2"}}]
+            if "待办" in question:
+                steps = [{"step_id": "s1", "tool": "perf_todo_brief", "arguments": {}}]
+            if "知识" in question:
+                steps = [{"step_id": "s1", "tool": "search_knowledge", "arguments": {"query": question}}]
             if "部门" in question:
                 steps = [{"step_id": "s1", "tool": "perf_query_org", "arguments": {}}]
             if "用户" in question:
@@ -271,6 +303,8 @@ class ScriptedModel:
         raise ValueError(f"脚本化模型不支持的结构：{name}")
 
     def _answer(self, messages) -> str:
+        if self._question(messages).endswith("你好，你能帮我做什么？"):
+            return "你好，我能在当前权限范围内帮你查询数据或查找页面。"
         text = "\n".join(str(getattr(item, "content", "")) for item in messages)
         facts = [line for line in text.splitlines() if line.startswith("- ") and "依据" in line]
         if facts:
@@ -298,9 +332,9 @@ def build_auth(role: str) -> AuthSchema:
     )
 
 
-def build_runner(auth: AuthSchema, *, model: str, agents: str = "team", fast_ms: float | None = None, main_ms: float = 0) -> AgentRunner:
+def build_runner(auth: AuthSchema, *, model: str, authorized_scope: str, agents: str = "team", fast_ms: float | None = None, main_ms: float = 0) -> AgentRunner:
     register_perf_tools()
-    gateway = _stub_gateway()
+    gateway = _stub_gateway(auth)
     intent_router = build_intent_router()
     intent_router.add_rule(
         "bench_rule_evidence",
@@ -326,19 +360,35 @@ def build_runner(auth: AuthSchema, *, model: str, agents: str = "team", fast_ms:
                 "fast": ModelTarget(fast.model_name, "fake", None, "", lambda: fast, 30, "binding"),
                 "main": ModelTarget(main.model_name, "fake", None, "", lambda: main, 30, "binding"),
             }
-    return AgentRunner(auth, None, **kwargs)
+    return AgentRunner(auth, None, authorized_scope=authorized_scope, **kwargs)
 
 
 async def init_store() -> None:
     """临时 SQLite 建会话表与配置表：真实模型路径会回落到环境配置。"""
     async with async_engine.begin() as conn:
         for table in (
+            DeptModel.__table__,
+            UserModel.__table__,
+            RoleModel.__table__,
+            UserRolesModel.__table__,
+            UserRoleDeptModel.__table__,
+            PeriodModel.__table__,
             AiAgentSessionModel.__table__,
             AiAgentMessageModel.__table__,
             AiModelConfigModel.__table__,
             AiPromptTemplateModel.__table__,
         ):
-            await conn.run_sync(table.create, checkfirst=True)
+            await conn.run_sync(cast(Table, table).create, checkfirst=True)
+        if not await conn.scalar(select(UserModel.id).limit(1)):
+            await conn.execute(cast(Table, DeptModel.__table__).insert().values(id=1, name="示例部门甲", code="A"))
+            await conn.execute(cast(Table, UserModel.__table__).insert().values(
+                id=2, username="bench-user", name="演示用户", password="!", dept_id=1,
+            ))
+            await conn.execute(cast(Table, RoleModel.__table__).insert().values(
+                id=2, name="部门负责人", code="DEPT_HEAD", duty_code=ROLE_DEPT_HEAD,
+            ))
+            await conn.execute(cast(Table, UserRolesModel.__table__).insert().values(user_id=2, role_id=2))
+            await conn.execute(cast(Table, UserRoleDeptModel.__table__).insert().values(user_id=2, role_id=2, dept_id=1))
         # 同一脚本可在升级前的代码上采集基线。
         from app.modules.ai.config import model as config_models
 
@@ -347,7 +397,7 @@ async def init_store() -> None:
             await conn.run_sync(binding_model.__table__.create, checkfirst=True)
 
 
-async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, question: str) -> dict:
+async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, question: str, *, expect_denial: bool = False) -> dict:
     """跑一轮流式对话，返回首事件/首 Token/总耗时、事件分布、预算与一致性。"""
     started = perf_counter()
     first_event = first_content = None
@@ -361,7 +411,7 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
         elapsed = (perf_counter() - started) * 1000
         payload = frame.removeprefix("data: ").strip()
         if payload == "[DONE]":
-            break
+            continue  # 让流正常耗尽，等待服务释放会话锁和并发名额。
         event = json.loads(payload)
         kind = str(event.get("type") or "unknown")
         counts[kind] = counts.get(kind, 0) + 1
@@ -390,16 +440,28 @@ async def run_turn(auth: AuthSchema, runner: AgentRunner, session_id: str, quest
     streamed = "".join(content_parts)
     trace = done.get("trace") or {}
     outcome = trace.get("outcome") or trace.get("intent", {}).get("intent")
+    valid_response = bool(
+        done and not done.get("error") and not counts.get("error") and streamed and streamed == persisted
+    )
+    denied = (
+        outcome == "blocked"
+        and trace.get("plan_mode") == "denied"
+        and (done.get("budget") or {}).get("tools") == 0
+        and not trace.get("steps")
+        and not artifacts
+    )
+    success = valid_response and outcome in {"completed", "general", "clarify"}
     return {
         "question": question,
+        "answer": streamed,
+        "tools": sorted({item["tool"] for item in trace.get("steps", []) if item.get("tool")}),
         "first_event_ms": round(first_event or 0),
         "first_content_ms": round(first_content) if first_content is not None else None,
         "total_ms": round(total),
         "event_counts": counts,
-        "success": (
-            bool(done) and not done.get("error") and not counts.get("error")
-            and outcome in {"completed", "general", "clarify"} and bool(streamed) and streamed == (persisted or "")
-        ),
+        "success": success,
+        "expect_denial": expect_denial,
+        "passed": (valid_response and denied) if expect_denial else success,
         "execution_level": trace.get("execution_level"),
         "models": [call.get("model") for call in trace.get("model_calls", [])],
         "event_order": order,
@@ -460,7 +522,15 @@ async def main() -> None:
     selected = {name for name in args.cases.split(",") if name}
     cases = [case for case in DEFAULT_CASES if not selected or case["name"] in selected]
     auth = build_auth(args.role)
-    runner = build_runner(auth, model=args.model, agents=args.agents, fast_ms=args.fast_ms, main_ms=args.main_ms)
+    async with async_db_session() as db:
+        departments = await resolve_scope_dept_ids(auth, db)
+    if departments != (None if args.role == "admin" else [1]):
+        raise RuntimeError("合成身份的部门范围与预期不符")
+    print(f"scope_check role={args.role} dept_ids={departments}")
+    runner = build_runner(
+        auth, model=args.model, agents=args.agents, fast_ms=args.fast_ms, main_ms=args.main_ms,
+        authorized_scope="global" if departments is None else "limited",
+    )
     results: list[dict] = []
     for sample in range(1, args.repeat + 1):
         async with async_db_session() as db:
@@ -472,11 +542,22 @@ async def main() -> None:
             await db.commit()
         for case, session in zip(cases, created, strict=True):
             for index, question in enumerate(case["turns"], start=1):
-                record = await run_turn(auth, runner, session.session_id, question)
+                record = await run_turn(
+                    auth, runner, session.session_id, question,
+                    expect_denial=args.role == "limited" and (case["name"], index) in LIMITED_DENIALS,
+                )
                 record = {"tag": args.tag, "sample": sample, "case": case["name"], "turn": index, "role": args.role, **record}
                 results.append(record)
                 print(json.dumps(record, ensure_ascii=False), flush=True)
 
+    async with async_db_session() as db:
+        held = await db.scalar(
+            select(AiAgentSessionModel.id).where(AiAgentSessionModel.lock_token.is_not(None)).limit(1)
+        )
+        if held is not None:
+            raise RuntimeError("基准结束后仍有会话锁未释放")
+    await async_engine.dispose()
+    print("session_locks_remaining=0")
     print(f"\n=== {args.tag} / {args.role} / model={args.model} / agents={args.agents} ===", flush=True)
     print(f"{'case':<18}{'turn':<5}{'first_evt':<11}{'first_tok':<11}{'total':<9}{'models':<8}{'tools':<7}{'content':<9}{'same':<6}{'agents':<7}", flush=True)
     for item in results:
@@ -496,10 +577,13 @@ async def main() -> None:
         "first_content_p50_p95_ms": percentiles("first_content_ms"),
         "total_p50_p95_ms": percentiles("total_ms"),
         "model_calls": sum(item["model_calls"] or 0 for item in results),
+        "passed": sum(item["passed"] for item in results),
+        "verified_denials": sum(item["expect_denial"] and item["passed"] for item in results),
         "successes": sum(item["success"] for item in results),
     }
     print(json.dumps({"tag": args.tag, "summary": summary}, ensure_ascii=False), flush=True)
-    print(f"llm={settings.OPENAI_MODEL.strip()} harness={settings.AI_HARNESS_ENABLE} vector={settings.VECTOR_STORE_ENABLE}", flush=True)
+    model_label = settings.OPENAI_MODEL.strip() if args.model == "real" else "scripted"
+    print(f"llm={model_label} harness={settings.AI_HARNESS_ENABLE} vector={settings.VECTOR_STORE_ENABLE}", flush=True)
 
 
 if __name__ == "__main__":

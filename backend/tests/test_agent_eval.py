@@ -20,6 +20,7 @@ from app.modules.ai.harness.planning import Plan, Step
 from app.modules.ai.harness.runtime import run_planned_agent
 from app.modules.ai.harness.tools.gateway import ToolGateway
 from app.modules.ai.harness.tools.registry import ToolRegistry, ToolSpec
+from app.modules.perf.ai_tools.navigation import NAVIGATION_TOOL
 
 _PROVENANCE = [{"domain": "perf", "batch_id": "26H2", "source_system": "db", "snapshot_at": "2026-12-06T10:00:00Z"}]
 
@@ -115,10 +116,18 @@ async def _answer_only() -> dict:
     return {"status": "ok", "scope": {}, "data": {"value": 1}, "provenance": [], "answer": "今日待办 2 项"}
 
 
+async def _navigate() -> dict:
+    return {
+        "status": "ok", "scope": {}, "provenance": [], "facts": [],
+        "data": {"items": [{"title": "审批待办中心", "path": "/workflow/inbox"}]},
+        "answer": "为你找到可访问页面：审批待办中心。",
+    }
+
+
 def _registry(*names: str) -> ToolRegistry:
     registry = ToolRegistry()
     for name in names:
-        func = _answer_only if name == "eval_todo" else _ok
+        func = {"eval_todo": _answer_only, NAVIGATION_TOOL: _navigate}.get(name, _ok)
         registry.register(ToolSpec(name=name, tool=func, description=name, side_effect="read"))
     return registry
 
@@ -161,10 +170,11 @@ def _run(monkeypatch, *, names, allowed, router, model, plan_provider=None, agen
     return result, ctx, int((time.perf_counter() - started) * 1000)
 
 
-def _case(monkeypatch, name: str, *, names, allowed, router, model, expected, plan_provider=None, agents=None, memory=None, check=None):
+def _case(monkeypatch, name: str, *, names, allowed, router, model, expected, plan_provider=None, agents=None, memory=None, check=None, question="执行评估"):
     result, ctx, duration = _run(
         monkeypatch,
         names=names,
+        question=question,
         allowed=allowed,
         router=router,
         model=model,
@@ -283,16 +293,29 @@ def _eval_cases(monkeypatch):
             )
         )
 
-    # 8. 导航：工具返回受控导航答复，零模型调用。
+    # 8. 导航必须返回目标入口，待办摘要不能替代导航。
+    navigation_model = _Model(answer="不应调用")
     results.append(
         _case(
             monkeypatch,
             "权限导航",
-            names=["eval_todo"],
-            allowed={"eval_todo"},
-            router=_rule(tools=["eval_todo"]),
-            model=_Model(answer="不应调用"),
-            expected={"eval_todo"},
+            question="打开审批待办中心页面",
+            names=[NAVIGATION_TOOL],
+            allowed={NAVIGATION_TOOL},
+            router=_rule(tools=[NAVIGATION_TOOL]),
+            model=navigation_model,
+            expected={NAVIGATION_TOOL},
+            check=lambda result: (
+                navigation_model.calls == 0
+                and "审批待办中心" in result["answer"]
+                and any(
+                    item["type"] == "navigation"
+                    and any(link["path"] == "/workflow/inbox" for link in item["data"]["items"])
+                    for item in result["artifacts"]
+                ),
+                "核对导航卡片和目标路径",
+                {"artifacts": result["artifacts"]},
+            ),
         )
     )
 

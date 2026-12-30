@@ -192,7 +192,7 @@ def test_gateway_executes_and_records_result():
     assert ctx.budget.snapshot()["tools"] == 1
 
 
-def test_gateway_enforces_tool_timeout():
+def test_gateway_enforces_tool_timeout(request):
     registry = ToolRegistry()
 
     async def slow() -> str:
@@ -209,8 +209,10 @@ def test_gateway_enforces_tool_timeout():
         await tool.ainvoke({})
 
     with _Ctx(ctx=ctx):
-        with pytest.raises(asyncio.TimeoutError):
+        with pytest.raises(asyncio.TimeoutError) as caught:
             asyncio.run(call())
+        request.node.user_properties.append(("exception", type(caught.value).__name__))
+        request.node.user_properties.append(("tool_calls", ctx.budget.snapshot()["tools"]))
 
 
 # ─────────────────────────── 审批 ───────────────────────────

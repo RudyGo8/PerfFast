@@ -108,12 +108,14 @@ def test_intent_recovers_code_from_question():
     assert decision.entities == ["A1"]
 
 
-def test_intent_missing_fields_becomes_clarify():
+def test_intent_missing_fields_becomes_clarify(request):
     router = IntentRouter()
     model = _FakeModel(structured={"intent": "execute", "missing_fields": ["period"]})
     decision = asyncio.run(router.route("查数据", model=model))
     assert decision.intent == "clarify"
-    assert "时间范围" in clarification_message(decision)
+    message = clarification_message(decision)
+    request.node.user_properties.extend([("intent", decision.intent), ("answer", message)])
+    assert "时间范围" in message
 
 
 # ─────────────────────────── 计划校验 ───────────────────────────
@@ -375,7 +377,7 @@ def test_evidence_insufficient_without_required_source():
     assert evidence.issues
 
 
-def test_evidence_version_conflict_is_insufficient():
+def test_evidence_version_conflict_is_insufficient(request):
     book = EvidenceBook("t1", version_fields=("run_id",))
     first = _lookup_payload()
     first["data"]["run_id"] = "r1"
@@ -385,7 +387,9 @@ def test_evidence_version_conflict_is_insufficient():
     second["provenance"] = [{**_DEMO_PROVENANCE[0], "batch_id": "r2"}]
     book.add("t_lookup", first)
     book.add("t_lookup", second)
-    assert all(item["verification_status"] == "insufficient" for item in book.report())
+    report = book.report()
+    request.node.user_properties.append(("verification", json.dumps(report, ensure_ascii=False, default=str)))
+    assert report and all(item["verification_status"] == "insufficient" for item in report)
 
 
 def test_knowledge_requires_filename_and_text():
