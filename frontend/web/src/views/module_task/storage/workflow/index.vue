@@ -96,7 +96,7 @@
                   >{{ sourceName(t.target_id) }}</ElTag
                 >
               </FaInfoTip>
-              <span class="text-xs text-[#909399]">{{ t.target_path }}</span>
+              <span class="text-xs text-(--vi-ink-3)">{{ t.target_path }}</span>
             </div>
           </div>
         </template>

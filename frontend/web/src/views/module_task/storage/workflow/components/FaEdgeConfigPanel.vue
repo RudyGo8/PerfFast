@@ -74,7 +74,7 @@ const formData = ref({
   multipart_part_size: (props.edge?.data?.multipart_part_size as number) ?? 50,
   multipart_concurrency: (props.edge?.data?.multipart_concurrency as number) ?? 6,
   enabled: props.edge?.data?.enabled !== false,
-  color: props.edge?.style?.stroke || "#409eff",
+  color: props.edge?.style?.stroke || "var(--vi-brand-teal)",
   animated: props.edge?.animated !== false,
 });
 
@@ -162,7 +162,7 @@ watch(
         multipart_part_size: (newEdge.data?.multipart_part_size as number) ?? 50,
         multipart_concurrency: (newEdge.data?.multipart_concurrency as number) ?? 6,
         enabled: newEdge.data?.enabled !== false,
-        color: newEdge.style?.stroke || "#409eff",
+        color: newEdge.style?.stroke || "var(--vi-brand-teal)",
         animated: newEdge.animated !== false,
       };
     }

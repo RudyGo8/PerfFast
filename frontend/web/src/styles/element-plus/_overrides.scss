@@ -20,7 +20,7 @@
   --el-color-black: white !important; // EP dark 模式下用 white 色值
 
   // ── 按钮 ──
-  --el-button-hover-bg-color: var(--el-color-primary-light-9, #e8f2ff) !important;
+  --el-button-hover-bg-color: var(--el-color-primary-light-9) !important;
   --el-button-hover-border-color: var(--el-color-primary) !important;
   --el-button-border-color: var(--el-color-primary) !important;
   --el-button-text-color: var(--el-color-primary) !important;
@@ -419,7 +419,7 @@ html.dark .el-card {
       top: 5px !important;
       height: 4px !important;
       content: "";
-      background-color: #fff !important;
+      background-color: var(--vi-white) !important;
       transform: scale(0.6) !important;
     }
   }

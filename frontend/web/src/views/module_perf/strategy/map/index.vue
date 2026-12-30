@@ -409,6 +409,7 @@ import { refDebounced, useMediaQuery } from "@vueuse/core";
 import { Background } from "@vue-flow/background";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
+import { getCssVar } from "@utils";
 import { useSettingsStore } from "@/store/modules/setting.store";
 import {
   STRATEGY_RISK_STATES,
@@ -509,7 +510,9 @@ let treeSeq = 0;
 let filtersWereActive = false;
 let locateCursor = 0;
 
-const patternColor = computed(() => (settings.isDark ? "#30363d" : "#dbe3ee"));
+const patternColor = computed(() =>
+  settings.isDark ? getCssVar("--vi-border-soft").trim() : getCssVar("--vi-border").trim()
+);
 const periodOptions = computed(() => {
   const periods = options.value?.periods ?? [];
   const current = options.value?.current_period ?? periods[0];
@@ -1202,17 +1205,17 @@ onMounted(() => {
 <style scoped>
 /* 地图专属色板：层级色条 / 进度 / 风险 / 公司根节点，统一在这里适配深浅主题。 */
 .strategy-map {
-  --map-risk: #f97316;
-  --map-accent-strategy: #2e5763;
-  --map-accent-l1: #2563eb;
-  --map-accent-l2: #10b981;
-  --map-level2-bg: #fff;
-  --map-progress: #2e5763;
+  --map-risk: var(--vi-brand-orange);
+  --map-accent-strategy: var(--brand-blue-ink);
+  --map-accent-l1: var(--vi-brand-teal);
+  --map-accent-l2: var(--brand-green-ink);
+  --map-level2-bg: var(--default-box-color);
+  --map-progress: var(--vi-brand-teal);
   --map-node-bg: var(--el-bg-color);
-  --map-company-bg: linear-gradient(135deg, #1e293b, #0f172a);
+  --map-company-bg: var(--vi-company-bg);
   --map-company-border: rgb(255 255 255 / 10%);
-  --map-company-accent: #2e5763;
-  --map-company-dot: #292e34;
+  --map-company-accent: var(--brand-green);
+  --map-company-dot: var(--vi-ink-1);
 
   transition: padding-right 0.28s ease;
 }
@@ -1223,12 +1226,7 @@ onMounted(() => {
 }
 
 .strategy-map.is-dark {
-  --map-accent-l1: #94a3b8;
-  --map-accent-l2: #64748b;
-  --map-level2-bg: #242a31;
-  --map-node-bg: var(--el-bg-color-overlay);
   --map-company-border: rgb(255 255 255 / 14%);
-  --map-company-dot: #c9ced4;
 }
 
 /* 季度属于筛选条件，品牌色留给地图视图。 */

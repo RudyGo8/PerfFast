@@ -5,14 +5,14 @@
 import { $t } from "@/locales";
 
 export const PROTOCOL_COLOR: Record<string, string> = {
-  local: "#67c23a",
-  ftp: "#409eff",
-  ftps: "#409eff",
-  sftp: "#409eff",
-  s3: "#e6a23c",
-  oss: "#e6a23c",
-  obs: "#e6a23c",
-  cos: "#e6a23c",
+  local: "var(--vi-success)",
+  ftp: "var(--vi-brand-teal)",
+  ftps: "var(--vi-brand-teal)",
+  sftp: "var(--vi-brand-teal)",
+  s3: "var(--vi-brand-orange)",
+  oss: "var(--vi-brand-orange)",
+  obs: "var(--vi-brand-orange)",
+  cos: "var(--vi-brand-orange)",
 };
 
 export const PROTOCOL_LABEL: Record<string, string> = {
@@ -27,7 +27,7 @@ export const PROTOCOL_LABEL: Record<string, string> = {
 
 /** 协议主题色（未知协议回退灰色） */
 export function protocolColor(protocol?: string): string {
-  return PROTOCOL_COLOR[(protocol || "").toLowerCase()] || "#909399";
+  return PROTOCOL_COLOR[(protocol || "").toLowerCase()] || "var(--vi-ink-3)";
 }
 
 /** 协议中文标签（未知协议原样返回大写） */

@@ -335,7 +335,7 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 }
 
 .agent-metric {
-  --tone: #4785f5;
+  --tone: var(--brand-chart-1);
 
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -356,15 +356,15 @@ function chartOptions(artifact: AgentArtifact): EChartsOption {
 }
 
 .agent-metric:nth-child(4n + 2) {
-  --tone: #ed5565;
+  --tone: var(--brand-chart-2);
 }
 
 .agent-metric:nth-child(4n + 3) {
-  --tone: #e68b18;
+  --tone: var(--brand-chart-3);
 }
 
 .agent-metric:nth-child(4n) {
-  --tone: #9360e9;
+  --tone: var(--brand-chart-4);
 }
 
 .agent-metric__icon {

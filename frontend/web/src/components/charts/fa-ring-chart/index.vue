@@ -17,6 +17,7 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { EChartsOption } from "@/plugins/echarts";
+import { getCssVar } from "@utils";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { RingChartProps } from "@/types/component/chart";
 
@@ -81,7 +82,7 @@ const center = computed(() => {
   };
 });
 
-const { chartRef, isDark, isEmpty, getAnimationConfig, getTooltipStyle, getLegendStyle } =
+const { chartRef, isEmpty, getAnimationConfig, getTooltipStyle, getLegendStyle } =
   useChartComponent({
     props,
     chartOptions: {
@@ -120,14 +121,14 @@ const { chartRef, isDark, isEmpty, getAnimationConfig, getTooltipStyle, getLegen
             avoidLabelOverlap: false,
             itemStyle: {
               borderRadius: props.borderRadius,
-              borderColor: isDark.value ? "#2c2c2c" : "#fff",
+              borderColor: getCssVar("--vi-surface").trim(),
               borderWidth: 0,
             },
             label: {
               show: props.showLabel,
               formatter: "{b}\n{d}%",
               position: "outside",
-              color: isDark.value ? "#ccc" : "#999",
+              color: getCssVar("--vi-ink-3").trim(),
               fontSize: 12,
             },
             emphasis: {

@@ -263,7 +263,7 @@ onMounted(() => {
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
   border-radius: 16px;
-  box-shadow: 0 4px 16px rgb(15 23 42 / 6%);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 6%);
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
@@ -271,7 +271,7 @@ onMounted(() => {
 
 .agent-chat__composer-box:focus-within {
   border-color: var(--brand-orange);
-  box-shadow: 0 4px 20px rgb(15 23 42 / 9%);
+  box-shadow: 0 4px 20px rgb(0 0 0 / 9%);
 }
 
 .agent-chat__composer-box :deep(.el-textarea__inner) {
@@ -384,7 +384,7 @@ onMounted(() => {
   background: color-mix(
     in srgb,
     var(--insight-accent, var(--agent-scene-accent, var(--brand-orange-strong))) 82%,
-    #000
+    var(--vi-black)
   );
 }
 

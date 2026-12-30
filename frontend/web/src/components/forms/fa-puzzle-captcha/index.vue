@@ -249,7 +249,7 @@ defineExpose({ reset, open: openPanel });
     to right,
     var(--el-color-primary) 0%,
     var(--el-color-primary) 42%,
-    #dbe4ff 50%,
+    var(--vi-kpi3-icon-bg) 50%,
     var(--el-color-primary) 58%,
     var(--el-color-primary) 100%
   );
@@ -358,7 +358,7 @@ defineExpose({ reset, open: openPanel });
   justify-content: center;
   width: 28px;
   height: 28px;
-  color: #fff;
+  color: var(--vi-white);
   cursor: pointer;
   background: rgb(0 0 0 / 38%);
   border: 0;
@@ -403,7 +403,7 @@ defineExpose({ reset, open: openPanel });
 }
 
 :global(html.dark) .fa-puzzle__track {
-  background: #26272f;
+  background: var(--vi-surface-subtle);
 }
 
 .fa-puzzle__fill {
@@ -440,7 +440,7 @@ defineExpose({ reset, open: openPanel });
     to right,
     var(--el-text-color-secondary) 0%,
     var(--el-text-color-secondary) 40%,
-    #fff 50%,
+    var(--vi-white) 50%,
     var(--el-text-color-secondary) 60%,
     var(--el-text-color-secondary) 100%
   );

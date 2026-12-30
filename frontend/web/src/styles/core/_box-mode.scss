@@ -125,21 +125,12 @@
   --fa-card-halo-bg: color-mix(in srgb, var(--brand-blue-ink) 5%, var(--default-box-color));
   --fa-card-halo-bg-hover: color-mix(in srgb, var(--brand-blue-ink) 9%, var(--default-box-color));
   --fa-card-halo-border: color-mix(in srgb, var(--brand-blue-ink) 50%, transparent);
-
-  /* 统计卡配色变体，与 SopFast 工作台 KPI 固定配色一致：
-     图标、核心数值、底部信息条同色系，卡片主体保持白底浅灰边框。 */
-  --fa-accent-teal: #0d9488; /* 青绿 */
-  --fa-accent-blue: #3478f6; /* 科技蓝 */
-  --fa-accent-sky: #12a8ee; /* 天蓝 */
-  --fa-accent-amber: #f59a15; /* 琥珀橙 */
-  --fa-accent-purple: #4f46e5; /* 科技紫 */
-  --fa-accent-red: #dc2626; /* 风险红 */
-}
-
-/* 深色底上紫色与红色对比不足，换成 SopFast 深色主题的对应档位。 */
-html.dark {
-  --fa-accent-purple: #a5b4fc;
-  --fa-accent-red: #f87171;
+  --fa-accent-teal: var(--brand-green-ink);
+  --fa-accent-blue: var(--brand-blue-ink);
+  --fa-accent-sky: var(--vi-brand-teal);
+  --fa-accent-amber: var(--brand-orange-ink);
+  --fa-accent-purple: var(--vi-brand-teal);
+  --fa-accent-red: var(--vi-brand-orange);
 }
 
 .fa-card.fa-card-surface,

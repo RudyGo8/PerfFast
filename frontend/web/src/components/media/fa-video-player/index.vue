@@ -61,14 +61,14 @@ interface VideoPlayerStyle {
 // 默认样式配置
 const defaultStyle: VideoPlayerStyle = {
   progressColor: "rgba(255, 255, 255, 0.3)",
-  playedColor: "#00AEED",
+  playedColor: "var(--vi-brand-teal)",
   cachedColor: "rgba(255, 255, 255, 0.6)",
   sliderBtnStyle: {
     width: "10px",
     height: "10px",
-    backgroundColor: "#00AEED",
+    backgroundColor: "var(--vi-brand-teal)",
   },
-  volumeColor: "#00AEED",
+  volumeColor: "var(--vi-brand-teal)",
 };
 
 // 组件挂载时初始化播放器

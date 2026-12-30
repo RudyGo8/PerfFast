@@ -87,7 +87,7 @@
                           class="cursor-pointer whitespace-nowrap"
                           :class="
                             i === segments.length - 1
-                              ? 'text-[#909399] hover:text-(--el-color-primary)'
+                              ? 'text-(--vi-ink-3) hover:text-(--el-color-primary)'
                               : 'text-(--el-text-color-primary) hover:text-(--el-color-primary)'
                           "
                           @click="goToSegment(i)"
@@ -225,7 +225,7 @@
                 v-loading="activeTab.loading"
                 class="min-h-0 flex-1"
               >
-                <div class="mb-2 text-data text-[#909399]">
+                <div class="mb-2 text-data text-(--vi-ink-3)">
                   {{ t("module_task.storage.browse.bucketListTitle") }}
                 </div>
                 <div
@@ -235,7 +235,7 @@
                   :title="t('module_task.storage.browse.enterBucket', { name: b })"
                   @click="enterBucket(b)"
                 >
-                  <el-icon :size="18" color="#e6a23c"><Folder /></el-icon>
+                  <el-icon :size="18" color="var(--vi-brand-orange)"><Folder /></el-icon>
                   <span class="min-w-0 truncate font-medium text-(--el-text-color-primary)">{{
                     b
                   }}</span>
@@ -247,7 +247,7 @@
                     class="shrink-0"
                     >{{ t("module_task.storage.browse.currentBucket") }}</el-tag
                   >
-                  <span class="ml-auto shrink-0 text-xs text-[#909399]">{{
+                  <span class="ml-auto shrink-0 text-xs text-(--vi-ink-3)">{{
                     t("module_task.storage.browse.clickToEnter")
                   }}</span>
                 </div>
@@ -280,14 +280,17 @@
                 >
                   <template #name="{ row }">
                     <span class="inline-flex items-center gap-1">
-                      <el-icon :size="16" :class="row.is_dir ? 'text-[#e6a23c]' : 'text-[#909399]'">
+                      <el-icon
+                        :size="16"
+                        :class="row.is_dir ? 'text-(--vi-brand-orange)' : 'text-(--vi-ink-3)'"
+                      >
                         <Folder v-if="row.is_dir" />
                         <Document v-else />
                       </el-icon>
                       <span
                         :class="
                           row.is_dir
-                            ? 'cursor-pointer font-medium text-[#409eff] hover:underline'
+                            ? 'cursor-pointer font-medium text-(--vi-brand-teal) hover:underline'
                             : ''
                         "
                         :title="row.name"
@@ -295,7 +298,7 @@
                         >{{ row.name }}</span
                       >
                       <el-icon
-                        class="shrink-0 cursor-pointer text-[#c0c4cc] hover:text-(--el-color-primary)"
+                        class="shrink-0 cursor-pointer text-(--vi-ink-4) hover:text-(--el-color-primary)"
                         :size="14"
                         :title="t('module_task.storage.browse.copyFileName')"
                         @click.stop="copyName(row.name)"
@@ -304,12 +307,14 @@
                     </span>
                   </template>
                   <template #size="{ row }">
-                    <span class="text-xs text-[#909399]">{{
+                    <span class="text-xs text-(--vi-ink-3)">{{
                       row.is_dir ? "—" : formatSize(row.size)
                     }}</span>
                   </template>
                   <template #modified_time="{ row }">
-                    <span class="text-xs text-[#909399]">{{ formatTime(row.modified_time) }}</span>
+                    <span class="text-xs text-(--vi-ink-3)">{{
+                      formatTime(row.modified_time)
+                    }}</span>
                   </template>
                   <template #operation="{ row }">
                     <div class="inline-flex items-center justify-end gap-1">
@@ -372,7 +377,7 @@
               <!-- 状态栏 + 游标分页（桶列表最外层不显示） -->
               <div
                 v-if="!activeTab?.browseBuckets"
-                class="mt-2.5 flex shrink-0 items-center gap-2 text-data text-[#606266]"
+                class="mt-2.5 flex shrink-0 items-center gap-2 text-data text-(--vi-ink-2)"
               >
                 <span>{{
                   t("module_task.storage.browse.pageInfo", {
@@ -477,7 +482,7 @@
         @close="shareDialog.visible = false"
       >
         <div class="inline-flex items-center gap-2">
-          <span class="text-data text-[#909399]">{{
+          <span class="text-data text-(--vi-ink-3)">{{
             t("module_task.storage.browse.validity")
           }}</span>
           <el-radio-group v-model="shareDialog.expireSeconds">
@@ -492,7 +497,7 @@
             t("module_task.storage.browse.copy")
           }}</el-button>
         </div>
-        <p class="mt-2 text-xs text-[#909399]">
+        <p class="mt-2 text-xs text-(--vi-ink-3)">
           {{
             shareDialog.url
               ? t("module_task.storage.browse.shareGenerated")
@@ -527,14 +532,14 @@
         @confirm="confirmPickDir"
       >
         <div class="mb-2 inline-flex w-full items-center gap-2">
-          <span class="text-data text-[#909399]">{{
+          <span class="text-data text-(--vi-ink-3)">{{
             t("module_task.storage.browse.targetDir")
           }}</span>
           <div
             class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded px-2 text-xs text-(--el-text-color-regular)"
             :title="dirPicker.dir || t('module_task.storage.browse.outermost')"
           >
-            <span class="text-xs text-[#909399]">/</span
+            <span class="text-xs text-(--vi-ink-3)">/</span
             ><span class="truncate">{{
               dirPicker.dir || t("module_task.storage.browse.outermost")
             }}</span>
@@ -557,7 +562,7 @@
         </div>
         <div class="rounded border border-(--el-border-color)">
           <el-scrollbar max-height="320px">
-            <div v-if="dirPicker.loading" class="py-6 text-center text-xs text-[#909399]">
+            <div v-if="dirPicker.loading" class="py-6 text-center text-xs text-(--vi-ink-3)">
               <el-icon class="is-loading"><Loading /></el-icon>
             </div>
             <template v-else>
@@ -568,7 +573,7 @@
                 :title="t('module_task.storage.browse.enterDir', { name: e.name })"
                 @click="pickerEnter(e.name || '')"
               >
-                <el-icon class="shrink-0 text-[#e6a23c]"><Folder /></el-icon>
+                <el-icon class="shrink-0 text-(--vi-brand-orange)"><Folder /></el-icon>
                 <span class="min-w-0 flex-1 truncate">{{ e.name }}</span>
               </div>
               <el-empty
@@ -579,7 +584,7 @@
             </template>
           </el-scrollbar>
         </div>
-        <p class="mt-2 text-xs text-[#909399]">
+        <p class="mt-2 text-xs text-(--vi-ink-3)">
           {{
             t("module_task.storage.browse.copyMoveTip", {
               action:
@@ -1789,7 +1794,7 @@ onMounted(async () => {
 }
 
 .path-breadcrumb :deep(.el-breadcrumb__separator) {
-  color: #c0c4cc;
+  color: var(--vi-ink-4);
 }
 
 .path-breadcrumb :deep(.el-breadcrumb__inner),

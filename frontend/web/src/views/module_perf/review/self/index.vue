@@ -1069,7 +1069,7 @@ watch([periodCode, deptId], () => {
 <style scoped>
 .context-meta {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .banner {
@@ -1116,7 +1116,7 @@ tr.row-locked td {
 
 .cap-cell {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
@@ -1136,7 +1136,7 @@ tr.row-locked td {
 
 .unit {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
@@ -1148,12 +1148,12 @@ tr.row-locked td {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-regular, #606266);
+  color: var(--el-text-color-regular);
   white-space: nowrap;
 }
 
 .proof-comment.muted {
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .proof-foot {
@@ -1175,13 +1175,13 @@ tr.row-locked td {
 
 .empty-cell {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
 .footer-hint {
   font-size: var(--font-size-data);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .tag {
@@ -1304,7 +1304,7 @@ tr.row-locked td {
   margin-bottom: 5px;
   font-size: var(--font-size-data);
   font-weight: 500;
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .proof-drawer input:not(.el-input__inner),
@@ -1313,12 +1313,12 @@ tr.row-locked td {
   padding: 8px 10px;
   font-family: inherit;
   font-size: var(--font-size-data);
-  border: 1px solid var(--el-border-color, #e4e7ed);
+  border: 1px solid var(--el-border-color);
   border-radius: 6px;
 }
 
 .proof-drawer input:disabled {
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   background: var(--review-muted);
 }
 
@@ -1335,7 +1335,7 @@ tr.row-locked td {
   padding: 4px 10px;
   font-size: var(--font-size-caption);
   background: var(--review-header);
-  border: 1px solid var(--el-border-color, #e4e7ed);
+  border: 1px solid var(--el-border-color);
   border-radius: 6px;
 }
 

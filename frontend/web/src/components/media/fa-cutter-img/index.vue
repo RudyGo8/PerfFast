@@ -154,7 +154,7 @@ const props = withDefaults(defineProps<FaCutterImgProps>(), {
   cutWidth: 200,
   cutHeight: 200,
   tool: true,
-  toolBgc: "#fff",
+  toolBgc: "var(--vi-white)",
   sizeChange: true,
   moveAble: true,
   imgMove: true,

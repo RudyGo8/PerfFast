@@ -46,7 +46,7 @@
         <div class="relative pb-3">
           <div
             class="relative z-2 overflow-hidden select-none rounded-lg border border-transparent transition duration-300"
-            :class="{ 'border-[#FF4E4F]!': !isPassing && isClickPass }"
+            :class="{ 'border-danger!': !isPassing && isClickPass }"
           >
             <FaPuzzleCaptcha
               v-if="captchaState.enable"
@@ -71,7 +71,7 @@
             />
           </div>
           <p
-            class="absolute top-0 z-1 mt-2 px-px text-xs text-[#f56c6c] transition duration-300"
+            class="absolute top-0 z-1 mt-2 px-px text-xs text-danger transition duration-300"
             :class="{ 'opacity-0': !isClickPass, 'translate-y-10': !isPassing && isClickPass }"
           >
             {{ $t("login.placeholder.slider") }}

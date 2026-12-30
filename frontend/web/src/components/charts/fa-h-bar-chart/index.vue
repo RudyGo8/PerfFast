@@ -10,34 +10,37 @@
 
 <script setup lang="ts">
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
-import { colourBlend } from "@utils";
+import { colourBlend, getCssVar } from "@utils";
 import { graphic, type EChartsOption } from "@/plugins/echarts";
 import type { BarChartProps, BarDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaHBarChart" });
 
-const props = withDefaults(defineProps<BarChartProps & { percentAxis?: boolean }>(), {
-  // 基础配置
-  height: useChartOps().chartHeight,
-  loading: false,
-  isEmpty: false,
-  colors: () => useChartOps().colors,
+const props = withDefaults(
+  defineProps<BarChartProps & { percentAxis?: boolean; brandGradient?: boolean }>(),
+  {
+    // 基础配置
+    height: useChartOps().chartHeight,
+    loading: false,
+    isEmpty: false,
+    colors: () => useChartOps().colors,
 
-  // 数据配置
-  data: () => [0, 0, 0, 0, 0, 0, 0],
-  xAxisData: () => [],
-  barWidth: "36%",
-  stack: false,
+    // 数据配置
+    data: () => [0, 0, 0, 0, 0, 0, 0],
+    xAxisData: () => [],
+    barWidth: "36%",
+    stack: false,
 
-  // 轴线显示配置
-  showAxisLabel: true,
-  showAxisLine: true,
-  showSplitLine: true,
+    // 轴线显示配置
+    showAxisLabel: true,
+    showAxisLine: true,
+    showSplitLine: true,
 
-  // 交互配置
-  showTooltip: true,
-  showLegend: false,
-  legendPosition: "bottom",
-});
+    // 交互配置
+    showTooltip: true,
+    showLegend: false,
+    legendPosition: "bottom",
+  }
+);
 
 // 判断是否为多数据
 const isMultipleData = computed(() => {
@@ -57,6 +60,26 @@ const getColor = (customColor?: string, index?: number) => {
     return props.colors![index % props.colors!.length];
   }
 
+  if (props.brandGradient) {
+    const colors = useChartOps().colors;
+    return new graphic.LinearGradient(
+      0,
+      0,
+      1,
+      0,
+      isDark.value
+        ? [
+            { offset: 0, color: getCssVar("--vi-bar-start").trim() },
+            { offset: 1, color: colors[0]! },
+          ]
+        : [
+            { offset: 0, color: colors[2]! },
+            { offset: 0.68, color: colors[0]! },
+            { offset: 1, color: colors[1]! },
+          ]
+    );
+  }
+
   // 单系列默认渐变：品牌主色到浅色
   const base = props.colors![0]!;
   return new graphic.LinearGradient(0, 0, 1, 0, [
@@ -66,7 +89,7 @@ const getColor = (customColor?: string, index?: number) => {
     },
     {
       offset: 1,
-      color: colourBlend(base, "#ffffff", 0.4),
+      color: colourBlend(base, getCssVar("--vi-surface").trim(), 0.4),
     },
   ]);
 };
@@ -117,6 +140,7 @@ const createSeriesItem = (config: {
 // 使用新的图表组件抽象
 const {
   chartRef,
+  isDark,
   getAxisLineStyle,
   getAxisLabelStyle,
   getAxisTickStyle,

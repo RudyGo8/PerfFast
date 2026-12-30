@@ -9,7 +9,7 @@
           class="w-full h-full transition-transform duration-300 ease-in-out hover:scale-105"
         >
           <template #placeholder>
-            <div class="flex items-center justify-center w-full h-full bg-[#f5f7fa]">
+            <div class="flex items-center justify-center w-full h-full bg-(--vi-fill-light)">
               <ElIcon><Picture /></ElIcon>
             </div>
           </template>

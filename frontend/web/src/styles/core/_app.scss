@@ -162,7 +162,7 @@
   width: 6px;
   height: 6px;
   margin: auto;
-  background: #ff3860;
+  background: var(--vi-danger);
   border-radius: 50%;
   animation: breathe 1.5s ease-in-out infinite;
 
@@ -193,9 +193,9 @@
   margin: auto;
   font-size: var(--font-size-caption);
   line-height: 17px;
-  color: #fff;
+  color: var(--vi-white);
   text-align: center;
-  background: #fd4e4e;
+  background: var(--vi-danger);
   border-radius: 4px;
 }
 

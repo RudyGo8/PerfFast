@@ -80,16 +80,16 @@ const props = withDefaults(defineProps<Props>(), {
   height: 40,
   text: $t("shared.forms.dragSliderText"),
   successText: "success",
-  background: "#eee",
-  progressBarBg: "#1385FF",
-  completedBg: "#57D187",
+  background: "var(--vi-fill-light)",
+  progressBarBg: "var(--vi-brand-teal)",
+  completedBg: "var(--vi-success)",
   circle: false,
   radius: "calc(var(--custom-radius) / 3 + 2px)",
   handlerIcon: "ri:arrow-right-line",
   successIcon: "ri:check-fill",
-  handlerBg: "#fff",
+  handlerBg: "var(--vi-white)",
   textSize: "13px",
-  textColor: "#333",
+  textColor: "var(--vi-ink-2)",
 });
 
 const { width: winWidth } = useWindowSize();
@@ -301,12 +301,12 @@ defineExpose({
     i {
       padding-left: 0;
       font-size: var(--font-size-body);
-      color: #999;
+      color: var(--vi-ink-4);
     }
 
     .el-icon-circle-check {
       margin-top: 9px;
-      color: #6c6;
+      color: var(--vi-success);
     }
   }
 
@@ -327,7 +327,7 @@ defineExpose({
       to right,
       var(--textColor) 0%,
       var(--textColor) 40%,
-      #fff 50%,
+      var(--vi-white) 50%,
       var(--textColor) 60%,
       var(--textColor) 100%
     );

@@ -35,8 +35,8 @@ const IDENTITIES: AgentIdentity[] = [
 ];
 
 const COLORS: Record<AgentIdentity, string> = {
-  manager: "#de491e",
-  knowledge: "#0f3f4d",
+  manager: "#de491d",
+  knowledge: "#0f3e4d",
   index: "#b7791f",
   contract: "#318e72",
   evaluation: "#c04b78",

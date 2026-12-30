@@ -11,7 +11,7 @@
       <ElCarouselItem v-for="item in items" :key="item.value">
         <div
           class="fa-carousel__item h-full flex items-center justify-center"
-          :style="{ backgroundColor: item.color || '#f0f0f0' }"
+          :style="{ backgroundColor: item.color || 'var(--vi-fill-light)' }"
         >
           <template v-if="item.image">
             <img :src="item.image" :alt="item.label" class="max-h-full max-w-full object-contain" />

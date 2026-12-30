@@ -19,7 +19,9 @@
             <div class="q-compare-pills">
               <span
                 class="progress-label"
-                :style="{ color: row.recorded ? progressColor(row.progress_grade) : '#9ca3af' }"
+                :style="{
+                  color: row.recorded ? progressColor(row.progress_grade) : 'var(--vi-ink-4)',
+                }"
               >
                 {{
                   row.recorded

@@ -16,7 +16,7 @@ import "@vue-flow/minimap/dist/style.css";
 withDefaults(
   defineProps<{ patternColor?: string; showInteractive?: boolean; showControls?: boolean }>(),
   {
-    patternColor: "#aaa",
+    patternColor: "var(--vi-border)",
     showInteractive: true,
     showControls: true,
   }

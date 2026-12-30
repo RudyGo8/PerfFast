@@ -16,7 +16,7 @@
     <template v-else>
       <ElCol :span="24" class="mb-2">
         <div class="flex items-center gap-3">
-          <span class="text-sm text-[#909399]">{{
+          <span class="text-sm text-(--vi-ink-3)">{{
             t("module_generator.gencode.previewScope")
           }}</span>
           <ElRadioGroup v-model="previewScope" size="small">
@@ -28,7 +28,9 @@
               t("module_generator.gencode.scopeBackend")
             }}</ElRadioButton>
           </ElRadioGroup>
-          <span class="ml-3 text-sm text-[#909399]">{{ t("module_generator.gencode.type") }}</span>
+          <span class="ml-3 text-sm text-(--vi-ink-3)">{{
+            t("module_generator.gencode.type")
+          }}</span>
           <ElCheckboxGroup v-model="previewTypes" size="small">
             <ElCheckboxButton v-for="t in previewTypeOptions" :key="t" :value="t">
               {{ t }}

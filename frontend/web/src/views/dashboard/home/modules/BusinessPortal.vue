@@ -265,7 +265,7 @@ const metrics = computed(() =>
 }
 
 .shortcut-card {
-  --shortcut-accent: #e95a3c;
+  --shortcut-accent: var(--vi-brand-orange);
 
   position: relative;
   display: flex;
@@ -324,27 +324,27 @@ const metrics = computed(() =>
 }
 
 .tone-workspace {
-  --shortcut-accent: #e95a3c;
+  --shortcut-accent: var(--vi-brand-orange);
 }
 
 .tone-forecast {
-  --shortcut-accent: #f59a15;
+  --shortcut-accent: var(--brand-blue-ink);
 }
 
 .tone-inventory {
-  --shortcut-accent: #2f8de4;
+  --shortcut-accent: var(--vi-brand-teal);
 }
 
 .tone-market {
-  --shortcut-accent: #7265e8;
+  --shortcut-accent: var(--vi-ink-3);
 }
 
 .tone-report {
-  --shortcut-accent: #e74e63;
+  --shortcut-accent: var(--brand-orange-ink);
 }
 
 .tone-chat {
-  --shortcut-accent: #16a78a;
+  --shortcut-accent: var(--brand-green-ink);
 }
 
 .shortcut-icon {

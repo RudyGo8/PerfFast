@@ -46,6 +46,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { getCssVar } from "@utils";
 import { useChartOps } from "@/hooks/core/useChart";
 
 defineOptions({ name: "FaDonutChartCard" });
@@ -88,6 +89,10 @@ const chartData = computed(() => [
     value: props.data[0],
     itemStyle: { color: props.color || useChartOps().themeColor },
   },
-  { name: props.previousValue ?? "", value: props.data[1], itemStyle: { color: "#e6e8f7" } },
+  {
+    name: props.previousValue ?? "",
+    value: props.data[1],
+    itemStyle: { color: getCssVar("--vi-border-soft").trim() },
+  },
 ]);
 </script>

@@ -886,7 +886,7 @@ tbody tr.pending-row td {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
@@ -896,7 +896,7 @@ tbody tr.pending-row td {
 
 .empty-cell {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
@@ -907,9 +907,9 @@ tbody tr.pending-row td {
   justify-content: space-between;
   padding: 9px 14px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   background: var(--review-header);
-  border-top: 1px solid var(--el-border-color, #e4e7ed);
+  border-top: 1px solid var(--el-border-color);
 }
 
 .form-grid {

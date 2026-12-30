@@ -1166,8 +1166,8 @@ watch(keyword, () => {
   padding: 8px 12px;
   font-size: var(--font-size-caption);
   font-weight: 600;
-  color: var(--el-text-color-secondary, #606266);
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+  color: var(--el-text-color-secondary);
+  border-bottom: 1px solid var(--el-border-color);
 }
 
 .left-list {
@@ -1205,13 +1205,13 @@ watch(keyword, () => {
   justify-content: space-between;
   margin-top: 5px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .foot {
   margin-top: 6px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .card-actions {
@@ -1224,14 +1224,14 @@ watch(keyword, () => {
 .pushed {
   margin-top: 8px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: right;
 }
 
 .empty-list,
 .empty-detail {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
@@ -1249,7 +1249,7 @@ watch(keyword, () => {
   align-items: flex-start;
   justify-content: space-between;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+  border-bottom: 1px solid var(--el-border-color);
 }
 
 .right-head-title {
@@ -1266,7 +1266,7 @@ watch(keyword, () => {
   gap: 6px 16px;
   margin-top: 4px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .total-score-pill {
@@ -1275,7 +1275,7 @@ watch(keyword, () => {
   align-items: baseline;
   padding: 6px 14px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
   background: var(--review-blue-bg);
   border: 1px solid color-mix(in srgb, var(--review-blue) 35%, var(--review-surface));
   border-radius: 8px;
@@ -1305,7 +1305,7 @@ watch(keyword, () => {
   padding: 12px;
   margin-bottom: 12px;
   background: var(--review-header);
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
 
@@ -1337,7 +1337,7 @@ watch(keyword, () => {
 }
 
 .ai-box-chevron {
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   transition: transform 0.18s ease;
 }
 
@@ -1369,7 +1369,7 @@ watch(keyword, () => {
   margin-top: 4px;
   font-size: var(--font-size-caption);
   line-height: 1.5;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .ai-ok {
@@ -1379,7 +1379,7 @@ watch(keyword, () => {
 
 .ai-empty {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .section-title {
@@ -1395,12 +1395,12 @@ watch(keyword, () => {
 .muted {
   font-size: var(--font-size-caption);
   font-weight: 400;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
 }
 
@@ -1431,7 +1431,7 @@ watch(keyword, () => {
 
 .formula-hint {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .required {
@@ -1441,11 +1441,11 @@ watch(keyword, () => {
 tfoot td {
   padding: 9px 10px;
   background: var(--review-header);
-  border-top: 1px solid var(--el-border-color, #e4e7ed);
+  border-top: 1px solid var(--el-border-color);
 }
 
 .tfoot-label {
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
   text-align: right;
 }
 
@@ -1470,7 +1470,7 @@ tfoot td {
   flex-direction: column;
   gap: 4px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .decision-total {
@@ -1479,7 +1479,7 @@ tfoot td {
   gap: 10px;
   align-items: center;
   font-size: var(--font-size-data);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .decision-total strong {

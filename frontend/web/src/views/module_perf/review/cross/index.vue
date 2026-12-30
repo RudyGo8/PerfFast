@@ -999,7 +999,7 @@ watch(periodCode, () => {
 <style scoped>
 .cross-empty {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
@@ -1022,11 +1022,11 @@ watch(periodCode, () => {
 .muted {
   font-size: var(--font-size-caption);
   font-weight: 400;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .muted.danger {
-  color: var(--el-color-danger, #dc2626);
+  color: var(--el-color-danger);
 }
 
 .rule-row {
@@ -1045,11 +1045,11 @@ watch(periodCode, () => {
 .rule-row .desc {
   margin-top: 2px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .rule-row .desc.danger {
-  color: var(--el-color-danger, #dc2626);
+  color: var(--el-color-danger);
 }
 
 .weight-input {
@@ -1094,7 +1094,7 @@ watch(periodCode, () => {
 .matrix-wrap {
   max-height: 520px;
   overflow: auto;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
 }
 
@@ -1131,14 +1131,14 @@ watch(periodCode, () => {
 }
 
 .matrix-table .self-cell {
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   background: var(--el-fill-color-darker);
 }
 
 .matrix-table input[type="checkbox"] {
   width: 16px;
   height: 16px;
-  accent-color: var(--el-color-primary, #2563eb);
+  accent-color: var(--el-color-primary);
   cursor: pointer;
 }
 

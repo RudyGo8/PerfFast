@@ -184,14 +184,14 @@ defineExpose({ locate });
   color: white;
   text-align: left;
   cursor: pointer;
-  background: #1e293b;
+  background: var(--brand-blue);
   border-radius: 8px;
 }
 
 .company span {
   margin-left: auto;
   font-size: var(--font-size-data);
-  color: #cbd5e1;
+  color: var(--vi-deep-muted);
 }
 
 .columns {
@@ -204,17 +204,17 @@ defineExpose({ locate });
 }
 
 .lane {
-  --accent: #2e5763;
+  --accent: var(--brand-blue-ink);
 
   gap: 0;
 }
 
 .level1 {
-  --accent: #2563eb;
+  --accent: var(--vi-brand-teal);
 }
 
 .level2 {
-  --accent: #059669;
+  --accent: var(--brand-green-ink);
 }
 
 header {

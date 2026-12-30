@@ -171,7 +171,7 @@ onUnmounted(() => {
     padding: 10px 14px;
     overflow: hidden;
     background: var(--el-bg-color);
-    border: 1.5px solid color-mix(in srgb, var(--node-color) 45%, #d1d5db);
+    border: 1.5px solid color-mix(in srgb, var(--node-color) 45%, var(--vi-border));
     border-radius: 10px;
     box-shadow: 0 1px 4px rgb(0 0 0 / 6%);
     transition:

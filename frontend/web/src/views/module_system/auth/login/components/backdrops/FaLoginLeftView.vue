@@ -170,18 +170,18 @@ const siteTitle = computed(
 }
 
 html.dark .login-left-view {
-  background: #191919;
-  border-color: #333;
+  background: var(--vi-sidebar-bg);
+  border-color: var(--vi-sidebar-border);
 }
 
 html.dark .login-left-view__copy h1 {
-  color: var(--brand-white);
+  color: var(--vi-white);
 }
 
 html.dark .login-left-view__capabilities li {
-  color: #cfd8db;
-  background: #26363c;
-  border-color: #35474e;
+  color: var(--vi-sidebar-text);
+  background: var(--vi-sidebar-hover-bg);
+  border-color: var(--vi-sidebar-border);
 }
 
 @media (width <= 1180px) {

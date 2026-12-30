@@ -276,7 +276,9 @@
                 :value="dict.dict_type || ''"
               >
                 <span :style="'float: left'">{{ dict.dict_name }}</span>
-                <span :style="'float: right; font-size: var(--font-size-data); color: #8492a6'">
+                <span
+                  :style="'float: right; font-size: var(--font-size-data); color: var(--vi-ink-3)'"
+                >
                   {{ dict.dict_type }}
                 </span>
               </ElOption>

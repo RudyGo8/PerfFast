@@ -956,26 +956,15 @@ const tableWidth = computed(
   --fa-filter-control-width: clamp(150px, 8vw, 170px);
   --fa-filter-field-gap: 10px;
 
-  /* 指标类型标签色（战略紫 / 财务绿 / 业务蓝 / 团队橙）+ 图标芯片浅底，深浅主题各取一档 */
-  --library-strategy: #8b5cf6;
-  --library-strategy-soft: #f3e8ff;
-  --library-finance: #059669;
-  --library-finance-soft: #e6f4f1;
-  --library-blue: #3978f6;
-  --library-blue-soft: #edf2ff;
-  --library-team: #ea8500;
-  --library-team-soft: #fff4e5;
-}
-
-html.dark .library-page {
-  --library-strategy: #a78bfa;
-  --library-strategy-soft: color-mix(in srgb, #a78bfa 16%, transparent);
-  --library-finance: #34d399;
-  --library-finance-soft: color-mix(in srgb, #34d399 16%, transparent);
-  --library-blue: #60a5fa;
-  --library-blue-soft: color-mix(in srgb, #60a5fa 16%, transparent);
-  --library-team: #fbbf24;
-  --library-team-soft: color-mix(in srgb, #fbbf24 16%, transparent);
+  /* 指标类型标签及图标底色随全局主题切换。 */
+  --library-strategy: var(--brand-blue-ink);
+  --library-strategy-soft: var(--brand-blue-soft);
+  --library-finance: var(--brand-green-ink);
+  --library-finance-soft: var(--brand-green-soft);
+  --library-blue: var(--vi-kpi3-icon-fg);
+  --library-blue-soft: var(--vi-kpi3-icon-bg);
+  --library-team: var(--brand-orange-ink);
+  --library-team-soft: var(--brand-orange-soft);
 }
 
 /* 顶部五张 KPI 卡：等宽等高，点击联动下方类型筛选 */

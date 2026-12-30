@@ -857,7 +857,7 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .quarter-item.is-current .quarter-item__marker {
-  color: #fff;
+  color: var(--vi-white);
   background: var(--el-color-primary);
 }
 
@@ -1005,7 +1005,7 @@ function levelLabelOf(item: MapNodeData) {
 }
 
 .relation-timeline__item.is-current .relation-timeline__index {
-  color: #fff;
+  color: var(--vi-white);
   background: var(--el-color-primary);
   border-color: var(--el-color-primary);
 }

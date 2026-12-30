@@ -851,7 +851,7 @@ watch(keyword, () => {
 .sign-meta .status {
   font-size: var(--font-size-caption);
   line-height: 1.35;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   white-space: normal;
 }
 
@@ -912,7 +912,7 @@ watch(keyword, () => {
   gap: 12px;
   align-items: center;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .legend-dot {
@@ -924,19 +924,19 @@ watch(keyword, () => {
 }
 
 .legend-dot.base {
-  background: #cbd5e1;
+  background: var(--vi-ink-4);
 }
 
 .legend-dot.coo {
-  background: #93c5fd;
+  background: var(--review-blue);
 }
 
 .legend-dot.ceo {
-  background: #c4b5fd;
+  background: var(--review-purple);
 }
 
 .legend-dot.pbc {
-  background: #fdba74;
+  background: var(--review-orange);
 }
 
 .wide-table-card {
@@ -1015,7 +1015,7 @@ tbody tr:hover .sticky-2 {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .note-cell {
@@ -1091,7 +1091,7 @@ tbody tr:hover .sticky-2 {
 
 .empty-cell {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
@@ -1102,15 +1102,15 @@ tbody tr:hover .sticky-2 {
   justify-content: space-between;
   padding: 9px 14px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   background: var(--review-header);
-  border-top: 1px solid var(--el-border-color, #e4e7ed);
+  border-top: 1px solid var(--el-border-color);
 }
 
 .sign-desc {
   margin: 0 0 10px;
   font-size: var(--font-size-data);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 @media (width <= 900px) {

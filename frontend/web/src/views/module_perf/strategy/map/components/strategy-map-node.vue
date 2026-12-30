@@ -184,40 +184,40 @@ const showState = computed(
 
 /* 层级：战略主题青色，一级策略白底，二级策略绿色。 */
 .map-node.is-strategy {
-  --level-accent: var(--map-accent-strategy, #2e5763);
+  --level-accent: var(--map-accent-strategy, var(--brand-blue-ink));
 }
 
 .map-node.is-level1 {
-  --level-accent: var(--map-accent-l1, #475569);
+  --level-accent: var(--map-accent-l1, var(--vi-brand-teal));
 }
 
 .map-node.is-level2 {
-  background: var(--map-level2-bg, #f5f7fa);
+  background: var(--map-level2-bg, var(--vi-surface));
 }
 
 /* 风险只染状态标签，不改变层级色条和节点底色；色值由页面统一注入。 */
 .map-node.state-normal {
-  --state-color: var(--map-state-normal, #a7e0c6);
+  --state-color: var(--map-state-normal, var(--vi-risk-normal));
 }
 
 .map-node.state-attention {
-  --state-color: var(--map-state-attention, #fdd835);
+  --state-color: var(--map-state-attention, var(--vi-risk-attention));
 }
 
 .map-node.state-warning {
-  --state-color: var(--map-state-warning, #f59e0b);
+  --state-color: var(--map-state-warning, var(--vi-risk-warning));
 }
 
 .map-node.state-risk {
-  --state-color: var(--map-state-risk, #df603b);
+  --state-color: var(--map-state-risk, var(--vi-risk-risk));
 }
 
 .map-node.state-severe {
-  --state-color: var(--map-state-severe, #e53935);
+  --state-color: var(--map-state-severe, var(--vi-risk-severe));
 }
 
 .map-node.state-closed {
-  --state-color: var(--map-state-closed, #2e5763);
+  --state-color: var(--map-state-closed, var(--vi-risk-closed));
 }
 
 .map-node.state-not_reported {
@@ -244,8 +244,8 @@ const showState = computed(
 
   justify-content: center;
   padding: 14px 16px 14px 20px;
-  color: #fff;
-  background: var(--map-company-bg, #2b2f34);
+  color: var(--vi-white);
+  background: var(--map-company-bg);
   border-color: var(--map-company-border, rgb(255 255 255 / 9%));
 }
 
@@ -268,7 +268,7 @@ const showState = computed(
   font-size: var(--font-size-caption);
   font-weight: 600;
   line-height: 15px;
-  color: #172033;
+  color: var(--vi-risk-ink);
   background: var(--state-color);
   border-radius: 999px;
 }
@@ -276,7 +276,7 @@ const showState = computed(
 .state-severe .map-node__state,
 .state-risk .map-node__state,
 .state-closed .map-node__state {
-  color: white;
+  color: var(--vi-white);
 }
 
 .map-node__progress {
@@ -305,7 +305,7 @@ const showState = computed(
 .is-company .map-node__title {
   font-size: var(--font-size-body);
   line-height: 20px;
-  color: #fff;
+  color: var(--vi-white);
 }
 
 .is-level2 .map-node__title {
@@ -362,7 +362,7 @@ const showState = computed(
 .map-node__bar > span {
   display: block;
   height: 100%;
-  background: var(--map-progress, #2e5763);
+  background: var(--map-progress);
   border-radius: 999px;
   transition: width 0.3s ease;
 }

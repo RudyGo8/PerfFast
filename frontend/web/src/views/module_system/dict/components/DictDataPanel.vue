@@ -266,7 +266,7 @@ function getTagPreviewStyle(value?: string) {
   if (!value) return {};
   return {
     backgroundColor: value,
-    color: "#fff",
+    color: "var(--vi-white)",
     borderColor: value,
   };
 }

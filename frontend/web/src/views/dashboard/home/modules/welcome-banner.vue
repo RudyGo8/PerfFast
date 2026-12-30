@@ -102,11 +102,7 @@ onDeactivated(stopTimer);
 <style scoped>
 .welcome-banner {
   overflow: hidden;
-  background: linear-gradient(
-    135deg,
-    var(--theme-color) 0%,
-    color-mix(in srgb, var(--theme-color) 40%, #6f7bff) 100%
-  );
+  background: var(--vi-hero-bg);
   border-radius: 16px;
 }
 

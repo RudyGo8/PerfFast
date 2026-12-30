@@ -55,7 +55,9 @@ const edgeData = computed(() => (props.data ?? {}) as Record<string, any>);
 const isDisabled = computed(() => edgeData.value.enabled === false);
 // 标签配色跟随源节点协议色
 const chipColor = computed(() =>
-  isDisabled.value ? "#c0c4cc" : protocolColor(edgeData.value.source_protocol as string | undefined)
+  isDisabled.value
+    ? "var(--vi-ink-4)"
+    : protocolColor(edgeData.value.source_protocol as string | undefined)
 );
 
 // EdgeLabelRenderer 渲染在画布 HTML 层，标签需内联定位到路径中心并允许点击

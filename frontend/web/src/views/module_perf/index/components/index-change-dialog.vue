@@ -234,7 +234,7 @@
         </ElButton>
         <ElButton @click="handleDialogClose">{{ t("common.cancel") }}</ElButton>
         <ElButton
-          color="#2563eb"
+          color="var(--vi-brand-orange)"
           :loading="submitting"
           :disabled="duplicateLoading"
           @click="handleFormSubmit()"
@@ -1064,9 +1064,9 @@ defineExpose({ openCreate, openEdit });
 
 .index-create-flow {
   margin-bottom: 12px;
-  color: color-mix(in srgb, #2563eb 75%, var(--el-text-color-primary));
-  background: color-mix(in srgb, #2563eb 7%, var(--el-bg-color));
-  border: 1px solid color-mix(in srgb, #2563eb 30%, var(--el-bg-color));
+  color: color-mix(in srgb, var(--vi-brand-teal) 75%, var(--el-text-color-primary));
+  background: color-mix(in srgb, var(--vi-brand-teal) 7%, var(--el-bg-color));
+  border: 1px solid color-mix(in srgb, var(--vi-brand-teal) 30%, var(--el-bg-color));
 }
 
 .index-create-form {

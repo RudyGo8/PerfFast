@@ -60,7 +60,7 @@
           :class="{ 'font-semibold': item.is_dir }"
           @dblclick="item.is_dir && navTo(joinPath(dir, item.name))"
         >
-          <ElIcon :size="16" :color="item.is_dir ? '#e6a23c' : '#909399'">
+          <ElIcon :size="16" :color="item.is_dir ? 'var(--vi-brand-orange)' : 'var(--vi-ink-3)'">
             <Folder v-if="item.is_dir" />
             <Document v-else />
           </ElIcon>

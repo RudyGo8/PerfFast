@@ -1,27 +1,17 @@
 // 弹窗和抽屉挂在 body 下，与页面共享评价域的主题色。
 :root {
-  --review-blue: #2563eb;
-  --review-purple: #6d28d9;
-  --review-green: #15803d;
-  --review-amber: #92400e;
-  --review-red: #b91c1c;
-  --review-teal: #0f766e;
-  --review-orange: #c2410c;
-}
-
-html.dark {
-  --review-blue: #93c5fd;
-  --review-purple: #c4b5fd;
-  --review-green: #86efac;
-  --review-amber: #fcd34d;
-  --review-red: #fca5a5;
-  --review-teal: #5eead4;
-  --review-orange: #fdba74;
+  --review-blue: var(--vi-kpi3-icon-fg);
+  --review-purple: var(--brand-blue-ink);
+  --review-green: var(--brand-green-ink);
+  --review-amber: var(--brand-orange-ink);
+  --review-red: var(--vi-danger-ink);
+  --review-teal: var(--vi-kpi4-icon-fg);
+  --review-orange: var(--vi-kpi1-icon-fg);
 }
 
 // 固定列和表头使用不透明底色，避免滚动时透出下层文字。
 :root {
-  --review-header: var(--el-fill-color-light);
+  --review-header: var(--vi-table-bg);
   --review-muted: var(--el-fill-color);
   --review-surface: var(--el-bg-color);
   --review-blue-bg: color-mix(in srgb, var(--review-blue) 10%, var(--review-surface));
@@ -99,4 +89,34 @@ html.dark {
 .initial-page,
 .self-page {
   --review-columns: 3;
+}
+
+// 窄屏或缩放后底栏会换行，随页面滚动，避免盖住最后几行输入框。
+.review-page:is(.initial-page, .self-page) {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+
+  > .table-card,
+  > .split-layout,
+  .right-pane > .table-wrap {
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  .table-wrap {
+    scroll-padding-inline: 12px;
+  }
+
+  @container (width < 940px) {
+    .fa-summary-bar.is-sticky {
+      position: static;
+      box-shadow: none;
+    }
+  }
+
+  @media (height <= 768px) {
+    .fa-summary-bar.is-sticky {
+      position: static;
+      box-shadow: none;
+    }
+  }
 }

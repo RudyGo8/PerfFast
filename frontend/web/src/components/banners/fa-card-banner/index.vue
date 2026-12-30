@@ -86,14 +86,14 @@ withDefaults(defineProps<Props>(), {
     show: true,
     text: $t("workbench.viewDetails"),
     color: "var(--theme-color)",
-    textColor: "#fff",
+    textColor: "var(--vi-white)",
   }),
   // 取消按钮默认配置
   cancelButton: () => ({
     show: false,
     text: $t("common.cancel"),
-    color: "#f5f5f5",
-    textColor: "#666",
+    color: "var(--vi-fill-light)",
+    textColor: "var(--vi-ink-3)",
   }),
 });
 

@@ -32,6 +32,6 @@ withDefaults(defineProps<Props>(), { viewportFixed: false });
 }
 
 html.dark .login-center-backdrop {
-  background: #191919;
+  background: var(--vi-canvas-solid);
 }
 </style>

@@ -1,0 +1,1638 @@
+<!--
+ * @Description: 
+ * @Author: Rudy
+ * @Version: 1.0
+ * @Date: 2026-12-30 16:17:05
+-->
+<!doctype html>
+<html lang="zh-CN" class="vi-dark-v3">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      PerfFast · 迈金官方 VI 深浅双模旗舰 v3（极简秩序深色版 + 定版浅色）
+    </title>
+    <style>
+      /* =====================================================================
+       迈金官方 VI 深浅双模旗舰 v3（收官美化版）
+       - 浅色模式：完整保留已获肯定的「冰川银蓝轻奢侧栏 + VI 色彩层」；
+       - 深色模式：执行「深色做减法，秩序出高级」——去除多色卡片顶条、多色角落渐变、
+         多色标题渐层与刺眼亮绿边框，呈现极度克制、纯净、现代的迈金专业暗色驾驶舱！
+       ===================================================================== */
+
+      /* 默认展示：全新深色模式 v3（极简秩序旗舰版） */
+      html.vi-dark-v3 {
+        --canvas-bg: #292f34;
+        --border: rgba(227, 227, 227, 0.11);
+        --border-soft: rgba(227, 227, 227, 0.08);
+        --card-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+
+        /* 左侧栏：纯粹官方性能蓝 #0F3E4D，柔和银灰细边 + 自然投影区分右侧暗钛灰 */
+        --sidebar-bg: linear-gradient(180deg, #0f3e4d 0%, #0a2d38 100%);
+        --sidebar-top-bar: transparent;
+        --sidebar-header-bg: transparent;
+        --sidebar-header-border: rgba(255, 255, 255, 0.07);
+        --sidebar-border: rgba(227, 227, 227, 0.16);
+        --sidebar-border-width: 1px;
+        --sidebar-shadow: 4px 0 18px rgba(0, 0, 0, 0.24);
+        --sidebar-title: #f5f7f8;
+        --sidebar-text: #c8dce3;
+        --sidebar-hover-bg: rgba(255, 255, 255, 0.08);
+        --sidebar-active-bg: rgba(255, 255, 255, 0.13);
+        --sidebar-active-border: transparent;
+        --sidebar-active-shadow: inset 3px 0 0 0 #de491d;
+        --sidebar-active-text: #ffffff;
+        --sidebar-active-icon: #ffffff;
+
+        /* 右侧顶栏与标签栏：纯净统一暗钛灰 */
+        --topbar-bg: #323940;
+        --tabbar-bg: #2c3339;
+        --tab-active-bg: #3a434b;
+        --tab-active-text: #ffffff;
+        --tab-active-top: #de491d;
+        --moon-color: #9bdec0;
+
+        --ink-1: #f5f7f8;
+        --ink-2: #d8e1e5;
+        --ink-3: #9fb0b8;
+        --ink-4: #7c8f99;
+
+        --brand-orange: #e85a2c;
+        --brand-blue: #0f3e4d;
+        --brand-teal: #1d97b2;
+        --brand-mint: #9bdec0;
+
+        /* Hero Banner：纯净性能蓝 → 蓝绿克制双色过渡，告别多余光斑 */
+        --hero-bg: linear-gradient(
+          120deg,
+          #0f3e4d 0%,
+          #125669 62%,
+          #147086 100%
+        );
+        --hero-border: rgba(155, 222, 192, 0.18);
+        --hero-tag-bg: #de491d;
+        --hero-tag-text: #ffffff;
+
+        /* 4 张 KPI 卡片：彻底统一纯净暗钛灰表面（无 4 色顶条、无 4 色角落染色） */
+        --kpi-top-width: 1px;
+        --kpi1-bg: #353d44;
+        --kpi1-top: rgba(227, 227, 227, 0.16);
+        --kpi1-icon-bg: rgba(222, 73, 29, 0.16);
+        --kpi1-icon-fg: #f2744b;
+
+        --kpi2-bg: #353d44;
+        --kpi2-top: rgba(227, 227, 227, 0.16);
+        --kpi2-icon-bg: rgba(227, 227, 227, 0.1);
+        --kpi2-icon-fg: #d8e1e5;
+
+        --kpi3-bg: #353d44;
+        --kpi3-top: rgba(227, 227, 227, 0.16);
+        --kpi3-icon-bg: rgba(20, 130, 153, 0.22);
+        --kpi3-icon-fg: #6fd3e8;
+
+        --kpi4-bg: #353d44;
+        --kpi4-top: rgba(227, 227, 227, 0.16);
+        --kpi4-icon-bg: rgba(155, 222, 192, 0.15);
+        --kpi4-icon-fg: #9bdec0;
+
+        /* 统计分析大卡片：干净克制暗钛灰 + 静谧蓝绿细竖标 */
+        --chart-card-bg: #353d44;
+        --chart-card-top-width: 1px;
+        --chart-card-top: rgba(227, 227, 227, 0.15);
+        --chart-head-bg: #313940;
+        --chart-head-accent: #148299;
+        --chart-subpanel-bg: #2d343a;
+        --chart-subpanel-border: rgba(227, 227, 227, 0.08);
+        --bar-track-bg: rgba(227, 227, 227, 0.09);
+
+        /* 收敛后的 To B 黄金图表色（蓝绿主色 + 能量橙对比 + 薄荷绿正向 + 银灰辅助） */
+        --c-series-1: #1d97b2;
+        --c-series-2: #e85a2c;
+        --c-series-3: #9bdec0;
+        --c-series-4: #8fa3ad;
+        --c-series-5: #cfd8dc;
+        --c-bar-fill: linear-gradient(90deg, #148299 0%, #1d97b2 100%);
+        --c-trend-login-stroke: #9bdec0;
+        --c-trend-login-fill: rgba(155, 222, 192, 0.16);
+        --c-trend-op-stroke: #e85a2c;
+        --c-trend-op-fill: rgba(232, 90, 44, 0.18);
+      }
+
+      /* 已定版：浅色模式（冰川银蓝轻奢侧栏 + VI 色彩层） */
+      html.vi-light-v2 {
+        --canvas-bg: linear-gradient(
+          180deg,
+          #e7edf0 0%,
+          #edf1f3 48%,
+          #e9eef1 100%
+        );
+        --border: #dce3e7;
+        --border-soft: #e3e3e3;
+        --card-shadow: 0 2px 12px rgba(15, 62, 77, 0.055);
+
+        --sidebar-bg: linear-gradient(
+          180deg,
+          #f5f8f9 0%,
+          #eef4f6 54%,
+          #e4eff2 100%
+        );
+        --sidebar-top-bar: linear-gradient(
+          90deg,
+          #de491d 0%,
+          #148299 58%,
+          #9bdec0 100%
+        );
+        --sidebar-header-bg: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0.88) 0%,
+          rgba(245, 248, 249, 0.65) 100%
+        );
+        --sidebar-header-border: rgba(15, 62, 77, 0.08);
+        --sidebar-border: #d0dfe4;
+        --sidebar-border-width: 1px;
+        --sidebar-shadow: 3px 0 14px rgba(15, 62, 77, 0.055);
+        --sidebar-title: #0f3e4d;
+        --sidebar-text: #2c444e;
+        --sidebar-hover-bg: rgba(20, 130, 153, 0.09);
+        --sidebar-active-bg: linear-gradient(90deg, #ffffff 0%, #f8fcfd 100%);
+        --sidebar-active-border: rgba(20, 130, 153, 0.24);
+        --sidebar-active-shadow:
+          inset 3.5px 0 0 0 #de491d, 0 3px 10px rgba(15, 62, 77, 0.08);
+        --sidebar-active-text: #0f3e4d;
+        --sidebar-active-icon: #de491d;
+
+        --topbar-bg: linear-gradient(90deg, #f5f5f5 0%, #f9fbfc 100%);
+        --tabbar-bg: #e9eef0;
+        --tab-active-bg: #ffffff;
+        --tab-active-text: #0f3e4d;
+        --tab-active-top: #148299;
+        --moon-color: #5c6f78;
+
+        --ink-1: #11181c;
+        --ink-2: #2c3c44;
+        --ink-3: #5c6f78;
+        --ink-4: #8798a0;
+        --brand-orange: #de491d;
+        --brand-blue: #0f3e4d;
+        --brand-teal: #148299;
+        --brand-mint: #9bdec0;
+
+        --hero-bg:
+          radial-gradient(
+            circle at 90% 18%,
+            rgba(222, 73, 29, 0.34) 0%,
+            transparent 42%
+          ),
+          radial-gradient(
+            circle at 14% 96%,
+            rgba(155, 222, 192, 0.22) 0%,
+            transparent 40%
+          ),
+          linear-gradient(122deg, #0f3e4d 0%, #12586c 52%, #148299 100%);
+        --hero-border: rgba(155, 222, 192, 0.24);
+        --hero-tag-bg: #de491d;
+        --hero-tag-text: #ffffff;
+
+        --kpi-top-width: 3px;
+        --kpi1-bg: linear-gradient(145deg, #ffffff 34%, #fdf1ec 100%);
+        --kpi1-top: #de491d;
+        --kpi1-icon-bg: #fde8e0;
+        --kpi1-icon-fg: #de491d;
+        --kpi2-bg: linear-gradient(145deg, #ffffff 34%, #f2f5f7 100%);
+        --kpi2-top: #0f3e4d;
+        --kpi2-icon-bg: #e4edf0;
+        --kpi2-icon-fg: #0f3e4d;
+        --kpi3-bg: linear-gradient(145deg, #ffffff 34%, #eaf6f9 100%);
+        --kpi3-top: #148299;
+        --kpi3-icon-bg: #d9f0f5;
+        --kpi3-icon-fg: #148299;
+        --kpi4-bg: linear-gradient(145deg, #ffffff 34%, #ecf9f3 100%);
+        --kpi4-top: #9bdec0;
+        --kpi4-icon-bg: #daf4e8;
+        --kpi4-icon-fg: #0f5243;
+
+        --chart-card-bg: linear-gradient(
+          180deg,
+          #ffffff 0%,
+          #ffffff 55%,
+          #f5f5f5 100%
+        );
+        --chart-card-top-width: 2px;
+        --chart-card-top: #148299;
+        --chart-head-bg: linear-gradient(
+          90deg,
+          rgba(15, 62, 77, 0.075) 0%,
+          rgba(20, 130, 153, 0.045) 60%,
+          rgba(222, 73, 29, 0.055) 100%
+        );
+        --chart-head-accent: #de491d;
+        --chart-subpanel-bg: #f5f5f5;
+        --chart-subpanel-border: #e3e3e3;
+        --bar-track-bg: #e3e3e3;
+
+        --c-series-1: #148299;
+        --c-series-2: #de491d;
+        --c-series-3: #0f3e4d;
+        --c-series-4: #9bdec0;
+        --c-series-5: #8a9ba3;
+        --c-bar-fill: linear-gradient(
+          90deg,
+          #0f3e4d 0%,
+          #148299 68%,
+          #de491d 100%
+        );
+        --c-trend-login-stroke: #148299;
+        --c-trend-login-fill: rgba(20, 130, 153, 0.14);
+        --c-trend-op-stroke: #de491d;
+        --c-trend-op-fill: rgba(222, 73, 29, 0.14);
+      }
+
+      /* 对照：上一版深色 v2（偏花对照） */
+      html.vi-dark-v2-ref {
+        --canvas-bg: linear-gradient(
+          180deg,
+          #2b3237 0%,
+          #30383e 50%,
+          #2c3439 100%
+        );
+        --border: rgba(227, 227, 227, 0.15);
+        --border-soft: rgba(227, 227, 227, 0.1);
+        --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+        --sidebar-bg: linear-gradient(180deg, #0f3e4d 0%, #092934 100%);
+        --sidebar-top-bar: transparent;
+        --sidebar-header-bg: transparent;
+        --sidebar-header-border: rgba(255, 255, 255, 0.06);
+        --sidebar-border: #148299;
+        --sidebar-border-width: 2px;
+        --sidebar-shadow: 6px 0 22px rgba(0, 0, 0, 0.28);
+        --sidebar-title: #ffffff;
+        --sidebar-text: #d4e5eb;
+        --sidebar-hover-bg: rgba(255, 255, 255, 0.11);
+        --sidebar-active-bg: rgba(20, 130, 153, 0.36);
+        --sidebar-active-border: transparent;
+        --sidebar-active-shadow: inset 3.5px 0 0 0 #de491d;
+        --sidebar-active-text: #ffffff;
+        --sidebar-active-icon: #ffffff;
+        --topbar-bg: linear-gradient(90deg, #363f45 0%, #3c464d 100%);
+        --tabbar-bg: #2f373d;
+        --tab-active-bg: #424d55;
+        --tab-active-text: #ffffff;
+        --tab-active-top: #de491d;
+        --moon-color: #9bdec0;
+        --ink-1: #ffffff;
+        --ink-2: #e3ebee;
+        --ink-3: #b5c4cb;
+        --ink-4: #8fa3ac;
+        --brand-orange: #f05e32;
+        --brand-blue: #0f3e4d;
+        --brand-teal: #22a4c0;
+        --brand-mint: #9bdec0;
+        --hero-bg:
+          radial-gradient(
+            circle at 90% 18%,
+            rgba(222, 73, 29, 0.38) 0%,
+            transparent 44%
+          ),
+          radial-gradient(
+            circle at 14% 96%,
+            rgba(155, 222, 192, 0.22) 0%,
+            transparent 42%
+          ),
+          linear-gradient(122deg, #0f3e4d 0%, #125c70 54%, #148299 100%);
+        --hero-border: rgba(155, 222, 192, 0.28);
+        --hero-tag-bg: #de491d;
+        --hero-tag-text: #ffffff;
+        --kpi-top-width: 3px;
+        --kpi1-bg: linear-gradient(145deg, #3c464d 30%, #503a34 100%);
+        --kpi1-top: #f05e32;
+        --kpi1-icon-bg: rgba(222, 73, 29, 0.24);
+        --kpi1-icon-fg: #ff8761;
+        --kpi2-bg: linear-gradient(145deg, #3c464d 30%, #48545c 100%);
+        --kpi2-top: #e3e3e3;
+        --kpi2-icon-bg: rgba(227, 227, 227, 0.18);
+        --kpi2-icon-fg: #f5f5f5;
+        --kpi3-bg: linear-gradient(145deg, #3c464d 30%, #264f5c 100%);
+        --kpi3-top: #22a4c0;
+        --kpi3-icon-bg: rgba(20, 130, 153, 0.28);
+        --kpi3-icon-fg: #7ee0f5;
+        --kpi4-bg: linear-gradient(145deg, #3c464d 30%, #2c4e44 100%);
+        --kpi4-top: #9bdec0;
+        --kpi4-icon-bg: rgba(155, 222, 192, 0.22);
+        --kpi4-icon-fg: #9bdec0;
+        --chart-card-bg: linear-gradient(180deg, #3c464d 0%, #364047 100%);
+        --chart-card-top-width: 2px;
+        --chart-card-top: #22a4c0;
+        --chart-head-bg: linear-gradient(
+          90deg,
+          rgba(15, 62, 77, 0.48) 0%,
+          rgba(20, 130, 153, 0.2) 60%,
+          rgba(222, 73, 29, 0.18) 100%
+        );
+        --chart-head-accent: #f05e32;
+        --chart-subpanel-bg: #303940;
+        --chart-subpanel-border: rgba(227, 227, 227, 0.12);
+        --bar-track-bg: rgba(227, 227, 227, 0.11);
+        --c-series-1: #22a4c0;
+        --c-series-2: #f05e32;
+        --c-series-3: #9bdec0;
+        --c-series-4: #a5bac4;
+        --c-series-5: #e3e3e3;
+        --c-bar-fill: linear-gradient(
+          90deg,
+          #148299 0%,
+          #22a4c0 64%,
+          #f05e32 100%
+        );
+        --c-trend-login-stroke: #9bdec0;
+        --c-trend-login-fill: rgba(155, 222, 192, 0.2);
+        --c-trend-op-stroke: #f05e32;
+        --c-trend-op-fill: rgba(240, 94, 50, 0.22);
+      }
+
+      /* =====================================================================
+       基础布局（1:1 严格保持线上结构与线性图标，零改动）
+       ===================================================================== */
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei",
+          sans-serif;
+        background: var(--canvas-bg);
+        color: var(--ink-2);
+        font-size: 14px;
+        line-height: 1.5;
+        min-height: 100vh;
+        transition:
+          background 0.25s ease,
+          color 0.25s ease;
+      }
+
+      .app-shell {
+        display: flex;
+        min-height: 100vh;
+        width: 100%;
+      }
+
+      .sidebar {
+        width: 231px;
+        flex-shrink: 0;
+        background: var(--sidebar-bg);
+        border-right: var(--sidebar-border-width) solid var(--sidebar-border);
+        box-shadow: var(--sidebar-shadow);
+        display: flex;
+        flex-direction: column;
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        z-index: 25;
+        transition:
+          background 0.25s,
+          border-color 0.25s,
+          box-shadow 0.25s;
+      }
+      .sidebar::before {
+        content: "";
+        display: block;
+        height: 3px;
+        width: 100%;
+        background: var(--sidebar-top-bar);
+        flex-shrink: 0;
+      }
+      .sidebar-header {
+        height: 57px;
+        padding: 0 18px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: var(--sidebar-header-bg);
+        border-bottom: 1px solid var(--sidebar-header-border);
+      }
+      .logo-magene {
+        font-weight: 900;
+        font-style: italic;
+        font-size: 18px;
+        letter-spacing: 0.4px;
+        color: #de491d;
+      }
+      .logo-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--sidebar-title);
+      }
+      .sidebar-menu {
+        padding: 8px 10px;
+        overflow-y: auto;
+        flex: 1;
+      }
+      .menu-item {
+        height: 42px;
+        padding: 0 14px;
+        margin-bottom: 3px;
+        border-radius: 9px;
+        border: 1px solid transparent;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--sidebar-text);
+        font-size: 13.5px;
+        cursor: pointer;
+        transition:
+          background 0.16s,
+          color 0.16s,
+          box-shadow 0.16s;
+      }
+      .menu-item:hover {
+        background: var(--sidebar-hover-bg);
+      }
+      .menu-item.is-active {
+        background: var(--sidebar-active-bg);
+        color: var(--sidebar-active-text);
+        font-weight: 600;
+        border-color: var(--sidebar-active-border);
+        box-shadow: var(--sidebar-active-shadow);
+      }
+      .menu-item.is-active .ico {
+        color: var(--sidebar-active-icon);
+      }
+      .menu-left {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+      .ico {
+        width: 17px;
+        height: 17px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex-shrink: 0;
+      }
+      .chev {
+        width: 13px;
+        height: 13px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.75;
+        opacity: 0.65;
+      }
+
+      .main-wrap {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .topbar {
+        height: 60px;
+        background: var(--topbar-bg);
+        border-bottom: 1px solid var(--border);
+        padding: 0 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        position: sticky;
+        top: 0;
+        z-index: 15;
+      }
+      .topbar-left,
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        color: var(--ink-3);
+      }
+      .theme-toggle-ico {
+        cursor: pointer;
+        color: var(--moon-color);
+        transition: transform 0.2s;
+      }
+      .theme-toggle-ico:hover {
+        transform: scale(1.12);
+      }
+      .avatar-brand {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-weight: 900;
+        font-style: italic;
+        font-size: 12px;
+        color: var(--brand-orange);
+        position: relative;
+      }
+      .online-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--brand-mint);
+        border: 1.5px solid #323940;
+        position: absolute;
+        right: -4px;
+        bottom: -4px;
+      }
+
+      .tabbar {
+        height: 37px;
+        background: var(--tabbar-bg);
+        border-bottom: 1px solid var(--border);
+        padding: 5px 16px 0;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+      .tab-active {
+        height: 31px;
+        padding: 0 12px;
+        background: var(--tab-active-bg);
+        color: var(--tab-active-text);
+        border-radius: 8px 8px 0 0;
+        border: 1px solid var(--border);
+        border-bottom: none;
+        box-shadow: inset 0 2px 0 0 var(--tab-active-top);
+        font-size: 12.5px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .content {
+        padding: 16px 20px 90px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        background: var(--canvas-bg);
+      }
+
+      .welcome-banner {
+        background: var(--hero-bg);
+        border: 1px solid var(--hero-border);
+        border-radius: 14px;
+        padding: 24px 32px;
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+      }
+      .welcome-banner h2 {
+        font-size: 23px;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      .hero-sub {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+      }
+      .hero-tag {
+        background: var(--hero-tag-bg);
+        color: var(--hero-tag-text);
+        padding: 2px 10px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .hero-time {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font-size: 16px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .hero-time span {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .home-stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+      }
+      .stats-card {
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        padding: 20px 22px;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        box-shadow: var(--card-shadow);
+        min-height: 136px;
+        transition:
+          background 0.25s,
+          border-color 0.25s;
+      }
+      .stats-card.c1 {
+        background: var(--kpi1-bg);
+        border-top: var(--kpi-top-width) solid var(--kpi1-top);
+      }
+      .stats-card.c2 {
+        background: var(--kpi2-bg);
+        border-top: var(--kpi-top-width) solid var(--kpi2-top);
+      }
+      .stats-card.c3 {
+        background: var(--kpi3-bg);
+        border-top: var(--kpi-top-width) solid var(--kpi3-top);
+      }
+      .stats-card.c4 {
+        background: var(--kpi4-bg);
+        border-top: var(--kpi-top-width) solid var(--kpi4-top);
+      }
+
+      .stat-val {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--ink-1);
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
+      }
+      .stat-label {
+        font-size: 13.5px;
+        color: var(--ink-2);
+        margin-top: 12px;
+      }
+      .stat-cap {
+        font-size: 12px;
+        color: var(--ink-4);
+        margin-top: 4px;
+      }
+      .stat-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .c1 .stat-icon {
+        background: var(--kpi1-icon-bg);
+        color: var(--kpi1-icon-fg);
+      }
+      .c2 .stat-icon {
+        background: var(--kpi2-icon-bg);
+        color: var(--kpi2-icon-fg);
+      }
+      .c3 .stat-icon {
+        background: var(--kpi3-icon-bg);
+        color: var(--kpi3-icon-fg);
+      }
+      .c4 .stat-icon {
+        background: var(--kpi4-icon-bg);
+        color: var(--kpi4-icon-fg);
+      }
+
+      .home-chart-card {
+        background: var(--chart-card-bg);
+        border: 1px solid var(--border);
+        border-top: var(--chart-card-top-width) solid var(--chart-card-top);
+        border-radius: 14px;
+        box-shadow: var(--card-shadow);
+        overflow: hidden;
+        transition:
+          background 0.25s,
+          border-color 0.25s;
+      }
+      .card-heading {
+        padding: 16px 22px;
+        background: var(--chart-head-bg);
+        border-bottom: 1px solid var(--border-soft);
+        border-left: 3px solid var(--chart-head-accent);
+      }
+      .card-heading h3 {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--ink-1);
+      }
+      .card-heading p {
+        font-size: 12.5px;
+        color: var(--ink-3);
+        margin-top: 3px;
+      }
+      .card-body {
+        padding: 18px 22px 22px;
+      }
+
+      .chart-grid-3 {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1.15fr;
+        gap: 18px;
+      }
+      .chart-subpanel {
+        background: var(--chart-subpanel-bg);
+        border: 1px solid var(--chart-subpanel-border);
+        border-radius: 12px;
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transition:
+          background 0.25s,
+          border-color 0.25s;
+      }
+      .sub-title {
+        align-self: flex-start;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink-2);
+        margin-bottom: 12px;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--ink-3);
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .ldot {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+        display: inline-block;
+      }
+
+      .chart-divider {
+        margin-top: 18px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border-soft);
+      }
+      .trend-panel {
+        background: var(--chart-subpanel-bg);
+        border: 1px solid var(--chart-subpanel-border);
+        border-radius: 12px;
+        padding: 16px 18px;
+      }
+
+      /* 底部悬浮切换器 */
+      .switcher-dock {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(15, 36, 44, 0.94);
+        backdrop-filter: blur(12px);
+        color: #fff;
+        padding: 8px 14px;
+        border-radius: 999px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+        border: 1px solid rgba(227, 227, 227, 0.22);
+        z-index: 999;
+      }
+      .dock-label {
+        font-size: 12px;
+        color: #b5c4cb;
+        padding-left: 4px;
+        white-space: nowrap;
+      }
+      .dock-btn {
+        border: none;
+        background: transparent;
+        color: #d8e5ea;
+        font-size: 12.5px;
+        font-weight: 500;
+        padding: 6px 13px;
+        border-radius: 999px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.16s;
+      }
+      .dock-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+      }
+      .dock-btn.active {
+        background: #de491d;
+        color: #fff;
+        font-weight: 600;
+      }
+      .dock-swatches {
+        display: flex;
+        gap: 4px;
+        padding-left: 8px;
+        border-left: 1px solid rgba(255, 255, 255, 0.2);
+      }
+      .sw {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.38);
+        cursor: help;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- 左侧栏 -->
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <span class="logo-magene">MAGENE</span>
+          <span class="logo-title">PerfFast</span>
+        </div>
+        <nav class="sidebar-menu">
+          <div class="menu-item is-active">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <path
+                  d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"
+                />
+              </svg>
+              <span>首页</span>
+            </span>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>工作台</span>
+            </span>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <path d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z" />
+                <path d="M9 3v15M15 6v15" />
+              </svg>
+              <span>战略管理</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <path d="M4 20V10M10 20V4M16 20v-7M22 20v-11" />
+              </svg>
+              <span>指标中心</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <path
+                  d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+                />
+                <path d="M14 2v6h6M8 13h8M8 17h5" />
+              </svg>
+              <span>经营合约编制</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>经营合约评价</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3" />
+                <path
+                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                />
+              </svg>
+              <span>运营管理</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <ellipse cx="12" cy="5" rx="8" ry="3" />
+                <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+                <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+              </svg>
+              <span>数据中心</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <circle cx="6" cy="6" r="2.5" />
+                <circle cx="18" cy="6" r="2.5" />
+                <circle cx="18" cy="18" r="2.5" />
+                <path d="M8.5 6h7M18 8.5v7M6 8.5v4.5a3 3 0 0 0 3 3h6.5" />
+              </svg>
+              <span>流程管理</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <rect x="4" y="6" width="16" height="12" rx="4" />
+                <circle cx="9.5" cy="12" r="1.2" />
+                <circle cx="14.5" cy="12" r="1.2" />
+                <path d="M12 6V3" />
+              </svg>
+              <span>AI 助手</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3" />
+                <path
+                  d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"
+                />
+              </svg>
+              <span>系统管理</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+          <div class="menu-item">
+            <span class="menu-left">
+              <svg class="ico" viewBox="0 0 24 24">
+                <rect x="2" y="4" width="20" height="14" rx="2" />
+                <path d="M8 21h8M12 18v3" />
+              </svg>
+              <span>监控管理</span>
+            </span>
+            <svg class="chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+        </nav>
+      </aside>
+
+      <!-- 右侧主工作区 -->
+      <div class="main-wrap">
+        <header class="topbar">
+          <div class="topbar-left">
+            <svg class="ico" viewBox="0 0 24 24">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+            <svg class="ico" viewBox="0 0 24 24">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+            <svg class="ico" viewBox="0 0 24 24">
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1" />
+            </svg>
+          </div>
+          <div class="topbar-right">
+            <svg class="ico" viewBox="0 0 24 24">
+              <path
+                d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"
+              />
+            </svg>
+            <span style="font-size: 13px; font-weight: 600"
+              >T<small>T</small></span
+            >
+            <svg class="ico" viewBox="0 0 24 24">
+              <path
+                d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"
+              />
+            </svg>
+            <svg class="ico" viewBox="0 0 24 24">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <svg class="ico" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3" />
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+              />
+            </svg>
+            <svg
+              id="quickMoon"
+              class="ico theme-toggle-ico"
+              title="点击一键切换昼夜双模"
+              viewBox="0 0 24 24"
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <div class="avatar-brand">
+              MAGENE<span class="online-dot"></span>
+            </div>
+          </div>
+        </header>
+
+        <div class="tabbar">
+          <div class="tab-active">
+            <svg
+              class="ico"
+              style="width: 13px; height: 13px; opacity: 0.65"
+              viewBox="0 0 24 24"
+            >
+              <polygon
+                points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+              />
+            </svg>
+            <svg
+              class="ico"
+              style="width: 13px; height: 13px"
+              viewBox="0 0 24 24"
+            >
+              <path
+                d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"
+              />
+            </svg>
+            <span>首页</span>
+          </div>
+          <svg
+            class="ico"
+            style="
+              width: 14px;
+              height: 14px;
+              margin-bottom: 8px;
+              color: var(--ink-3);
+            "
+            viewBox="0 0 24 24"
+          >
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
+          </svg>
+        </div>
+
+        <main class="content">
+          <section class="welcome-banner">
+            <div>
+              <h2>下午好，超级管理员</h2>
+              <div class="hero-sub">
+                <span class="hero-tag">超级管理员</span>
+                <span style="opacity: 0.92">AI创新中心</span>
+              </div>
+            </div>
+            <div class="hero-time">
+              <span>
+                <svg class="ico" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                14:45:24
+              </span>
+              <span>
+                <svg class="ico" viewBox="0 0 24 24">
+                  <rect x="3" y="4" width="18" height="18" rx="2" />
+                  <path d="M16 2v4M8 2v4M3 10h18" />
+                </svg>
+                2026-12-30 周三
+              </span>
+            </div>
+          </section>
+
+          <section class="home-stats">
+            <div class="stats-card c1">
+              <div>
+                <div class="stat-val">0</div>
+                <div class="stat-label">已发布通知</div>
+                <div class="stat-cap">全部通知 0</div>
+              </div>
+              <div class="stat-icon">
+                <svg
+                  class="ico"
+                  style="width: 20px; height: 20px"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="stats-card c2">
+              <div>
+                <div class="stat-val">0</div>
+                <div class="stat-label">全部通知</div>
+                <div class="stat-cap">点击查看通知详情</div>
+              </div>
+              <div class="stat-icon">
+                <svg
+                  class="ico"
+                  style="width: 20px; height: 20px"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="m3 11 18-5v12L3 13v-2z" />
+                  <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="stats-card c3">
+              <div>
+                <div class="stat-val">3</div>
+                <div class="stat-label">今日登录</div>
+                <div class="stat-cap">近 7 天 20</div>
+              </div>
+              <div class="stat-icon">
+                <svg
+                  class="ico"
+                  style="width: 20px; height: 20px"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                  <polyline points="10 17 15 12 10 7" />
+                  <line x1="15" y1="12" x2="3" y2="12" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="stats-card c4">
+              <div>
+                <div class="stat-val">22</div>
+                <div class="stat-label">今日操作</div>
+                <div class="stat-cap">近 7 天 195</div>
+              </div>
+              <div class="stat-icon">
+                <svg
+                  class="ico"
+                  style="width: 20px; height: 20px"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z" />
+                  <path d="m13 13 6 6" />
+                </svg>
+              </div>
+            </div>
+          </section>
+
+          <article class="home-chart-card">
+            <div class="card-heading">
+              <h3>登录统计分析</h3>
+              <p>统计最近 7 天的操作系统、浏览器与登录地区分布</p>
+            </div>
+            <div class="card-body">
+              <div class="chart-grid-3">
+                <div class="chart-subpanel">
+                  <div class="sub-title">操作系统分布</div>
+                  <svg width="176" height="176" viewBox="0 0 176 176">
+                    <circle
+                      cx="88"
+                      cy="88"
+                      r="62"
+                      fill="none"
+                      stroke="var(--c-series-1)"
+                      stroke-width="26"
+                      stroke-dasharray="350 390"
+                      stroke-linecap="round"
+                      transform="rotate(-70 88 88)"
+                    />
+                    <circle
+                      cx="88"
+                      cy="88"
+                      r="62"
+                      fill="none"
+                      stroke="var(--c-series-2)"
+                      stroke-width="26"
+                      stroke-dasharray="34 390"
+                      stroke-dashoffset="-356"
+                      stroke-linecap="round"
+                      transform="rotate(-70 88 88)"
+                    />
+                  </svg>
+                  <div class="legend">
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-1)"></i
+                      >Windows</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-2)"></i
+                      >Linux</span
+                    >
+                  </div>
+                </div>
+
+                <div class="chart-subpanel">
+                  <div class="sub-title">浏览器分布</div>
+                  <svg width="176" height="176" viewBox="0 0 176 176">
+                    <circle
+                      cx="88"
+                      cy="88"
+                      r="62"
+                      fill="none"
+                      stroke="var(--c-series-2)"
+                      stroke-width="26"
+                      stroke-dasharray="312 390"
+                      stroke-linecap="round"
+                      transform="rotate(-90 88 88)"
+                    />
+                    <circle
+                      cx="88"
+                      cy="88"
+                      r="62"
+                      fill="none"
+                      stroke="var(--c-series-1)"
+                      stroke-width="26"
+                      stroke-dasharray="70 390"
+                      stroke-dashoffset="-320"
+                      stroke-linecap="round"
+                      transform="rotate(-90 88 88)"
+                    />
+                  </svg>
+                  <div class="legend">
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-2)"></i
+                      >Chrome</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-1)"></i
+                      >Edge</span
+                    >
+                  </div>
+                </div>
+
+                <div
+                  class="chart-subpanel"
+                  style="align-items: stretch; justify-content: space-between"
+                >
+                  <div class="sub-title">登录地区 Top 10</div>
+                  <div
+                    style="
+                      display: flex;
+                      align-items: center;
+                      gap: 12px;
+                      margin: 24px 0;
+                    "
+                  >
+                    <span
+                      style="font-size: 12px; color: var(--ink-3); width: 46px"
+                      >内网IP</span
+                    >
+                    <div
+                      style="
+                        flex: 1;
+                        height: 52px;
+                        background: var(--bar-track-bg);
+                        border-radius: 6px;
+                        overflow: hidden;
+                      "
+                    >
+                      <div
+                        style="
+                          width: 94%;
+                          height: 100%;
+                          background: var(--c-bar-fill);
+                          border-radius: 6px;
+                        "
+                      ></div>
+                    </div>
+                  </div>
+                  <div
+                    style="
+                      display: flex;
+                      justify-content: space-between;
+                      padding-left: 58px;
+                      font-size: 11.5px;
+                      color: var(--ink-4);
+                    "
+                  >
+                    <span>0</span><span>5</span><span>10</span><span>15</span
+                    ><span>20</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chart-divider">
+                <div class="trend-panel">
+                  <div class="sub-title">近 7 天登录趋势</div>
+                  <svg
+                    viewBox="0 0 1000 180"
+                    style="width: 100%; height: 180px; display: block"
+                  >
+                    <g
+                      stroke="var(--border-soft)"
+                      stroke-dasharray="3 3"
+                      stroke-width="1"
+                    >
+                      <line x1="36" y1="20" x2="980" y2="20" />
+                      <line x1="36" y1="60" x2="980" y2="60" />
+                      <line x1="36" y1="100" x2="980" y2="100" />
+                      <line x1="36" y1="145" x2="980" y2="145" />
+                    </g>
+                    <path
+                      d="M 36 122 C 110 80, 145 20, 195 20 C 250 20, 290 145, 355 145 C 450 145, 520 145, 670 132 C 770 120, 820 108, 980 108 L 980 145 L 36 145 Z"
+                      fill="var(--c-trend-login-fill)"
+                    />
+                    <path
+                      d="M 36 122 C 110 80, 145 20, 195 20 C 250 20, 290 145, 355 145 C 450 145, 520 145, 670 132 C 770 120, 820 108, 980 108"
+                      fill="none"
+                      stroke="var(--c-trend-login-stroke)"
+                      stroke-width="2.5"
+                    />
+                    <g fill="var(--ink-4)" font-size="11">
+                      <text x="10" y="24">11</text>
+                      <text x="14" y="64">8</text>
+                      <text x="14" y="104">4</text>
+                      <text x="14" y="149">0</text>
+                      <text x="36" y="166">2026-12-24</text>
+                      <text x="180" y="166">2026-12-25</text>
+                      <text x="340" y="166">2026-12-26</text>
+                      <text x="500" y="166">2026-12-27</text>
+                      <text x="660" y="166">2026-12-28</text>
+                      <text x="800" y="166">2026-12-29</text>
+                      <text x="920" y="166">2026-12-30</text>
+                    </g>
+                  </svg>
+                  <div class="legend">
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-2)"></i
+                      >总登录次数</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-3)"></i
+                      >内网IP</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="home-chart-card">
+            <div class="card-heading">
+              <h3>操作统计分析</h3>
+              <p>统计操作类型、模块分布及近 7 天操作趋势</p>
+            </div>
+            <div class="card-body">
+              <div class="chart-grid-3">
+                <div class="chart-subpanel">
+                  <div class="sub-title">操作类型分布</div>
+                  <svg width="164" height="164" viewBox="0 0 164 164">
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-2)"
+                      stroke-width="24"
+                      stroke-dasharray="345 365"
+                      stroke-linecap="round"
+                      transform="rotate(-82 82 82)"
+                    />
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-1)"
+                      stroke-width="24"
+                      stroke-dasharray="12 365"
+                      stroke-dashoffset="-352"
+                      stroke-linecap="round"
+                      transform="rotate(-82 82 82)"
+                    />
+                  </svg>
+                  <div class="legend">
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-2)"></i
+                      >新增</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-1)"></i
+                      >更新</span
+                    >
+                  </div>
+                </div>
+
+                <div class="chart-subpanel">
+                  <div class="sub-title">模块分布 Top 10</div>
+                  <svg width="164" height="164" viewBox="0 0 164 164">
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-2)"
+                      stroke-width="24"
+                      stroke-dasharray="190 365"
+                      transform="rotate(-90 82 82)"
+                    />
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-1)"
+                      stroke-width="24"
+                      stroke-dasharray="78 365"
+                      stroke-dashoffset="-194"
+                      transform="rotate(-90 82 82)"
+                    />
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-3)"
+                      stroke-width="24"
+                      stroke-dasharray="38 365"
+                      stroke-dashoffset="-276"
+                      transform="rotate(-90 82 82)"
+                    />
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-4)"
+                      stroke-width="24"
+                      stroke-dasharray="28 365"
+                      stroke-dashoffset="-318"
+                      transform="rotate(-90 82 82)"
+                    />
+                    <circle
+                      cx="82"
+                      cy="82"
+                      r="58"
+                      fill="none"
+                      stroke="var(--c-series-5)"
+                      stroke-width="24"
+                      stroke-dasharray="14 365"
+                      stroke-dashoffset="-349"
+                      transform="rotate(-90 82 82)"
+                    />
+                  </svg>
+                  <div class="legend">
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-2)"></i
+                      >agent</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-1)"></i
+                      >auth</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-3)"></i
+                      >contract</span
+                    >
+                    <span
+                      ><i class="ldot" style="background: var(--c-series-4)"></i
+                      >review</span
+                    >
+                  </div>
+                </div>
+
+                <div class="chart-subpanel" style="align-items: stretch">
+                  <div class="sub-title">近 7 天操作趋势</div>
+                  <svg
+                    viewBox="0 0 360 175"
+                    style="width: 100%; height: 175px; display: block"
+                  >
+                    <g
+                      stroke="var(--border-soft)"
+                      stroke-dasharray="3 3"
+                      stroke-width="1"
+                    >
+                      <line x1="28" y1="20" x2="345" y2="20" />
+                      <line x1="28" y1="62" x2="345" y2="62" />
+                      <line x1="28" y1="104" x2="345" y2="104" />
+                      <line x1="28" y1="145" x2="345" y2="145" />
+                    </g>
+                    <path
+                      d="M 32 126 C 58 75, 72 22, 86 22 C 105 22, 118 145, 145 145 L 220 145 C 248 145, 268 68, 290 68 C 312 68, 326 112, 342 120 L 342 145 L 32 145 Z"
+                      fill="var(--c-trend-op-fill)"
+                    />
+                    <path
+                      d="M 32 126 C 58 75, 72 22, 86 22 C 105 22, 118 145, 145 145 L 220 145 C 248 145, 268 68, 290 68 C 312 68, 326 112, 342 120"
+                      fill="none"
+                      stroke="var(--c-trend-op-stroke)"
+                      stroke-width="2.4"
+                    />
+                    <g fill="var(--ink-4)" font-size="10.5">
+                      <text x="4" y="24">98</text>
+                      <text x="4" y="66">60</text>
+                      <text x="4" y="108">30</text>
+                      <text x="10" y="149">0</text>
+                      <text x="28" y="164">12-24</text>
+                      <text x="128" y="164">12-26</text>
+                      <text x="225" y="164">12-28</text>
+                      <text x="305" y="164">12-30</text>
+                    </g>
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </article>
+        </main>
+      </div>
+    </div>
+
+    <!-- 悬浮切换器 -->
+    <div class="switcher-dock">
+      <span class="dock-label">迈金 VI 旗舰 v3：</span>
+      <button class="dock-btn active" data-theme="vi-dark-v3">
+        深色 v3 · 极简秩序版（新优化）
+      </button>
+      <button class="dock-btn" data-theme="vi-light-v2">
+        浅色 · 冰川银蓝侧栏（已定版）
+      </button>
+      <button class="dock-btn" data-theme="vi-dark-v2-ref">
+        对照：深色 v2（去杂前）
+      </button>
+      <div class="dock-swatches" title="迈金官方 VI 精确色值">
+        <span
+          class="sw"
+          style="background: #de491d"
+          title="能量橙 #DE491D"
+        ></span>
+        <span
+          class="sw"
+          style="background: #0f3e4d"
+          title="性能蓝 #0F3E4D"
+        ></span>
+        <span
+          class="sw"
+          style="background: #148299"
+          title="蓝绿色 #148299"
+        ></span>
+        <span
+          class="sw"
+          style="background: #9bdec0"
+          title="薄荷绿 #9BDEC0"
+        ></span>
+        <span
+          class="sw"
+          style="background: #000000"
+          title="黑色 #000000"
+        ></span>
+        <span
+          class="sw"
+          style="background: #e3e3e3"
+          title="中灰色 #E3E3E3"
+        ></span>
+        <span
+          class="sw"
+          style="background: #f5f5f5"
+          title="银灰色 #F5F5F5"
+        ></span>
+        <span
+          class="sw"
+          style="background: #ffffff"
+          title="白色 #FFFFFF"
+        ></span>
+      </div>
+    </div>
+
+    <script>
+      function setTheme(theme) {
+        document.documentElement.className = theme;
+        document.querySelectorAll(".dock-btn").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-theme") === theme);
+        });
+      }
+      document.querySelectorAll(".dock-btn").forEach((btn) => {
+        btn.addEventListener("click", () =>
+          setTheme(btn.getAttribute("data-theme")),
+        );
+      });
+      document.getElementById("quickMoon").addEventListener("click", () => {
+        const isDark =
+          document.documentElement.classList.contains("vi-dark-v3");
+        setTheme(isDark ? "vi-light-v2" : "vi-dark-v3");
+      });
+    </script>
+  </body>
+</html>

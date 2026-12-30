@@ -639,7 +639,6 @@ type ContractTab = "all" | "done" | "pending";
 
 interface ConfigItem {
   label: string;
-  color: string;
   bg: string;
   tc: string;
   abnormal?: boolean;
@@ -685,24 +684,24 @@ const PROG_ORDER: GradeKey[] = [
   "unreported",
 ];
 
-const RISK_STYLE: Record<RiskKey, { bg: string; tc: string; dot: string; abnormal: boolean }> = {
-  normal: { bg: "#A7E0C6", tc: "#14532d", dot: "#16a34a", abnormal: false },
-  attention: { bg: "#FDD835", tc: "#713f12", dot: "#eab308", abnormal: true },
-  warning: { bg: "#F59E0B", tc: "#ffffff", dot: "#f59e0b", abnormal: true },
-  risk: { bg: "#DF603B", tc: "#ffffff", dot: "#df603b", abnormal: true },
-  severe: { bg: "#E53935", tc: "#ffffff", dot: "#dc2626", abnormal: true },
-  closed: { bg: "#2E5763", tc: "#ffffff", dot: "#2e5763", abnormal: false },
-  unreported: { bg: "#e5e7eb", tc: "#6b7280", dot: "#9ca3af", abnormal: false },
+const RISK_STYLE: Record<RiskKey, { bg: string; tc: string; abnormal: boolean }> = {
+  normal: { bg: "var(--vi-risk-normal)", tc: "var(--vi-risk-ink)", abnormal: false },
+  attention: { bg: "var(--vi-risk-attention)", tc: "var(--vi-risk-ink)", abnormal: true },
+  warning: { bg: "var(--vi-risk-warning)", tc: "var(--vi-risk-ink)", abnormal: true },
+  risk: { bg: "var(--vi-risk-risk)", tc: "var(--vi-white)", abnormal: true },
+  severe: { bg: "var(--vi-risk-severe)", tc: "var(--vi-white)", abnormal: true },
+  closed: { bg: "var(--vi-risk-closed)", tc: "var(--vi-white)", abnormal: false },
+  unreported: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--vi-ink-3)", abnormal: false },
 };
-const PROG_STYLE: Record<GradeKey, { color: string; bg: string; tc: string }> = {
-  not_started: { color: "#9ca3af", bg: "#f3f4f6", tc: "#4b5563" },
-  planning: { color: "#64748b", bg: "#f1f5f9", tc: "#334155" },
-  mid_execution: { color: "#2563eb", bg: "#eff6ff", tc: "#1d4ed8" },
-  steady_progress: { color: "#0f766e", bg: "#ccfbf1", tc: "#0f766e" },
-  final_stage: { color: "#2E5763", bg: "#e6f0f3", tc: "#2E5763" },
-  completed: { color: "#16a34a", bg: "#dcfce7", tc: "#15803d" },
-  exceeded: { color: "#DF603B", bg: "#ffedd5", tc: "#c2410c" },
-  unreported: { color: "#d1d5db", bg: "#f3f4f6", tc: "#6b7280" },
+const PROG_STYLE: Record<GradeKey, { bg: string; tc: string }> = {
+  not_started: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--vi-ink-2)" },
+  planning: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--vi-ink-2)" },
+  mid_execution: { bg: "var(--vi-kpi3-icon-bg)", tc: "var(--vi-kpi3-icon-fg)" },
+  steady_progress: { bg: "var(--vi-kpi4-icon-bg)", tc: "var(--vi-kpi4-icon-fg)" },
+  final_stage: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--brand-blue-ink)" },
+  completed: { bg: "var(--vi-kpi4-icon-bg)", tc: "var(--vi-kpi4-icon-fg)" },
+  exceeded: { bg: "var(--vi-primary-soft)", tc: "var(--brand-orange-ink)" },
+  unreported: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--vi-ink-3)" },
 };
 
 const riskCfg = computed<Record<RiskKey, ConfigItem>>(() => {
@@ -711,7 +710,6 @@ const riskCfg = computed<Record<RiskKey, ConfigItem>>(() => {
     entries.map(([key, style]) => [
       key,
       {
-        color: style.dot,
         bg: style.bg,
         tc: style.tc,
         abnormal: style.abnormal,
@@ -839,7 +837,6 @@ const riskLegend = computed(() => {
     return {
       key,
       label: riskCfg.value[key].label,
-      color: riskCfg.value[key].color,
       count,
       percent: total ? Math.round((count / total) * 100) : 0,
     };
@@ -849,16 +846,15 @@ const riskChartData = computed(() =>
   riskLegend.value.map((item) => ({
     name: item.label,
     value: item.count,
-    itemStyle: { color: item.color },
   }))
 );
 const riskLegendItems = computed<StatGroupItem<RiskKey>[]>(() =>
-  riskLegend.value.map((item) => ({
+  riskLegend.value.map((item, index) => ({
     key: item.key,
     label: item.label,
     value: `${item.count} ${label("unitItem")}`,
     description: `(${item.percent}%)`,
-    color: item.color,
+    color: `var(--brand-chart-${(index % 5) + 1})`,
     active: drillRisk.value === item.key,
   }))
 );
@@ -875,7 +871,6 @@ const progLegend = computed(() => {
     return {
       key,
       label: progCfg.value[key].label,
-      color: PROG_STYLE[key].color,
       count,
       percent: total ? Math.round((count / total) * 100) : 0,
     };
@@ -885,16 +880,15 @@ const progChartData = computed(() =>
   progLegend.value.map((item) => ({
     name: item.label,
     value: item.count,
-    itemStyle: { color: item.color },
   }))
 );
 const progLegendItems = computed<StatGroupItem<GradeKey>[]>(() =>
-  progLegend.value.map((item) => ({
+  progLegend.value.map((item, index) => ({
     key: item.key,
     label: item.label,
     value: `${item.count} ${label("unitItem")}`,
     description: `(${item.percent}%)`,
-    color: item.color,
+    color: `var(--brand-chart-${(index % 5) + 1})`,
     active: drillProg.value === item.key,
   }))
 );
@@ -1226,8 +1220,8 @@ function contractPillText(row: StrategyDashboardL2, detail = false) {
 }
 function contractPillStyle(row: StrategyDashboardL2) {
   return row.contracted
-    ? { background: "#dcfce7", color: "#15803d" }
-    : { background: "#fef3c7", color: "#b45309" };
+    ? { background: "var(--vi-kpi4-icon-bg)", color: "var(--vi-kpi4-icon-fg)" }
+    : { background: "var(--vi-primary-soft)", color: "var(--brand-orange-ink)" };
 }
 function openDrill(type: DrillType) {
   if (type === "contract") contractTab.value = "all";

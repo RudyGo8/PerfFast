@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
 }
 
 :global(html.dark .agent-ai-window) {
-  border-color: color-mix(in srgb, #66cadb 18%, var(--el-border-color));
+  border-color: color-mix(in srgb, var(--vi-brand-teal) 18%, var(--el-border-color));
   box-shadow: 0 6px 20px rgb(0 0 0 / 24%);
 }
 

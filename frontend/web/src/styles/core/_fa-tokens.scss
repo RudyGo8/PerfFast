@@ -3,9 +3,10 @@
 //   @use "@styles/core/fa-tokens" as *;
 // 保证整个项目只有这一处定义 success/warning/danger/error/info 的 hex 值。
 
+// 与 styles/_magene-vi-theme.scss 的功能状态语义 Token 保持同源（浅色档位）。
 $fa-primary: #de491d;
-$fa-success: #13deb9;
-$fa-warning: #ffae1f;
-$fa-danger: #ff4d4f;
-$fa-error: #fa896b;
-$fa-info: #909399;
+$fa-success: #148299;
+$fa-warning: #de491d;
+$fa-danger: #dc2626;
+$fa-error: #dc2626;
+$fa-info: #5c6f78;

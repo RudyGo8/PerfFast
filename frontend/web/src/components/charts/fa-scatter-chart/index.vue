@@ -54,7 +54,7 @@ const {
   },
   watchSources: [() => props.data, () => props.colors, () => props.symbolSize],
   generateOptions: (): EChartsOption => {
-    const computedColor = props.colors[0] || getCssVar("--el-color-primary");
+    const computedColor = props.colors[0] || getCssVar("--el-color-primary").trim();
 
     return {
       grid: {

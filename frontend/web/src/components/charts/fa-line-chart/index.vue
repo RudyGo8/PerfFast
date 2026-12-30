@@ -15,33 +15,38 @@ import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { LineChartProps, LineDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaLineChart" });
 
-const props = withDefaults(defineProps<LineChartProps & { percentAxis?: boolean }>(), {
-  // 基础配置
-  height: useChartOps().chartHeight,
-  loading: false,
-  isEmpty: false,
-  colors: () => useChartOps().colors,
+const props = withDefaults(
+  defineProps<
+    LineChartProps & { percentAxis?: boolean; lineColorVar?: string; areaColorVar?: string }
+  >(),
+  {
+    // 基础配置
+    height: useChartOps().chartHeight,
+    loading: false,
+    isEmpty: false,
+    colors: () => useChartOps().colors,
 
-  // 数据配置
-  data: () => [0, 0, 0, 0, 0, 0, 0],
-  xAxisData: () => [],
-  lineWidth: 2.5,
-  showAreaColor: false,
-  smooth: true,
-  symbol: "none",
-  symbolSize: 6,
-  animationDelay: 200,
+    // 数据配置
+    data: () => [0, 0, 0, 0, 0, 0, 0],
+    xAxisData: () => [],
+    lineWidth: 2.5,
+    showAreaColor: false,
+    smooth: true,
+    symbol: "none",
+    symbolSize: 6,
+    animationDelay: 200,
 
-  // 轴线显示配置
-  showAxisLabel: true,
-  showAxisLine: true,
-  showSplitLine: true,
+    // 轴线显示配置
+    showAxisLabel: true,
+    showAxisLine: true,
+    showSplitLine: true,
 
-  // 交互配置
-  showTooltip: true,
-  showLegend: false,
-  legendPosition: "bottom",
-});
+    // 交互配置
+    showTooltip: true,
+    showLegend: false,
+    legendPosition: "bottom",
+  }
+);
 
 // 动画状态管理
 const isAnimating = ref(false);
@@ -106,6 +111,7 @@ const copyRealData = (): number[] | LineDataItem[] => {
 const primaryColor = computed(() => getCssVar("--el-color-primary"));
 
 const getColor = (customColor?: string, index?: number): string => {
+  if (!index && props.lineColorVar) return getCssVar(props.lineColorVar).trim();
   if (customColor) return customColor;
   if (index !== undefined) return props.colors![index % props.colors!.length]!;
   return primaryColor.value;
@@ -228,7 +234,10 @@ const generateChartOptions = (isInitial = false): EChartsOption => {
     const multiData = animatedData.value as LineDataItem[];
     options.series = multiData.map((item, index) => {
       const itemColor = getColor(props.colors[index], index);
-      const areaStyle = generateAreaStyle(item, itemColor);
+      const areaStyle =
+        index === 0 && props.areaColorVar
+          ? { color: getCssVar(props.areaColorVar).trim(), opacity: 1 }
+          : generateAreaStyle(item, itemColor);
 
       return createSeriesItem({
         name: item.name,
@@ -244,7 +253,9 @@ const generateChartOptions = (isInitial = false): EChartsOption => {
     // 单数据情况
     const singleData = animatedData.value as number[];
     const computedColor = getColor(props.colors[0]);
-    const areaStyle = generateSingleAreaStyle();
+    const areaStyle = props.areaColorVar
+      ? { color: getCssVar(props.areaColorVar).trim(), opacity: 1 }
+      : generateSingleAreaStyle();
 
     options.series = [
       createSeriesItem({

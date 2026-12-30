@@ -24,12 +24,12 @@ export type StrategyLabelKey = (typeof LABEL_KEYS)[number];
  * 战略地图图例/节点、仪表盘图表、季度监控徽章共用同一组颜色，避免各页自配色。
  */
 export const STRATEGY_RISK_COLORS = {
-  normal: "#A7E0C6",
-  attention: "#FDD835",
-  warning: "#F59E0B",
-  risk: "#DF603B",
-  severe: "#E53935",
-  closed: "#2E5763",
+  normal: "var(--vi-risk-normal)",
+  attention: "var(--vi-risk-attention)",
+  warning: "var(--vi-risk-warning)",
+  risk: "var(--vi-risk-risk)",
+  severe: "var(--vi-risk-severe)",
+  closed: "var(--vi-risk-closed)",
 } as const;
 
 export type StrategyRiskState = keyof typeof STRATEGY_RISK_COLORS | "not_reported";
@@ -51,7 +51,9 @@ export function strategyRiskColor(state: StrategyRiskState): string {
 
 /** 彩色徽章的文字色：浅色灯态用深字，深色灯态用白字，保证 4.5:1。 */
 export function strategyRiskInk(state: StrategyRiskState): string {
-  return state === "normal" || state === "attention" || state === "warning" ? "#1f2937" : "#ffffff";
+  return state === "normal" || state === "attention" || state === "warning"
+    ? "var(--vi-risk-ink)"
+    : "var(--vi-white)";
 }
 
 /** 季度监控 5 态风险状态（P4.3 1215 评审修改版）的徽章色标。 */
@@ -64,11 +66,11 @@ export const TRACKING_RISK_STATUSES: PerfTrackingRiskStatus[] = [
 ];
 
 export const TRACKING_RISK_STYLE: Record<PerfTrackingRiskStatus, { bg: string; tc: string }> = {
-  ahead: { bg: "#dbeafe", tc: "#1d4ed8" },
-  normal: { bg: "#dcfce7", tc: "#15803d" },
-  risk: { bg: "#fef3c7", tc: "#b45309" },
-  severe_delay: { bg: "#fee2e2", tc: "#dc2626" },
-  paused: { bg: "#e2e8f0", tc: "#475569" },
+  ahead: { bg: "var(--vi-kpi3-icon-bg)", tc: "var(--vi-kpi3-icon-fg)" },
+  normal: { bg: "var(--vi-kpi4-icon-bg)", tc: "var(--vi-kpi4-icon-fg)" },
+  risk: { bg: "var(--vi-primary-soft)", tc: "var(--brand-orange-ink)" },
+  severe_delay: { bg: "var(--vi-danger-soft)", tc: "var(--vi-danger-ink)" },
+  paused: { bg: "var(--vi-kpi2-icon-bg)", tc: "var(--vi-ink-2)" },
 };
 
 /** 需要填写风险应对 / 暂停原因说明的 5 态风险。 */
@@ -90,13 +92,13 @@ export const TRACKING_PROGRESS_GRADES: PerfStrategyProgressGrade[] = [
 ];
 
 export const TRACKING_PROGRESS_COLORS: Record<PerfStrategyProgressGrade, string> = {
-  not_started: "#9ca3af",
-  planning: "#64748b",
-  mid_execution: "#2563eb",
-  steady_progress: "#0f766e",
-  final_stage: "#2E5763",
-  completed: "#16a34a",
-  exceeded: "#DF603B",
+  not_started: "var(--vi-ink-4)",
+  planning: "var(--vi-ink-3)",
+  mid_execution: "var(--vi-kpi3-icon-fg)",
+  steady_progress: "var(--vi-kpi4-icon-fg)",
+  final_stage: "var(--brand-blue-ink)",
+  completed: "var(--vi-kpi4-icon-fg)",
+  exceeded: "var(--vi-brand-orange)",
 };
 
 /** 百分比 → 7 态进度评价（与后端 progress_grade_from_percent 同一区间口径）。 */

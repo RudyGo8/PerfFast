@@ -127,20 +127,21 @@ function themedOptions() {
   }
   if (!props.inheritTheme || !chartRef.value) return options;
   const style = getComputedStyle(chartRef.value);
-  const muted = style.getPropertyValue("--el-text-color-secondary").trim() || "#6b6b6b";
-  const border = style.getPropertyValue("--el-border-color-lighter").trim() || "#e3e3e3";
+  const read = (name: string) => style.getPropertyValue(name).trim();
+  const muted = read("--el-text-color-secondary") || read("--vi-ink-3");
+  const border = read("--el-border-color-lighter") || read("--vi-border-soft");
   const text = {
     fontFamily: style.fontFamily,
     fontSize: 12,
     fontWeight: 400,
-    color: style.getPropertyValue("--el-text-color-primary").trim() || "#202020",
+    color: read("--el-text-color-primary") || read("--vi-ink-1"),
   };
   const axisTheme = (axis: XAXisComponentOption | YAXisComponentOption) => ({
     ...axis,
     axisLabel: {
       ...axis.axisLabel,
       ...text,
-      color: muted,
+      color: read("--vi-ink-4") || muted,
       margin: axis.type === "category" ? 12 : 8,
     },
     axisTick: { ...axis.axisTick, show: false },
@@ -159,11 +160,12 @@ function themedOptions() {
   ) => (Array.isArray(value) ? value.map(axisTheme) : axisTheme(value));
   const tooltipTheme = (tooltip: TooltipComponentOption) => ({
     ...tooltip,
-    backgroundColor: style.getPropertyValue("--el-bg-color").trim() || "#fff",
+    backgroundColor: read("--el-bg-color") || read("--vi-surface"),
     borderColor: border,
     textStyle: { ...tooltip.textStyle, ...text },
   });
   return {
+    color: [1, 2, 3, 4, 5].map((i) => read(`--brand-chart-${i}`)),
     ...options,
     textStyle: { ...options.textStyle, ...text },
     ...(options.xAxis ? { xAxis: axes(options.xAxis) } : {}),

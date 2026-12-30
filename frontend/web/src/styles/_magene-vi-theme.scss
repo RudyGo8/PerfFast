@@ -1,0 +1,528 @@
+// 迈金 VI v3 双模主题（唯一 VI 原色与语义 Token 来源）。
+// 分层：L1 官方原色 → L2 语义 Token（深浅成对）→ L3 Element Plus / Tailwind 桥接。
+// 业务页与组件只消费语义 Token，不再写原始色值。
+// 规范：docs/PerfFast_迈金VI官方规范_深浅双模旗舰v3.html
+
+/* ── L1 官方原色 + L2 语义 Token：浅色（冰川银蓝轻奢侧栏 + VI 色彩层） ── */
+html:not(.dark) {
+  /* 官方原色（VI 第 31/32/187 页） */
+  --vi-orange: #de491d;
+  --vi-blue: #0f3e4d;
+  --vi-teal: #148299;
+  --vi-mint: #9bdec0;
+  --vi-black: #000;
+  --vi-white: #fff;
+
+  /* 品牌别名（业务页与公共组件现有引用） */
+  --vi-brand-orange: var(--vi-orange);
+  --vi-brand-blue: var(--vi-blue);
+  --vi-brand-teal: var(--vi-teal);
+  --vi-brand-mint: var(--vi-mint);
+
+  /* 画布 / 表面 / 中性填充 */
+  --vi-canvas-solid: #edf1f3;
+  --vi-canvas-bg: linear-gradient(180deg, #e7edf0 0%, #edf1f3 48%, #e9eef1 100%);
+  --vi-surface: #fff;
+  --vi-surface-subtle: #f5f5f5;
+  --vi-border: #dce3e7;
+  --vi-border-soft: #e3e3e3;
+  --vi-border-dark: #d0dfe4;
+  --vi-border-darker: #c6d5da;
+  --vi-fill: #f5f5f5;
+  --vi-fill-light: #f5f5f5;
+  --vi-fill-dark: #eceff1;
+  --vi-fill-darker: #e3e3e3;
+  --vi-hover-bg: rgb(20 130 153 / 9%);
+  --vi-primary-hover: #c43d16;
+  --vi-primary-soft: #fdf2ee;
+
+  /* 文字层级 */
+  --vi-ink-1: #11181c;
+  --vi-ink-2: #2c3c44;
+  --vi-ink-3: #5c6f78;
+  --vi-ink-4: #8798a0;
+
+  /* 灰度阶梯（--fa-gray-* 与 Tailwind 灰阶同源） */
+  --vi-gray-100: color-mix(in srgb, var(--vi-surface) 50%, var(--vi-fill-light));
+  --vi-gray-200: var(--vi-fill-light);
+  --vi-gray-300: var(--vi-border-soft);
+  --vi-gray-400: var(--vi-border);
+  --vi-gray-500: var(--vi-ink-4);
+  --vi-gray-600: var(--vi-ink-3);
+  --vi-gray-700: var(--vi-ink-2);
+  --vi-gray-800: var(--vi-ink-2);
+  --vi-gray-900: var(--vi-ink-1);
+
+  /* 功能状态色（保持 VI 低饱和口径，浅底 + 深字成对） */
+  --vi-success: #148299;
+  --vi-success-ink: #0f5243;
+  --vi-success-soft: #daf4e8;
+  --vi-warning: #de491d;
+  --vi-warning-ink: #bd3e19;
+  --vi-warning-soft: #fdf2ee;
+  --vi-danger: #dc2626;
+  --vi-danger-ink: #b91c1c;
+  --vi-danger-soft: #fee2e2;
+  --vi-info: #5c6f78;
+  --vi-info-ink: #5c6f78;
+  --vi-info-soft: #f5f5f5;
+
+  /* 侧栏 / 顶栏 / 页签 */
+  --vi-sidebar-bg: linear-gradient(180deg, #f5f8f9 0%, #eef4f6 54%, #e4eff2 100%);
+  --vi-sidebar-band: linear-gradient(90deg, #de491d 0%, #148299 58%, #9bdec0 100%);
+  --vi-sidebar-header-bg: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 88%) 0%,
+    rgb(245 248 249 / 65%) 100%
+  );
+  --vi-sidebar-header-border: rgb(15 62 77 / 8%);
+  --vi-sidebar-border: #d0dfe4;
+  --vi-sidebar-shadow: 3px 0 14px rgb(15 62 77 / 5.5%);
+  --vi-sidebar-title: #0f3e4d;
+  --vi-sidebar-text: #2c444e;
+  --vi-sidebar-hover-bg: rgb(20 130 153 / 9%);
+  --vi-sidebar-active-bg: linear-gradient(90deg, #fff 0%, #f8fcfd 100%);
+  --vi-sidebar-active-shadow:
+    inset 0 0 0 1px rgb(20 130 153 / 24%), inset 3.5px 0 0 0 #de491d, 0 3px 10px rgb(15 62 77 / 8%);
+  --vi-sidebar-active-text: #0f3e4d;
+  --vi-sidebar-active-icon: #de491d;
+  --vi-topbar-bg: linear-gradient(90deg, #f5f5f5 0%, #f9fbfc 100%);
+  --vi-tabbar-bg: #e9eef0;
+  --vi-tab-active-bg: #fff;
+  --vi-tab-active-text: #0f3e4d;
+  --vi-tab-active-top: #148299;
+  --vi-chrome-line: #e3e3e3;
+
+  /* 首页 Hero / KPI */
+  --vi-hero-bg:
+    radial-gradient(circle at 90% 18%, rgb(222 73 29 / 34%) 0%, transparent 42%),
+    radial-gradient(circle at 14% 96%, rgb(155 222 192 / 22%) 0%, transparent 40%),
+    linear-gradient(122deg, #0f3e4d 0%, #12586c 52%, #148299 100%);
+  --vi-hero-border: rgb(155 222 192 / 24%);
+  --vi-kpi1-icon-bg: #fde8e0;
+  --vi-kpi1-icon-fg: #de491d;
+  --vi-kpi2-icon-bg: #e4edf0;
+  --vi-kpi2-icon-fg: #0f3e4d;
+  --vi-kpi3-icon-bg: #d9f0f5;
+  --vi-kpi3-icon-fg: #148299;
+  --vi-kpi4-icon-bg: #daf4e8;
+  --vi-kpi4-icon-fg: #0f5243;
+
+  /* 表格 */
+  --vi-table-bg: #f5f5f5;
+  --vi-table-text: #0f3e4d;
+  --vi-table-line: #e3e3e3;
+
+  /* 图表 */
+  --brand-chart-1: #148299;
+  --brand-chart-2: #de491d;
+  --brand-chart-3: #0f3e4d;
+  --brand-chart-4: #9bdec0;
+  --brand-chart-5: #8a9ba3;
+  --vi-c-trend-login-stroke: #148299;
+  --vi-c-trend-login-fill: rgb(20 130 153 / 14%);
+  --vi-c-trend-op-stroke: #de491d;
+  --vi-c-trend-op-fill: rgb(222 73 29 / 14%);
+  --vi-bar-start: #0f3e4d;
+
+  /* 业务域色：战略风险 6 态 */
+  --vi-risk-normal: #9bdec0;
+  --vi-risk-attention: #fdd835;
+  --vi-risk-warning: #f59e0b;
+  --vi-risk-risk: #de491d;
+  --vi-risk-severe: #e53935;
+  --vi-risk-closed: #0f3e4d;
+  --vi-risk-ink: #172033;
+
+  /* 深色卡片（公司根节点 / 分支根节点）固定深底与浅字，不随浅色画布反转 */
+  --vi-company-bg: linear-gradient(135deg, #0f3e4d 0%, #0a2d38 100%);
+  --vi-deep-muted: #c8dce3;
+}
+
+/* ── L1 官方原色 + L2 语义 Token：深色（极简秩序旗舰版） ── */
+html.dark {
+  /* 深底交互色反向提亮 */
+  --vi-orange: #e85a2c;
+  --vi-blue: #0f3e4d;
+  --vi-teal: #1d97b2;
+  --vi-mint: #9bdec0;
+  --vi-black: #000;
+  --vi-white: #fff;
+  --vi-brand-orange: var(--vi-orange);
+  --vi-brand-blue: var(--vi-blue);
+  --vi-brand-teal: var(--vi-teal);
+  --vi-brand-mint: var(--vi-mint);
+
+  /* 画布 / 表面 / 中性填充 */
+  --vi-canvas-solid: #292f34;
+  --vi-canvas-bg: #292f34;
+  --vi-surface: #353d44;
+  --vi-surface-subtle: #2d343a;
+  --vi-border: rgb(227 227 227 / 11%);
+  --vi-border-soft: rgb(227 227 227 / 8%);
+  --vi-border-dark: rgb(227 227 227 / 16%);
+  --vi-border-darker: rgb(227 227 227 / 22%);
+  --vi-fill: #2d343a;
+  --vi-fill-light: #2d343a;
+  --vi-fill-dark: #3c454d;
+  --vi-fill-darker: #434d56;
+  --vi-hover-bg: rgb(255 255 255 / 8%);
+  --vi-primary-hover: #f2744b;
+  --vi-primary-soft: rgb(222 73 29 / 16%);
+
+  /* 文字层级 */
+  --vi-ink-1: #f5f7f8;
+  --vi-ink-2: #d8e1e5;
+  --vi-ink-3: #9fb0b8;
+  --vi-ink-4: #7c8f99;
+
+  /* 灰度阶梯 */
+  --vi-gray-100: color-mix(in srgb, var(--vi-surface) 50%, var(--vi-fill-light));
+  --vi-gray-200: var(--vi-fill-light);
+  --vi-gray-300: var(--vi-border-soft);
+  --vi-gray-400: var(--vi-border);
+  --vi-gray-500: var(--vi-ink-4);
+  --vi-gray-600: var(--vi-ink-3);
+  --vi-gray-700: var(--vi-ink-2);
+  --vi-gray-800: var(--vi-ink-2);
+  --vi-gray-900: var(--vi-ink-1);
+
+  /* 功能状态色 */
+  --vi-success: #1d97b2;
+  --vi-success-ink: #9bdec0;
+  --vi-success-soft: rgb(155 222 192 / 15%);
+  --vi-warning: #e85a2c;
+  --vi-warning-ink: #f2744b;
+  --vi-warning-soft: rgb(222 73 29 / 16%);
+  --vi-danger: #f27474;
+  --vi-danger-ink: #fca5a5;
+  --vi-danger-soft: rgb(248 113 113 / 16%);
+  --vi-info: #9fb0b8;
+  --vi-info-ink: #9fb0b8;
+  --vi-info-soft: #2d343a;
+
+  /* 侧栏 / 顶栏 / 页签（纯性能蓝 + 暗钛灰） */
+  --vi-sidebar-bg: linear-gradient(180deg, #0f3e4d 0%, #0a2d38 100%);
+  --vi-sidebar-band: transparent;
+  --vi-sidebar-header-bg: transparent;
+  --vi-sidebar-header-border: rgb(255 255 255 / 7%);
+  --vi-sidebar-border: rgb(227 227 227 / 16%);
+  --vi-sidebar-shadow: 4px 0 18px rgb(0 0 0 / 24%);
+  --vi-sidebar-title: #f5f7f8;
+  --vi-sidebar-text: #c8dce3;
+  --vi-sidebar-hover-bg: rgb(255 255 255 / 8%);
+  --vi-sidebar-active-bg: rgb(255 255 255 / 13%);
+  --vi-sidebar-active-shadow: inset 3px 0 0 0 #de491d;
+  --vi-sidebar-active-text: #fff;
+  --vi-sidebar-active-icon: #fff;
+  --vi-topbar-bg: #323940;
+  --vi-tabbar-bg: #2c3339;
+  --vi-tab-active-bg: #3a434b;
+  --vi-tab-active-text: #fff;
+  --vi-tab-active-top: #de491d;
+  --vi-chrome-line: rgb(227 227 227 / 10%);
+
+  /* 首页 Hero / KPI */
+  --vi-hero-bg: linear-gradient(120deg, #0f3e4d 0%, #125669 62%, #147086 100%);
+  --vi-hero-border: rgb(155 222 192 / 18%);
+  --vi-kpi1-icon-bg: rgb(222 73 29 / 16%);
+  --vi-kpi1-icon-fg: #f2744b;
+  --vi-kpi2-icon-bg: rgb(227 227 227 / 10%);
+  --vi-kpi2-icon-fg: #d8e1e5;
+  --vi-kpi3-icon-bg: rgb(20 130 153 / 22%);
+  --vi-kpi3-icon-fg: #6fd3e8;
+  --vi-kpi4-icon-bg: rgb(155 222 192 / 15%);
+  --vi-kpi4-icon-fg: #9bdec0;
+
+  /* 表格 */
+  --vi-table-bg: #3c454d;
+  --vi-table-text: #f5f7f8;
+  --vi-table-line: rgb(227 227 227 / 12%);
+
+  /* 图表 */
+  --brand-chart-1: #1d97b2;
+  --brand-chart-2: #e85a2c;
+  --brand-chart-3: #9bdec0;
+  --brand-chart-4: #8fa3ad;
+  --brand-chart-5: #cfd8dc;
+  --vi-c-trend-login-stroke: #9bdec0;
+  --vi-c-trend-login-fill: rgb(155 222 192 / 16%);
+  --vi-c-trend-op-stroke: #e85a2c;
+  --vi-c-trend-op-fill: rgb(232 90 44 / 18%);
+  --vi-bar-start: #148299;
+
+  /* 业务域色：战略风险 6 态 */
+  --vi-risk-normal: #9bdec0;
+  --vi-risk-attention: #fdd835;
+  --vi-risk-warning: #f59e0b;
+  --vi-risk-risk: #e85a2c;
+  --vi-risk-severe: #f87171;
+  --vi-risk-closed: #5c8a99;
+  --vi-risk-ink: #172033;
+  --vi-company-bg: linear-gradient(135deg, #0f3e4d 0%, #0a2d38 100%);
+  --vi-deep-muted: #c8dce3;
+}
+
+/* ── L3 桥接：Element Plus / Tailwind 统一消费 VI 语义 Token ── */
+html:root {
+  --el-bg-color: var(--vi-surface);
+  --el-bg-color-page: var(--vi-canvas-solid);
+  --el-bg-color-overlay: var(--vi-surface);
+  --el-fill-color: var(--vi-fill);
+  --el-fill-color-blank: var(--vi-surface);
+  --el-fill-color-light: var(--vi-fill-light);
+  --el-fill-color-lighter: color-mix(in srgb, var(--vi-surface) 50%, var(--vi-fill-light));
+  --el-fill-color-extra-light: color-mix(in srgb, var(--vi-surface) 50%, var(--vi-fill-light));
+  --el-fill-color-dark: var(--vi-fill-dark);
+  --el-fill-color-darker: var(--vi-fill-darker);
+  --el-text-color-primary: var(--vi-ink-1);
+  --el-text-color-regular: var(--vi-ink-2);
+  --el-text-color-secondary: var(--vi-ink-3);
+  --el-text-color-placeholder: var(--vi-ink-4);
+  --el-text-color-disabled: var(--vi-ink-4);
+  --el-border-color: var(--vi-border);
+  --el-border-color-light: var(--vi-border-soft);
+  --el-border-color-lighter: var(--vi-border-soft);
+  --el-border-color-extra-light: color-mix(in srgb, var(--vi-border-soft) 60%, transparent);
+  --el-border-color-dark: var(--vi-border-dark);
+  --el-border-color-darker: var(--vi-border-darker);
+  --el-table-bg-color: var(--vi-surface);
+  --el-table-tr-bg-color: var(--vi-surface);
+  --el-table-header-bg-color: var(--vi-table-bg);
+  --el-table-header-text-color: var(--vi-table-text);
+  --el-table-row-hover-bg-color: var(--vi-fill-light);
+  --el-table-border-color: var(--vi-table-line);
+  --el-table-text-color: var(--vi-ink-2);
+  // 系统设置在根节点写入行内色阶，切换主题时以 VI 为准。
+  --el-color-primary: var(--vi-brand-orange) !important;
+  --el-color-primary-dark-2: var(--vi-primary-hover) !important;
+
+  @for $i from 1 through 8 {
+    --el-color-primary-light-#{$i}: color-mix(
+      in srgb,
+      var(--el-bg-color) #{$i * 10%},
+      var(--vi-brand-orange)
+    ) !important;
+  }
+
+  --el-color-primary-light-9: var(--vi-primary-soft) !important;
+
+  // 功能状态色（success/warning/danger/error/info）色阶与 VI 同源，覆盖 Element Plus 预编译色阶。
+  @each $name,
+    $token
+      in (
+        success: --vi-success,
+        warning: --vi-warning,
+        danger: --vi-danger,
+        error: --vi-danger,
+        info: --vi-info
+      )
+  {
+    --el-color-#{$name}: var(#{$token}) !important;
+    --el-color-#{$name}-dark-2: color-mix(in srgb, var(#{$token}) 80%, var(--vi-ink-1)) !important;
+
+    @for $i from 1 through 9 {
+      --el-color-#{$name}-light-#{$i}: color-mix(
+        in srgb,
+        var(--el-bg-color) #{$i * 10%},
+        var(#{$token})
+      ) !important;
+    }
+  }
+}
+
+body {
+  color: var(--vi-ink-2);
+  background: var(--vi-canvas-bg);
+}
+
+.el-button--primary:not(.is-plain, .is-link, .is-text, .is-disabled) {
+  --el-button-hover-bg-color: var(--vi-primary-hover);
+  --el-button-hover-border-color: var(--vi-primary-hover);
+}
+
+#app-main,
+#app-content,
+#app-scroll-main.layout-content {
+  background: var(--vi-canvas-bg);
+}
+
+/* ── 侧栏：浅色冰川银蓝 + 3px 品牌光带 + 白色浮雕胶囊；深色纯性能蓝 ── */
+.layout-sidebar {
+  border-right-color: var(--vi-sidebar-border) !important;
+  box-shadow: var(--vi-sidebar-shadow);
+}
+
+.layout-sidebar .menu-left,
+.layout-sidebar .dual-menu-left {
+  background: var(--vi-sidebar-bg) !important;
+  border-right-color: var(--vi-sidebar-border);
+}
+
+html:not(.dark) .layout-sidebar .menu-left::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  height: 3px;
+  pointer-events: none;
+  content: "";
+  background: var(--vi-sidebar-band);
+}
+
+.layout-sidebar .menu-left > .header {
+  background: var(--vi-sidebar-header-bg) !important;
+  box-shadow: inset 0 -1px 0 0 var(--vi-sidebar-header-border);
+
+  p {
+    color: var(--vi-sidebar-title) !important;
+  }
+}
+
+.layout-sidebar .menu-left .el-menu {
+  background: transparent !important;
+}
+
+html :is(.layout-sidebar .menu-left, .menu-left-popper) .el-menu {
+  .el-menu-item,
+  .el-sub-menu__title {
+    color: var(--vi-sidebar-text) !important;
+    background: transparent !important;
+
+    &:hover {
+      color: var(--vi-sidebar-active-text) !important;
+      background: var(--vi-sidebar-hover-bg) !important;
+    }
+
+    .menu-icon,
+    .menu-icon .fa-svg-icon,
+    .el-sub-menu__icon-arrow {
+      color: inherit !important;
+    }
+  }
+
+  .el-sub-menu.is-active > .el-sub-menu__title {
+    color: var(--vi-sidebar-active-text) !important;
+  }
+
+  .el-menu-item.is-active {
+    color: var(--vi-sidebar-active-text) !important;
+    background: var(--vi-sidebar-active-bg) !important;
+    box-shadow: var(--vi-sidebar-active-shadow) !important;
+
+    .menu-icon,
+    .menu-icon .fa-svg-icon {
+      color: var(--vi-sidebar-active-icon) !important;
+    }
+  }
+}
+
+.menu-left-popper .el-menu {
+  background: var(--vi-sidebar-bg) !important;
+}
+
+/* ── 顶栏与多标签栏 ── */
+#app-header,
+#app-header > div {
+  background: var(--vi-topbar-bg) !important;
+}
+
+#app-header > div > .relative {
+  border-bottom-color: var(--vi-chrome-line);
+}
+
+#app-header .worktab-tags-shell,
+.worktab-tags-shell .worktab-tags-bar {
+  background: var(--vi-tabbar-bg) !important;
+  border-bottom-color: var(--vi-chrome-line) !important;
+}
+
+#app-header .worktab-tags-shell .worktab-tab.activ-tab {
+  color: var(--vi-tab-active-text) !important;
+  background: var(--vi-tab-active-bg) !important;
+  box-shadow: inset 0 2px 0 0 var(--vi-tab-active-top) !important;
+}
+
+/* ── 首页：Hero / KPI 卡 / 统计卡 ── */
+#app-main .welcome-banner {
+  box-shadow: inset 0 0 0 1px var(--vi-hero-border);
+}
+
+.welcome-banner .el-tag.el-tag--plain {
+  color: var(--vi-white);
+  background: #de491d;
+  border-color: #de491d;
+}
+
+#app-main .home-stats .fa-stats-card {
+  @each $tone, $index in (danger: 1, warning: 2, primary: 3, success: 4) {
+    &.fa-card-tone-#{$tone} {
+      --vi-icon-bg: var(--vi-kpi#{$index}-icon-bg);
+      --vi-icon-fg: var(--vi-kpi#{$index}-icon-fg);
+    }
+  }
+
+  .fa-stat-label {
+    color: var(--vi-ink-3) !important;
+  }
+
+  .fa-stat-value {
+    color: var(--vi-ink-1) !important;
+  }
+
+  .fa-stats-icon {
+    color: var(--vi-icon-fg) !important;
+    background: var(--vi-icon-bg) !important;
+  }
+}
+
+html:not(.dark) #app-main .home-stats .fa-stats-card {
+  box-shadow: 0 2px 10px rgb(15 62 77 / 5%) !important;
+
+  &.fa-card-tone-danger {
+    background: linear-gradient(145deg, #fff 34%, #fdf1ec 100%) !important;
+    border-top: 3px solid #de491d !important;
+  }
+
+  &.fa-card-tone-warning {
+    background: linear-gradient(145deg, #fff 34%, #f2f5f7 100%) !important;
+    border-top: 3px solid #0f3e4d !important;
+  }
+
+  &.fa-card-tone-primary {
+    background: linear-gradient(145deg, #fff 34%, #eaf6f9 100%) !important;
+    border-top: 3px solid #148299 !important;
+  }
+
+  &.fa-card-tone-success {
+    background: linear-gradient(145deg, #fff 34%, #ecf9f3 100%) !important;
+    border-top: 3px solid #9bdec0 !important;
+  }
+}
+
+html.dark #app-main .home-stats .fa-stats-card {
+  background: var(--vi-surface) !important;
+  border-color: rgb(227 227 227 / 11%) !important;
+  border-top: 1px solid rgb(227 227 227 / 16%) !important;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 14%) !important;
+}
+
+html:not(.dark) #app-main .home-chart-card {
+  background: linear-gradient(180deg, #fff 0%, #fff 55%, #f5f5f5 100%) !important;
+  border-top: 2px solid var(--vi-brand-teal) !important;
+  box-shadow: 0 2px 10px rgb(15 62 77 / 5%) !important;
+}
+
+html.dark #app-main .home-chart-card {
+  background: var(--vi-surface) !important;
+  border-top: 1px solid var(--vi-border) !important;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 14%) !important;
+}
+
+/* ── 表格 ── */
+html .el-table th.el-table__cell {
+  color: var(--vi-table-text) !important;
+  background-color: var(--vi-table-bg) !important;
+  border-bottom-color: var(--vi-table-line) !important;
+}

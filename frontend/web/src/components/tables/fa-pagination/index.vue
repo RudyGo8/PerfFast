@@ -119,7 +119,7 @@ function handleCurrentChange(val: number) {
 
       &.is-active {
         font-weight: var(--font-weight-regular);
-        color: #fff;
+        color: var(--vi-white);
         background-color: var(--theme-color);
         border: 1px solid var(--theme-color);
       }

@@ -487,7 +487,7 @@ watch(keyword, () => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--el-border-color, #e4e7ed);
+  border-bottom: 1px solid var(--el-border-color);
 }
 
 .panel-head-title {
@@ -499,7 +499,7 @@ watch(keyword, () => {
 
 .muted {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .table-wrap {
@@ -548,7 +548,7 @@ tbody tr.row-active td {
 }
 
 .delta-zero {
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .ops-cell {
@@ -561,7 +561,7 @@ tbody tr.row-active td {
 .empty-cell,
 .empty-detail {
   padding: 36px 16px;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 
@@ -578,7 +578,7 @@ tbody tr.row-active td {
   flex-wrap: wrap;
   gap: 6px 18px;
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #606266);
+  color: var(--el-text-color-secondary);
 }
 
 .score-box {
@@ -587,7 +587,7 @@ tbody tr.row-active td {
 
 .score-box .k {
   font-size: var(--font-size-caption);
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary);
 }
 
 .score-box .v {
@@ -612,7 +612,7 @@ tbody tr.row-active td {
 
 .detail-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
 }
 

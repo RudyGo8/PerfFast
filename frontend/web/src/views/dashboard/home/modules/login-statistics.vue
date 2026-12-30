@@ -7,18 +7,18 @@
     <div class="home-chart-grid">
       <section>
         <h4 class="home-chart-title">{{ t("home.osDistribution") }}</h4>
-        <FaRingChart :data="loginStats.os_distribution" :colors="legacyColors" />
+        <FaRingChart :data="loginStats.os_distribution" />
       </section>
       <section>
         <h4 class="home-chart-title">{{ t("home.browserDistribution") }}</h4>
-        <FaRingChart :data="loginStats.browser_distribution" :colors="legacyColors" />
+        <FaRingChart :data="loginStats.browser_distribution" />
       </section>
       <section>
         <h4 class="home-chart-title">{{ t("home.locationTop") }}</h4>
         <FaHBarChart
           :data="locationValues"
           :x-axis-data="locationNames"
-          :colors="legacyBar"
+          brand-gradient
           height="260px"
         />
       </section>
@@ -29,7 +29,8 @@
       <FaLineChart
         :data="trendSeries"
         :x-axis-data="trend.dates"
-        :colors="legacyColors"
+        line-color-var="--vi-c-trend-login-stroke"
+        area-color-var="--vi-c-trend-login-fill"
         height="300px"
         :show-legend="true"
         legend-position="bottom"
@@ -45,11 +46,8 @@ import DashboardAPI, {
   type LoginStatistics,
   type LoginTrend,
 } from "@/api/module_monitor/dashboard";
-import { legacyBarColors, legacyChartColors } from "../workbench";
 
 const { t } = useI18n();
-const legacyColors = legacyChartColors();
-const legacyBar = legacyBarColors();
 
 const loginStats = ref<LoginStatistics>({
   os_distribution: [],

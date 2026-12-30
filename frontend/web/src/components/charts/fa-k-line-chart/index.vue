@@ -32,8 +32,8 @@ const props = withDefaults(defineProps<KLineChartProps>(), {
 
 // 获取实际使用的颜色
 const getActualColors = () => {
-  const defaultUpColor = "#4C87F3";
-  const defaultDownColor = "#8BD8FC";
+  const defaultUpColor = useChartOps().colors[0]!;
+  const defaultDownColor = useChartOps().colors[1]!;
 
   return {
     upColor: props.colors?.[0] || defaultUpColor,

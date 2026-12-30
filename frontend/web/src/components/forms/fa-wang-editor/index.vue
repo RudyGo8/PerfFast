@@ -336,10 +336,10 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
     --w-e-toolbar-active-bg-color: var(--fa-gray-200);
 
     /* toolbar 图标和文字颜色 */
-    --w-e-toolbar-color: #000;
+    --w-e-toolbar-color: var(--vi-ink-1);
 
     /* 表格选中时候的边框颜色 */
-    --w-e-textarea-selected-border-color: #ddd;
+    --w-e-textarea-selected-border-color: var(--vi-border);
 
     /* 表格头背景颜色 */
     --w-e-textarea-slight-bg-color: var(--fa-gray-200);
@@ -396,7 +396,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
   }
 
   a {
-    color: #318ef4;
+    color: var(--vi-brand-teal);
   }
 
   .w-e-text-container {
@@ -480,7 +480,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
   }
 
   .w-e-text-container [data-slate-editor] .table-container th:last-of-type {
-    border-right: 1px solid #ccc !important;
+    border-right: 1px solid var(--vi-border) !important;
   }
 
   /* 引用 */
@@ -521,7 +521,7 @@ $box-radius: calc(var(--custom-radius) / 3 + 2px);
       width: 12px;
       height: 12px;
       background-color: var(--el-color-primary);
-      border: 2px solid #fff;
+      border: 2px solid var(--vi-white);
       border-radius: $box-radius;
     }
 

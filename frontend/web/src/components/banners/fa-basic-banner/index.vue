@@ -153,8 +153,8 @@ const props = withDefaults(defineProps<Props>(), {
   buttonConfig: () => ({
     show: true,
     text: $t("shared.misc.banner.view"),
-    color: "#fff",
-    textColor: "#333",
+    color: "var(--vi-white)",
+    textColor: "var(--vi-ink-2)",
     radius: "6px",
   }),
   meteorConfig: () => ({ enabled: false, count: 10 }),
@@ -170,8 +170,8 @@ interface Emits {
 const emit = defineEmits<Emits>();
 
 // 计算按钮样式属性
-const buttonColor = computed(() => props.buttonConfig?.color ?? "#fff");
-const buttonTextColor = computed(() => props.buttonConfig?.textColor ?? "#333");
+const buttonColor = computed(() => props.buttonConfig?.color ?? "var(--vi-white)");
+const buttonTextColor = computed(() => props.buttonConfig?.textColor ?? "var(--vi-ink-2)");
 const buttonRadius = computed(() => props.buttonConfig?.radius ?? "6px");
 
 // 流星数据初始化

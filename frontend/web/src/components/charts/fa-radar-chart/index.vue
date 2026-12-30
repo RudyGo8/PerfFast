@@ -10,6 +10,7 @@
 
 <script setup lang="ts">
 import type { EChartsOption } from "@/plugins/echarts";
+import { getCssVar } from "@utils";
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
 import type { RadarChartProps } from "@/types/component/chart";
 defineOptions({ name: "FaRadarChart" });
@@ -46,17 +47,17 @@ const { chartRef, isDark, getAnimationConfig, getTooltipStyle } = useChartCompon
         center: ["50%", "50%"],
         radius: "70%",
         axisName: {
-          color: isDark.value ? "#ccc" : "#666",
+          color: getCssVar("--vi-ink-3").trim(),
           fontSize: 12,
         },
         splitLine: {
           lineStyle: {
-            color: isDark.value ? "#444" : "#e6e6e6",
+            color: getCssVar("--vi-border-soft").trim(),
           },
         },
         axisLine: {
           lineStyle: {
-            color: isDark.value ? "#444" : "#e6e6e6",
+            color: getCssVar("--vi-border-soft").trim(),
           },
         },
         splitArea: {

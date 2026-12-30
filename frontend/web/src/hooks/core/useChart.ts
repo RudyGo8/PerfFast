@@ -56,7 +56,7 @@ import { getCssVar } from "@utils";
 import type { ChartThemeConfig } from "@/types/component/chart";
 import type { UseChartOptions, BaseChartProps } from "@/types/component/chart";
 import { $t } from "@/locales";
-// 图表调色板：品牌色 Token（styles/core/_brand.scss），深浅主题各一档。
+// 图表调色板：品牌色 Token（styles/_magene-vi-theme.scss），深浅主题各一档。
 // 数组引用保持稳定，主题切换时原地刷新，图表 props 的默认值与 generateOptions 都能读到最新色。
 const CHART_VARS = [
   "--brand-chart-1",
@@ -87,7 +87,7 @@ export const useChartOps = (): ChartThemeConfig => {
     /** 字体大小 */
     fontSize: 13,
     /** 字体颜色 */
-    fontColor: "#999",
+    fontColor: getCssVar("--vi-ink-4").trim(),
     /** 主题颜色（单系列图表的默认色） */
     themeColor: chartColors[0]!,
     /** 颜色组 */
@@ -256,7 +256,7 @@ export function useChart(options: UseChartOptions = {}) {
     if (!styleCache.axisLine) {
       styleCache.axisLine = {
         show,
-        lineStyle: createLineStyle(isDark.value ? "#444" : "#EDEDED"),
+        lineStyle: createLineStyle(getCssVar("--vi-border-soft").trim()),
       };
     }
     return styleCache.axisLine;
@@ -270,7 +270,7 @@ export function useChart(options: UseChartOptions = {}) {
     if (!styleCache.splitLine) {
       styleCache.splitLine = {
         show,
-        lineStyle: createLineStyle(isDark.value ? "#444" : "#EDEDED", 1, "dashed"),
+        lineStyle: createLineStyle(getCssVar("--vi-border-soft").trim(), 1, "dashed"),
       };
     }
     return styleCache.splitLine;
@@ -307,11 +307,11 @@ export function useChart(options: UseChartOptions = {}) {
   // 获取统一的 tooltip 配置
   const getTooltipStyle = (trigger: "item" | "axis" = "axis", customOptions: any = {}) => ({
     trigger,
-    backgroundColor: isDark.value ? "rgba(0, 0, 0, 0.8)" : "rgba(255, 255, 255, 0.9)",
-    borderColor: isDark.value ? "#333" : "#ddd",
+    backgroundColor: getCssVar("--default-box-color").trim(),
+    borderColor: getCssVar("--vi-border").trim(),
     borderWidth: 1,
     textStyle: {
-      color: isDark.value ? "#fff" : "#333",
+      color: getCssVar("--vi-ink-2").trim(),
     },
     ...customOptions,
   });
@@ -323,7 +323,7 @@ export function useChart(options: UseChartOptions = {}) {
   ) => {
     const baseConfig = {
       textStyle: {
-        color: isDark.value ? "#fff" : "#333",
+        color: getCssVar("--vi-ink-2").trim(),
       },
       itemWidth: 12,
       itemHeight: 12,
@@ -508,7 +508,7 @@ export function useChart(options: UseChartOptions = {}) {
         align-items: center;
         justify-content: center;
         font-size: 12px;
-        color: ${isDark.value ? "#555555" : "#B3B2B2"};
+        color: var(--vi-ink-4);
         background: transparent;
         z-index: 10;
       `;
@@ -534,7 +534,7 @@ export function useChart(options: UseChartOptions = {}) {
 
     updateStyle: () => {
       if (emptyStateDiv) {
-        emptyStateDiv.style.color = isDark.value ? "#666" : "#999";
+        emptyStateDiv.style.color = "var(--vi-ink-4)";
       }
     },
   };

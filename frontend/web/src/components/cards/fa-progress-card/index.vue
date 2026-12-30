@@ -28,7 +28,7 @@
       :stroke-width="strokeWidth"
       :show-text="false"
       :color="color"
-      class="[&_.el-progress-bar__outer]:bg-[rgb(240_240_240)]"
+      class="[&_.el-progress-bar__outer]:bg-(--vi-fill-light)"
     />
   </div>
 </template>
@@ -53,7 +53,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   strokeWidth: 5,
-  color: "#67C23A",
+  color: "var(--vi-success)",
 });
 
 const animationDuration = 500;

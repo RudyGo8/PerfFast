@@ -670,7 +670,7 @@ function handleSaveEdge(data: {
     ...prev,
     label: edgeDisplayLabel(mergedData),
     animated: enabled ? data.animated : false,
-    style: enabled ? data.style : { stroke: "#c0c4cc" },
+    style: enabled ? data.style : { stroke: "var(--vi-ink-4)" },
     data: mergedData,
   };
   setEdges(updatedEdges);
@@ -896,7 +896,7 @@ const handleClose = () => {
   width: 28px;
   height: 28px;
   padding: 0;
-  color: #000;
+  color: var(--vi-ink-1);
   cursor: pointer;
   border: none;
 }

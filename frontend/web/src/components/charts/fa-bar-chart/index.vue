@@ -5,7 +5,7 @@
 
 <script setup lang="ts">
 import { useChartOps, useChartComponent } from "@/hooks/core/useChart";
-import { colourBlend } from "@utils";
+import { colourBlend, getCssVar } from "@utils";
 import { graphic, type EChartsOption } from "@/plugins/echarts";
 import type { BarChartProps, BarDataItem } from "@/types/component/chart";
 defineOptions({ name: "FaBarChart" });
@@ -58,7 +58,7 @@ const getColor = (customColor?: string, index?: number) => {
   return new graphic.LinearGradient(0, 0, 0, 1, [
     {
       offset: 0,
-      color: colourBlend(base, "#ffffff", 0.4),
+      color: colourBlend(base, getCssVar("--vi-surface").trim(), 0.4),
     },
     {
       offset: 1,

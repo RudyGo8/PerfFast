@@ -229,52 +229,53 @@
   }
 }
 
-/* ==================== Light Mode Variables ==================== */
+/* ==================== Theme Variables（与 VI 语义 Token 同源） ==================== */
+/* 双模取值定义在 _magene-vi-theme.scss；此处只做变量别名，不再定义第二套色值。 */
 :root {
   /* Base Colors */
-  --fa-color: #fff;
+  --fa-color: var(--vi-surface, #fff);
   --theme-color: var(--main-color);
 
-  /* Theme Colors - OKLCH Format */
-  --fa-primary: oklch(70% 0.23 260deg);
-  --fa-secondary: oklch(72% 0.19 231.6deg);
-  --fa-error: oklch(73% 0.15 25.3deg);
-  --fa-info: oklch(58% 0.03 254.1deg);
-  --fa-success: oklch(78% 0.17 166.1deg);
-  --fa-warning: oklch(78% 0.14 75.5deg);
-  --fa-danger: oklch(68% 0.22 25.3deg);
+  /* Theme Colors */
+  --fa-primary: var(--vi-brand-orange, #de491d);
+  --fa-secondary: var(--vi-brand-teal, #148299);
+  --fa-error: var(--vi-danger, #dc2626);
+  --fa-info: var(--vi-info, #5c6f78);
+  --fa-success: var(--vi-success, #148299);
+  --fa-warning: var(--vi-warning, #de491d);
+  --fa-danger: var(--vi-danger, #dc2626);
 
-  /* Gray Scale - Light Mode */
-  --fa-gray-100: #f9fafb;
-  --fa-gray-200: #f2f4f5;
-  --fa-gray-300: #e6eaeb;
-  --fa-gray-400: #dbdfe1;
-  --fa-gray-500: #949eb7;
-  --fa-gray-600: #7987a1;
-  --fa-gray-700: #4d5875;
-  --fa-gray-800: #383853;
-  --fa-gray-900: #323251;
+  /* Gray Scale */
+  --fa-gray-100: var(--vi-gray-100);
+  --fa-gray-200: var(--vi-gray-200);
+  --fa-gray-300: var(--vi-gray-300);
+  --fa-gray-400: var(--vi-gray-400);
+  --fa-gray-500: var(--vi-gray-500);
+  --fa-gray-600: var(--vi-gray-600);
+  --fa-gray-700: var(--vi-gray-700);
+  --fa-gray-800: var(--vi-gray-800);
+  --fa-gray-900: var(--vi-gray-900);
 
   /* Border Colors */
-  --fa-card-border: rgb(0 0 0 / 8%);
-  --default-border: #e2e8ee;
-  --default-border-dashed: #dbdfe9;
+  --fa-card-border: var(--vi-border);
+  --default-border: var(--vi-border);
+  --default-border-dashed: color-mix(in srgb, var(--vi-border-soft) 80%, transparent);
 
   /* Background Colors */
-  --default-bg-color: #fafbfc;
-  --default-box-color: #fff;
+  --default-bg-color: var(--vi-canvas-solid);
+  --default-box-color: var(--vi-surface);
 
   /* App layout background */
   --app-bg: var(--default-bg-color);
 
   /* Hover Color */
-  --fa-hover-color: #edeff0;
+  --fa-hover-color: var(--vi-hover-bg);
 
   /* Active Color */
-  --fa-active-color: #f2f4f5;
+  --fa-active-color: var(--vi-primary-soft);
 
   /* Element Component Active Color */
-  --fa-el-active-color: #f2f4f5;
+  --fa-el-active-color: var(--vi-primary-soft);
 
   /* Overlay / Modal backgrounds */
   --fa-overlay-light: rgb(0 0 0 / 20%);
@@ -283,48 +284,18 @@
   /* Drawer backdrop */
   --fa-drawer-bg: rgb(255 255 255 / 50%);
 
-  /* Tab pin (yellow bookmark) */
-  --fa-tab-pin: #ca8a04;
-  --fa-tab-pin-hover: #a16207;
-  --fa-tab-pin-group-hover: #a16207;
+  /* Tab pin（与 VI 能量橙同族） */
+  --fa-tab-pin: var(--vi-primary-hover);
+  --fa-tab-pin-hover: color-mix(in srgb, var(--vi-orange) 75%, #000);
+  --fa-tab-pin-group-hover: color-mix(in srgb, var(--vi-orange) 75%, #000);
 }
 
 /* ==================== Dark Mode Variables ==================== */
+/* 画布 / 表面 / 文字 / 边框 / 灰阶由 VI 双模 Token 接管，这里只保留暗色专属辅助变量。 */
 .dark {
   /* Base Colors */
-  --fa-color: #000;
-
-  /* Gray Scale - Dark Mode */
-  --fa-gray-100: #110f0f;
-  --fa-gray-200: #17171c;
-  --fa-gray-300: #393946;
-  --fa-gray-400: #505062;
-  --fa-gray-500: #73738c;
-  --fa-gray-600: #8f8fa3;
-  --fa-gray-700: #ababba;
-  --fa-gray-800: #c7c7d1;
-  --fa-gray-900: #e3e3e8;
-
-  /* Border Colors */
-  --fa-card-border: rgb(255 255 255 / 8%);
-  --default-border: rgb(255 255 255 / 10%);
-  --default-border-dashed: #363843;
-
-  /* Background Colors */
-  --default-bg-color: #070707;
-  --default-box-color: #161618;
-
-  /* App layout background */
-  --app-bg: var(--default-bg-color);
-
-  /* Hover Color */
-  --fa-hover-color: #252530;
-
-  /* Active Color */
-  --fa-active-color: #202226;
-
-  /* Element Component Active Color */
-  --fa-el-active-color: #2e2e38;
+  --fa-color: var(--vi-surface);
+  --default-border-dashed: color-mix(in srgb, var(--vi-border-soft) 80%, transparent);
 
   /* Overlay / Modal backgrounds */
   --fa-overlay-light: rgb(23 23 26 / 60%);
@@ -333,36 +304,36 @@
   /* Drawer backdrop */
   --fa-drawer-bg: rgb(0 0 0 / 50%);
 
-  /* Tab pin (yellow bookmark) */
-  --fa-tab-pin: #fbbf24;
-  --fa-tab-pin-hover: #fcd34d;
-  --fa-tab-pin-group-hover: #fcd34d;
+  /* Tab pin */
+  --fa-tab-pin: var(--vi-primary-hover);
+  --fa-tab-pin-hover: color-mix(in srgb, var(--vi-orange) 75%, #fff);
+  --fa-tab-pin-group-hover: color-mix(in srgb, var(--vi-orange) 75%, #fff);
 
-  /* ============ Component-specific (dark-mode only, no light analog) ============ */
+  /* ============ Component-specific (dark-mode only) ============ */
 
   /* Work-Tab: borders & text */
-  --fa-dark-border: rgb(255 255 255 / 12%);
-  --fa-dark-border-subtle: rgb(255 255 255 / 8%);
-  --fa-dark-border-lighter: rgb(255 255 255 / 14%);
-  --fa-dark-text: rgb(255 255 255 / 72%);
+  --fa-dark-border: rgb(227 227 227 / 12%);
+  --fa-dark-border-subtle: rgb(227 227 227 / 8%);
+  --fa-dark-border-lighter: rgb(227 227 227 / 14%);
+  --fa-dark-text: rgb(245 247 248 / 72%);
 
   /* Work-Tab: interaction backgrounds */
   --fa-dark-hover: rgb(255 255 255 / 8%);
   --fa-dark-active: rgb(255 255 255 / 12%);
 
   /* Global-Search: input / dialog */
-  --fa-input-bg: #333;
-  --fa-input-border: #4c4d50;
-  --fa-dialog-bg: #252526;
+  --fa-input-bg: #2d343a;
+  --fa-input-border: rgb(227 227 227 / 16%);
+  --fa-dialog-bg: #353d44;
 
   /* Sidebar & Notification: scrollbar */
-  --fa-scrollbar-thumb: #777;
-  --fa-scrollbar-thumb-dark: #222;
+  --fa-scrollbar-thumb: #5c6f78;
+  --fa-scrollbar-thumb-dark: #2d343a;
 
   /* wangEditor (rich text editor) */
-  --fa-editor-toolbar-bg: #18191c;
-  --fa-editor-textarea-bg: #090909;
-  --fa-editor-toolbar-active-bg: #25262b;
+  --fa-editor-toolbar-bg: #313940;
+  --fa-editor-textarea-bg: #292f34;
+  --fa-editor-toolbar-active-bg: #3c454d;
 }
 
 /* ==================== Custom Component Classes ==================== */
