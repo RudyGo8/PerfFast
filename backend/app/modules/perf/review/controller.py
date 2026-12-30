@@ -42,6 +42,7 @@ from .schema import (
     ScoreReviewQueryParam,
     ScoreReviewRejectSchema,
     ScoreReviewUpdateSchema,
+    SelfEvalAttachmentSchema,
     SelfEvalBatchSaveSchema,
     SelfEvalHistorySchema,
     SelfEvalListOutSchema,
@@ -99,6 +100,19 @@ async def save_self_evaluation_controller(
 ) -> JSONResponse:
     result = await ReviewService(auth, db).save_self_eval(data=data)
     return SuccessResponse(data=result, msg="保存自评成功")
+
+
+@ReviewRouter.post("/self-evaluation/attachment", summary="上传指标自评佐证", response_model=ResponseSchema[SelfEvalAttachmentSchema])
+async def upload_self_evaluation_attachment_controller(
+    auth: Annotated[AuthSchema, Security(AuthPermission(["module_perf:review:save"]))],
+    db: Annotated[AsyncSession, Depends(db_getter)],
+    period_code: Annotated[str, Form(min_length=1, max_length=20)],
+    dept_id: Annotated[int, Form(gt=0)],
+    contract_target_id: Annotated[int, Form(gt=0)],
+    file: Annotated[UploadFile, File()],
+) -> JSONResponse:
+    result = await ReviewService(auth, db).upload_self_eval_attachment(period_code, dept_id, contract_target_id, file)
+    return SuccessResponse(data=result, msg="佐证上传成功")
 
 
 @ReviewRouter.post("/self-evaluation/upload", summary="上传自评维度", response_model=ResponseSchema[dict])

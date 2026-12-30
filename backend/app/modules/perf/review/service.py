@@ -18,13 +18,16 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
+from app.config.setting import settings
 from app.core.admin import has_admin_privilege
 from app.core.base_schema import AuthSchema, PageResultSchema
 from app.core.exceptions import CustomException
+from app.modules.common.file.service import FileService
 from app.modules.perf.approval.workflow_constants import ACTION_APPROVE, ACTION_REJECT
 from app.modules.perf.audit.audit_service import record_audit_log
 from app.modules.perf.audit.model import AuditLogModel
@@ -415,6 +418,16 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _has_initial_scores(record: ScoreReviewModel) -> bool:
+    """初审整批通过后才有人工评分，待审和驳回快照中的零只是占位值。"""
+    return record.audit_status in {"audit_passed_pending_submit", "submitted_calibration"}
+
+
+def _initial_item_score(score: Decimal, weight: Decimal, attribute: str) -> Decimal:
+    """旧快照未记录指标属性时，沿用权重计分。"""
+    return quantize(score * weight / HUNDRED if not attribute or attribute == ATTRIBUTE_WEIGHT else score)
+
+
 def _parse_indicator_details(raw: Any) -> list[ScoreIndicatorDetailSchema]:
     """解析指标快照 JSONB；兼容旧数据 camelCase 与 null。"""
     if not isinstance(raw, list):
@@ -423,13 +436,22 @@ def _parse_indicator_details(raw: Any) -> list[ScoreIndicatorDetailSchema]:
     for item in raw:
         if not isinstance(item, dict):
             continue
+        calculated = item.get("calculated_score", item.get("calculatedScore"))
+        cap = item.get("cap_score", item.get("capScore"))
         result.append(
             ScoreIndicatorDetailSchema(
                 target_id=item.get("target_id") or item.get("targetId") or None,
                 name=str(item.get("name") or item.get("index_name") or ""),
                 type=str(item.get("type") or item.get("index_category") or ""),
                 weight=to_decimal(item.get("weight")),
-                cap_score=to_decimal(item["cap_score"]) if item.get("cap_score") not in (None, "") else None,
+                index_code=str(item.get("index_code") or item.get("indexCode") or ""),
+                attribute=str(item.get("attribute") or ""),
+                annual_target=str(item.get("annual_target") or item.get("annualTarget") or ""),
+                actual_value=str(item.get("actual_value") or item.get("actualValue") or ""),
+                self_comment=str(item.get("self_comment") or item.get("selfComment") or item.get("completion_description") or ""),
+                attachments=item.get("attachments") or [],
+                calculated_score=to_decimal(calculated) if calculated not in (None, "") else None,
+                cap_score=to_decimal(cap) if cap not in (None, "") else None,
                 base_score=to_decimal(item.get("base_score", item.get("baseScore"))),
                 adjust_score=to_decimal(item.get("adjust_score", item.get("adjustScore"))),
                 adjust_reason=str(item.get("adjust_reason", item.get("adjustReason")) or ""),
@@ -902,7 +924,7 @@ class ReviewService:
                 )
             )
         ).scalars().first()
-        if row is None:
+        if row is None or not _has_initial_scores(row):
             return {}, {}
         details = _parse_indicator_details(row.indicator_details)
         by_target = {detail.target_id: detail for detail in details if detail.target_id}
@@ -1300,6 +1322,42 @@ class ReviewService:
         """保存自评草稿。"""
         return {"saved_count": await self._save_self_eval(data)}
 
+    async def upload_self_eval_attachment(
+        self, period_code: str, dept_id: int, contract_target_id: int, file: UploadFile
+    ) -> SelfEvalAttachmentSchema:
+        """只允许为当前身份可编辑的签约指标上传佐证，保存自评时再绑定引用。"""
+        period = await self._get_period(period_code)
+        assert period is not None
+        codes = await self._assert_self_eval_write(dept_id, period.id)
+        contract = await self._signed_contract(dept_id, period.id)
+        record = await self._self_eval_record(period.id, dept_id)
+        if self._self_eval_record_status(contract, record) not in {"self_evaluating", "rejected"}:
+            raise CustomException(msg="当前自评状态不可上传佐证", code=RET.CONFLICT.code)
+        targets = await self._contract_targets(dept_id, period.id)
+        target = next((item for item in targets if item.id == contract_target_id), None)
+        if target is None:
+            raise CustomException(msg="指标不存在或不属于该部门", code=RET.NOT_FOUND.code)
+        types = None if has_admin_privilege(self.auth) else writable_index_types(codes)
+        if types is not None and target.index_type not in types:
+            raise CustomException(msg="无权限上传该指标佐证", code=RET.FORBIDDEN.code)
+        auth = await department_authorization(self.auth, self.db, dept_id, period.id, "self_evaluation")
+        levels = await effective_field_permissions(self.db, auth, OBJECT_SELF_EVALUATION)
+        assert_editable_fields(levels, {"attachments"})
+        status = await self.db.scalar(
+            select(SelfEvalModel.status).where(
+                SelfEvalModel.period_id == period.id,
+                SelfEvalModel.dept_id == dept_id,
+                SelfEvalModel.contract_target_id == contract_target_id,
+                SelfEvalModel.is_deleted.is_(False),
+            )
+        )
+        if status is not None and status not in SELF_EVAL_EDITABLE_STATUSES:
+            raise CustomException(msg="该指标已提交，不可上传佐证", code=RET.CONFLICT.code)
+        uploaded = await FileService.upload_service(base_url=settings.ROOT_PATH.rstrip("/") + "/", file=file)
+        return SelfEvalAttachmentSchema(
+            name=uploaded.origin_name or "", url=uploaded.file_url or "", size=file.size, type=file.content_type,
+        )
+
     async def upload_self_eval(self, data: SelfEvalUploadSchema) -> dict[str, int]:
         """上传：保存当前填报并按角色标记财务/人力BP/辅助编辑维度已上传。"""
         period = await self._get_period(data.period_code)
@@ -1640,7 +1698,10 @@ class ReviewService:
             contract = contract_by_dept.get(group_dept_id)
             version = latest_version.get(contract.id) if contract else None
             score_row = score_by_dept.get(group_dept_id)
-            score_details = _parse_indicator_details(score_row.indicator_details) if score_row is not None else []
+            score_details = (
+                _parse_indicator_details(score_row.indicator_details)
+                if score_row is not None and _has_initial_scores(score_row) else []
+            )
             details_by_target = {detail.target_id: detail for detail in score_details if detail.target_id}
             details_by_name = {detail.name: detail for detail in score_details if detail.name}
             items: list[EvaluationResultItemSchema] = []
@@ -1818,12 +1879,13 @@ class ReviewService:
             if prev is None:
                 prev = existing.get(row.index_name)
             base_score = ZERO if reset_scores or prev is None else prev.base_score
+            attribute = (target.attribute if target is not None else None) or ATTRIBUTE_WEIGHT
             detail = ScoreIndicatorDetailSchema(
                 target_id=row.contract_target_id,
                 index_code=((target.index_snapshot or {}).get("code") if target is not None else None) or (row.index_library_uuid or ""),
                 name=row.index_name,
                 type=row.index_category or (target.index_type if target is not None else ""),
-                attribute=(target.attribute if target is not None else ""),
+                attribute=attribute,
                 annual_target=(target.annual_target if target is not None and target.annual_target else row.annual_target) or "",
                 actual_value=row.actual_value or "",
                 self_comment=row.completion_description or "",
@@ -1834,7 +1896,7 @@ class ReviewService:
                 adjust_score=ZERO,
                 adjust_reason="",
                 initial_comment="" if reset_scores or prev is None else prev.initial_comment,
-                calculated_score=quantize(base_score if (target is not None and target.attribute != ATTRIBUTE_WEIGHT) else base_score * (row.weight or ZERO) / HUNDRED),
+                calculated_score=_initial_item_score(base_score, row.weight or ZERO, attribute),
             )
             details.append(detail)
         if record is None:
@@ -1896,6 +1958,18 @@ class ReviewService:
         for dept_id in dept_ids - existing:
             await self._sync_audit_record(period, dept_id)
 
+    @staticmethod
+    def _recover_self_eval(detail: ScoreIndicatorDetailSchema, row: SelfEvalModel | None) -> None:
+        # 旧版初审打分会把自评字段清空。仅恢复已提交的同一指标，保留快照原值和评分。
+        if row is None or row.status not in {"submitted", "approved"} or detail.actual_value:
+            return
+        detail.actual_value = row.actual_value or ""
+        detail.annual_target = detail.annual_target or row.annual_target or ""
+        detail.self_comment = detail.self_comment or row.completion_description or ""
+        detail.index_code = detail.index_code or row.index_library_uuid or ""
+        if not detail.attachments:
+            detail.attachments = [SelfEvalAttachmentSchema.model_validate(ref) for ref in row.attachments or []]
+
     async def _audit_group(self, record: ScoreReviewModel, period: PeriodModel) -> InitialReviewGroupSchema:
         contract = await self._signed_contract(record.dept_id, period.id)
         auditor = await self.db.get(UserModel, record.auditor_id) if record.auditor_id else None
@@ -1910,15 +1984,17 @@ class ReviewService:
         ).scalars().all()
         self_by_target = {row.contract_target_id: row for row in self_rows if row.contract_target_id}
         self_by_name = {row.index_name: row for row in self_rows if row.contract_target_id is None}
+        scored = _has_initial_scores(record)
         items: list[InitialReviewItemSchema] = []
         total_weight = ZERO
         for detail in _parse_indicator_details(record.indicator_details):
             row = self_by_target.get(detail.target_id) if detail.target_id else None
-            if row is None:
+            if not detail.target_id:
                 row = self_by_name.get(detail.name)
+            self._recover_self_eval(detail, row)
             calculated = detail.calculated_score
             if calculated is None:
-                calculated = quantize(detail.base_score * detail.weight / HUNDRED)
+                calculated = _initial_item_score(detail.base_score, detail.weight, detail.attribute)
             items.append(
                 InitialReviewItemSchema(
                     self_eval_id=row.id if row is not None else None,
@@ -1936,8 +2012,8 @@ class ReviewService:
                     completion_description=detail.self_comment,
                     attachments=detail.attachments,
                     next_quarter_plan=row.next_quarter_plan if row is not None else "",
-                    review_score=detail.base_score,
-                    review_weighted_score=calculated,
+                    review_score=detail.base_score if scored else None,
+                    review_weighted_score=calculated if scored else None,
                     review_note=detail.initial_comment,
                 )
             )
@@ -2053,11 +2129,7 @@ class ReviewService:
                         "base_score": score_item.review_score,
                         "initial_comment": score_item.review_note,
                         "adjust_reason": score_item.review_note,
-                        "calculated_score": quantize(
-                            score_item.review_score
-                            if detail.attribute and detail.attribute != ATTRIBUTE_WEIGHT
-                            else score_item.review_score * detail.weight / HUNDRED
-                        ),
+                        "calculated_score": _initial_item_score(score_item.review_score, detail.weight, detail.attribute),
                         "adjust_score": ZERO,
                     }
                 )
@@ -2247,8 +2319,26 @@ class ReviewService:
     async def _calibration_item(self, row: ScoreReviewModel, period: PeriodModel) -> CalibrationItemSchema:
         contract = await self._signed_contract(row.dept_id, period.id)
         calibrated_by = await self.db.get(UserModel, row.calibrated_by) if row.calibrated_by else None
+        details = _parse_indicator_details(row.indicator_details)
+        missing_ids = [d.target_id for d in details if d.target_id and not d.actual_value]
+        if missing_ids:
+            submitted = await self.db.scalars(
+                select(SelfEvalModel).where(
+                    SelfEvalModel.period_id == period.id,
+                    SelfEvalModel.dept_id == row.dept_id,
+                    SelfEvalModel.contract_target_id.in_(missing_ids),
+                    SelfEvalModel.status == "approved",
+                    SelfEvalModel.is_deleted.is_(False),
+                )
+            )
+            by_target = {item.contract_target_id: item for item in submitted}
+            for detail in details:
+                self._recover_self_eval(detail, by_target.get(detail.target_id))
         indicators = [
             CalibrationIndicatorSchema(
+                contract_target_id=detail.target_id,
+                completion_description=detail.self_comment,
+                attachments=detail.attachments,
                 index_code=detail.index_code,
                 index_name=detail.name,
                 index_category=detail.type,
@@ -2257,10 +2347,10 @@ class ReviewService:
                 initial_item_score=detail.base_score,
                 calculated_score=detail.calculated_score
                 if detail.calculated_score is not None
-                else quantize(detail.base_score * detail.weight / HUNDRED),
+                else _initial_item_score(detail.base_score, detail.weight, detail.attribute),
                 initial_comment=detail.initial_comment,
             )
-            for detail in _parse_indicator_details(row.indicator_details)
+            for detail in details
         ]
         return CalibrationItemSchema(
             id=row.id,
@@ -3843,7 +3933,7 @@ class SummaryService:
 
     async def page(self, page_no: int, page_size: int, search) -> PageResultSchema[SummaryItemSchema]:
         """绩效汇总分页列表。"""
-        await self._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限查看绩效汇总")
+        codes = await self._ensure_roles(SUMMARY_VIEW_ROLES, msg="无权限查看绩效汇总")
         period = await self._get_period(search.period_code)
         stmt = self._summary_stmt(period.id, search)
         total = (await self.db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
@@ -3862,12 +3952,26 @@ class SummaryService:
         ).scalars().all()
         name_map = await self._reviewer_name_map(rows)
         levels = await effective_field_permissions(self.db, self.auth, OBJECT_PERF_SUMMARY)
+        rule = await self._load_rule(period.id)
+        if self.auth.role_permissions is not None:
+            # 查询与校准可能来自不同角色，编辑能力按校准接口实际授权计算。
+            allowed = self.auth.roles_granting("module_perf:review:calibrate")
+            codes = await get_user_role_codes(self.auth.model_copy(update={"allowed_role_codes": allowed}), self.db)
+        admin = has_admin_privilege(self.auth)
+        items = []
+        for row in rows:
+            item = self._summary_out(row, period.period_code, name_map, levels)
+            item.calculation_issues = self._calculation_issues(row, rule)
+            editable = item.evaluated and row.status not in {"calibrated", "archived"} and not item.calculation_issues
+            item.can_edit_coo = editable and (admin or (ROLE_COO in codes and ROLE_CEO not in codes))
+            item.can_edit_ceo = editable and (admin or (ROLE_CEO in codes and ROLE_COO not in codes))
+            items.append(item)
         return PageResultSchema(
             page_no=page_no,
             page_size=page_size,
             total=total,
             has_next=page_no * page_size < total,
-            items=[self._summary_out(row, period.period_code, name_map, levels) for row in rows],
+            items=items,
         )
 
     def _summary_out(
@@ -3941,7 +4045,7 @@ class SummaryService:
         """按组织类型取规则值：精确匹配 → `其他` → `*`；都没有表示未配置。"""
         if not isinstance(mapping, dict):
             return None
-        for key in (org_type, "其他", "*"):
+        for key in (*_org_type_variants((org_type or "").strip()), "其他", "*"):
             value = mapping.get(key)
             if value not in (None, ""):
                 return to_decimal(value)
@@ -4205,8 +4309,8 @@ class SummaryService:
             for item in group:
                 item["group_avg"] = group_avg
                 existing = item["existing"]
-                if rule is not None and rule.leveling_mode == "group_average_ratio" and group_avg > 0:
-                    item["leveling"] = quantize(item["comprehensive"] / group_avg, Q4)
+                if rule is not None and rule.leveling_mode == "group_average_ratio":
+                    item["leveling"] = quantize(item["comprehensive"] / group_avg, Q4) if group_avg > 0 else None
                 else:
                     item["leveling"] = existing.performance_leveling if existing is not None else None
                 leveling = item["leveling"]
@@ -4350,25 +4454,62 @@ class SummaryService:
             raise CustomException(msg="当前身份无权访问该周期", code=RET.FORBIDDEN.code)
         return row[0], row[1]
 
+    def _calculation_issues(self, row: PerfSummaryModel, rule: PerfSummaryRuleModel | None) -> list[str]:
+        """校验原始汇总行，字段脱敏或分数为零均不代表规则缺失。"""
+        if row.status in {"not_evaluated", "pending_evaluation", "archived", "calibrated"}:
+            return []
+        if rule is None or _summary_rule_weight_total(rule) <= ZERO:
+            return ["weights"]
+        issues = []
+        if row.performance_leveling is None:
+            issues.append("leveling" if rule.leveling_mode == "manual" else "groupAverage")
+        if self._by_org_rule(rule.acceleration_json, row.org_type) is None:
+            issues.append("acceleration")
+        if rule.coo_final_mode == "manual" and row.coo_final_score is None and row.coo_final_adjusted is None:
+            issues.append("cooFinal")
+        derived = (row.accelerated_score, row.emt_calibrated_score, row.coo_total_score, row.final_score)
+        if not issues and (
+            row.status == "rule_missing"
+            or any(value is None for value in derived)
+            or (rule.coo_final_mode == "delta_from_contract" and row.coo_final_score is None)
+        ):
+            issues.append("recalculate")
+        return issues
+
+    def _require_calculation(self, rows: Iterable[PerfSummaryModel], rule: PerfSummaryRuleModel | None) -> None:
+        labels = {
+            "weights": "绩效计算规则或综合权重", "leveling": "手工拉平系数",
+            "groupAverage": "正数组均值或最新拉平结果", "acceleration": "组织类型加速系数",
+            "cooFinal": "COO 人工最终分或自动计算口径", "recalculate": "按当前规则重算的结果",
+        }
+        for row in rows:
+            issues = self._calculation_issues(row, rule)
+            if issues:
+                missing = "、".join(labels[key] for key in issues)
+                raise CustomException(msg=f"{row.dept_name} 缺少{missing}，请补齐后重算", code=RET.PARAMERR.code)
+
     def _derive_row(self, row: PerfSummaryModel, rule: PerfSummaryRuleModel | None, group_avg: Decimal | None) -> None:
         """按规则重算单行派生字段（拉平 → 加速 → COO 校准 → 最终）。
 
         规则缺失或口径未配置时，派生字段留空而不是落一个编造值。
         """
-        if rule is not None and rule.leveling_mode == "group_average_ratio" and group_avg and group_avg > 0:
-            row.performance_leveling = quantize(row.comprehensive_score / group_avg, Q4)
+        if rule is not None and rule.leveling_mode == "group_average_ratio":
+            row.performance_leveling = quantize(row.comprehensive_score / group_avg, Q4) if group_avg and group_avg > 0 else None
         factor = self._by_org_rule(rule.acceleration_json, row.org_type) if rule is not None else None
         leveling = row.performance_leveling
+        # 合约分已包含 EMT 的百分制调分，②只记录额外的系数调整，不能重复叠加。
+        row.emt_calibrated_score = row.emt_adjust
         if leveling is None or factor is None:
             row.accelerated_score = None
-            row.emt_calibrated_score = None
+            if rule is None or rule.coo_final_mode == "delta_from_contract":
+                row.coo_final_score = None
+            row.org_direct_score = None
             row.coo_total_score = None
             row.coo_capped_score = None
             row.coo_capped = False
             row.final_score = None
             return
         row.accelerated_score = quantize(leveling * factor, Q4)
-        row.emt_calibrated_score = row.emt_adjust
         total = row.accelerated_score + row.emt_adjust + row.team_adjust + row.ai_adjust
         cap = self._by_org_rule(rule.cap_json, row.org_type) if rule is not None else None
         row.coo_capped = cap is not None and total > cap
@@ -4424,16 +4565,17 @@ class SummaryService:
         row, period_code = await self._get_summary_row(id)
         await self._lock_period(row.period_id)
         await self.db.refresh(row)
+        rule = await self._load_rule(row.period_id)
+        self._require_calculation([row], rule)
         if row.status not in EVALUATED_SUMMARY_STATUSES:
             raise CustomException(msg="未完成评价，不能校准", code=RET.PARAMERR.code)
         # finalScore 是系统派生的只读结果。输入项由下方角色白名单限制。
         if (row.special_note or "") != data.special_note:
             assert_editable_fields(levels, {"specialNote"})
-        if row.status == "archived":
-            raise CustomException(msg="已存档记录不可校准", code=RET.PARAMERR.code)
-        rule = await self._load_rule(row.period_id)
+        if row.status in {"archived", "calibrated"}:
+            raise CustomException(msg="已归档或历史核定记录不可校准", code=RET.PARAMERR.code)
         codes = await self._role_codes()
-        is_admin = has_admin_privilege(self.auth) or ROLE_PRESIDENT_OFFICE_OPS in codes
+        is_admin = has_admin_privilege(self.auth)
         is_coo = ROLE_COO in codes
         is_ceo = ROLE_CEO in codes
         if not is_admin:
@@ -4559,11 +4701,9 @@ class SummaryService:
         rule = await self._load_rule(period.id)
         if rule is None:
             raise CustomException(msg="绩效计算规则未配置，无法执行 COO 核定", code=RET.PARAMERR.code)
-        rows = [
-            row
-            for row in await self._summary_rows(period.id, None)
-            if row.status in EVALUATED_SUMMARY_STATUSES and row.status != "archived"
-        ]
+        period_rows = await self._summary_rows(period.id, None)
+        self._require_calculation(period_rows, rule)
+        rows = [row for row in period_rows if row.status in EVALUATED_SUMMARY_STATUSES and row.status != "archived"]
         if not rows:
             raise CustomException(msg="当前周期没有可核定的绩效汇总记录", code=RET.NOT_FOUND.code)
 
@@ -4615,11 +4755,9 @@ class SummaryService:
         period = await self._get_period(data.period_code)
         await self._lock_period(period.id)
         rule = await self._load_rule(period.id)
-        rows = [
-            row
-            for row in await self._summary_rows(period.id, None)
-            if row.status in EVALUATED_SUMMARY_STATUSES and row.status != "archived"
-        ]
+        period_rows = await self._summary_rows(period.id, None)
+        self._require_calculation(period_rows, rule)
+        rows = [row for row in period_rows if row.status in EVALUATED_SUMMARY_STATUSES and row.status != "archived"]
         if not rows:
             raise CustomException(msg="当前周期没有可核定的绩效汇总记录", code=RET.PARAMERR.code)
         item_map = {item.id: item for item in data.items}
@@ -4773,6 +4911,7 @@ class SummaryService:
             raise CustomException(msg="仍有双签部门未生成绩效汇总，不能存档", code=RET.PARAMERR.code)
         if not rows and not archived_ids:
             raise CustomException(msg="当前周期没有可归档的绩效结果", code=RET.PARAMERR.code)
+        self._require_calculation(rows, await self._load_rule(period.id))
         unfinished = [
             row.dept_name
             for row in rows

@@ -449,3 +449,82 @@ async def test_inbox_projects_initial_review_todo_for_ops(db, auths) -> None:
     assert summary["业务类型"] == "initial_review"
     assert summary["当前节点"] == "总裁办运营初审"
     assert summary["当前轮次"] == "第 1 轮"
+
+
+async def test_submitted_evidence_survives_initial_and_calibration(db, auths):
+    from app.modules.perf.contract.model import ContractVersionModel
+
+    await _seed(db)
+    await _seed_reviewers(db)
+    version = (await db.scalars(select(ContractVersionModel))).one()
+    targets = version.snapshot["targets"]
+    fourth = {**targets[0], "id": 104, "seq": 4, "uuid": "t-104", "index_library_uuid": "u-4", "annual_target": "第四项目标"}
+    version.snapshot = {**version.snapshot, "targets": [*targets, fourth]}
+    await db.flush()
+    attachment = {"name": "佐证.png", "url": "/static/upload/file/proof.png"}
+    items = [
+        _item(i, actual_value=f"完成值{i}", completion_description=f"自评{i}", attachments=[attachment] if i == 104 else [])
+        for i in (104, 102, 101, 103)
+    ]
+    for role, index in (("finance", 3), ("hrbp", 1)):
+        await ReviewService(auths[role], db).upload_self_eval(SelfEvalUploadSchema(
+            period_code="TEST-H2", dept_id=11, upload_type=role, items=[items[index]],
+        ))
+    await ReviewService(auths["head"], db).submit_self_eval(SelfEvalBatchSaveSchema(
+        period_code="TEST-H2", dept_id=11, items=items,
+    ))
+    ops = ReviewService(auths["ops"], db)
+
+    def check(rows):
+        by_id = {item.contract_target_id: item for item in rows}
+        assert set(by_id) == {101, 102, 103, 104}
+        for target in version.snapshot["targets"]:
+            item = by_id[target["id"]]
+            assert item.annual_target == target["annual_target"]
+            assert item.actual_value == f"完成值{target['id']}"
+            assert item.completion_description == f"自评{target['id']}"
+        assert by_id[104].attachments[0].name == "佐证.png"
+        assert not by_id[101].attachments
+
+    check((await ops.list_initial_review("TEST-H2"))[0].items)
+    await ops.approve_initial_review(InitialReviewApproveSchema(
+        period_code="TEST-H2", dept_id=11, scores=[*SCORES, {"contract_target_id": 104, "review_score": 80}],
+    ))
+    record = (await db.scalars(select(ScoreReviewModel))).one()
+    await ops.submit_initial_calibration(InitialReviewSubmitCalibrationSchema(period_code="TEST-H2", audit_ids=[record.id]))
+    emt = ReviewService(_auth(6, "分管EMT", "emt"), db)
+    check((await emt.list_calibrations("TEST-H2"))[0].indicators)
+    # 旧版打分回写的空快照也能读取原自评，同名指标按 ID 区分。
+    record.indicator_details = [
+        {**d, "actual_value": "", "annual_target": "", "self_comment": "", "attachments": []}
+        for d in record.indicator_details
+    ]
+    await db.flush()
+    check((await ops.list_initial_review("TEST-H2"))[0].items)
+    check((await emt.list_calibrations("TEST-H2"))[0].indicators)
+    assert all(not d["actual_value"] for d in record.indicator_details)
+
+
+async def test_initial_score_is_blank_until_approved_and_explicit_zero_survives(db, auths):
+    await _submitted(db, auths)
+    ops = ReviewService(auths["ops"], db)
+    pending = (await ops.list_initial_review("TEST-H2"))[0]
+    assert len(pending.items) == 3
+    assert all(item.review_score is None and item.review_weighted_score is None for item in pending.items)
+    with pytest.raises(ValueError, match="review_score"):
+        InitialReviewApproveSchema(
+            period_code="TEST-H2", dept_id=11, scores=[{**SCORES[0], "review_score": None}, *SCORES[1:]],
+        )
+    await ops.approve_initial_review(InitialReviewApproveSchema(
+        period_code="TEST-H2", dept_id=11, scores=[{**SCORES[0], "review_score": 0}, *SCORES[1:]],
+    ))
+    passed = (await ops.list_initial_review("TEST-H2"))[0]
+    assert [(item.review_score, item.review_weighted_score) for item in passed.items] == [(0, 0), (80, 24), (100, 30)]
+
+
+@pytest.mark.parametrize(("attribute", "expected"), [("", 32), ("权重指标", 32), ("红黑榜", 80), ("底限型指标", 80)])
+def test_initial_scoring_applies_weight_only_to_weighted_items(attribute, expected):
+    record = ScoreReviewModel(indicator_details=[{"target_id": 101, "weight": 40, "attribute": attribute}])
+    data = InitialReviewApproveSchema(period_code="TEST-H2", dept_id=11, scores=[{"contract_target_id": 101, "review_score": 80}])
+    details = ReviewService._apply_audit_scores(record, data.scores, "")
+    assert details[0].calculated_score == record.final_score == expected

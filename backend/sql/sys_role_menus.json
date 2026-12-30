@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "role_code": "president_office_ops",
+    "permission": "module_system:user:query"
+  }
+]

@@ -333,7 +333,9 @@
                   <td>
                     <ElButton
                       link
-                      :type="row.attachments?.length ? 'primary' : 'danger'"
+                      :type="
+                        row.attachments?.length || row.completion_description ? 'primary' : 'danger'
+                      "
                       size="small"
                       @click="openProof(row)"
                     >
@@ -342,7 +344,9 @@
                           ? t("module_perf.initialReview.proofCount", {
                               count: row.attachments.length,
                             })
-                          : t("module_perf.initialReview.proofMissingShort")
+                          : row.completion_description
+                            ? t("module_perf.initialReview.proofNote")
+                            : t("module_perf.initialReview.proofMissingShort")
                       }}
                     </ElButton>
                   </td>
@@ -350,7 +354,7 @@
                     <ElInputNumber
                       v-model="row.review_score"
                       :disabled="!canScore || !fieldEditable('initialScore')"
-                      :min="row.attribute === '权重指标' ? 0 : -100"
+                      :min="isWeighted(row) ? 0 : -100"
                       :max="150"
                       :step="0.5"
                       :precision="1"
@@ -376,7 +380,7 @@
                     </div>
                     <div v-else>
                       <strong :class="(itemScore(row) ?? 0) < 0 ? 'text-danger' : 'text-primary'">
-                        {{ (itemScore(row) ?? 0) > 0 && row.attribute !== "权重指标" ? "+" : ""
+                        {{ (itemScore(row) ?? 0) > 0 && !isWeighted(row) ? "+" : ""
                         }}{{ formatScore(itemScore(row)) }}
                         {{ t("module_perf.initialReview.scoreUnit") }}
                       </strong>
@@ -517,6 +521,9 @@
           <ElDescriptionsItem :label="t('module_perf.initialReview.col.index')">
             {{ selectedItem.index_name }}
           </ElDescriptionsItem>
+          <ElDescriptionsItem :label="t('module_perf.initialReview.col.target')" :span="2">
+            {{ selectedItem.annual_target || "—" }}
+          </ElDescriptionsItem>
           <ElDescriptionsItem :label="t('module_perf.initialReview.col.actual')" :span="2">
             {{ selectedItem.actual_value || "—" }}
           </ElDescriptionsItem>
@@ -612,6 +619,7 @@ import { ElMessage } from "element-plus";
 import PerfReviewAPI, {
   type PerfInitialReviewGroup,
   type PerfInitialReviewItem,
+  type PerfInitialReviewPayload,
   type PerfInitialReviewStats,
   type PerfSelfEvalHistory,
   type InitialReviewStatus,
@@ -783,9 +791,12 @@ function formatScore(value?: number | null) {
   return Number.isFinite(num) ? num.toFixed(1) : "0.0";
 }
 
+function isWeighted(item: PerfInitialReviewItem) {
+  return !item.attribute || item.attribute === "权重指标";
+}
+
 function weightLabel(item: PerfInitialReviewItem) {
-  if (item.attribute && item.attribute !== "权重指标")
-    return t("module_perf.initialReview.noWeight");
+  if (!isWeighted(item)) return t("module_perf.initialReview.noWeight");
   if (Number(item.weight ?? 0) <= 0) return t("module_perf.initialReview.noWeight");
   return `${formatScore(item.weight)}%`;
 }
@@ -794,18 +805,18 @@ function itemScore(item: PerfInitialReviewItem): number | null {
   if (item.review_score == null) return null;
   const score = Number(item.review_score);
   if (!Number.isFinite(score)) return null;
-  if (item.attribute && item.attribute !== "权重指标") return Number(score.toFixed(2));
+  if (!isWeighted(item)) return Number(score.toFixed(2));
   return Number(((score * Number(item.weight ?? 0)) / 100).toFixed(2));
 }
 
 function formulaHint(item: PerfInitialReviewItem) {
-  return item.attribute === "权重指标"
+  return isWeighted(item)
     ? t("module_perf.initialReview.formulaWeight", { weight: formatScore(item.weight) })
     : t("module_perf.initialReview.formulaDirect");
 }
 
 function scorePlaceholder(item: PerfInitialReviewItem) {
-  if (item.attribute === "权重指标") return "0~150";
+  if (isWeighted(item)) return "0~150";
   if (item.attribute === "底限型指标") return t("module_perf.initialReview.placeholderBaseline");
   return t("module_perf.initialReview.placeholderAdjust");
 }
@@ -904,12 +915,25 @@ async function loadAll() {
   await Promise.all([loadList(), loadStats()]);
 }
 
-function assertAllScored(group: PerfInitialReviewGroup) {
-  const missing = group.items.filter((item) => itemScore(item) === null);
-  if (!missing.length) return true;
+function collectScores(group: PerfInitialReviewGroup) {
+  const scores: PerfInitialReviewPayload["scores"] = [];
+  const missing: string[] = [];
+  for (const item of group.items) {
+    if (item.review_score == null || itemScore(item) === null) {
+      missing.push(item.index_code || item.index_name);
+      continue;
+    }
+    scores.push({
+      contract_target_id: item.contract_target_id,
+      index_name: item.index_name,
+      review_score: Number(item.review_score),
+      review_note: item.review_note,
+    });
+  }
+  if (!missing.length && scores.length) return scores;
   ElMessage.warning(
     t("module_perf.initialReview.scoreMissingBlock", {
-      codes: missing.map((item) => item.index_code || item.index_name).join("、"),
+      codes: missing.join("、"),
     })
   );
   return false;
@@ -918,7 +942,8 @@ function assertAllScored(group: PerfInitialReviewGroup) {
 async function handleApprove() {
   const group = activeGroup.value;
   if (!group || approving.value) return;
-  if (!assertAllScored(group)) return;
+  const scores = collectScores(group);
+  if (!scores) return;
   try {
     await confirmAction(t("module_perf.initialReview.approveConfirm", { dept: group.dept_name }));
   } catch {
@@ -930,12 +955,7 @@ async function handleApprove() {
       dept_id: group.dept_id,
       period_code: group.period_code,
       audit_comment: auditComment.value,
-      scores: group.items.map((item) => ({
-        contract_target_id: item.contract_target_id,
-        index_name: item.index_name,
-        review_score: Number(item.review_score ?? 0),
-        review_note: item.review_note,
-      })),
+      scores,
     });
     ElMessage.success(t("module_perf.initialReview.approveSuccess"));
     await loadAll();
@@ -966,17 +986,13 @@ async function handleReject() {
 async function handleSaveModify() {
   const group = activeGroup.value;
   if (!group?.audit_id || saving.value) return;
-  if (!assertAllScored(group)) return;
+  const scores = collectScores(group);
+  if (!scores) return;
   saving.value = true;
   try {
     await PerfReviewAPI.updateInitialReview(group.audit_id, {
       audit_comment: auditComment.value,
-      scores: group.items.map((item) => ({
-        contract_target_id: item.contract_target_id,
-        index_name: item.index_name,
-        review_score: Number(item.review_score ?? 0),
-        review_note: item.review_note,
-      })),
+      scores,
     });
     ElMessage.success(t("module_perf.initialReview.modifySuccess"));
     modifyMode.value = false;

@@ -210,13 +210,17 @@
                   <th>{{ t("module_perf.scoreReview.detailCol.type") }}</th>
                   <th>{{ t("module_perf.scoreReview.detailCol.target") }}</th>
                   <th>{{ t("module_perf.scoreReview.detailCol.actual") }}</th>
+                  <th>{{ t("module_perf.initialReview.proofNote") }}</th>
                   <th class="num">{{ t("module_perf.scoreReview.detailCol.initialItem") }}</th>
                   <th class="num">{{ t("module_perf.scoreReview.detailCol.calculated") }}</th>
                   <th>{{ t("module_perf.scoreReview.detailCol.comment") }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in activeItem.indicators" :key="item.index_code ?? item.index_name">
+                <tr
+                  v-for="item in activeItem.indicators"
+                  :key="item.contract_target_id ?? (item.index_code || item.index_name)"
+                >
                   <td>
                     <strong>{{ item.index_code || "—" }}</strong>
                   </td>
@@ -229,6 +233,19 @@
                   <td>{{ item.annual_target || "—" }}</td>
                   <td>
                     <strong>{{ item.actual_value || "—" }}</strong>
+                  </td>
+                  <td class="self-proof">
+                    {{ item.completion_description || "—" }}
+                    <div v-for="(file, index) in item.attachments" :key="index">
+                      <ElLink
+                        type="primary"
+                        :href="file.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {{ file.name }}
+                      </ElLink>
+                    </div>
                   </td>
                   <td class="num">{{ formatScore(item.initial_item_score) }}</td>
                   <td class="num">
@@ -608,6 +625,12 @@ tbody tr.row-active td {
   margin: 12px 0 8px;
   font-size: var(--font-size-data);
   font-weight: 600;
+}
+
+.detail-table-wrap .self-proof {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .detail-table-wrap {

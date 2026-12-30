@@ -353,3 +353,53 @@ async def test_review_scores_history_reject_and_result_contract(db, auths) -> No
     assert dept.total_weight == Decimal("100.00")
     assert dept.final_score == Decimal("90.00")  # (90×40 + 80×30 + 100×30) / 100
     assert dept.score_review is not None and dept.score_review.status == "pending_emt"
+
+
+@pytest.mark.parametrize("filename", ["evidence.png", "乙方自评佐证.png"])
+async def test_self_eval_attachment_storage_and_scope(db, auths, tmp_path, monkeypatch, filename, test_client):
+    from io import BytesIO
+
+    from fastapi import UploadFile
+    from httpx import ASGITransport, AsyncClient
+    from starlette.datastructures import Headers
+
+    from app.config.setting import settings
+    from app.core.dependencies import db_getter, get_current_user
+    from app.modules.perf.review.schema import SelfEvalAttachmentSchema
+
+    await _seed(db)
+    monkeypatch.chdir(tmp_path)
+    content = b"\x89PNG\r\n\x1a\n"
+    file = UploadFile(BytesIO(content), filename=filename, size=len(content), headers=Headers({"content-type": "image/png"}))
+    head = ReviewService(auths["head"], db)
+    with pytest.raises(CustomException):
+        await head.upload_self_eval_attachment("TEST-H2", 11, 999, file)
+    with pytest.raises(CustomException):
+        await ReviewService(auths["finance"], db).upload_self_eval_attachment("TEST-H2", 11, 101, file)
+    assert not list(tmp_path.rglob("*.png"))
+    app = test_client.app
+    auth = auths["head"].model_copy(update={"permissions": ["module_perf:review:save"]})
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: auth)
+    monkeypatch.setitem(app.dependency_overrides, db_getter, lambda: db)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        response = await client.post(
+            "/perf/review/self-evaluation/attachment",
+            data={"period_code": "TEST-H2", "dept_id": 11, "contract_target_id": 101},
+            files={"file": (filename, content, "image/png")},
+        )
+    assert response.status_code == 200
+    ref = SelfEvalAttachmentSchema.model_validate(response.json()["data"])
+    assert ref.name == filename and ref.size == len(content) and ref.type == "image/png"
+    assert ref.url.startswith(f"{settings.ROOT_PATH}/static/upload/file/")
+    assert (tmp_path / ref.url.removeprefix(settings.ROOT_PATH + "/")).read_bytes() == content
+    await head.save_self_eval(SelfEvalBatchSaveSchema(
+        period_code="TEST-H2", dept_id=11, items=[_item(101, attachments=[ref])],
+    ))
+    listing = await head.list_self_eval("TEST-H2", 11)
+    assert next(i for g in listing.groups for i in g.items if i.contract_target_id == 101).attachments == [ref]
+
+    row = await db.scalar(select(SelfEvalModel).where(SelfEvalModel.contract_target_id == 101))
+    row.status = "submitted"
+    await db.flush()
+    with pytest.raises(CustomException, match="已提交"):
+        await head.upload_self_eval_attachment("TEST-H2", 11, 101, file)

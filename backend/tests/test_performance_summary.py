@@ -35,7 +35,7 @@ from app.modules.perf.review.model import (
     ScoreReviewModel,
     SelfEvalModel,
 )
-from app.modules.perf.review.schema import SummaryCalibrateSchema, SummaryCeoReviewSchema
+from app.modules.perf.review.schema import SummaryCalibrateSchema, SummaryCeoReviewSchema, SummaryQueryParam
 from app.modules.perf.review.service import SummaryService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
@@ -410,7 +410,8 @@ async def test_period_overview_lists_progress_and_versions(db):
     assert by_code["26H2"].latest_version is None
 
 
-async def test_live_summary_updates_and_scoped_archive(db, super_auth):
+@pytest.mark.parametrize("delta", [0, 2])
+async def test_live_summary_updates_and_scoped_archive(db, super_auth, delta):
     """单部门完成评价，未签约占位行不影响双签；归档快照应为最新版本。"""
     from app.core.exceptions import CustomException
     from app.modules.perf.org.model import FieldPermissionModel
@@ -429,23 +430,38 @@ async def test_live_summary_updates_and_scoped_archive(db, super_auth):
     score.audit_status = "submitted_calibration"
     (await db.get(ScoreReviewModel, 2)).is_deleted = True
     review = ReviewService(super_auth, db)
-    await review.update_calibration(1, CalibrationUpdateSchema(calibration_delta=2, calibration_note="调分"))
+    await review.update_calibration(1, CalibrationUpdateSchema(calibration_delta=delta, calibration_note="调分"))
     await review.submit_calibration(1)
     row = await db.scalar(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 11))
-    assert row.contract_final_score == Decimal("92")
+    assert row.contract_final_score == Decimal("90") + delta
+    assert row.accelerated_score == Decimal("1.02")
+    assert row.emt_calibrated_score == 0
+    assert row.coo_total_score == row.final_score == Decimal("1.02")
+    assert row.coo_final_score == Decimal("90") + delta
     await review.save_presentation_score(PresentationSaveSchema(
         period_code="26H1", dept_id=11, goal_trimmed_score=90, team_trimmed_score=80, ai_trimmed_score=85,
     ))
     assert row.overall_avg_score == Decimal("85")
     coo = SummaryService(AuthSchema(user=CoreUserSchema(id=10, name="COO")), db)
     ceo = SummaryService(AuthSchema(user=CoreUserSchema(id=11, name="CEO")), db)
-    await coo.calibrate(row.id, SummaryCalibrateSchema(pbc_proposed="A"))
+    query = SummaryQueryParam(period_code="26H1", only_evaluated=True)
+    coo_item = (await coo.page(1, 10, query)).items[0]
+    ceo_item = (await ceo.page(1, 10, query)).items[0]
+    assert coo_item.can_edit_coo and not coo_item.can_edit_ceo
+    assert ceo_item.can_edit_ceo and not ceo_item.can_edit_coo
+    await coo.calibrate(row.id, SummaryCalibrateSchema(team_adjust=0, ai_adjust=0, pbc_proposed="B+"))
+    assert row.coo_final_score == Decimal("90") + delta
+    assert row.final_score == row.coo_total_score == Decimal("1.02")
+    with pytest.raises(CustomException):
+        await ceo.calibrate(row.id, SummaryCalibrateSchema(pbc_proposed="C"))
     with pytest.raises(CustomException):
         await coo.calibrate(row.id, SummaryCalibrateSchema(pbc_adjust="S"))
     await ceo.calibrate(row.id, SummaryCalibrateSchema(pbc_adjust="A"))
     await coo.coo_review("26H1")
     await ceo.ceo_review(SummaryCeoReviewSchema(period_code="26H1"))
     assert row.status == "archived" and row.snapshot_version == 3
+    assert row.pbc_proposed == "B+" and row.pbc_adjust == row.pbc_grade == "A"
+    assert not (await ceo.page(1, 10, query)).items[0].can_edit_ceo
     assert (await db.scalar(select(PerfSummaryModel).where(PerfSummaryModel.dept_id == 12))).status == "not_evaluated"
     history = await PerformanceService(super_auth, db).history("26H1")
     assert [v.kind for v in history.versions] == ["archived", "ceo_reviewed", "coo_reviewed"]
@@ -479,3 +495,36 @@ async def test_summary_export_writes_period_audit(db, super_auth):
     assert sheet.max_row == 3
     audit = await db.scalar(select(AuditLogModel).where(AuditLogModel.target_name == "26H1 绩效汇总导出"))
     assert audit.target_type == "period" and audit.target_id == "1"
+
+
+async def test_summary_missing_factor_blocks_both_signatures_until_recalculation(db, super_auth):
+    from app.core.exceptions import CustomException
+
+    await _seed(db)
+    for uid, code in [(10, "coo"), (11, "ceo")]:
+        _role_user(db, user_id=uid, role_code=code, duty_code=code)
+    rule = await db.scalar(select(PerfSummaryRuleModel))
+    rule.acceleration_json = {}
+    await db.flush()
+    service = SummaryService(super_auth, db)
+    await service.recalculate("26H1")
+    coo = SummaryService(AuthSchema(user=CoreUserSchema(id=10)), db)
+    ceo = SummaryService(AuthSchema(user=CoreUserSchema(id=11)), db)
+    query = SummaryQueryParam(period_code="26H1", only_evaluated=True)
+    item = (await coo.page(1, 10, query)).items[0]
+    assert item.calculation_issues == ["acceleration"]
+    assert item.emt_calibrated_score == 0 and item.coo_total_score is None and not item.can_edit_coo
+    with pytest.raises(CustomException, match="加速系数"):
+        await coo.coo_review("26H1")
+    with pytest.raises(CustomException, match="加速系数"):
+        await ceo.ceo_review(SummaryCeoReviewSchema(period_code="26H1"))
+    rule.acceleration_json = {"一级部门": "1"}
+    await db.flush()
+    await service.recalculate("26H1")
+    assert (await coo.page(1, 10, query)).items[0].can_edit_coo
+
+
+def test_summary_rule_matches_historical_org_type_before_fallback():
+    mapping = {"有战略指标-非经营体": "1.02", "其他": "1.1"}
+    assert SummaryService._by_org_rule(mapping, "非经营体-有战略指标") == Decimal("1.02")
+    assert SummaryService._by_org_rule({"*": "0"}, "经营体") == 0

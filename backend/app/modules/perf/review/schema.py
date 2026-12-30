@@ -272,8 +272,8 @@ class InitialReviewItemSchema(BaseModel):
     completion_description: str = Field(default="", description="佐证材料与自评说明")
     attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="佐证附件")
     next_quarter_plan: str = Field(default="", description="下季度改进计划")
-    review_score: Decimal = Field(default=Decimal("0"), description="单项初审得分（未打分为 0）")
-    review_weighted_score: Decimal = Field(default=Decimal("0"), description="自动计算得分")
+    review_score: Decimal | None = Field(default=None, description="单项初审得分，未打分为空")
+    review_weighted_score: Decimal | None = Field(default=None, description="自动计算得分，未打分为空")
     review_note: str = Field(default="", description="初审情况说明")
 
 
@@ -333,6 +333,9 @@ class InitialReviewSubmitCalibrationSchema(BaseModel):
 class CalibrationIndicatorSchema(BaseModel):
     """校准右侧指标明细（只读）。"""
 
+    contract_target_id: int | None = Field(default=None, description="合约指标明细ID")
+    completion_description: str = Field(default="", description="自评说明")
+    attachments: list[SelfEvalAttachmentSchema] = Field(default_factory=list, description="佐证附件")
     index_code: str = Field(default="", description="指标编号")
     index_name: str = Field(default="", description="指标名称")
     index_category: str = Field(default="", description="指标类型")
@@ -707,6 +710,10 @@ class SummaryQueryParam(BaseModel):
 
 class SummaryItemSchema(BaseSchema):
     """绩效汇总行。"""
+
+    calculation_issues: list[str] = Field(default_factory=list, description="阻止本周期签批的计算缺项")
+    can_edit_coo: bool = Field(default=False, description="允许校准及拟定 PBC")
+    can_edit_ceo: bool = Field(default=False, description="允许终审 PBC")
 
     period_id: int = Field(description="周期ID")
     period_code: str = Field(default="", description="周期编码")

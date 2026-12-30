@@ -234,8 +234,8 @@ export interface PerfInitialReviewItem {
   completion_description: string;
   attachments?: PerfSelfEvalAttachment[];
   next_quarter_plan: string;
-  review_score: number;
-  review_weighted_score?: number;
+  review_score: number | null;
+  review_weighted_score?: number | null;
   review_note: string;
 }
 
@@ -334,6 +334,9 @@ export interface PerfScoreReviewItem extends BaseType {
 
 /** 校准右侧指标明细 */
 export interface PerfCalibrationIndicator {
+  contract_target_id?: number | null;
+  completion_description: string;
+  attachments: PerfSelfEvalAttachment[];
   index_code: string;
   index_name: string;
   index_category: string;
@@ -593,6 +596,9 @@ export interface PerfCrossReviewPayload {
 
 /** 绩效汇总行：0-100 分与 1.0~1.15 系数两种尺度并存，禁止混算 */
 export interface PerfSummaryItem extends BaseType {
+  calculation_issues?: string[];
+  can_edit_coo?: boolean;
+  can_edit_ceo?: boolean;
   period_id?: number;
   period_code?: string;
   dept_id?: number;
@@ -768,6 +774,21 @@ const PerfReviewAPI = {
       url: `${API_PATH}/self-evaluation/history`,
       method: "get",
       params: query,
+    });
+  },
+
+  uploadSelfEvaluationAttachment(period: string, deptId: number, targetId: number, file: File) {
+    const data = new FormData();
+    data.append("period_code", period);
+    data.append("dept_id", String(deptId));
+    data.append("contract_target_id", String(targetId));
+    data.append("file", file);
+    return request<ApiResponse<PerfSelfEvalAttachment>>({
+      ...pageFeedback,
+      url: `${API_PATH}/self-evaluation/attachment`,
+      method: "post",
+      headers: { "Content-Type": "multipart/form-data" },
+      data,
     });
   },
 

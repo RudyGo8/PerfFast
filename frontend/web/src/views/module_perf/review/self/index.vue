@@ -431,11 +431,9 @@ defineOptions({
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
-import type { AxiosResponse } from "axios";
 import { ArrowDown, Document } from "@element-plus/icons-vue";
 import type { UploadRequestOptions } from "element-plus";
 import { ElMessage } from "element-plus";
-import { request } from "@utils";
 import PerfReviewAPI, {
   PERF_REVIEW_API_READY,
   type PerfReviewDeptOption,
@@ -910,24 +908,17 @@ function removeAttachment(row: PerfSelfEvalItem, index: number) {
 async function uploadAttachment(options: UploadRequestOptions, row: PerfSelfEvalItem) {
   uploadingRow.value = row.contract_target_id ?? null;
   try {
-    const formData = new FormData();
-    formData.append("file", options.file);
-    const response = await request.post<
-      ApiResponse<UploadFilePath>,
-      AxiosResponse<ApiResponse<UploadFilePath>>
-    >("/common/file/upload", formData, {
-      params: { upload_type: "file" },
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+    if (!deptId.value || !row.contract_target_id) throw new Error();
+    const response = await PerfReviewAPI.uploadSelfEvaluationAttachment(
+      periodCode.value,
+      deptId.value,
+      row.contract_target_id,
+      options.file
+    );
     const file = response.data.data;
-    if (!file?.file_url) throw new Error(t("module_perf.selfEvaluation.uploadFailed"));
+    if (!file?.url) throw new Error();
     if (!row.attachments) row.attachments = [];
-    row.attachments.push({
-      name: file.origin_name || file.file_name || options.file.name,
-      url: file.file_url,
-      size: options.file.size,
-      type: options.file.type,
-    });
+    row.attachments.push(file);
     ElMessage.success(t("module_perf.selfEvaluation.uploadSuccess"));
   } catch {
     ElMessage.error(t("module_perf.selfEvaluation.uploadFailed"));

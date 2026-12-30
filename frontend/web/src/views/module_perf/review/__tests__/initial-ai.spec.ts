@@ -1,4 +1,4 @@
-import ElementPlus from "element-plus";
+import ElementPlus, { ElMessage } from "element-plus";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
@@ -6,15 +6,23 @@ import { createI18n } from "vue-i18n";
 import zh from "@/locales/langs/zh.json";
 import InitialReview from "../initial/index.vue";
 
-const { listInitialReview, statsInitialReview, review, initialOpinion, confirmAction, perm } =
-  vi.hoisted(() => ({
-    listInitialReview: vi.fn(),
-    statsInitialReview: vi.fn(),
-    review: vi.fn(),
-    initialOpinion: vi.fn(),
-    confirmAction: vi.fn(),
-    perm: { value: true },
-  }));
+const {
+  listInitialReview,
+  approveInitialReview,
+  statsInitialReview,
+  review,
+  initialOpinion,
+  confirmAction,
+  perm,
+} = vi.hoisted(() => ({
+  listInitialReview: vi.fn(),
+  approveInitialReview: vi.fn(),
+  statsInitialReview: vi.fn(),
+  review: vi.fn(),
+  initialOpinion: vi.fn(),
+  confirmAction: vi.fn(),
+  perm: { value: true },
+}));
 
 vi.mock("vue-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-router")>()),
@@ -46,7 +54,7 @@ vi.mock("@/api/module_perf/review", () => ({
   default: {
     listInitialReview,
     statsInitialReview,
-    approveInitialReview: vi.fn(),
+    approveInitialReview,
     rejectInitialReview: vi.fn(),
     updateInitialReview: vi.fn(),
     submitInitialCalibration: vi.fn(),
@@ -162,6 +170,48 @@ describe("initial review inline AI assist", () => {
       },
     });
     confirmAction.mockResolvedValue(undefined);
+  });
+
+  it("requires manual scores, counts an explicit zero and applies the displayed formula", async () => {
+    const items = ["权重指标", "", "红黑榜", "底限型指标"].map((attribute, i) => ({
+      ...group().items[0],
+      index_code: `B00${i + 1}`,
+      contract_target_id: 101 + i,
+      attribute,
+      review_score: null,
+    }));
+    listInitialReview.mockResolvedValue({ data: { data: [group({ items })] } });
+    const wrapper = mountPage();
+    await flushPromises();
+    const inputs = wrapper.findAll(".score-input input");
+    expect(inputs).toHaveLength(4);
+    expect(inputs.every((input) => (input.element as HTMLInputElement).value === "")).toBe(true);
+    expect(wrapper.get(".tfoot-label").text()).toContain("已打分 0 / 4");
+    const approve = buttonByText(wrapper, "初审通过 · 暂存待提交")!;
+    const warning = vi.spyOn(ElMessage, "warning");
+    await approve.trigger("click");
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("B001、B002、B003、B004"));
+    warning.mockRestore();
+    expect(confirmAction).not.toHaveBeenCalled();
+    expect(approveInitialReview).not.toHaveBeenCalled();
+    await inputs[0]!.setValue("0");
+    expect(wrapper.get(".tfoot-label").text()).toContain("已打分 1 / 4");
+    await inputs[0]!.setValue("");
+    expect(wrapper.get(".tfoot-label").text()).toContain("已打分 0 / 4");
+    for (const [i, input] of inputs.entries()) await input.setValue(i === 0 ? "0" : "80");
+    expect(wrapper.get(".tfoot-label").text()).toContain("已打分 4 / 4");
+    expect(wrapper.findAll(".formula-hint").map((hint) => hint.text())).toEqual([
+      "按权重计入（单项得分 × 40.0%）",
+      "按权重计入（单项得分 × 40.0%）",
+      "直接计入",
+      "直接计入",
+    ]);
+    expect(wrapper.get(".tfoot-total").text()).toContain("192.0");
+    await approve.trigger("click");
+    await flushPromises();
+    expect(approveInitialReview).toHaveBeenCalledTimes(1);
+    expect(approveInitialReview.mock.calls[0]![0].scores[0].review_score).toBe(0);
+    wrapper.unmount();
   });
 
   it("is collapsed by default and expands on demand", async () => {

@@ -57,7 +57,7 @@
       </template>
       <template #actions>
         <ElButton
-          v-if="checkPerm('module_perf:review:query')"
+          v-if="hasAuth('module_perf:review:query')"
           plain
           :title="t('module_perf.insightAi.openHint')"
           @click="insightVisible = true"
@@ -195,6 +195,25 @@
       />
     </div>
 
+    <ElAlert
+      v-if="calculationWarnings.length"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="t('module_perf.perfSummary.calculationBlocked')"
+    >
+      <div v-for="warning in calculationWarnings" :key="warning">{{ warning }}</div>
+      <ElButton
+        v-if="hasAuth('module_perf:review:recalculate')"
+        class="mt-2"
+        size="small"
+        :loading="recalculating"
+        :disabled="loading || !!savingIds.size"
+        @click="recalculate"
+      >
+        {{ t("module_perf.perfSummary.recalculate") }}
+      </ElButton>
+    </ElAlert>
     <FaCard class="wide-table-card">
       <div v-loading="loading" class="wide-table-wrap">
         <ElAlert v-if="error" type="error" :closable="false" show-icon class="m-3">
@@ -266,13 +285,23 @@
               </td>
               <td>
                 <div class="note-cell" :title="row.contract_score_note || ''">
-                  {{ row.evaluated ? formatScore(row.contract_final_score) : "—" }}
+                  {{
+                    row.evaluated || row.status === "rule_missing"
+                      ? formatScore(row.contract_final_score)
+                      : "—"
+                  }}
                   <div v-if="row.contract_score_note" class="cell-note">
                     {{ row.contract_score_note }}
                   </div>
                 </div>
               </td>
-              <td class="num">{{ row.evaluated ? formatScore(row.contract_final_score) : "—" }}</td>
+              <td class="num">
+                {{
+                  row.evaluated || row.status === "rule_missing"
+                    ? formatScore(row.contract_final_score)
+                    : "—"
+                }}
+              </td>
               <td class="num">{{ row.initial_rank ?? "—" }}</td>
               <td class="num">{{ row.evaluated ? formatScore(row.no_team_score) : "—" }}</td>
               <td class="num">{{ row.no_team_rank ?? "—" }}</td>
@@ -287,7 +316,7 @@
 
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="canEditCoo && row.evaluated && !row.archived"
+                  v-if="canEdit(row, 'coo')"
                   v-model="row.team_adjust"
                   :step="0.01"
                   :precision="2"
@@ -300,7 +329,7 @@
               </td>
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="canEditCoo && row.evaluated && !row.archived"
+                  v-if="canEdit(row, 'coo')"
                   v-model="row.ai_adjust"
                   :step="0.01"
                   :precision="2"
@@ -322,7 +351,7 @@
               </td>
               <td class="num col-coo">
                 <ElInputNumber
-                  v-if="isAdmin && row.evaluated && !row.archived"
+                  v-if="isAdmin && canEdit(row, 'coo')"
                   v-model="row.org_calibrated_score"
                   :step="0.01"
                   :precision="4"
@@ -339,7 +368,7 @@
 
               <td class="num col-ceo">
                 <ElInputNumber
-                  v-if="canEditCeo && row.evaluated && !row.archived"
+                  v-if="canEdit(row, 'ceo')"
                   v-model="row.ceo_adjust"
                   :step="0.01"
                   :precision="2"
@@ -354,8 +383,10 @@
 
               <td class="col-pbc">
                 <ElSelect
-                  v-if="canEditCoo && row.evaluated && !row.archived"
+                  v-if="canEdit(row, 'coo')"
                   v-model="row.pbc_proposed"
+                  :disabled="savingIds.has(row.id!) || recalculating"
+                  :aria-label="t('module_perf.perfSummary.col.pbcProposed')"
                   size="small"
                   class="cell-select"
                   @change="saveRow(row)"
@@ -373,8 +404,10 @@
               </td>
               <td class="col-pbc">
                 <ElSelect
-                  v-if="canEditCeo && row.evaluated && !row.archived"
+                  v-if="canEdit(row, 'ceo')"
                   v-model="row.pbc_adjust"
+                  :disabled="savingIds.has(row.id!) || recalculating"
+                  :aria-label="t('module_perf.perfSummary.col.pbcFinal')"
                   size="small"
                   class="cell-select"
                   @change="saveRow(row)"
@@ -455,21 +488,31 @@ import type { SearchFormItem } from "@/components/forms/fa-search-bar/index.vue"
 import { useAgentBusinessContext } from "@/components/ai-agent/context";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import PerfInsightAiDrawer from "@/views/module_perf/components/insight-ai-drawer.vue";
-import { checkPerm } from "@/utils/checkPerm";
+import { useAuth } from "@/hooks/core/useAuth";
+import { confirmAction } from "@/hooks/core/useConfirm";
 
 const { t } = useI18n();
 const userStore = useUserStore();
+const { hasAuth } = useAuth();
 
 const PBC_GRADES = ["S", "A", "B+", "B", "C", "-"];
 
 const isAdmin = computed(() => Boolean(userStore.basicInfo.admin_privilege));
 const roleCodes = computed(() =>
-  (userStore.basicInfo.roles ?? []).map((role) => String(role.code ?? ""))
+  (userStore.basicInfo.roles ?? []).map((role) => String(role.duty_code || role.code || ""))
 );
 const isCoo = computed(() => roleCodes.value.includes("coo"));
 const isCeo = computed(() => roleCodes.value.includes("ceo"));
-const canEditCoo = computed(() => isAdmin.value || isCoo.value);
-const canEditCeo = computed(() => isAdmin.value || isCeo.value);
+function canEdit(row: PerfSummaryItem, role: "coo" | "ceo") {
+  if (
+    !row.evaluated ||
+    row.archived ||
+    row.calculation_issues?.length ||
+    !hasAuth("module_perf:review:calibrate")
+  )
+    return false;
+  return role === "coo" ? row.can_edit_coo : row.can_edit_ceo;
+}
 
 const pbcFilterOptions = computed(() => [
   { value: "", label: t("module_perf.perfSummary.filterPbc") },
@@ -528,6 +571,25 @@ const signRemark = ref("");
 const savingIds = ref(new Set<number>());
 
 const signRows = ref<PerfSummaryItem[]>([]);
+const recalculating = ref(false);
+const calculationWarnings = ref<string[]>([]);
+
+async function recalculate() {
+  const period = periodCode.value;
+  try {
+    await confirmAction(t("module_perf.perfSummary.recalculateConfirm", { period }));
+  } catch {
+    return;
+  }
+  recalculating.value = true;
+  try {
+    await PerfReviewAPI.recalculateSummary(period);
+    await loadList();
+  } finally {
+    recalculating.value = false;
+  }
+}
+
 const archived = computed(
   () => signRows.value.length > 0 && signRows.value.every((row) => row.archived)
 );
@@ -543,12 +605,18 @@ const canSign = computed(
   () =>
     signRows.value.length > 0 &&
     !archived.value &&
+    !calculationWarnings.value.length &&
+    !recalculating.value &&
     !loading.value &&
     !error.value &&
     !savingIds.value.size
 );
-const showCooSign = computed(() => canSign.value && !cooSigned.value && isCoo.value);
-const showCeoSign = computed(() => canSign.value && !ceoSigned.value && isCeo.value);
+const showCooSign = computed(
+  () => canSign.value && !cooSigned.value && isCoo.value && hasAuth("module_perf:review:calibrate")
+);
+const showCeoSign = computed(
+  () => canSign.value && !ceoSigned.value && isCeo.value && hasAuth("module_perf:review:archive")
+);
 const emtOptions = computed(
   () => [...new Set(list.value.map((row) => row.emt_name).filter(Boolean))] as string[]
 );
@@ -586,6 +654,11 @@ const pbcCounts = computed(() =>
   })).filter((item) => item.grade !== "-" && (item.grade !== "S" || item.count > 0))
 );
 const rolePillText = computed(() => {
+  if (!list.value.some((row) => canEdit(row, "coo") || canEdit(row, "ceo"))) {
+    return t("module_perf.perfSummary.readOnly", {
+      role: isCoo.value ? "COO" : isCeo.value ? "CEO" : userStore.basicInfo.name,
+    });
+  }
   const currentName = userStore.basicInfo.name || "";
   if (isCoo.value) return t("module_perf.perfSummary.rolePillCoo", { name: currentName });
   if (isCeo.value) return t("module_perf.perfSummary.rolePillCeo", { name: currentName });
@@ -655,13 +728,20 @@ async function loadList() {
           period_code: query.period_code,
           page_no: page++,
           page_size: 100,
-          only_evaluated: true,
         });
         rows.push(...(batch.data.data?.items ?? []));
         if (!batch.data.data?.has_next || !batch.data.data.items.length) break;
       }
     }
     if (query.period_code !== periodCode.value) return;
+    calculationWarnings.value = rows.flatMap((row) => {
+      const issues = row.calculation_issues ?? [];
+      return issues.length
+        ? [
+            `${row.dept_name} · ${issues.map((key) => t(`module_perf.perfSummary.issues.${key}`)).join(" / ")}`,
+          ]
+        : [];
+    });
     list.value = items;
     signRows.value = rows.filter((row) => row.evaluated);
   } catch {
@@ -697,8 +777,8 @@ async function saveRow(row: PerfSummaryItem) {
       pbc_adjust: row.pbc_adjust ?? null,
     });
     ElMessage.success(t("module_perf.perfSummary.saveSuccess"));
-    await loadList();
   } finally {
+    await loadList();
     savingIds.value.delete(row.id);
   }
 }
@@ -1086,7 +1166,7 @@ tbody tr:hover .sticky-2 {
 }
 
 .cell-select {
-  width: 72px;
+  width: 100px;
 }
 
 .empty-cell {

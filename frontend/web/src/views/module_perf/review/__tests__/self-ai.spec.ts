@@ -6,8 +6,15 @@ import { createI18n } from "vue-i18n";
 import zh from "@/locales/langs/zh.json";
 import SelfEvaluation from "../self/index.vue";
 
-const { listSelfEvaluation, selfDraft, confirmAction, fieldAllowed } = vi.hoisted(() => ({
+const {
+  listSelfEvaluation,
+  uploadSelfEvaluationAttachment,
+  selfDraft,
+  confirmAction,
+  fieldAllowed,
+} = vi.hoisted(() => ({
   listSelfEvaluation: vi.fn(),
+  uploadSelfEvaluationAttachment: vi.fn(),
   selfDraft: vi.fn(),
   confirmAction: vi.fn(),
   fieldAllowed: { value: true },
@@ -43,6 +50,7 @@ vi.mock("@/api/module_perf/review", () => ({
     listSelfEvaluation,
     saveSelfEvaluation: vi.fn(),
     uploadSelfEvaluation: vi.fn(),
+    uploadSelfEvaluationAttachment,
     submitSelfEvaluation: vi.fn(),
   },
   PERF_REVIEW_API_READY: true,
@@ -141,6 +149,23 @@ describe("self-evaluation inline AI draft", () => {
     listSelfEvaluation.mockResolvedValue({ data: { data: list() } });
     selfDraft.mockResolvedValue({ data: { data: { items: [draft()], warnings: [] } } });
     confirmAction.mockResolvedValue(undefined);
+  });
+
+  it("uploads evidence for the selected target and shows the original filename", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    await openProof(wrapper);
+    const file = new File(["proof"], "乙方佐证.png", { type: "image/png" });
+    const url = "/api/v1/static/upload/file/abc.png";
+    uploadSelfEvaluationAttachment.mockResolvedValue({ data: { data: { name: file.name, url } } });
+    const input = wrapper.get('input[type="file"]');
+    Object.defineProperty(input.element, "files", { value: [file] });
+    await input.trigger("change");
+    await flushPromises();
+    expect(uploadSelfEvaluationAttachment).toHaveBeenCalledWith("26H2", 11, 101, file);
+    expect(wrapper.get(".file-pill a").attributes("href")).toBe(url);
+    expect(wrapper.get(".file-pill").text()).toContain(file.name);
+    wrapper.unmount();
   });
 
   it("fills the local note with the polished draft and supports undo", async () => {

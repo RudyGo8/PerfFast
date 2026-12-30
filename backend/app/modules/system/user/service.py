@@ -149,6 +149,22 @@ class UserService:
         await self._fill_effective_authorization(result)
         return result
 
+    async def _user_list_auth(self) -> AuthSchema:
+        """仅运营的只读账号列表使用其全组织范围，其他接口仍按原系统数据权限过滤。"""
+        from app.core.permission import Permission
+        from app.modules.perf.constants import ROLE_PRESIDENT_OFFICE_OPS
+        from app.modules.perf.org.scope import get_user_role_codes
+
+        permission = "module_system:user:query"
+        if self.auth.is_admin or permission not in self.auth.permissions:
+            return self.auth
+        auth = self.auth
+        if auth.role_permissions is not None:
+            auth = auth.model_copy(update={"allowed_role_codes": auth.roles_granting(permission)})
+        if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(auth, self.db):
+            return self.auth.model_copy(update={"data_scopes": {Permission.DATA_SCOPE_ALL}})
+        return self.auth
+
     async def page(
         self,
         page_no: int,
@@ -157,7 +173,7 @@ class UserService:
         order_by: list[dict[str, str]] | None = None,
     ) -> PageResultSchema[UserOutSchema]:
         offset = (page_no - 1) * page_size
-        page_result = await UserCRUD(self.auth, self.db).page(
+        page_result = await UserCRUD(await self._user_list_auth(), self.db).page(
             offset=offset,
             limit=page_size,
             order_by=order_by or [{"id": "asc"}],

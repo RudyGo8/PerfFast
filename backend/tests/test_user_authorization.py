@@ -338,3 +338,33 @@ async def test_permission_preview_uses_saved_access_and_selected_period(db, supe
     await db.flush()
     disabled = await service.permission_preview(2, 1, super_auth)
     assert not disabled.enabled and not disabled.menus and not disabled.actions and not disabled.departments
+
+
+async def test_ops_user_listing_respects_roster_and_does_not_expand_writes(db):  # noqa: F811
+    from app.modules.perf.period.model import PeriodModel
+    from app.modules.system.role.model import RoleModel
+    from app.modules.system.user.crud import UserCRUD
+    from app.modules.system.user.model import UserRolesModel
+    from app.modules.system.user.schema import UserQueryParam
+
+    ops = "president_office_ops"
+    permission = "module_system:user:query"
+    db.add_all([
+        PeriodModel(id=1, period_code="TEST-H1", name="当前周期", is_current=True),
+        RoleModel(id=1, code=ops, duty_code=ops, name="运营", system_scope_enabled=False),
+        UserModel(id=1, username="ops", name="运营", password="unused"),
+        UserModel(id=2, username="target", name="李准", password="unused"),
+        UserRolesModel(user_id=1, role_id=1),
+    ])
+    await db.flush()
+    auth = AuthSchema(user=CoreUserSchema(id=1), permissions=[permission], data_scopes=set(),
+                      role_permissions={ops: frozenset({permission})})
+    service = UserService(auth, db)
+    assert (await service.page(1, 10, UserQueryParam(roster_scope="current"))).total == 0
+    assert (await service.page(1, 10, UserQueryParam(roster_scope="all"))).total == 2
+    result = await service.page(1, 10, UserQueryParam(roster_scope="all", keyword="李准"))
+    assert [item.id for item in result.items] == [2]
+    assert auth.data_scopes == set() and not auth.is_admin
+    assert await UserCRUD(auth, db).get(id=2) is None
+    other = auth.model_copy(update={"role_permissions": {"other": frozenset({permission})}})
+    assert (await UserService(other, db).page(1, 10, UserQueryParam(roster_scope="all"))).total == 0
