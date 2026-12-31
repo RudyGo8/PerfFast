@@ -247,25 +247,33 @@ test.describe("P3 AI 交互体系", () => {
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
   });
 
-  test("全局悬浮助手停靠展开、最小化与恢复", async ({ page }) => {
+  test("全局助手右侧停靠、最小化与恢复", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "全局验收只需要跑一次");
     await injectSuperAuth(page);
     await mockAgentApis(page);
-    // 首页是壳层页（meta.shellRoute），不出现悬浮入口；验收进业务页「工作台」。
     await goto(page, "#/dashboard");
     const launcher = page.getByTestId("agent-launcher");
     await expect(launcher).toBeVisible({ timeout: 20_000 });
+    const content = page.locator("#app-content");
+    const width = await content.evaluate((el) => el.clientWidth);
     await launcher.click();
     const floating = page.getByTestId("agent-floating");
     await expect(floating).toBeVisible();
     await expect(floating.getByRole("heading", { name: "智汇 · 全局助手" })).toBeVisible();
     await expect(floating.getByTestId("open-full-assistant")).toBeVisible();
-    await expect(page.getByTestId("agent-dock")).toBeVisible();
-    await page.screenshot({ path: join(SHOT_DIR, "02-floating-assistant.png") });
-
+    const dock = page.getByTestId("agent-dock");
+    await expect(dock.getByTestId("agent-floating")).toBeVisible();
+    expect(await content.evaluate((el) => el.clientWidth)).toBeLessThan(width);
+    expect(
+      (await content.boundingBox())!.x + (await content.boundingBox())!.width
+    ).toBeLessThanOrEqual((await dock.boundingBox())!.x);
+    await expect(floating.getByText("智能导航")).toBeVisible();
+    await expect(floating.getByText("我要填自评", { exact: false })).toBeVisible();
+    await floating.screenshot({ path: test.info().outputPath("floating-assistant.png") });
     await floating.getByRole("button", { name: "最小化" }).click();
     await expect(floating).toHaveCount(0);
-    await expect(page.getByTestId("agent-dock")).toBeHidden();
+    await expect(dock).toBeHidden();
+    expect(await content.evaluate((el) => el.clientWidth)).toBe(width);
     await expect(launcher).toBeVisible();
     await launcher.click();
     await expect(floating).toBeVisible();
@@ -292,6 +300,10 @@ test.describe("P3 AI 交互体系", () => {
     await expect.poll(() => thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     await input.fill("第一行\n第二行\n第三行");
     await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(48);
+    await floating.getByRole("button", { name: "开启新对话" }).click();
+    await expect(input).toHaveValue("");
+    await expect(floating.getByText("制度问答")).toBeVisible();
+    await expect.poll(() => floating.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 
   test("会话列表与后台任务页面", async ({ page }) => {

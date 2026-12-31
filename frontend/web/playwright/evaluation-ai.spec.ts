@@ -329,7 +329,10 @@ test.describe("P8 经营合约评价 AI", () => {
     await expect(row).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole("button", { name: "AI 自评助手" }).click();
-    const drawer = page.locator(".el-drawer").filter({ hasText: "经营合约评价 AI 助手" }).first();
+    const drawer = page
+      .getByTestId("agent-specialist")
+      .filter({ hasText: "经营合约评价 AI 助手" })
+      .first();
     await expect(drawer).toBeVisible({ timeout: 15_000 });
     await expect(drawer).toContainText("研发交付率");
 

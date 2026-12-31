@@ -463,7 +463,7 @@ function askRisk(item: AnalyticsRuleResult) {
   border-color: var(--insight-accent, var(--brand-green-ink));
 }
 
-@media (width < 720px) {
+@container (width < 560px) {
   .brief-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

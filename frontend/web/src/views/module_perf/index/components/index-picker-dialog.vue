@@ -9,6 +9,7 @@
     width="620px"
     form-mode="create"
     :confirm-text="t('module_perf.index.common.nextStep')"
+    @cancel="visible = false"
     @confirm="handleConfirm"
   >
     <div class="flex flex-col gap-3">

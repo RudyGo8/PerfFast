@@ -1,4 +1,4 @@
-"""考核排期 · 阶段控制台业务编排。
+"""工作排期 · 阶段控制台业务编排。
 
 每个考核周期固定 7 个阶段（`STAGE_TEMPLATE`）：排期时间、阶段状态、门禁开关与飞书催办规则
 落在 `biz_period_stage`；阶段进度不落库，由合约 / 季度监控 / 自评 / 校准 / 汇总等业务表
@@ -11,6 +11,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import RET
 from app.core.admin import has_admin_privilege
@@ -43,8 +46,6 @@ from app.modules.perf.review.model import (
 )
 from app.modules.perf.strategy.model import StrategyL1Model, StrategyL2Model
 from app.modules.system.dept.model import DeptModel
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from .model import PeriodModel, PeriodStageModel, StageNotifyLogModel
 from .period_schema import ensure_date_range
@@ -525,7 +526,7 @@ class PeriodStageService:
         if ROLE_PRESIDENT_OFFICE_OPS in await get_user_role_codes(self.auth, self.db):
             return
         raise CustomException(
-            msg="仅总裁办运营或管理员可操作考核排期", code=RET.FORBIDDEN.code
+            msg="仅总裁办运营或管理员可操作工作排期", code=RET.FORBIDDEN.code
         )
 
     async def _get_period(self, period_id: int) -> PeriodModel:

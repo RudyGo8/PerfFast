@@ -85,6 +85,8 @@ def _decide_data_followup(text: str, history: list[str], context: dict) -> Inten
 
 
 def _match_navigation(text: str, history: list[str], context: dict) -> bool:
+    if re.fullmatch(r"我(?:想要|要|想)填(?:写|报)?自评[。！!]?|open self-assessment", text.strip(), re.I):
+        return True
     if NAVIGATION_PREFIX.match(text):
         return True
     if NAVIGATION_LIST.search(text):

@@ -1,7 +1,7 @@
 <template>
   <template v-if="allowed">
     <button
-      v-if="!opened || minimized"
+      v-if="!suspended && (!opened || minimized)"
       ref="launcher"
       type="button"
       class="agent-ai-launcher"
@@ -53,10 +53,13 @@ import { agentOpenRequest } from "./open";
 import { sceneAccentStyle, sceneMeta } from "./scenes";
 import AgentAvatar from "./AgentAvatar.vue";
 
-const props = withDefaults(defineProps<{ target?: string; scene?: AgentScene }>(), {
-  target: "body",
-  scene: "floating",
-});
+const props = withDefaults(
+  defineProps<{ target?: string; scene?: AgentScene; suspended?: boolean }>(),
+  {
+    target: "body",
+    scene: "floating",
+  }
+);
 const emit = defineEmits<{ dockChange: [opened: boolean] }>();
 const route = useRoute();
 const user = useUserStore();
@@ -97,13 +100,11 @@ const launcherTip = computed(() =>
     : sceneMeta(props.scene).hint
 );
 const hasContext = computed(() => !!agentPageContext.page || !!agentPageContext.path);
-// 与 SopFast 一致：入口只出现在业务页。兜底上下文对所有路由都成立，
-// 因此壳层页（meta.shellRoute：首页、个人中心）与已有完整会话的问答页要显式排除。
+// 完整问答页已有独立会话入口。
 const allowed = computed(
   () =>
     !!user.basicInfo.id &&
     hasContext.value &&
-    !route.meta.shellRoute &&
     route.name !== "AiAgent" &&
     checkPerm("module_ai:agent:query")
 );
@@ -154,6 +155,14 @@ function open() {
 function focusLauncher() {
   void nextTick(() => launcher.value?.focus());
 }
+
+// 专业助手展开时保留智汇会话，关闭专业助手后由用户主动恢复。
+watch(
+  () => props.suspended,
+  (suspended) => {
+    if (suspended && opened.value) minimized.value = true;
+  }
+);
 
 function minimize() {
   minimized.value = true;

@@ -3,17 +3,14 @@
     <section
       v-if="visible"
       class="agent-ai-window agent-ai-compact"
-      ref="panel"
-      :class="{ 'is-free': position }"
-      :style="[sceneAccentStyle(scene), position]"
+      :style="sceneAccentStyle(scene)"
       data-testid="agent-floating"
       role="dialog"
       aria-modal="false"
       aria-labelledby="agent-ai-title"
       @keydown.esc="emit('minimize')"
     >
-      <div class="ai-resize" @pointerdown="beginMove($event, true)" />
-      <header class="ai-head" @pointerdown="beginMove($event, false)">
+      <header class="ai-head">
         <span class="ai-head__avatar" aria-hidden="true"
           ><AgentAvatar :size="32" :scene="scene" :state="store.stateForScene(scene)"
         /></span>
@@ -21,10 +18,22 @@
           <h2 id="agent-ai-title">{{ sceneMeta(scene).panelTitle }}</h2>
           <div class="ai-scope" :title="scope">
             <ElIcon><Monitor /></ElIcon
-            ><span>{{ $t("aiAgent.floating.currentPage", { scope }) }}</span>
+            ><span>{{
+              scope ? $t("aiAgent.floating.currentPage", { scope }) : sceneMeta(scene).hint
+            }}</span>
           </div>
         </div>
         <div class="ai-controls">
+          <button
+            v-if="messages.length"
+            type="button"
+            :aria-label="$t('module_ai.agent.newChat')"
+            :title="$t('module_ai.agent.newChat')"
+            :disabled="busy"
+            @click="newChat"
+          >
+            <Plus />
+          </button>
           <button
             type="button"
             data-testid="open-full-assistant"
@@ -55,6 +64,23 @@
       <AgentThread v-if="messages.length" compact :scene="scene" @retry="retry" />
       <div v-else class="ai-body" :aria-busy="busy">
         <div class="ai-intro">
+          <div v-if="scene === 'floating'" class="ai-welcome">
+            <strong>{{ $t("aiAgent.floating.welcome", { name: sceneMeta(scene).label }) }}</strong>
+            <ul>
+              <li v-for="key in ['policy', 'navigation', 'specialists']" :key="key">
+                <b>{{ $t(`aiAgent.floating.${key}`) }}</b>
+                {{ $t(`aiAgent.floating.${key}Detail`, { agents: specialists }) }}
+              </li>
+            </ul>
+            <button
+              type="button"
+              class="ai-example"
+              :disabled="busy"
+              @click="analyze($t('aiAgent.floating.selfPrompt'))"
+            >
+              {{ $t("aiAgent.floating.selfPrompt") }} ↗
+            </button>
+          </div>
           <h3>{{ $t("aiAgent.floating.intro") }}</h3>
           <button
             v-for="item in quickPrompts"
@@ -130,15 +156,22 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Minus, Close, Promotion, FullScreen, Monitor, Refresh } from "@element-plus/icons-vue";
+import {
+  Plus,
+  Minus,
+  Close,
+  Promotion,
+  FullScreen,
+  Monitor,
+  Refresh,
+} from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 
 import AgentThread from "./AgentThread.vue";
 import AgentAvatar from "./AgentAvatar.vue";
 import type { InputInstance } from "element-plus";
-import { useEventListener } from "@vueuse/core";
 import { agentPageContext, type AgentScene } from "./context";
-import { sceneAccentStyle, sceneMeta } from "./scenes";
+import { AGENT_BRANDS, sceneAccentStyle, sceneMeta } from "./scenes";
 import { useAgentStore } from "@stores";
 import { $t } from "@/locales";
 import type { AgentChatMessage } from "@stores";
@@ -152,39 +185,12 @@ const store = useAgentStore();
 const router = useRouter();
 const input = ref("");
 const inputRef = ref<InputInstance>();
-const panel = ref<HTMLElement>();
-const position = ref<{ left: string; top: string; width: string; height: string }>();
-function place(x: number, y: number, w: number, h: number) {
-  const width = Math.min(innerWidth - 16, Math.max(300, w));
-  const height = Math.min(innerHeight - 16, Math.max(320, h));
-  position.value = {
-    left: Math.max(8, Math.min(x, innerWidth - width - 8)) + "px",
-    top: Math.max(8, Math.min(y, innerHeight - height - 8)) + "px",
-    width: width + "px",
-    height: height + "px",
-  };
+function newChat() {
+  store.newSession(props.scene);
+  input.value = "";
+  inputRef.value?.focus();
 }
-function beginMove(event: PointerEvent, resize: boolean) {
-  if (event.button !== 0 || (event.target as Element).closest("button") || !panel.value) return;
-  const handle = event.currentTarget as HTMLElement;
-  const box = panel.value.getBoundingClientRect();
-  handle.setPointerCapture(event.pointerId);
-  handle.onpointermove = (e) => {
-    const dx = e.clientX - event.clientX,
-      dy = e.clientY - event.clientY;
-    if (resize) {
-      const left = Math.max(8, Math.min(box.right - 300, box.left + dx));
-      place(left, box.top, box.right - left, box.height);
-    } else place(box.left + dx, box.top + dy, box.width, box.height);
-  };
-  handle.onlostpointercapture = () => {
-    handle.onpointermove = null;
-  };
-}
-useEventListener("resize", () => {
-  const box = panel.value?.getBoundingClientRect();
-  if (position.value && box) place(box.left, box.top, box.width, box.height);
-});
+
 function onEnter(event: Event) {
   if (!(event instanceof KeyboardEvent)) return;
   if (event.isComposing || event.keyCode === 229) return;
@@ -196,9 +202,18 @@ const channel = computed(() => store.channel(props.scene));
 const messages = computed(() => channel.value.messages);
 const busy = computed(() => channel.value.busy);
 const context = computed(() => agentPageContext as Record<string, any>);
-const scopeTitle = computed(() =>
-  String(context.value.title || context.value.page || $t("aiAgent.floating.currentPageShort"))
+const specialists = computed(() =>
+  [
+    AGENT_BRANDS.index,
+    AGENT_BRANDS.contract,
+    AGENT_BRANDS.evaluation,
+    AGENT_BRANDS.analytics,
+    AGENT_BRANDS.data,
+  ]
+    .map((agent) => agent.name)
+    .join("、")
 );
+const scopeTitle = computed(() => String(context.value.title || context.value.page || ""));
 const scopeEntity = computed(() => String(context.value.entity || ""));
 const filterSummary = computed(() => {
   const filters = context.value.filters as Record<string, string> | undefined;
@@ -304,8 +319,6 @@ watch(
       // 每次展开都按当前页面刷新快捷提问；同一页面由 store 去重。
       void store.loadSuggestions(props.scene);
       await nextTick();
-      const box = panel.value?.getBoundingClientRect();
-      if (position.value && box) place(box.left, box.top, box.width, box.height);
       inputRef.value?.textarea?.focus({ preventScroll: true });
     }
   },
@@ -367,8 +380,6 @@ input:focus-visible {
   gap: 8px;
   align-items: center;
   padding: 12px 16px;
-  touch-action: none;
-  cursor: move;
   user-select: none;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
@@ -382,23 +393,6 @@ input:focus-visible {
   font-size: 16px;
   font-weight: var(--font-weight-semibold);
   line-height: 1.35;
-}
-
-.agent-ai-window.is-free {
-  position: fixed;
-  z-index: 2000;
-  flex: none;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100dvh - 16px);
-}
-
-.ai-resize {
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 1;
-  width: 6px;
-  touch-action: none;
-  cursor: ew-resize;
 }
 
 .ai-title {
@@ -450,6 +444,44 @@ input:focus-visible {
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
+}
+
+.ai-welcome {
+  padding: 14px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.65;
+  background: var(--agent-primary-soft);
+  border: 1px solid color-mix(in srgb, var(--agent-primary) 24%, transparent);
+  border-radius: 12px;
+}
+
+.ai-welcome ul {
+  padding: 0;
+  margin: 10px 0;
+  color: var(--el-text-color-regular);
+  list-style: none;
+}
+
+.ai-welcome li + li {
+  margin-top: 6px;
+}
+
+.ai-welcome b {
+  margin-right: 5px;
+  color: var(--el-text-color-primary);
+}
+
+.ai-example {
+  padding: 3px 12px;
+  color: var(--agent-primary);
+  background: var(--el-bg-color);
+  border: 1px solid currentcolor;
+  border-radius: 20px;
+}
+
+.ai-example:hover {
+  text-decoration: underline;
 }
 
 .ai-intro h3 {

@@ -54,7 +54,7 @@ test.describe("P9 智析 / 智数", () => {
       gaps: Array<{ code: string }>;
     };
 
-    const drawer = page.locator(".el-drawer:visible").last();
+    const drawer = page.getByTestId("agent-specialist");
     await expect(drawer).toBeVisible();
     await expect(drawer.getByText("智析 · 绩效分析").first()).toBeVisible();
     // 数据快照与规则版本必须来自服务端，页面不得自行编造
@@ -146,7 +146,7 @@ test.describe("P9 智析 / 智数", () => {
       summary: Record<string, number>;
     };
 
-    const drawer = page.locator(".el-drawer:visible").last();
+    const drawer = page.getByTestId("agent-specialist");
     await expect(drawer).toBeVisible();
     await expect(drawer.getByText("智数 · 数据智能").first()).toBeVisible();
     // 六个维度必须全部出现，未评估维度不能显示为通过
@@ -190,14 +190,14 @@ test.describe("P9 智析 / 智数", () => {
       .first()
       .click();
     await overview;
-    const drawer = page.locator(".el-drawer:visible").last();
+    const drawer = page.getByTestId("agent-specialist");
     await expect(drawer.locator(".insight-card").first()).toBeVisible();
 
     const read = () =>
       page.evaluate(() => {
-        const card = document.querySelector(".el-drawer .insight-card");
-        const label = document.querySelector(".el-drawer .insight-label");
-        const drawer = document.querySelector(".el-drawer");
+        const card = document.querySelector(".agent-drawer .insight-card");
+        const label = document.querySelector(".agent-drawer .insight-label");
+        const drawer = document.querySelector(".agent-drawer");
         return {
           card: card ? getComputedStyle(card).backgroundColor : "",
           label: label ? getComputedStyle(label).color : "",

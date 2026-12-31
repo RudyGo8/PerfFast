@@ -92,6 +92,18 @@ def test_hidden_menu_and_directory_are_not_pages():
     assert "经营合约编制" not in titles
 
 
+@pytest.mark.parametrize("query", ["我要填自评", "Open self-assessment"])
+def test_self_evaluation_navigation_requires_an_accessible_menu(query):
+    assert _match_navigation(query, [], {})
+    assert not _match_navigation("我要填自评，评分规则是什么？", [], {})
+    assert not nav.match_pages(nav._pages(_MENUS), query)
+    menu = _menu(
+        id=52, name="完成情况录入", route_path="/review/self",
+        component_path="module_perf/review/self/index", route_name="ModulePerfSelfEvaluation",
+    )
+    assert [item["title"] for item in nav.match_pages(nav._pages([*_MENUS, menu]), query)] == ["完成情况录入"]
+
+
 def test_query_noise_is_removed():
     assert nav._normalize("帮我打开经营合约页面") == "经营合约"
     assert nav._normalize("本季度经营合约") == "经营合约"

@@ -489,7 +489,7 @@ test.describe("P6.2 运营管理综合验收", () => {
 
     await page.goto("/");
     await page.getByRole("menuitem", { name: /运营管理/ }).click();
-    await page.getByRole("menuitem", { name: /考核排期/ }).click();
+    await page.getByRole("menuitem", { name: /工作排期/ }).click();
     await dismissGuide(page);
     // 左侧周期表：点「26H2」行加载该周期排期
     await page

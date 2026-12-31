@@ -5,11 +5,8 @@
   - 用户已有说明时不自动覆盖，必须逐项点击采纳，可撤销。
 -->
 <template>
-  <FaDrawer
+  <AgentDockDrawer
     :model-value="modelValue"
-    size="820px"
-    append-to-body
-    destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #header="{ titleId, titleClass }">
@@ -303,10 +300,11 @@
         </template>
       </ElTabPane>
     </ElTabs>
-  </FaDrawer>
+  </AgentDockDrawer>
 </template>
 
 <script setup lang="ts">
+import AgentDockDrawer from "@/components/ai-agent/AgentDockDrawer.vue";
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { requestState } from "@/components/ai-agent/state";

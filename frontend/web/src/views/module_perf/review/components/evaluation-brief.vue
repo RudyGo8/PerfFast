@@ -5,12 +5,9 @@
   - 复用 P7 的缓存与规则协议，不新建一套审批状态。
 -->
 <template>
-  <FaDrawer
+  <AgentDockDrawer
     :model-value="modelValue"
     :title="t('module_perf.evaluationAi.briefTitle')"
-    size="860px"
-    append-to-body
-    destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-loading="loading" class="flex flex-col gap-3 pb-4">
@@ -85,7 +82,7 @@
           <template #header
             ><b class="text-sm">{{ t("module_perf.evaluationAi.scoreTitle") }}</b></template
           >
-          <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div class="grid grid-cols-2 gap-3">
             <div v-for="(value, key) in scoreCards" :key="key">
               <div class="text-xs text-(--el-text-color-secondary)">
                 {{ t(`module_perf.evaluationAi.scores.${key}`) }}
@@ -213,10 +210,11 @@
         </FaCard>
       </template>
     </div>
-  </FaDrawer>
+  </AgentDockDrawer>
 </template>
 
 <script setup lang="ts">
+import AgentDockDrawer from "@/components/ai-agent/AgentDockDrawer.vue";
 import { computed, ref, watch } from "vue";
 import PerfEvaluationAiAPI, { type EvaluationBrief } from "@/api/module_perf/evaluation-ai";
 

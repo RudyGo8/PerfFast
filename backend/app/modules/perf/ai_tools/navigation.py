@@ -112,9 +112,13 @@ def _score(query: str, text: str) -> int:
 def match_pages(pages: list[dict], query: str) -> list[dict]:
     """按标题与父级目录匹配；标题命中优先，父级命中作为兜底召回。"""
     normalized = _normalize(query)
+    self_review = normalized.rstrip("。！!").lower() in {"填自评", "填写自评", "填报自评", "自评", "open self-assessment"}
     scored = []
     for page in pages:
-        if normalized.startswith("/"):
+        if self_review:
+            # 菜单显示为「完成情况录入」，只匹配授权页面中的自评入口。
+            score = 100 if page.get("route_name") == "ModulePerfSelfEvaluation" else 0
+        elif normalized.startswith("/"):
             score = 100 if page["path"].startswith(normalized.rstrip("/")) else 0
         else:
             score = max(_score(normalized, page["title"]), int(_score(normalized, page["category"]) * 0.9))

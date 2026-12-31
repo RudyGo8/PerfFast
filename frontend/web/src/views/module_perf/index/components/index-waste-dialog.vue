@@ -10,6 +10,7 @@
     form-mode="create"
     :confirm-text="labels.wasteSubmit"
     :confirm-loading="wasteLoading"
+    @cancel="visible = false"
     @confirm="handleConfirm"
     @close="reset"
   >

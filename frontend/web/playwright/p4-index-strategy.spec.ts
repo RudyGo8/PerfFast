@@ -48,12 +48,15 @@ test.describe("P4 指标管理：菜单权限", () => {
     );
     await openPage(page, "/#/index/library");
     await listed;
+    await expect(menuItem(page, "战略管理")).toHaveCount(0);
+    await expect(menuItem(page, "战略地图").first()).toBeVisible();
     await expect(menuItem(page, "指标中心").first()).toBeVisible();
-    await expect(menuItem(page, "指标库").first()).toBeAttached();
+    await expect(menuItem(page, "战略指标库").first()).toBeAttached();
     if (account.identityKey.startsWith("role:president_office_ops")) {
       const metricCenter = page.locator(".el-sub-menu").filter({ has: menuItem(page, "指标中心") });
       await expect(metricCenter.locator(".el-menu-item")).toHaveText([
-        "指标库",
+        "战略指标库",
+        "策略管理",
         "待确认指标库",
         "指标管理",
         "指标审批中心",

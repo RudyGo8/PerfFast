@@ -1,9 +1,6 @@
 <template>
-  <FaDrawer
+  <AgentDockDrawer
     :model-value="modelValue"
-    size="min(660px, 100vw)"
-    append-to-body
-    destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #header="{ titleId, titleClass }">
@@ -289,10 +286,11 @@
         :title="t(base + 'advisorFailed')"
       />
     </div>
-  </FaDrawer>
+  </AgentDockDrawer>
 </template>
 
 <script setup lang="ts">
+import AgentDockDrawer from "@/components/ai-agent/AgentDockDrawer.vue";
 import AiRuleList from "../../components/ai-rule-list.vue";
 import AgentAvatar from "@/components/ai-agent/AgentAvatar.vue";
 import { requestState, taskState } from "@/components/ai-agent/state";

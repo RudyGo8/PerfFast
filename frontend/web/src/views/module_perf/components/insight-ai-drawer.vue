@@ -6,25 +6,21 @@
   - 报告支持复制/导出 Markdown，不重复建设报告设计器（工作台洞察改为对话中按需生成）。
 -->
 <template>
-  <FaDrawer
+  <AgentDockDrawer
     :model-value="modelValue"
     :title="drawerTitle"
-    size="min(920px, 100vw)"
-    :header-class="insightMode ? 'insight-drawer-header' : ''"
-    :body-class="insightMode || canChat ? 'insight-drawer-body' : ''"
+    :split="insightMode || canChat"
     :show-close="!insightMode"
-    append-to-body
-    destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >
     <!-- 工作台：自定义头部（精灵头像 + 周期 + 刷新/关闭） -->
-    <template v-if="insightMode" #header>
+    <template v-if="insightMode" #header="{ titleId }">
       <header class="insight-head">
         <span class="insight-head__avatar"
           ><AgentAvatar :state="avatarState" scene="workbench"
         /></span>
         <div class="insight-head__copy">
-          <h2 class="insight-head__title">{{ t("workbench.insight.title") }}</h2>
+          <h2 :id="titleId" class="insight-head__title">{{ t("workbench.insight.title") }}</h2>
           <p class="insight-head__period">{{ headerSubtitle }}</p>
         </div>
         <div class="insight-head__actions">
@@ -211,7 +207,7 @@
                   />
                 </div>
 
-                <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div class="mt-3 grid grid-cols-1 gap-3 @min-[600px]:grid-cols-2">
                   <FaChartCard
                     compact
                     :title="t('module_perf.insightAi.overview.scoreDistribution')"
@@ -715,7 +711,7 @@
                 :description="t('module_perf.insightAi.empty')"
               />
               <template v-else>
-                <div class="quality-dims mb-3 grid grid-cols-2 gap-2 md:grid-cols-3">
+                <div class="quality-dims mb-3 grid grid-cols-2 gap-2 @min-[600px]:grid-cols-3">
                   <FaCard
                     v-for="item in quality.dimensions"
                     :key="item.code"
@@ -899,7 +895,7 @@
                     </template>
                   </ElTableColumn>
                 </FaTable>
-                <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div class="mt-3 grid grid-cols-1 gap-3 @min-[600px]:grid-cols-2">
                   <FaCard>
                     <template #header>{{ t("module_perf.insightAi.coverage.deptGaps") }}</template>
                     <div
@@ -1061,10 +1057,11 @@
         />
       </div>
     </div>
-  </FaDrawer>
+  </AgentDockDrawer>
 </template>
 
 <script setup lang="ts">
+import AgentDockDrawer from "@/components/ai-agent/AgentDockDrawer.vue";
 import AiRuleList from "@/views/module_perf/components/ai-rule-list.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
@@ -1637,7 +1634,7 @@ watch(
   gap: 12px;
 }
 
-@media (width >= 768px) {
+@container (width >= 600px) {
   .insight-metrics {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -1768,20 +1765,6 @@ watch(
 
 /* ==================== 工作台「智析 · 智能洞察」 ==================== */
 
-/* 抽屉头部与主体改为自定义布局：头部贴紧内容，主体纵向三段 */
-:global(.insight-drawer-header) {
-  padding: 14px 20px !important;
-  margin-bottom: 0 !important;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-:global(.insight-drawer-body) {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-
 .insight-shell {
   /* 智析统一科技蓝；智数在下方 .is-data 覆盖为智慧紫。 */
   --insight-accent: var(--ai-avatar-strategy-deep);
@@ -1790,6 +1773,7 @@ watch(
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  container-type: inline-size;
 }
 
 .insight-head {
@@ -1875,6 +1859,7 @@ watch(
 
 .insight-nav__level {
   display: flex;
+  flex-wrap: wrap;
   gap: 20px;
   align-items: center;
 }
@@ -1915,7 +1900,7 @@ watch(
 .insight-content.is-scroll {
   flex: 1;
   /* 对话区最多占 60%，简报仍保留可滚动的最小高度。 */
-  min-height: 240px;
+  min-height: min(240px, 35%);
   padding: 16px 20px;
   overflow-y: auto;
   scrollbar-gutter: stable;

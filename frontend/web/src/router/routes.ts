@@ -222,7 +222,7 @@ export const staticRoutes: AppRouteRecordRaw[] = [
         path: "home",
         name: HOME_ROUTE_NAME,
         component: () => import("@views/dashboard/home/index.vue"),
-        // shellRoute：壳层页不是业务功能，AI 悬浮助手等入口只在业务页出现。
+        // shellRoute：标识首页、个人中心等壳层页面。
         meta: { ...HOME_MENU_META, shellRoute: true },
       },
       // 隐藏的壳层路由：个人中心

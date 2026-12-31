@@ -319,7 +319,7 @@ test.describe("P7 经营合约 AI", () => {
 
     await page.getByRole("button", { name: "AI 智约" }).click();
     const drawer = page
-      .locator(".el-drawer")
+      .getByTestId("agent-specialist")
       .filter({ hasText: "智约 · 经营合约编制顾问" })
       .first();
     await expect(drawer).toBeVisible({ timeout: 15_000 });
@@ -426,7 +426,7 @@ test.describe("P7 经营合约 AI", () => {
     await page.goto("/#/contract/target");
     await dismissOverlays(page);
     await page.getByRole("button", { name: "AI 智约" }).click();
-    const drawer = page.locator(".el-drawer:visible").last();
+    const drawer = page.getByTestId("agent-specialist");
     await expect(drawer).toContainText("研发交付率");
     await drawer.locator("input[type=file]").setInputFiles({
       name: "计划.xlsx",
@@ -485,7 +485,7 @@ test.describe("P7 经营合约 AI", () => {
       await page.goto("/#/contract/target");
       await dismissOverlays(page);
       await page.getByRole("button", { name: "AI 智约" }).click();
-      const drawer = page.locator(".el-drawer:visible").last();
+      const drawer = page.getByTestId("agent-specialist");
       await expect(drawer).toContainText(submitted ? "当前合约仅供分析" : "权重已分配完毕");
       await expect(drawer).toContainText("明确统计周期");
       await expect(drawer.getByRole("button", { name: /加入草稿/ })).toHaveCount(0);

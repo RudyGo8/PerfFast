@@ -3,6 +3,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
+  container-type: inline-size;
   font-size: var(--font-size-body);
   color: var(--el-text-color-primary);
 }
@@ -493,7 +494,7 @@
   font-size: var(--font-size-h3);
 }
 
-@media (width < 1000px) {
+@container (width < 1000px) {
   .workbench-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -503,7 +504,7 @@
   }
 }
 
-@media (width < 580px) {
+@container (width < 580px) {
   .workbench-kpis {
     grid-template-columns: minmax(0, 1fr);
   }

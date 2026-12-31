@@ -1,0 +1,1917 @@
+<!--
+ * @Description: 
+ * @Author: Rudy
+ * @Version: 1.0
+ * @Date: 2026-12-31 10:47:41
+-->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MAGENE PerfFast · 1230 超系统 AI 融合改造全景交互原型</title>
+    <style>
+      :root {
+        --bg: #f4f6f9;
+        --card: #ffffff;
+        --border: #e5e7eb;
+        --text: #1f2937;
+        --text-sub: #4b5563;
+        --text-muted: #9ca3af;
+        --brand: #df603b;
+        --brand-hover: #c9502d;
+        --brand-soft: #fff3ef;
+        --teal: #2e5763;
+        --teal-soft: #e6f0f3;
+        --ai: #6366f1;
+        --ai-dark: #4f46e5;
+        --ai-soft: #eef2ff;
+        --blue: #2563eb;
+        --blue-soft: #eff6ff;
+        --success: #15803d;
+        --success-soft: #dcfce7;
+        --warning: #b45309;
+        --warning-soft: #fef3c7;
+        --danger: #dc2626;
+        --danger-soft: #fee2e2;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.5;
+        display: flex;
+        min-height: 100vh;
+      }
+
+      /* 超系统左侧主菜单（改造后结构） */
+      .sidebar {
+        width: 224px;
+        flex-shrink: 0;
+        background: #ffffff;
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        overflow-y: auto;
+        z-index: 30;
+      }
+      .logo-bar {
+        padding: 14px 16px;
+        border-bottom: 1px solid #f1f5f9;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .logo-mark {
+        font-weight: 900;
+        font-size: 15px;
+        color: var(--brand);
+        letter-spacing: 0.5px;
+      }
+      .logo-name {
+        font-weight: 600;
+        font-size: 13.5px;
+        color: #374151;
+      }
+
+      .menu-group {
+        padding: 6px 10px 2px;
+      }
+      .menu-group-title {
+        font-size: 11px;
+        font-weight: 700;
+        color: #9ca3af;
+        padding: 6px 8px 3px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .menu-item {
+        padding: 8px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        color: #374151;
+        font-size: 13px;
+        font-weight: 500;
+        margin-bottom: 2px;
+        transition: all 0.14s;
+      }
+      .menu-item:hover {
+        background: #f8fafc;
+        color: var(--brand);
+      }
+      .menu-item.active {
+        background: var(--brand-soft);
+        color: var(--brand);
+        font-weight: 700;
+      }
+      .menu-badge {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: var(--ai-dark);
+        font-weight: 600;
+      }
+      .menu-badge.new {
+        background: #dcfce7;
+        color: #15803d;
+      }
+
+      /* 主容器 */
+      .main-area {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .topbar {
+        background: #fff;
+        border-bottom: 1px solid var(--border);
+        padding: 10px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        position: sticky;
+        top: 0;
+        z-index: 25;
+      }
+      .breadcrumb {
+        font-size: 13px;
+        color: #6b7280;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .breadcrumb strong {
+        color: #111827;
+        font-size: 14.5px;
+      }
+      .top-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      /* 高辨识度美观 AI 入口按钮（替代原偏淡图标，各页统一视觉） */
+      .ai-entry-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 34px;
+        padding: 0 14px 0 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(99, 102, 241, 0.35);
+        background: linear-gradient(135deg, #eef2ff 0%, #fff3ef 100%);
+        color: #312e81;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 3px 10px rgba(99, 102, 241, 0.16);
+        transition: all 0.18s ease;
+      }
+      .ai-entry-btn:hover {
+        transform: translateY(-1px);
+        background: linear-gradient(135deg, #4f46e5 0%, #df603b 100%);
+        color: #fff;
+        border-color: transparent;
+        box-shadow: 0 6px 16px rgba(99, 102, 241, 0.32);
+      }
+      .ai-orb {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #6366f1, #df603b);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 0 8px rgba(99, 102, 241, 0.45);
+      }
+      .ai-entry-btn:hover .ai-orb {
+        background: rgba(255, 255, 255, 0.25);
+      }
+
+      .page-content {
+        padding: 16px 20px 64px;
+        max-width: 1420px;
+        width: 100%;
+        margin: 0 auto;
+      }
+
+      /* 通用卡片、按钮、表格 */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 15px 18px;
+        margin-bottom: 14px;
+      }
+      .ai-banner-card {
+        background: linear-gradient(180deg, #fafaff 0%, #ffffff 100%);
+        border: 1px solid #c7d2fe;
+        border-radius: 9px;
+        padding: 15px 18px;
+        margin-bottom: 14px;
+      }
+      .card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      .card-title {
+        font-size: 14.5px;
+        font-weight: 700;
+        color: #111827;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .card-sub {
+        font-size: 12px;
+        color: var(--text-muted);
+        font-weight: 400;
+      }
+
+      .btn {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        border: 1px solid #d1d5db;
+        background: #fff;
+        color: var(--text);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition: all 0.14s;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: #f9fafb;
+        border-color: #9ca3af;
+      }
+      .btn-primary {
+        background: var(--brand);
+        color: #fff;
+        border-color: var(--brand);
+      }
+      .btn-primary:hover {
+        background: var(--brand-hover);
+      }
+      .btn-ai {
+        background: linear-gradient(90deg, var(--ai), #7c3aed);
+        color: #fff;
+        border: none;
+      }
+      .btn-ai:hover {
+        opacity: 0.92;
+      }
+      .btn-teal {
+        background: var(--teal);
+        color: #fff;
+        border-color: var(--teal);
+      }
+      .btn-sm {
+        height: 27px;
+        padding: 0 9px;
+        font-size: 12px;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .tag-ai {
+        background: var(--ai-soft);
+        color: var(--ai-dark);
+      }
+      .tag-green {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+      .tag-orange {
+        background: var(--warning-soft);
+        color: var(--warning);
+      }
+      .tag-red {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+      .tag-blue {
+        background: var(--blue-soft);
+        color: var(--blue);
+      }
+      .tag-teal {
+        background: var(--teal-soft);
+        color: var(--teal);
+      }
+      .tag-gray {
+        background: #f1f5f9;
+        color: #475569;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+      }
+      .grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+      }
+      @media (max-width: 1024px) {
+        .grid-2,
+        .grid-3,
+        .grid-4 {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .stat-card {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 13px 15px;
+      }
+      .stat-card .lbl {
+        font-size: 12px;
+        color: var(--text-sub);
+      }
+      .stat-card .val {
+        font-size: 23px;
+        font-weight: 700;
+        margin-top: 3px;
+        color: #111827;
+      }
+      .stat-card .sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .filter-bar select,
+      .filter-bar input[type="text"] {
+        height: 32px;
+        padding: 0 10px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        font-size: 12.5px;
+        background: #fff;
+        outline: none;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+      th {
+        text-align: left;
+        padding: 9px 10px;
+        background: #f8fafc;
+        color: #4b5563;
+        font-weight: 600;
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+      td {
+        padding: 10px;
+        border-bottom: 1px solid #f1f5f9;
+        vertical-align: top;
+      }
+      tr:hover td {
+        background: #fafbfd;
+      }
+
+      .seg-tabs {
+        display: inline-flex;
+        background: #f1f5f9;
+        padding: 3px;
+        border-radius: 7px;
+        gap: 3px;
+      }
+      .seg-btn {
+        border: none;
+        background: transparent;
+        padding: 4px 11px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #475569;
+        cursor: pointer;
+      }
+      .seg-btn.active {
+        background: #fff;
+        color: var(--ai-dark);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+
+      /* 战略地图树状卡片 */
+      .map-cols {
+        display: grid;
+        grid-template-columns: 180px 210px 1fr 1fr;
+        gap: 14px;
+        align-items: start;
+      }
+      .map-node {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 10px 12px;
+        background: #fff;
+        margin-bottom: 10px;
+        font-size: 12px;
+      }
+      .map-node.root {
+        background: var(--teal);
+        color: #fff;
+        border-color: var(--teal);
+      }
+
+      /* 统一悬浮「AI 智汇」球 & 所有 AI 助手通用小对话窗（参考我AI审美） */
+      .fab-zhihui {
+        position: fixed;
+        right: 22px;
+        bottom: 22px;
+        z-index: 90;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #4f46e5, #df603b);
+        color: #fff;
+        font-weight: 700;
+        font-size: 13px;
+        border: none;
+        cursor: pointer;
+        box-shadow: 0 10px 26px rgba(79, 70, 229, 0.38);
+        transition: transform 0.16s;
+      }
+      .fab-zhihui:hover {
+        transform: translateY(-2px);
+      }
+
+      .ai-popup {
+        position: fixed;
+        right: 22px;
+        bottom: 76px;
+        width: 460px;
+        max-width: calc(100vw - 28px);
+        height: 580px;
+        max-height: calc(100vh - 104px);
+        background: #fff;
+        border: 1px solid #c7d2fe;
+        border-radius: 13px;
+        box-shadow: 0 22px 52px rgba(15, 23, 42, 0.26);
+        z-index: 95;
+        display: none;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .ai-popup.open {
+        display: flex;
+      }
+      .ai-popup-head {
+        background: linear-gradient(90deg, #1e1b4b, #312e81 60%, #7c2d12);
+        color: #fff;
+        padding: 11px 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .ai-head-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ai-icon-btn {
+        background: rgba(255, 255, 255, 0.15);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 11.5px;
+        cursor: pointer;
+        font-weight: 500;
+      }
+      .ai-icon-btn:hover {
+        background: rgba(255, 255, 255, 0.28);
+      }
+      .ai-popup-body {
+        flex: 1;
+        padding: 12px 14px;
+        overflow-y: auto;
+        background: #f8fafc;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .ai-popup-quick {
+        padding: 8px 12px;
+        border-top: 1px solid #e5e7eb;
+        background: #fff;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .quick-chip {
+        font-size: 11.5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: var(--ai-soft);
+        color: var(--ai-dark);
+        border: 1px solid #c7d2fe;
+        cursor: pointer;
+      }
+      .quick-chip:hover {
+        background: #e0e7ff;
+      }
+      .ai-popup-input {
+        padding: 10px 12px;
+        border-top: 1px solid #e5e7eb;
+        background: #fff;
+        display: flex;
+        gap: 8px;
+      }
+      .ai-popup-input input {
+        flex: 1;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        font-size: 12.5px;
+        outline: none;
+      }
+      .ai-popup-input input:focus {
+        border-color: var(--ai);
+      }
+
+      .msg {
+        max-width: 92%;
+        padding: 9px 12px;
+        border-radius: 9px;
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+      .msg.user {
+        align-self: flex-end;
+        background: var(--teal);
+        color: #fff;
+      }
+      .msg.bot {
+        align-self: flex-start;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        color: #1f2937;
+      }
+      .msg.bot.highlight {
+        border-color: #c7d2fe;
+        background: #fafaff;
+      }
+
+      /* 全屏独立 AI 智汇界面 */
+      .full-ai-layout {
+        display: grid;
+        grid-template-columns: 240px 1fr;
+        gap: 14px;
+        min-height: 620px;
+      }
+      .session-list {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .session-item {
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: #f8fafc;
+        border: 1px solid #eef2f7;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .session-item.active {
+        background: var(--ai-soft);
+        border-color: #c7d2fe;
+        color: var(--ai-dark);
+        font-weight: 600;
+      }
+
+      /* Modal */
+      .modal-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.48);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 120;
+      }
+      .modal-overlay.show {
+        display: flex;
+      }
+      .modal {
+        width: 600px;
+        max-width: 94vw;
+        background: #fff;
+        border-radius: 10px;
+        overflow: hidden;
+        box-shadow: 0 20px 44px rgba(15, 23, 42, 0.25);
+      }
+      .modal-header {
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-weight: 700;
+        font-size: 14.5px;
+      }
+      .modal-body {
+        padding: 16px 18px;
+        max-height: 74vh;
+        overflow-y: auto;
+      }
+      .modal-footer {
+        padding: 11px 18px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        background: #f8fafc;
+      }
+      .form-group {
+        margin-bottom: 12px;
+      }
+      .form-group label {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #374151;
+        margin-bottom: 4px;
+      }
+      .form-group input[type="text"],
+      .form-group select,
+      .form-group textarea {
+        width: 100%;
+        padding: 7px 10px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-family: inherit;
+        outline: none;
+      }
+      .multi-select-box {
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        padding: 8px 10px;
+        background: #fafbfc;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .ms-opt {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px;
+        border-radius: 5px;
+        background: #fff;
+        border: 1px solid #d1d5db;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .ms-opt input {
+        cursor: pointer;
+      }
+
+      .toast {
+        position: fixed;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #0f172a;
+        color: #fff;
+        padding: 9px 18px;
+        border-radius: 8px;
+        font-size: 13px;
+        display: none;
+        z-index: 200;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.3);
+      }
+      .toast.show {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 左侧改造后菜单（已删仪表盘/季度跟踪、已隐藏跨部门互评、策略管理下沉为战略指标库、改名组织绩效汇总/工作排期） -->
+    <aside class="sidebar">
+      <div class="logo-bar">
+        <span class="logo-mark">MAGENE</span>
+        <span class="logo-name">PerfFast</span>
+      </div>
+
+      <div class="menu-group">
+        <div
+          class="menu-item active"
+          data-page="workbench"
+          onclick="goPage('workbench')"
+        >
+          <span>工作台</span>
+          <span class="menu-badge new">已改</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title">
+          <span>战略管理</span><span>已精简</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="strategy_map"
+          onclick="goPage('strategy_map')"
+        >
+          <span>战略地图</span>
+          <span class="menu-badge new">已改</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title"><span>指标中心</span></div>
+        <div
+          class="menu-item"
+          data-page="index_lib"
+          onclick="goPage('index_lib')"
+        >
+          <span>指标库</span>
+          <span class="menu-badge">AI 智标</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="strategy_index_lib"
+          onclick="goPage('strategy_index_lib')"
+        >
+          <span>战略指标库</span>
+          <span class="menu-badge new">下沉</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title"><span>经营合约编制</span></div>
+        <div
+          class="menu-item"
+          data-page="target_draft"
+          onclick="goPage('target_draft')"
+        >
+          <span>目标制定</span>
+          <span class="menu-badge">AI 智约</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title">
+          <span>经营合约评价</span><span>互评已停用</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="self_eval"
+          onclick="goPage('self_eval')"
+        >
+          <span>完成情况录入</span>
+          <span class="menu-badge">AI 智评</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="initial_audit"
+          onclick="goPage('initial_audit')"
+        >
+          <span>经营合约初审</span>
+          <span class="menu-badge">AI 智评</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="org_summary"
+          onclick="goPage('org_summary')"
+        >
+          <span>组织绩效汇总</span>
+          <span class="menu-badge">AI 智析</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title"><span>运营管理</span></div>
+        <div
+          class="menu-item"
+          data-page="work_schedule"
+          onclick="goPage('work_schedule')"
+        >
+          <span>工作排期</span>
+          <span class="menu-badge new">更名</span>
+        </div>
+        <div
+          class="menu-item"
+          data-page="data_collection"
+          onclick="goPage('data_collection')"
+        >
+          <span>数据合集</span>
+          <span class="menu-badge">AI 智数</span>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <div class="menu-group-title"><span>AI 助手</span></div>
+        <div
+          class="menu-item"
+          data-page="ai_zhihui_full"
+          onclick="goPage('ai_zhihui_full')"
+        >
+          <span>AI 智汇（全屏）</span>
+          <span class="menu-badge">总控</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容区 -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="breadcrumb" id="topBreadcrumb">工作台</div>
+        <div class="top-right" id="topRightArea"></div>
+      </header>
+      <main class="page-content" id="pageContent"></main>
+    </div>
+
+    <!-- 全站常驻右下角「AI 智汇」悬浮球 -->
+    <button class="fab-zhihui" onclick="openAiPopup('zhihui')">
+      ✦ AI 智汇 · 全局助手
+    </button>
+
+    <!-- 统一 AI 助手浮层小窗（AI 智汇 & 所有子智能体统一复用此高颜值小窗，均带「新建会话」按钮） -->
+    <div class="ai-popup" id="aiPopup">
+      <div class="ai-popup-head">
+        <div>
+          <div style="font-weight: 700; font-size: 13.5px" id="aiPopupTitle">
+            ✦ AI 智汇 · 全局助手
+          </div>
+          <div style="font-size: 11px; color: #c7d2fe" id="aiPopupSub">
+            当前页面：工作台
+          </div>
+        </div>
+        <div class="ai-head-actions">
+          <button
+            class="ai-icon-btn"
+            title="清空当前对话并从头开始"
+            onclick="resetCurrentAiSession()"
+          >
+            + 新建会话
+          </button>
+          <button
+            class="ai-icon-btn"
+            id="btnExpandZhihui"
+            title="在独立完整界面中继续"
+            onclick="expandToFullZhihui()"
+          >
+            ⛶ 放大
+          </button>
+          <button class="ai-icon-btn" onclick="closeAiPopup()">✕</button>
+        </div>
+      </div>
+      <div class="ai-popup-body" id="aiPopupBody"></div>
+      <div class="ai-popup-quick" id="aiPopupQuick"></div>
+      <div class="ai-popup-input">
+        <input
+          type="text"
+          id="aiPopupInput"
+          placeholder="输入问题或业务指令..."
+          onkeydown="if (event.key === 'Enter') sendAiPopupMsg();"
+        />
+        <button class="btn btn-ai btn-sm" onclick="sendAiPopupMsg()">
+          发送
+        </button>
+      </div>
+    </div>
+
+    <!-- 数据合集：「数据需求提报」&「上传数据」共用改造弹窗（均新增非必填多选 关联指标） -->
+    <div
+      class="modal-overlay"
+      id="dataModal"
+      onclick="if (event.target === this) closeDataModal();"
+    >
+      <div class="modal">
+        <div class="modal-header">
+          <span id="dataModalTitle">数据需求提报</span>
+          <button class="btn btn-sm" onclick="closeDataModal()">✕</button>
+        </div>
+        <div class="modal-body" id="dataModalBody"></div>
+        <div class="modal-footer">
+          <button class="btn btn-sm" onclick="closeDataModal()">取消</button>
+          <button
+            class="btn btn-primary btn-sm"
+            id="dataModalSubmitBtn"
+            onclick="submitDataModal()"
+          >
+            提交
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      let currentPage = "workbench";
+      let activeAiAgent = "zhihui";
+      let zhishuTab = "suggest"; // 前置为 'suggest'(本期数据需求建议) | 'quality' | 'coverage'
+      let zhixiTab = "brief"; // 'brief' | 'deep'
+      let zhiyueTab = "memory"; // 'memory' | 'fill' | 'check'
+      let dataModalMode = "request"; // 'request' | 'upload'
+      let selfEvalRows = [
+        {
+          id: 1,
+          name: "旗舰码表 C706 量产良率",
+          target: "≥ 96.5%",
+          actual: "",
+          status: "待填报",
+        },
+        {
+          id: 2,
+          name: "研发费用率控制",
+          target: "≤ 11.5%",
+          actual: "",
+          status: "待填报",
+        },
+        {
+          id: 3,
+          name: "核心固件自动化覆盖率",
+          target: "≥ 85%",
+          actual: "本季度自动化建设整体推进顺利。",
+          status: "缺量化值",
+        },
+      ];
+      let auditCalculated = false;
+
+      const PAGE_META = {
+        workbench: { crumb: "首页 / <strong>工作台</strong>", ai: null },
+        strategy_map: {
+          crumb: "战略管理 / <strong>战略地图</strong>",
+          ai: null,
+        },
+        index_lib: {
+          crumb: "指标中心 / <strong>指标库</strong>",
+          ai: "zhibiao",
+        },
+        strategy_index_lib: {
+          crumb: "指标中心 / <strong>战略指标库</strong>（原策略管理下沉）",
+          ai: null,
+        },
+        target_draft: {
+          crumb: "经营合约编制 / <strong>目标制定</strong>",
+          ai: "zhiyue",
+        },
+        self_eval: {
+          crumb: "经营合约评价 / <strong>完成情况录入</strong>",
+          ai: "zhiping_self",
+        },
+        initial_audit: {
+          crumb: "经营合约评价 / <strong>经营合约初审</strong>",
+          ai: "zhiping_audit",
+        },
+        org_summary: {
+          crumb: "经营合约评价 / <strong>组织绩效汇总</strong>",
+          ai: "zhixi",
+        },
+        work_schedule: {
+          crumb: "运营管理 / <strong>工作排期</strong>（原考核排期）",
+          ai: null,
+        },
+        data_collection: {
+          crumb: "运营管理 / <strong>数据合集</strong>",
+          ai: "zhishu",
+        },
+        ai_zhihui_full: {
+          crumb: "AI 助手 / <strong>AI 智汇（独立全屏）</strong>",
+          ai: null,
+        },
+      };
+
+      const AI_LABEL_MAP = {
+        zhihui: "AI 智汇",
+        zhibiao: "AI 智标",
+        zhiyue: "AI 智约",
+        zhiping_self: "AI 智评",
+        zhiping_audit: "AI 智评",
+        zhixi: "AI 智析",
+        zhishu: "AI 智数",
+      };
+
+      const SIGNED_INDICATORS = [
+        "旗舰码表 C706 量产良率（硬件研发中心）",
+        "研发费用率控制（硬件研发中心）",
+        "国内年度营业收入达成率（国内销售中心）",
+        "全球存货周转天数（供应链中心）",
+        "AI 提效成果落地数量（全公司红黑榜）",
+      ];
+
+      function showToast(msg) {
+        const t = document.getElementById("toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        clearTimeout(t._timer);
+        t._timer = setTimeout(() => t.classList.remove("show"), 2800);
+      }
+
+      function goPage(page) {
+        currentPage = page;
+        document.querySelectorAll(".menu-item").forEach((el) => {
+          el.classList.toggle("active", el.dataset.page === page);
+        });
+        const meta = PAGE_META[page];
+        document.getElementById("topBreadcrumb").innerHTML = meta.crumb;
+        const right = document.getElementById("topRightArea");
+        right.innerHTML = meta.ai
+          ? `<button class="ai-entry-btn" onclick="openAiPopup('${meta.ai}')"><span class="ai-orb">AI</span><span>${AI_LABEL_MAP[meta.ai]}</span></button>`
+          : `<span class="tag tag-gray">当前角色：超级管理员</span>`;
+        renderPage();
+      }
+
+      function renderPage() {
+        const c = document.getElementById("pageContent");
+        if (currentPage === "workbench") c.innerHTML = tplWorkbench();
+        else if (currentPage === "strategy_map") c.innerHTML = tplStrategyMap();
+        else if (currentPage === "index_lib") c.innerHTML = tplIndexLib();
+        else if (currentPage === "strategy_index_lib")
+          c.innerHTML = tplStrategyIndexLib();
+        else if (currentPage === "target_draft") c.innerHTML = tplTargetDraft();
+        else if (currentPage === "self_eval") c.innerHTML = tplSelfEval();
+        else if (currentPage === "initial_audit")
+          c.innerHTML = tplInitialAudit();
+        else if (currentPage === "org_summary") c.innerHTML = tplOrgSummary();
+        else if (currentPage === "work_schedule")
+          c.innerHTML = tplWorkSchedule();
+        else if (currentPage === "data_collection")
+          c.innerHTML = tplDataCollection();
+        else if (currentPage === "ai_zhihui_full")
+          c.innerHTML = tplFullZhihui();
+      }
+
+      /* ============ 1. 工作台（去 AI 智析，任务中心新增 智能排序待办清单） ============ */
+      function tplWorkbench() {
+        return `
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="stat-card"><div class="lbl">我的待办</div><div class="val" style="color:var(--brand);">3</div><div class="sub">含 1 项临期高风险待审批</div></div>
+          <div class="stat-card"><div class="lbl">逾期任务</div><div class="val" style="color:var(--danger);">1</div><div class="sub">2026 年下半年</div></div>
+          <div class="stat-card"><div class="lbl">合约签约率</div><div class="val" style="color:var(--teal);">63.6%</div><div class="sub">已签约 7 / 11</div></div>
+          <div class="stat-card"><div class="lbl">评价完成率</div><div class="val" style="color:var(--blue);">16.3%</div><div class="sub">已生效 7 / 43</div></div>
+        </div>
+
+        <div class="grid-2">
+          <!-- 左侧：任务中心 + 智能排序待办清单（按截图1要求） -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">任务中心 · 智能排序待办清单 <span class="tag tag-ai">AI 智汇排序</span></div>
+              <button class="btn btn-sm" onclick="openAiPopup('zhihui')">唤起 AI 智汇梳理</button>
+            </div>
+            <table>
+              <thead><tr><th>优先级</th><th>待办事项</th><th>AI 摘要与处理建议</th><th>操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><span class="tag tag-red">P0 紧急</span></td>
+                  <td><strong>供应链中心 26H2 合约初审</strong><div style="font-size:11px;color:#dc2626;">距截止 4 小时</div></td>
+                  <td>AI 智评已完成预核，1 项指标口径变化待复核</td>
+                  <td><button class="btn btn-primary btn-sm" onclick="goPage('initial_audit')">直达初审</button></td>
+                </tr>
+                <tr>
+                  <td><span class="tag tag-orange">P1 临期</span></td>
+                  <td><strong>硬件研发中心 26H2 完成情况录入</strong><div style="font-size:11px;color:#b45309;">明日 18:00 截止</div></td>
+                  <td>数据合集已回传 2 项结果，可一键拉取生成自评</td>
+                  <td><button class="btn btn-ai btn-sm" onclick="goPage('self_eval')">去填自评</button></td>
+                </tr>
+                <tr>
+                  <td><span class="tag tag-blue">P2 治理</span></td>
+                  <td><strong>指标库重复指标清理</strong><div style="font-size:11px;color:#6b7280;">周期性治理</div></td>
+                  <td>AI 智标检出 3 组高相似指标与 4 项僵尸指标</td>
+                  <td><button class="btn btn-sm" onclick="goPage('index_lib')">去治理</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 右侧：快捷入口（已移除原 AI 智析卡片与季度跟踪入口） -->
+          <div class="card">
+            <div class="card-head"><div class="card-title">快捷入口</div><span class="card-sub">已移除原工作台 AI 智析卡片</span></div>
+            <div class="grid-2">
+              <div class="stat-card" style="cursor:pointer;" onclick="goPage('target_draft')"><div style="font-weight:700;">目标制定</div><div class="sub">含 AI 智约编制顾问</div></div>
+              <div class="stat-card" style="cursor:pointer;" onclick="goPage('index_lib')"><div style="font-weight:700;">指标库</div><div class="sub">含健康度 AI 诊断报告</div></div>
+              <div class="stat-card" style="cursor:pointer;" onclick="goPage('strategy_index_lib')"><div style="font-weight:700;">战略指标库</div><div class="sub">策略管理下沉 + 同步合约</div></div>
+              <div class="stat-card" style="cursor:pointer;" onclick="goPage('data_collection')"><div style="font-weight:700;">数据合集</div><div class="sub">含 AI 智数需求建议</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">经营合约周期进度（2026 年下半年）</div><button class="btn btn-sm" onclick="goPage('work_schedule')">查看工作排期 →</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 24px;background:#fafbfc;border-radius:8px;flex-wrap:wrap;gap:12px;">
+            <div><strong>1. 目标制定</strong><div class="card-sub">已完成</div></div>
+            <span style="color:#cbd5e1;">━━━</span>
+            <div><strong>2. 审批</strong><div class="card-sub">10 / 11</div></div>
+            <span style="color:#cbd5e1;">━━━</span>
+            <div style="color:var(--brand);"><strong>● 3. 签约（进行中）</strong><div class="card-sub">7 / 11</div></div>
+            <span style="color:#cbd5e1;">━━━</span>
+            <div><strong>4. 过程监督</strong><div class="card-sub">未开始</div></div>
+            <span style="color:#cbd5e1;">━━━</span>
+            <div><strong>5. 考核评价</strong><div class="card-sub">待启动</div></div>
+          </div>
+        </div>
+      `;
+      }
+
+      /* ============ 2. 战略地图（按截图2去噪：无风险/进度下拉、无异常/未填报计数、无节点未填报标签） ============ */
+      function tplStrategyMap() {
+        return `
+        <div class="card">
+          <div class="filter-bar" style="margin-bottom:10px;">
+            <span>年度：</span>
+            <select><option>2027 年度（当前）</option><option>2026 年度</option></select>
+            <span>季度：</span>
+            <div class="seg-tabs">
+              <button class="seg-btn">Q1</button><button class="seg-btn">Q2</button><button class="seg-btn">Q3</button><button class="seg-btn">Q4</button><button class="seg-btn active">全年</button>
+            </div>
+            <span>承接部门：</span>
+            <select><option>全部承接部门</option><option>制造中心</option><option>大客户营销中心</option></select>
+            <input type="text" placeholder="搜索战略 / 策略 / 负责人..." style="width:210px;" />
+            <span style="margin-left:auto;font-size:12px;color:#6b7280;">10 战略主题 · 35 一级策略 · 114 二级策略</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--teal);background:var(--teal-soft);padding:6px 10px;border-radius:6px;margin-bottom:14px;">
+            已按截图 2 精简：移除了「风险状态」「进度评价」筛选框、「异常分支 / 未填报」统计计数及一级策略卡片底部的「未填报」标签。
+          </div>
+
+          <div class="map-cols">
+            <div>
+              <div class="card-sub" style="margin-bottom:6px;text-align:center;">• 公司</div>
+              <div class="map-node root">
+                <div style="font-weight:700;">青岛迈金智能科技股份有限公司</div>
+                <div style="font-size:11px;opacity:0.85;margin-top:4px;">共 10 个战略主题 · 2027 年度</div>
+              </div>
+            </div>
+            <div>
+              <div class="card-sub" style="margin-bottom:6px;text-align:center;">• 战略主题</div>
+              <div class="map-node">
+                <div style="font-weight:700;">【战略方向】大客户</div>
+                <div style="color:#6b7280;margin-top:4px;">主将 · 牟霆</div>
+              </div>
+              <div class="map-node">
+                <div style="font-weight:700;">【战略方向】智能制造</div>
+                <div style="color:#6b7280;margin-top:4px;">主将 · 刘春杰</div>
+              </div>
+            </div>
+            <div>
+              <div class="card-sub" style="margin-bottom:6px;text-align:center;">• 一级策略（已去掉「未填报」标签）</div>
+              <div class="map-node">
+                <div>构建数据驱动、快速响应的现代生产体系，通过新品数据化管理、精益制造提升生产效率与质量。</div>
+                <div style="color:#6b7280;margin-top:6px;">主将 · 郭佳宁</div>
+              </div>
+              <div class="map-node">
+                <div>【核心老客户方面】提高对大客户服务质量，加强客情维护，保障核心客户快速健康发展。</div>
+                <div style="color:#6b7280;margin-top:6px;">主将 · 刘旸</div>
+              </div>
+            </div>
+            <div>
+              <div class="card-sub" style="margin-bottom:6px;text-align:center;">• 二级策略</div>
+              <div class="map-node">
+                <div>仓储管理流程优化</div>
+                <div style="color:#6b7280;margin-top:4px;">承接部门 · 制造中心</div>
+              </div>
+              <div class="map-node">
+                <div>提高对大客户服务质量，现有核心大客户不流失且持续返单</div>
+                <div style="color:#6b7280;margin-top:4px;">承接部门 · 大客户营销中心</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      }
+
+      /* ============ 3. 指标库（内置我AI的指标库健康度 AI 诊断报告 + 显眼 AI 智标） ============ */
+      function tplIndexLib() {
+        return `
+        <!-- 进入即见：指标库健康度 AI 诊断报告（参考我AI） -->
+        <div class="ai-banner-card">
+          <div class="card-head">
+            <div class="card-title">✦ 指标库健康度 AI 诊断报告 <span class="tag tag-ai">AI 智标自动巡检</span></div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-sm" onclick="showToast('AI 智标已完成全库 43 项指标健康度复检')">重新全库体检</button>
+              <button class="ai-entry-btn" style="height:30px;" onclick="openAiPopup('zhibiao')"><span class="ai-orb">AI</span><span>AI 智标对话</span></button>
+            </div>
+          </div>
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div class="stat-card"><div class="lbl">指标库综合健康分</div><div class="val" style="color:var(--success);">86 分</div><div class="sub">在库有效指标 43 项</div></div>
+            <div class="stat-card"><div class="lbl">高相似重复指标组</div><div class="val" style="color:var(--danger);">3 组</div><div class="sub">相似度 ≥ 85%，建议合并</div></div>
+            <div class="stat-card"><div class="lbl">长期未使用僵尸指标</div><div class="val" style="color:var(--warning);">4 项</div><div class="sub">连续 3 周期使用频次 = 0</div></div>
+            <div class="stat-card"><div class="lbl">高频核心骨干指标</div><div class="val" style="color:var(--blue);">18 项</div><div class="sub">累计引用 ≥ 10 次</div></div>
+          </div>
+          <table>
+            <thead><tr><th>诊断类型</th><th>涉及指标</th><th>AI 智标诊断依据</th><th>建议治理动作</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="tag tag-red">疑似重复 (93%)</span></td>
+                <td><strong>BIZ-0019 AI 提效成果落地数</strong> vs <strong>BIZ-0041 部门 AI 场景投产数</strong></td>
+                <td>均统计正式投产的 AI Agent 数量，仅表述差异，易导致红黑榜口径打架</td>
+                <td><button class="btn btn-sm" onclick="showToast('已发起合并变更建议：保留 BIZ-0019，废弃 BIZ-0041')">发起合并/废弃</button></td>
+              </tr>
+              <tr>
+                <td><span class="tag tag-orange">僵尸指标</span></td>
+                <td><strong>BIZ-0008 线下纸质合同归档及时率</strong></td>
+                <td>近 4 个周期使用频次为 0，业务已切至电子签署</td>
+                <td><button class="btn btn-sm" onclick="showToast('已发起 BIZ-0008 指标废弃审批单')">一键发起废弃</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">标准指标库台账（共 43 条）</div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-primary btn-sm" onclick="showToast('打开新增指标弹窗（内嵌 AI 智标自动填充与查重）')">+ 发起新增指标</button>
+              <button class="btn btn-sm" onclick="showToast('已导出标准指标库台账.xlsx')">↓ 导出台账</button>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>指标编号</th><th>指标名称</th><th>指标类型</th><th>默认属性</th><th>取数源</th><th>频次</th><th>状态</th></tr></thead>
+            <tbody>
+              <tr><td>FIN-0001</td><td><strong>年度营业收入达成率</strong></td><td><span class="tag tag-orange">财务指标</span></td><td>权重指标</td><td>财务部</td><td>18 次</td><td><span class="tag tag-green">生效</span></td></tr>
+              <tr><td>BIZ-0019</td><td><strong>AI 提效成果落地数量</strong></td><td><span class="tag tag-blue">业务指标</span></td><td>红黑榜指标</td><td>运营数据部</td><td>26 次</td><td><span class="tag tag-green">生效</span></td></tr>
+              <tr><td>TM-0006</td><td><strong>关键岗位核心人才保留率</strong></td><td><span class="tag tag-teal">团队管理</span></td><td>底限型指标</td><td>人力资源部</td><td>22 次</td><td><span class="tag tag-green">生效</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 4. 指标中心 → 战略指标库（原策略管理下沉 + 外部接口 + 7个指定字段） ============ */
+      function tplStrategyIndexLib() {
+        return `
+        <!-- 战略部门系统 / 飞书多维表接口对接配置区 -->
+        <div class="card" style="background:#f8fafc;border-color:#cbd5e1;">
+          <div class="card-head" style="margin-bottom:8px;">
+            <div class="card-title">外部战略数据源接口对接（战略部门系统 / 飞书多维表格）</div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-sm" onclick="showToast('接口连通测试通过（HTTP 200 · 延迟 42ms）')">测试连通</button>
+              <button class="btn btn-teal btn-sm" onclick="showToast('已从飞书多维表同步 2026 年度战略指标 16 条')">↻ 立即拉取同步</button>
+              <button class="btn btn-sm" onclick="showToast('打开 Excel 批量上传年度战略策略弹窗')">↑ 上传年度战略策略</button>
+              <button class="btn btn-primary btn-sm" onclick="showToast('已将当前战略指标幂等同步至「经营合约 · 目标制定」')">⚡ 同步战略指标至经营合约</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <span>对接方式：</span>
+            <select><option>飞书多维表格 API（已绑定）</option><option>战略管理系统 REST Webhook</option></select>
+            <span>接口 / 多维表地址：</span>
+            <input type="text" value="https://aimagene.feishu.cn/base/Strategy2026_Table?table=tblStrL1L2" style="width:360px;" />
+            <span class="tag tag-green">● 已连通 · 上次同步 10 分钟前</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">战略指标库明细（严格独立 7 字段）</div>
+            <div class="filter-bar">
+              <select><option>2026 年度</option><option>2027 年度</option></select>
+              <input type="text" placeholder="搜索战略 / 主将 / 策略..." style="width:190px;" />
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>战略</th>
+                  <th>主将</th>
+                  <th>年度</th>
+                  <th>一级策略</th>
+                  <th>二级策略</th>
+                  <th>半年度目标</th>
+                  <th>年度目标</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="tag tag-teal">产品与品类扩张战略</span></td>
+                  <td><strong>李准</strong></td>
+                  <td>2026</td>
+                  <td>旗舰码表与智能骑行台双品类代际跃升</td>
+                  <td><strong>旗舰码表 C706 量产交付与良率达成</strong></td>
+                  <td>完成 PVT 试产，良率 ≥ 96%</td>
+                  <td>全年出货 ≥ 12 万台，良率 ≥ 96.5%</td>
+                </tr>
+                <tr>
+                  <td><span class="tag tag-teal">全球营销与渠道增长战略</span></td>
+                  <td><strong>马高峰</strong></td>
+                  <td>2026</td>
+                  <td>国内专业渠道深耕与重点大客户复购倍增</td>
+                  <td><strong>全国核心合作体验车店拓展数</strong></td>
+                  <td>累计落地体验门店 ≥ 160 家</td>
+                  <td>全年新增体验门店 ≥ 320 家</td>
+                </tr>
+                <tr>
+                  <td><span class="tag tag-teal">极效供应链与交付升级战略</span></td>
+                  <td><strong>刘春杰</strong></td>
+                  <td>2026</td>
+                  <td>智能仓储 WMS 跨区域打通与库存周转提速</td>
+                  <td><strong>全球存货周转天数压降</strong></td>
+                  <td>周转天数压降至 ≤ 55 天</td>
+                  <td>全网周转天数 ≤ 48 天</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      }
+
+      /* ============ 5. 目标制定（保留超系统结构 + 融合我AI智约三大能力） ============ */
+      function tplTargetDraft() {
+        return `
+        <div class="card">
+          <div class="filter-bar">
+            <span>考核周期：</span><select><option>26H2 · 2026年下半年</option></select>
+            <span>考核部门：</span><select><option>硬件研发中心</option><option>AI创新中心</option></select>
+            <span style="color:#6b7280;">分管 EMT：<strong>于锋</strong> ｜ 乙方：<strong>李准</strong></span>
+            <span class="tag tag-orange" style="margin-left:auto;">草稿编制中 · 权重合计 100%</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">合约指标 · 5 项（保留超系统分组架构）</div>
+            <div style="display:flex;gap:8px;">
+              <button class="ai-entry-btn" onclick="openAiPopup('zhiyue')"><span class="ai-orb">AI</span><span>AI 智约（档案记忆 / 填表 / 质检）</span></button>
+              <button class="btn btn-primary btn-sm" onclick="showToast('已提交 26H2 经营合约至分管 EMT 审批')">提交审批</button>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>指标类型</th><th>指标名称</th><th>目标值</th><th>权重</th><th>取数源</th></tr></thead>
+            <tbody>
+              <tr><td><span class="tag tag-ai">战略指标</span></td><td><strong>旗舰码表 C706 量产良率</strong></td><td>≥ 96.5%</td><td>25%</td><td>质量部</td></tr>
+              <tr><td><span class="tag tag-orange">财务指标</span></td><td><strong>研发费用率控制</strong></td><td>≤ 11.5%</td><td>15%</td><td>财务部</td></tr>
+              <tr><td><span class="tag tag-blue">业务指标</span></td><td><strong>核心固件自动化测试覆盖率</strong></td><td>≥ 85%</td><td>45%</td><td>质量与测试部</td></tr>
+              <tr><td><span class="tag tag-teal">团队管理</span></td><td><strong>关键嵌入式岗位到岗率</strong></td><td>≥ 95%</td><td>15%</td><td>人力资源部</td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 6. 完成情况录入（AI 智评：检索数据合集 + 新增「完成录入」上传文件AI解析 + 规范性质检） ============ */
+      function tplSelfEval() {
+        return `
+        <div class="card">
+          <div class="card-head" style="margin-bottom:8px;">
+            <div class="card-title">完成情况录入 · 硬件研发中心（26H2）</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-ai btn-sm" onclick="pullDataCollectionToSelfEval()">✦ 检索数据合集</button>
+              <button class="btn btn-primary btn-sm" onclick="openAiPopup('zhiping_self')">✦ 完成录入（上传文件 AI 解析）</button>
+              <button class="btn btn-sm" onclick="showToast('AI 智评规范性质检完成：第 3 项缺少量化完成值，已标红提示')">规范性质检</button>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>指标名称</th><th>签约目标值</th><th>实际完成情况与自评说明</th><th>智评规范性状态</th></tr></thead>
+            <tbody>
+              ${selfEvalRows
+                .map(
+                  (r) => `
+                <tr>
+                  <td><strong>${r.name}</strong></td>
+                  <td>${r.target}</td>
+                  <td><textarea rows="2" style="width:100%;padding:6px;border:1px solid #d1d5db;border-radius:5px;font-size:12px;">${r.actual}</textarea></td>
+                  <td><span class="tag ${r.status === "已规范" ? "tag-green" : r.status === "缺量化值" ? "tag-red" : "tag-gray"}">${r.status}</span></td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      function pullDataCollectionToSelfEval() {
+        selfEvalRows[0].actual =
+          "26H2 实际量产首批良率达 97.1%（自动拉取自「数据合集 · 质量部」）。";
+        selfEvalRows[0].status = "已规范";
+        selfEvalRows[1].actual =
+          "实际研发费用率 11.1%，低于 11.5% 红线（自动拉取自「数据合集 · 财务部」）。";
+        selfEvalRows[1].status = "已规范";
+        renderPage();
+        showToast("AI 智评已从「数据合集」检索并回填 2 项指标结果");
+      }
+
+      /* ============ 7. 经营合约初审（AI 智评：保留 一键智能初审与总分核算） ============ */
+      function tplInitialAudit() {
+        return `
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">经营合约初审 · 硬件研发中心（26H2）</div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-ai btn-sm" onclick="auditCalculated=true;renderPage();showToast('AI 智评已完成完成率测算、异常提示与总分核算')">✦ 一键智能初审与总分核算</button>
+              <button class="ai-entry-btn" style="height:30px;" onclick="openAiPopup('zhiping_audit')"><span class="ai-orb">AI</span><span>AI 智评对话</span></button>
+            </div>
+          </div>
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div class="stat-card"><div class="lbl">权重加权分</div><div class="val" style="color:var(--blue);">${auditCalculated ? "104.2" : "—"}</div></div>
+            <div class="stat-card"><div class="lbl">红黑榜加减分</div><div class="val" style="color:var(--success);">${auditCalculated ? "+3.0" : "—"}</div></div>
+            <div class="stat-card"><div class="lbl">底限扣分</div><div class="val" style="color:var(--success);">${auditCalculated ? "0" : "—"}</div></div>
+            <div class="stat-card" style="background:var(--ai-soft);border-color:#c7d2fe;"><div class="lbl">AI 智评核算总分</div><div class="val" style="color:var(--ai-dark);">${auditCalculated ? "107.2 分" : "待核算"}</div></div>
+          </div>
+          <table>
+            <thead><tr><th>指标</th><th>权重</th><th>目标 vs 实际</th><th>AI 测算完成率</th><th>AI 智评初审意见</th></tr></thead>
+            <tbody>
+              <tr><td>旗舰码表 C706 量产良率</td><td>25%</td><td>≥ 96.5% vs 97.1%</td><td>${auditCalculated ? '<strong style="color:var(--success);">100.6%</strong>' : "—"}</td><td>${auditCalculated ? "✓ 与数据合集一致，建议通过" : "等待核分"}</td></tr>
+              <tr><td>核心固件自动化覆盖率</td><td>45%</td><td>≥ 85% vs 86%</td><td>${auditCalculated ? '<strong style="color:var(--warning);">101.2%（待核）</strong>' : "—"}</td><td>${auditCalculated ? "⚠ 口径变化提示：自评剔除旧机型，建议补全佐证" : "等待核分"}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 8. 组织绩效汇总（更名 + 保留超系统 AI 智析） ============ */
+      function tplOrgSummary() {
+        return `
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">组织绩效汇总 · 2026 年下半年</div>
+            <div style="display:flex;gap:8px;">
+              <button class="ai-entry-btn" onclick="openAiPopup('zhixi')"><span class="ai-orb">AI</span><span>AI 智析（智能简报 / 深度分析）</span></button>
+              <button class="btn btn-sm" onclick="showToast('已导出 26H2 组织绩效汇总归档表.xlsx')">↓ 导出归档表</button>
+            </div>
+          </div>
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div class="stat-card"><div class="lbl">参与汇总组织数</div><div class="val">43</div><div class="sub">覆盖全部一级考核单元</div></div>
+            <div class="stat-card"><div class="lbl">平均组织绩效得分</div><div class="val" style="color:var(--blue);">98.6</div><div class="sub">较 26H1 +2.4 分</div></div>
+            <div class="stat-card"><div class="lbl">S + A 级占比</div><div class="val" style="color:var(--warning);">42%</div><div class="sub">制度参考区间 35%–45%</div></div>
+            <div class="stat-card"><div class="lbl">COO / CEO 并行签批</div><div class="val" style="color:var(--teal);">1 / 2</div><div class="sub">待 CEO 终签归档</div></div>
+          </div>
+          <table>
+            <thead><tr><th>考核组织</th><th>合约得分</th><th>述职得分</th><th>最终绩效分</th><th>PBC 等级</th></tr></thead>
+            <tbody>
+              <tr><td><strong>硬件研发中心</strong></td><td>107.2</td><td>94.5</td><td><strong>104.7</strong></td><td><span class="tag tag-green">S</span></td></tr>
+              <tr><td><strong>国内销售中心</strong></td><td>103.5</td><td>92.0</td><td><strong>101.2</strong></td><td><span class="tag tag-blue">A</span></td></tr>
+              <tr><td><strong>供应链中心</strong></td><td>92.8</td><td>88.5</td><td><strong>91.9</strong></td><td><span class="tag tag-gray">B</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 9. 工作排期（原考核排期更名） ============ */
+      function tplWorkSchedule() {
+        return `
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">工作排期（原考核排期更名）</div>
+            <button class="btn btn-primary btn-sm" onclick="showToast('新建工作周期并自动初始化 7 个标准阶段')">+ 新建工作周期</button>
+          </div>
+          <table>
+            <thead><tr><th>阶段名称</th><th>关联业务模块</th><th>起止时间</th><th>责任角色</th><th>阶段状态</th></tr></thead>
+            <tbody>
+              <tr><td>1. 合约录入阶段</td><td>目标制定</td><td>2026-07-01 ~ 07-15</td><td>乙方 / 财务 / 人力 BP</td><td><span class="tag tag-green">已完成</span></td></tr>
+              <tr><td>2. 目标审核阶段</td><td>合约审核</td><td>2026-07-16 ~ 07-25</td><td>分管 EMT / 运营 / COO</td><td><span class="tag tag-green">已完成</span></td></tr>
+              <tr><td>3. 合约签署阶段</td><td>合约签署</td><td>2026-07-26 ~ 08-05</td><td>乙方 / 甲方</td><td><span class="tag tag-orange">进行中</span></td></tr>
+              <tr><td>4. 合约自评阶段</td><td>完成情况录入</td><td>2026-12-20 ~ 12-31</td><td>乙方 / 财务 / 人力 BP</td><td><span class="tag tag-gray">未开始</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 10. 数据合集（截图3：双弹窗新增非必填多选 关联指标 + AI 智数前置 本期数据需求建议） ============ */
+      function tplDataCollection() {
+        return `
+        <div class="card">
+          <div class="filter-bar">
+            <select><option>26H2 2026年下半年</option></select>
+            <select><option>全部来源</option><option>需求提报</option><option>直接上传</option></select>
+            <input type="text" placeholder="搜索需求 / 数据名称 / 负责人..." style="width:210px;" />
+            <div style="margin-left:auto;display:flex;gap:8px;">
+              <button class="ai-entry-btn" onclick="openAiPopup('zhishu')"><span class="ai-orb">AI</span><span>AI 智数</span></button>
+              <button class="btn btn-primary btn-sm">查询</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:14px;">
+          <div class="stat-card" style="cursor:pointer;border:1.5px solid var(--brand);" onclick="openDataModal('request')">
+            <div style="font-weight:700;font-size:14px;">📋 数据需求提报 <span class="tag tag-ai">已加关联指标</span></div>
+            <div class="sub" style="margin-top:4px;">点击体验：已新增非必填多选「关联指标（可联动已签订的经营合约-指标）」</div>
+          </div>
+          <div class="stat-card" style="cursor:pointer;border:1.5px solid var(--teal);" onclick="openDataModal('upload')">
+            <div style="font-weight:700;font-size:14px;">☁ 上传数据（直接归档） <span class="tag tag-ai">同步已改</span></div>
+            <div class="sub" style="margin-top:4px;">点击体验：同样同步新增非必填多选「关联指标」字段</div>
+          </div>
+          <div class="stat-card" style="cursor:pointer;" onclick="showToast('打开数仓数据对接目录')">
+            <div style="font-weight:700;font-size:14px;">⚡ 数仓数据对接</div>
+            <div class="sub" style="margin-top:4px;">自动拉取数仓标准化经营结果指标</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">数据合集明细台账</div><span class="card-sub">支持关联已签经营合约指标</span></div>
+          <table>
+            <thead><tr><th>数据来源</th><th>数据 / 需求名称</th><th>关联经营合约指标</th><th>提供部门 / 负责人</th><th>状态</th></tr></thead>
+            <tbody>
+              <tr><td><span class="tag tag-blue">直接上传</span></td><td><strong>26H2 量产质检良率底稿</strong></td><td>旗舰码表 C706 量产良率</td><td>质量部 · 王强</td><td><span class="tag tag-green">已完成</span></td></tr>
+              <tr><td><span class="tag tag-orange">需求提报</span></td><td><strong>26H2 研发费用率财务核算表</strong></td><td>研发费用率控制</td><td>财务部 · 王苗苗</td><td><span class="tag tag-orange">待承接</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+      }
+
+      /* ============ 11. 独立全屏 AI 智汇界面（点击小框「放大」到达） ============ */
+      function tplFullZhihui() {
+        return `
+        <div class="full-ai-layout">
+          <div class="session-list">
+            <button class="btn btn-ai" style="width:100%;justify-content:center;" onclick="showToast('已开启全新 AI 智汇会话')">+ 新建会话</button>
+            <input type="text" placeholder="搜索历史会话..." />
+            <div style="font-size:11px;color:#9ca3af;margin-top:4px;">过去 30 天</div>
+            <div class="session-item active">本季度审批与签约进度排查</div>
+            <div class="session-item" onclick="showToast('已切换历史会话')">研发中心 26H2 指标合规体检</div>
+            <div class="session-item" onclick="showToast('已切换历史会话')">红黑榜与底限型指标规则问答</div>
+          </div>
+          <div class="card" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:space-between;">
+            <div>
+              <div class="card-head">
+                <div class="card-title">✦ AI 智汇 · 全局智能总控中心 <span class="tag tag-ai">融合超系统 + 我AI</span></div>
+                <button class="btn btn-sm" onclick="showToast('已打开个人与部门组织记忆管理')">组织记忆</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;padding:12px;background:#f8fafc;border-radius:8px;min-height:380px;" id="fullChatBox">
+                <div class="msg bot highlight">
+                  你好！我是全站总智能体 <strong>AI 智汇</strong>。我可以回答经营合约制度规则、梳理紧急待办、带你直达任意功能页面，或一键调度 <strong>AI 智标 / AI 智约 / AI 智评 / AI 智析 / AI 智数</strong> 协同帮你干活。
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                  <button class="btn btn-sm" onclick="goPage('index_lib');openAiPopup('zhibiao')">调度 AI 智标：查重复指标</button>
+                  <button class="btn btn-sm" onclick="goPage('target_draft');openAiPopup('zhiyue')">调度 AI 智约：写目标草稿</button>
+                  <button class="btn btn-sm" onclick="goPage('self_eval');openAiPopup('zhiping_self')">调度 AI 智评：上传文件填自评</button>
+                  <button class="btn btn-sm" onclick="goPage('data_collection');openAiPopup('zhishu')">调度 AI 智数：看本期数据需求建议</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <input type="text" id="fullChatInput" placeholder="输入问题或业务指令（例如：我要填自评 / 帮我查本期数据缺口）..." onkeydown="if(event.key==='Enter')sendFullChat()" />
+              <button class="btn btn-ai" onclick="sendFullChat()">发送</button>
+            </div>
+          </div>
+        </div>
+      `;
+      }
+
+      function sendFullChat() {
+        const inp = document.getElementById("fullChatInput");
+        const q = inp.value.trim();
+        if (!q) return;
+        inp.value = "";
+        const box = document.getElementById("fullChatBox");
+        box.innerHTML += `<div class="msg user">${q}</div>`;
+        box.innerHTML += `<div class="msg bot"><strong>AI 智汇</strong>已理解你的需求「${q}」：已为你匹配业务入口与对应子智能体，点击上方调度按钮即可一键直达处理。</div>`;
+      }
+
+      /* ============ 统一 AI 弹窗（AI 智汇 & 全部子智能体，均带「新建会话」） ============ */
+      function openAiPopup(agent) {
+        activeAiAgent = agent;
+        const popup = document.getElementById("aiPopup");
+        popup.classList.add("open");
+        document.getElementById("btnExpandZhihui").style.display =
+          agent === "zhihui" ? "inline-block" : "none";
+        renderAiPopupContent();
+      }
+
+      function closeAiPopup() {
+        document.getElementById("aiPopup").classList.remove("open");
+      }
+
+      function expandToFullZhihui() {
+        closeAiPopup();
+        goPage("ai_zhihui_full");
+      }
+
+      function resetCurrentAiSession() {
+        renderAiPopupContent();
+        showToast(`${AI_LABEL_MAP[activeAiAgent]} 已开启全新会话`);
+      }
+
+      function renderAiPopupContent() {
+        const titleEl = document.getElementById("aiPopupTitle");
+        const subEl = document.getElementById("aiPopupSub");
+        const body = document.getElementById("aiPopupBody");
+        const quick = document.getElementById("aiPopupQuick");
+
+        if (activeAiAgent === "zhihui") {
+          titleEl.textContent = "✦ AI 智汇 · 全局助手";
+          subEl.textContent = "总智能体 · 制度问答 / 导航引导 / 调度子智能体";
+          body.innerHTML = `
+          <div class="msg bot highlight">
+            你好！我是全站总智能体 <strong>AI 智汇</strong> 👋<br/>
+            我可以帮你：<br/>
+            1. <strong>制度精准问答</strong>（考核办法、权重/红黑榜规则）；<br/>
+            2. <strong>智能导航跳转</strong>（说一句“我要填自评”直接带你去）；<br/>
+            3. <strong>调度专业子智能体</strong>（AI 智标 / 智约 / 智评 / 智析 / 智数）。
+          </div>
+        `;
+          quick.innerHTML = `
+          <span class="quick-chip" onclick="sendAiPopupMsg('我要填自评')">我要填自评（引导跳转）</span>
+          <span class="quick-chip" onclick="sendAiPopupMsg('帮我看看本期有哪些数据缺口')">查数据缺口（调度 AI 智数）</span>
+          <span class="quick-chip" onclick="sendAiPopupMsg('底限型和红黑榜占权重吗？')">问制度规则</span>
+        `;
+        } else if (activeAiAgent === "zhibiao") {
+          titleEl.textContent = "✦ AI 智标 · 指标治理助手";
+          subEl.textContent = "语义搜索 · 指标查重 · 健康度诊断";
+          body.innerHTML = `
+          <div class="msg bot highlight">
+            你好！我是 <strong>AI 智标</strong>。告诉我你想找的指标含义，或让我帮你检查指标库中的重复/僵尸指标。
+          </div>
+        `;
+          quick.innerHTML = `
+          <span class="quick-chip" onclick="sendAiPopupMsg('帮我语义搜索新品量产良率相关指标')">语义搜指标</span>
+          <span class="quick-chip" onclick="sendAiPopupMsg('列出当前相似度最高的重复指标')">查重复指标</span>
+        `;
+        } else if (activeAiAgent === "zhiyue") {
+          titleEl.textContent = "✦ AI 智约 · 目标编制顾问";
+          subEl.textContent = "部门专属档案记忆 · 自然语言填表 · 一键全面质检";
+          body.innerHTML = `
+          <div class="seg-tabs" style="align-self:flex-start;">
+            <button class="seg-btn ${zhiyueTab === "memory" ? "active" : ""}" onclick="zhiyueTab='memory';renderAiPopupContent()">专属档案与记忆</button>
+            <button class="seg-btn ${zhiyueTab === "fill" ? "active" : ""}" onclick="zhiyueTab='fill';renderAiPopupContent()">自然语言填字段</button>
+            <button class="seg-btn ${zhiyueTab === "check" ? "active" : ""}" onclick="zhiyueTab='check';renderAiPopupContent()">一键全面质检</button>
+          </div>
+          ${
+            zhiyueTab === "memory"
+              ? `
+            <div class="msg bot highlight">
+              <strong>部门专属背景档案（权限隔离：仅硬件研发中心）</strong><br/>
+              上传部门规划文档或粘贴飞书链接，解析入组织记忆后自动推荐贴合业务的考核指标：
+              <div style="margin-top:8px;display:flex;gap:6px;">
+                <button class="btn btn-ai btn-sm" onclick="showToast('已解析《硬件研发26H2规划.docx》并写入本部门专属记忆')">↑ 上传文档 / 飞书链接</button>
+                <button class="btn btn-sm" onclick="showToast('已基于专属记忆推荐 3 项指标')">生成推荐指标</button>
+              </div>
+            </div>
+          `
+              : zhiyueTab === "fill"
+                ? `
+            <div class="msg bot highlight">
+              <strong>自然语言自动填充字段 + 实时查重</strong><br/>
+              用白话描述你想加的指标，我自动补全名称、公式、属性、取数源，并校验是否与标准库重复：
+              <div style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="showToast('已自动填充《AI 提效 Agent 投产数》并弹出 92% 查重提醒')">模拟白话填充 + 查重</button></div>
+            </div>
+          `
+                : `
+            <div class="msg bot highlight">
+              <strong>一键全面质检（单指标格式 + 合约整体结构）</strong><br/>
+              • ✓ 权重合计 = 100%（通过）<br/>
+              • ✓ 四类指标齐全、属性均衡<br/>
+              • ⚠ 建议核对 1 项手工指标的取数口径
+              <div style="margin-top:8px;"><button class="btn btn-ai btn-sm" onclick="showToast('已完成当前草稿全面质检')">重新全面质检</button></div>
+            </div>
+          `
+          }
+        `;
+          quick.innerHTML = `<span class="quick-chip" onclick="sendAiPopupMsg('帮我检查当前草稿有没有风险')">检查当前草稿</span>`;
+        } else if (activeAiAgent === "zhiping_self") {
+          titleEl.textContent = "✦ AI 智评 · 自评录入助手";
+          subEl.textContent = "检索数据合集 · 上传文件解析填入 · 规范性质检";
+          body.innerHTML = `
+          <div class="msg bot highlight">
+            你好！我是 <strong>AI 智评</strong>。你可以点击下方按钮从「数据合集」一键拉取数据，或<strong>直接上传本周期工作总结 / 项目验收报告 / Excel 成绩底稿</strong>，我来帮你提取量化成果并自动填入自评栏！
+            <div style="margin-top:10px;padding:8px 10px;background:#fff;border:1px dashed #818cf8;border-radius:7px;font-size:12px;">
+              <strong>💡 上传引导提示：</strong><br/>
+              建议上传包含「实际完成数值、达成时间、佐证结论」的 Word / PDF / Excel 文件（如《硬件研发中心 26H2 述职总结.docx》），解析后可预览并一键回填！
+            </div>
+            <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="simulateUploadAndFillSelfEval()">↑ 上传文件并 AI 解析填入</button>
+              <button class="btn btn-ai btn-sm" onclick="pullDataCollectionToSelfEval()">✦ 检索数据合集</button>
+              <button class="btn btn-sm" onclick="showToast('规范性质检通过，全部指标已具备量化结果')">规范性质检</button>
+            </div>
+          </div>
+        `;
+          quick.innerHTML = `<span class="quick-chip" onclick="simulateUploadAndFillSelfEval()">模拟上传《26H2 研发总结.docx》自动填表</span>`;
+        } else if (activeAiAgent === "zhiping_audit") {
+          titleEl.textContent = "✦ AI 智评 · 考核初审助手";
+          subEl.textContent = "一键智能初审 · 完成率测算 · 总分核算";
+          body.innerHTML = `
+          <div class="msg bot highlight">
+            你好！我是 <strong>AI 智评（初审）</strong>。可一键对比签约目标值与自评结果，直出完成率、口径变动提示与权重/红黑榜/底限总分：
+            <div style="margin-top:8px;"><button class="btn btn-ai btn-sm" onclick="auditCalculated=true;renderPage();showToast('已完成一键智能初审与总分核算（107.2 分）')">✦ 一键智能初审与总分核算</button></div>
+          </div>
+        `;
+          quick.innerHTML = `<span class="quick-chip" onclick="sendAiPopupMsg('说明自动化覆盖率口径变动详情')">查看口径变动依据</span>`;
+        } else if (activeAiAgent === "zhixi") {
+          titleEl.textContent = "✦ AI 智析 · 智能洞察";
+          subEl.textContent = "沿用超系统：智能简报 + 深度分析";
+          body.innerHTML = `
+          <div class="seg-tabs" style="align-self:flex-start;">
+            <button class="seg-btn ${zhixiTab === "brief" ? "active" : ""}" onclick="zhixiTab='brief';renderAiPopupContent()">智能简报</button>
+            <button class="seg-btn ${zhixiTab === "deep" ? "active" : ""}" onclick="zhixiTab='deep';renderAiPopupContent()">深度分析</button>
+          </div>
+          ${
+            zhixiTab === "brief"
+              ? `
+            <div class="msg bot highlight">
+              <strong>26H2 组织绩效智能简报</strong><br/>
+              • <strong>核心洞察：</strong>43 个组织平均分 98.6 分（环比 +2.4 分），研发与国内销售达成领先。<br/>
+              • <strong>重点风险：</strong>3 个组织合约分高但述职分偏低，建议终签重点核查。<br/>
+              • <strong>行动建议：</strong>推动剩余 1 项 CEO 终签完成归档。
+            </div>
+          `
+              : `
+            <div class="msg bot highlight">
+              <strong>深度分析（绩效概览 / 趋势对比 / 贡献分解 / 风险诊断）</strong><br/>
+              已加载 26H2 全量数据快照，S 级 16%、A 级 26%、B 级 44%、C 级 14%，整体分布健康。
+            </div>
+          `
+          }
+        `;
+          quick.innerHTML = `<span class="quick-chip" onclick="sendAiPopupMsg('哪些部门存在合约分与述职分倒挂？')">追问述职倒挂部门</span>`;
+        } else if (activeAiAgent === "zhishu") {
+          titleEl.textContent = "✦ AI 智数 · 数据智能";
+          subEl.textContent = "本期数据需求建议（前置）· 质量诊断 · 证据覆盖";
+          body.innerHTML = `
+          <div class="seg-tabs" style="align-self:flex-start;">
+            <button class="seg-btn ${zhishuTab === "suggest" ? "active" : ""}" onclick="zhishuTab='suggest';renderAiPopupContent()">本期数据需求建议</button>
+            <button class="seg-btn ${zhishuTab === "quality" ? "active" : ""}" onclick="zhishuTab='quality';renderAiPopupContent()">质量诊断</button>
+            <button class="seg-btn ${zhishuTab === "coverage" ? "active" : ""}" onclick="zhishuTab='coverage';renderAiPopupContent()">证据覆盖</button>
+          </div>
+          ${
+            zhishuTab === "suggest"
+              ? `
+            <div class="msg bot highlight">
+              <strong>本期数据需求建议（原「需求建议」更名并前置）</strong><br/>
+              共识别 <strong>12 条</strong> 缺失数据证据的已签合约指标（本地草稿建议，不自动派单）：<br/>
+              1. <strong>全球存货周转天数</strong>（建议承接：供应链中心）<br/>
+              2. <strong>欧洲区跨境 GMV 增长率</strong>（建议承接：财务部）
+              <div style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="closeAiPopup();openDataModal('request')">一键带入「数据需求提报」→</button></div>
+            </div>
+          `
+              : zhishuTab === "quality"
+                ? `
+            <div class="msg bot highlight"><strong>质量诊断（6 维度）</strong><br/>完整性 92% · 唯一性 100% · 一致性 96% · 时效性 88%，发现 1 项环比暴涨异常待复核。</div>
+          `
+                : `
+            <div class="msg bot highlight"><strong>证据覆盖</strong><br/>本期 27 项签约指标中已确认证据 15 项，无证据 12 项（已前置至「本期数据需求建议」）。</div>
+          `
+          }
+        `;
+          quick.innerHTML = `<span class="quick-chip" onclick="sendAiPopupMsg('帮我解释年度营业收入达成率的统计口径')">问数据统计口径</span>`;
+        }
+      }
+
+      function simulateUploadAndFillSelfEval() {
+        selfEvalRows[2].actual =
+          "26H2 核心固件自动化测试实际覆盖率达 87.4%（超出 85% 目标 2.4 个百分点），版本回归周期缩短 41%（AI 解析自《26H2 研发总结.docx》）。";
+        selfEvalRows[2].status = "已规范";
+        renderPage();
+        const body = document.getElementById("aiPopupBody");
+        body.innerHTML += `<div class="msg bot">✓ 已完成《26H2 研发总结.docx》解析，自动提取「核心固件自动化覆盖率 = 87.4%」并填入自评表，规范性质检已通过！</div>`;
+        body.scrollTop = body.scrollHeight;
+        showToast("AI 已解析上传文件并自动回填完成情况");
+      }
+
+      function sendAiPopupMsg(preset) {
+        const inp = document.getElementById("aiPopupInput");
+        const q = (preset || inp.value).trim();
+        if (!q) return;
+        if (!preset) inp.value = "";
+        const body = document.getElementById("aiPopupBody");
+        body.innerHTML += `<div class="msg user">${q}</div>`;
+
+        let reply = `已由 <strong>${AI_LABEL_MAP[activeAiAgent]}</strong> 处理你的问题：「${q}」。`;
+        if (q.includes("自评")) {
+          reply = `已识别你的意图为填报自评，已为你准备直达入口并可调度 <strong>AI 智评</strong> 上传文件解析填入：<div style="margin-top:6px;"><button class="btn btn-ai btn-sm" onclick="goPage('self_eval');openAiPopup('zhiping_self')">前往「完成情况录入」+ 呼出 AI 智评 →</button></div>`;
+        } else if (q.includes("数据缺口")) {
+          reply = `已为你调度 <strong>AI 智数</strong> 查看「本期数据需求建议」：<div style="margin-top:6px;"><button class="btn btn-ai btn-sm" onclick="goPage('data_collection');zhishuTab='suggest';openAiPopup('zhishu')">前往「数据合集」查看本期数据需求建议 →</button></div>`;
+        } else if (q.includes("权重") || q.includes("底限")) {
+          reply = `根据《经营合约管理办法》：<strong>底限型指标</strong>与<strong>红黑榜指标</strong>均<strong>不占权重</strong>，仅权重指标占总权重 100%。`;
+        }
+        body.innerHTML += `<div class="msg bot">${reply}</div>`;
+        body.scrollTop = body.scrollHeight;
+      }
+
+      /* ============ 数据合集双弹窗（截图3改造：数据需求提报 + 上传数据 均新增非必填多选 关联指标） ============ */
+      function openDataModal(mode) {
+        dataModalMode = mode;
+        const isReq = mode === "request";
+        document.getElementById("dataModalTitle").textContent = isReq
+          ? "数据需求提报"
+          : "上传数据（直接归档）";
+        document.getElementById("dataModalSubmitBtn").textContent = isReq
+          ? "提交并派单通知"
+          : "直接上传并归档";
+
+        const indicatorPickerHtml = `
+        <div class="form-group">
+          <label>关联指标 <span class="tag tag-ai" style="margin-left:4px;">非必填 · 联动已签经营合约 · 可多选</span></label>
+          <div class="multi-select-box">
+            ${SIGNED_INDICATORS.map(
+              (ind, i) => `
+              <label class="ms-opt"><input type="checkbox" ${i === 0 ? "checked" : ""} /><span>${ind}</span></label>
+            `,
+            ).join("")}
+          </div>
+        </div>
+      `;
+
+        document.getElementById("dataModalBody").innerHTML = isReq
+          ? `
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:6px;font-size:12px;color:#4b5563;margin-bottom:12px;">
+          提交后单据状态为「待承接」，由数据提供人上传文件或文档链接。
+        </div>
+        <div class="grid-2">
+          <div class="form-group"><label>* 考核周期</label><select><option>26H2 2026年下半年</option></select></div>
+          <div class="form-group"><label>* 截止时间</label><input type="text" value="2026-12-31 18:00" /></div>
+        </div>
+        <div class="form-group"><label>* 数据需求</label><input type="text" placeholder="请输入数据需求名称" /></div>
+        <div class="grid-2">
+          <div class="form-group"><label>* 提供部门</label><select><option>财务部</option><option>质量部</option><option>供应链中心</option></select></div>
+          <div class="form-group"><label>* 负责人</label><select><option>王苗苗</option><option>王强</option></select></div>
+        </div>
+        ${indicatorPickerHtml}
+        <div class="form-group" style="margin-bottom:0;"><label>需求说明</label><textarea rows="3" placeholder="填写统计口径或交付说明..."></textarea></div>
+      `
+          : `
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:6px;font-size:12px;color:#4b5563;margin-bottom:12px;">
+          精简直传入口：跳过指派与派单流程，提交后直接落库为「已完成」状态。
+        </div>
+        <div class="form-group"><label>* 考核周期</label><select><option>26H2 2026年下半年</option></select></div>
+        <div class="form-group"><label>* 数据需求</label><input type="text" placeholder="例如：26H2 总裁办汇总红黑榜排名底稿" /></div>
+        ${indicatorPickerHtml}
+        <div class="form-group"><label>需求说明</label><textarea rows="2" placeholder="可选填写口径备注或来源说明..."></textarea></div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>上传附件（附件与链接至少填一项）</label>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-sm" onclick="showToast('已选择本地文件：26H2数据底稿.xlsx')">↑ 上传附件</button>
+            <button type="button" class="btn btn-sm" onclick="showToast('已添加飞书多维表数据链接')">+ 添加数据链接</button>
+          </div>
+        </div>
+      `;
+        document.getElementById("dataModal").classList.add("show");
+      }
+
+      function closeDataModal() {
+        document.getElementById("dataModal").classList.remove("show");
+      }
+
+      function submitDataModal() {
+        closeDataModal();
+        showToast(
+          dataModalMode === "request"
+            ? "已提交数据需求并派单通知（已保存关联指标）"
+            : "已直接上传并归档（已保存关联指标）",
+        );
+      }
+
+      goPage("workbench");
+    </script>
+  </body>
+</html>

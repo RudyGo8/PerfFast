@@ -27,6 +27,9 @@ from datetime import date, datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import Row, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.common.enums import RET
 from app.config.setting import settings
 from app.core.admin import has_admin_privilege
@@ -60,8 +63,6 @@ from app.modules.perf.review.schema import SELF_EVAL_EDITABLE_STATUSES
 from app.modules.perf.review.service import ReviewService
 from app.modules.system.dept.model import DeptModel
 from app.modules.system.role.model import RoleModel
-from sqlalchemy import Row, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from .dashboard_schema import (
     CountByNameSchema,
@@ -91,7 +92,7 @@ QUICK_LINKS: Final[tuple[tuple[str, str, str], ...]] = (
     ("季度监控", "/strategy/tracking", "module_perf:strategy:query"),
     ("数据合集", "/ops/data-collection", "module_perf:demand:query"),
     ("编辑者授权", "/ops/editor-auth", "module_perf:editor_auth:query"),
-    ("指标库", "/index/library", "module_perf:index:query"),
+    ("战略指标库", "/index/library", "module_perf:index:query"),
     ("战略地图", "/strategy/map", "module_perf:strategy:query"),
 )
 
@@ -184,7 +185,7 @@ def workbench_brief(period: str, kpis: list[KpiItemSchema]) -> str:
     if values.get("pending_review"):
         answer += "请优先处理待审批事项。"
     elif values.get("overdue"):
-        answer += "请在考核排期中核对逾期任务。"
+        answer += "请在工作排期中核对逾期任务。"
     elif values.get("my_todos"):
         answer += "请查看我的待办。"
     elif values.get("signing_rate") is not None and values["signing_rate"] < 100:

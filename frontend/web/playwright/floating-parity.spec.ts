@@ -100,7 +100,7 @@ async function mockAgentApis(page: Page) {
 
 const sidebar = (page: Page) => page.locator("#app-sidebar");
 
-/** 首页是壳层页（meta.shellRoute），没有悬浮入口：验收统一直接进业务页「工作台」。 */
+/** 在工作台验证业务页面上下文。 */
 async function gotoPerf(page: Page) {
   await page.goto("/#/dashboard");
   await expect(page.getByTestId("agent-launcher")).toBeVisible({ timeout: 20_000 });
@@ -334,7 +334,7 @@ test.describe("全局悬浮助手与 SopFast 对齐", () => {
     await expect(floating).toBeVisible();
   });
 
-  test("首页不出现悬浮入口，只有业务页显示", async ({ page }) => {
+  test("首页与业务页均显示悬浮入口", async ({ page }) => {
     test.skip(test.info().project.name !== "operations", "入口可见性验收只需要跑一次");
     await injectSuperAuth(page);
     await mockAgentApis(page);
@@ -342,8 +342,7 @@ test.describe("全局悬浮助手与 SopFast 对齐", () => {
     await expect(
       sidebar(page).locator(".el-menu-item", { hasText: "工作台" }).first()
     ).toBeVisible();
-    // 与 SopFast 一致：壳层首页不发布业务语境，入口与窗口都不出现。
-    await expect(page.locator(".agent-ai-launcher")).toHaveCount(0);
+    await expect(page.getByTestId("agent-launcher")).toBeVisible();
     await expect(page.locator(".agent-ai-window")).toHaveCount(0);
 
     await sidebar(page).locator(".el-menu-item", { hasText: "工作台" }).first().click();
@@ -352,6 +351,6 @@ test.describe("全局悬浮助手与 SopFast 对齐", () => {
 
     await sidebar(page).locator(".el-menu-item", { hasText: "首页" }).first().click();
     await page.waitForURL(/#\/home/, { timeout: 15_000 });
-    await expect(page.locator(".agent-ai-launcher")).toHaveCount(0);
+    await expect(page.getByTestId("agent-launcher")).toBeVisible();
   });
 });

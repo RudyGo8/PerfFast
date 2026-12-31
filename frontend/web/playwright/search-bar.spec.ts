@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 
-test("指标库和考核排期使用可读标签，紧凑布局保持筛选尺寸", async ({ page }, info) => {
+test("指标库和工作排期使用可读标签，紧凑布局保持筛选尺寸", async ({ page }, info) => {
   test.skip(info.project.name !== "ops", "运营角色可见两个页面");
   for (const [path, labels] of [
     ["/index/library", ["指标类型", "指标属性", "推荐应用组织", "取数源", "关键词"]],
